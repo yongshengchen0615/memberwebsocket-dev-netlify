@@ -264,6 +264,63 @@ test('booking friend controls disappear when acceptance is revoked or party size
   }finally{dom.window.close();}
 });
 
+
+test('revoked friend is never silently submitted as self while the selector is hidden',async()=>{
+  const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
+  try{
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'}]);
+    ready();await tick();
+    const select=w.document.getElementById('friendBookingRecipient');
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
+    assert.equal(w.MemberFriends.selected(),'BBBB');
+
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'pending'}]);
+    ready();await tick();
+    const warning=w.document.getElementById('bookingRecipientResetWarning');
+    assert.ok(warning);
+    assert.equal(w.document.getElementById('friendsPanel').hidden,true,'zero accepted friends hides only friend actions');
+    assert.equal(select.value,'');
+    assert.equal(w.MemberFriends.selected(),'');
+    assert.equal(warning.hidden,false,'revocation warning must stay visible outside the friend panel');
+    assert.equal(warning.closest('#friendsPanel'),null);
+    assert.match(warning.textContent,/已不在有效好友名單|改為本人預約/);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),true);
+
+    const sent=[];
+    w.BookingSystem.request=async(...args)=>{sent.push(args);return {};};
+    w.eval(fs.readFileSync(path.resolve(__dirname,'../../booking/group-booking.js'),'utf8'));
+    await assert.rejects(
+      w.BookingSystem.request({},'member','verified','user.booking.create',{}),
+      error=>error.code==='BOOKING_RECIPIENT_RECONFIRM'
+    );
+    assert.equal(sent.length,0,'no booking write is allowed until the member acknowledges the changed recipient');
+
+    warning.querySelector('#confirmBookingRecipientReset').click();
+    assert.equal(warning.hidden,true);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),false);
+  }finally{dom.window.close();}
+});
+
+test('revoking one of two accepted friends leaves the warning visible until another friend is chosen',async()=>{
+  const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
+  try{
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'},{memberCode:'CCCC',displayName:'陳○',status:'accepted'}]);
+    ready();await tick();
+    const select=w.document.getElementById('friendBookingRecipient');
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'pending'},{memberCode:'CCCC',displayName:'陳○',status:'accepted'}]);
+    ready();await tick();
+    const warning=w.document.getElementById('bookingRecipientResetWarning');
+    assert.equal(w.document.getElementById('friendsPanel').hidden,false,'remaining accepted friend keeps selector available');
+    assert.equal(warning.hidden,false);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),true);
+    select.value='CCCC';select.dispatchEvent(new w.Event('change'));
+    assert.equal(warning.hidden,true,'explicit choice of a valid friend clears the warning');
+    assert.equal(w.MemberFriends.selected(),'CCCC');
+    assert.equal(w.MemberFriends.recipientNeedsReview(),false);
+  }finally{dom.window.close();}
+});
+
 test('late account A friend response cannot repaint account B',async()=>{
   const {dom,w}=await page(false,'https://example.test/member/#friends');
   try{

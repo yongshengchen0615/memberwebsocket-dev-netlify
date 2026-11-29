@@ -90,6 +90,9 @@
     }
 
     if (action === 'user.booking.create' || action === 'user.booking.update') {
+      if (action === 'user.booking.create' && window.MemberFriends?.recipientNeedsReview?.()) {
+        throw clientError('BOOKING_RECIPIENT_RECONFIRM', '原代約好友已失效，請先確認本次改為本人預約。');
+      }
       ensureEditingGroup(payload.bookingId);
       const participants = buildParticipants(payload.items, true);
       const result = await groupRequest(action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update', {
