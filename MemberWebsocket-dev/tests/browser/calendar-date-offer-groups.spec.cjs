@@ -45,7 +45,23 @@ const cases = {
   mixed: [available, locked],
   locked: [locked],
   holiday: [available, locked, holiday],
-  hidden: []
+  hidden: [],
+  legacy: [
+    {
+      itemType:'event', calendarItemId:'OLD-ACTIVITY', title:'舊銀級活動',
+      startsOn:'2026-12-12', endsOn:'2026-12-12',
+      accent:'#e3e3e3', accentMode:'lowest_tier', tierStyleKey:'ocean',
+      allowedTierKeys:['silver','gold','platinum'], allowedTierLabels:['銀級會員'],
+      tierEligible:true, locked:false
+    },
+    {
+      itemType:'event', calendarItemId:'OLD-TICKET', eventTicketId:'EVT-OLD',
+      title:'舊金級票卷', startsOn:'2026-12-12', endsOn:'2026-12-12',
+      accent:'#e3e3e3', accentMode:'lowest_tier', tierStyleKey:'gold',
+      allowedTierKeys:['gold','platinum'], allowedTierLabels:['金級會員'],
+      tierEligible:false, locked:true
+    }
+  ]
 };
 const ids = [
   'loadingView','loadingProgress','loadingProgressBar','loadingProgressText','loadingStatus',
@@ -60,16 +76,17 @@ let server, base;
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
-    if (url.pathname === '/calendar/app.js' || url.pathname === '/calendar/styles.css') {
+    if (url.pathname === '/calendar/app.js' || url.pathname === '/calendar/styles.css'
+        || url.pathname === '/calendar/mobile-type-badges.css') {
       res.setHeader('Content-Type', url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript');
-      res.end(file(url.pathname.endsWith('.css') ? 'styles.css' : 'app.js'));
+      res.end(file(url.pathname.split('/').pop()));
       return;
     }
     if (url.pathname !== '/calendar/') { res.writeHead(404).end(); return; }
     const selected = cases[url.searchParams.get('case')] || cases.mixed;
     const fixture = JSON.stringify(selected).replace(/</g, '\\u003c');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end('<!doctype html><html lang="zh-Hant"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/calendar/styles.css"></head><body><div id="app" class="app-shell">'
+    res.end('<!doctype html><html lang="zh-Hant"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/calendar/styles.css"><link rel="stylesheet" href="/calendar/mobile-type-badges.css"></head><body><div id="app" class="app-shell">'
       + ids.filter(id => !['calendarView','calendarGrid','calendarDetailModal','closeCalendarDetailButton','calendarDetailTitle','calendarDetailDate','calendarDetailItems'].includes(id))
           .map(id => '<div id="' + id + '"></div>').join('')
       + '<main id="calendarView"><section id="calendarGrid" class="calendar-grid"></section></main>'
@@ -175,5 +192,36 @@ for (const width of [320, 390, 1280]) {
     }));
     expect(overflow).toEqual({card:false,page:false});
     await page.screenshot({path:info.outputPath('calendar-four-tiers-' + width + '.png')});
+  });
+}
+
+for (const width of [390, 1280]) {
+  test('AC-015: old custom-colour activity and ticket use full lowest-tier palette on date and detail at '+width+'px', async ({page}) => {
+    await page.setViewportSize({width,height:800});
+    await open(page, 'legacy');
+    const items = page.locator('[data-calendar-date="2026-12-12"] .calendar-item.is-tier-style');
+    const details = page.locator('#calendarDetailModal .calendar-detail-item.is-tier-style');
+    await expect(items).toHaveCount(2);
+    await expect(details).toHaveCount(2);
+    for (const [style,expectedBackground,expectedBadge] of [
+      ['ocean','rgb(13, 59, 76)','rgb(61, 196, 197)'],
+      ['gold','rgb(69, 50, 14)','rgb(230, 184, 79)']
+    ]) {
+      const day = items.filter({has:page.locator('span')}).filter({hasText:style==='ocean'?'舊銀級活動':'舊金級票卷'});
+      await expect(day).toHaveAttribute('data-tier-card-style',style);
+      const detail = details.filter({hasText:style==='ocean'?'舊銀級活動':'舊金級票卷'});
+      await expect(detail).toHaveAttribute('data-tier-card-style',style);
+      const colors = await detail.evaluate(el=>({
+        card:getComputedStyle(el).backgroundColor,
+        title:getComputedStyle(el.querySelector('h4')).color,
+        badge:getComputedStyle(el.querySelector('.calendar-detail-type')).backgroundColor
+      }));
+      expect(colors).toEqual({card:expectedBackground,title:'rgb(253, 247, 237)',badge:expectedBadge});
+      const marker = await day.evaluate(el=>({
+        desktop:getComputedStyle(el).backgroundColor,
+        mobile:getComputedStyle(el,'::before').backgroundColor
+      }));
+      expect(width<=430 ? marker.mobile : marker.desktop).toBe(expectedBackground);
+    }
   });
 }

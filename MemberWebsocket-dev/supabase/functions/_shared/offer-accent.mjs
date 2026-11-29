@@ -15,13 +15,16 @@ const DEFAULT_STYLES = Object.freeze({
 export function offerAccentMode(accent) {
   return accent === AUTO_ACCENT ? 'lowest_tier' : 'custom';
 }
-export function resolveOfferAccent(accent, allowedTierKeys = [], settings = []) {
-  const value = String(accent || '').trim().toLowerCase();
-  if (value !== AUTO_ACCENT) return /^#[0-9a-f]{6}$/.test(value) ? value : '#df6b4d';
+export function offerTierStyleKey(allowedTierKeys = [], settings = []) {
   const allowed = Array.isArray(allowedTierKeys) ? allowedTierKeys : [];
   const tierKey = TIER_ORDER.find((tier) => allowed.includes(tier)) || 'general';
   const rows = Array.isArray(settings) ? settings : [];
   const configured = rows.find((row) => String(row?.tier_key ?? row?.tierKey ?? '') === tierKey);
   const style = String(configured?.style_key ?? configured?.styleKey ?? DEFAULT_STYLES[tierKey]);
-  return STYLE_ACCENTS[style] || STYLE_ACCENTS[DEFAULT_STYLES[tierKey]];
+  return Object.prototype.hasOwnProperty.call(STYLE_ACCENTS, style) ? style : DEFAULT_STYLES[tierKey];
+}
+export function resolveOfferAccent(accent, allowedTierKeys = [], settings = []) {
+  const value = String(accent || '').trim().toLowerCase();
+  if (value !== AUTO_ACCENT) return /^#[0-9a-f]{6}$/.test(value) ? value : '#df6b4d';
+  return STYLE_ACCENTS[offerTierStyleKey(allowedTierKeys, settings)];
 }

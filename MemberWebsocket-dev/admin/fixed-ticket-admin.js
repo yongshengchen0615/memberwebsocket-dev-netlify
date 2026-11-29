@@ -330,7 +330,6 @@
     document.getElementById('eventTicketRequiresLocation').checked = Boolean(template.requiresLocation);
     window.TicketLocationEditors?.event?.set(Array.isArray(template.redemptionLocations) ? template.redemptionLocations : []);
     document.getElementById('eventTicketAccent').value = /^#[0-9a-f]{6}$/i.test(String(template.accent || '')) ? template.accent : '#df6b4d';
-    document.getElementById('eventTicketAccentValue').textContent = String(document.getElementById('eventTicketAccent').value || '#df6b4d').toUpperCase();
     document.querySelectorAll('#eventTicketAllowedTiers input[name="eventTicketAllowedTierKey"]').forEach((input) => {
       input.checked = (Array.isArray(template.allowedTierKeys) ? template.allowedTierKeys : TIER_KEYS).includes(input.value);
     });
@@ -360,17 +359,6 @@
 
   function updateFixedUI() {
     const fixed = document.getElementById('eventTicketType')?.value === 'fixed';
-    // Fixed tickets have a separate HEX-only save contract. Do not advertise
-    // inherited tier colours where saving cannot preserve that mode.
-    const accentMode = document.getElementById('eventTicketAccentMode');
-    if (accentMode) {
-      accentMode.closest('label')?.classList.toggle('hidden', fixed);
-      accentMode.disabled = fixed;
-      if (fixed) {
-        accentMode.value = 'custom';
-        accentMode.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    }
     const section = document.getElementById('fixedTicketScheduleFields');
     section?.classList.toggle('hidden', !fixed);
     document.querySelector('#eventTicketForm .date-range-control')?.classList.toggle('hidden', fixed);

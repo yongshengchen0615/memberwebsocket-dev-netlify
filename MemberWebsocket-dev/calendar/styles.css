@@ -123,3 +123,28 @@ button { line-height: 1.35; }
   .calendar-detail-group-header { padding: 9px; }
   .calendar-detail-item-heading h4 { flex-basis: 100%; }
 }
+
+/* All tickets and activities inherit the lowest eligible tier's full card palette.
+   Legacy custom colours are ignored for these items, but holidays stay unchanged. */
+.is-tier-style[data-tier-card-style="forest"] { --tier-card-background: #17352e; --tier-card-accent: #df6b4d; --tier-card-soft: #f3c9ab; }
+.is-tier-style[data-tier-card-style="midnight"] { --tier-card-background: #1a2340; --tier-card-accent: #78a8f7; --tier-card-soft: #dae6ff; }
+.is-tier-style[data-tier-card-style="ocean"] { --tier-card-background: #0d3b4c; --tier-card-accent: #3dc4c5; --tier-card-soft: #c9f0ea; }
+.is-tier-style[data-tier-card-style="sunset"] { --tier-card-background: #54261f; --tier-card-accent: #ee896d; --tier-card-soft: #ffd3b9; }
+.is-tier-style[data-tier-card-style="lavender"] { --tier-card-background: #33264d; --tier-card-accent: #b999e8; --tier-card-soft: #eadbff; }
+.is-tier-style[data-tier-card-style="rose"] { --tier-card-background: #501d32; --tier-card-accent: #e891ab; --tier-card-soft: #ffd8e3; }
+.is-tier-style[data-tier-card-style="gold"] { --tier-card-background: #45320e; --tier-card-accent: #e6b84f; --tier-card-soft: #ffe7a7; }
+.is-tier-style[data-tier-card-style="platinum"] { --tier-card-background: #38414e; --tier-card-accent: #b8cadc; --tier-card-soft: #e9eff5; }
+.is-tier-style[data-tier-card-style="mint"] { --tier-card-background: #1e4039; --tier-card-accent: #6bd0a0; --tier-card-soft: #d1f4de; }
+.is-tier-style[data-tier-card-style="cherry"] { --tier-card-background: #4a1721; --tier-card-accent: #ec6973; --tier-card-soft: #ffd0d4; }
+.calendar-item.is-tier-style { background: var(--tier-card-background); color: var(--tier-card-soft); border-left-color: var(--tier-card-accent); }
+.calendar-item.is-tier-style i { background: var(--tier-card-accent); }
+.calendar-item.is-tier-style::before { color: var(--tier-card-soft); background: var(--tier-card-background); border-color: var(--tier-card-accent); }
+.calendar-detail-item.is-tier-style { background: var(--tier-card-background); border-left-color: var(--tier-card-accent); color: #fdf7ed; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tier-card-accent) 30%, transparent); }
+.calendar-detail-item.is-tier-style .calendar-detail-type { color: var(--tier-card-background); background: var(--tier-card-accent); border-color: transparent; }
+.calendar-detail-item.is-tier-style .calendar-detail-item-heading h4 { color: #fdf7ed; }
+.calendar-detail-item.is-tier-style p, .calendar-detail-item.is-tier-style .calendar-detail-tier-access, .calendar-detail-item.is-tier-style .calendar-detail-tier-access.ineligible { color: var(--tier-card-soft); }
+.calendar-detail-item.is-tier-style .calendar-detail-usage-conditions { color: var(--tier-card-soft); }
+.calendar-detail-item.is-tier-style .calendar-detail-link { color: var(--tier-card-background); background: var(--tier-card-accent); }
+.calendar-ongoing-list .calendar-detail-item.is-tier-style { background: var(--tier-card-background); border-color: var(--tier-card-accent); }
+
+@media (max-width: 430px) { .calendar-item.is-tier-style { background: transparent; } }
