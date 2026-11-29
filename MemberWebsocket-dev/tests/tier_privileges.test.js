@@ -53,7 +53,7 @@ test('AC-005..008: settlement awards activity bonus once, only for eligible card
   assert.match(sql, /round\(new\.service_minutes::numeric\*v_tier\.activity_bonus_percent\/100\)::integer/);
   assert.match(sql, /c\.starts_on<=v_date AND coalesce\(c\.ends_on,c\.starts_on\)>=v_date/);
   assert.match(sql, /tier_allows\(v_tier\.tier_key,c\.allowed_tier_keys\)/);
-  assert.match(sql, /booking_meets_required_services/);
+  assert.match(sql, /booking_meets_activity_usage/);
   assert.match(sql, /JOIN %1\$I\.booking_service_type_rewards r ON r\.service_type_id=bst\.id/);
   assert.match(sql, /ON CONFLICT \(request_id,member_id,point_card_id\)/);
   assert.match(sql, /tier_bonus_details=jsonb_build_object/);
