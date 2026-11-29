@@ -1,0 +1,56 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const database=require('./database.cjs');
+const fixture=require('../business-runtime-fixture.cjs');
+const sql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261129102000_tier_privileges.sql'),'utf8');
+const random=()=>crypto.randomUUID();
+
+test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and isolation',async(t)=>{
+ const h=await fixture({...await database()});
+ try{
+  const first=(await h.approve('U'+'8'.repeat(32),'privileges-'+random().slice(0,8))).runtime_schema;
+  await h.db.exec(sql);
+  await t.test('public and existing tenant have new columns and restricted RPC',async()=>{
+   for(const schema of ['public',first]){
+    const columns=(await h.db.query('select column_name from information_schema.columns where table_schema=$1 and table_name=$2',[schema,'membership_tier_settings'])).rows.map(r=>r.column_name);
+    for(const name of ['usable_tickets_per_booking','max_online_booking_days','activity_bonus_percent','activity_bonus_points'])assert.ok(columns.includes(name),schema+'.'+name);
+    const hasColumn=(await h.db.query('select count(*)::integer n from information_schema.columns where table_schema=$1 and table_name=$2 and column_name=$3',[schema,'booking_completion_settlements','tier_bonus_details'])).rows[0].n;
+    assert.equal(hasColumn,1);
+    assert.equal((await h.db.query('select has_function_privilege($1,$2,$3) allowed',['anon',schema+'.save_tier_settings_with_privileges(text,jsonb)','EXECUTE'])).rows[0].allowed,false);
+    assert.equal((await h.db.query('select has_function_privilege($1,$2,$3) allowed',['service_role',schema+'.save_tier_settings_with_privileges(text,jsonb)','EXECUTE'])).rows[0].allowed,true);
+   }
+  });
+  await t.test('tier save retains validation and ledger-derived per-member results',async()=>{
+   const rows=[
+    {tierKey:'general',requiredServiceMinutes:0,styleKey:'forest',usableTicketsPerBooking:2,maxOnlineBookingDays:10,activityBonusPercent:5,activityBonusPoints:1},
+    {tierKey:'silver',requiredServiceMinutes:60,styleKey:'ocean',usableTicketsPerBooking:3,maxOnlineBookingDays:20,activityBonusPercent:15,activityBonusPoints:2},
+    {tierKey:'gold',requiredServiceMinutes:120,styleKey:'gold',usableTicketsPerBooking:4,maxOnlineBookingDays:40,activityBonusPercent:25,activityBonusPoints:3},
+    {tierKey:'platinum',requiredServiceMinutes:180,styleKey:'platinum',usableTicketsPerBooking:5,maxOnlineBookingDays:60,activityBonusPercent:30,activityBonusPoints:4},
+   ];
+   await h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(rows)]);
+   const stored=(await h.db.query('select tier_key,activity_bonus_percent,activity_bonus_points from public.membership_tier_settings order by required_service_minutes')).rows;
+   assert.deepEqual(stored.map(r=>r.tier_key),['general','silver','gold','platinum']);
+   assert.deepEqual(stored.map(r=>r.activity_bonus_percent),[5,15,25,30]);
+   const member=(await h.db.query("insert into public.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account) values($1,$2,$3,'active','active',true) returning id",['U'+'7'.repeat(32),'CI-'+random().slice(0,8),'AAAA0001'])).rows[0].id;
+   const lookup=async()=>(await h.db.query('select public.member_booking_tier_privileges($1) p',[member])).rows[0].p;
+   assert.equal((await lookup()).maxOnlineBookingDays,10);
+   await h.db.query("insert into public.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values(public.new_public_id('SE'),$1,120,'synthetic','synthetic',$2)",[member,'tier-integ-'+random()]);
+   assert.equal((await lookup()).maxOnlineBookingDays,40);
+   const bad=rows.map(x=>({...x}));bad[2].activityBonusPoints=51;
+   await assert.rejects(h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(bad)]),/INVALID_TIER_PRIVILEGES/);
+   assert.equal((await h.db.query("select activity_bonus_points from public.membership_tier_settings where tier_key='gold'")).rows[0].activity_bonus_points,3);
+  });
+  await t.test('future merchant blueprint contains new table columns, RPC and trigger',async()=>{
+   const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
+   assert.ok(snapshot.tables.find(t=>t.name==='membership_tier_settings').columns.some(c=>c.name==='activity_bonus_percent'));
+   assert.ok(snapshot.functions.some(fn=>fn.name==='member_booking_tier_privileges'));
+   assert.ok(snapshot.functions.some(fn=>fn.name==='award_booking_tier_activity_bonus'));
+   assert.ok(snapshot.triggers.some(tr=>tr.name==='booking_tier_activity_bonus_after_settlement'));
+   const next=(await h.approve('U'+'9'.repeat(32),'privileges-new-'+random().slice(0,8))).runtime_schema;
+   assert.equal((await h.db.query('select count(*)::integer n from '+next+'.membership_tier_settings')).rows[0].n,4);
+   assert.equal((await h.db.query("select count(*)::integer n from information_schema.columns where table_schema=$1 and column_name='activity_bonus_percent'",[next])).rows[0].n,1);
+  });
+ }finally{await h.db.close();}
+});
