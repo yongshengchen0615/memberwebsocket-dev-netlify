@@ -81,6 +81,7 @@
     root.append(details);
     let data = null, busy = false, loading = false, pending = null, dirty = false, snapshot = '';
     let manualRefreshQueued = false, selectedReasonCategory = 'ordinary';
+    let mutationEpoch = 0, historyForegroundLoads = 0;
     const historySnapshots = new Map();
     const channel = typeof window.BroadcastChannel === 'function'
       ? new window.BroadcastChannel('frontdesk-settings-v1') : null;
@@ -152,9 +153,14 @@
       if (booking.adminNote) parent.append(node('p', '管理備註：' + booking.adminNote));
     }
     async function loadHistory({ background = false } = {}) {
-      if (!historyKeys.has(selectedTab) || !visible()) return;
+      if (!historyKeys.has(selectedTab) || !visible() || (background && historyForegroundLoads)) return;
       const statusKey = selectedTab, sequence = ++historyEpoch;
-      if (!background) historyPanel.replaceChildren();
+      if (!background) {
+        historyForegroundLoads++;
+        historySnapshots.delete(statusKey);
+        delete historyPanel.dataset.renderedHistory;
+        historyPanel.replaceChildren();
+      }
       const heading = node('h3', statusKey === 'confirmed' ? '櫃檯確認預約紀錄' : '櫃檯拒絕預約紀錄');
       const hint = node('p', '依櫃檯實際處理時間排序，顯示最近 50 筆。預約明細為目前資料，並非操作當時的歷史快照。', 'frontdesk-history-muted');
       const state = node('p', '正在載入預約紀錄…', 'frontdesk-history-state');
@@ -167,12 +173,14 @@
         const nextHistory = JSON.stringify(records);
         if (background) {
           // Avoid replacing an unchanged list or stealing keyboard focus.
-          if (nextHistory === historySnapshots.get(statusKey) ||
-              historyPanel.contains(document.activeElement)) return;
+          if ((nextHistory === historySnapshots.get(statusKey) &&
+               historyPanel.dataset.renderedHistory === nextHistory) ||
+              (historyPanel.dataset.renderedHistory && historyPanel.contains(document.activeElement))) return;
           historyPanel.replaceChildren();
           historyPanel.append(heading, hint, state);
         }
         historySnapshots.set(statusKey, nextHistory);
+        historyPanel.dataset.renderedHistory = nextHistory;
         state.textContent = records.length ? '已取得 ' + records.length + ' 筆櫃檯處理紀錄。' :
           (statusKey === 'confirmed' ? '尚無櫃檯確認預約紀錄。' : '尚無櫃檯拒絕預約紀錄。');
         for (const record of records) {
@@ -205,6 +213,8 @@
         retry.type = 'button';
         retry.addEventListener('click', () => void loadHistory());
         historyPanel.append(retry);
+      } finally {
+        if (!background) historyForegroundLoads--;
       }
     }
     function lock() {
@@ -220,6 +230,9 @@
       const body = pending?.body || { ...payload, requestId: crypto.randomUUID() };
       pending = { action, body };
       busy = true;
+      // Any earlier GET belongs to a pre-mutation view. A late response
+      // must never replace the result of this write after busy clears.
+      mutationEpoch++;
       button.dataset.frontdeskRetry = 'true';
       lock();
       status.textContent = '正在確認並儲存櫃檯設定…';
@@ -228,6 +241,7 @@
         if (!alive()) return;
         pending = null;
         dirty = false;
+        mutationEpoch++;
         snapshot = JSON.stringify([result.version, result.frontdesk, result.staff]);
         data = result;
         render();
@@ -886,6 +900,7 @@
         return;
       }
       loading = true;
+      const readMutationEpoch = mutationEpoch;
       // Background reconciliation must never lock editable controls or show
       // a new loading state every 15 seconds.
       if (!background) {
@@ -895,7 +910,8 @@
       }
       try {
         const result = await request('platform.frontdesk.get');
-        if (!alive() || (background && (busy || pending))) return;
+        if (!alive() || readMutationEpoch !== mutationEpoch ||
+            (background && (busy || pending))) return;
         const next = JSON.stringify([result.version, result.frontdesk, result.staff]);
         const changed = force || next !== snapshot;
         if (changed) {
@@ -917,7 +933,7 @@
           syncState.textContent = '最後確認：' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
         }
       } catch (error) {
-        if (alive()) {
+        if (alive() && readMutationEpoch === mutationEpoch) {
           if (background) {
             syncState.textContent = '背景同步未完成；目前顯示的設定不受影響，可手動重新整理。';
           } else {
