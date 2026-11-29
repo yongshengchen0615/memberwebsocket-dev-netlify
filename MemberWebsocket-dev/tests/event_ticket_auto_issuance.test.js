@@ -11,9 +11,10 @@ const api = read('supabase/functions/api/index.ts');
 const event = read('event/app.js');
 const admin = read('admin/app.js');
 
-test('AC-001: only issued claims are visible; legacy member claim cannot create a new one', () => {
-  assert.match(api, /if \(!claimRow\) return \[\];/);
+test('AC-001: only issued claims are actionable; preview cannot issue a new physical ticket', () => {
+  assert.match(api, /if \(!claimRow && !shouldPreviewUnissuedHigherTierTicket\(row,profile\.tierKey,today\)\) return \[\];/);
   assert.match(api, /canClaim: false,/);
+  assert.match(api, /canUse: Boolean\(claim && claim\.status === "available"/);
   assert.doesNotMatch(event, /user\.event\.ticket\.claim/);
   assert.doesNotMatch(event, /claimTicket\(/);
   assert.match(event, /由系統發放至符合條件的 LINE 會員帳戶/);
