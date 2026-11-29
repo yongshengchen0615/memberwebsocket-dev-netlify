@@ -14,7 +14,7 @@ const memberSurfaces = [
   'booking/index.html', 'booking/app.js', 'booking/booking-benefits.js',
   'booking/booking-receipt.js', 'booking/booking-accessible.js',
   'booking/common.js', 'ticket-booking-selections.js',
-  'user-tour.js', 'member-system.js'
+  'user-tour.js', 'member-system.js', 'business-context.js'
 ];
 
 test('AC-001: member entry and event page consistently display 票卷', () => {
@@ -40,5 +40,6 @@ test('AC-003: admin terminology and event domain identifiers remain unchanged', 
   assert.match(entry, /管理端<\/strong><span>管理會員、集點卡、活動票券/);
   assert.match(read('admin/index.html'), /活動票券/);
   assert.match(read('member-system.js'), /grantedFeatures|events/);
+  assert.match(read('business-context.js'), /event:'票卷'/);
   assert.match(read('booking/booking-benefits.js'), /kind:'event'/);
 });
