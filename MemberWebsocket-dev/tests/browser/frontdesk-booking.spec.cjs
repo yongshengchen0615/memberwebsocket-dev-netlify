@@ -404,6 +404,100 @@ test('FRONTDESK_SETTINGS_BACKGROUND_STABLE — heartbeat preserves focused draft
   expect(calls.filter(action=>action==='platform.application.bootstrap').length).toBeGreaterThanOrEqual(5);
 });
 
+test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back a completed save',async({page})=>{
+  await page.goto(base+'/frontdesk/');
+  await page.setContent('<main id="root"></main>');
+  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.evaluate(()=>{
+    window.__staleReadStarted=false;
+    window.__blockNextSettingsRead=false;
+    window.__staleReadRelease=null;
+    window.__settingsWrites=[];
+    const old={version:1,frontdesk:{pageTitle:'原設定'},staff:[]};
+    window.FrontdeskSettings.mount({
+      root:document.getElementById('root'),business:'shop-a',
+      request:async(action,payload)=>{
+        if(action==='platform.frontdesk.get'){
+          if(window.__blockNextSettingsRead){
+            window.__blockNextSettingsRead=false;
+            window.__staleReadStarted=true;
+            return new Promise(resolve=>window.__staleReadRelease=()=>resolve(structuredClone(old)));
+          }
+          return structuredClone(old);
+        }
+        if(action==='platform.frontdesk.preferences.save'){
+          window.__settingsWrites.push(payload);
+          return {version:2,frontdesk:{pageTitle:payload.preferences.pageTitle},staff:[]};
+        }
+        throw Error('unexpected '+action);
+      }
+    });
+  });
+  await page.locator('summary').click();
+  const title=page.locator('[name=pageTitle]');
+  await expect(title).toHaveValue('原設定');
+  await page.evaluate(()=>{
+    window.__blockNextSettingsRead=true;
+    void window.FrontdeskSettings.refresh({business:'shop-a'});
+  });
+  await expect.poll(()=>page.evaluate(()=>window.__staleReadStarted)).toBe(true);
+  await title.fill('已儲存的新設定');
+  await page.getByRole('button',{name:'儲存櫃檯頁面抬頭'}).click();
+  await expect(title).toHaveValue('已儲存的新設定');
+  await expect(page.locator('.frontdesk-settings-body > [role=status]')).toContainText('已儲存');
+  await page.evaluate(()=>window.__staleReadRelease());
+  await expect.poll(()=>page.evaluate(()=>document.querySelector('[name=pageTitle]')?.value)).toBe('已儲存的新設定');
+  expect(await page.evaluate(()=>window.__settingsWrites.length)).toBe(1);
+  await expect(page.locator('.frontdesk-settings-body > [role=status]')).toContainText('已儲存');
+});
+
+test('FRONTDESK_HISTORY_RECOVERY — failed foreground reload recovers from an identical background response',async({page})=>{
+  await page.goto(base+'/frontdesk/');
+  await page.setContent('<main id="root"></main>');
+  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.evaluate(()=>{
+    window.__failNextHistory=false;
+    window.__holdHistoryResponse=false;
+    window.__historyPending=false;
+    window.__releaseHistory=null;
+    const history={items:[{bookingId:'H-100',actionAt:'2026-11-29T08:00:00Z',actorName:'測試櫃檯',booking:null}]};
+    window.FrontdeskSettings.mount({
+      root:document.getElementById('root'),business:'shop-a',
+      request:async(action)=>{
+        if(action==='platform.frontdesk.get')return{version:1,frontdesk:{},staff:[]};
+        if(action==='platform.frontdesk.history.list'){
+          if(window.__failNextHistory){window.__failNextHistory=false;throw Error('模擬歷史讀取失敗');}
+          if(window.__holdHistoryResponse){
+            window.__holdHistoryResponse=false;window.__historyPending=true;
+            return new Promise(resolve=>window.__releaseHistory=()=>resolve(structuredClone(history)));
+          }
+          return structuredClone(history);
+        }
+        throw Error('unexpected '+action);
+      }
+    });
+  });
+  await page.locator('summary').click();
+  await page.getByRole('tab',{name:'確認預約'}).click();
+  await expect(page.locator('.frontdesk-history-card')).toContainText('H-100');
+  await page.evaluate(()=>window.__failNextHistory=true);
+  await page.getByRole('button',{name:'重新整理',exact:true}).click();
+  await expect(page.getByText('模擬歷史讀取失敗')).toBeVisible();
+  await expect(page.locator('.frontdesk-history-card')).toHaveCount(0);
+  await page.evaluate(()=>void window.FrontdeskSettings.refresh({business:'shop-a'}));
+  await expect(page.locator('.frontdesk-history-card')).toContainText('H-100');
+
+  // A delayed foreground request must not be superseded by a heartbeat,
+  // otherwise its loading placeholder can become permanently stuck.
+  await page.evaluate(()=>window.__holdHistoryResponse=true);
+  await page.getByRole('tab',{name:'確認預約'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__historyPending)).toBe(true);
+  await page.evaluate(()=>void window.FrontdeskSettings.refresh({business:'shop-a'}));
+  await page.evaluate(()=>window.__releaseHistory());
+  await expect(page.locator('.frontdesk-history-card')).toContainText('H-100');
+  await expect(page.getByText('正在載入預約紀錄…')).toHaveCount(0);
+});
+
 test('FRONTDESK_SETTINGS_RESUME — verify access once before reading settings', async ({ page }) => {
  const bootstrap = 'platform.application.bootstrap';
  const getSettings = 'platform.frontdesk.get';
