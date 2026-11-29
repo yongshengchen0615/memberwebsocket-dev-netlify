@@ -110,6 +110,15 @@ test('MEMBER_FORCE_LOGOUT — click revokes only the selected member and refresh
 });
 test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reload',async({page:p},info)=>{
   await click(p,'memberTierSettingsTab');
+  const tierCards=p.locator('#tierSettingsForm .tier-combined-card');
+  await expect(tierCards).toHaveCount(4);
+  for(const [tierKey,suffix] of [['general','General'],['silver','Silver'],['gold','Gold'],['platinum','Platinum']]){
+    const card=p.locator('#tierSettingsForm .tier-combined-card[data-tier-group="'+tierKey+'"]');
+    await expect(card).toHaveCount(1);
+    await expect(card.locator('#tier'+suffix+'Minutes')).toHaveCount(1);
+    await expect(card.locator('#tier'+suffix+'Style')).toHaveCount(1);
+    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(5);
+  }
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
   await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');

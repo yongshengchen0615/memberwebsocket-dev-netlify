@@ -1336,3 +1336,113 @@ html body [role="dialog"] [data-business-allowed="false"] { display: none !impor
 /* Display-only per-tier visibility controls. */
 .tier-privilege-card .tier-privilege-visibility{display:flex;align-items:flex-start;gap:.6rem;padding:.65rem .7rem;border-radius:9px;background:var(--theme-surface-raised,#f2f6f3);line-height:1.5;cursor:pointer}
 .tier-privilege-card .tier-privilege-visibility input[type="checkbox"]{width:18px;height:18px;min-width:18px;flex:0 0 18px;margin:1px 0 0;accent-color:var(--green,#2f9b68);cursor:pointer}
+
+/* Unified per-tier editor: threshold, card preview and privileges belong to the same level. */
+.member-workspace-panel > .tier-settings {
+  display: block;
+  padding: clamp(14px, 2.5vw, 24px);
+  background: var(--theme-surface, #f7faf7);
+  border-color: var(--theme-border, #dce7df);
+}
+.tier-settings-intro { margin-bottom: 16px; }
+.tier-settings-intro p:last-child { max-width: 75ch; }
+.tier-settings .tier-settings-guidance {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  line-height: 1.65;
+  border: 1px solid var(--theme-border, #dce7df);
+  border-radius: 10px;
+  background: var(--theme-surface-raised, #fff);
+  color: var(--theme-text-muted, var(--muted));
+}
+.tier-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.tier-combined-card {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 12px clamp(12px, 2vw, 20px) 18px;
+  border: 1px solid var(--theme-border, #cfded2);
+  border-radius: 14px;
+  background: var(--theme-surface-raised, #fff);
+}
+.tier-combined-card > legend {
+  padding: 0 8px;
+  color: var(--theme-text, var(--ink));
+  font-size: 16px;
+  font-weight: 850;
+}
+.tier-combined-basics {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  align-items: start;
+  gap: 12px;
+  margin: 4px 0 18px;
+}
+.tier-combined-basics > label,
+.tier-combined-perk-fields > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--theme-text, var(--ink));
+  font-size: 12px;
+  font-weight: 700;
+}
+.tier-combined-card input[type="number"],
+.tier-combined-card select {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.tier-combined-perks {
+  padding-top: 14px;
+  border-top: 1px solid var(--theme-border, #dce7df);
+}
+.tier-combined-perks h4 {
+  margin: 0 0 12px;
+  color: var(--theme-text, var(--ink));
+  font-size: 14px;
+}
+.tier-combined-perk-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.tier-combined-perk-fields .tier-privilege-visibility {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--theme-surface, #f2f6f3);
+  cursor: pointer;
+  line-height: 1.5;
+}
+.tier-combined-perk-fields .tier-privilege-visibility input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--theme-accent, #2f9b68);
+}
+html[data-theme] .tier-combined-card {
+  border-color: var(--theme-border);
+  background: var(--theme-surface-raised);
+}
+.tier-settings .tier-settings-actions { margin-top: 18px; }
+@media (max-width: 1100px) {
+  /* Higher specificity than the later-loaded ui-polish.css tablet grid rule. */
+  .member-workspace-panel > .tier-settings .tier-settings-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .member-workspace-panel > .tier-settings .tier-settings-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; }
+  .tier-combined-basics { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 390px) {
+  .tier-combined-perk-fields { grid-template-columns: minmax(0, 1fr); }
+}

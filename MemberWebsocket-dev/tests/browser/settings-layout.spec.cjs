@@ -218,3 +218,28 @@ for(const variant of [
   await expect(page.locator('#fixedTicketNotifySummary')).toContainText('09:30');
   expect(errors).toEqual([]);expect(host.sessions.get(info.testId).unexpected).toEqual([]);
 });
+
+test('unified membership tier editor retains correct columns after ui-polish.css',async({page},info)=>{
+  await page.route('https://**',route=>route.abort());
+  await page.goto(host.base+'/admin/?run='+info.testId);
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.locator('#memberTierSettingsTab').click();
+  const grid=page.locator('#tierSettingsForm .tier-settings-grid');
+  await expect(grid.locator('.tier-combined-card')).toHaveCount(4);
+  for(const width of [390,640,760,980,1100,1280]){
+    await page.setViewportSize({width,height:900});
+    const layout=await grid.evaluate(element=>{
+      const style=getComputedStyle(element);
+      const cards=[...element.querySelectorAll('.tier-combined-card')];
+      return {
+        display:style.display,
+        tracks:style.gridTemplateColumns.trim().split(/\s+/).length,
+        cardsInViewport:cards.every(card=>card.getBoundingClientRect().right<=window.innerWidth+1),
+      };
+    });
+    expect(layout.display,'grid display at '+width+'px').toBe('grid');
+    expect(layout.tracks,'tier card columns at '+width+'px').toBe(width<=1100?1:2);
+    expect(layout.cardsInViewport,'tier card overflow at '+width+'px').toBe(true);
+  }
+  expect(host.sessions.get(info.testId).unexpected).toEqual([]);
+});
