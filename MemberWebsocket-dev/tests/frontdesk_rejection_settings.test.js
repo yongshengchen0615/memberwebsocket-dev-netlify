@@ -134,7 +134,9 @@ test('AC-FD-REJ-TABS-001/002: rejection policy is a separately labelled, authent
  assert.match(admin,/if \(!hasRejectionSettings && selectedTab === 'rejectionSettings'\) selectTab\('line'\)/);
  assert.match(admin,/rejectionPanel\.append\(settings\)/);
  assert.doesNotMatch(admin,/content\.append\(settings\)/);
- assert.match(admin,/historyKeys\.has\(selectedTab\) \? loadHistory\(\) : Promise\.resolve\(\)/);
+ assert.match(admin,/historyKeys\.has\(selectedTab\) \? loadHistory\(\{ background: true \}\) : Promise\.resolve\(\)/);
+ assert.match(admin,/if \(historyKeys\.has\(selectedTab\)\) void loadHistory\(\)/,'manual refresh still reloads history');
+ assert.match(admin,/loadHistory\(\{ background: true \}\)/,'background history read remains scoped to the selected tab');
  assert.match(css,/\.frontdesk-rejection-list/);
  assert.match(css,/@media\(max-width:650px\)/);
 });

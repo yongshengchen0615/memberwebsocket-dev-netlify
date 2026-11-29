@@ -148,3 +148,46 @@ test('AC-FD-LINE-001: LINE settings follow one ordered track; only provider card
  assert.match(css,/\.frontdesk-settings \.frontdesk-preferences-form\s*\{\s*margin:\s*0/);
  assert.match(page,/frontdesk-staff-batch-tab-20261126-1/);
 });
+
+
+test('AC-FD-SYNC-001: background reconciliation does not lock or redraw unchanged settings',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  const page=read('admin/frontdesk-settings/frontdesk-settings-page.js');
+  assert.match(settings,/async function load\(\{ force = false, background = false \} = \{\}\)/);
+  assert.match(settings,/if \(!background\) \{\s*busy = true;\s*lock\(\)/);
+  assert.match(settings,/if \(background && \(dirty \|\| focusedEditor\)\)/);
+  assert.match(settings,/const changed = force \|\| next !== snapshot/);
+  assert.match(settings,/load\(\{ background: true \}\)/);
+  assert.match(page,/if \(status\.textContent\.startsWith\('目前無法重新確認權限'\)\)/);
+  assert.match(page,/reconcileTimer = window\.setInterval/,'continue checking revocation');
+});
+
+test('AC-FD-SYNC-002: history and person filters preserve user context during background updates',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  assert.match(settings,/historySnapshots\.get\(statusKey\)/);
+  assert.match(settings,/historyPanel\.contains\(document\.activeElement\)/);
+  assert.match(settings,/const staffSearch = staffPanel\.querySelector/);
+  assert.match(settings,/searchInput\.value = staffSearch/);
+  assert.match(settings,/filterSelect\.value = staffFilter/);
+  assert.match(settings,/showCategory\(selectedReasonCategory\)/);
+  assert.match(settings,/if \(force\) manualRefreshQueued = true/);
+  assert.match(settings,/void load\(\{ force: true \}\)/);
+});
+
+test('AC-FD-SYNC-003: stale background GETs are fenced across a committed write',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  assert.match(settings,/let mutationEpoch = 0/);
+  assert.match(settings,/mutationEpoch\+\+/);
+  assert.match(settings,/const readMutationEpoch = mutationEpoch/);
+  assert.match(settings,/readMutationEpoch !== mutationEpoch/);
+  assert.match(settings,/pending = null;\s*dirty = false;\s*mutationEpoch\+\+/);
+});
+
+test('AC-FD-SYNC-004: history cache is invalidated on foreground retry and heartbeat never supersedes it',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  assert.match(settings,/background && historyForegroundLoads/);
+  assert.match(settings,/historySnapshots\.delete\(statusKey\)/);
+  assert.match(settings,/delete historyPanel\.dataset\.renderedHistory/);
+  assert.match(settings,/historyPanel\.dataset\.renderedHistory === nextHistory/);
+  assert.match(settings,/finally \{\s*if \(!background\) historyForegroundLoads--/);
+});
