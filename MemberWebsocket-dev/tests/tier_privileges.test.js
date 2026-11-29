@@ -94,6 +94,16 @@ test('AC-010: ticket selection cap is enforced for direct booking benefit bindin
 });
 
 test('AC-009/010: member/admin APIs surface actionable validation errors', () => {
-  assert.match(api, /\["INVALID_ADVANCE_WINDOW",400/);
+  assert.doesNotMatch(api, /\["INVALID_ADVANCE_WINDOW",400/);
   assert.match(api, /\["TIER_TICKET_SELECTION_LIMIT_EXCEEDED",409/);
+});
+
+test('AC-011: new migration removes cross-setting validation while keeping actual booking-window guards', () => {
+  const updated=read('supabase/migrations/20261129143000_tier_booking_window_independent.sql');
+  assert.match(updated,/DROP TRIGGER IF EXISTS tier_window_tier_guard/);
+  assert.match(updated,/DROP TRIGGER IF EXISTS tier_window_booking_guard/);
+  assert.match(updated,/DROP FUNCTION IF EXISTS .*guard_tier_booking_window/);
+  assert.match(updated,/platform_private\.business_templates/);
+  assert.match(sql,/BOOKING_TOO_EARLY/);
+  assert.match(sql,/BOOKING_TOO_FAR/);
 });

@@ -69,5 +69,49 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
    assert.equal((await h.db.query('select count(*)::integer n from '+next+'.membership_tier_settings')).rows[0].n,4);
    assert.equal((await h.db.query("select count(*)::integer n from information_schema.columns where table_schema=$1 and column_name='activity_bonus_percent'",[next])).rows[0].n,1);
   });
+  // The original migration's guard remains tested above; now verify the
+  // follow-up upgrade independently on the same existing tenant/transactions.
+  const independent=fs.readFileSync(path.resolve(__dirname,
+    '../../../supabase/migrations/20261129143000_tier_booking_window_independent.sql'),'utf8');
+  await h.db.exec(independent);
+  await t.test('AC-011: low tier max and high merchant lead time both save, with actual booking guards intact',async()=>{
+    for(const schema of ['public',first]){
+      const rows=(await h.db.query(
+        "select tgname from pg_trigger tg join pg_class r on r.oid=tg.tgrelid join pg_namespace n on n.oid=r.relnamespace where n.nspname=$1 and tgname in ('tier_window_tier_guard','tier_window_booking_guard')",
+        [schema])).rows;
+      assert.equal(rows.length,0,'old validation trigger remains in '+schema);
+      assert.equal((await h.db.query(
+        "select count(*)::integer n from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace where ns.nspname=$1 and p.proname='guard_tier_booking_window'",
+        [schema])).rows[0].n,0);
+    }
+    await h.db.query("update public.membership_tier_settings set max_online_booking_days=3 where tier_key='general'");
+    await h.db.query('update public.booking_settings set min_advance_days=13 where id=1');
+    assert.equal((await h.db.query("select max_online_booking_days from public.membership_tier_settings where tier_key='general'")).rows[0].max_online_booking_days,3);
+    assert.equal((await h.db.query('select min_advance_days from public.booking_settings where id=1')).rows[0].min_advance_days,13);
+    const tiers=[
+      {tierKey:'general',requiredServiceMinutes:0,styleKey:'forest',maxOnlineBookingDays:2},
+      {tierKey:'silver',requiredServiceMinutes:60,styleKey:'ocean',maxOnlineBookingDays:4},
+      {tierKey:'gold',requiredServiceMinutes:120,styleKey:'gold',maxOnlineBookingDays:6},
+      {tierKey:'platinum',requiredServiceMinutes:180,styleKey:'platinum',maxOnlineBookingDays:8}
+    ];
+    await h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(tiers)]);
+    assert.equal((await h.db.query("select max_online_booking_days from public.membership_tier_settings where tier_key='general'")).rows[0].max_online_booking_days,2);
+    const fn=(await h.db.query("select pg_get_functiondef(p.oid) definition from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace where ns.nspname='public' and p.proname='enforce_booking_advance_window'")).rows[0].definition;
+    assert.match(fn,/BOOKING_TOO_EARLY/);
+    assert.match(fn,/BOOKING_TOO_FAR/);
+  });
+  await t.test('AC-012: future merchant blueprint cannot reintroduce cross-setting guard',async()=>{
+    const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
+    for(const name of ['tier_window_tier_guard','tier_window_booking_guard'])
+      assert.ok(!snapshot.triggers.some(t=>t.name===name),name);
+    assert.ok(!snapshot.functions.some(f=>f.name==='guard_tier_booking_window'));
+    assert.ok(snapshot.functions.some(f=>f.name==='enforce_booking_advance_window'));
+    assert.ok(snapshot.triggers.some(t=>t.name==='tier_ticket_selection_limit_guard'));
+    const merchant=(await h.approve('U'+'6'.repeat(32),'independent-new-'+random().slice(0,8))).runtime_schema;
+    const remaining=(await h.db.query(
+      "select count(*)::integer n from pg_trigger tg join pg_class r on r.oid=tg.tgrelid join pg_namespace ns on ns.oid=r.relnamespace where ns.nspname=$1 and tgname in ('tier_window_tier_guard','tier_window_booking_guard')",
+      [merchant])).rows[0].n;
+    assert.equal(remaining,0);
+  });
  }finally{await h.db.close();}
 });
