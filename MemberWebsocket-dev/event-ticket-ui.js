@@ -11,8 +11,8 @@
     type.textContent = options.fixed ? '固定票券' : types[ticket.ticketType] || '活動優惠券';
     const badge = document.createElement('span'); badge.className = 'event-ticket-state';
     if (/^[a-z-]+$/.test(options.stateClass || '')) badge.classList.add(options.stateClass);
-    badge.textContent = options.stateLabel || '活動票券'; head.append(type, badge);
-    const title = document.createElement('h3'); title.textContent = String(ticket.title || '活動票券');
+    badge.textContent = options.stateLabel || '票卷'; head.append(type, badge);
+    const title = document.createElement('h3'); title.textContent = String(ticket.title || '票卷');
     const copy = document.createElement('p'); copy.className = 'event-ticket-description';
     copy.textContent = String(ticket.description || '查看活動內容與使用說明。');
     const meta = document.createElement('div'); meta.className = 'event-ticket-meta';

@@ -28,9 +28,9 @@
     event: [
       { selector: '#membershipProgress', title: '確認會員資格', description: '部分活動依會員階級開放，先在這裡確認目前階級。' },
       { selector: '.event-toolbar', title: '查看活動狀態', description: '這裡會顯示目前開放的票券及已使用紀錄數量。' },
-      { selector: '#eventList .event-ticket button', title: '查看並使用活動票券', description: '「查看並使用」先開啟詳情，不會自動領取或核銷。請確認期間、會員階級與預約項目；領取後選擇已確認且符合條件的預約，最後按確認使用才會核銷。預約頁勾選未領取票券時，會先提醒勾選等於領取。' },
+      { selector: '#eventList .event-ticket button', title: '查看並使用票卷', description: '「查看並使用」先開啟詳情，不會自動領取或核銷。請確認期間、會員階級與預約項目；領取後選擇已確認且符合條件的預約，最後按確認使用才會核銷。預約頁勾選未領取票券時，會先提醒勾選等於領取。' },
       { selector: '#usedTicketHistory:not(.hidden)', title: '查詢核銷紀錄', description: '已使用的票券與結果保留在這裡。' },
-      { selector: '#emptyView:not(.hidden)', title: '尚無開放活動', description: '有新的活動票券時，會顯示在這個區域。' },
+      { selector: '#emptyView:not(.hidden)', title: '尚無開放活動', description: '有新的票卷時，會顯示在這個區域。' },
     ],
     calendar: [
       { selector: '#membershipProgress', title: '確認會員階級', description: '會員階級與累積服務時間會顯示在這裡。' },

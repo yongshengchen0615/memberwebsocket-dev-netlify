@@ -65,7 +65,7 @@
     const offers = Array.isArray(tier.offers) ? tier.offers : [];
     // Render two compact sections without hiding or truncating any offer.
     const categories = [
-      { kind: 'ticket', label: '活動票券', empty: '本月尚無活動票券' },
+      { kind: 'ticket', label: '票卷', empty: '本月尚無票卷' },
       { kind: 'activity', label: '會員活動', empty: '本月尚無會員活動' }
     ];
     for (const category of categories) {

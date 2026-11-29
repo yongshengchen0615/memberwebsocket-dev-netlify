@@ -213,7 +213,7 @@
   // Preserve every unrelated pending ticket and let the server validate ownership,
   // booking status, ticket eligibility and the optimistic booking version.
   async function bindEventTicket(bookingId, claimId) {
-    if (settings?.surface !== 'event') throw new Error('請從活動票券頁面操作。');
+    if (settings?.surface !== 'event') throw new Error('請從票卷頁面操作。');
     const id = String(bookingId || ''), ref = String(claimId || '');
     if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id) || !ref || ref.length > 120)
       throw new Error('預約或票券識別不正確，請重新整理。');
@@ -232,7 +232,7 @@
       }
       const allowed = (Array.isArray(detail?.options?.items) ? detail.options.items : [])
         .some(item => item.kind === 'event' && item.selectionId === ref && item.selectable);
-      if (!allowed) throw new Error('這筆預約已不符合活動票券使用條件，請重新整理。');
+      if (!allowed) throw new Error('這筆預約已不符合票卷使用條件，請重新整理。');
       const benefits = selections.filter(s => s.status === 'pending' && ['points', 'event'].includes(s.kind))
         .map(s => ({ kind: s.kind, id: s.id }));
       benefits.push({ kind: 'event', id: ref });

@@ -241,9 +241,9 @@
     const sections = [];
     if (groups.notices.length) sections.push(createCalendarDetailGroup('休假提醒', groups.notices, 'notice'));
     if (groups.availableActivities.length) sections.push(createCalendarDetailGroup('當日可用的會員活動', groups.availableActivities, 'available activities'));
-    if (groups.availableTickets.length) sections.push(createCalendarDetailGroup('當日可用的活動票券', groups.availableTickets, 'available tickets'));
+    if (groups.availableTickets.length) sections.push(createCalendarDetailGroup('當日可用的票卷', groups.availableTickets, 'available tickets'));
     if (groups.lockedActivities.length) sections.push(createCalendarDetailGroup('未解鎖的會員活動', groups.lockedActivities, 'locked activities'));
-    if (groups.lockedTickets.length) sections.push(createCalendarDetailGroup('未解鎖的活動票券', groups.lockedTickets, 'locked tickets'));
+    if (groups.lockedTickets.length) sections.push(createCalendarDetailGroup('未解鎖的票卷', groups.lockedTickets, 'locked tickets'));
     state.detailTrigger = trigger instanceof HTMLElement ? trigger : null;
     els.calendarDetailTitle.textContent = calendarDateLabel(isoDate);
     els.calendarDetailDate.textContent = groups.notices.length
@@ -289,7 +289,7 @@
     heading.className = 'calendar-detail-item-heading';
     const type = document.createElement('span');
     type.className = 'calendar-detail-type';
-    type.textContent = item.itemType === 'holiday' ? '休假提醒' : isManagedCalendarTicket(item) ? '活動票券' : '會員活動';
+    type.textContent = item.itemType === 'holiday' ? '休假提醒' : isManagedCalendarTicket(item) ? '票卷' : '會員活動';
     const title = document.createElement('h4');
     title.textContent = (isLocked ? '🔒 ' : '') + String(item.title || (item.itemType === 'holiday' ? '休假日' : '活動'));
     heading.append(type, title);

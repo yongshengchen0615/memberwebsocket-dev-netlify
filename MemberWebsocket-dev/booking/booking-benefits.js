@@ -17,7 +17,7 @@
   let currentServiceAmounts = new Map();
   let currentPartySize = 1;
   const selected = new Map();
-  const kinds = { points: '集點卡票券', event: '活動票券', calendar: '會員活動' };
+  const kinds = { points: '集點卡票券', event: '票卷', calendar: '會員活動' };
   const kindOrder = ['calendar', 'points', 'event'];
   const selectableKinds = new Set(['points', 'event']);
   const guidedTicketId = (() => {
@@ -252,7 +252,7 @@
     }
     if (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay) {
       input.checked = false;
-      state('ready', `活動票券每日最多可選 ${eventTicketMaxPerDay} 張。`);
+      state('ready', `票卷每日最多可選 ${eventTicketMaxPerDay} 張。`);
       render(renderedItems);
       return;
     }
@@ -292,7 +292,7 @@
     const rules=[
       allowed({kind:'calendar'})?'活動僅顯示':'',
       allowed({kind:'points'})?`集點卡票券單次 ${limitLabel(pointTicketMaxPerRedemption, '0 代表不限')}`:'',
-      allowed({kind:'event'})?`活動票券每日 ${limitLabel(eventTicketMaxPerDay, '0 代表不限')}`:'',
+      allowed({kind:'event'})?`票卷每日 ${limitLabel(eventTicketMaxPerDay, '0 代表不限')}`:'',
     ].filter(Boolean).join('；');
     state('ready', count
       ? `已選擇 ${count} 張票券；服務完成時由管理端重新驗證並核銷。`
@@ -307,8 +307,8 @@
       const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
-        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「本次可使用優惠」視窗勾選「' + String(owned.title || '活動票券') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
-        : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的活動票券。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
+        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「本次可使用優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
+        : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));
     const list = el('bookingBenefitsList');

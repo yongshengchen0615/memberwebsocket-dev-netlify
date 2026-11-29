@@ -375,7 +375,7 @@
 
   async function claimEventTicket(config, idToken, eventTicketId) {
     const endpoint = String(config.supabaseFunctionUrl || '').trim();
-    if (!endpoint) throw clientError('CONFIG_INVALID', '活動票券服務設定不完整。');
+    if (!endpoint) throw clientError('CONFIG_INVALID', '票卷服務設定不完整。');
     const body = {
       action: 'user.booking.event-ticket.claim',
       clientType: 'booking',
@@ -384,7 +384,7 @@
     };
     return postJson(endpoint, config,
       window.TestModeClient?.payload ? window.TestModeClient.payload(body) : body,
-      '活動票券領取', { write: true });
+      '票卷領取', { write: true });
   }
 
   // Reuse the booking session, timeout handling, and merchant-scoped request path.

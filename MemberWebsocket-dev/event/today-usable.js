@@ -55,8 +55,8 @@
       badge.dataset.remainingTodayCount=String(remainingTodayCount);
       badge.dataset.maxTicketsPerDay=String(maxTickets);
       badge.title=maxTickets===0
-        ? `今日已使用 ${usedTodayCount} 張，每日上限不限；目前持有 ${availableCount} 張可用活動票券。`
-        : `今日已使用 ${usedTodayCount} 張，每日上限 ${maxTickets} 張，剩餘額度 ${remainingTodayCount} 張；目前持有 ${availableCount} 張可用活動票券。`;
+        ? `今日已使用 ${usedTodayCount} 張，每日上限不限；目前持有 ${availableCount} 張可用票卷。`
+        : `今日已使用 ${usedTodayCount} 張，每日上限 ${maxTickets} 張，剩餘額度 ${remainingTodayCount} 張；目前持有 ${availableCount} 張可用票卷。`;
       badge.classList.remove('is-error');
     }catch(error){
       if(!current())return;
