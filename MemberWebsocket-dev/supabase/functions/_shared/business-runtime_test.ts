@@ -6,6 +6,12 @@ const ownerA='U'+'a'.repeat(32),ownerB='U'+'b'.repeat(32);
 const token=(sub:string)=>'e30.'+btoa(JSON.stringify({sub}))+'.signature';
 const a={id:'10000000-0000-4000-8000-000000000001',slug:'merchant-a',name:'A',status:'active',runtime_schema:'business_'+'a'.repeat(32),owner_line_user_id:ownerA,owner_qualification_status:'approved',admin_access_revoked_before:null,features:{membership:true,points:true,booking:true},line_config:{},credentials_configured:false};
 const b={...a,id:'20000000-0000-4000-8000-000000000002',slug:'merchant-b',name:'B',runtime_schema:'business_'+'b'.repeat(32),owner_line_user_id:ownerB};
+Deno.test('Connection AC-003: server database clients do not retain unused auth refresh intervals',async()=>{
+ const db=createClient('https://runtime-fixture.supabase.co','synthetic-service');
+ // Deno's resource sanitizer catches an auth refresh interval left alive.
+ // This server client uses its service key and has no user refresh session.
+ assert((await db.auth.getSession()).data.session===null);
+});
 // Only the LINE transport is stubbed; businessHandler uses the real verifier.
 const verified=(init?:RequestInit)=>{
  const body=new URLSearchParams(init?.body as string),idToken=body.get('id_token')||'';
@@ -332,6 +338,33 @@ Deno.test('#124 session identity does not depend on readable optional Messaging 
   context.module_line.calendar.credentialsConfigured=true;
   const result=await call('user.calendar.session.claim',issue('2020000004'),'LINE_CALENDAR_CHANNEL_ID');
   assert(result.status===200,'an unused Messaging secret must not block session verification: '+JSON.stringify(result));
+ });
+});
+
+Deno.test('Connection AC-001/002: read-only monthly catalogue verifies identity without loading unused Messaging credentials',async()=>{
+ await liffIdentityFixture(async({context,issue,call}:any)=>{
+  context.module_line.membership.credentialsConfigured=true;
+  context.module_line.membership.notifications={member:{mode:'custom'}};
+  const result=await call('user.member.monthly-tier-benefits',issue('2020000001'),'LINE_MEMBER_CHANNEL_ID','member-profile-api',{clientType:'member'});
+  assert(result.status===200,'unused Messaging credentials must not block the read-only catalogue: '+JSON.stringify(result));
+  assert(result.body.actor===ownerA);assert(result.body.channel==='2020000001');
+  // The optimization is an endpoint/action pair, not a global secret bypass.
+  const bootstrap=await call('user.member.bootstrap',issue('2020000001'),'LINE_MEMBER_CHANNEL_ID','member-profile-api',{clientType:'member'});
+  assert(bootstrap.status===503,'membership bootstrap retains the existing credential path');
+  const other=await call('user.member.monthly-tier-benefits',issue('2020000001'),'LINE_MEMBER_CHANNEL_ID','api',{clientType:'member'});
+  assert(other.status===503,'other endpoints retain their existing credential path');
+ });
+});
+
+Deno.test('Connection AC-002/003: monthly optimization retains forged-token, revoked-feature and suspended-tenant denial',async()=>{
+ await liffIdentityFixture(async({context,issue,call}:any)=>{
+  const valid=issue('2020000001');
+  const forged=valid.replace('signature','forged');
+  assert((await call('user.member.monthly-tier-benefits',forged,'LINE_MEMBER_CHANNEL_ID','member-profile-api')).status===401);
+  context.features.membership=false;
+  assert((await call('user.member.monthly-tier-benefits',valid,'LINE_MEMBER_CHANNEL_ID','member-profile-api')).status===403);
+  context.features.membership=true;context.status='suspended';
+  assert((await call('user.member.monthly-tier-benefits',valid,'LINE_MEMBER_CHANNEL_ID','member-profile-api')).status===403);
  });
 });
 Deno.test('#124 shared foundation leaves requests without a LINE audience to the endpoint authentication contract',async()=>{
