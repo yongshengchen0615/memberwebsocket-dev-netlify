@@ -6,6 +6,71 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const load = () => import('../supabase/functions/_shared/monthly-tier-benefits.mjs');
+const { loadCatalogue, database: catalogueDatabase } = require('./helpers/monthly-catalogue.cjs');
+
+test('Connection AC-001: monthly catalogue reads tiers once without loading private service totals', async () => {
+  const api = await loadCatalogue();
+  const db = catalogueDatabase({ serviceTotal: 9999 });
+  const result = await api.monthlyTierBenefits(db, { id: 'member-a' });
+  assert.equal(result.tiers.length, 4);
+  assert.deepEqual(db.calls.sort(), ['calendar_items', 'event_tickets', 'membership_tier_settings']);
+});
+
+test('Connection AC-002: monthly catalogue preserves labels, styles, privileges and all published offers', async () => {
+  const api = await loadCatalogue();
+  const rows = {
+    membership_tier_settings: [
+      { tier_key: 'general', tier_label: ' 銅級自訂 ', style_key: 'rose', required_service_minutes: 0,
+        show_monthly_privileges: false, usable_tickets_per_booking: 8 },
+      { tier_key: 'gold', tier_label: '金級自訂', style_key: 'ocean', required_service_minutes: 60,
+        usable_tickets_per_booking: 3, max_online_booking_days: 20, activity_bonus_percent: 5, activity_bonus_points: 2 },
+    ],
+    event_tickets: [{ id: 'ticket-a', title: '通用券', ticket_type: 'coupon', status: 'active', allowed_tier_keys: ['general'] }],
+    calendar_items: [{ id: 'activity-a', title: '金級活動', item_type: 'event', status: 'active', starts_on: '2026-11-15', allowed_tier_keys: ['gold'] }],
+  };
+  const db = catalogueDatabase({ rows, errorTable: 'member_service_minute_totals' });
+  const result = JSON.parse(JSON.stringify(await api.monthlyTierBenefits(db, { id: 'member-a' })));
+  assert.equal(result.month, '2026-11');
+  assert.equal(result.tiers[0].label, '銅級自訂');
+  assert.equal(result.tiers[0].styleKey, 'rose');
+  assert.equal(result.tiers[0].privileges, null);
+  assert.deepEqual(result.tiers[2].privileges, { usableTicketsPerBooking: 3, maxOnlineBookingDays: 20, activityBonusPercent: 5, activityBonusPoints: 2 });
+  assert.deepEqual(result.tiers.map(tier => tier.offers.map(offer => offer.title).sort()), [
+    ['通用券'], ['通用券'], ['通用券', '金級活動'], ['通用券', '金級活動'],
+  ]);
+});
+
+test('Connection AC-003: monthly reads remain concurrent, fresh and scoped to each business client', async () => {
+  const api = await loadCatalogue();
+  const db = catalogueDatabase({ hold: () => true });
+  const pending = api.monthlyTierBenefits(db, { id: 'member-a' });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.deepEqual(db.calls.sort(), ['calendar_items', 'event_tickets', 'membership_tier_settings']);
+  db.releases.forEach(release => release());
+  await pending;
+  const rows = { membership_tier_settings: [{ tier_key: 'general', tier_label: '商家A', style_key: 'rose' }] };
+  assert.equal((await api.monthlyTierBenefits(catalogueDatabase({ rows }), {})).tiers[0].label, '商家A');
+  rows.membership_tier_settings[0].tier_label = '商家A更新';
+  assert.equal((await api.monthlyTierBenefits(catalogueDatabase({ rows }), {})).tiers[0].label, '商家A更新');
+  const other = { membership_tier_settings: [{ tier_key: 'general', tier_label: '商家B' }] };
+  assert.equal((await api.monthlyTierBenefits(catalogueDatabase({ rows: other }), {})).tiers[0].label, '商家B');
+});
+
+test('Connection AC-003: failed catalogue dependencies still reject and profile totals remain authoritative', async () => {
+  const api = await loadCatalogue();
+  for (const errorTable of ['membership_tier_settings', 'event_tickets', 'calendar_items']) {
+    await assert.rejects(api.monthlyTierBenefits(catalogueDatabase({ errorTable }), {}), {
+      code: errorTable === 'membership_tier_settings' ? 'DATABASE_ERROR' : 'MONTHLY_TIER_OFFERS_UNAVAILABLE',
+    });
+  }
+  const db = catalogueDatabase({ serviceTotal: 70, rows: { membership_tier_settings: [
+    { tier_key: 'general', required_service_minutes: 0 }, { tier_key: 'gold', required_service_minutes: 60 },
+  ] } });
+  const profile = await api.profileFor(db, { id: 'member-a' });
+  assert.equal(profile.serviceMinutesTotal, 70);
+  assert.equal(profile.tierKey, 'gold');
+  assert.ok(db.calls.includes('member_service_minute_totals'));
+});
 
 test('AC-001: current month is calculated in Asia/Taipei, not server UTC', async () => {
   const { currentTaipeiMonth } = await load();
@@ -359,12 +424,14 @@ test('AC-018: monthly tier names/styles follow tenant membership card settings, 
   assert.equal(malicious.tiers[2].label.length,40);
   assert.equal(malicious.tiers[2].styleKey,'forest');
   assert.equal(malicious.tiers.length,4);
-  const api=fs.readFileSync(path.join(__dirname,'..','supabase/functions/member-profile-api/index.ts'),'utf8');
-  assert.match(api,/profileFor\(supabase, member, true\)/);
-  assert.match(api,/tierPresentations: settings\.map/);
-  assert.match(api,/tierSettings: Array\.isArray\(viewerProfile\.tierPresentations\)/);
-  const section=api.slice(api.indexOf('async function monthlyTierBenefits('),api.indexOf("serveBusiness('member-profile-api'"));
-  assert.doesNotMatch(section,/tierSettings\(supabase\)/,'monthly endpoint should reuse already loaded membership-card tier settings');
+  // Exercise the endpoint instead of requiring the former full-profile call:
+  // it must retain the same card presentation and query settings only once.
+  const api = await loadCatalogue();
+  const db = catalogueDatabase({ rows: { membership_tier_settings: custom } });
+  const catalogue = await api.monthlyTierBenefits(db, { id: 'member-a' });
+  assert.deepEqual(Array.from(catalogue.tiers, tier => tier.label), custom.map(t => t.tier_label));
+  assert.deepEqual(Array.from(catalogue.tiers, tier => tier.styleKey), custom.map(t => t.style_key));
+  assert.equal(db.calls.filter(name => name === 'membership_tier_settings').length, 1);
 });
 
 test('AC-019: all 10 monthly tier palettes are exactly the member-card palettes', () => {
