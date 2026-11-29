@@ -139,6 +139,11 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
       tier_key: asText(row.tier_key, 20),
       tier_label: asText(row.tier_label, 40),
       style_key: asText(row.style_key, 24),
+      show_monthly_privileges: row.show_monthly_privileges !== false,
+      usable_tickets_per_booking: Number(row.usable_tickets_per_booking || 0),
+      max_online_booking_days: Number(row.max_online_booking_days || 0),
+      activity_bonus_percent: Number(row.activity_bonus_percent || 0),
+      activity_bonus_points: Number(row.activity_bonus_points || 0),
     })) } : {}),
     tierProgress: {
       serviceMinutesTotal: total,

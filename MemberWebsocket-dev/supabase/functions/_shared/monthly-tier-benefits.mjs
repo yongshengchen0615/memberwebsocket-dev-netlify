@@ -51,6 +51,11 @@ function tierKeys(row, allWhenEmpty) {
   return MONTHLY_TIERS.slice(firstEligibleIndex).map((tier) => tier.key);
 }
 
+function privilegeNumber(value, maximum) {
+  const number = Number(value ?? 0);
+  return Number.isInteger(number) && number >= 0 && number <= maximum ? number : 0;
+}
+
 function isCalendarTicketMirror(row) {
   if (row.source_event_ticket_id) return true;
   try {
@@ -90,6 +95,13 @@ export function buildMonthlyTierOverview({
       ...tier,
       label: name || tier.label,
       styleKey: VALID_CARD_STYLES.has(style) ? style : 'forest',
+      // Presentation is per merchant/tier. Never change booking or reward enforcement.
+      privileges: setting?.show_monthly_privileges === false ? null : {
+        usableTicketsPerBooking: privilegeNumber(setting?.usable_tickets_per_booking, 50),
+        maxOnlineBookingDays: privilegeNumber(setting?.max_online_booking_days, 365),
+        activityBonusPercent: privilegeNumber(setting?.activity_bonus_percent, 100),
+        activityBonusPoints: privilegeNumber(setting?.activity_bonus_points, 50),
+      },
       offers: [],
     };
   });

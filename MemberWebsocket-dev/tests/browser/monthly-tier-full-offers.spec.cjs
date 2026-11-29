@@ -97,3 +97,43 @@ for (const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light'],[1280,'da
     expect(styles.every(x=>x.border==='solid'&&x.radius==='10px')).toBe(true);
   });
 }
+
+for (const width of [390,1280]) {
+  test('AC-027: tier privileges render or hide per tier without changing monthly offers at '+width+'px',async({page})=>{
+    await page.setViewportSize({width,height:820});
+    await page.setContent(html);
+    await page.addStyleTag({content:fs.readFileSync(path.join(__dirname,'../../member/monthly-tier-benefits.css'),'utf8')});
+    await page.evaluate(()=>{
+      window.__monthlyRequests=0;
+      window.MemberSystem={request:async()=>{
+        window.__monthlyRequests++;
+        return {month:'2026-11',tiers:[
+          {key:'general',label:'銅級會員',styleKey:'forest',
+            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:45,activityBonusPercent:25,activityBonusPoints:2},
+            offers:[{kind:'ticket',title:'銅級券',startsOn:'2026-11-01'}]},
+          {key:'silver',label:'銀級會員',styleKey:'ocean',privileges:null,
+            offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-10'}]}
+        ]};
+      }};
+    });
+    await page.addScriptTag({content:source});
+    await page.evaluate(()=>window.MemberMonthlyTierBenefits.bind(
+      document.querySelector('[data-member-monthly-tier-widget]'),
+      {supabaseUrl:'https://example.supabase.co',business:'qa'},'test-token',
+      {lineUserId:'qa-member',tierKey:'general',status:'active',membershipRequired:false,profileComplete:true},'member'));
+    await page.locator('summary').click();
+    await expect(page.locator('.member-monthly-privilege-title')).toHaveText('階級特權');
+    await expect(page.locator('.member-monthly-privilege-item dt')).toHaveText([
+      '每筆預約可用票券','最遠線上預約','會員活動服務時數加成','會員活動額外獎勵點數'
+    ]);
+    await expect(page.locator('.member-monthly-privilege-item dd')).toHaveText([
+      '依店家共用上限','45 天','+25%','+2 點'
+    ]);
+    await expect(page.locator('.member-monthly-offer-title')).toHaveText('銅級券');
+    await page.locator('[data-tier-key="silver"].member-monthly-tab').click();
+    await expect(page.locator('.member-monthly-privilege-group')).toHaveCount(0);
+    await expect(page.locator('.member-monthly-offer-title')).toHaveText('銀級活動');
+    expect(await page.evaluate(()=>window.__monthlyRequests)).toBe(1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  });
+}
