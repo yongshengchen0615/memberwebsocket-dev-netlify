@@ -32,7 +32,7 @@ test('losing membership clears stored friend rows, lookup and share link immedia
 
 async function page(booking=false,url='https://example.test/member/#friend=BBBB000000'){
   const dom=new JSDOM(
-    '<main id="'+(booking?'bookingView':'memberView')+'"><div id="memberPass"></div><p id="bookingNotice"></p><fieldset class="booking-contact-fieldset"><div id="bookingRecipientHost"></div></fieldset></main>',
+    '<main id="'+(booking?'bookingView':'memberView')+'"><div id="memberPass"></div><p id="bookingNotice"></p><fieldset class="booking-contact-fieldset"><div id="bookingRecipientHost"></div></fieldset>'+(booking?'<select id="bookingPartySize"><option value="1">1</option><option value="2">2</option></select><div id="participantCardList"><details class="participant-card" data-participant-index="0"><div class="participant-card-body"><label class="participant-technician-field">預約技師</label></div></details></div>':'')+'</main>',
     {pretendToBeVisual:true,runScripts:'outside-only',url}
   );
   const w=dom.window,calls=[];
@@ -201,26 +201,123 @@ test('changing friend input invalidates only the pending friend request',async()
   }finally{dom.window.close();}
 });
 
-test('booking lists only accepted friends and editing fixes the original recipient',async()=>{
+test('booking shows friend selector below the first technician only when an accepted friend exists',async()=>{
   const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
   try{
-    assert.equal(w.document.querySelector('#friendBookingRecipient').options.length,1);
-    assert.equal(w.document.getElementById('friendBookingRecipient').closest('.booking-contact-fieldset')!==null,true);
-    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'}]);
-    ready();
-    await tick();
+    const panel=w.document.getElementById('friendsPanel');
     const select=w.document.getElementById('friendBookingRecipient');
-    select.value='BBBB';
-    select.dispatchEvent(new w.Event('change'));
+    const actions=w.document.getElementById('bookingRecipientActions');
+    const help=w.document.getElementById('bookingRecipientHelp');
+    assert.ok(panel.closest('.participant-card-body'),'friend selector must be in the participant card');
+    assert.equal(panel.previousElementSibling.classList.contains('participant-technician-field'),true);
+    assert.equal(panel.closest('.booking-contact-fieldset'),null);
+    assert.equal(select.options.length,1,'pending invitations cannot be selected');
+    assert.equal(panel.hidden,true,'no accepted friend means no friend-booking controls');
+
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'}]);
+    ready();await tick();
+    assert.equal(select.options.length,2);
+    assert.equal(panel.hidden,false,'accepted friends expose the recipient selector');
+    assert.equal(actions.hidden,true,'self booking does not show friend-management buttons');
+    assert.equal(help.hidden,true,'self booking does not show friend-booking explanation');
+
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
     assert.equal(w.MemberFriends.selected(),'BBBB');
-    w.MemberFriends.lock('BBBB','王○');
-    await tick();
+    assert.equal(actions.hidden,false,'friend booking exposes management buttons');
+    assert.equal(help.hidden,false,'friend booking exposes explanation');
+
+    select.value='';select.dispatchEvent(new w.Event('change'));
+    assert.equal(actions.hidden,true);
+    assert.equal(help.hidden,true);
+    w.MemberFriends.lock('BBBB','王○');await tick();
     assert.equal(select.disabled,true);
     assert.equal(select.value,'BBBB');
-    w.MemberFriends.clear();
-    await tick();
+    assert.equal(actions.hidden,false,'editing existing friend booking retains context');
+    w.MemberFriends.clear();await tick();
     assert.equal(select.disabled,false);
     assert.equal(w.MemberFriends.selected(),'');
+    assert.equal(actions.hidden,true);
+  }finally{dom.window.close();}
+});
+
+test('booking friend controls disappear when acceptance is revoked or party size exceeds one',async()=>{
+  const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
+  try{
+    const panel=w.document.getElementById('friendsPanel');
+    const select=w.document.getElementById('friendBookingRecipient');
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'}]);
+    ready();await tick();
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
+    const party=w.document.getElementById('bookingPartySize');
+    party.value='2';
+    w.MemberFriends.syncBookingVisibility();
+    assert.equal(panel.hidden,true,'friend booking is single-person only');
+    assert.equal(select.value,'');
+    assert.equal(w.MemberFriends.selected(),'','switching to multi-person booking must clear the recipient');
+
+    party.value='1';w.MemberFriends.syncBookingVisibility();
+    assert.equal(panel.hidden,false);
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'pending'}]);
+    ready();await tick();
+    assert.equal(panel.hidden,true,'pending friends do not enable booking');
+    assert.equal(select.options.length,1);
+  }finally{dom.window.close();}
+});
+
+
+test('revoked friend is never silently submitted as self while the selector is hidden',async()=>{
+  const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
+  try{
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'}]);
+    ready();await tick();
+    const select=w.document.getElementById('friendBookingRecipient');
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
+    assert.equal(w.MemberFriends.selected(),'BBBB');
+
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'pending'}]);
+    ready();await tick();
+    const warning=w.document.getElementById('bookingRecipientResetWarning');
+    assert.ok(warning);
+    assert.equal(w.document.getElementById('friendsPanel').hidden,true,'zero accepted friends hides only friend actions');
+    assert.equal(select.value,'');
+    assert.equal(w.MemberFriends.selected(),'');
+    assert.equal(warning.hidden,false,'revocation warning must stay visible outside the friend panel');
+    assert.equal(warning.closest('#friendsPanel'),null);
+    assert.match(warning.textContent,/已不在有效好友名單|改為本人預約/);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),true);
+
+    const sent=[];
+    w.BookingSystem.request=async(...args)=>{sent.push(args);return {};};
+    w.eval(fs.readFileSync(path.resolve(__dirname,'../../booking/group-booking.js'),'utf8'));
+    await assert.rejects(
+      w.BookingSystem.request({},'member','verified','user.booking.create',{}),
+      error=>error.code==='BOOKING_RECIPIENT_RECONFIRM'
+    );
+    assert.equal(sent.length,0,'no booking write is allowed until the member acknowledges the changed recipient');
+
+    warning.querySelector('#confirmBookingRecipientReset').click();
+    assert.equal(warning.hidden,true);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),false);
+  }finally{dom.window.close();}
+});
+
+test('revoking one of two accepted friends leaves the warning visible until another friend is chosen',async()=>{
+  const {dom,w,setFriends,ready}=await page(true,'https://example.test/booking/');
+  try{
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'accepted'},{memberCode:'CCCC',displayName:'陳○',status:'accepted'}]);
+    ready();await tick();
+    const select=w.document.getElementById('friendBookingRecipient');
+    select.value='BBBB';select.dispatchEvent(new w.Event('change'));
+    setFriends([{memberCode:'BBBB',displayName:'王○',status:'pending'},{memberCode:'CCCC',displayName:'陳○',status:'accepted'}]);
+    ready();await tick();
+    const warning=w.document.getElementById('bookingRecipientResetWarning');
+    assert.equal(w.document.getElementById('friendsPanel').hidden,false,'remaining accepted friend keeps selector available');
+    assert.equal(warning.hidden,false);
+    assert.equal(w.MemberFriends.recipientNeedsReview(),true);
+    select.value='CCCC';select.dispatchEvent(new w.Event('change'));
+    assert.equal(warning.hidden,true,'explicit choice of a valid friend clears the warning');
+    assert.equal(w.MemberFriends.selected(),'CCCC');
+    assert.equal(w.MemberFriends.recipientNeedsReview(),false);
   }finally{dom.window.close();}
 });
 

@@ -199,14 +199,30 @@ for(const group of [false,true])test('review: open '+(group?'group':'single')+' 
 });
 test('review: friend booking help exposes only granted ticket/point rewards and restores on regrant',async()=>{
  const h=await memberGrantFixture({booking:true,membership:true});try{
+  // The friend-only help must be tested after a server-accepted recipient is selected.
+  // Preserve the real business-grant fetch while stubbing only the friend-list response.
+  h.config.supabaseUrl='https://fixture.supabase.co'; // Friend API uses the project root; the grant fixture otherwise only sets its function URL.
+  const originalFetch=h.w.fetch;
+  h.w.fetch=async(url,init)=>{
+   const action=JSON.parse(init?.body||'{}').action;
+   if(action==='member.friend.list')return {ok:true,json:async()=>({ok:true,data:{friends:[{memberCode:'FRIEND-OK',displayName:'好友',status:'accepted'}],receivedBookings:[]}})};
+   return originalFetch(url,init);
+  };
   h.w.BookingSystem={getSession:()=>({config:h.config,idToken:'synthetic'})};
   h.w.eval(fs.readFileSync(path.join(root,'friends.js'),'utf8'));
   h.w.dispatchEvent(new h.w.CustomEvent('booking:member-loaded',{detail:{profile:{lineUserId:'synthetic',memberCode:'M',profileComplete:true}}}));await tick();
   const visible=node=>node.nodeType===3?node.textContent:h.w.getComputedStyle(node).display==='none'?'':Array.from(node.childNodes,visible).join('');
   const help=h.d.querySelector('.booking-recipient-help');
-  assert.ok(help);assert.doesNotMatch(visible(help),/點數|集點|票券/);
+  const recipient=h.d.getElementById('friendBookingRecipient');
+  assert.ok(help);
+  assert.equal(recipient.options.length,2,'a server-accepted friend is selectable');
+  assert.equal(help.hidden,true,'self booking does not reveal friend-specific explanations');
+  recipient.value='FRIEND-OK';
+  recipient.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  assert.equal(help.hidden,false,'friend booking reveals the explanation');
+  assert.doesNotMatch(visible(help),/點數|集點|票券/,'disabled rewards remain hidden');
   await h.change({booking:true,membership:true,points:true});
-  assert.match(visible(help),/點數|集點/);
+  assert.match(visible(help),/點數|集點/,'regrant reveals applicable reward details to friend booking only');
  }finally{h.close();}
 });
 test('AC-MEMBER-002: calendar-only empty and error states never advertise disabled tickets or points',async()=>{

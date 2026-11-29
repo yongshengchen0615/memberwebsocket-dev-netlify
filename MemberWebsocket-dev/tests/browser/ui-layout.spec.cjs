@@ -25,6 +25,10 @@ test.beforeAll(async()=>{
      document.querySelector('.account-menu>span')?.replaceChildren('測試會員・長姓名排版驗證');
      if('${v}'==='member')window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile}}));
      if('${v}'==='booking'){
+      // Mirror the first group participant card: the real booking renderer creates it before the friend selector mounts.
+      const firstCard=document.createElement('div');firstCard.id='participantCardList';
+      firstCard.innerHTML='<details class="participant-card" data-participant-index="0" open><div class="participant-card-body"><label class="participant-technician-field"><span>預約技師</span><select><option value="">現場安排</option></select></label></div></details>';
+      document.querySelector('.service-picker-fieldset')?.before(firstCard);
       window.dispatchEvent(new CustomEvent('booking:member-loaded',{detail:{profile}}));BookingBenefits.start(config,'fixture');
       document.getElementById('appointmentPanel').classList.remove('hidden');
      }
@@ -52,9 +56,12 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
   if(surface==='booking'){
    // Layout fixture reveals the final dialog; the separate booking flow E2E tests real navigation.
    await expect(page.locator('#bookingBenefitModal')).toBeHidden();
-   await expect(page.locator('.booking-contact-fieldset #friendBookingRecipient')).toBeVisible();
+   await expect(page.locator('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field + #friendsPanel #friendBookingRecipient')).toBeVisible();
+   await expect(page.locator('#bookingRecipientActions')).toBeHidden();
    await page.locator('#friendBookingRecipient').selectOption('FRIEND-00002');
    expect(await page.evaluate(()=>MemberFriends.selected())).toBe('FRIEND-00002');
+   await expect(page.locator('#bookingRecipientActions')).toBeVisible();
+   await expect(page.locator('#bookingRecipientHelp')).toBeVisible();
    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }
