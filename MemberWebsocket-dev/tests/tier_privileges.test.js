@@ -91,3 +91,8 @@ test('AC-010: ticket selection cap is enforced for direct booking benefit bindin
   assert.match(sql, /TIER_TICKET_SELECTION_LIMIT_EXCEEDED/);
   assert.match(sql, /'pending','redeemed','applied'/);
 });
+
+test('AC-009/010: member/admin APIs surface actionable validation errors', () => {
+  assert.match(api, /\["INVALID_ADVANCE_WINDOW",400/);
+  assert.match(api, /\["TIER_TICKET_SELECTION_LIMIT_EXCEEDED",409/);
+});
