@@ -79,8 +79,10 @@ test('AC-GIFT-HISTORY: transferred claims are read from sender-only ledger and n
   assert.match(api, /receiver:members!event_ticket_transfers_receiver_member_id_fkey\(display_name\)/);
   assert.match(api, /claim: \{ claimId:String\(row\.claim_id\),eventTicketId:String\(row\.event_ticket_id\),status:"transferred" \}/);
   assert.match(api, /transferredOut:true/);
+  const policy = read('supabase/functions/_shared/tier-visibility.ts');
+  assert.match(policy, /row\.referral_source_event_ticket_id/);
   assert.match(api, /history:true/);
-  assert.match(api, /if \(!claimRow\) return \[\];/);
+  assert.match(api, /if \(!claimRow && !shouldPreviewUnissuedHigherTierTicket\(row,profile\.tierKey,today\)\) return \[\];/);
   assert.match(api, /usedTickets:ticketHistory/);
   assert.match(eventApp, /\.filter\(\(offer\) => !offer\.transferredOut\)/);
   assert.match(eventApp, /offer\.transferredOut \? '已轉贈 · 點擊查看紀錄'/);

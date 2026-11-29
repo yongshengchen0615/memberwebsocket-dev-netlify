@@ -116,3 +116,33 @@ test('AC-EVENT-GROUP-004..005: realtime tier changes reclassify cards without st
   await expect(page.locator('.event-offer-group--locked .event-ticket')).toHaveCount(1);
   await expect(page.locator('.event-offer-group--locked')).toContainText('政策尚未解鎖券');
 });
+
+
+test('AC-EVENT-PREVIEW-004: unissued higher-tier preview is visible but cannot be redeemed or transferred',async({page})=>{
+  const errors=[];page.on('pageerror',(error)=>errors.push(error.message));
+  await page.goto(base+'/');
+  await page.waitForFunction(()=>typeof window.__realtime==='function');
+  await page.evaluate(async()=>{
+    const reference=window.__offers.find(offer=>offer.ticket.eventTicketId==='GOLD');
+    window.__offers.push({
+      ...reference,
+      ticket:{...reference.ticket,eventTicketId:'PREVIEW',title:'尚未領取的白金限定券',allowedTierLabels:['白金會員']},
+      claim:null,locked:true,tierEligible:false,lockReason:'需符合白金會員',
+      canClaim:false,canUse:false,eligibleBookings:[]
+    });
+    await window.__realtime();
+  });
+  const available=page.locator('#eventList .event-offer-group--available');
+  const locked=page.locator('#eventList .event-offer-group--locked');
+  await expect(locked.locator('.event-ticket')).toHaveCount(3);
+  await expect(locked).toContainText('尚未領取的白金限定券');
+  await expect(available).not.toContainText('尚未領取的白金限定券');
+  const card=locked.locator('.event-ticket').filter({hasText:'尚未領取的白金限定券'});
+  await expect(card.getByRole('button',{name:'查看解鎖條件'})).toBeVisible();
+  await expect(card.getByRole('button',{name:'使用票券'})).toHaveCount(0);
+  await expect(card.getByRole('button',{name:'轉贈好友'})).toHaveCount(0);
+  await card.getByRole('button',{name:'查看解鎖條件'}).click();
+  await expect(page.locator('#ticketModalStatus')).toContainText('白金會員');
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+  expect(errors).toEqual([]);
+});
