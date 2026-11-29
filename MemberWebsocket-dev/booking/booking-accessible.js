@@ -90,7 +90,7 @@
       headingCopy.className = 'snapshot-overview-heading-copy';
       const kind = document.createElement('span');
       kind.className = 'snapshot-overview-kind';
-      kind.textContent = item.kind === 'points' ? '集點卡票券' : '活動票券';
+      kind.textContent = item.kind === 'points' ? '集點卡票券' : '票卷';
       const title = document.createElement('h4');
       title.textContent = String(item.title || '可用票券');
       headingCopy.append(kind, title);

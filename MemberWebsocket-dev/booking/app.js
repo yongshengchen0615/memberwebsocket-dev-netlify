@@ -1030,7 +1030,7 @@
 
   function bookingBenefitPresentation(benefit) {
     const kind = String(benefit?.kind || '');
-    const kindLabel = kind === 'points' ? '集點卡票券' : kind === 'event' ? '活動票券' : '預約票券';
+    const kindLabel = kind === 'points' ? '集點卡票券' : kind === 'event' ? '票卷' : '預約票券';
     let sourceTitle = String(benefit?.cardTitle || '').trim();
     let ticketTitle = String(benefit?.title || '可用權益').trim() || '可用權益';
 

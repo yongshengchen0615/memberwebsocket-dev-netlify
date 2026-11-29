@@ -46,9 +46,9 @@
       state.config = await window.MemberSystem.loadConfig();
       startLoginProgress('正在驗證 LINE 身分…', 48);
       state.idToken = await window.MemberSystem.signIn(state.config, 'event');
-      startLoginProgress('正在同步活動票券…', 92);
+      startLoginProgress('正在同步票卷…', 92);
       await loadOffers(false);
-      await completeLoginProgress('活動票券已準備完成');
+      await completeLoginProgress('票卷已準備完成');
       setView('event');
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile } }));
       window.MemberSystem.subscribeRealtime(state.config, 'event', () => {
@@ -59,8 +59,8 @@
   }
 
   async function loadOffers(showBusy) {
-    if (showBusy) setInlineStatus('正在更新活動票券…');
-    const finishFeedback=showBusy?window.AsyncActionFeedback?.begin('正在載入活動票券…'):null;
+    if (showBusy) setInlineStatus('正在更新票卷…');
+    const finishFeedback=showBusy?window.AsyncActionFeedback?.begin('正在載入票卷…'):null;
     try {
       const result = await window.MemberSystem.request(state.config, 'event', state.idToken, 'user.event.bootstrap', { compact: false });
       applyOfferSnapshot(result);
@@ -76,7 +76,7 @@
           else stopLiveLocation();
         } else closeTicketModal();
       }
-      if (showBusy) setInlineStatus('活動票券已更新。');
+      if (showBusy) setInlineStatus('票卷已更新。');
     } catch (error) { if (!showBusy) throw error; if (/^(AUTH_|MEMBERSHIP_REQUIRED|MEMBER_)/.test(String(error && error.code || ''))) showError(error); else setInlineStatus('更新失敗，畫面保留上次資料。請重新整理頁面後重試；使用時會重新驗證資格。', true); } finally { finishFeedback?.(); }
   }
 
@@ -103,7 +103,7 @@
   function assertCompleteEventBootstrap() {
     const incomplete = state.offers.concat(state.usedTickets).some((offer) => !offerHasDetails(offer));
     if (!incomplete) return;
-    const error = new Error('活動票券資料回應不完整，已停止顯示活動票券頁面。請重新整理後再試。');
+    const error = new Error('票卷資料回應不完整，已停止顯示票卷頁面。請重新整理後再試。');
     error.code = 'EVENT_TICKET_BOOTSTRAP_INCOMPLETE';
     throw error;
   }
@@ -125,7 +125,7 @@
     els.emptyView.classList.toggle('hidden', hasOffers);
     els.usedTicketHistory.classList.toggle('hidden', !hasUsedTickets);
     els.usedTicketHistorySummary.textContent = hasUsedTickets ? `共 ${state.usedTicketCount} 筆票券紀錄` : '尚無票券紀錄';
-    els.eventSummary.textContent = hasOffers ? `${state.offers.length} 個活動票券 · 一般票券發放後可轉贈已加入的好友${ineligibleOfferCount ? ` · ${ineligibleOfferCount} 張未解鎖` : ''}${hasUsedTickets ? ` · ${state.usedTicketCount} 筆票券紀錄` : ''}` : hasUsedTickets ? `目前沒有可使用的活動票券 · ${state.usedTicketCount} 筆票券紀錄` : '目前沒有開放中的活動';
+    els.eventSummary.textContent = hasOffers ? `${state.offers.length} 個票卷 · 一般票券發放後可轉贈已加入的好友${ineligibleOfferCount ? ` · ${ineligibleOfferCount} 張未解鎖` : ''}${hasUsedTickets ? ` · ${state.usedTicketCount} 筆票券紀錄` : ''}` : hasUsedTickets ? `目前沒有可使用的票卷 · ${state.usedTicketCount} 筆票券紀錄` : '目前沒有開放中的活動';
     autoOpenFromCalendar();
   }
 
@@ -133,7 +133,7 @@
   function createOfferGroup(title, kind, offers, guidance, emptyMessage) {
     const section = document.createElement('section');
     section.className = 'event-offer-group event-offer-group--' + kind;
-    section.setAttribute('aria-label', title + '活動票券');
+    section.setAttribute('aria-label', title + '票卷');
     const header = document.createElement('div');
     header.className = 'event-offer-group-heading';
     const heading = document.createElement('h2');
@@ -215,7 +215,7 @@
     if (offer.transferredOut) hint.textContent = '這張票券已轉贈好友，你無法再使用這張實體券';
     if (!used || history) buttons.append(button);
     if (canGuideToBooking(offer)) {
-      hint.textContent = '這張票券已發放。請先到預約頁選擇日期、服務與時段，再於送出前勾選這張活動票券。';
+      hint.textContent = '這張票券已發放。請先到預約頁選擇日期、服務與時段，再於送出前勾選這張票卷。';
     }
     if (canTransferTicket(offer)) {
       const transferButton = document.createElement('button');
@@ -234,7 +234,7 @@
     item.append(action);
     const ref = String(offer?.claim?.claimId || '');
     const reservationDetails = window.TicketBookingSelections?.createTicketReservationDisclosure({
-      title: String(ticket.title || '活動票券'),
+      title: String(ticket.title || '票卷'),
       bookingSelections: offer.bookingSelections,
       pendingSnapshots: offer.pendingSnapshots,
       expanded: expandedReservationTickets.has(ref),
@@ -245,11 +245,11 @@
       onCancelBooking: async (context) => {
         if (ticketReservationBusy || !ref) return;
         ticketReservationBusy = true;
-        const finishFeedback=window.AsyncActionFeedback?.begin('正在取消活動票券預約使用…');
+        const finishFeedback=window.AsyncActionFeedback?.begin('正在取消票卷預約使用…');
         try {
           await window.TicketBookingSelections.cancelTicket(context.bookingId, 'event', ref);
         } catch (error) {
-          window.alert(error?.message || '取消活動票券一般預約失敗，請更新後重試。');
+          window.alert(error?.message || '取消票卷一般預約失敗，請更新後重試。');
         } finally {
           finishFeedback?.();
           ticketReservationBusy = false;
@@ -258,7 +258,7 @@
       },
       onCancelSnapshot: async (snapshot) => {
         if (ticketReservationBusy || !ref) return;
-        if (!window.confirm(`確定取消「${ticket.title || '活動票券'}」在這筆快照中的使用意願？其他預約與票券將保留。`)) return;
+        if (!window.confirm(`確定取消「${ticket.title || '票卷'}」在這筆快照中的使用意願？其他預約與票券將保留。`)) return;
         ticketReservationBusy = true;
         const finishFeedback=window.AsyncActionFeedback?.begin('正在取消活動快照票券…');
         try {
@@ -268,7 +268,7 @@
             });
           await loadOffers(false);
         } catch (error) {
-          window.alert(error?.message || '取消活動票券快照失敗，請更新後重試。');
+          window.alert(error?.message || '取消票卷快照失敗，請更新後重試。');
         } finally {
           finishFeedback?.();
           ticketReservationBusy = false;
@@ -284,7 +284,7 @@
     const ticket = ticketForOffer(offer);
     const item = document.createElement('li'); item.className = 'event-history-item';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'event-history-button'; button.dataset.eventTicketId = eventTicketIdForOffer(offer); button.addEventListener('click', () => openTicketModal(offerKey(offer), { preferHistory: true }));
-    const title = document.createElement('strong'); title.textContent = String(ticket.title || '活動票券');
+    const title = document.createElement('strong'); title.textContent = String(ticket.title || '票卷');
     const meta = document.createElement('span');
     if (offer.transferredOut) {
       meta.textContent = `轉贈於 ${eventTicketTimestamp(offer.transferredAt)} · 收件者：${String(offer.transferredToDisplayName || '好友')}`;
@@ -344,7 +344,7 @@
     const ticket = ticketForOffer(offer); const claim = offer.claim; const history = Boolean(offer.history); const reserved = !history && Boolean(offer.reservedForBooking);
     const transferMode = state.ticketModalMode === 'transfer' && canTransferTicket(offer);
     els.ticketModal.dataset.ticketMode = transferMode ? 'transfer' : 'use';
-    els.ticketModalType.textContent = isFixedOffer(offer) ? '固定票券' : ticket.ticketType === 'lottery' ? '活動抽獎券' : ticket.ticketType === 'referral' ? '好友邀請券' : ticket.ticketType === 'membership_join' ? '加入會員券' : '活動優惠券'; els.ticketModalTitle.textContent = String(ticket.title || '活動票券'); els.ticketModalDate.textContent = history ? offer.transferredOut ? `已轉贈：${eventTicketTimestamp(offer.transferredAt)} · 收件者：${String(offer.transferredToDisplayName || '好友')}` : `已使用：${eventTicketTimestamp(claim && claim.usedAt)}` : `${eventDates(ticket, claim)}${isFixedOffer(offer) ? '' : ` · 使用數量上限：${eventTicketQuotaText(ticket)}`}`; els.ticketModalDescription.textContent = String(ticket.description || '查看活動內容與使用說明。'); els.ticketModalUsageMethod.textContent = `使用方式：${String(ticket.usageMethod || '請依活動現場指示使用')}`; els.ticketModalUsageInstructions.textContent = String(ticket.usageInstructions || '票券發放後請在活動期間出示本券。');
+    els.ticketModalType.textContent = isFixedOffer(offer) ? '固定票券' : ticket.ticketType === 'lottery' ? '活動抽獎券' : ticket.ticketType === 'referral' ? '好友邀請券' : ticket.ticketType === 'membership_join' ? '加入會員券' : '活動優惠券'; els.ticketModalTitle.textContent = String(ticket.title || '票卷'); els.ticketModalDate.textContent = history ? offer.transferredOut ? `已轉贈：${eventTicketTimestamp(offer.transferredAt)} · 收件者：${String(offer.transferredToDisplayName || '好友')}` : `已使用：${eventTicketTimestamp(claim && claim.usedAt)}` : `${eventDates(ticket, claim)}${isFixedOffer(offer) ? '' : ` · 使用數量上限：${eventTicketQuotaText(ticket)}`}`; els.ticketModalDescription.textContent = String(ticket.description || '查看活動內容與使用說明。'); els.ticketModalUsageMethod.textContent = `使用方式：${String(ticket.usageMethod || '請依活動現場指示使用')}`; els.ticketModalUsageInstructions.textContent = String(ticket.usageInstructions || '票券發放後請在活動期間出示本券。');
     if (transferMode) els.ticketModalType.textContent = `轉贈好友 · ${els.ticketModalType.textContent}`;
     let giftInfo = els.ticketModal.querySelector('[data-ticket-gift-info]');
     if (!giftInfo) {
@@ -463,9 +463,9 @@
     if (state.ticketModalMode !== 'transfer' || !canTransferTicket(offer) || state.processing || state.actionLocked
       || !/^[A-Za-z0-9_-]{4,40}$/.test(receiverMemberCode)) return;
     const recipient = els.ticketTransferFriendSelect.selectedOptions[0]?.textContent || '此好友';
-    if (!window.confirm(`確定將「${ticketForOffer(offer).title || '活動票券'}」轉贈給 ${recipient}？\n每張票券限轉贈一次，好友收到後無會員階級使用限制，但仍須符合有效期與其他使用條件。\n確認後不可撤銷、不可再次轉贈，你也無法再使用。`)) return;
+    if (!window.confirm(`確定將「${ticketForOffer(offer).title || '票卷'}」轉贈給 ${recipient}？\n每張票券限轉贈一次，好友收到後無會員階級使用限制，但仍須符合有效期與其他使用條件。\n確認後不可撤銷、不可再次轉贈，你也無法再使用。`)) return;
     state.processing = true;
-    const finishFeedback=window.AsyncActionFeedback?.begin('正在轉贈活動票券並同步資料…');
+    const finishFeedback=window.AsyncActionFeedback?.begin('正在轉贈票卷並同步資料…');
     try {
     setProcessing(true);
     els.ticketModalProcessingText.textContent = '正在確認好友關係及票券所有權…';
@@ -498,7 +498,7 @@
       closeTicketModal();
       try {
         await loadOffers(false);
-        setInlineStatus('活動票券已成功轉贈給好友。');
+        setInlineStatus('票卷已成功轉贈給好友。');
       } catch (_) {
         setInlineStatus('轉贈已完成，但資料更新失敗，請重新整理確認。');
       }
@@ -522,7 +522,7 @@
       showMessage('請選擇符合條件的本人已確認預約。');
       return;
     }
-    if (!window.confirm('確定將「' + String(ticketForOffer(offer).title || '活動票券') + '」綁定至選取的預約？票券將於該次服務完成時依規則核銷。')) return;
+    if (!window.confirm('確定將「' + String(ticketForOffer(offer).title || '票卷') + '」綁定至選取的預約？票券將於該次服務完成時依規則核銷。')) return;
     state.processing = true;
     setProcessing(true);
     els.ticketModalAction.disabled = true;
@@ -558,9 +558,9 @@
       const locationMessage = check
         ? `\n可使用地點：${window.TicketLiveLocation.allowedLocationLabel(offer.ticket.redemptionLocations)}\n目前 GPS 位於「${check.matched.name}」可使用範圍內（精度 ±${Math.round(location.accuracy)} 公尺）。\n`
         : '';
-      if (!window.confirm(`確定現在使用「${String(offer.ticket.title || '活動票券')}」？${locationMessage}確認後將立即核銷且無法復原。`)) return;
+      if (!window.confirm(`確定現在使用「${String(offer.ticket.title || '票卷')}」？${locationMessage}確認後將立即核銷且無法復原。`)) return;
       els.ticketModalProcessingText.textContent = '正在核銷票券，請稍候…';
-      finishFeedback=window.AsyncActionFeedback?.begin('正在核銷活動票券並更新資料…');
+      finishFeedback=window.AsyncActionFeedback?.begin('正在核銷票卷並更新資料…');
       // Recheck after confirmation; server rechecks the authoritative current rule.
       if (offer.ticket.requiresLocation) {
         location = await currentRedemptionLocation();
@@ -629,7 +629,7 @@
   }
 
   function liveLocation() {
-    if (!window.TicketLiveLocation) throw new Error('GPS 模組尚未載入，請重新開啟活動票券。');
+    if (!window.TicketLiveLocation) throw new Error('GPS 模組尚未載入，請重新開啟票卷。');
     if (!locationTracker) locationTracker = window.TicketLiveLocation.create({
       onUpdate: updateLiveLocation,
       onError: (message) => {
@@ -669,7 +669,7 @@
     // Background tabs heavily throttle timers; the animation is decorative, while the
     // persisted prize result is functional state and must be rendered immediately.
     renderRedeemedResult(claim);
-    showMessage(claim.ticketType === 'lottery' ? '票券已完成核銷；抽獎結果已保存到使用紀錄。' : '活動票券已完成核銷，使用紀錄已保存。', true);
+    showMessage(claim.ticketType === 'lottery' ? '票券已完成核銷；抽獎結果已保存到使用紀錄。' : '票卷已完成核銷，使用紀錄已保存。', true);
   }
 
   function renderRedeemedResult(claim) {
@@ -684,7 +684,7 @@
       els.ticketModalResult.replaceChildren(resultBox);
     } else {
       els.ticketModalStatus.textContent = '票券已成功使用。';
-      const resultBox = document.createElement('div'); resultBox.className = 'ticket-success'; resultBox.textContent = '這張活動票券已成功使用，請向現場工作人員兌換。';
+      const resultBox = document.createElement('div'); resultBox.className = 'ticket-success'; resultBox.textContent = '這張票卷已成功使用，請向現場工作人員兌換。';
       els.ticketModalResult.replaceChildren(resultBox);
     }
   }
@@ -758,13 +758,13 @@
       prizes: Array.isArray(claim.prizes) ? claim.prizes : ticket.prizes
     };
   }
-  function modalStatusText(offer) { if (offer.receivedAsGift) return offer.canUse ? '好友贈送票券：使用時不受會員階級限制，仍須符合預約與活動規則；每張票券只能轉贈一次。' : '好友贈送票券：不受會員階級限制，仍須符合原活動期限、預約及其他使用條件；不可再次轉贈。'; if (offer.transferredOut) return '這張實體票券已轉贈給好友，無法再次使用。'; if (offer.history) return `這張票券已於 ${eventTicketTimestamp(offer.claim && offer.claim.usedAt)} 使用；內容與結果會保留在此紀錄。`; if (offer.availability === 'expired') return '這張票券已超過獲得後使用期限，無法核銷、轉贈或新增預約綁定。'; if (offer.reservedForBooking) return '這張票券已預約使用，將於該次預約服務完成時自動核銷。'; if (offer.pendingSnapshot) return '這張票券已選入快照預約，正等待管理員審核。'; if (!eventTicketTierEligible(offer)) return `這張票券只適用於${eventTicketAllowedTiers(ticketForOffer(offer))}；目前會員等級無法領取或使用。`; if (isFixedOffer(offer) && !offer.claim) return '符合固定票券的發放條件後，系統會自動發到你的會員帳戶，不需要手動領取。'; if (offer.claim) return canGuideToBooking(offer) ? '這張票券已發放。請至預約頁選擇日期、服務項目與時段，在送出預約前勾選此券；服務完成時依規則核銷。' : offer.canUse ? (window.TicketBookingChoice?.eventOptions?.(ticketForOffer(offer), offer.eligibleBookings)?.requiresBooking ? '這張票券已發放；選擇對應預約並確認後，票券會完成核銷。' : '這張票券已發放；確認後可直接使用並核銷。') : String(offer.usageDisabledReason || '需先有管理員已確認、尚未完成且符合項目條件的預約。'); if (offer.soldOut) return '這張活動票券的使用名額已額滿；已發放的票券仍會保留。'; if (offer.availability === 'scheduled') return '活動尚未開始，開始後即可使用已發放的票券。'; if (offer.availability === 'ended') return '活動已結束，這張票券目前無法使用。'; return '活動票券由系統發放至符合條件的 LINE 會員帳戶，不需要另外領取。'; }
+  function modalStatusText(offer) { if (offer.receivedAsGift) return offer.canUse ? '好友贈送票券：使用時不受會員階級限制，仍須符合預約與活動規則；每張票券只能轉贈一次。' : '好友贈送票券：不受會員階級限制，仍須符合原活動期限、預約及其他使用條件；不可再次轉贈。'; if (offer.transferredOut) return '這張實體票券已轉贈給好友，無法再次使用。'; if (offer.history) return `這張票券已於 ${eventTicketTimestamp(offer.claim && offer.claim.usedAt)} 使用；內容與結果會保留在此紀錄。`; if (offer.availability === 'expired') return '這張票券已超過獲得後使用期限，無法核銷、轉贈或新增預約綁定。'; if (offer.reservedForBooking) return '這張票券已預約使用，將於該次預約服務完成時自動核銷。'; if (offer.pendingSnapshot) return '這張票券已選入快照預約，正等待管理員審核。'; if (!eventTicketTierEligible(offer)) return `這張票券只適用於${eventTicketAllowedTiers(ticketForOffer(offer))}；目前會員等級無法領取或使用。`; if (isFixedOffer(offer) && !offer.claim) return '符合固定票券的發放條件後，系統會自動發到你的會員帳戶，不需要手動領取。'; if (offer.claim) return canGuideToBooking(offer) ? '這張票券已發放。請至預約頁選擇日期、服務項目與時段，在送出預約前勾選此券；服務完成時依規則核銷。' : offer.canUse ? (window.TicketBookingChoice?.eventOptions?.(ticketForOffer(offer), offer.eligibleBookings)?.requiresBooking ? '這張票券已發放；選擇對應預約並確認後，票券會完成核銷。' : '這張票券已發放；確認後可直接使用並核銷。') : String(offer.usageDisabledReason || '需先有管理員已確認、尚未完成且符合項目條件的預約。'); if (offer.soldOut) return '這張票卷的使用名額已額滿；已發放的票券仍會保留。'; if (offer.availability === 'scheduled') return '活動尚未開始，開始後即可使用已發放的票券。'; if (offer.availability === 'ended') return '活動已結束，這張票券目前無法使用。'; return '票卷由系統發放至符合條件的 LINE 會員帳戶，不需要另外領取。'; }
   function claimLabel(status) { return status === 'used' ? '已使用' : '已發放，可使用'; }
   function eventTicketTierEligible(offer) { return offer && offer.tierEligible !== false; }
   function eventTicketOfferLocked(offer) { return Boolean(offer?.locked === true || !eventTicketTierEligible(offer)); }
   function eventTicketAllowedTiers(ticket) { const labels = ticket && ticket.allowedTierLabels; return Array.isArray(labels) && labels.length ? labels.join('、') : '全部會員等級'; }
   function eventTicketQuotaText(ticket) { const quota = Number(ticket && ticket.quota || 0); const usedCount = Math.max(0, Number(ticket && ticket.usedCount || 0)); if (!Number.isFinite(quota) || quota <= 0) return `不限量（已使用 ${usedCount} 次）`; return `${quota} 次（已使用 ${usedCount} 次，剩餘 ${Math.max(0, quota - usedCount)} 次）`; }
-  function availabilityLabel(value) { return ({ open: '進行中', scheduled: '即將開始', ended: '已結束', expired: '已到期' })[value] || '活動票券'; }
+  function availabilityLabel(value) { return ({ open: '進行中', scheduled: '即將開始', ended: '已結束', expired: '已到期' })[value] || '票卷'; }
   function eventDates(ticket, claim) { if (ticket.validityMode && ticket.validityMode !== 'fixed') { const deadline = claim?.expiresAt ? ` · 使用至 ${eventTicketTimestamp(claim.expiresAt)}` : ''; return `獲得後 ${ticket.validityDays} 天有效${deadline}`; } const starts = ticket.startsOn || '即日起'; const ends = ticket.endsOn || '不限期'; return `${starts} — ${ends}`; }
   function eventTicketTimestamp(value) { const timestamp = String(value || '').trim(); if (!timestamp) return '時間已記錄'; const date = new Date(timestamp); if (Number.isNaN(date.getTime())) return timestamp; return new Intl.DateTimeFormat('zh-Hant-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date); }
   function setProcessing(processing) { els.ticketModalProcessing.classList.toggle('hidden', !processing); els.ticketModal.setAttribute('aria-busy', String(Boolean(processing))); }
@@ -783,6 +783,6 @@
   }
 
   function setLoginProgress(value, status) { const progress = Math.max(loginProgressValue, Math.max(0, Math.min(100, Math.round(Number(value) || 0)))); loginProgressValue = progress; els.loadingProgress.setAttribute('aria-valuenow', String(progress)); els.loadingProgress.setAttribute('aria-valuetext', `${progress}%`); els.loadingProgressBar.style.width = `${progress}%`; els.loadingProgressText.textContent = `${progress}%`; if (status) els.loadingStatus.textContent = status; }
-  function showError(error) { const membershipRequired = error && error.code === 'MEMBERSHIP_REQUIRED'; const maintenance = error && error.code === 'SYSTEM_MAINTENANCE'; els.errorTitle.textContent = maintenance ? '系統維護中' : error && error.code === 'CONFIG_ERROR' ? '系統尚未完成設定' : membershipRequired ? '請先加入會員' : '活動票券暫時無法載入'; els.errorMessage.textContent = membershipRequired ? '加入會員並完成會員資料後，才能使用活動票券功能。' : error && error.message ? error.message : '請稍後重新整理再試。'; els.joinMemberButton.classList.toggle('hidden', !membershipRequired); els.retryButton.classList.toggle('hidden', membershipRequired); setView('error'); }
+  function showError(error) { const membershipRequired = error && error.code === 'MEMBERSHIP_REQUIRED'; const maintenance = error && error.code === 'SYSTEM_MAINTENANCE'; els.errorTitle.textContent = maintenance ? '系統維護中' : error && error.code === 'CONFIG_ERROR' ? '系統尚未完成設定' : membershipRequired ? '請先加入會員' : '票卷暫時無法載入'; els.errorMessage.textContent = membershipRequired ? '加入會員並完成會員資料後，才能使用票卷功能。' : error && error.message ? error.message : '請稍後重新整理再試。'; els.joinMemberButton.classList.toggle('hidden', !membershipRequired); els.retryButton.classList.toggle('hidden', membershipRequired); setView('error'); }
   window.MemberClientQaHooks = Object.freeze({ surface: 'event', refresh: () => loadOffers(false) });
 })();

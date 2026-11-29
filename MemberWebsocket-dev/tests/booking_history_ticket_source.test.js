@@ -34,7 +34,7 @@ test('member and admin booking records render explicit ticket kind and immutable
 
   assert.match(member, /本次使用票券/);
   assert.match(member, /集點卡票券/);
-  assert.match(member, /活動票券/);
+  assert.match(member, /票卷/);
   // Group booking delegates confirmed booking history to the shared member renderer;
   // the group review intentionally no longer renders ticket-selection details.
   assert.match(member, /function bookingBenefitPresentation\(benefit\)/);

@@ -71,7 +71,7 @@
   if(changed)gate();
   if(changed&&memberSurface&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('business:features-changed',{detail:{features:{...next}}}));
  }
- const pageLabel=()=>({member:'會員卡',points:'集點卡',event:'活動票券',calendar:'營運日曆',booking:'預約'})[location.pathname.split('/')[1]];
+ const pageLabel=()=>({member:'會員卡',points:'集點卡',event:'票卷',calendar:'營運日曆',booking:'預約'})[location.pathname.split('/')[1]];
  function applyPageBrand(brand,root=document){
   if(root===document){if(pageBrand===brand)return;pageBrand=brand;}
   for(const node of root.querySelectorAll?matching(root,'[data-tenant-brand]'):[]){

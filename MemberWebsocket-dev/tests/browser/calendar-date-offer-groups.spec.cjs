@@ -117,7 +117,7 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({width, height: 800});
     await open(page, 'mixed');
     const modal = page.locator('#calendarDetailModal');
-    await expect(modal.locator('.calendar-detail-group.available.tickets')).toContainText('當日可用的活動票券');
+    await expect(modal.locator('.calendar-detail-group.available.tickets')).toContainText('當日可用的票卷');
     await expect(modal.locator('.calendar-detail-group.locked.activities')).toContainText('未解鎖的會員活動');
     await expect(modal.locator('.calendar-detail-group.available .calendar-detail-item')).toHaveCount(1);
     await expect(modal.locator('.calendar-detail-group.locked .calendar-detail-item')).toHaveCount(1);
@@ -126,7 +126,7 @@ for (const width of [320, 390, 1280]) {
     const link = modal.locator('.calendar-detail-group.available a');
     await expect(link).toHaveCount(1);
     await expect(link).toHaveAttribute('href', /eventTicketId=EVT-A.*business=merchant-a/);
-    await expect(modal.locator('.calendar-detail-type').first()).toHaveText('活動票券');
+    await expect(modal.locator('.calendar-detail-type').first()).toHaveText('票卷');
     const overflow = await modal.locator('.calendar-detail-card').evaluate(el => ({
       card: el.scrollWidth > el.clientWidth + 1,
       page: document.documentElement.scrollWidth > window.innerWidth + 1
@@ -161,8 +161,8 @@ for (const width of [320, 390, 1280]) {
     await open(page, 'four');
     const modal = page.locator('#calendarDetailModal');
     await expect(modal.locator('.calendar-detail-group-header h3')).toHaveText([
-      '當日可用的會員活動','當日可用的活動票券',
-      '未解鎖的會員活動','未解鎖的活動票券'
+      '當日可用的會員活動','當日可用的票卷',
+      '未解鎖的會員活動','未解鎖的票卷'
     ]);
     await expect(modal.locator('.available.activities h4')).toHaveText(['可用白金活動','可用一般活動']);
     await expect(modal.locator('.available.tickets h4')).toHaveText(['可用金級票券','可用銀級票券']);

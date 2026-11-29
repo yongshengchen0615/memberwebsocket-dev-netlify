@@ -447,7 +447,7 @@
         const kind = document.createElement('span');
         kind.className = 'snapshot-ticket-kind';
         kind.dataset.kind = item.kind;
-        kind.textContent = item.kind === 'points' ? '集點卡票券' : '活動票券';
+        kind.textContent = item.kind === 'points' ? '集點卡票券' : '票卷';
         heading.append(kind, title);
         copy.append(heading);
         if (item.cardTitle && item.kind === 'points') {
@@ -550,7 +550,7 @@
           });
           const limits = [
             window.BusinessContext?.allows?.('points')!==false?'集點卡單次 ' + (pointLimit === 0 ? '不限張數' : '最多 ' + pointLimit + ' 張'):'',
-            window.BusinessContext?.allows?.('events')!==false?'活動票券今日' + (eventLimit === 0 ? '不限張數' : '剩餘 ' + Math.max(0, eventLimit - usedEventsToday) + ' 張'):'',
+            window.BusinessContext?.allows?.('events')!==false?'票卷今日' + (eventLimit === 0 ? '不限張數' : '剩餘 ' + Math.max(0, eventLimit - usedEventsToday) + ' 張'):'',
           ].filter(Boolean).join('；');
           selectionSummary.textContent = checked.length
             ? '本次已選擇 ' + checked.length + ' 張票券；' + (budgets.length ? '預計扣點：' + budgets.join('、') + '。' : '') +

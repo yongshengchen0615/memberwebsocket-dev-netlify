@@ -142,7 +142,7 @@ test('booking activities are display-only while point and event tickets remain s
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
   assert.match(ui, /活動僅顯示/);
   assert.match(ui, /集點卡票券單次/);
-  assert.match(ui, /活動票券每日/);
+  assert.match(ui, /票卷每日/);
   assert.equal(ui.includes('查看詳情'), false, 'booking must not render a details action');
   assert.equal(ui.includes('booking-benefit-link'), false, 'obsolete details links must be absent');
   assert.equal(ui.includes('function destination('), false, 'obsolete navigation helper must be absent');
@@ -212,6 +212,6 @@ test('booking event tickets are already issued, and server enforces configured s
 
 test('snapshot booking contains no claim action and accepts only already-issued claim IDs',()=>{
   const receipt=read('booking/booking-receipt.js');
-  assert.doesNotMatch(receipt,/claimEventTicket|snapshot-ticket-claim-button|領取活動票券|claimRequired/);
+  assert.doesNotMatch(receipt,/claimEventTicket|snapshot-ticket-claim-button|領取(?:活動票券|票卷)|claimRequired/);
   assert.match(receipt,/&& item\.selectionId\)/);
 });
