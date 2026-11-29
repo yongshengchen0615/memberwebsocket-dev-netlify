@@ -282,7 +282,7 @@
   function createCalendarDetailItem(item) {
     const detail = document.createElement('section');
     detail.className = 'calendar-detail-item';
-    detail.style.setProperty('--item-accent', safeAccent(item.accent));
+    applyCalendarItemAccent(detail, item.accent);
     const isLocked = item.itemType === 'event' && (item.locked === true || item.tierEligible === false);
     if (isLocked) detail.classList.add('is-locked');
     const heading = document.createElement('div');
