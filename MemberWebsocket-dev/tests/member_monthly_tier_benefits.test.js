@@ -375,8 +375,8 @@ test('AC-016: monthly catalogue uses shared semantic light/dark theme tokens and
   assert.match(js,/aria-label/);
   for (const surface of ['member','points','event','calendar','booking']) {
     const html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8');
-    assert.match(html,/monthly-tier-benefits\.css\?v=20261129-tier-privileges-1/);
-    assert.match(html,/monthly-tier-benefits\.js\?v=20261129-hide-empty-tier-perks-1/);
+    assert.match(html,/monthly-tier-benefits\.css\?v=20261129-current-tier-heading-1/);
+    assert.match(html,/monthly-tier-benefits\.js\?v=20261129-current-tier-heading-1/);
     assert.match(html,/data-member-monthly-tier-teaser>展開查看<\/small>/);
   }
 });
@@ -442,7 +442,7 @@ test('AC-019: all 10 monthly tier palettes are exactly the member-card palettes'
   const cardRules=[...card.matchAll(/\.member-pass\.tier-style-([a-z]+) \{ --pass-background: (#[0-9a-f]{6}); --pass-accent: (#[0-9a-f]{6}); --pass-soft: (#[0-9a-f]{6}); \}/g)];
   assert.equal(cardRules.length,10);
   for(const [,name,bg,accent,soft] of cardRules) {
-    const rule = '.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="' + name + '"] {\n'
+    const rule = '.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="' + name + '"] {\n'
       + '  --monthly-card-background: ' + bg + ';\n'
       + '  --monthly-card-accent: ' + accent + ';\n'
       + '  --monthly-card-soft: ' + soft + ';\n}';
@@ -680,7 +680,7 @@ test('AC-029: all five member portals load the calendar-independent monthly widg
   const root = path.resolve(__dirname, '..');
   for (const surface of ['member','points','event','calendar','booking']) {
     const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
-    assert.match(html, /monthly-tier-benefits\.js\?v=20261129-hide-empty-tier-perks-1/,
+    assert.match(html, /monthly-tier-benefits\.js\?v=20261129-current-tier-heading-1/,
       surface + ': asset version must change so the browser cannot keep a stale widget');
   }
 });

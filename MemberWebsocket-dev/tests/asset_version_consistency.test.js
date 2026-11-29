@@ -146,3 +146,17 @@ test('production pages omit QA controllers and preserve runtime refresh hooks', 
   }
   assert.match(read('event/index.html'), /\.\/app\.js\?v=[^"<>]+/);
 });
+
+test('AC-HEADER-001 five member entry pages render the monthly current-tier heading target with shared cache versions', () => {
+  const paths = ['member/index.html','points/index.html','event/index.html','calendar/index.html','booking/index.html'];
+  const version = '20261129-current-tier-heading-1';
+  for (const file of paths) {
+    const html = read(file);
+    assert.ok(html.includes('<strong>本月階級優惠</strong><span class="member-monthly-heading-tier" data-member-monthly-current-tier hidden>'), file);
+    assert.ok(html.includes('<span class="member-monthly-heading-tier-name"></span>'), file);
+    assert.ok(html.includes('monthly-tier-benefits.css?v=' + version), file + ' CSS');
+    assert.ok(html.includes('monthly-tier-benefits.js?v=' + version), file + ' JS');
+  }
+  assert.ok(read('member/monthly-tier-benefits.js').includes('function updateHeadingTier('));
+  assert.ok(read('member/monthly-tier-benefits.css').includes('.member-monthly-heading-tier-name'));
+});
