@@ -171,7 +171,12 @@ BEGIN
           AND coalesce(c.audience_type,'all')='all'
           AND c.starts_on<=v_date AND coalesce(c.ends_on,c.starts_on)>=v_date
           AND (coalesce(cardinality(c.allowed_tier_keys),0)=0
-               OR %1$I.tier_allows(v_tier.tier_key,c.allowed_tier_keys))
+               OR coalesce(
+                 array_position(array['general','silver','gold','platinum'],v_tier.tier_key)
+                  >= (SELECT min(array_position(array['general','silver','gold','platinum'],tier_key))
+                      FROM unnest(c.allowed_tier_keys) tier_key
+                      WHERE tier_key=any(array['general','silver','gold','platinum'])),
+                 false))
           AND %1$I.booking_meets_activity_usage(
             new.booking_id,new.member_id,
             c.required_service_ids,c.required_service_match_mode,c.required_service_groups,
