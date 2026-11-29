@@ -549,7 +549,7 @@
       if(!document.getElementById('businessJoined')){
         const section=document.createElement('section');section.id='businessJoined';section.className='panel';
         const title=document.createElement('h2');title.textContent='會員加入已完成';section.append(title);
-        for(const [feature,path,label]of [['points','points','集點卡'],['events','event','票卷'],['calendar','calendar','營運日曆'],['booking','booking','預約']])if(state.config.grantedFeatures[feature]){const a=document.createElement('a');a.href='../'+path+'/?business='+encodeURIComponent(state.config.business);a.textContent='前往'+label;a.className='button';section.append(a);}
+        for(const [feature,path,label]of [['points','points','集點卡'],['events','event','票卷'],['calendar','calendar','活動日曆'],['booking','booking','預約']])if(state.config.grantedFeatures[feature]){const a=document.createElement('a');a.href='../'+path+'/?business='+encodeURIComponent(state.config.business);a.textContent='前往'+label;a.className='button';section.append(a);}
         els.memberView.prepend(section);
       }
     }
