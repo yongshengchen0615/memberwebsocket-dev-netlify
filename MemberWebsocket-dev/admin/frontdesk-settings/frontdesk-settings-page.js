@@ -162,7 +162,10 @@
       const data = await request('platform.application.bootstrap');
       if (epoch !== currentEpoch) return;
       assertAccess(data);
-      setStatus('已確認 ' + data.tenant.name + ' 的櫃檯設定權限。');
+      // Successful background checks are silent; avoid updating the live
+      // region every heartbeat when no user-facing state has changed.
+      if (status.textContent.startsWith('目前無法重新確認權限'))
+        setStatus('已確認管理員身分及櫃檯權限。');
       // Keep focus, online, visibility and heartbeat in the same cycle until
       // the authorized settings refresh has settled.
       await window.FrontdeskSettings.refresh({ business });
