@@ -39,29 +39,16 @@
   "phoneBookingWindowReview": "2026-11-07 PR #258: Reviewed existing booking settings and phone appointment admin journeys. Merchant phone configuration is text-only and retains the same field, validation and save handler; existing BOOKING settings browser journeys remain mapped. Member booking date modal now permits phone CTA only when the same inclusive min/max/holiday online eligibility passes; out-of-range, past, holiday and no-phone cases remove dialing href. booking-calendar-times.spec.cjs checks 390/1280 viewport, both date boundaries, out-of-range, live settings revocation, zero max and holiday. booking_phone_fallback_platform.test.js guards UI and existing API phone contract. No new admin flows, tenant scope, authorization, database writes or provider sends. Full exact-SHA baseline and preview acceptance still required. 2026-11-09 PR #275: Reviewed admin booking queue button/modal, surname and salutation, optional admin note, service durations and calendar conflict, existing phone-booking records and member-side phone fallback. Counter registration no longer requests a customer's phone or sends it; legacy internal PHONE- ID and bookingSource remain to preserve collision locking, member exclusion and existing records. BOOKING_PHONE_CONFLICT and BOOKING_PHONE_SERVICE_DURATION browser journeys now explicitly assert no phone field, no contactPhone payload, unchanged confirmed booking and cancelled/rebooked slot; tenant RPC rejects malformed provided phone but accepts absent phone as SQL NULL. Added API/static/SQL migration regression; no new roles, tables, credentials, LINE sends or deletion of prior phone data. Full exact-SHA CI and live tenant deployment must be separately verified.",
   "frontdeskSettingsSimplificationReview": "2026-11-19 PR #364：重新審閱兩個管理入口及櫃檯設定。只移除 LINE 外站／櫃檯快速入口及重複說明，保留 LIFF Endpoint 複製、設定驗證／儲存、逐人申請審核、通知與原 backend 授權。admin-human 既有六個管理模組旅程及獨立 FrontdeskSettings 入口不變；新增 frontdesk_settings_navigation.test.js AC-FD-UX-001/002 與 frontdesk-booking.spec.cjs 真實 DOM 檢查。完整 CI、開發部署驗證以最終 SHA 取證，不視 stub 為真 LINE 驗證。",
   "frontdeskRejectionSettingsReview": "[object Object] 2026-11-24 PR #446：新增櫃檯待審新預約／會員修改預約分類與操作標籤、管理端拒絕修改預約獨立編輯清單、LINE 管理端/會員端核准與拒絕修改標題。逐項覆核既有管理端六個工作區、管理員前台櫃檯 LINE／人員核准/拒絕預約/電話補登及原 62 組 admin-human 人工旅程：保留所有既有入口、權限、租戶審查和 requestId；新分流由後端 audit，不接受 browser 夾帶 reviewKind。新增 AC-FMR Node/JSDOM/Deno，完整 PostgreSQL/Chromium CI 與沙盒 LINE 實際收訊分別驗收；本紀錄不代表它們已通過。 2026-11-27 PR #508：已重新核對管理端拒絕原因設定的分類、既有新預約／修改預約兩組資料與原 62 組 admin-human browser journeys；兩組原因新增 ARIA 子分頁與鍵盤操作，切換保留未儲存草稿，隱藏分類必填失敗時顯示目標分類，仍由單一 tenant 版號及 requestId 儲存。保留原 FRONTDESK_SETTINGS_STANDALONE_390/1280、原因審核、跨商家權限和 LINE 通知既有測試，另擴充 frontdesk_ui.cjs 的 AC-FD-REJ-TABS-003/004。此清單紀錄只證明檢查範圍，實際同版完整 CI 與真人 LINE E2E 另核。",
-  "offerAccentSourceReview": {
-    "description": "票券與會員活動識別色來源（最低允許階級卡面／自訂 HEX）；不改發放／資格／預約規則",
-    "existingBrowserJourneys": [
-      "EVENT_coupon",
-      "RUNNER_ADMIN_EVENT_AUDIENCE_JOURNEY",
-      "CALENDAR_event",
-      "RUNNER_ADMIN_CALENDAR_EVENT_CRUD"
-    ],
-    "newUnitTests": [
-      "offer_tier_accent.test.js AC-001..005",
-      "member_calendar_explicit_opt_in.test.js AC-006"
-    ],
-    "note": "舊 HEX 留存，Linked ticket color follows ticket; member calendar detail uses stored accent"
-  },
+  "offerAccentSourceReview": "2026-11-29 新需求：移除票卷與會員活動自訂色及識別色來源選項，所有新舊項目按最低可使用階級的會員卡完整色盤顯示於會員日曆日期標籤與日期詳情卡片。API 讀取既有 HEX 也強制依階級解析，舊版管理端送出自訂色時服務端覆寫 tier:lowest；會員等級設定仍由原授權管理，休假日維持舊色。固定週期票券的獨立 API 仍採既有 HEX 儲存相容契約，管理端不再暴露顏色控制，會員收到的 event ticket 已以現有 tier 重新解析。原 62 個管理員旅程不減少；新增相關 Node、API 投影、390/1280px Chromium 日期/詳情/鎖定票券/休假回歸。合併與部署須依同 SHA 完整 CI 驗證，不以靜態審查代替實測。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "145fac37a8f4a6de32b7b8f3bb7334b8fa118c9c221c6105b14a74bc8eeb1179",
-    "admin/app.js": "4bbcc488aec6499e6ed595fcda12f6deb8b8617574e7b263276a473858205c9e",
+    "admin/index.html": "1f411640cae4a7e3b7ce4a20d927cab9f3aaa5c1292c45d82e685f5cca85a79d",
+    "admin/app.js": "3382e04deb3b61e4a0da659bd0980023439cd1fd4daec3c2488d2471823c3851",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
     "admin/grant-automation.js": "2617ebe7ec00008ce01d083cfaf55caab526a002ee1183f8b566710af53a26f1",
     "admin/coupon-location-editor.js": "31fb9d8ab26519022ed20528f9ce7cba588826c4d20bf2cccc2c1a5f584d055f",
-    "admin/fixed-ticket-admin.js": "a27b05596cb67268b2ae753d9aae6c511c346b2a575357dac7699d1ded5840d2",
+    "admin/fixed-ticket-admin.js": "896968d1a0062af4f39395c4ff4551d9cad80caab6b0ddafa44aac33e894e59d",
     "admin/fixed-ticket-admin-integration.js": "af65455cf96f6770fdbb0a72558d970b5a4377b0d42557ef55b2f5e70c43c190",
     "admin/fixed-ticket-calendar-option.js": "0bbc53970ff0ec7408985b001113f64de718963bcfbc793f563a44f2e068f1f1",
     "admin/pointcard-redemption-limit.js": "fbba580c9babdac950b2f619c3f3b949fe89ae0c1365e2555f758d1a8818035c",
@@ -93,11 +80,14 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "6be85764b5a158189aa5aabf28706f39efc86942f0e8b3880e7c009ca6c29d8c",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "f9295dfdd008208d7f56a5fd69d01ccd40e2c98a5b75934096d2fbb2a0965ddb",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "d41baec325c1e36b5866d150ab6c6853c768f722d04e996001b9b5c4795263ba",
-    "calendar/app.js": "2ed7495b5e12077ea9b1b5de232e388eb49d61e9e97e1ef20b30bb5698465ec1",
-    "supabase/functions/member-calendar-api/index.ts": "0564ef496b6e50e4331d8501a45434200cbe4b8f75f8f5a434c886ef1a81dc11",
+    "calendar/index.html": "053fb613cec495b3d536a9bd578bf71cf69d4ab41ec5c03b75327d858bd578df",
+    "calendar/app.js": "020aae3b839980c8a881b060bad396abda98fe5627d2a1b10544a2b90257f281",
+    "supabase/functions/member-calendar-api/index.ts": "f1727b905ddbec3d53738b85111b6b1d2f899eae6aa901f7c537beaa7b9c39bb",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
-    "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12"
+    "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
+    "calendar/styles.css": "d02dd09471ef70122453e3e771ad135ddcc98e3d373069c35859a3325725ae23",
+    "supabase/functions/api/index.ts": "e5512b606ca15b724df14cfad4a04378778b4be990d8bbc1719ec20fe4a34f79",
+    "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
     {
