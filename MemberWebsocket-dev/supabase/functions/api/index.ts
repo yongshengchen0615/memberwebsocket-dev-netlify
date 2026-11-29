@@ -551,6 +551,10 @@ function tierSettingsClient(rows: any[]): any[] {
     label: row.tier_label,
     requiredServiceMinutes: Number(row.required_service_minutes || 0),
     styleKey: row.style_key || "forest",
+    usableTicketsPerBooking: Number(row.usable_tickets_per_booking || 0),
+    maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
+    activityBonusPercent: Number(row.activity_bonus_percent || 0),
+    activityBonusPoints: Number(row.activity_bonus_points || 0),
     updatedAt: row.updated_at,
   }));
 }
@@ -2934,7 +2938,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (action === "admin.member-tiers.save") {
     if (!Array.isArray(body.tierSettings)) throw new ApiError(400,"INVALID_TIER_SETTINGS","會員等級設定格式不正確。");
-    const rpc = await supabase.rpc("save_tier_settings",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
+    const rpc = await supabase.rpc("save_tier_settings_with_privileges",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     return { tierSettings:tierSettingsClient(await tierSettings(supabase)) };
   }
