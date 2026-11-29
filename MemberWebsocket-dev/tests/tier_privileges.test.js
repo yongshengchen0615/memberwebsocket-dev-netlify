@@ -8,6 +8,8 @@ const html = read('admin/index.html');
 const ui = read('admin/app.js');
 const api = read('supabase/functions/api/index.ts');
 const booking = read('supabase/functions/booking-api/index.ts');
+const benefitCatalog = read('supabase/functions/_shared/booking-benefits.ts');
+const picker = read('booking/booking-benefits.js');
 const sql = read('supabase/migrations/20261129102000_tier_privileges.sql');
 
 test('AC-001: every membership tier has all four independently editable privileges', () => {
@@ -65,4 +67,12 @@ test('AC-006: the minute calculation is an integer and does not lengthen a booki
     assert.equal(Math.round(minutes * percent / 100), expected);
   }
   assert.doesNotMatch(sql, /UPDATE %1\$I\.bookings\s+SET (start_at|end_at|total_duration_minutes)/);
+});
+
+test('AC-004: ticket picker obtains the signed-in tier cap from backend and blocks aggregate selection', () => {
+  assert.match(benefitCatalog, /membership_tier_settings/);
+  assert.match(benefitCatalog, /tierTicketLimit/);
+  assert.match(picker, /selectedEventCount\(\) \+ selectedPointCount\(\) >= tierTicketLimit/);
+  assert.match(picker, /tierLimitBlocked/);
+  assert.match(picker, /nextTierLimit !== tierTicketLimit/);
 });
