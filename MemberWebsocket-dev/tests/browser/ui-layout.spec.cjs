@@ -48,6 +48,11 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
  await page.setViewportSize({width,height:900});await page.emulateMedia({reducedMotion:'reduce'});await page.route('https://**',r=>r.abort());const errors=[];page.on('pageerror',e=>errors.push(e.message));let ticketStyle;
  for(const surface of surfaces){
   await page.goto(`${base}/${surface}/?theme=${theme}`);await expect(page.locator(`#${surface}View`)).toBeVisible();await fits(page.locator('.topbar'));
+  // AC-031: the monthly disclosure stays visible on every member page.
+  if(surface==='member')await expect(page.locator('#membershipProgress')).toBeVisible();
+  else await expect(page.locator('#membershipProgress')).toBeHidden();
+  await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
+  await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
    await page.locator('#openMemberFriends').click();await expect(page.locator('#memberFriendsModal')).toBeVisible();await fits(page.locator('#memberFriendsModal .member-referral-dialog'));await expect(page.locator('#friendsPanel')).toBeVisible();await expect(page.locator('#friendShareUrl')).toHaveCount(0);
    await page.locator('#closeMemberFriends').click();await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();

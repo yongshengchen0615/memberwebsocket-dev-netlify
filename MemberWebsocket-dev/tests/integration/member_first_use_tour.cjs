@@ -372,10 +372,10 @@ test('every member client has a permanent opt-out and manual replay button', asy
   let saved = {};
   const titles = {
     member: '這是你的會員卡',
-    points: '查看會員階級',
-    event: '確認會員資格',
-    calendar: '確認會員階級',
-    booking: '確認會員階級',
+    points: '查看本月階級優惠',
+    event: '查看本月階級優惠',
+    calendar: '查看本月階級優惠',
+    booking: '查看本月階級優惠',
   };
   for (const surface of Object.keys(titles)) {
     const current = await page({ surface, saved });
@@ -428,7 +428,7 @@ test('test accounts auto-start the same tutorial as real members', async () => {
   const current = await page({ surface: 'booking', testSession: true });
   await current.ready();
   assert.equal(current.dialog.classList.contains('hidden'), false);
-  assert.match(current.dialog.textContent, /確認會員階級/);
+  assert.match(current.dialog.textContent, /查看本月階級優惠/);
   current.dom.window.close();
 });
 
