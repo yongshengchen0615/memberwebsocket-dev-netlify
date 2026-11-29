@@ -1359,7 +1359,7 @@ function claimClient(row: any, eventTicketId = ""): Json {
   };
 }
 
-async function adminEventTickets(supabase: SupabaseClient): Promise<any[]> {
+async function adminEventTickets(supabase: SupabaseClient, sharedTierSettings?: Promise<any[]>): Promise<any[]> {
   const { data: rows, error } = await supabase.from("event_tickets").select("*").is("deleted_at",null).is("referral_source_event_ticket_id",null).order("created_at",{ ascending:false });
   if (error) throw mapDatabaseError(error);
   const ids = (rows || []).map((row:any) => row.id);
@@ -1375,7 +1375,7 @@ async function adminEventTickets(supabase: SupabaseClient): Promise<any[]> {
     for (const claim of claims.data || []) counts.set(claim.event_ticket_id,Number(claim.claimed_count));
     for (const row of used.data || []) usedCounts.set(row.event_ticket_id,Number(row.used_count));
   }
-  const accentTierSettings = (rows || []).length ? await tierSettings(supabase) : [];
+  const accentTierSettings = (rows || []).length ? await (sharedTierSettings || tierSettings(supabase)) : [];
   return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true,usedCounts.get(row.id)||0,accentTierSettings));
 }
 
@@ -1642,13 +1642,14 @@ function calendarClient(row: any, accentTierSettings: any[] = []): Json {
   };
 }
 
-async function calendarItems(supabase: SupabaseClient, activeOnly = false, calendarItemId?: string): Promise<any[]> {
+async function calendarItems(supabase: SupabaseClient, activeOnly = false, calendarItemId?: string, sharedTierSettings?: Promise<any[]>): Promise<any[]> {
   let query = supabase.from("calendar_items").select("*").order("starts_on",{ ascending:true }).order("created_at",{ ascending:true });
   if (activeOnly) query = query.eq("status","active");
   if (calendarItemId !== undefined) query = query.eq("calendar_item_id",calendarItemId);
   const { data, error } = await query;
   if (error) throw mapDatabaseError(error);
-  const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event') ? await tierSettings(supabase) : [];
+  const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event')
+    ? await (sharedTierSettings || tierSettings(supabase)) : [];
   return (data || []).map((row:any) => calendarClient(row,accentTierSettings));
 }
 
@@ -2727,8 +2728,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       membersPage(supabase,1,100,"","real",settings),
       settings,
       adminCards(supabase),
-      adminEventTickets(supabase),
-      calendarItems(supabase,false),
+      adminEventTickets(supabase,settings),
+      calendarItems(supabase,false,undefined,settings),
       summaryStats(supabase),
       grantMessagePresets(supabase,true),
       bookingServiceOptions(supabase),

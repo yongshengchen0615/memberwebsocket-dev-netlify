@@ -163,6 +163,23 @@ test('admin bootstrap queries tiers once and returns all required sections', asy
   assert.equal(result.members[0].serviceMinutesTotal, 50); assert.equal(result.role, 'Admin');
   assert.ok(result.memberPage); assert.ok(result.stats);
 });
+test('AC-016: admin bootstrap reuses one tier query for legacy ticket and calendar colour projection', async () => {
+  const db = database({rows:{
+    membership_tier_settings: [
+      {tier_key:'general',tier_label:'銅級會員',required_service_minutes:0,style_key:'forest'},
+      {tier_key:'silver',tier_label:'銀級會員',required_service_minutes:60,style_key:'rose'}
+    ],
+    calendar_items: [calendarRow('OLD-SILVER',{item_type:'event',accent:'#e3e3e3',allowed_tier_keys:['silver','gold']})]
+  }});
+  const result = await api().handleAction(db,identity,'admin.bootstrap',{});
+  assert.equal(db.calls.filter(c=>c.table==='membership_tier_settings').length,1);
+  assert.equal(result.eventTickets[0].accentMode,'lowest_tier');
+  assert.equal(result.eventTickets[0].tierStyleKey,'forest');
+  assert.equal(result.calendarItems[0].accentMode,'lowest_tier');
+  assert.equal(result.calendarItems[0].tierStyleKey,'rose');
+  assert.equal(result.calendarItems[0].accent,'#e891ab', 'old HEX is replaced on read without modifying stored row');
+  assert.equal(db.writes.length,0,'bootstrap does not write member or calendar data');
+});
 test('point balance and ticket reads wait for issuance, then start together', async () => {
   const db = database({ hold: table => ['issue_eligible_point_tickets_for_member', 'point_balances', 'point_tickets'].includes(table) });
   const pending = api().pointBootstrap(db, member); await flush();
