@@ -29,7 +29,8 @@
 #bindMemberReferral {min-height:44px;}
 @media(max-width:560px){.friend-sharing{grid-template-columns:minmax(0,1fr);gap:8px;}.friend-qr{margin:8px auto;}.member-referral-dialog .friend-actions button{flex-basis:120px;}.member-referral-dialog{padding:16px;}.member-referral-heading{position:sticky;top:-16px;background:var(--theme-surface-raised);padding:12px 0;z-index:1;}}
 
-.booking-contact-fieldset .booking-recipient {margin:0 0 12px;padding:0 0 12px;border:0;border-bottom:1px solid var(--theme-border);border-radius:0;background:transparent;}
+.participant-card-body > .booking-recipient {margin:0 0 12px;padding:12px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface-muted);}
+.booking-recipient[hidden],.booking-recipient-actions[hidden],.booking-recipient-help[hidden],.booking-recipient .friend-feedback[hidden] {display:none!important;}
 .booking-recipient>p {font-size:12px;}
 .booking-recipient select {max-width:none;}
 .friend-link-actions {display:grid;gap:12px;min-width:0;}

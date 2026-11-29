@@ -267,6 +267,7 @@
     const root = document.getElementById('participantCardList');
     if (!root) return;
     state.openCardIndex = clamp(state.openCardIndex, 0, state.partySize - 1);
+    const friendPanel = document.getElementById('friendsPanel');
     root.replaceChildren();
     for (let index = 0; index < state.partySize; index += 1) {
       const details = document.createElement('details');
@@ -307,6 +308,7 @@
       const body = document.createElement('div');
       body.className = 'participant-card-body';
       body.appendChild(createTechnicianField(index));
+      if (index === 0 && friendPanel) body.appendChild(friendPanel);
 
       if (index === 0) {
         if (state.primaryPicker) body.appendChild(state.primaryPicker);
@@ -320,6 +322,7 @@
     }
     updateCardSummaries();
     updateSelectionSummary();
+    window.MemberFriends?.syncBookingVisibility?.();
   }
 
   function scrollToParticipantStart(index) {

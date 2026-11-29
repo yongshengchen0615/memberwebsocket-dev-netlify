@@ -4,6 +4,7 @@
   const booking = Boolean(window.BookingSystem);
   let profile = null, profileContext = '', generation = 0, loading = false, busy = false;
   let selectedCode = '', lockedRecipient = null, pendingCode = '', invitationUrl = '';
+  let acceptedFriendCount = 0;
 
   const el = id => document.getElementById(id);
   const input = () => el('friendLookupCode');
@@ -195,6 +196,26 @@
     }
   }
 
+  function syncBookingVisibility() {
+    if (!booking) return;
+    const panel = el('friendsPanel');
+    const select = el('friendBookingRecipient');
+    if (!panel || !select) return;
+    const isSingle = Number(el('bookingPartySize')?.value || 1) === 1;
+    if (!isSingle && !lockedRecipient) {
+      selectedCode = '';
+      select.value = '';
+    }
+    const hasFriend = acceptedFriendCount > 0 || Boolean(lockedRecipient?.code);
+    const showRecipient = isSingle && hasFriend;
+    const showFriendDetails = showRecipient && Boolean(selectedCode || lockedRecipient?.code);
+    panel.hidden = !showRecipient;
+    for (const id of ['bookingRecipientActions', 'bookingRecipientHelp', 'friendStatus']) {
+      const node = el(id);
+      if (node) node.hidden = !showFriendDetails;
+    }
+  }
+
   function install() {
     if (el('friendsPanel')) return;
 
@@ -204,13 +225,18 @@
       const panel = document.createElement('section');
       panel.id = 'friendsPanel';
       panel.className = 'friends-panel booking-recipient';
-      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">服務對象</label><div class="booking-recipient-actions"><button id="openBookingFriends" type="button" class="button booking-manage-friends" aria-haspopup="dialog" aria-controls="bookingFriendsModal" aria-expanded="false"><span class="booking-friends-icon" aria-hidden="true">👥</span>管理好友</button><button id="refreshFriends" type="button" class="button button-refresh">更新好友</button></div></div><select id="friendBookingRecipient" aria-describedby="friendStatus"><option value="">本人</option></select><details class="booking-recipient-help"><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite"></p>';
-      (el('bookingRecipientHost') || el('bookingNotice')?.parentElement)?.append(panel);
+      panel.hidden = true;
+      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">選擇好友代約</label><div id="bookingRecipientActions" class="booking-recipient-actions" hidden><button id="openBookingFriends" type="button" class="button booking-manage-friends" aria-haspopup="dialog" aria-controls="bookingFriendsModal" aria-expanded="false"><span class="booking-friends-icon" aria-hidden="true">👥</span>管理好友</button><button id="refreshFriends" type="button" class="button button-refresh">更新好友</button></div></div><select id="friendBookingRecipient" aria-describedby="friendStatus"><option value="">本人</option></select><details id="bookingRecipientHelp" class="booking-recipient-help" hidden><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite" hidden></p>';
+      const firstTechnician = document.querySelector('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field');
+      if (firstTechnician) firstTechnician.insertAdjacentElement('afterend', panel);
+      else main.append(panel);
       installBookingFriendsModal(main);
       el('friendBookingRecipient').addEventListener('change', event => {
         selectedCode = event.target.value;
         status(selectedCode ? '將替所選好友預約；送出前請再次確認受服務者。' : '本次為本人預約。');
+        syncBookingVisibility();
       });
+      syncBookingVisibility();
     } else {
       const modal = window.MemberReferral?.ensureUi();
       if (!modal) return;
@@ -387,6 +413,7 @@
       if (current !== generation) return;
 
       renderFriendList(result);
+      if (booking) acceptedFriendCount = (result.friends || []).filter(friend => friend.status === 'accepted').length;
       let recipientRemoved = false;
       if (booking) {
         const select = el('friendBookingRecipient');
@@ -399,6 +426,7 @@
           if (!el('bookingFriendsModal')?.classList.contains('hidden')) {
             status('好友名單已更新；既有預約的服務對象不可更換。', 'success', 'friends');
           }
+          syncBookingVisibility();
           return;
         }
         select.disabled = false;
@@ -413,6 +441,7 @@
         select.value = selectedCode;
         recipientRemoved = Boolean(previous && previous !== selectedCode);
         if (recipientRemoved) status('原服務對象已不在有效好友名單中，已改為本人；請重新確認服務對象。', 'error');
+        syncBookingVisibility();
       }
 
       panel.dataset.state = (result.friends || []).length ? 'ready' : 'empty';
@@ -462,6 +491,8 @@
       invitationUrl = '';
       selectedCode = '';
       lockedRecipient = null;
+      acceptedFriendCount = 0;
+      syncBookingVisibility();
       window.MemberReferral?.close();
       el('closeMemberFriends')?.click();
       el('closeBookingFriends')?.click();
@@ -479,6 +510,7 @@
       busy = false;
       selectedCode = '';
       lockedRecipient = null;
+      acceptedFriendCount = 0;
       invalidate();
       if (!booking && input()) {
         input().value = '';
@@ -547,6 +579,7 @@
     profile = null;
     invitationUrl = '';
     selectedCode = '';
+    acceptedFriendCount = 0;
   });
 
   window.MemberFriends = {
@@ -556,6 +589,7 @@
     openTab: selectMemberTab,
     copyInvitationLink,
     invitationUrl: () => invitationUrl,
+    syncBookingVisibility,
     isBusy: () => busy,
     selected: () => selectedCode,
     lock: (code, name) => {
@@ -564,6 +598,7 @@
         name: code ? `${name || '好友'} · ${code}（編輯時不可更換）` : '本人（編輯時不可更換）',
       };
       selectedCode = code || '';
+      syncBookingVisibility();
       void refresh(false);
     },
     clear: () => {
@@ -574,6 +609,7 @@
         select.disabled = false;
         select.value = '';
       }
+      syncBookingVisibility();
       void refresh(false);
     },
   };
