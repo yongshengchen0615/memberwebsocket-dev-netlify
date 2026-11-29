@@ -335,6 +335,29 @@ BEGIN
     EXECUTE format('CREATE TRIGGER tier_ticket_selection_limit_guard BEFORE INSERT OR UPDATE OF booking_id,member_id,benefit_kind,benefit_ref,status ON %I.booking_benefit_selections FOR EACH ROW EXECUTE FUNCTION %I.enforce_tier_ticket_selection_limit()',scope_name,scope_name);
     EXECUTE format('REVOKE ALL ON FUNCTION %I.guard_tier_booking_window(),%I.enforce_tier_ticket_selection_limit() FROM PUBLIC, anon, authenticated',scope_name,scope_name);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %I.guard_tier_booking_window(),%I.enforce_tier_ticket_selection_limit() TO service_role',scope_name,scope_name);
+
+    -- Some previously provisioned merchants have service/ticket selection RPCs
+    -- that reference their own tenant-local tier_allows, but the original public
+    -- helper was not provisioned. Install the same pure immutable calculation,
+    -- without reading another merchant's data or altering old ticket rules.
+    EXECUTE format($fn$
+      CREATE OR REPLACE FUNCTION %1$I.tier_allows(p_current text,p_allowed text[])
+      RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO ''
+      AS $body$
+        SELECT coalesce(
+          array_position(array['general','silver','gold','platinum'],p_current)
+            >= (
+              SELECT min(array_position(array['general','silver','gold','platinum'],t))
+              FROM unnest(p_allowed) t
+              WHERE t=any(array['general','silver','gold','platinum'])
+            ),
+          false
+        )
+      $body$;
+    $fn$,scope_name);
+    EXECUTE format('REVOKE ALL ON FUNCTION %I.tier_allows(text,text[]) FROM PUBLIC, anon, authenticated',scope_name);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.tier_allows(text,text[]) TO service_role',scope_name);
+
   END LOOP;
 END
 $migration$;
@@ -359,7 +382,8 @@ DECLARE
     'enforce_booking_advance_window',
     'award_booking_tier_activity_bonus',
     'guard_tier_booking_window',
-    'enforce_tier_ticket_selection_limit'
+    'enforce_tier_ticket_selection_limit',
+    'tier_allows'
   ];
 BEGIN
   SELECT snapshot INTO STRICT snapshot_value
@@ -432,7 +456,7 @@ BEGIN
   INTO new_functions
   FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE n.nspname='public' AND p.prokind='f' AND p.proname=ANY(function_names);
-  IF jsonb_array_length(new_functions)<>6 THEN
+  IF jsonb_array_length(new_functions)<>7 THEN
     RAISE EXCEPTION 'TIER_PRIVILEGE_TEMPLATE_FUNCTIONS_MISSING';
   END IF;
   snapshot_value:=jsonb_set(snapshot_value,'{functions}',coalesce((
