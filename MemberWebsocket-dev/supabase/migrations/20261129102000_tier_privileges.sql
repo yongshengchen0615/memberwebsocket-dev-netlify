@@ -250,3 +250,120 @@ BEGIN
   END LOOP;
 END
 $migration$;
+
+-- A provisioned merchant clones the versioned blueprint, not the existing public tables.
+-- Update that blueprint in the same migration so new merchants receive the same contract.
+DO $tier_blueprint$
+DECLARE
+  snapshot_value jsonb;
+  table_rows jsonb;
+  function_rows jsonb;
+  trigger_rows jsonb;
+  new_columns jsonb;
+  new_constraints jsonb;
+  new_functions jsonb;
+  new_trigger jsonb;
+  function_names text[] := ARRAY[
+    'save_tier_settings_with_privileges',
+    'member_booking_tier_privileges',
+    'enforce_booking_advance_window',
+    'award_booking_tier_activity_bonus'
+  ];
+BEGIN
+  SELECT snapshot INTO STRICT snapshot_value
+  FROM platform_private.business_templates
+  WHERE version='business-v1-20261019'
+  FOR UPDATE;
+
+  SELECT jsonb_agg(
+    CASE WHEN t->>'name' IN ('membership_tier_settings','booking_completion_settlements')
+    THEN jsonb_set(t,'{columns}',t->'columns'||coalesce((
+      SELECT jsonb_agg(new_col ORDER BY col_order)
+      FROM (
+        SELECT jsonb_build_object(
+          'name',a.attname,'type',format_type(a.atttypid,a.atttypmod),
+          'default',pg_get_expr(d.adbin,d.adrelid),
+          'notNull',a.attnotnull,'identity','','generated',''
+        ) AS new_col,a.attnum AS col_order
+        FROM pg_attribute a
+        JOIN pg_class r ON r.oid=a.attrelid
+        JOIN pg_namespace n ON n.oid=r.relnamespace
+        LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE n.nspname='public' AND r.relname=t->>'name'
+          AND (
+            t->>'name'='membership_tier_settings' AND a.attname=ANY(ARRAY[
+              'usable_tickets_per_booking','max_online_booking_days','activity_bonus_percent','activity_bonus_points'
+            ])
+            OR t->>'name'='booking_completion_settlements' AND a.attname='tier_bonus_details'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(t->'columns') prior
+            WHERE prior->>'name'=a.attname
+          )
+      ) additions
+    ),'[]'::jsonb))
+    ELSE t END ORDER BY ord
+  ) INTO table_rows
+  FROM jsonb_array_elements(snapshot_value->'tables') WITH ORDINALITY AS entries(t,ord);
+  snapshot_value:=jsonb_set(snapshot_value,'{tables}',table_rows);
+
+  -- Inline column CHECK constraints are separate pg_constraint records.
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'table',r.relname,'name',c.conname,'type',c.contype,
+    'definition',pg_get_constraintdef(c.oid)
+  ) ORDER BY c.conname),'[]'::jsonb)
+  INTO new_constraints
+  FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid
+  JOIN pg_namespace n ON n.oid=r.relnamespace
+  WHERE n.nspname='public' AND r.relname='membership_tier_settings'
+    AND c.contype='c' AND (
+      c.conname LIKE '%usable_tickets_per_booking_check'
+      OR c.conname LIKE '%max_online_booking_days_check'
+      OR c.conname LIKE '%activity_bonus_percent_check'
+      OR c.conname LIKE '%activity_bonus_points_check'
+    );
+  IF jsonb_array_length(new_constraints)<>4 THEN
+    RAISE EXCEPTION 'TIER_PRIVILEGE_TEMPLATE_CHECKS_MISSING';
+  END IF;
+  snapshot_value:=jsonb_set(snapshot_value,'{constraints}',coalesce((
+    SELECT jsonb_agg(c ORDER BY ord)
+    FROM jsonb_array_elements(snapshot_value->'constraints') WITH ORDINALITY AS entries(c,ord)
+    WHERE NOT EXISTS(
+      SELECT 1 FROM jsonb_array_elements(new_constraints) x WHERE x->>'name'=c->>'name'
+    )
+  ),'[]'::jsonb)||new_constraints);
+
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'name',p.proname,'definition',pg_get_functiondef(p.oid),
+    'identityArgs',pg_get_function_identity_arguments(p.oid)
+  ) ORDER BY array_position(function_names,p.proname)),'[]'::jsonb)
+  INTO new_functions
+  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='public' AND p.prokind='f' AND p.proname=ANY(function_names);
+  IF jsonb_array_length(new_functions)<>4 THEN
+    RAISE EXCEPTION 'TIER_PRIVILEGE_TEMPLATE_FUNCTIONS_MISSING';
+  END IF;
+  snapshot_value:=jsonb_set(snapshot_value,'{functions}',coalesce((
+    SELECT jsonb_agg(f ORDER BY ord)
+    FROM jsonb_array_elements(snapshot_value->'functions') WITH ORDINALITY AS entries(f,ord)
+    WHERE f->>'name'<>ALL(function_names)
+  ),'[]'::jsonb)||new_functions);
+
+  SELECT jsonb_build_object('table',r.relname,'name',t.tgname,
+    'definition',pg_get_triggerdef(t.oid))
+  INTO STRICT new_trigger
+  FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
+  JOIN pg_namespace n ON n.oid=r.relnamespace
+  WHERE n.nspname='public' AND r.relname='booking_completion_settlements'
+    AND t.tgname='booking_tier_activity_bonus_after_settlement';
+  snapshot_value:=jsonb_set(snapshot_value,'{triggers}',coalesce((
+    SELECT jsonb_agg(t ORDER BY ord)
+    FROM jsonb_array_elements(snapshot_value->'triggers') WITH ORDINALITY AS entries(t,ord)
+    WHERE t->>'name'<>'booking_tier_activity_bonus_after_settlement'
+  ),'[]'::jsonb)||jsonb_build_array(new_trigger));
+
+  UPDATE platform_private.business_templates
+  SET snapshot=snapshot_value WHERE version='business-v1-20261019';
+END
+$tier_blueprint$;
+NOTIFY pgrst, 'reload schema';
