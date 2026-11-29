@@ -55,9 +55,9 @@ for(const variant of [
  }
  async function checkTierPlacement(mode) {
   const tier=page.locator('#membershipProgress');
-  await expect(tier).toBeVisible();
+  await expect(tier).toBeHidden();
   await expect(page.locator('[data-membership-current-tier]')).toHaveText('黃金會員');
-  await expect(tier.locator('[data-membership-progress-track]')).toBeVisible();
+  await expect(tier.locator('[data-membership-progress-track]')).toBeHidden();
   expect(await tier.evaluate(el=>el.previousElementSibling?.classList.contains('topbar'))).toBe(true);
   const offers=page.locator('[data-member-monthly-tier-widget]');
   await expect(offers).toBeVisible();
@@ -66,15 +66,15 @@ for(const variant of [
   expect(await offers.count()).toBe(1);
   expect(await switcher.evaluate(el=>el.nextElementSibling?.id)).toBe('bookingAccessiblePanel');
   expect(await tier.count()).toBe(1);
-  const tierBox=await tier.boundingBox();
+  const headerBox=await page.locator('#bookingView .topbar').boundingBox();
   const offersBox=await offers.boundingBox();
   const switchBox=await switcher.boundingBox();
   const nextBox=await (mode==='snapshot' ? page.locator('#bookingAccessiblePanel') : calendar).boundingBox();
-  expect(offersBox.y).toBeGreaterThanOrEqual(tierBox.y+tierBox.height-1);
+  expect(offersBox.y).toBeGreaterThanOrEqual(headerBox.y+headerBox.height-1);
   expect(switchBox.y).toBeGreaterThanOrEqual(offersBox.y+offersBox.height-1);
   expect(nextBox.y).toBeGreaterThanOrEqual(switchBox.y+switchBox.height-1);
-  expect(tierBox.x).toBeGreaterThanOrEqual(-1);
-  expect(tierBox.x+tierBox.width).toBeLessThanOrEqual(variant.width+1);
+  expect(offersBox.x).toBeGreaterThanOrEqual(-1);
+  expect(offersBox.x+offersBox.width).toBeLessThanOrEqual(variant.width+1);
  }
  await checkModeLayout();
  await checkTierPlacement('general');
