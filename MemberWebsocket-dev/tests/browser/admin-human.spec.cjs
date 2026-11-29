@@ -121,13 +121,22 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   };
   for(const [key,value] of Object.entries(privileged))
     await p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]').fill(value);
+  const silverVisibility=p.locator('[data-tier-key="silver"][data-tier-perk="showMonthlyPrivileges"]');
+  const goldVisibility=p.locator('[data-tier-key="gold"][data-tier-perk="showMonthlyPrivileges"]');
+  await expect(silverVisibility).toBeChecked();
+  await expect(goldVisibility).toBeChecked();
+  await silverVisibility.uncheck();
   await click(p,'saveTierSettingsButton');
   await expect.poll(()=>calls(info.fixture,'admin.member-tiers.save').length).toBe(1);
   const saved=calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings.find(t=>t.tierKey==='silver');
   for(const [key,value] of Object.entries(privileged))expect(saved[key]).toBe(Number(value));
+  expect(saved.showMonthlyPrivileges).toBe(false);
+  expect(calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings.find(t=>t.tierKey==='gold').showMonthlyPrivileges).toBe(true);
   await p.reload();await click(p,'memberTierSettingsTab');
   await expect(p.locator('#tierSilverMinutes')).toHaveValue('120');
   await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
+  await expect(p.locator('[data-tier-key="silver"][data-tier-perk="showMonthlyPrivileges"]')).not.toBeChecked();
+  await expect(p.locator('[data-tier-key="gold"][data-tier-perk="showMonthlyPrivileges"]')).toBeChecked();
   for(const [key,value] of Object.entries(privileged))
     await expect(p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]')).toHaveValue(value);
 });
