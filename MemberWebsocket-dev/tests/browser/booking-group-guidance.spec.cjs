@@ -82,10 +82,17 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await expect(warning).toBeHidden();
 
   // AC-004: selecting multiple participants initially brings the first technician selector into view.
-  await expect.poll(async () => first.locator('summary').evaluate((element) => {
-    const container = document.querySelector('.booking-selection-modal-body');
-    return Math.round(element.getBoundingClientRect().top - container.getBoundingClientRect().top);
-  })).toBeLessThan(25);
+  // The upper bound alone falsely passes when the element is scrolled above the viewport.
+  // Wait for the actual layout result from the requestAnimationFrame scroll, not a timer.
+  await expect.poll(async () => first.evaluate((card) => {
+    const container = document.querySelector('.booking-selection-modal-body')?.getBoundingClientRect();
+    const summary = card.querySelector('summary')?.getBoundingClientRect();
+    const technician = card.querySelector('.participant-technician-field')?.getBoundingClientRect();
+    if (!container || !summary || !technician) return false;
+    const summaryOffset = summary.top - container.top;
+    return summaryOffset >= -1 && summaryOffset < 25
+      && technician.top >= container.top && technician.top < container.bottom;
+  })).toBe(true);
   const firstTechnician = await first.locator('.participant-technician-field').boundingBox();
   const firstContainer = await page.locator('.booking-selection-modal-body').boundingBox();
   expect(firstTechnician.y).toBeGreaterThanOrEqual(firstContainer.y);
@@ -116,10 +123,17 @@ test('mobile group booking scrolls expanded technician field into view and highl
   // Native click without Playwright's automatic pre-click scrolling.
   await summary.evaluate((element) => element.click());
   await expect(second).toHaveAttribute('open', '');
-  await expect.poll(async () => summary.evaluate((element) => {
-    const parent = document.querySelector('.booking-selection-modal-body');
-    return Math.round(element.getBoundingClientRect().top - parent.getBoundingClientRect().top);
-  })).toBeLessThan(20);
+  // A negative summary offset is not "in view". Include the technician in the
+  // same sampled layout so an early poll cannot pass before the scroll finishes.
+  await expect.poll(async () => second.evaluate((card) => {
+    const container = document.querySelector('.booking-selection-modal-body')?.getBoundingClientRect();
+    const summary = card.querySelector('summary')?.getBoundingClientRect();
+    const technician = card.querySelector('.participant-technician-field')?.getBoundingClientRect();
+    if (!container || !summary || !technician) return false;
+    const summaryOffset = summary.top - container.top;
+    return summaryOffset >= -1 && summaryOffset < 20
+      && technician.top >= container.top && technician.top < container.bottom;
+  })).toBe(true);
   const technician = second.locator('.participant-technician-field');
   const fieldBox = await technician.boundingBox();
   const containerBox = await container.boundingBox();
