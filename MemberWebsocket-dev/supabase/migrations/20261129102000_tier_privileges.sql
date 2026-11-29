@@ -248,6 +248,91 @@ BEGIN
     $fn$,scope_name);
     EXECUTE format('DROP TRIGGER IF EXISTS booking_tier_activity_bonus_after_settlement ON %I.booking_completion_settlements',scope_name);
     EXECUTE format('CREATE TRIGGER booking_tier_activity_bonus_after_settlement AFTER INSERT ON %I.booking_completion_settlements FOR EACH ROW EXECUTE FUNCTION %I.award_booking_tier_activity_bonus()',scope_name,scope_name);
+
+    -- AC-009: a saved tier horizon may not be shorter than merchant lead time,
+    -- even when an admin changes booking settings after the tier was configured.
+    -- Serialize both kinds of writes per merchant to avoid write-skew races.
+    EXECUTE format($fn$
+      CREATE OR REPLACE FUNCTION %1$I.guard_tier_booking_window()
+      RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
+      AS $body$
+      DECLARE minimum_days integer;
+      BEGIN
+        PERFORM pg_catalog.pg_advisory_xact_lock(1729434,pg_catalog.hashtext(TG_TABLE_SCHEMA));
+        IF TG_TABLE_NAME='membership_tier_settings' THEN
+          SELECT coalesce(min_advance_days,0) INTO minimum_days
+          FROM %1$I.booking_settings WHERE id=1;
+          IF new.max_online_booking_days IS NOT NULL
+             AND new.max_online_booking_days < coalesce(minimum_days,0) THEN
+            RAISE EXCEPTION 'INVALID_ADVANCE_WINDOW';
+          END IF;
+        ELSIF TG_TABLE_NAME='booking_settings' THEN
+          IF EXISTS(
+            SELECT 1 FROM %1$I.membership_tier_settings
+            WHERE max_online_booking_days IS NOT NULL
+              AND max_online_booking_days < coalesce(new.min_advance_days,0)
+          ) THEN
+            RAISE EXCEPTION 'INVALID_ADVANCE_WINDOW';
+          END IF;
+        END IF;
+        RETURN new;
+      END
+      $body$;
+    $fn$,scope_name);
+    EXECUTE format('DROP TRIGGER IF EXISTS tier_window_tier_guard ON %I.membership_tier_settings',scope_name);
+    EXECUTE format('CREATE TRIGGER tier_window_tier_guard BEFORE INSERT OR UPDATE OF max_online_booking_days ON %I.membership_tier_settings FOR EACH ROW EXECUTE FUNCTION %I.guard_tier_booking_window()',scope_name,scope_name);
+    EXECUTE format('DROP TRIGGER IF EXISTS tier_window_booking_guard ON %I.booking_settings',scope_name);
+    EXECUTE format('CREATE TRIGGER tier_window_booking_guard BEFORE UPDATE OF min_advance_days ON %I.booking_settings FOR EACH ROW EXECUTE FUNCTION %I.guard_tier_booking_window()',scope_name,scope_name);
+
+    -- AC-010: all member ticket-selection entry points, including the existing
+    -- point-card/event-ticket "bind to booking" actions, reach this DB guard.
+    -- Include redeemed/applied selections. Lock the booking to serialize writers.
+    EXECUTE format($fn$
+      CREATE OR REPLACE FUNCTION %1$I.enforce_tier_ticket_selection_limit()
+      RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
+      AS $body$
+      DECLARE tier_limit integer; active_count integer;
+      BEGIN
+        IF new.benefit_kind NOT IN ('points','event')
+           OR new.status NOT IN ('pending','redeemed','applied') THEN
+          RETURN new;
+        END IF;
+        -- An existing entitlement may be redeemed after the merchant lowers a
+        -- tier cap. Never invalidate a previously committed booking benefit.
+        IF TG_OP='UPDATE'
+           AND old.status IN ('pending','redeemed','applied')
+           AND old.booking_id IS NOT DISTINCT FROM new.booking_id
+           AND old.member_id IS NOT DISTINCT FROM new.member_id
+           AND old.benefit_kind IS NOT DISTINCT FROM new.benefit_kind
+           AND old.benefit_ref IS NOT DISTINCT FROM new.benefit_ref THEN
+          RETURN new;
+        END IF;
+        PERFORM 1 FROM %1$I.bookings b
+        WHERE b.id=new.booking_id AND b.member_id=new.member_id FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'BOOKING_NOT_OWNED'; END IF;
+        SELECT t.usable_tickets_per_booking INTO tier_limit
+        FROM %1$I.membership_tier_settings t
+        WHERE t.required_service_minutes<=(
+          SELECT coalesce(sum(e.minutes),0) FROM %1$I.service_time_entries e
+          WHERE e.member_id=new.member_id
+        )
+        ORDER BY t.required_service_minutes DESC LIMIT 1;
+        IF coalesce(tier_limit,0)=0 THEN RETURN new; END IF;
+        SELECT count(*) INTO active_count
+        FROM %1$I.booking_benefit_selections s
+        WHERE s.booking_id=new.booking_id
+          AND s.benefit_kind IN ('points','event')
+          AND s.status IN ('pending','redeemed','applied')
+          AND s.id<>new.id;
+        IF active_count>=tier_limit THEN
+          RAISE EXCEPTION 'TIER_TICKET_SELECTION_LIMIT_EXCEEDED';
+        END IF;
+        RETURN new;
+      END
+      $body$;
+    $fn$,scope_name);
+    EXECUTE format('DROP TRIGGER IF EXISTS tier_ticket_selection_limit_guard ON %I.booking_benefit_selections',scope_name);
+    EXECUTE format('CREATE TRIGGER tier_ticket_selection_limit_guard BEFORE INSERT OR UPDATE OF booking_id,member_id,benefit_kind,benefit_ref,status ON %I.booking_benefit_selections FOR EACH ROW EXECUTE FUNCTION %I.enforce_tier_ticket_selection_limit()',scope_name,scope_name);
   END LOOP;
 END
 $migration$;
@@ -264,11 +349,15 @@ DECLARE
   new_constraints jsonb;
   new_functions jsonb;
   new_trigger jsonb;
+  new_triggers jsonb;
+  required_trigger_names text[] := ARRAY['booking_tier_activity_bonus_after_settlement','tier_ticket_selection_limit_guard','tier_window_tier_guard','tier_window_booking_guard'];
   function_names text[] := ARRAY[
     'save_tier_settings_with_privileges',
     'member_booking_tier_privileges',
     'enforce_booking_advance_window',
-    'award_booking_tier_activity_bonus'
+    'award_booking_tier_activity_bonus',
+    'guard_tier_booking_window',
+    'enforce_tier_ticket_selection_limit'
   ];
 BEGIN
   SELECT snapshot INTO STRICT snapshot_value
@@ -341,7 +430,7 @@ BEGIN
   INTO new_functions
   FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE n.nspname='public' AND p.prokind='f' AND p.proname=ANY(function_names);
-  IF jsonb_array_length(new_functions)<>4 THEN
+  IF jsonb_array_length(new_functions)<>6 THEN
     RAISE EXCEPTION 'TIER_PRIVILEGE_TEMPLATE_FUNCTIONS_MISSING';
   END IF;
   snapshot_value:=jsonb_set(snapshot_value,'{functions}',coalesce((
@@ -350,18 +439,21 @@ BEGIN
     WHERE f->>'name'<>ALL(function_names)
   ),'[]'::jsonb)||new_functions);
 
-  SELECT jsonb_build_object('table',r.relname,'name',t.tgname,
-    'definition',pg_get_triggerdef(t.oid))
-  INTO STRICT new_trigger
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'table',r.relname,'name',t.tgname,'definition',pg_get_triggerdef(t.oid)
+  ) ORDER BY array_position(required_trigger_names,t.tgname)),'[]'::jsonb)
+  INTO new_triggers
   FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
   JOIN pg_namespace n ON n.oid=r.relnamespace
-  WHERE n.nspname='public' AND r.relname='booking_completion_settlements'
-    AND t.tgname='booking_tier_activity_bonus_after_settlement';
+  WHERE n.nspname='public' AND t.tgname=ANY(required_trigger_names);
+  IF jsonb_array_length(new_triggers)<>4 THEN
+    RAISE EXCEPTION 'TIER_PRIVILEGE_TEMPLATE_TRIGGERS_MISSING';
+  END IF;
   snapshot_value:=jsonb_set(snapshot_value,'{triggers}',coalesce((
     SELECT jsonb_agg(t ORDER BY ord)
     FROM jsonb_array_elements(snapshot_value->'triggers') WITH ORDINALITY AS entries(t,ord)
-    WHERE t->>'name'<>'booking_tier_activity_bonus_after_settlement'
-  ),'[]'::jsonb)||jsonb_build_array(new_trigger));
+    WHERE t->>'name'<>ALL(required_trigger_names)
+  ),'[]'::jsonb)||new_triggers);
 
   UPDATE platform_private.business_templates
   SET snapshot=snapshot_value WHERE version='business-v1-20261019';
