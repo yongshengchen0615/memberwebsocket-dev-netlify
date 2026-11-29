@@ -172,15 +172,11 @@ BEGIN
           AND c.starts_on<=v_date AND coalesce(c.ends_on,c.starts_on)>=v_date
           AND (coalesce(cardinality(c.allowed_tier_keys),0)=0
                OR %1$I.tier_allows(v_tier.tier_key,c.allowed_tier_keys))
-          AND (coalesce(c.min_booking_party_size,0)<=v_booking_party)
-          AND (c.max_booking_party_size IS NULL OR c.max_booking_party_size=0
-               OR c.max_booking_party_size>=v_booking_party)
-          AND (coalesce(c.min_booking_amount,0)=0)
-          AND (coalesce(cardinality(c.required_service_ids),0)=0
-               AND coalesce(jsonb_array_length(c.required_service_groups),0)=0
-               OR %1$I.booking_meets_required_services(
-                 new.booking_id,c.required_service_ids,
-                 c.required_service_match_mode,c.required_service_groups));
+          AND %1$I.booking_meets_activity_usage(
+            new.booking_id,new.member_id,
+            c.required_service_ids,c.required_service_match_mode,c.required_service_groups,
+            c.min_booking_amount_mode,c.min_booking_amount,c.min_booking_service_ids,
+            c.min_booking_party_size,c.max_booking_party_size);
         IF v_activities IS NULL THEN RETURN new; END IF;
 
         v_bonus_minutes:=round(new.service_minutes::numeric*v_tier.activity_bonus_percent/100)::integer;
