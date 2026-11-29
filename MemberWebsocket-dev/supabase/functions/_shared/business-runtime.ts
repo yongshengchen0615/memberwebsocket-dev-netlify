@@ -47,7 +47,9 @@ function storageAdapter(storage:any,c:Context){return new Proxy(storage,{get(tar
  }});};
 }});}
 export function createClient(url:string,key:string,options?:any):import('npm:@supabase/supabase-js@2.57.0').SupabaseClient{
- const args=[url,key,options] as const;
+ // Server clients use a service key, not a renewable browser login. Omitted
+ // auth options must not leave a refresh interval alive after every request.
+ const args=[url,key,{...options,auth:{persistSession:false,autoRefreshToken:false,...options?.auth}}] as const;
  const c=scope.getStore();if(!c)return baseClient(...args);
  const client=baseClient(args[0],args[1],{...args[2],db:{...args[2]?.db,schema:c.runtime_schema},global:{...args[2]?.global,
   fetch:async(input:RequestInfo|URL,init?:RequestInit)=>{
@@ -323,7 +325,11 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    if(settlementRpc[action]&&(!body.bookingId||/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(body.bookingId))))await scope.run(c,()=>assertBusinessRpc(c,settlementRpc[action],{
     p_booking_id:body.bookingId,p_items:body.items,p_participants:body.participants,p_benefits:body.benefits,p_points:body.points,p_member_line_user_id:body.lineUserId,p_fixed_ticket_id:body.fixedTicketId,
    },createClient(rawEnv('SUPABASE_URL'),rawEnv('SUPABASE_SERVICE_ROLE_KEY'))));
-   await credentials(c,requestModule(name,body,c),sessionSurface.test(action));
+   // This read-only catalogue never sends messages or verifies a channel
+   // secret. Keep LINE audience selection and all tenant/auth checks, while
+   // avoiding unused Messaging/notification credential reads and decryption.
+   const identityOnly=sessionSurface.test(action)||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
+   await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));
    const edgeRuntime=(globalThis as {EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;
    await scheduleBookingNotificationWake(

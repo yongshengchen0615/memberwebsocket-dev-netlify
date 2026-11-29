@@ -105,6 +105,18 @@ async function serviceMinutesTotal(supabase: SupabaseClient, memberId: string): 
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "會員服務時間暫時無法讀取。");
   return Number(result.data?.[0]?.total_minutes || 0);
 }
+function tierPresentations(settings: any[]): Json[] {
+  return settings.map((row: any) => ({
+    tier_key: asText(row.tier_key, 20),
+    tier_label: asText(row.tier_label, 40),
+    style_key: asText(row.style_key, 24),
+    show_monthly_privileges: row.show_monthly_privileges !== false,
+    usable_tickets_per_booking: Number(row.usable_tickets_per_booking || 0),
+    max_online_booking_days: Number(row.max_online_booking_days || 0),
+    activity_bonus_percent: Number(row.activity_bonus_percent || 0),
+    activity_bonus_points: Number(row.activity_bonus_points || 0),
+  }));
+}
 async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
   const [settings, total] = await Promise.all([tierSettings(supabase), serviceMinutesTotal(supabase, member.id)]);
   let current = settings[0] || { tier_key: "general", tier_label: "銅級會員", required_service_minutes: 0, style_key: "forest" };
@@ -133,18 +145,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     tierKey: current.tier_key,
     tier: current.tier_label,
     tierStyleKey: current.style_key || "forest",
-    // Monthly read-only catalogue uses the same tier settings already loaded
-    // for the membership card. Other profile responses remain unchanged.
-    ...(includeTierPresentations ? { tierPresentations: settings.map((row: any) => ({
-      tier_key: asText(row.tier_key, 20),
-      tier_label: asText(row.tier_label, 40),
-      style_key: asText(row.style_key, 24),
-      show_monthly_privileges: row.show_monthly_privileges !== false,
-      usable_tickets_per_booking: Number(row.usable_tickets_per_booking || 0),
-      max_online_booking_days: Number(row.max_online_booking_days || 0),
-      activity_bonus_percent: Number(row.activity_bonus_percent || 0),
-      activity_bonus_points: Number(row.activity_bonus_points || 0),
-    })) } : {}),
+    ...(includeTierPresentations ? { tierPresentations: tierPresentations(settings) } : {}),
     tierProgress: {
       serviceMinutesTotal: total,
       currentRequiredServiceMinutes: Number(current.required_service_minutes || 0),
@@ -411,7 +412,7 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
   const showActivities = !features || features.calendar === true;
   // A plain select silently stops at the Supabase/PostgREST max-rows limit.
   // Read keyset pages in stable primary-key order until all matching rows exist.
-  const [ticketRows, activityRows, viewerProfile] = await Promise.all([
+  const [ticketRows, activityRows, settings] = await Promise.all([
     showTickets ? monthlyCatalogueRows(async (cursor, first) => {
       let query = supabase.from("event_tickets")
         .select("id,title,ticket_type,status,starts_on,ends_on,allowed_tier_keys,visibility_policy,deleted_at,referral_source_event_ticket_id,fixed_ticket_template_id",
@@ -430,7 +431,9 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
       if (cursor) query = query.gt("id", cursor);
       return await query.order("id", { ascending: true }).range(0, MONTHLY_CATALOGUE_PAGE_SIZE - 1);
     }) : Promise.resolve([]),
-    profileFor(supabase, member, true),
+    // The catalogue previews all tiers; it needs their settings, not the
+    // viewer's private service total or a computed membership profile.
+    tierSettings(supabase),
   ]);
   // The read-only monthly tier catalogue previews published offers across all
   // tiers. Claim/redemption and other surfaces still enforce tier eligibility;
@@ -441,8 +444,7 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
     activities: activityRows,
     showTickets,
     showActivities,
-    tierSettings: Array.isArray(viewerProfile.tierPresentations)
-      ? viewerProfile.tierPresentations as Record<string, unknown>[] : [],
+    tierSettings: tierPresentations(settings),
   });
 }
 
