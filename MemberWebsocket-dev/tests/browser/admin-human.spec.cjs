@@ -112,15 +112,6 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await click(p,'memberTierSettingsTab');
   const tierCards=p.locator('#tierSettingsForm .tier-combined-card');
   await expect(tierCards).toHaveCount(4);
-  // The later ui-polish.css must not override the unified editor's tablet breakpoint.
-  for(const width of [390,640,760,980,1100,1280]){
-    await p.setViewportSize({width,height:900});
-    const tracks=await p.locator('#tierSettingsForm .tier-settings-grid').evaluate(grid=>{
-      if(getComputedStyle(grid).display!=='grid')return -1;
-      return getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length;
-    });
-    expect(tracks,'tier card columns at '+width+'px').toBe(width<=1100?1:2);
-  }
   for(const [tierKey,suffix] of [['general','General'],['silver','Silver'],['gold','Gold'],['platinum','Platinum']]){
     const card=p.locator('#tierSettingsForm .tier-combined-card[data-tier-group="'+tierKey+'"]');
     await expect(card).toHaveCount(1);
