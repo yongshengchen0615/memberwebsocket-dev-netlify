@@ -3,7 +3,7 @@ import { syncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
 import { removeMember } from "../_shared/member-removal.ts";
 import { tierVisibility, tierEligible, loadVisibilityPolicy, shouldPreviewUnissuedHigherTierTicket } from "../_shared/tier-visibility.ts";
-import { AUTO_ACCENT, offerAccentMode, resolveOfferAccent } from "../_shared/offer-accent.mjs";
+import { AUTO_ACCENT, offerAccentMode, offerTierStyleKey, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { bookingTicketUsageError, ticketBookingId } from "../_shared/booking-ticket-usage.ts";
 import { loadBookingBenefits } from "../_shared/booking-benefits.ts";
 import { loadMemberBookingSelections, contextsForTicket } from "../_shared/booking-selection-context.ts";
@@ -1321,8 +1321,9 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount 
       redemptionLongitude: row.redemption_locations?.[0]?.longitude ?? null,
       redemptionRadiusMeters: row.redemption_locations?.[0]?.radiusMeters ?? null,
     } : {}),
-    accent: resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
-    accentMode: offerAccentMode(row.accent),
+    accent: resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings),
+    accentMode: 'lowest_tier',
+    tierStyleKey: offerTierStyleKey(row.allowed_tier_keys, accentTierSettings),
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
     allowedTierLabels: (Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS]).map((key:string) => TIER_LABELS[key]).filter(Boolean),
@@ -1374,7 +1375,7 @@ async function adminEventTickets(supabase: SupabaseClient): Promise<any[]> {
     for (const claim of claims.data || []) counts.set(claim.event_ticket_id,Number(claim.claimed_count));
     for (const row of used.data || []) usedCounts.set(row.event_ticket_id,Number(row.used_count));
   }
-  const accentTierSettings = (rows || []).some((row:any) => row.accent === AUTO_ACCENT) ? await tierSettings(supabase) : [];
+  const accentTierSettings = (rows || []).length ? await tierSettings(supabase) : [];
   return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true,usedCounts.get(row.id)||0,accentTierSettings));
 }
 
@@ -1473,7 +1474,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   if (pendingSelectionsRes.error) throw mapDatabaseError(pendingSelectionsRes.error);
   const accentRows = [...(eventRows || []), ...(allHistoryRes.data || []).map((row:any) => row.event_tickets),
     ...(transferHistoryRes.data || []).map((row:any) => row.event_tickets)];
-  const accentTierSettings = accentRows.some((row:any) => row?.accent === AUTO_ACCENT) ? await tierSettings(supabase) : [];
+  const accentTierSettings = accentRows.some(Boolean) ? await tierSettings(supabase) : [];
   const reservedEventClaimIds = new Set((pendingSelectionsRes.data || []).map((row:any) => String(row.benefit_ref || "")).filter(Boolean));
   const [claimsRes,countRes,usedRes] = ids.length
     ? await Promise.all([
@@ -1575,7 +1576,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       usageMethod: row.usage_method,
       usageInstructions: row.usage_instructions,
       prizes: row.prizes || [],
-      accent: resolveOfferAccent(eventRow.accent, eventRow.allowed_tier_keys, accentTierSettings),
+      accent: resolveOfferAccent(AUTO_ACCENT, eventRow.allowed_tier_keys, accentTierSettings),
       allowedTierKeys: eventRow.allowed_tier_keys || [...TIER_KEYS],
       startsOn: eventRow.starts_on || "",
       endsOn: eventRow.ends_on || "",
@@ -1619,8 +1620,11 @@ function calendarClient(row: any, accentTierSettings: any[] = []): Json {
     startsOn: row.starts_on,
     endsOn: row.ends_on || "",
     status: row.status,
-    accent: resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
-    accentMode: offerAccentMode(row.accent),
+    accent: row.item_type === 'event'
+      ? resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings)
+      : resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
+    accentMode: row.item_type === 'event' ? 'lowest_tier' : offerAccentMode(row.accent),
+    tierStyleKey: row.item_type === 'event' ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : null,
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
@@ -1644,7 +1648,7 @@ async function calendarItems(supabase: SupabaseClient, activeOnly = false, calen
   if (calendarItemId !== undefined) query = query.eq("calendar_item_id",calendarItemId);
   const { data, error } = await query;
   if (error) throw mapDatabaseError(error);
-  const accentTierSettings = (data || []).some((row:any) => row.accent === AUTO_ACCENT) ? await tierSettings(supabase) : [];
+  const accentTierSettings = (data || []).some((row:any) => row.item_type === 'event') ? await tierSettings(supabase) : [];
   return (data || []).map((row:any) => calendarClient(row,accentTierSettings));
 }
 
@@ -2087,7 +2091,8 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
     quota,
     requires_location: requiresLocation,
     redemption_locations: locations,
-    accent: requireOfferAccent(input.accent),
+    // Ignore client-supplied colours: tickets always inherit the minimum permitted tier.
+    accent: AUTO_ACCENT,
     allowed_tier_keys: normalizeTierKeys(input.allowedTierKeys),
     ...(visibilityPolicy ? { visibility_policy: visibilityPolicy } : {}),
     required_service_ids: groupMode ? [] : requiredServiceIds,
@@ -2145,7 +2150,7 @@ async function saveEventTicket(supabase: SupabaseClient, actor: string, body: Js
   }
   const claims = await supabase.from("event_ticket_claims").select("*",{ count:"exact",head:true }).eq("event_ticket_id",row.id);
   if (claims.error) throw mapDatabaseError(claims.error);
-  const accentTierSettings = row.accent === AUTO_ACCENT ? await tierSettings(supabase) : [];
+  const accentTierSettings = await tierSettings(supabase);
   return { eventTicket:eventTicketClient(row,claims.count || 0,true,0,accentTierSettings) };
 }
 
@@ -3050,7 +3055,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   }
 
 async function normalizeCalendarUsageRules(supabase: SupabaseClient, item: Json): Promise<Json> {
-  if (item.accent !== undefined) requireOfferAccent(item.accent);
+  if (item.itemType === 'event') item.accent = AUTO_ACCENT;
+  else if (item.accent !== undefined) requireAccent(item.accent);
   // Preserve saved conditions if an older calendar editor changes unrelated metadata.
   if (item.itemType !== 'event' || item.requiredServiceIds === undefined) return item;
   const groupMode = item.requiredServiceMatchMode === 'groups';
