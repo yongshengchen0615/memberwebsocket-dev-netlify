@@ -77,3 +77,17 @@ test('AC-004: ticket picker obtains the signed-in tier cap from backend and bloc
   assert.match(picker, /tierLimitBlocked/);
   assert.match(picker, /nextTierLimit !== tierTicketLimit/);
 });
+
+test('AC-009: tier date ceiling must not contradict merchant minimum in either update direction', () => {
+  assert.match(sql, /guard_tier_booking_window/);
+  assert.match(sql, /INVALID_ADVANCE_WINDOW/);
+  assert.match(sql, /ON %I\.booking_settings/);
+  assert.match(sql, /ON %I\.membership_tier_settings/);
+});
+
+test('AC-010: ticket selection cap is enforced for direct booking benefit binding and reused tickets', () => {
+  assert.match(sql, /enforce_tier_ticket_selection_limit/);
+  assert.match(sql, /booking_benefit_selections/);
+  assert.match(sql, /TIER_TICKET_SELECTION_LIMIT_EXCEEDED/);
+  assert.match(sql, /'pending','redeemed','applied'/);
+});
