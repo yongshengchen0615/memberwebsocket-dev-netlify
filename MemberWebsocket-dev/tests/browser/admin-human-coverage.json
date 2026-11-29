@@ -77,7 +77,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "f98dc589213ede9962821c848d052e0fa446ca5ca757d9d144dcff8cfd6d274c",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "f9295dfdd008208d7f56a5fd69d01ccd40e2c98a5b75934096d2fbb2a0965ddb",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "837f7e250107f965d7f716bf39c6b5177b407b8d39de74721b7836eed84e71f6",
+    "calendar/index.html": "5d0e8f54e10c77a0fe0103a1e07e1da315f6d887780a2e663b483366fd2d0c5f",
     "calendar/app.js": "69004f602a17bcc07f7bbf2dede01b5273817de27210ad121cab730fb0e7d76e",
     "supabase/functions/member-calendar-api/index.ts": "9b261c417103e2d0d1ebb2ff60ed07ddad10cd3ec76d3215b0c044a75430082e",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
@@ -313,7 +313,7 @@
     {
       "id": "calendar.24",
       "module": "calendar",
-      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器",
+      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器；會員端日曆階級進度隱藏、月優惠保留，由 ui-layout.spec.cjs 的會員端 Chromium 行為檢查確認",
       "cases": [
         "CALENDAR_NAV",
         "RUNNER_ADMIN_CALENDAR_NAVIGATION"
