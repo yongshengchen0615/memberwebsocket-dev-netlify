@@ -194,5 +194,22 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     assert.equal(futureRelease?.function_schema,future.runtime_schema,
       'new merchant release trigger must not execute public booking rules');
   });
+  await t.test('AC-TIER-BONUS-005..008: real activity eligibility, settlement-only rounded minutes and replay protection',async()=>{
+    // The fixture has applied the canonical activity eligibility migration.
+    await h.db.exec(sql('20261129102000_tier_privileges.sql'));
+    await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=0 where tier_key='general'");
+    await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,created_by,updated_by) values($1,'Tier bonus fixture','event','active',$2::date,$2::date,$3::text[],'system','system')",['CAL-'+uuid(),date,['general']]);
+    await h.db.query('insert into '+s+".service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values("+s+".new_public_id('SE'),$1,90,'original booking minutes','system',$2)",[member,'tier-base-'+uuid()]);
+    await h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,90,'[]'::jsonb,'system')",[booking,member]);
+    const bonus=(await h.db.query('select minutes from '+s+'.service_time_entries where request_id=$1 and member_id=$2',['booking-tier-activity:'+booking,member])).rows;
+    assert.deepEqual(bonus.map(row=>row.minutes),[23],'90 × 25% rounds to 23 additional membership minutes');
+    const settlement=(await h.db.query('select service_minutes,tier_bonus_details from '+s+'.booking_completion_settlements where booking_id=$1',[booking])).rows[0];
+    assert.equal(settlement.service_minutes,90,'actual booking duration must not change');
+    assert.equal(settlement.tier_bonus_details.bonusPercent,25);
+    assert.equal(settlement.tier_bonus_details.bonusMinutes,23);
+    assert.equal(settlement.tier_bonus_details.bonusPoints,0);
+    await assert.rejects(h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,90,'[]'::jsonb,'system')",[booking,member]),/duplicate key/);
+    assert.equal((await h.db.query('select count(*)::integer n from '+s+'.service_time_entries where request_id=$1',['booking-tier-activity:'+booking])).rows[0].n,1);
+  });
  }finally {await h.db.close();}
 });
