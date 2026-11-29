@@ -2,7 +2,7 @@ import { businessEnv, businessContext, businessFetch as fetch, businessHandler, 
 import { syncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
 import { removeMember } from "../_shared/member-removal.ts";
-import { tierVisibility, tierEligible, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
+import { tierVisibility, tierEligible, loadVisibilityPolicy, shouldPreviewUnissuedHigherTierTicket } from "../_shared/tier-visibility.ts";
 import { bookingTicketUsageError, ticketBookingId } from "../_shared/booking-ticket-usage.ts";
 import { loadBookingBenefits } from "../_shared/booking-benefits.ts";
 import { loadMemberBookingSelections, contextsForTicket } from "../_shared/booking-selection-context.ts";
@@ -1508,9 +1508,9 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     return (ownedClaims.length ? ownedClaims : [null]).flatMap((claimRow:any) => {
     const gift = claimRow ? receivedGiftsByClaim.get(String(claimRow.claim_id)) : null;
     const receivedAsGift = Boolean(gift);
-    // All ticket types are issued by the server; a published template is not a claimable ticket.
-    // Expose only tickets already owned by this member, never another member’s inventory.
-    if (!claimRow) return [];
+    // An unissued higher-tier campaign may be previewed, but is not a physical claim.
+    // Never preview private referral or fixed templates, or another member's inventory.
+    if (!claimRow && !shouldPreviewUnissuedHigherTierTicket(row,profile.tierKey,today)) return [];
     if (claimRow && String(claimRow.status || "") === "used") return [];
     const ticket = {
       ...eventTicketClient(row,counts.get(row.id)||0,false,usedCounts.get(row.id)||0),
@@ -1523,7 +1523,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const ended = Boolean(row.ends_on && today > row.ends_on);
     const claimExpired = Boolean(claimRow?.expires_at && Date.parse(claimRow.expires_at) <= Date.now());
     const availability = claimExpired ? "expired" : scheduled ? "scheduled" : ended ? "ended" : "active";
-    const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,row.visibility_policy || visibilityPolicy);
+    const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,
+      claimRow ? (row.visibility_policy || visibilityPolicy) : 'higher_preview');
     if (!visibility.visible && !claimRow) return [];
     const tierEligible = visibility.tierEligible || receivedAsGift;
     const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
