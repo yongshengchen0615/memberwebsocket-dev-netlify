@@ -57,6 +57,11 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
    assert.ok(snapshot.tables.find(t=>t.name==='membership_tier_settings').columns.some(c=>c.name==='activity_bonus_percent'));
    assert.ok(snapshot.functions.some(fn=>fn.name==='member_booking_tier_privileges'));
    assert.ok(snapshot.functions.some(fn=>fn.name==='award_booking_tier_activity_bonus'));
+   assert.ok(snapshot.functions.some(fn=>fn.name==='tier_allows'));
+   for(const schema of ['public',first]){
+    const checked=(await h.db.query('select '+schema+".tier_allows('silver','{general,silver}'::text[]) allowed")).rows[0].allowed;
+    assert.equal(checked,true,'existing '+schema+' ticket binding can check tier without cross-schema function');
+   }
    assert.ok(snapshot.triggers.some(tr=>tr.name==='booking_tier_activity_bonus_after_settlement'));
    for(const name of ['tier_ticket_selection_limit_guard','tier_window_tier_guard','tier_window_booking_guard']) assert.ok(snapshot.triggers.some(tr=>tr.name===name),name);
    for(const name of ['enforce_tier_ticket_selection_limit','guard_tier_booking_window']) assert.ok(snapshot.functions.some(fn=>fn.name===name),name);
