@@ -117,7 +117,7 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     await p.setViewportSize({width,height:900});
     const tracks=await p.locator('#tierSettingsForm .tier-settings-grid').evaluate(grid=>{
       if(getComputedStyle(grid).display!=='grid')return -1;
-      return getComputedStyle(grid).gridTemplateColumns.trim().split(/\\s+/).length;
+      return getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length;
     });
     expect(tracks,'tier card columns at '+width+'px').toBe(width<=1100?1:2);
   }
