@@ -79,7 +79,9 @@
     body.append(status, syncState, reload, tabs, content, staffPanel, rejectionPanel, historyPanel);
     details.append(body);
     root.append(details);
-    let data = null, busy = false, pending = null, dirty = false, snapshot = '';
+    let data = null, busy = false, loading = false, pending = null, dirty = false, snapshot = '';
+    let manualRefreshQueued = false, selectedReasonCategory = 'ordinary';
+    const historySnapshots = new Map();
     const channel = typeof window.BroadcastChannel === 'function'
       ? new window.BroadcastChannel('frontdesk-settings-v1') : null;
     const alive = () => details.isConnected;
@@ -149,19 +151,28 @@
       if (booking.note) parent.append(node('p', '預約備註：' + booking.note));
       if (booking.adminNote) parent.append(node('p', '管理備註：' + booking.adminNote));
     }
-    async function loadHistory() {
+    async function loadHistory({ background = false } = {}) {
       if (!historyKeys.has(selectedTab) || !visible()) return;
       const statusKey = selectedTab, sequence = ++historyEpoch;
-      historyPanel.replaceChildren();
+      if (!background) historyPanel.replaceChildren();
       const heading = node('h3', statusKey === 'confirmed' ? '櫃檯確認預約紀錄' : '櫃檯拒絕預約紀錄');
       const hint = node('p', '依櫃檯實際處理時間排序，顯示最近 50 筆。預約明細為目前資料，並非操作當時的歷史快照。', 'frontdesk-history-muted');
       const state = node('p', '正在載入預約紀錄…', 'frontdesk-history-state');
       state.setAttribute('role', 'status');
-      historyPanel.append(heading, hint, state);
+      if (!background) historyPanel.append(heading, hint, state);
       try {
         const result = await request('platform.frontdesk.history.list', {status:statusKey});
         if (!alive() || historyEpoch !== sequence || selectedTab !== statusKey) return;
         const records = Array.isArray(result?.items) ? result.items : [];
+        const nextHistory = JSON.stringify(records);
+        if (background) {
+          // Avoid replacing an unchanged list or stealing keyboard focus.
+          if (nextHistory === historySnapshots.get(statusKey) ||
+              historyPanel.contains(document.activeElement)) return;
+          historyPanel.replaceChildren();
+          historyPanel.append(heading, hint, state);
+        }
+        historySnapshots.set(statusKey, nextHistory);
         state.textContent = records.length ? '已取得 ' + records.length + ' 筆櫃檯處理紀錄。' :
           (statusKey === 'confirmed' ? '尚無櫃檯確認預約紀錄。' : '尚無櫃檯拒絕預約紀錄。');
         for (const record of records) {
@@ -185,6 +196,10 @@
         }
       } catch (error) {
         if (!alive() || historyEpoch !== sequence || selectedTab !== statusKey) return;
+        if (background) {
+          syncState.textContent = '背景紀錄同步未完成，可使用「重新整理」再試。';
+          return;
+        }
         state.textContent = error.message || '無法取得預約紀錄。';
         const retry = node('button', '重試載入紀錄', 'button button-outline');
         retry.type = 'button';
@@ -257,6 +272,8 @@
       return { wrap, input };
     }
     function render() {
+      const staffSearch = staffPanel.querySelector('[name="staffSearch"]')?.value || '';
+      const staffFilter = staffPanel.querySelector('[name="staffFilter"]')?.value || 'all';
       content.replaceChildren();
       rejectionPanel.replaceChildren();
       staffPanel.replaceChildren();
@@ -443,6 +460,7 @@
           categoryTabs.append(tab);
         }
         const showCategory = key => {
+          selectedReasonCategory = key;
           const ordinary = key === 'ordinary';
           ordinarySection.hidden = !ordinary;
           modificationSection.hidden = ordinary;
@@ -645,7 +663,7 @@
           if (ordinarySection.contains(event.target)) showCategory('ordinary');
           else if (modificationSection.contains(event.target)) showCategory('modification');
         }, true);
-        showCategory('ordinary');
+        showCategory(selectedReasonCategory);
         rejectionPanel.append(settings);
       }
 
@@ -723,6 +741,7 @@
         searchInput = node('input');
         searchInput.type = 'search';
         searchInput.name = 'staffSearch';
+        searchInput.value = staffSearch;
         searchInput.placeholder = '輸入櫃檯人員名稱';
         searchInput.autocomplete = 'off';
         searchLabel.append(searchInput);
@@ -737,6 +756,7 @@
           option.value = value;
           filterSelect.append(option);
         }
+        filterSelect.value = staffFilter;
         filterLabel.append(filterSelect);
         filterResult = node('p', '', 'frontdesk-staff-filter-result');
         filterResult.setAttribute('role', 'status');
@@ -855,39 +875,66 @@
       updateStaffDraft();
       lock();
     }
-    async function load({ force = false } = {}) {
+    async function load({ force = false, background = false } = {}) {
       if (busy || pending || !alive()) return;
-      if (dirty && !force) {
-        syncState.textContent = '偵測到資料同步需求；請先儲存草稿，或使用「重新整理」捨棄修改。';
+      if (loading) {
+        if (force) manualRefreshQueued = true;
         return;
       }
-      busy = true;
-      lock();
-      status.textContent = '正在確認伺服器上的最新櫃檯設定…';
+      if (dirty && !force) {
+        if (!background) syncState.textContent = '偵測到資料同步需求；請先儲存草稿，或使用「重新整理」捨棄修改。';
+        return;
+      }
+      loading = true;
+      // Background reconciliation must never lock editable controls or show
+      // a new loading state every 15 seconds.
+      if (!background) {
+        busy = true;
+        lock();
+        status.textContent = '正在確認伺服器上的最新櫃檯設定…';
+      }
       try {
         const result = await request('platform.frontdesk.get');
-        if (!alive()) return;
+        if (!alive() || (background && (busy || pending))) return;
         const next = JSON.stringify([result.version, result.frontdesk, result.staff]);
-        // An explicit discard must reconstruct the form even if the server
-        // version did not change, or abandoned input values remain editable.
-        if (force || next !== snapshot) {
+        const changed = force || next !== snapshot;
+        if (changed) {
+          const focusedEditor = details.contains(document.activeElement) &&
+            document.activeElement.matches('input, textarea, select, [contenteditable="true"]');
+          if (background && (dirty || focusedEditor)) {
+            syncState.textContent = '伺服器有較新資料；目前編輯或搜尋不會被覆蓋。請按「重新整理」更新。';
+            return;
+          }
           data = result;
           snapshot = next;
           dirty = false;
           render();
           status.textContent = '已同步最新櫃檯設定與人員申請。';
-        } else {
+        } else if (!background) {
           status.textContent = '櫃檯設定與伺服器一致。';
         }
-        syncState.textContent = '最後確認：' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+        if (!background || changed) {
+          syncState.textContent = '最後確認：' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+        }
       } catch (error) {
         if (alive()) {
-          status.textContent = error.message || '暫時無法取得櫃檯設定。';
-          syncState.textContent = '同步失敗；目前顯示的資料可能已過期。';
+          if (background) {
+            syncState.textContent = '背景同步未完成；目前顯示的設定不受影響，可手動重新整理。';
+          } else {
+            status.textContent = error.message || '暫時無法取得櫃檯設定。';
+            syncState.textContent = '同步失敗；目前顯示的資料可能已過期。';
+          }
         }
       } finally {
-        busy = false;
-        if (alive()) lock();
+        loading = false;
+        if (!background) {
+          busy = false;
+          if (alive()) lock();
+        }
+        if (manualRefreshQueued && alive()) {
+          manualRefreshQueued = false;
+          void load({ force: true });
+        }
       }
     }
     reload.onclick = () => {
@@ -897,10 +944,10 @@
       if (historyKeys.has(selectedTab)) void loadHistory();
     };
     details.addEventListener('toggle', () => { if (details.open) void load(); });
-    const loadWhenVisible = () => visible() ? load() : undefined;
+    const loadWhenVisible = () => visible() ? load({ background: true }) : undefined;
     const refreshVisible = () => Promise.all([
       loadWhenVisible(),
-      historyKeys.has(selectedTab) ? loadHistory() : Promise.resolve()
+      historyKeys.has(selectedTab) ? loadHistory({ background: true }) : Promise.resolve()
     ]);
     const onRefresh = event => {
       if (!event.detail?.business || event.detail.business === business) void refreshVisible();
