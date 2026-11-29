@@ -194,10 +194,10 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     assert.equal(futureRelease?.function_schema,future.runtime_schema,
       'new merchant release trigger must not execute public booking rules');
   });
-  await t.test('AC-TIER-BONUS-005..008: real activity eligibility, settlement-only rounded minutes and replay protection',async()=>{
+  await t.test('AC-TIER-BONUS-005..008: real activity eligibility, settlement-only rounded minutes and replay protection',async(tierTest)=>{
     // The fixture has applied the canonical activity eligibility migration.
     await h.db.exec(sql('20261129102000_tier_privileges.sql'));
-    await t.test('AC-010: existing booking ticket binding cannot exceed tier total after redeemed item',async()=>{
+    await tierTest.test('AC-010: existing booking ticket binding cannot exceed tier total after redeemed item',async()=>{
       await h.db.query('update '+s+".membership_tier_settings set usable_tickets_per_booking=1 where tier_key='general'");
       await h.db.query('update '+s+'.event_ticket_settings set max_tickets_per_day=10 where id=1');
       const second=(await h.db.query('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by) values($1,'Second Tier Ticket','coupon','active','system','system') returning id",['TIER-'+uuid()])).rows[0].id;
