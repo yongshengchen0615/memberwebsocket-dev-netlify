@@ -311,7 +311,7 @@ test('AC-016: monthly catalogue uses shared semantic light/dark theme tokens and
   for (const surface of ['member','points','event','calendar','booking']) {
     const html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8');
     assert.match(html,/monthly-tier-benefits\.css\?v=20261129-tier-privileges-1/);
-    assert.match(html,/monthly-tier-benefits\.js\?v=20261129-tier-privileges-1/);
+    assert.match(html,/monthly-tier-benefits\.js\?v=20261129-hide-empty-tier-perks-1/);
     assert.match(html,/data-member-monthly-tier-teaser>展開查看<\/small>/);
   }
 });
@@ -587,7 +587,7 @@ test('AC-029: all five member portals load the calendar-independent monthly widg
   const root = path.resolve(__dirname, '..');
   for (const surface of ['member','points','event','calendar','booking']) {
     const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
-    assert.match(html, /monthly-tier-benefits\.js\?v=20261129-tier-privileges-1/,
+    assert.match(html, /monthly-tier-benefits\.js\?v=20261129-hide-empty-tier-perks-1/,
       surface + ': asset version must change so the browser cannot keep a stale widget');
   }
 });
@@ -669,7 +669,7 @@ test('AC-025: merchant-admin saves per-tier switches and member UI renders witho
   assert.match(api,/showMonthlyPrivileges: row\.show_monthly_privileges !== false/);
   assert.match(profile,/show_monthly_privileges: row\.show_monthly_privileges !== false/);
   assert.match(monthly,/member-monthly-privilege-group/);
-  assert.match(monthly,/依店家共用上限/);
+  assert.doesNotMatch(monthly,/依店家共用上限|無加成|無加點/);
   assert.doesNotMatch(monthly,/\.innerHTML\s*=/);
 });
 
@@ -684,4 +684,11 @@ test('AC-026: visibility persists with legacy CAS/audit and future merchant prov
   assert.match(sql,/pg_get_functiondef/);
   assert.match(sql,/REVOKE ALL ON FUNCTION/);
   assert.match(sql,/GRANT EXECUTE ON FUNCTION/);
+});
+
+test('AC-032: unset tier privileges are not advertised in the member catalogue', () => {
+  const source=fs.readFileSync(path.join(__dirname,'..','member/monthly-tier-benefits.js'),'utf8');
+  assert.match(source,/Number\.isInteger\(value\) && value > 0/);
+  assert.match(source,/if \(rows\.length > 0\)/);
+  assert.doesNotMatch(source,/依店家共用上限|無加成|無加點/);
 });

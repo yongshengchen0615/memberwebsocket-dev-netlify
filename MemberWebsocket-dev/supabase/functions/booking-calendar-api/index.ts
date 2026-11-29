@@ -171,9 +171,10 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const minAdvanceDays = Number(settingsResult.data.min_advance_days || 0);
   const tierDays = Number(tierResult.data?.maxOnlineBookingDays || 0);
   const maxAdvanceDays = tierDays > 0 ? tierDays : Number(settingsResult.data.max_advance_days || 0);
+  // An independent tier maximum below merchant lead time means no online dates.
+  // Return calendar/holidays normally; booking-date authorization stays separate.
   if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365
-      || !Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365
-      || (maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays)) {
+      || !Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365) {
     throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
   }
   const bookingNotice = String(settingsResult.data.booking_notice || "");
