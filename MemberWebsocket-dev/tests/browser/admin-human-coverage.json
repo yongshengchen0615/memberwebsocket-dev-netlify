@@ -39,8 +39,8 @@
   "frontdeskRejectionSettingsReview": "[object Object] 2026-11-24 PR #446：新增櫃檯待審新預約／會員修改預約分類與操作標籤、管理端拒絕修改預約獨立編輯清單、LINE 管理端/會員端核准與拒絕修改標題。逐項覆核既有管理端六個工作區、管理員前台櫃檯 LINE／人員核准/拒絕預約/電話補登及原 62 組 admin-human 人工旅程：保留所有既有入口、權限、租戶審查和 requestId；新分流由後端 audit，不接受 browser 夾帶 reviewKind。新增 AC-FMR Node/JSDOM/Deno，完整 PostgreSQL/Chromium CI 與沙盒 LINE 實際收訊分別驗收；本紀錄不代表它們已通過。 2026-11-27 PR #508：已重新核對管理端拒絕原因設定的分類、既有新預約／修改預約兩組資料與原 62 組 admin-human browser journeys；兩組原因新增 ARIA 子分頁與鍵盤操作，切換保留未儲存草稿，隱藏分類必填失敗時顯示目標分類，仍由單一 tenant 版號及 requestId 儲存。保留原 FRONTDESK_SETTINGS_STANDALONE_390/1280、原因審核、跨商家權限和 LINE 通知既有測試，另擴充 frontdesk_ui.cjs 的 AC-FD-REJ-TABS-003/004。此清單紀錄只證明檢查範圍，實際同版完整 CI 與真人 LINE E2E 另核。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "22c5930940b8941d953af564b4a9e62f762b9ba20992658cebbeffaddbad49fd",
-    "admin/app.js": "fa8b633036e93663b00f17bc5a61b4082f29adaba4103814ff8ce7990bea0815",
+    "admin/index.html": "70977d4b27a8a0b38fd4f93e04cb24f6eadeae04ec992e5d530c76cc9e500bfd",
+    "admin/app.js": "b07932555b5873dd13b462ff0ff3e06806cce4fa160b8ac4e551e191155ed934",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
     "admin/grant-automation.js": "2617ebe7ec00008ce01d083cfaf55caab526a002ee1183f8b566710af53a26f1",
@@ -857,5 +857,6 @@
   "bronzeMembershipLabelReview": "2026-11-28 PR #518：重新覆核管理端 62 項已建立的人工作業旅程及其測試映射。此次一般會員更名為銅級會員只改顯示字串：管理端等級門檻、會員名冊、票券條件與樣式預覽仍使用原 general 權限代碼；所有原操作按鈕、表單識別、儲存與讀取、登入身分及商家隔離皆不變。月優惠、預約、日曆、會員卡及自動 LINE 訊息一併採銅級名稱；保留歷史一般會員別名供里程碑和日曆排序辨識。新增 bronze_membership_label.test.js 的 AC-001～004；原 62 項 admin-human Chromium 旅程和原有斷言皆保留。最終完整 CI、測試 Supabase 遷移與測試站發布必須以本 PR 同一 SHA 的實際證據判定；真實 LINE Provider 收件未由此靜態覆核驗證。",
   "adminVacationTechnicianReview": "2026-11-28：管理端拒絕預約的技師休假原因沿用櫃檯端本筆預約已指派非主要技師的勾選規則；保留既有可點擊空原因/現場衝突錯誤提示，只有技師休假未勾選時禁用送出。舊 BOOKING_STATUS_rejected 人工旅程改為合成真正已指派主/副技師，檢查休假副技師勾選、停用與新的安全 RPC 對接及會員說明；不刪除 62 項管理旅程或弱化現場衝突路徑測試。新增 Node/Chromium/SQL 負向情境；正式 LINE 仍待人工驗證。",
   "bookingOutOfRangeNoticeReview": "2026-11-28 PR #527：逐項覆核現有 62 組管理端人工工作旅程，保留商家審核、會員、集點、票券、活動、預約項目、技師、電話預約、預約通知及管理員角色功能。僅在既有預約訊息設定加入可選 0–400 字『超出可預約範圍提醒』；沿用單次 CAS 與更新權限，保留休假高優先、電話預約原政策，未改任何原 62 組旅程的資料操作或移除既有測試。管理端入口與動態預約腳本 cache version 變更後依實際檔案重新計算 SHA256；新增 Node AC-RANGE-001～005 及 390/1280px Chromium 預約當日紀錄檢查，完整同 SHA 回歸、TEST Supabase 與 Netlify 部署必須以 CI 及實際站台證據判定。",
-  "memberMonthlyAllTierPreviewReview": "2026-11-28 PR #530：覆核所有 62 項既有管理端人工操作旅程，流程、工作區、功能 ID、會員登入、跨商家隔離、票券核銷及管理權限沒有增刪。這次僅調整五個用戶端共用的唯讀本月階級優惠：不再因當前會員階級預先剔除高階已發布一般活動券及獨立會員活動，但其他頁面的 eligible_only 可見性與實際領用資格維持服務端驗證；私人發行／特定 audience／刪除／鏡像不公開。五個 index.html 僅更新 JS 快取版本，calendar/index.html 已依實際 UTF-8 位元組更新 SHA256。追加 AC-030、維持既有 62 個 admin-human Chromium 旅程和全部 Node／SQL／Edge／安全／建置基線；同 SHA CI、測試環境發布和真人 LINE 驗證須以原始證據判定。"
+  "memberMonthlyAllTierPreviewReview": "2026-11-28 PR #530：覆核所有 62 項既有管理端人工操作旅程，流程、工作區、功能 ID、會員登入、跨商家隔離、票券核銷及管理權限沒有增刪。這次僅調整五個用戶端共用的唯讀本月階級優惠：不再因當前會員階級預先剔除高階已發布一般活動券及獨立會員活動，但其他頁面的 eligible_only 可見性與實際領用資格維持服務端驗證；私人發行／特定 audience／刪除／鏡像不公開。五個 index.html 僅更新 JS 快取版本，calendar/index.html 已依實際 UTF-8 位元組更新 SHA256。追加 AC-030、維持既有 62 個 admin-human Chromium 旅程和全部 Node／SQL／Edge／安全／建置基線；同 SHA CI、測試環境發布和真人 LINE 驗證須以原始證據判定。",
+  "tierPrivilegeReview": "2026-11-29 PR #532：逐項覆核 62 個管理端 Chromium 操作旅程（尤其 MEMBER_TIERS、booking.34、票券與會員活動）；四階級在原有會員等級設定頁新增票券張數、線上預約最遠天數、會員活動額外累積分鐘比例與合資格集點卡額外點數。沿用原身份與租戶授權、CAS、稽核、票券上限、預約占用時段、完成結算冪等。MEMBER_TIERS 現場 Chromium 腳本擴充欄位保存與重新載入；Node tier_privileges.test.js 覆蓋範圍和加點負向契約；完整 PG、E2E、LINE 與部署依本版實際 CI 為準。已重新計算變更後 admin/index.html 和 admin/app.js 的 SHA256，其他 audited sources 維持原 hash。"
 }
