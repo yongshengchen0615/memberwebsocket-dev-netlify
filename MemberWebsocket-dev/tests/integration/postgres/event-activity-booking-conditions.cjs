@@ -197,6 +197,19 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
   await t.test('AC-TIER-BONUS-005..008: real activity eligibility, settlement-only rounded minutes and replay protection',async()=>{
     // The fixture has applied the canonical activity eligibility migration.
     await h.db.exec(sql('20261129102000_tier_privileges.sql'));
+    await t.test('AC-010: existing booking ticket binding cannot exceed tier total after redeemed item',async()=>{
+      await h.db.query('update '+s+".membership_tier_settings set usable_tickets_per_booking=1 where tier_key='general'");
+      await h.db.query('update '+s+'.event_ticket_settings set max_tickets_per_day=10 where id=1');
+      const second=(await h.db.query('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by) values($1,'Second Tier Ticket','coupon','active','system','system') returning id",['TIER-'+uuid()])).rows[0].id;
+      const secondClaim='Q-'+uuid().slice(0,12);
+      await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','Second Tier Ticket')",[secondClaim,second,member]);
+      const before=(await h.db.query('select updated_at from '+s+'.bookings where id=$1',[booking])).rows[0];
+      await assert.rejects(h.db.query('select '+s+'.member_update_booking_benefits_request($1,$2,$3::timestamptz,$4,$5::jsonb)',[
+        'U'+'7'.repeat(32),booking,before.updated_at,'BSEL-'+uuid(),JSON.stringify([{kind:'event',id:secondClaim}])
+      ]),/TIER_TICKET_SELECTION_LIMIT_EXCEEDED/);
+      const active=(await h.db.query('select benefit_ref from '+s+".booking_benefit_selections where booking_id=$1 and status in ('pending','redeemed','applied')",[booking])).rows;
+      assert.equal(active.some(x=>x.benefit_ref===secondClaim),false,'rejected binding must not add a second active ticket');
+    });
     await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=2 where tier_key='general'");
     const serviceType=(await h.db.query('select id from '+s+".booking_service_types where name='Activity rule QA'")).rows[0].id;
     const card=(await h.db.query('insert into '+s+".point_cards(card_id,title,status,created_by,updated_by) values($1,'Tier activity QA','active','system','system') returning id",['PC-'+uuid().slice(0,12)])).rows[0].id;
