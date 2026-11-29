@@ -310,8 +310,8 @@ test('AC-016: monthly catalogue uses shared semantic light/dark theme tokens and
   assert.match(js,/aria-label/);
   for (const surface of ['member','points','event','calendar','booking']) {
     const html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8');
-    assert.match(html,/monthly-tier-benefits\.css\?v=20261127-offer-groups-1/);
-    assert.match(html,/monthly-tier-benefits\.js\?v=20261128-all-tier-preview-1/);
+    assert.match(html,/monthly-tier-benefits\.css\?v=20261129-tier-privileges-1/);
+    assert.match(html,/monthly-tier-benefits\.js\?v=20261129-tier-privileges-1/);
     assert.match(html,/data-member-monthly-tier-teaser>展開查看<\/small>/);
   }
 });
@@ -587,7 +587,7 @@ test('AC-029: all five member portals load the calendar-independent monthly widg
   const root = path.resolve(__dirname, '..');
   for (const surface of ['member','points','event','calendar','booking']) {
     const html = fs.readFileSync(path.join(root, surface, 'index.html'), 'utf8');
-    assert.match(html, /monthly-tier-benefits\.js\?v=20261128-all-tier-preview-1/,
+    assert.match(html, /monthly-tier-benefits\.js\?v=20261129-tier-privileges-1/,
       surface + ': asset version must change so the browser cannot keep a stale widget');
   }
 });
@@ -619,4 +619,69 @@ test('AC-030: the read-only monthly catalogue groups all published tier offers w
   assert.deepEqual(overview.tiers.map(t=>t.offers.filter(o=>o.kind==='ticket').length),[1,2,3,4]);
   assert.deepEqual(overview.tiers.map(t=>t.offers.filter(o=>o.kind==='activity').length),[0,1,1,2]);
   assert.ok(overview.tiers.every(t=>t.offers.every(o=>!['私人推薦券','私人生日活動','票券日曆鏡像'].includes(o.title))));
+});
+
+test('AC-023: all four tiers show their own privilege values alongside the existing offer catalogue', async () => {
+  const { buildMonthlyTierOverview } = await load();
+  const keys=['general','silver','gold','platinum'];
+  const result=buildMonthlyTierOverview({month:'2026-11',tierSettings:keys.map((tier_key,index)=>({
+    tier_key,show_monthly_privileges:true,usable_tickets_per_booking:index+1,
+    max_online_booking_days:index+10,activity_bonus_percent:index*5,activity_bonus_points:index*2
+  }))});
+  assert.equal(result.tiers.length,4);
+  for(let index=0;index<4;index++){
+    assert.equal(result.tiers[index].key,keys[index]);
+    assert.deepEqual(result.tiers[index].privileges,{
+      usableTicketsPerBooking:index+1,maxOnlineBookingDays:index+10,
+      activityBonusPercent:index*5,activityBonusPoints:index*2
+    });
+    assert.deepEqual(result.tiers[index].offers,[]);
+  }
+});
+
+test('AC-024: hidden tier removes privilege values only, preserving all tickets and activities', async () => {
+  const { buildMonthlyTierOverview } = await load();
+  const result=buildMonthlyTierOverview({month:'2026-11',tierSettings:[
+    {tier_key:'general',show_monthly_privileges:false,usable_tickets_per_booking:20},
+    {tier_key:'silver',show_monthly_privileges:true,usable_tickets_per_booking:3}
+  ],tickets:[{title:'通用券',status:'active',ticket_type:'coupon',starts_on:'2026-11-01',allowed_tier_keys:['general']}],
+    activities:[{title:'會員活動',item_type:'event',status:'active',starts_on:'2026-11-05',allowed_tier_keys:['general']}]});
+  assert.equal(result.tiers[0].privileges,null);
+  assert.equal(result.tiers[0].offers.length,2);
+  assert.equal(result.tiers[1].privileges.usableTicketsPerBooking,3);
+  assert.equal(result.tiers[1].offers.length,2);
+  assert.deepEqual(result.tiers[2].privileges,{
+    usableTicketsPerBooking:0,maxOnlineBookingDays:0,activityBonusPercent:0,activityBonusPoints:0
+  },'legacy tiers remain visible with inherited limits');
+});
+
+test('AC-025: merchant-admin saves per-tier switches and member UI renders without writes or HTML injection', () => {
+  const root=path.resolve(__dirname,'..');
+  const html=fs.readFileSync(path.join(root,'admin/index.html'),'utf8');
+  const admin=fs.readFileSync(path.join(root,'admin/app.js'),'utf8');
+  const monthly=fs.readFileSync(path.join(root,'member/monthly-tier-benefits.js'),'utf8');
+  const api=fs.readFileSync(path.join(root,'supabase/functions/api/index.ts'),'utf8');
+  const profile=fs.readFileSync(path.join(root,'supabase/functions/member-profile-api/index.ts'),'utf8');
+  for(const tier of ['general','silver','gold','platinum'])
+    assert.match(html,new RegExp('type="checkbox" data-tier-key="'+tier+'" data-tier-perk="showMonthlyPrivileges" checked'));
+  assert.match(admin,/visibility\.checked = setting\.showMonthlyPrivileges !== false/);
+  assert.match(admin,/showMonthlyPrivileges: els\.tierSettingsForm\.querySelector/);
+  assert.match(api,/showMonthlyPrivileges: row\.show_monthly_privileges !== false/);
+  assert.match(profile,/show_monthly_privileges: row\.show_monthly_privileges !== false/);
+  assert.match(monthly,/member-monthly-privilege-group/);
+  assert.match(monthly,/依店家共用上限/);
+  assert.doesNotMatch(monthly,/\.innerHTML\s*=/);
+});
+
+test('AC-026: visibility persists with legacy CAS/audit and future merchant provisioning', () => {
+  const root=path.resolve(__dirname,'..');
+  const sql=fs.readFileSync(path.join(root,'supabase/migrations/20261129130000_monthly_tier_privilege_visibility.sql'),'utf8');
+  assert.match(sql,/show_monthly_privileges boolean NOT NULL DEFAULT true/);
+  assert.match(sql,/jsonb_typeof\(item->'showMonthlyPrivileges'\)/);
+  assert.match(sql,/PERFORM %1\$I\.save_tier_settings\(p_actor_line_user_id,p_settings\)/);
+  assert.match(sql,/ELSE show_monthly_privileges END/);
+  assert.match(sql,/platform_private\.business_templates/);
+  assert.match(sql,/pg_get_functiondef/);
+  assert.match(sql,/REVOKE ALL ON FUNCTION/);
+  assert.match(sql,/GRANT EXECUTE ON FUNCTION/);
 });

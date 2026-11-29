@@ -845,6 +845,8 @@
         const field = els.tierSettingsForm.querySelector(`[data-tier-key="${setting.tierKey}"][data-tier-perk="${perk}"]`);
         if (field) field.value = String(Math.max(0, Number(setting[perk]) || 0));
       }
+      const visibility = els.tierSettingsForm.querySelector(`[data-tier-key="${setting.tierKey}"][data-tier-perk="showMonthlyPrivileges"]`);
+      if (visibility) visibility.checked = setting.showMonthlyPrivileges !== false;
     });
     syncTierStylePreviews();
   }
@@ -855,7 +857,8 @@
       const perk = (name) => Number(els.tierSettingsForm.querySelector(`[data-tier-key="${tierKey}"][data-tier-perk="${name}"]`)?.value ?? 0);
       return { tierKey, requiredServiceMinutes: Number(input.value), styleKey: safeTierStyle(style.value), expectedUpdatedAt: String(input.dataset.updatedAt || ''),
         usableTicketsPerBooking: perk('usableTicketsPerBooking'), maxOnlineBookingDays: perk('maxOnlineBookingDays'),
-        activityBonusPercent: perk('activityBonusPercent'), activityBonusPoints: perk('activityBonusPoints') };
+        activityBonusPercent: perk('activityBonusPercent'), activityBonusPoints: perk('activityBonusPoints'),
+        showMonthlyPrivileges: els.tierSettingsForm.querySelector(`[data-tier-key="${tierKey}"][data-tier-perk="showMonthlyPrivileges"]`)?.checked === true };
     });
   }
   async function saveTierSettings(event) {
@@ -869,7 +872,7 @@
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-tiers.save', { tierSettings });
       state.tierSettings = Array.isArray(result.tierSettings) ? result.tierSettings : state.tierSettings;
       renderTierSettings();
-      if (await refreshAfterSuccessfulWrite('會員等級與卡面樣式已儲存', els.tierSettingsFormMessage)) showMessage(els.tierSettingsFormMessage, '會員等級、卡面樣式與階級特權已儲存。', true);
+      if (await refreshAfterSuccessfulWrite('會員等級與卡面樣式已儲存', els.tierSettingsFormMessage)) showMessage(els.tierSettingsFormMessage, '會員等級、卡面樣式、階級特權與公開設定已儲存。', true);
     } catch (error) { handleActionError(error, els.tierSettingsFormMessage); } finally { setSaving(els.saveTierSettingsButton, false); }
   }
   function scheduleMemberSearch() {

@@ -448,3 +448,12 @@ html[data-theme="dark"] .member-monthly-benefits {
   .member-monthly-benefits-controls [data-member-monthly-tier-reload],
   .member-monthly-benefits-tabs button { transition: none; }
 }
+
+/* Read-only tier privileges styled with the existing monthly theme tokens. */
+.member-monthly-privilege-group{margin:0 0 9px;padding:10px;border:1px solid var(--monthly-divider);border-radius:10px;background:var(--monthly-panel)}
+.member-monthly-privilege-title{margin:0 0 9px;color:var(--monthly-text);font-size:12px;font-weight:800}
+.member-monthly-privilege-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.member-monthly-privilege-item{min-width:0;padding:8px 9px;border:1px solid var(--monthly-divider);border-radius:8px;background:var(--monthly-surface)}
+.member-monthly-privilege-item dt{margin:0 0 4px;color:var(--monthly-muted);font-size:11px;line-height:1.5}
+.member-monthly-privilege-item dd{margin:0;color:var(--monthly-text);font-size:12px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+@media (max-width:390px){.member-monthly-privilege-grid{grid-template-columns:minmax(0,1fr)}}

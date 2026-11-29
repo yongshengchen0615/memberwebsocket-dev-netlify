@@ -557,6 +557,7 @@ function tierSettingsClient(rows: any[]): any[] {
     maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
     activityBonusPoints: Number(row.activity_bonus_points || 0),
+    showMonthlyPrivileges: row.show_monthly_privileges !== false,
     updatedAt: row.updated_at,
   }));
 }

@@ -40,6 +40,24 @@
     heading.append(element('h4', '', tier.label || '會員階級'));
     if (tier.key === currentTier) heading.append(element('span', 'member-monthly-current-tag', '目前階級'));
     section.append(heading);
+    if (tier.privileges && typeof tier.privileges === 'object') {
+      const perks = tier.privileges;
+      const group = element('section', 'member-monthly-privilege-group');
+      group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
+      const list = element('dl', 'member-monthly-privilege-grid');
+      for (const [label, value] of [
+        ['每筆預約可用票券', Number(perks.usableTicketsPerBooking) > 0 ? perks.usableTicketsPerBooking + ' 張' : '依店家共用上限'],
+        ['最遠線上預約', Number(perks.maxOnlineBookingDays) > 0 ? perks.maxOnlineBookingDays + ' 天' : '依店家共用上限'],
+        ['會員活動服務時數加成', Number(perks.activityBonusPercent) > 0 ? '+' + perks.activityBonusPercent + '%' : '無加成'],
+        ['會員活動額外獎勵點數', Number(perks.activityBonusPoints) > 0 ? '+' + perks.activityBonusPoints + ' 點' : '無加點']
+      ]) {
+        const item = element('div', 'member-monthly-privilege-item');
+        item.append(element('dt', '', label), element('dd', '', value));
+        list.append(item);
+      }
+      group.append(list);
+      section.append(group);
+    }
     const offers = Array.isArray(tier.offers) ? tier.offers : [];
     // Render two compact sections without hiding or truncating any offer.
     const categories = [
