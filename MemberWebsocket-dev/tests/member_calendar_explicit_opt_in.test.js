@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { resolveOfferAccent, offerAccentMode } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, '') + '\n({ resolveOfferAccent, offerAccentMode })');
+const { AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, '') + '\n({ AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey })');
 
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/member-calendar-api/index.ts'), 'utf8');
 
@@ -21,7 +21,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
   const run = new Function(
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL',
-    'resolveOfferAccent', 'offerAccentMode',
+    'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey',
     projection + '\nreturn { items, ongoingTickets };'
   );
   const asText = (value, max = 1000) => String(value ?? '').trim().slice(0, max);
@@ -29,20 +29,22 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     {tier_key:'general', style_key:'forest'}, {tier_key:'silver', style_key:'ocean'},
     {tier_key:'gold', style_key:'gold'}, {tier_key:'platinum', style_key:'platinum'}
   ] };
-  const calendarClient = (row) => ({
-    calendarItemId: row.calendar_item_id, itemType: row.item_type,
-    title: row.title, status: row.status, startsOn: row.starts_on,
-    endsOn: row.ends_on || '', allowedTierKeys: row.allowed_tier_keys || [],
-    linkUrl: row.link_url || '', visibilityPolicy: row.visibility_policy || 'eligible_only',
-    accent: resolveOfferAccent(row.accent, row.allowed_tier_keys, tierSettingsResult.data),
-    accentMode: offerAccentMode(row.accent)
-  });
+  const clientStart = source.indexOf('function calendarClient(');
+  const clientEnd = source.indexOf('\nfunction activityUsageLabels(', clientStart);
+  assert.ok(clientStart >= 0 && clientEnd > clientStart, 'real calendar serializer exists');
+  const clientSource = source.slice(clientStart, clientEnd)
+    .replace('row: any', 'row')
+    .replace('accentTierSettings: any[]', 'accentTierSettings')
+    .replace('): CalendarItem {', ') {');
+  const calendarClient = new Function('AUTO_ACCENT','resolveOfferAccent','offerAccentMode','offerTierStyleKey',
+    clientSource + '\nreturn calendarClient;'
+  )(AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey);
   const decorateTierEligibility = (item) => ({ ...item, tierEligible: true });
   const parseIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value))
     ? new Date(String(value) + 'T00:00:00Z') : null;
   return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
     () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL,
-    resolveOfferAccent, offerAccentMode);
+    AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey);
 }
 
 const activeTicket = {
@@ -135,5 +137,38 @@ test('AC-006: linked ticket identity colour overrides stale calendar item colour
   assert.equal(result.items.length,1);
   assert.equal(result.items[0].accent,'#3dc4c5');
   assert.equal(result.items[0].accentMode,'lowest_tier');
+  assert.equal(result.items[0].tierStyleKey,'ocean');
   assert.deepEqual(result.items[0].allowedTierKeys,['silver','gold','platinum']);
+});
+
+test('AC-012: existing custom-colour member activity reads as the lowest permitted card style', () => {
+  const result = projectCalendarRows([{
+    calendar_item_id:'OLD-ACTIVITY',item_type:'event',status:'active',
+    title:'舊銀級活動',starts_on:'2026-12-01',accent:'#e3e3e3',
+    allowed_tier_keys:['silver','gold','platinum']
+  }]);
+  assert.equal(result.items[0].accent, '#3dc4c5');
+  assert.equal(result.items[0].accentMode, 'lowest_tier');
+  assert.equal(result.items[0].tierStyleKey, 'ocean');
+});
+
+test('AC-013: existing custom-colour linked ticket uses its own lowest tier, not stale calendar fields', () => {
+  const result = projectCalendarRows([{
+    calendar_item_id:'OLD-TICKET',item_type:'event',status:'active',
+    title:'舊金級票券',starts_on:'2026-12-01',accent:'#e3e3e3',
+    source_event_ticket_id:activeTicket.id,allowed_tier_keys:['general']
+  }],[{...activeTicket,accent:'#ffffff',allowed_tier_keys:['gold','platinum']}]);
+  assert.equal(result.items[0].accent, '#e6b84f');
+  assert.equal(result.items[0].tierStyleKey, 'gold');
+  assert.equal(result.items[0].accentMode, 'lowest_tier');
+});
+
+test('AC-014: holiday retains its custom marker without acquiring a member-card style', () => {
+  const result = projectCalendarRows([{
+    calendar_item_id:'OLD-HOLIDAY',item_type:'holiday',status:'active',
+    title:'原休假色',starts_on:'2026-12-01',accent:'#aabbcc'
+  }]);
+  assert.equal(result.items[0].accent, '#aabbcc');
+  assert.equal(result.items[0].accentMode, 'custom');
+  assert.equal(result.items[0].tierStyleKey, null);
 });

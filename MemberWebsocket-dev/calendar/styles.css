@@ -146,3 +146,5 @@ button { line-height: 1.35; }
 .calendar-detail-item.is-tier-style .calendar-detail-usage-conditions { color: var(--tier-card-soft); }
 .calendar-detail-item.is-tier-style .calendar-detail-link { color: var(--tier-card-background); background: var(--tier-card-accent); }
 .calendar-ongoing-list .calendar-detail-item.is-tier-style { background: var(--tier-card-background); border-color: var(--tier-card-accent); }
+
+@media (max-width: 430px) { .calendar-item.is-tier-style { background: transparent; } }

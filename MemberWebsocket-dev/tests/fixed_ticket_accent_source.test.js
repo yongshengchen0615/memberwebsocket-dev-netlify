@@ -3,66 +3,47 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const html = fs.readFileSync(path.join(__dirname, '../admin/index.html'), 'utf8');
 const source = fs.readFileSync(path.join(__dirname, '../admin/fixed-ticket-admin.js'), 'utf8');
-const start = source.indexOf('  function updateFixedUI() {');
-const end = source.indexOf('\n  function updateFixedNotificationUI()', start);
-assert.ok(start >= 0 && end > start, 'fixed ticket editor mode update function exists');
+const api = fs.readFileSync(path.join(__dirname, '../supabase/functions/api/index.ts'), 'utf8');
 
-function makeElement() {
-  const classes = new Set();
-  return {
-    value: '', checked: false, disabled: false, textContent: '',
-    classList: {
-      add(name) { classes.add(name); },
-      remove(name) { classes.delete(name); },
-      toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
-      contains(name) { return classes.has(name); },
-    },
-  };
-}
+test('AC-009: fixed and ordinary ticket editors have no colour configuration controls', () => {
+  for (const input of ['eventTicketAccentMode', 'eventTicketAccentValue', 'calendarItemAccentMode', 'calendarItemAccentValue']) {
+    assert.doesNotMatch(html, new RegExp('id="' + input + '"'));
+  }
+  assert.match(html, /id="eventTicketAccent" type="hidden"/);
+  assert.match(html, /id="calendarItemAccent" type="hidden"/);
+  assert.doesNotMatch(html, /自行調整顏色|識別色來源/);
+  assert.match(api, /accent:\s*AUTO_ACCENT,\s*allowed_tier_keys:/, 'ordinary ticket writes the automatic marker');
+  assert.match(api, /if \(item\.itemType === 'event'\) item\.accent = AUTO_ACCENT;/, 'legacy calendar clients cannot restore custom activity colours');
+});
 
-test('AC-009: fixed tickets do not offer an inherited colour mode that their API cannot save', () => {
-  const controls = new Map();
-  const get = (key) => {
-    if (!controls.has(key)) controls.set(key, makeElement());
-    return controls.get(key);
+test('AC-010: fixed recurring editor keeps its HEX-only save contract without exposing a picker', () => {
+  const start = source.indexOf('  function updateFixedUI() {');
+  const end = source.indexOf('\n  function updateFixedNotificationUI()', start);
+  assert.ok(start >= 0 && end > start, 'fixed editor function still exists');
+  const fragment = source.slice(start, end);
+  assert.doesNotMatch(fragment, /eventTicketAccentMode/);
+  assert.match(source, /accent:\s*String\(document\.getElementById\('eventTicketAccent'\)\.value/);
+  const rows = new Map();
+  const get = key => {
+    if (!rows.has(key)) rows.set(key, {
+      value: '', textContent: '', disabled: false,
+      classList: { toggle() {}, add() {}, remove() {} },
+    });
+    return rows.get(key);
   };
-  const mode = get('eventTicketAccentMode');
-  const color = get('eventTicketAccent');
-  const wrapper = makeElement();
-  let updateEvents = 0;
-  mode.closest = () => wrapper;
-  mode.dispatchEvent = (event) => {
-    assert.equal(event.type, 'change');
-    updateEvents++;
-    color.disabled = mode.value === 'lowest_tier';
-  };
-  const document = {
-    getElementById: get,
-    querySelector: (selector) => get(selector),
-  };
+  const document = { getElementById:get, querySelector: get };
   const window = { TicketLocationEditors: { event: { refresh() {} } } };
-  const makeUpdate = new Function(
-    'document', 'window', 'busy', 'selectedFixedTicketId', 'Event',
-    'updateFixedScheduleUI', 'updateFixedExpiryUI', 'updateFixedNotificationUI',
-    source.slice(start, end) + '\nreturn updateFixedUI;'
-  );
-  const update = makeUpdate(document, window, false, '', Event, () => {}, () => {}, () => {});
+  const makeUpdate = new Function('document','window','busy','selectedFixedTicketId',
+    'updateFixedScheduleUI','updateFixedExpiryUI','updateFixedNotificationUI',
+    fragment + '\nreturn updateFixedUI;');
+  const update = makeUpdate(document,window,false,'',()=>{},()=>{},()=>{});
   get('eventTicketType').value = 'fixed';
-  mode.value = 'lowest_tier';
-  color.value = '#b8cadc';
-  color.disabled = true;
+  get('eventTicketAccent').value = '#b8cadc';
   update();
-  assert.equal(mode.value, 'custom', 'fixed ticket mode is explicitly reset to custom');
-  assert.equal(mode.disabled, true, 'fixed-ticket mode selector is not usable');
-  assert.equal(wrapper.classList.contains('hidden'), true, 'unsupported selector is hidden');
-  assert.equal(color.disabled, false, 'fixed ticket HEX picker remains enabled');
-  assert.equal(color.value, '#b8cadc', 'selected HEX is not unexpectedly replaced');
-  assert.equal(updateEvents, 1, 'normal admin editor preview is synchronized');
-
+  assert.equal(get('eventTicketAccent').value, '#b8cadc');
   get('eventTicketType').value = 'coupon';
   update();
-  assert.equal(mode.disabled, false, 'normal ticket editor can select inherited mode');
-  assert.equal(wrapper.classList.contains('hidden'), false, 'normal ticket mode selector is visible');
-  assert.equal(updateEvents, 1, 'leaving fixed ticket should not force a colour change');
+  assert.equal(get('eventTicketAccent').value, '#b8cadc');
 });
