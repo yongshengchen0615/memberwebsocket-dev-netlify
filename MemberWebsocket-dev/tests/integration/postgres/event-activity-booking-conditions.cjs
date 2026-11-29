@@ -11,6 +11,8 @@ const prerequisites=[
  '20261105044538_booking_item_price_publishing.sql',
  '20261105063730_booking_immediate_price_publication_status.sql',
  '20261110184500_general_event_ticket_amount_gate.sql',
+ '20261111122500_event_ticket_friend_transfer.sql',
+ '20261111122600_event_ticket_friend_transfer_tenant.sql',
  '20261118094500_event_ticket_amount_requires_booking.sql'
 ];
 const current=[
