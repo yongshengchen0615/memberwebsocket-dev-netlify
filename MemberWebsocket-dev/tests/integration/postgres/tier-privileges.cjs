@@ -43,7 +43,10 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
    assert.equal((await h.db.query("select activity_bonus_points from public.membership_tier_settings where tier_key='gold'")).rows[0].activity_bonus_points,3);
   });
   await t.test('AC-009: prevent tier max below merchant min, including when merchant settings change',async()=>{
-   await h.db.query('update public.booking_settings set min_advance_days=7 where id=1');
+   // A fresh isolated public schema need not contain booking_settings(id=1);
+   // use an actual persisted row so both update directions exercise the DB trigger.
+   await h.db.query("insert into public.booking_settings(id,updated_by,min_advance_days) values(1,'tier-ci',7) on conflict (id) do update set min_advance_days=excluded.min_advance_days");
+   assert.equal((await h.db.query('select min_advance_days from public.booking_settings where id=1')).rows[0].min_advance_days,7);
    await assert.rejects(h.db.query("update public.membership_tier_settings set max_online_booking_days=3 where tier_key='general'"),/INVALID_ADVANCE_WINDOW/);
    await assert.rejects(h.db.query('update public.booking_settings set min_advance_days=11 where id=1'),/INVALID_ADVANCE_WINDOW/);
    assert.equal((await h.db.query('select min_advance_days from public.booking_settings where id=1')).rows[0].min_advance_days,7);
