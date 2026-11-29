@@ -108,9 +108,28 @@ test('MEMBER_360 — status and grant actions, then history workspace member sel
 test('MEMBER_FORCE_LOGOUT — click revokes only the selected member and refreshes presence',async({page:p},info)=>{
   await p.locator('[data-action="force-logout"]').first().click();await expect.poll(()=>calls(info.fixture,'admin.member.force-logout').length).toBe(1);expect(info.fixture.members[0].isOnline).toBe(false);expect(info.fixture.members[1].isOnline).toBe(true);
 });
-test('MEMBER_TIERS — edit threshold and style, save, reload and preview',async({page:p},info)=>{
-  await click(p,'memberTierSettingsTab');await fill(p,'tierSilverMinutes','120');await select(p,'tierSilverStyle','ocean');await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');await click(p,'saveTierSettingsButton');
-  await expect.poll(()=>calls(info.fixture,'admin.member-tiers.save').length).toBe(1);await p.reload();await click(p,'memberTierSettingsTab');await expect(p.locator('#tierSilverMinutes')).toHaveValue('120');await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
+test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reload',async({page:p},info)=>{
+  await click(p,'memberTierSettingsTab');
+  await fill(p,'tierSilverMinutes','120');
+  await select(p,'tierSilverStyle','ocean');
+  await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');
+  const privileged = {
+    usableTicketsPerBooking:'4',
+    maxOnlineBookingDays:'75',
+    activityBonusPercent:'25',
+    activityBonusPoints:'2',
+  };
+  for(const [key,value] of Object.entries(privileged))
+    await p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]').fill(value);
+  await click(p,'saveTierSettingsButton');
+  await expect.poll(()=>calls(info.fixture,'admin.member-tiers.save').length).toBe(1);
+  const saved=calls(info.fixture,'admin.member-tiers.save')[0].payload.tierSettings.find(t=>t.tierKey==='silver');
+  for(const [key,value] of Object.entries(privileged))expect(saved[key]).toBe(Number(value));
+  await p.reload();await click(p,'memberTierSettingsTab');
+  await expect(p.locator('#tierSilverMinutes')).toHaveValue('120');
+  await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
+  for(const [key,value] of Object.entries(privileged))
+    await expect(p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]')).toHaveValue(value);
 });
 test('MEMBER_TERMS — draft create, edit, activate and active version becomes readonly',async({page:p},info)=>{
   await click(p,'memberTermsTab');await click(p,'termsNewDraft');await fill(p,'termsVersion','QA-2');await fill(p,'termsTitle','QA new terms');await fill(p,'termsSummary','QA summary');await fill(p,'termsBody','QA complete terms');await fill(p,'termsEffectiveAt','2026-10-04T12:00');await p.locator('label.terms-policy-card:has(#termsReconsent)').click();expect(await p.evaluate(()=>document.getElementById('termsReconsent').checked)).toBe(true);await click(p,'termsSave');
