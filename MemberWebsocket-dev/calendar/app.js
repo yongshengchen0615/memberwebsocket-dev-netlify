@@ -200,7 +200,7 @@
     const entry = document.createElement('span');
     entry.className = 'calendar-item ' + (item.itemType === 'holiday' ? 'holiday' : 'event');
     if (item.itemType === 'event' && item.tierEligible === false) entry.classList.add('tier-ineligible');
-    applyCalendarItemAccent(entry, item.accent);
+    applyCalendarItemAccent(entry, item);
     const marker = document.createElement('i');
     marker.setAttribute('aria-hidden', 'true');
     const title = document.createElement('span');
@@ -282,7 +282,7 @@
   function createCalendarDetailItem(item) {
     const detail = document.createElement('section');
     detail.className = 'calendar-detail-item';
-    applyCalendarItemAccent(detail, item.accent);
+    applyCalendarItemAccent(detail, item);
     const isLocked = item.itemType === 'event' && (item.locked === true || item.tierEligible === false);
     if (isLocked) detail.classList.add('is-locked');
     const heading = document.createElement('div');
@@ -452,10 +452,18 @@
     return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value) : '#df6b4d';
   }
 
-  function applyCalendarItemAccent(element, value) {
-    const accent = safeAccent(value);
+  const CARD_STYLE_KEYS = Object.freeze(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
+  function applyCalendarItemAccent(element, item) {
+    const accent = safeAccent(item && item.accent);
     element.style.setProperty('--item-accent', accent);
     element.style.setProperty('--item-foreground', accentForeground(accent));
+    // Server-owned tier style also overrides legacy custom colours in both views.
+    const styleKey = String(item && item.tierStyleKey || '');
+    if (item && item.itemType === 'event' && item.accentMode === 'lowest_tier'
+        && CARD_STYLE_KEYS.includes(styleKey)) {
+      element.classList.add('is-tier-style');
+      element.dataset.tierCardStyle = styleKey;
+    }
   }
 
   function accentForeground(value) {
