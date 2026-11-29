@@ -97,6 +97,28 @@
     return section;
   }
 
+  function updateHeadingTier(root, profile, tiers) {
+    const badge = root.querySelector('[data-member-monthly-current-tier]');
+    if (!badge) return;
+    const currentKey = String(profile?.tierKey || '');
+    const fromCatalogue = Array.isArray(tiers) ? tiers.find(tier => String(tier?.key || '') === currentKey) : null;
+    // The server profile drives the member card and this heading alike. The
+    // catalogue is only a fallback for clients missing the optional tier fields.
+    const name = String(profile?.tier || fromCatalogue?.label || '').trim();
+    const text = badge.querySelector('.member-monthly-heading-tier-name');
+    if (text) text.textContent = name;
+    badge.hidden = !name;
+    if (!name) {
+      badge.removeAttribute('data-membership-tier-style');
+      badge.removeAttribute('aria-label');
+      return;
+    }
+    const profileStyle = String(profile?.tierStyleKey || '');
+    const style = CARD_STYLE_KEYS.has(profileStyle) ? profileStyle : fromCatalogue?.styleKey;
+    badge.dataset.membershipTierStyle = cardStyle(style);
+    badge.setAttribute('aria-label', '目前會員階級：' + name);
+  }
+
   function render(root, state) {
     const data = state.data;
     const tiers = Array.isArray(data && data.tiers) ? data.tiers : [];
@@ -106,6 +128,7 @@
     const teaser = root.querySelector('[data-member-monthly-tier-teaser]');
     if (teaser) teaser.textContent = root.open ? '收合內容' : '展開查看';
     const currentTier = String(state.profile.tierKey || 'general');
+    updateHeadingTier(root, state.profile, tiers);
     if (!tiers.some(tier => tier.key === state.selected)) state.selected = currentTier;
     if (!tiers.some(tier => tier.key === state.selected)) state.selected = tiers[0] && tiers[0].key || 'general';
     const tabTarget = root.querySelector('[data-member-monthly-tier-tabs]');
@@ -186,6 +209,7 @@
     state.config = config;
     state.idToken = idToken;
     state.profile = profile;
+    updateHeadingTier(root, permitted ? profile : null, permitted ? state.data?.tiers : null);
     state.clientType = clientType;
     state.business = business;
     root.hidden = !permitted;

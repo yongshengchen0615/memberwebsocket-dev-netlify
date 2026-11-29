@@ -92,6 +92,38 @@ html[data-theme="dark"] .member-monthly-benefits {
   line-height: 1.4;
   white-space: nowrap;
 }
+
+/* Same palette and frosted-name treatment as the member card and tier tabs. */
+.member-monthly-benefits-heading .member-monthly-heading-tier {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(38vw, 180px);
+  padding: 3px;
+  border: 1px solid var(--monthly-card-accent);
+  border-radius: 999px;
+  background: var(--monthly-card-background);
+  box-shadow: inset 0 1px 0 var(--monthly-card-accent);
+}
+.member-monthly-heading-tier[hidden] { display: none !important; }
+.member-monthly-benefits-heading .member-monthly-heading-tier-name {
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.14);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .member-monthly-benefits-heading small {
   flex: 0 0 auto;
   min-width: 0;
@@ -166,52 +198,52 @@ html[data-theme="dark"] .member-monthly-benefits {
   min-width: 0;
 }
 /* Match the exact admin-configured member-card palette, never a tier-name color. */
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="forest"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="forest"] {
   --monthly-card-background: #17352e;
   --monthly-card-accent: #df6b4d;
   --monthly-card-soft: #f3c9ab;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="midnight"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="midnight"] {
   --monthly-card-background: #1a2340;
   --monthly-card-accent: #78a8f7;
   --monthly-card-soft: #dae6ff;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="ocean"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="ocean"] {
   --monthly-card-background: #0d3b4c;
   --monthly-card-accent: #3dc4c5;
   --monthly-card-soft: #c9f0ea;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="sunset"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="sunset"] {
   --monthly-card-background: #54261f;
   --monthly-card-accent: #ee896d;
   --monthly-card-soft: #ffd3b9;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="lavender"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="lavender"] {
   --monthly-card-background: #33264d;
   --monthly-card-accent: #b999e8;
   --monthly-card-soft: #eadbff;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="rose"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="rose"] {
   --monthly-card-background: #501d32;
   --monthly-card-accent: #e891ab;
   --monthly-card-soft: #ffd8e3;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="gold"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="gold"] {
   --monthly-card-background: #45320e;
   --monthly-card-accent: #e6b84f;
   --monthly-card-soft: #ffe7a7;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="platinum"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="platinum"] {
   --monthly-card-background: #38414e;
   --monthly-card-accent: #b8cadc;
   --monthly-card-soft: #e9eff5;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="mint"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="mint"] {
   --monthly-card-background: #1e4039;
   --monthly-card-accent: #6bd0a0;
   --monthly-card-soft: #d1f4de;
 }
-.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier)[data-membership-tier-style="cherry"] {
+.member-monthly-benefits :is(.member-monthly-tab, .member-monthly-tier, .member-monthly-heading-tier)[data-membership-tier-style="cherry"] {
   --monthly-card-background: #4a1721;
   --monthly-card-accent: #ec6973;
   --monthly-card-soft: #ffd0d4;
@@ -431,7 +463,9 @@ html[data-theme="dark"] .member-monthly-benefits {
   line-height: 1.6;
 }
 @media (max-width: 420px) {
-  .member-monthly-benefits-heading { gap: 6px; padding: 6px 10px; }
+  .member-monthly-benefits-heading { gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+  .member-monthly-benefits-heading .member-monthly-heading-tier { max-width: min(38vw, 130px); }
+  .member-monthly-benefits-heading .member-monthly-heading-tier-name { padding: 2px 5px; font-size: 11px; }
   .member-monthly-benefits-heading small { padding: 4px 7px; min-height: 26px; }
   .member-monthly-benefits-heading::after { flex-basis: 24px; width: 24px; height: 24px; }
   .member-monthly-benefits-spark { flex-basis: 24px; width: 24px; height: 24px; }
