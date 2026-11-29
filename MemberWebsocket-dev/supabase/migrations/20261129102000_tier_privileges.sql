@@ -333,6 +333,8 @@ BEGIN
     $fn$,scope_name);
     EXECUTE format('DROP TRIGGER IF EXISTS tier_ticket_selection_limit_guard ON %I.booking_benefit_selections',scope_name);
     EXECUTE format('CREATE TRIGGER tier_ticket_selection_limit_guard BEFORE INSERT OR UPDATE OF booking_id,member_id,benefit_kind,benefit_ref,status ON %I.booking_benefit_selections FOR EACH ROW EXECUTE FUNCTION %I.enforce_tier_ticket_selection_limit()',scope_name,scope_name);
+    EXECUTE format('REVOKE ALL ON FUNCTION %I.guard_tier_booking_window(),%I.enforce_tier_ticket_selection_limit() FROM PUBLIC, anon, authenticated',scope_name,scope_name);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.guard_tier_booking_window(),%I.enforce_tier_ticket_selection_limit() TO service_role',scope_name,scope_name);
   END LOOP;
 END
 $migration$;
