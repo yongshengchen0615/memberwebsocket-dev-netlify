@@ -607,7 +607,7 @@ test('AC-031: only the member card shows membership progress; other portals reta
   const memberHtml = fs.readFileSync(path.join(root, 'member/index.html'), 'utf8');
   const memberSection = memberHtml.match(/<section id="membershipProgress"[^>]*>/)?.[0];
   assert.ok(memberSection, 'member card retains membership progress');
-  assert.doesNotMatch(memberSection, /\\bhidden\\b|aria-hidden="true"/, 'member progress stays visible');
+  assert.doesNotMatch(memberSection, /\bhidden\b|aria-hidden="true"/, 'member progress stays visible');
   assert.match(memberHtml, /<details class="member-monthly-benefits" data-member-monthly-tier-widget/, 'member offers remain');
 
   for (const surface of ['points', 'event', 'calendar', 'booking']) {
@@ -615,10 +615,10 @@ test('AC-031: only the member card shows membership progress; other portals reta
     const progressTag = html.match(/<section id="membershipProgress"[^>]*>/)?.[0];
     assert.ok(progressTag, surface + ': keep the profile data target for existing client logic');
     assert.match(progressTag, /class="membership-progress hidden"/, surface + ': hide standalone tier card');
-    assert.match(progressTag, /\\bhidden\\b/, surface + ': use native hidden semantics');
+    assert.match(progressTag, /\bhidden\b/, surface + ': use native hidden semantics');
     assert.match(progressTag, /aria-hidden="true"/, surface + ': keep progress out of accessibility tree');
     const stylesheet = fs.readFileSync(path.join(root, surface, 'styles.css'), 'utf8');
-    assert.match(stylesheet, /\\.hidden\\s*\\{\\s*display:\\s*none\\s*!important/, surface + ': display rule overrides progress grid');
+    assert.match(stylesheet, /\.hidden\s*\{\s*display:\s*none\s*!important/, surface + ': display rule overrides progress grid');
     const widgetAt = html.indexOf('<details class="member-monthly-benefits" data-member-monthly-tier-widget');
     assert.ok(widgetAt > html.indexOf('</section>', html.indexOf('<section id="membershipProgress"')), surface + ': monthly tier offers remain below the hidden progress');
     assert.match(html, /data-member-monthly-tier-status/, surface + ': monthly tier content remains accessible');
