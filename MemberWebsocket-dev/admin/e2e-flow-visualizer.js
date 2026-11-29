@@ -6,7 +6,7 @@
     member: '會員卡',
     points: '集點卡',
     event: '活動票券',
-    calendar: '營運日曆',
+    calendar: '活動日曆',
     integration: '整合中心',
     booking: '預約'
   });

@@ -2,7 +2,7 @@
 import { merchantOnboarding, featureLineReady } from './merchant-onboarding.mjs';
 import { tenantExpired } from './tenant-access.mjs';
 export const FEATURES = Object.freeze({
-  membership: '會員卡', points: '集點卡', events: '活動票券', calendar: '營運日曆',
+  membership: '會員卡', points: '集點卡', events: '活動票券', calendar: '活動日曆',
   integrations: '整合中心', booking: '預約', frontdesk: '櫃檯設定', testing: '測試', usage: '使用紀錄',
 });
 export class PlatformError extends Error {
