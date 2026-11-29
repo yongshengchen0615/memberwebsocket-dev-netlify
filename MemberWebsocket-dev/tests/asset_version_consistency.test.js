@@ -149,15 +149,14 @@ test('production pages omit QA controllers and preserve runtime refresh hooks', 
 
 test('AC-HEADER-001 five member entry pages render the monthly current-tier heading target with shared cache versions', () => {
   const paths = ['member/index.html','points/index.html','event/index.html','calendar/index.html','booking/index.html'];
-  const css = /member\\/monthly-tier-benefits\\.css\\?v=20261129-current-tier-heading-1|\\.\\/monthly-tier-benefits\\.css\\?v=20261129-current-tier-heading-1/;
-  const js = /member\\/monthly-tier-benefits\\.js\\?v=20261129-current-tier-heading-1|\\.\\/monthly-tier-benefits\\.js\\?v=20261129-current-tier-heading-1/;
+  const version = '20261129-current-tier-heading-1';
   for (const file of paths) {
     const html = read(file);
-    assert.match(html, /<strong>本月階級優惠<\\/strong>\\s*<span[^>]+data-member-monthly-current-tier[^>]+hidden>/, file);
-    assert.match(html, /<span class="member-monthly-heading-tier-name"><\\/span>/, file);
-    assert.match(html, css, file + ' CSS');
-    assert.match(html, js, file + ' JS');
+    assert.ok(html.includes('<strong>本月階級優惠</strong><span class="member-monthly-heading-tier" data-member-monthly-current-tier hidden>'), file);
+    assert.ok(html.includes('<span class="member-monthly-heading-tier-name"></span>'), file);
+    assert.ok(html.includes('monthly-tier-benefits.css?v=' + version), file + ' CSS');
+    assert.ok(html.includes('monthly-tier-benefits.js?v=' + version), file + ' JS');
   }
-  assert.match(read('member/monthly-tier-benefits.js'), /function updateHeadingTier\\(/);
-  assert.match(read('member/monthly-tier-benefits.css'), /\\.member-monthly-heading-tier-name/);
+  assert.ok(read('member/monthly-tier-benefits.js').includes('function updateHeadingTier('));
+  assert.ok(read('member/monthly-tier-benefits.css').includes('.member-monthly-heading-tier-name'));
 });
