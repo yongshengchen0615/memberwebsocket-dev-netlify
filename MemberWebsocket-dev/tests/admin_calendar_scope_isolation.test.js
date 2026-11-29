@@ -71,7 +71,7 @@ test('AC-006: tapping a calendar date begins a new record on its respective edit
 });
 
 test('AC-007: member calendar reads saved activities; ticket metadata only enriches linked activities', () => {
-  assert.match(memberHtml, /<h1>營運日曆<\/h1>/);
+  assert.match(memberHtml, /<h1>活動日曆<\/h1>/);
   assert.match(calendarApi, /db\.from\("calendar_items"\)/);
   assert.match(calendarApi, /db\.from\("event_tickets"\)/);
   assert.match(calendarApi, /\.eq\("status", "active"\)/);

@@ -4,7 +4,7 @@
     membership: ['members', '會員卡', 'member', 'memberLiffId'],
     points: ['cards', '集點卡', 'points', 'pointsLiffId'],
     events: ['events', '活動票券', 'event', 'eventLiffId'],
-    calendar: ['calendar', '營運日曆', 'calendar', 'calendarLiffId'],
+    calendar: ['calendar', '活動日曆', 'calendar', 'calendarLiffId'],
     booking: ['booking', '預約', 'booking', 'bookingLiffId'],
   };
   // Login identity belongs to the business; LIFF and notification routes belong to each feature.
@@ -16,7 +16,7 @@
     membership: '會員加入與會員卡入口：設定會員卡 LIFF；需要會員通知時再設定通知通道。',
     points: '集點與兌換入口：設定集點卡 LIFF；需要集點通知時再設定通知通道。',
     events: '活動與票券入口：設定活動票券 LIFF；需要票券通知時再設定通知通道。',
-    calendar: '營運日曆入口：設定日曆 LIFF。目前沒有自動 LINE 推播事件，不必另外設定通知接收用途。',
+    calendar: '活動日曆入口：設定日曆 LIFF。目前沒有自動 LINE 推播事件，不必另外設定通知接收用途。',
     booking: '線上預約入口：設定預約 LIFF；預約管理員通知與會員通知可分開設定。',
   };
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
