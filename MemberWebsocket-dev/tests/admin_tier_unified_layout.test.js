@@ -47,6 +47,7 @@ test('AC-002: integrated tier editor still uses one submit form without duplicat
 
 test('AC-003: layout adapts to narrow devices and remains readable in themed admin UI', () => {
   assert.match(css, /\.tier-settings-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.tier-settings-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.member-workspace-panel\s*>\s*\.tier-settings\s+\.tier-settings-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /@media\s*\(max-width:\s*1100px\)[\s\S]*?\.member-workspace-panel\s*>\s*\.tier-settings\s+\.tier-settings-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(css, /html\[data-theme\]\s+\.tier-combined-card/);
 });
