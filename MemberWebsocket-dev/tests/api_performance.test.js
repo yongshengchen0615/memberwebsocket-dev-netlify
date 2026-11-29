@@ -31,6 +31,9 @@ function api() {
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-selection-context.ts'),'utf8').replace(/^import .*\n/gm,'').replace(/^export /gm,'')),context);
   // Execute the actual operations overview helper in the same VM as the API.
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/admin-overview-stats.mjs'), 'utf8').replace(/^export /gm, ''), context);
+  // API imports are intentionally stripped by this test harness. Execute the
+  // real shared colour resolver to retain production behavior in the VM.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, ''), context);
   vm.runInContext(stripTypeScriptTypes(source), context); return context;
 }
 const member = { id: 'member-A', line_user_id: 'line-A', display_name: 'Fixture', membership_status: 'active', status: 'active', is_test_account: false };

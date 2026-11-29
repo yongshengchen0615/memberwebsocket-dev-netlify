@@ -360,6 +360,17 @@
 
   function updateFixedUI() {
     const fixed = document.getElementById('eventTicketType')?.value === 'fixed';
+    // Fixed tickets have a separate HEX-only save contract. Do not advertise
+    // inherited tier colours where saving cannot preserve that mode.
+    const accentMode = document.getElementById('eventTicketAccentMode');
+    if (accentMode) {
+      accentMode.closest('label')?.classList.toggle('hidden', fixed);
+      accentMode.disabled = fixed;
+      if (fixed) {
+        accentMode.value = 'custom';
+        accentMode.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
     const section = document.getElementById('fixedTicketScheduleFields');
     section?.classList.toggle('hidden', !fixed);
     document.querySelector('#eventTicketForm .date-range-control')?.classList.toggle('hidden', fixed);

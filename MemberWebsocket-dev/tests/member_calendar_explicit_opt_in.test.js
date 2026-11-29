@@ -2,6 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const { resolveOfferAccent, offerAccentMode } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, '') + '\n({ resolveOfferAccent, offerAccentMode })');
 
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/member-calendar-api/index.ts'), 'utf8');
 
@@ -17,22 +19,30 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     .replace(/new Set<string>\(\)/g, 'new Set()')
     .replace(/new Map<string,string>\(/g, 'new Map(');
   const run = new Function(
-    'result', 'eventTicketsResult', 'bookingServicesResult', 'profile', 'birthdayMonth', 'asText',
+    'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
     'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL',
+    'resolveOfferAccent', 'offerAccentMode',
     projection + '\nreturn { items, ongoingTickets };'
   );
   const asText = (value, max = 1000) => String(value ?? '').trim().slice(0, max);
+  const tierSettingsResult = { data: [
+    {tier_key:'general', style_key:'forest'}, {tier_key:'silver', style_key:'ocean'},
+    {tier_key:'gold', style_key:'gold'}, {tier_key:'platinum', style_key:'platinum'}
+  ] };
   const calendarClient = (row) => ({
     calendarItemId: row.calendar_item_id, itemType: row.item_type,
     title: row.title, status: row.status, startsOn: row.starts_on,
     endsOn: row.ends_on || '', allowedTierKeys: row.allowed_tier_keys || [],
-    linkUrl: row.link_url || '', visibilityPolicy: row.visibility_policy || 'eligible_only'
+    linkUrl: row.link_url || '', visibilityPolicy: row.visibility_policy || 'eligible_only',
+    accent: resolveOfferAccent(row.accent, row.allowed_tier_keys, tierSettingsResult.data),
+    accentMode: offerAccentMode(row.accent)
   });
   const decorateTierEligibility = (item) => ({ ...item, tierEligible: true });
   const parseIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value))
     ? new Date(String(value) + 'T00:00:00Z') : null;
-  return run({ data: calendarRows }, { data: tickets }, { data: [] }, profile,
-    () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL);
+  return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
+    () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL,
+    resolveOfferAccent, offerAccentMode);
 }
 
 const activeTicket = {
@@ -109,4 +119,21 @@ test('AC-005: two explicitly linked tickets display by UUID and code, unrelated 
   ]);
   assert.deepEqual(result.items.map((item) => item.calendarItemId), ['QA-CALENDAR-UUID', 'QA-CALENDAR-CODE']);
   assert.deepEqual(result.ongoingTickets, []);
+});
+
+test('AC-006: linked ticket identity colour overrides stale calendar item colour', () => {
+  const calendarRows = [{
+    calendar_item_id: 'CAL-SILVER', item_type:'event', status:'active',
+    title:'銀級活動', starts_on:'2026-12-01', accent:'#e3e3e3',
+    source_event_ticket_id:activeTicket.id,
+    allowed_tier_keys:['gold','platinum']
+  }];
+  const result = projectCalendarRows(calendarRows, [{
+    ...activeTicket, accent:'tier:lowest',
+    allowed_tier_keys:['silver','gold','platinum']
+  }]);
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].accent,'#3dc4c5');
+  assert.equal(result.items[0].accentMode,'lowest_tier');
+  assert.deepEqual(result.items[0].allowedTierKeys,['silver','gold','platinum']);
 });

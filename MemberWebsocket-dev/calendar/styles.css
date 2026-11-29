@@ -51,7 +51,8 @@ button { font: inherit; }
 .calendar-detail-card h2 { margin: 0; font-size: 25px; letter-spacing: -.06em; line-height: 1.15; }
 .calendar-detail-date { margin: 9px 0 0; color: var(--theme-text-muted); font-size: 12px; font-weight: 800; line-height: 1.55; }
 .calendar-detail-items { display: grid; gap: 11px; margin: 19px 0 0; }
-.calendar-detail-item { padding: 13px 14px; border-left: 4px solid var(--item-accent, #df6b4d); border-radius: 8px; background: var(--theme-surface-muted); }
+.calendar-detail-item { padding: 13px 14px; border-left: 4px solid var(--item-accent, #df6b4d); border-radius: 8px; background: var(--theme-surface-muted); background: color-mix(in srgb, var(--item-accent, #df6b4d) 14%, var(--theme-surface-muted)); }
+.calendar-detail-item .calendar-detail-type { background: var(--item-accent, #df6b4d); color: var(--item-foreground, #ffffff); border-radius: 5px; padding: 2px 7px; }
 .calendar-detail-item h3 { margin: 0; color: var(--theme-text); font-size: 15px; line-height: 1.45; }
 .calendar-detail-item p { margin: 6px 0 0; color: var(--theme-table-text); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; }
 .calendar-detail-item .calendar-detail-tier-access { color: #276c4d; font-size: 12px; font-weight: 800; white-space: normal; }

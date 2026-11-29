@@ -1,5 +1,6 @@
 import { businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
+import { offerAccentMode, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { createClient } from '../_shared/business-runtime.ts';
 
 type Json = Record<string, unknown>;
@@ -55,7 +56,7 @@ function reply(origin: string | null, payload: unknown, status = 200): Response 
   });
 }
 
-function calendarClient(row: any): CalendarItem {
+function calendarClient(row: any, accentTierSettings: any[] = []): CalendarItem {
   return {
     calendarItemId: row.calendar_item_id,
     title: row.title,
@@ -64,7 +65,8 @@ function calendarClient(row: any): CalendarItem {
     startsOn: row.starts_on,
     endsOn: row.ends_on || "",
     status: row.status === "targeted" ? "active" : row.status,
-    accent: row.accent,
+    accent: resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
+    accentMode: offerAccentMode(row.accent),
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
@@ -305,7 +307,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     }
 
     const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession:false, autoRefreshToken:false } });
-    const [result, eventTicketsResult, bookingServicesResult] = await Promise.all([
+    const [result, eventTicketsResult, bookingServicesResult, tierSettingsResult] = await Promise.all([
       db.from("calendar_items")
         .select("*")
         .in("status", ["active", "targeted"])
@@ -318,8 +320,9 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         .is("referral_source_event_ticket_id", null)
         .is("fixed_ticket_template_id", null),
       db.from("booking_services").select("id,title"),
+      db.from("membership_tier_settings").select("tier_key,style_key"),
     ]);
-    if (result.error || eventTicketsResult.error || bookingServicesResult.error) {
+    if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error) {
       return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"營運日曆暫時無法讀取。" } }, 500);
     }
 
@@ -339,7 +342,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
     const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
     const calendarEntries = rows.map((row: any) => {
-      const item = calendarClient(row);
+      const item = calendarClient(row, tierSettingsResult.data || []);
       if (item.itemType !== 'event') return item;
       item.usageConditionLabels=activityUsageLabels(item,serviceTitles);
       let linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''));
@@ -350,7 +353,13 @@ serveBusiness('member-calendar-api',async (request: Request) => {
             linkedTicket = eventByCode.get(String(link.searchParams.get('eventTicketId') || ''));
         } catch { /* No ticket association: preserve the saved activity visibility rules. */ }
       }
-      return linkedTicket ? { ...item, allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [], visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only' } : item;
+      return linkedTicket ? {
+        ...item,
+        accent: resolveOfferAccent(linkedTicket.accent, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
+        accentMode: offerAccentMode(linkedTicket.accent),
+        allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
+        visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
+      } : item;
     });
     let items = calendarEntries.map((item) => decorateTierEligibility(item, profile));
     // Keep the response shape for existing clients, but never synthesize
