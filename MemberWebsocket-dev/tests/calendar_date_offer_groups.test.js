@@ -67,7 +67,7 @@ test('AC-001: a date separates usable benefits from locked activities and ticket
   assert.equal(categorized.available.length, 2);
   assert.equal(categorized.locked.length, 1);
   await open();
-  assert.deepEqual(sections(qa).map(heading), ['當日可用的會員活動', '未解鎖的活動票券']);
+  assert.deepEqual(sections(qa).map(heading), ['當日可用的會員活動', '未解鎖的票卷']);
   assert.deepEqual(cards(sections(qa)[0]).map(card => flatten(card).find(el => el.tagName === 'H4').textContent),
     ['一般會員活動', '另一項活動']);
   assert.match(qa.els.calendarDetailDate.textContent, /2 項可用.*1 項未解鎖/);
@@ -77,7 +77,7 @@ test('AC-002: locked benefits show unlocking guidance but never receive an actio
   const { qa, open } = runDateDetails([ticket, { ...ticket, calendarItemId:'ticket-2', title:'已鎖定票券',
     tierEligible:true, locked:true }]);
   await open();
-  assert.deepEqual(sections(qa).map(heading), ['未解鎖的活動票券']);
+  assert.deepEqual(sections(qa).map(heading), ['未解鎖的票卷']);
   for (const card of cards(sections(qa)[0])) {
     const nodes = flatten(card);
     assert.equal(nodes.filter(el => el.tagName === 'A').length, 0);
@@ -93,7 +93,7 @@ test('AC-003: eligible tickets keep their current merchant link without altering
   assert.ok(link);
   assert.equal(new URL(link.href).searchParams.get('business'), 'merchant-a');
   assert.equal(new URL(link.href).searchParams.get('eventTicketId'), 'EVT-1');
-  assert.ok(flatten(first).some(node => node.textContent === '活動票券'));
+  assert.ok(flatten(first).some(node => node.textContent === '票卷'));
 });
 
 test('AC-004: holiday dates retain their exclusive notice and do not pretend to have usable benefits', async () => {
@@ -144,8 +144,8 @@ test('AC-007: date modal separates available and locked offers by activity and t
   ]);
   await open();
   assert.deepEqual(sections(qa).map(heading), [
-    '當日可用的會員活動', '當日可用的活動票券',
-    '未解鎖的會員活動', '未解鎖的活動票券'
+    '當日可用的會員活動', '當日可用的票卷',
+    '未解鎖的會員活動', '未解鎖的票卷'
   ]);
   assert.deepEqual(sections(qa).map(s => s.className), [
     'calendar-detail-group available activities', 'calendar-detail-group available tickets',
@@ -167,7 +167,7 @@ test('AC-008: highest minimum eligible membership tier comes first in each categ
   await open();
   assert.deepEqual(cardTitles(sections(qa)[0]), ['白金','金級','銀級甲','銀級乙','一般']);
   assert.deepEqual(cardTitles(sections(qa)[1]), ['🔒 鎖定白金','🔒 鎖定銀級','🔒 鎖定一般']);
-  assert.deepEqual(sections(qa).map(heading), ['當日可用的會員活動','未解鎖的活動票券']);
+  assert.deepEqual(sections(qa).map(heading), ['當日可用的會員活動','未解鎖的票卷']);
   assert.equal(flatten(sections(qa)[1]).filter(n => n.tagName === 'A').length, 0);
 });
 test('AC-009: multi-tier inheritance sorts by the lowest eligible tier, not the highest advertised tier', async () => {

@@ -564,7 +564,7 @@ test('AC-023: API pages both collections by stable ID, refuses partial results a
 test('AC-025: monthly tier view groups all tickets and activities with counts and explicit zero states', () => {
   const source=fs.readFileSync(path.join(__dirname,'..','member/monthly-tier-benefits.js'),'utf8');
   const css=fs.readFileSync(path.join(__dirname,'..','member/monthly-tier-benefits.css'),'utf8');
-  assert.match(source,/kind: 'ticket', label: '活動票券', empty: '本月尚無活動票券'/);
+  assert.match(source,/kind: 'ticket', label: '票卷', empty: '本月尚無票卷'/);
   assert.match(source,/kind: 'activity', label: '會員活動', empty: '本月尚無會員活動'/);
   assert.match(source,/entries = offers\.filter\(offer => offer && offer\.kind === category\.kind\)/);
   assert.match(source,/group\.dataset\.monthlyOfferKind = category\.kind/);
