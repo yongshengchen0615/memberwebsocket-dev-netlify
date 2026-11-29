@@ -42,12 +42,21 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
    await assert.rejects(h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(bad)]),/INVALID_TIER_PRIVILEGES/);
    assert.equal((await h.db.query("select activity_bonus_points from public.membership_tier_settings where tier_key='gold'")).rows[0].activity_bonus_points,3);
   });
+  await t.test('AC-009: prevent tier max below merchant min, including when merchant settings change',async()=>{
+   await h.db.query('update public.booking_settings set min_advance_days=7 where id=1');
+   await assert.rejects(h.db.query("update public.membership_tier_settings set max_online_booking_days=3 where tier_key='general'"),/INVALID_ADVANCE_WINDOW/);
+   await assert.rejects(h.db.query('update public.booking_settings set min_advance_days=11 where id=1'),/INVALID_ADVANCE_WINDOW/);
+   assert.equal((await h.db.query('select min_advance_days from public.booking_settings where id=1')).rows[0].min_advance_days,7);
+   assert.equal((await h.db.query("select max_online_booking_days from public.membership_tier_settings where tier_key='general'")).rows[0].max_online_booking_days,10);
+  });
   await t.test('future merchant blueprint contains new table columns, RPC and trigger',async()=>{
    const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
    assert.ok(snapshot.tables.find(t=>t.name==='membership_tier_settings').columns.some(c=>c.name==='activity_bonus_percent'));
    assert.ok(snapshot.functions.some(fn=>fn.name==='member_booking_tier_privileges'));
    assert.ok(snapshot.functions.some(fn=>fn.name==='award_booking_tier_activity_bonus'));
    assert.ok(snapshot.triggers.some(tr=>tr.name==='booking_tier_activity_bonus_after_settlement'));
+   for(const name of ['tier_ticket_selection_limit_guard','tier_window_tier_guard','tier_window_booking_guard']) assert.ok(snapshot.triggers.some(tr=>tr.name===name),name);
+   for(const name of ['enforce_tier_ticket_selection_limit','guard_tier_booking_window']) assert.ok(snapshot.functions.some(fn=>fn.name===name),name);
    const next=(await h.approve('U'+'9'.repeat(32),'privileges-new-'+random().slice(0,8))).runtime_schema;
    assert.equal((await h.db.query('select count(*)::integer n from '+next+'.membership_tier_settings')).rows[0].n,4);
    assert.equal((await h.db.query("select count(*)::integer n from information_schema.columns where table_schema=$1 and column_name='activity_bonus_percent'",[next])).rows[0].n,1);
