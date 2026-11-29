@@ -201,6 +201,7 @@ test('review: friend booking help exposes only granted ticket/point rewards and 
  const h=await memberGrantFixture({booking:true,membership:true});try{
   // The friend-only help must be tested after a server-accepted recipient is selected.
   // Preserve the real business-grant fetch while stubbing only the friend-list response.
+  h.config.supabaseUrl='https://fixture.supabase.co'; // Friend API uses the project root; the grant fixture otherwise only sets its function URL.
   const originalFetch=h.w.fetch;
   h.w.fetch=async(url,init)=>{
    const action=JSON.parse(init?.body||'{}').action;
