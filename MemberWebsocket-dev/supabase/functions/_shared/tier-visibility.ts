@@ -14,6 +14,16 @@ export function tierVisibility(keys: unknown, tier: unknown, policy: unknown) {
   return {visible:eligible || (policy==='higher_preview' && higher),tierEligible:eligible,locked:!eligible,
     requiredTierLabels:allowed.map(key=>LABELS[key]),lockReason:eligible?'':`需符合${allowed.map(key=>LABELS[key]).join('、')||'指定會員階級'}，目前無法領取或使用。`};
 }
+// Only a published, higher-tier campaign can appear as an unissued preview.
+// This is presentation metadata, never an entitlement or physical claim.
+export function shouldPreviewUnissuedHigherTierTicket(row: any, memberTier: unknown, today: string): boolean {
+  if (!row || row.status !== 'active' || row.deleted_at
+    || row.referral_source_event_ticket_id || row.fixed_ticket_template_id
+    || String(row.event_ticket_id || '').startsWith('FIXED-')) return false;
+  if (row.ends_on && String(row.ends_on) < today) return false;
+  const visibility = tierVisibility(row.allowed_tier_keys, memberTier, 'higher_preview');
+  return visibility.visible && visibility.locked;
+}
 export async function loadVisibilityPolicy(db: any): Promise<string> {
   const result=await db.from('event_ticket_settings').select('visibility_policy').eq('id',1).maybeSingle();
   if(result.error) throw result.error;
