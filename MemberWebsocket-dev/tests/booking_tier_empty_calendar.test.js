@@ -10,6 +10,17 @@ const start=source.indexOf('async function loadCalendar(');
 const finish=source.indexOf('\n}\n',start)+2;
 assert.ok(start>0&&finish>start,'read actual calendar implementation');
 const implementation=stripTypeScriptTypes(source.slice(start,finish));
+// Execute the real calendar date helper and derive its pagination limits from
+// the actual endpoint source. Do not replace the production contract with mocks.
+const helperStart=source.indexOf('function nextMonthStart(');
+const helperFinish=source.indexOf('\n}\n',helperStart)+2;
+assert.ok(helperStart>0&&helperFinish>helperStart,'read actual next-month implementation');
+const nextMonthHelper=stripTypeScriptTypes(source.slice(helperStart,helperFinish));
+const limits=Object.fromEntries(['PAGE_SIZE','MAX_PAGES','HOLIDAY_LIMIT'].map(key=>{
+  const match=new RegExp('const '+key+' = ([0-9]+);').exec(source);
+  assert.ok(match,'real endpoint declares '+key);
+  return [key,Number(match[1])];
+}));
 const addDays=(date,days)=>{
   const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);
   return d.toISOString().slice(0,10);
@@ -39,9 +50,9 @@ function harness({min=13,tier=3,merchant=50,holidays=[],bookings=[],tierError=fa
     assert.equal(args.p_member_id,'member-ci');
     return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier},error:null});
   }};
-  const fn=vm.runInNewContext(implementation+'\nloadCalendar',{
+  const fn=vm.runInNewContext(nextMonthHelper+'\n'+implementation+'\nloadCalendar',{
     ApiError,addDays,taipeiDate:()=> '2026-11-29',currentBusinessDate:()=> '2026-11-29',
-    Intl,Date,Map,Number,String,Array,Promise
+    ...limits,Intl,Date,Map,Number,String,Array,Promise
   });
   return {calls,load:()=>fn(db,'2026-11','member-ci')};
 }
