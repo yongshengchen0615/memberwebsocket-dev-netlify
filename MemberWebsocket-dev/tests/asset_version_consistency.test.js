@@ -42,6 +42,7 @@ test('shared membership assets use one cache version across every client entry',
   for (const relativePath of userTourPages) {
     const html = read(relativePath);
     assert.ok(html.includes('user-tour.js?v=participant-state-isolation-20261004-1'), relativePath);
+    assert.ok(html.includes('tier-offers-tour-20261129-1'), relativePath + ': updated tour cache version');
   }
 });
 

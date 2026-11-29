@@ -25,6 +25,10 @@ test.beforeAll(async()=>{
      document.querySelector('.account-menu>span')?.replaceChildren('測試會員・長姓名排版驗證');
      if('${v}'==='member')window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile}}));
      if('${v}'==='booking'){
+      // Mirror the first group participant card: the real booking renderer creates it before the friend selector mounts.
+      const firstCard=document.createElement('div');firstCard.id='participantCardList';
+      firstCard.innerHTML='<details class="participant-card" data-participant-index="0" open><div class="participant-card-body"><label class="participant-technician-field"><span>預約技師</span><select><option value="">現場安排</option></select></label></div></details>';
+      document.querySelector('.service-picker-fieldset')?.before(firstCard);
       window.dispatchEvent(new CustomEvent('booking:member-loaded',{detail:{profile}}));BookingBenefits.start(config,'fixture');
       document.getElementById('appointmentPanel').classList.remove('hidden');
      }
@@ -44,6 +48,11 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
  await page.setViewportSize({width,height:900});await page.emulateMedia({reducedMotion:'reduce'});await page.route('https://**',r=>r.abort());const errors=[];page.on('pageerror',e=>errors.push(e.message));let ticketStyle;
  for(const surface of surfaces){
   await page.goto(`${base}/${surface}/?theme=${theme}`);await expect(page.locator(`#${surface}View`)).toBeVisible();await fits(page.locator('.topbar'));
+  // AC-031: the monthly disclosure stays visible on every member page.
+  if(surface==='member')await expect(page.locator('#membershipProgress')).toBeVisible();
+  else await expect(page.locator('#membershipProgress')).toBeHidden();
+  await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
+  await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
    await page.locator('#openMemberFriends').click();await expect(page.locator('#memberFriendsModal')).toBeVisible();await fits(page.locator('#memberFriendsModal .member-referral-dialog'));await expect(page.locator('#friendsPanel')).toBeVisible();await expect(page.locator('#friendShareUrl')).toHaveCount(0);
    await page.locator('#closeMemberFriends').click();await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
@@ -52,9 +61,12 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
   if(surface==='booking'){
    // Layout fixture reveals the final dialog; the separate booking flow E2E tests real navigation.
    await expect(page.locator('#bookingBenefitModal')).toBeHidden();
-   await expect(page.locator('.booking-contact-fieldset #friendBookingRecipient')).toBeVisible();
+   await expect(page.locator('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field + #friendsPanel #friendBookingRecipient')).toBeVisible();
+   await expect(page.locator('#bookingRecipientActions')).toBeHidden();
    await page.locator('#friendBookingRecipient').selectOption('FRIEND-00002');
    expect(await page.evaluate(()=>MemberFriends.selected())).toBe('FRIEND-00002');
+   await expect(page.locator('#bookingRecipientActions')).toBeVisible();
+   await expect(page.locator('#bookingRecipientHelp')).toBeVisible();
    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }

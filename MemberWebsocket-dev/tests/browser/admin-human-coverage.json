@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "memberTicketLabelReview": "2026-11-29 PR #543：確認全部既有管理員人工操作旅程沒有新增或刪減，會員端活動票券入口、票券頁、日曆、預約與提示文字改為「票卷」；管理端維持原名稱。資料欄位、events 功能授權、API、轉贈、綁定與核銷契約不變。已更新受影響四份來源的 SHA256 覆核值；CI、Chromium、測試站與真人 LINE 驗證以同 SHA 執行證據為準。",
+  "memberTicketLabelReview": "2026-11-29 PR #543：以最新 Integrated-Marketing-Platform 基線保留所有其他 PR 的功能變更，只將會員端活動票券的顯示文字改為票卷。管理端、events 授權、票券發放、轉贈、預約與核銷契約不變；已覆核既有管理員瀏覽器旅程及來源 SHA256。完整 CI、Chromium 與整合站仍依同 SHA 驗收。",
   "memberMonthlyCalendarIndependentReview": "2026-11-28 PR #513：已覆核全部既有 62 項管理端人工操作旅程，工作流程 ID、操作順序、權限與測試節點均不變。只更新五個會員入口本月階級優惠共用 JS 快取版本與提示，票券從原始 event_tickets 讀取、不依附勾選加入日曆，會員活動從既存 calendar_items 讀取，並排除缺少 eventTicketId 的歷史票券日曆鏡像；原商家授權、可見性、發行/核銷與日曆發布不變。calendar/index.html 僅改資源快取版本，重新計算其 SHA256 並更新 reviewedSources；新增 AC-027/028/029，現有 62 項 admin-human Chromium 旅程保留。Edge、完整同 SHA CI、測試站及真實 LINE 驗收分別依實際執行狀態判定。",
   "bookingPartyMinimumExactReview": "2026-11-27 PR #509：檢查活動票券 EVENT_coupon/referral/membership_join/lottery 與會員活動 CALENDAR_event 的新增、編輯、讀回、刪除及既有會員等級、服務、金額、日期條件。人數限制改為不限、至少 N 位、剛好 N 位，原資料庫 min/max 映射維持不變，新增 EVENT_PARTY_RULE_MODES、CALENDAR_PARTY_RULE_MODES 真實 Chromium 旅程測試涵蓋空值、零人防呆、回填、切換與後端 payload；全部既有 62 組管理功能與原 runner 案例仍保留。舊版不等上下限資料明確標示須重新設定，不自動覆寫；TEST DB public/tenant 現無現存的舊區間。正式資料、LINE 收件、跨商家授權不在本輪變更；須以最終 SHA 完整 CI 與測試站 smoke 為準。",
   "adminBookingMobileLayoutReview": "2026-11-27 PR #498：已核對現有 62 項 admin-human 工作流程對照，以及管理端一般／快照預約、狀態篩選、逐位項目與技師調整、預約票券、複製編號、確認／拒絕／無故未到操作。此次僅調整 640px 以下預約處理 CSS 和 CSS 快取版本，不新增、移除、隱藏任何業務操作，不改 HTML 節點結構、LIFF、身分權限、API、資料庫與 LINE 通知。新增 AC-MOB-001～003 Playwright 320／390／430／1280px 視窗下的排版、按鈕可見性及橫向溢出檢查；原 62 項旅程不變，完整 CI 與真人管理端實機體驗另需驗證。",
@@ -78,7 +78,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "f98dc589213ede9962821c848d052e0fa446ca5ca757d9d144dcff8cfd6d274c",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "f9295dfdd008208d7f56a5fd69d01ccd40e2c98a5b75934096d2fbb2a0965ddb",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "7842c0d1016486fbe23ed6985b5bcd3296c8bb4ec4863f049750c8ccc07a9f17",
+    "calendar/index.html": "57a446ea34e2769e378ea36501085728d59691a609d006b2dc84ef863ccb7ebb",
     "calendar/app.js": "19b3d2847e7532834e5b51b128bb0478e799d80b95c7586d6b445f04619eb42e",
     "supabase/functions/member-calendar-api/index.ts": "9b261c417103e2d0d1ebb2ff60ed07ddad10cd3ec76d3215b0c044a75430082e",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
@@ -314,7 +314,7 @@
     {
       "id": "calendar.24",
       "module": "calendar",
-      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器",
+      "name": "會員活動專屬日曆前後月、今天、整格日期帶入與編輯器；會員端日曆階級進度隱藏、月優惠保留，由 ui-layout.spec.cjs 的會員端 Chromium 行為檢查確認",
       "cases": [
         "CALENDAR_NAV",
         "RUNNER_ADMIN_CALENDAR_NAVIGATION"
