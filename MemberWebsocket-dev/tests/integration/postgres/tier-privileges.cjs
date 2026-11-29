@@ -33,7 +33,7 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
    const stored=(await h.db.query('select tier_key,activity_bonus_percent,activity_bonus_points from public.membership_tier_settings order by required_service_minutes')).rows;
    assert.deepEqual(stored.map(r=>r.tier_key),['general','silver','gold','platinum']);
    assert.deepEqual(stored.map(r=>r.activity_bonus_percent),[5,15,25,30]);
-   const member=(await h.db.query("insert into public.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account) values($1,$2,$3,'active','active',true) returning id",['U'+'7'.repeat(32),'CI-'+random().slice(0,8),'AAAA0001'])).rows[0].id;
+   const member=(await h.db.query("insert into public.members(line_user_id,member_code,status,membership_status,is_test_account) values($1,$2,'active','active',true) returning id",['U'+'7'.repeat(32),'CI-'+random().slice(0,8)])).rows[0].id;
    const lookup=async()=>(await h.db.query('select public.member_booking_tier_privileges($1) p',[member])).rows[0].p;
    assert.equal((await lookup()).maxOnlineBookingDays,10);
    await h.db.query("insert into public.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values(public.new_public_id('SE'),$1,120,'synthetic','synthetic',$2)",[member,'tier-integ-'+random()]);
