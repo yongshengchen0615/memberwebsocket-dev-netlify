@@ -22,7 +22,9 @@ test('AC-001: admin writes booking instructions to the merchant booking settings
 
 test('AC-002: authenticated member bootstrap returns its scoped booking notice', () => {
   assert.match(bookingApi, /function settingsClient\(row: any\): Json \{[\s\S]*?bookingNotice: String\(row\?\.booking_notice \?\? ""\)/);
-  assert.match(bookingApi, /async function userBootstrap[\s\S]*?bookingSettings\(supabase\)[\s\S]*?settings: \{ \.\.\.settingsClient\(settings\), serviceTypeRewards \}/);
+  assert.match(bookingApi, /async function userBootstrap[\s\S]*?bookingSettings\(supabase\)[\s\S]*?settings: \{ \.\.\.settingsClient\(memberSettings\), serviceTypeRewards/);
+  assert.match(bookingApi, /const memberSettings = tierDays > 0 \? \{\.\.\.settings,max_advance_days:tierDays\} : settings/);
+  assert.match(bookingApi, /bookingNotice: String\(row\?\.booking_notice \?\? ""\)/);
   assert.match(bookingApi, /const supabase = dbClient\(body\)/);
   assert.match(bookingApi, /const member = await requireJoinedMember\(supabase, identity\)/);
 });
