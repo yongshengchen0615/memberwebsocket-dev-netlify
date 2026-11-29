@@ -248,9 +248,11 @@ test('reads are member-scoped, batched and strict on backend failure', async () 
   const db = database();
   await loadBookingBenefits(db, member, 'silver', today);
   for (const table of ['point_tickets', 'point_balances', 'event_ticket_claims']) assert.ok(db.calls.some(call => call.table === table && call.key === 'member_id' && call.value === member.id));
-  assert.equal(db.calls.filter(call => call.read).length, 14, 'one additional member-scoped gift history read');
+  assert.equal(db.calls.filter(call => call.read).length, 15, 'one tier-scoped membership privilege read in addition to the original gift history');
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.key === 'tier_key' && call.value === 'silver'));
+  assert.equal((await loadBookingBenefits(database({ membership_tier_settings: [{ tier_key: 'silver', usable_tickets_per_booking: 3 }] }), member, 'silver', today)).tierTicketLimit, 3);
   assert.ok(db.calls.some(call => call.table === 'event_ticket_transfers' && call.key === 'receiver_member_id' && call.value === member.id));
-  for (const fail of ['point_tickets', 'point_balances', 'booking_benefit_selections', 'booking_receipts', 'event_ticket_claim_counts', 'event_ticket_used_counts', 'calendar_items', 'event_ticket_settings', 'point_card_settings', 'event_ticket_transfers']) await assert.rejects(loadBookingBenefits(database({}, fail), member, 'silver', today));
+  for (const fail of ['point_tickets', 'point_balances', 'booking_benefit_selections', 'booking_receipts', 'event_ticket_claim_counts', 'event_ticket_used_counts', 'calendar_items', 'event_ticket_settings', 'point_card_settings', 'event_ticket_transfers', 'membership_tier_settings']) await assert.rejects(loadBookingBenefits(database({}, fail), member, 'silver', today));
 });
 
 test('API authorization resolves membership/tier from identity and rejects disabled/unjoined/stale-consent members', async () => {

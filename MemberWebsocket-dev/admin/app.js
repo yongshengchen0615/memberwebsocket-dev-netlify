@@ -841,25 +841,35 @@
       style.value = safeTierStyle(setting.styleKey);
       input.dataset.updatedAt = String(setting.updatedAt || '');
       style.dataset.updatedAt = String(setting.updatedAt || '');
+      for (const perk of ['usableTicketsPerBooking', 'maxOnlineBookingDays', 'activityBonusPercent', 'activityBonusPoints']) {
+        const field = els.tierSettingsForm.querySelector(`[data-tier-key="${setting.tierKey}"][data-tier-perk="${perk}"]`);
+        if (field) field.value = String(Math.max(0, Number(setting[perk]) || 0));
+      }
     });
     syncTierStylePreviews();
   }
   function collectTierSettings() {
     return [
       ['general', els.tierGeneralMinutes, els.tierGeneralStyle], ['silver', els.tierSilverMinutes, els.tierSilverStyle], ['gold', els.tierGoldMinutes, els.tierGoldStyle], ['platinum', els.tierPlatinumMinutes, els.tierPlatinumStyle]
-    ].map(([tierKey, input, style]) => ({ tierKey, requiredServiceMinutes: Number(input.value), styleKey: safeTierStyle(style.value), expectedUpdatedAt: String(input.dataset.updatedAt || '') }));
+    ].map(([tierKey, input, style]) => {
+      const perk = (name) => Number(els.tierSettingsForm.querySelector(`[data-tier-key="${tierKey}"][data-tier-perk="${name}"]`)?.value ?? 0);
+      return { tierKey, requiredServiceMinutes: Number(input.value), styleKey: safeTierStyle(style.value), expectedUpdatedAt: String(input.dataset.updatedAt || ''),
+        usableTicketsPerBooking: perk('usableTicketsPerBooking'), maxOnlineBookingDays: perk('maxOnlineBookingDays'),
+        activityBonusPercent: perk('activityBonusPercent'), activityBonusPoints: perk('activityBonusPoints') };
+    });
   }
   async function saveTierSettings(event) {
     event.preventDefault(); if (requireRefreshBeforeWrite(els.tierSettingsFormMessage)) return; hideMessage(els.tierSettingsFormMessage);
     const tierSettings = collectTierSettings();
     const invalid = tierSettings.some((setting, index) => !Number.isInteger(setting.requiredServiceMinutes) || setting.requiredServiceMinutes < 0 || setting.requiredServiceMinutes > 10000000 || !MEMBERSHIP_TIER_STYLE_KEYS.includes(setting.styleKey) || (index === 0 ? setting.requiredServiceMinutes !== 0 : setting.requiredServiceMinutes <= tierSettings[index - 1].requiredServiceMinutes));
     if (invalid) return showMessage(els.tierSettingsFormMessage, '門檻必須由銅級會員 0 分鐘開始，銀級、金級與白金會員需依序遞增。');
+    if (tierSettings.some((s) => ![ ['usableTicketsPerBooking',50], ['maxOnlineBookingDays',365], ['activityBonusPercent',100], ['activityBonusPoints',50] ].every(([key,max]) => Number.isInteger(s[key]) && s[key]>=0 && s[key]<=max))) return showMessage(els.tierSettingsFormMessage, '階級特權只能填整數：票券 0–50、預約 0–365 天、加成 0–100%、加點 0–50。');
     setSaving(els.saveTierSettingsButton, true, '正在儲存會員等級門檻…');
     try {
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-tiers.save', { tierSettings });
       state.tierSettings = Array.isArray(result.tierSettings) ? result.tierSettings : state.tierSettings;
       renderTierSettings();
-      if (await refreshAfterSuccessfulWrite('會員等級與卡面樣式已儲存', els.tierSettingsFormMessage)) showMessage(els.tierSettingsFormMessage, '會員等級與卡面樣式已儲存，會員卡會依目前等級顯示對應外觀。', true);
+      if (await refreshAfterSuccessfulWrite('會員等級與卡面樣式已儲存', els.tierSettingsFormMessage)) showMessage(els.tierSettingsFormMessage, '會員等級、卡面樣式與階級特權已儲存。', true);
     } catch (error) { handleActionError(error, els.tierSettingsFormMessage); } finally { setSaving(els.saveTierSettingsButton, false); }
   }
   function scheduleMemberSearch() {

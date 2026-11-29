@@ -1329,3 +1329,6 @@ html body [role="dialog"] [data-business-allowed="false"] { display: none !impor
 /* Verified LINE profile pictures preserve existing avatar geometry and initials fallback. */
 .member-avatar, .member-records-avatar { overflow: hidden; }
 .member-avatar img, .member-records-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+/* Merchant-scoped tier privileges, deliberately independent of membership thresholds. */
+.tier-privileges{margin:1.25rem 0}.tier-privileges>p{font-size:.9rem;line-height:1.55;margin:.4rem 0 .9rem}.tier-privileges-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.9rem}.tier-privilege-card{min-width:0;border:1px solid var(--border,#d1d5db);border-radius:12px;padding:1rem;display:grid;gap:.6rem}.tier-privilege-card legend{font-weight:700;padding:0 .35rem}.tier-privilege-card label{display:grid;gap:.25rem;font-size:.85rem}.tier-privilege-card input{width:100%;min-width:0;box-sizing:border-box}.tier-privileges h4{margin:.5rem 0}

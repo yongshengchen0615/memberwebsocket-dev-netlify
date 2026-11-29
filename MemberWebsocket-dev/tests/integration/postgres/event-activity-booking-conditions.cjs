@@ -11,6 +11,8 @@ const prerequisites=[
  '20261105044538_booking_item_price_publishing.sql',
  '20261105063730_booking_immediate_price_publication_status.sql',
  '20261110184500_general_event_ticket_amount_gate.sql',
+ '20261111122500_event_ticket_friend_transfer.sql',
+ '20261111122600_event_ticket_friend_transfer_tenant.sql',
  '20261118094500_event_ticket_amount_requires_booking.sql'
 ];
 const current=[
@@ -193,6 +195,45 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
       [future.runtime_schema])).rows[0];
     assert.equal(futureRelease?.function_schema,future.runtime_schema,
       'new merchant release trigger must not execute public booking rules');
+  });
+  await t.test('AC-TIER-BONUS-005..008: real activity eligibility, settlement-only rounded minutes and replay protection',async(tierTest)=>{
+    // The fixture has applied the canonical activity eligibility migration.
+    await h.db.exec(sql('20261129102000_tier_privileges.sql'));
+    await tierTest.test('AC-010: existing booking ticket binding cannot exceed tier total after redeemed item',async()=>{
+      await h.db.query('update '+s+".membership_tier_settings set usable_tickets_per_booking=1 where tier_key='general'");
+      await h.db.query('update '+s+'.event_ticket_settings set max_tickets_per_day=10 where id=1');
+      const second=(await h.db.query('insert into '+s+".event_tickets(event_ticket_id,title,ticket_type,status,created_by,updated_by) values($1,'Second Tier Ticket','coupon','active','system','system') returning id",['TIER-'+uuid()])).rows[0].id;
+      const secondClaim='Q-'+uuid().slice(0,12);
+      await h.db.query('insert into '+s+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values($1,$2,$3,'coupon','Second Tier Ticket')",[secondClaim,second,member]);
+      const before=(await h.db.query('select updated_at from '+s+'.bookings where id=$1',[booking])).rows[0];
+      await assert.rejects(h.db.query('select '+s+'.member_update_booking_benefits_request($1,$2,$3::timestamptz,$4,$5::jsonb)',[
+        'U'+'7'.repeat(32),booking,before.updated_at,'BSEL-'+uuid(),JSON.stringify([{kind:'event',id:secondClaim}])
+      ]),/TIER_TICKET_SELECTION_LIMIT_EXCEEDED/);
+      const active=(await h.db.query('select benefit_ref from '+s+".booking_benefit_selections where booking_id=$1 and status in ('pending','redeemed','applied')",[booking])).rows;
+      assert.equal(active.some(x=>x.benefit_ref===secondClaim),false,'rejected binding must not add a second active ticket');
+    });
+    await h.db.query('update '+s+".membership_tier_settings set activity_bonus_percent=25,activity_bonus_points=2 where tier_key='general'");
+    const serviceType=(await h.db.query('select id from '+s+".booking_service_types where name='Activity rule QA'")).rows[0].id;
+    const card=(await h.db.query('insert into '+s+".point_cards(card_id,title,status,created_by,updated_by) values($1,'Tier activity QA','active','system','system') returning id",['PC-'+uuid().slice(0,12)])).rows[0].id;
+    await h.db.query('insert into '+s+".booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point,created_by,updated_by) values($1,$2,60,'system','system')",[serviceType,card]);
+    await h.db.query('insert into '+s+".calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,allowed_tier_keys,created_by,updated_by) values($1,'Tier bonus fixture','event','active',$2::date,$2::date,$3::text[],'system','system')",['CAL-'+uuid(),date,'{general}']);
+    await h.db.query('insert into '+s+".service_time_entries(entry_id,member_id,minutes,note,created_by,request_id) values("+s+".new_public_id('SE'),$1,90,'original booking minutes','system',$2)",[member,'tier-base-'+uuid()]);
+    await h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,90,'[]'::jsonb,'system')",[booking,member]);
+    const bonus=(await h.db.query('select minutes from '+s+'.service_time_entries where request_id=$1 and member_id=$2',['booking-tier-activity:'+booking,member])).rows;
+    assert.deepEqual(bonus.map(row=>row.minutes),[23],'90 × 25% rounds to 23 additional membership minutes');
+    const settlement=(await h.db.query('select service_minutes,tier_bonus_details from '+s+'.booking_completion_settlements where booking_id=$1',[booking])).rows[0];
+    assert.equal(settlement.service_minutes,90,'actual booking duration must not change');
+    assert.equal(settlement.tier_bonus_details.bonusPercent,25);
+    assert.equal(settlement.tier_bonus_details.bonusMinutes,23);
+    assert.equal(settlement.tier_bonus_details.bonusPoints,2);
+    const reward=(await h.db.query('select amount from '+s+'.point_entries where request_id=$1 and point_card_id=$2',['booking-tier-activity:'+booking,card])).rows;
+    assert.deepEqual(reward.map(row=>row.amount),[2]);
+    const balance=(await h.db.query('select stamps from '+s+'.point_balances where member_id=$1 and point_card_id=$2',[member,card])).rows[0];
+    assert.equal(balance.stamps,2);
+    await assert.rejects(h.db.query('insert into '+s+".booking_completion_settlements(booking_id,member_id,service_minutes,reward_details,completed_by) values($1,$2,90,'[]'::jsonb,'system')",[booking,member]),/duplicate key/);
+    assert.equal((await h.db.query('select count(*)::integer n from '+s+'.service_time_entries where request_id=$1',['booking-tier-activity:'+booking])).rows[0].n,1);
+    assert.equal((await h.db.query('select count(*)::integer n from '+s+'.point_entries where request_id=$1',['booking-tier-activity:'+booking])).rows[0].n,1);
+    assert.equal((await h.db.query('select stamps from '+s+'.point_balances where member_id=$1 and point_card_id=$2',[member,card])).rows[0].stamps,2);
   });
  }finally {await h.db.close();}
 });

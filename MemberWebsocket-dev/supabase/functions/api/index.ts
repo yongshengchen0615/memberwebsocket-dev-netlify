@@ -154,6 +154,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_NOT_EDITABLE",409,"BOOKING_NOT_EDITABLE","這筆預約已結算或不能修改票券，請更新資料。"],
     ["BOOKING_BENEFIT_ALREADY_USED",409,"BOOKING_BENEFIT_ALREADY_USED","已核銷的票券不能再增減。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE",409,"BOOKING_BENEFIT_NOT_AVAILABLE","其中一張票券已失效，請更新票券資料。"],
+    ["TIER_TICKET_SELECTION_LIMIT_EXCEEDED",409,"TIER_TICKET_SELECTION_LIMIT_EXCEEDED","已達會員階級每筆預約可使用的票券總張數，請減少勾選。"],
+    ["INVALID_ADVANCE_WINDOW",400,"INVALID_ADVANCE_WINDOW","階級最遠可預約天數不能少於店家設定的最短提前天數，請調整後再儲存。"],
     ["BOOKING_POINT_TICKET_LIMIT_EXCEEDED",409,"BOOKING_POINT_TICKET_LIMIT_EXCEEDED","超過本次集點卡票券使用上限。"],
     ["BOOKING_EVENT_TICKET_LIMIT_EXCEEDED",409,"BOOKING_EVENT_TICKET_LIMIT_EXCEEDED","超過活動票券每日使用上限。"],
     ["POINT_TICKET_INSUFFICIENT_POINTS",409,"POINT_TICKET_INSUFFICIENT_POINTS","可用點數不足，請減少選用票券。"],
@@ -551,6 +553,10 @@ function tierSettingsClient(rows: any[]): any[] {
     label: row.tier_label,
     requiredServiceMinutes: Number(row.required_service_minutes || 0),
     styleKey: row.style_key || "forest",
+    usableTicketsPerBooking: Number(row.usable_tickets_per_booking || 0),
+    maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
+    activityBonusPercent: Number(row.activity_bonus_percent || 0),
+    activityBonusPoints: Number(row.activity_bonus_points || 0),
     updatedAt: row.updated_at,
   }));
 }
@@ -2934,7 +2940,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (action === "admin.member-tiers.save") {
     if (!Array.isArray(body.tierSettings)) throw new ApiError(400,"INVALID_TIER_SETTINGS","會員等級設定格式不正確。");
-    const rpc = await supabase.rpc("save_tier_settings",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
+    const rpc = await supabase.rpc("save_tier_settings_with_privileges",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
     if (rpc.error) throw mapDatabaseError(rpc.error);
     return { tierSettings:tierSettingsClient(await tierSettings(supabase)) };
   }

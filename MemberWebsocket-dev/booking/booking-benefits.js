@@ -10,6 +10,7 @@
   let renderedItems = [];
   let eventTicketMaxPerDay = 1;
   let pointTicketMaxPerRedemption = 1;
+  let tierTicketLimit = 0;
   let currentBookingId = '';
   let featureGeneration = 0;
   let currentServiceIds = new Set();
@@ -243,6 +244,12 @@
       return;
     }
 
+    if (hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit) {
+      input.checked = false;
+      state('ready', `您的會員階級每筆預約最多可使用 ${tierTicketLimit} 張票券。`);
+      render(renderedItems);
+      return;
+    }
     if (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay) {
       input.checked = false;
       state('ready', `活動票券每日最多可選 ${eventTicketMaxPerDay} 張。`);
@@ -336,14 +343,15 @@
         const key = keyFor(item.kind, selectionId);
         const isSelected = Boolean(selectionId && selected.has(key));
         const selectable = selectableKinds.has(item.kind) && item.selectable === true && Boolean(controlId);
+        const tierLimitBlocked = !isSelected && hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit;
         const pointLimitBlocked = item.kind === 'points' && hasLimit(pointTicketMaxPerRedemption) && !isSelected && selectedPointCount() >= pointTicketMaxPerRedemption;
         const pointBudgetBlocked = item.kind === 'points' && !isSelected && !pointBudget(item).affordable;
         const serviceBlocked = selectableKinds.has(item.kind) && !ticketRequirementMet(item);
         const pointUnavailable = item.kind === 'points'
           && !isSelected
-          && (!selectable || pointBudgetBlocked || serviceBlocked);
+          && (!selectable || pointBudgetBlocked || serviceBlocked || tierLimitBlocked);
 
-        const eventUnavailable = item.kind === 'event' && !isSelected && (!selectable || serviceBlocked || (hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay));
+        const eventUnavailable = item.kind === 'event' && !isSelected && (!selectable || serviceBlocked || tierLimitBlocked || (hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay));
         const card = item.kind === 'event' && window.EventTicketUI
           ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: item.locked ? 'tier-locked' : eventUnavailable ? 'ended' : 'open' })
           : document.createElement('article');
@@ -405,7 +413,7 @@
           input.checked = isSelected;
           input.disabled = ((!selectable
               || (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && !isSelected && selectedEventCount() >= eventTicketMaxPerDay)
-              || pointLimitBlocked
+              || pointLimitBlocked || tierLimitBlocked
               || pointBudgetBlocked || serviceBlocked) && !isSelected);
           input.dataset.bookingBenefitKind = item.kind;
           input.dataset.bookingBenefitId = controlId;
@@ -531,13 +539,16 @@
       if (current !== sequence || disposed) return;
       const nextEventLimit = normalizeLimit(result?.eventTicketMaxPerDay);
       const nextPointLimit = normalizeLimit(result?.pointTicketMaxPerRedemption);
+      const nextTierLimit = result?.tierTicketLimit == null ? 0 : Math.max(0, Number(result.tierTicketLimit) || 0);
       const nextItems = (Array.isArray(result?.items) ? result.items : []).filter(allowed);
       const selectionChanged = reconcileSelectedItems(nextItems);
       const changed = nextEventLimit !== eventTicketMaxPerDay
+        || nextTierLimit !== tierTicketLimit
         || nextPointLimit !== pointTicketMaxPerRedemption
         || JSON.stringify(nextItems) !== JSON.stringify(renderedItems);
       eventTicketMaxPerDay = nextEventLimit;
       pointTicketMaxPerRedemption = nextPointLimit;
+      tierTicketLimit = nextTierLimit;
       if (changed || selectionChanged) render(nextItems);
       else updateReadyMessage(renderedItems.length);
       if (selectionChanged) emitSelectionChange();

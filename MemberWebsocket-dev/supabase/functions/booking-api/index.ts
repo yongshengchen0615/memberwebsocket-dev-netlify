@@ -380,7 +380,7 @@ function normalizeBookingBenefits(value: unknown): Json[] {
   });
 }
 
-async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, value: unknown): Promise<Json[]> {
+async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, value: unknown, tierTicketLimit = 0): Promise<Json[]> {
   const benefits = normalizeBookingBenefits(value);
   const eventCount = benefits.filter((item) => item.kind === "event").length;
   const pointCount = benefits.filter((item) => item.kind === "points").length;
@@ -408,6 +408,10 @@ async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, va
   const rawPointLimit = Number(pointSetting.data?.max_tickets_per_redemption ?? 1);
   const maxPointTicketsPerRedemption = Number.isInteger(rawPointLimit) && rawPointLimit >= 0 && rawPointLimit <= 50 ? rawPointLimit : 1;
 
+  if (tierTicketLimit > 0 && eventCount + pointCount > tierTicketLimit) {
+    throw new ApiError(409, "TIER_TICKET_SELECTION_LIMIT_EXCEEDED", `您的會員階級每筆預約最多可使用 ${tierTicketLimit} 張票券。`);
+  }
+  // Tier limits are additional; merchant category rules remain binding.
   if (maxTicketsPerDay > 0 && eventCount > maxTicketsPerDay) {
     throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${maxTicketsPerDay} 張。`);
   }
@@ -558,6 +562,19 @@ async function bookingSettings(supabase: SupabaseClient): Promise<any> {
   return result.data;
 }
 
+async function bookingTierPrivileges(supabase: SupabaseClient, member: any): Promise<any> {
+  if (!member?.id) return {};
+  const response = await supabase.rpc("member_booking_tier_privileges", { p_member_id: member.id });
+  if (response.error) throw mapDatabaseError(response.error);
+  return response.data && typeof response.data === "object" ? response.data : {};
+}
+
+async function memberBookingSettings(supabase: SupabaseClient, member: any): Promise<{settings:any;privileges:any}> {
+  const [settings, privileges] = await Promise.all([bookingSettings(supabase), bookingTierPrivileges(supabase, member)]);
+  const tierDays = Number(privileges.maxOnlineBookingDays || 0);
+  return {settings: tierDays > 0 ? {...settings, max_advance_days: tierDays} : settings, privileges};
+}
+
 function assertBookingDateWindow(date: string, settings: any): void {
   const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
   const earliestBookingDate = addDays(today, Number(settings?.min_advance_days || 0));
@@ -677,7 +694,7 @@ function totalAmount(items: RequestedItem[]): number {
 async function generateSlots(supabase: SupabaseClient, body: Json, member: any): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
-  const settings = await bookingSettings(supabase);
+  const { settings } = await memberBookingSettings(supabase, member);
   const duration = totalDuration(items);
   const storeServiceMinutes = Number(items.find((item) => item.serviceId === STORE_SERVICE_ID)?.service?.duration_minutes ?? 0);
   if (duration < 1 || duration > 1440) throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約服務總時間不正確。");
@@ -813,12 +830,16 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
   if ((noShowResult as any).error) throw mapDatabaseError((noShowResult as any).error);
   const bookingRows = new Map<string, any>();
   for (const row of [...(bookingResult.data || []), ...(noShowResult.data || [])]) bookingRows.set(row.id, row);
+  const privileges = await bookingTierPrivileges(supabase, member);
+  const tierDays = Number(privileges.maxOnlineBookingDays || 0);
+  const memberSettings = tierDays > 0 ? {...settings,max_advance_days:tierDays} : settings;
   const target=await linkedBooking(supabase,asText(body.bookingId,60),String(member.id));
   if(target) bookingRows.set(target.id, target);
   return {
     serverNow: new Date().toISOString(),
     today: currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
-    settings: { ...settingsClient(settings), serviceTypeRewards },
+    settings: { ...settingsClient(memberSettings), serviceTypeRewards,
+      usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
     services: services.map(serviceClient),
     // Members receive the designated public rejection explanation, not
     // internal staff notes accompanying rejected bookings.
@@ -829,7 +850,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
 
 async function userCreate(supabase: SupabaseClient, identity: Identity, member: any, body: Json): Promise<Json> {
   const bookingDate = requireDate(body.bookingDate);
-  const settings = await bookingSettings(supabase);
+  const { settings, privileges } = await memberBookingSettings(supabase, member);
   assertBookingDateWindow(bookingDate, settings);
   const startTime = normalizeTime(body.startTime);
   const requestId = asText(body.requestId, 100);
@@ -837,7 +858,7 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   const memberNote = asText(body.memberNote, 500);
   const items = await normalizeRequestedItems(supabase, body);
   const rpcItems = items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }));
-  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits);
+  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
 
   const created = await supabase.rpc("create_booking_bundle_with_benefits_reminder", {
@@ -872,7 +893,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   const requestId = asText(body.requestId, 100);
   if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) throw new ApiError(400, "INVALID_REQUEST_ID", "操作識別碼格式不正確。");
   const bookingDate = requireDate(body.bookingDate);
-  const settings = await bookingSettings(supabase);
+  const { settings, privileges } = await memberBookingSettings(supabase, member);
   assertBookingDateWindow(bookingDate, settings);
   // Never authorize modification solely because the newly selected date is valid:
   // the original appointment must still be within its own online edit window.
@@ -883,7 +904,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   assertOriginalBookingOnlineEditable(original.data, settings);
   const items = await normalizeRequestedItems(supabase, body);
-  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits);
+  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
   const result = await supabase.rpc("update_booking_bundle_with_benefits_reminder", {
     p_booking_id: bookingId, p_member_id: member.id,
