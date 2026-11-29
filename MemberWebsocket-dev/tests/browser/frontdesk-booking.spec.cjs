@@ -348,6 +348,62 @@ for(const width of [390,1280])test('FRONTDESK_SETTINGS_STANDALONE_'+width+' — 
 });
 
 
+test('FRONTDESK_SETTINGS_BACKGROUND_STABLE — heartbeat preserves focused draft, search and history DOM', async ({page})=>{
+  await page.clock.install();
+  const calls=[];
+  let applicant=false;
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:'window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>"synthetic-admin-token",login:()=>{},logout:()=>{}};'
+  }));
+  await page.route('https://fixture.supabase.co/**',route=>{
+    const input=route.request().postDataJSON();
+    calls.push(input.action);
+    const data=input.action==='platform.application.bootstrap'
+      ? {application:{status:'approved'},tenant:{name:'測試商家',slug:'shop-a',status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}}
+      : input.action==='platform.frontdesk.get'
+      ? {version:applicant?2:1,frontdesk:{enabled:true},staff:[
+          {id:'a',version:1,status:'approved',displayName:'櫃檯甲',permissionMode:'notify_only'},
+          ...(applicant?[{id:'b',version:1,status:'pending',displayName:'櫃檯乙',permissionMode:'notify_only'}]:[])
+        ]}
+      : input.action==='platform.frontdesk.history.list'
+      ? {items:[{bookingId:'B-1',actionAt:'2026-11-29T08:00:00Z',actorName:'測試櫃檯',booking:null}]}
+      : null;
+    if(!data)throw Error('UNEXPECTED_ACTION '+input.action);
+    return route.fulfill({json:{ok:true,data}});
+  });
+  await page.goto(base+'/admin/frontdesk-settings/?business=shop-a');
+  await page.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
+  const search=page.locator('[name=staffSearch]');
+  await search.fill('櫃檯');
+  await search.evaluate(el=>{window.__frontdeskOriginalSearch=el;});
+  applicant=true;
+  await page.clock.fastForward(16000);
+  await expect(page.locator('.frontdesk-sync-state')).toContainText('目前編輯或搜尋不會被覆蓋');
+  await expect(search).toHaveValue('櫃檯');
+  await expect(search).toBeFocused();
+  expect(await search.evaluate(el=>el===window.__frontdeskOriginalSearch)).toBe(true);
+  await expect(page.locator('.frontdesk-person')).toHaveCount(1);
+  await page.locator('#frontdeskPageHeading').click();
+  await page.clock.fastForward(16000);
+  await expect(page.locator('.frontdesk-person')).toHaveCount(2);
+  await expect(page.locator('[name=staffSearch]')).toHaveValue('櫃檯');
+  await page.evaluate(()=>{window.__frontdeskStableList=document.querySelector('.frontdesk-staff-list');});
+  await page.clock.fastForward(16000);
+  expect(await page.evaluate(()=>window.__frontdeskStableList===document.querySelector('.frontdesk-staff-list'))).toBe(true);
+  await page.getByRole('tab',{name:'確認預約'}).click();
+  await expect(page.locator('.frontdesk-history-card')).toHaveCount(1);
+  await page.evaluate(()=>{window.__frontdeskStableHistory=document.querySelector('.frontdesk-history-card');});
+  await page.clock.fastForward(16000);
+  expect(await page.evaluate(()=>window.__frontdeskStableHistory===document.querySelector('.frontdesk-history-card'))).toBe(true);
+  await page.getByRole('tab',{name:'LINE 設定'}).click();
+  const title=page.locator('[name=pageTitle]');
+  await title.fill('本機未儲存的抬頭');
+  await page.clock.fastForward(16000);
+  await expect(title).toHaveValue('本機未儲存的抬頭');
+  expect(calls.filter(action=>action==='platform.application.bootstrap').length).toBeGreaterThanOrEqual(5);
+});
+
 test('FRONTDESK_SETTINGS_RESUME — verify access once before reading settings', async ({ page }) => {
  const bootstrap = 'platform.application.bootstrap';
  const getSettings = 'platform.frontdesk.get';
