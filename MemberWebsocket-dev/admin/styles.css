@@ -1436,10 +1436,11 @@ html[data-theme] .tier-combined-card {
 }
 .tier-settings .tier-settings-actions { margin-top: 18px; }
 @media (max-width: 1100px) {
-  .tier-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  /* Higher specificity than the later-loaded ui-polish.css tablet grid rule. */
+  .member-workspace-panel > .tier-settings .tier-settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .tier-settings-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; }
+  .member-workspace-panel > .tier-settings .tier-settings-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; }
   .tier-combined-basics { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 390px) {
