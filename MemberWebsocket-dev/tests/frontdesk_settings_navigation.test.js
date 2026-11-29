@@ -173,3 +173,21 @@ test('AC-FD-SYNC-002: history and person filters preserve user context during ba
   assert.match(settings,/if \(force\) manualRefreshQueued = true/);
   assert.match(settings,/void load\(\{ force: true \}\)/);
 });
+
+test('AC-FD-SYNC-003: stale background GETs are fenced across a committed write',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  assert.match(settings,/let mutationEpoch = 0/);
+  assert.match(settings,/mutationEpoch\+\+/);
+  assert.match(settings,/const readMutationEpoch = mutationEpoch/);
+  assert.match(settings,/readMutationEpoch !== mutationEpoch/);
+  assert.match(settings,/pending = null;\s*dirty = false;\s*mutationEpoch\+\+/);
+});
+
+test('AC-FD-SYNC-004: history cache is invalidated on foreground retry and heartbeat never supersedes it',()=>{
+  const settings=read('admin/frontdesk-settings.js');
+  assert.match(settings,/background && historyForegroundLoads/);
+  assert.match(settings,/historySnapshots\.delete\(statusKey\)/);
+  assert.match(settings,/delete historyPanel\.dataset\.renderedHistory/);
+  assert.match(settings,/historyPanel\.dataset\.renderedHistory === nextHistory/);
+  assert.match(settings,/finally \{\s*if \(!background\) historyForegroundLoads--/);
+});
