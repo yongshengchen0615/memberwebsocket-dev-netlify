@@ -326,7 +326,7 @@ test('snapshot ticket cards show selection feedback without a booking selector',
   const available=page.locator('.snapshot-ticket-choice').filter({hasText:'QA held ticket'});
   const expired=page.locator('.snapshot-ticket-choice').filter({hasText:'Expired'});
   await expect(available).toBeVisible();
-  await expect(available).toContainText('活動票券');
+  await expect(available).toContainText('票卷');
   await expect(available).toContainText('點選使用');
   await expect(expired).toHaveClass(/is-unavailable/);
   await expect(expired).toContainText('票券已過期');
