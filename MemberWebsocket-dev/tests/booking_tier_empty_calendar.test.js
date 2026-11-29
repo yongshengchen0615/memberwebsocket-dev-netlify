@@ -1,0 +1,80 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const {stripTypeScriptTypes}=require('node:module');
+const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-calendar-api/index.ts'),'utf8');
+const start=source.indexOf('async function loadCalendar(');
+const finish=source.indexOf('\n}\n',start)+2;
+assert.ok(start>0&&finish>start,'read actual calendar implementation');
+const implementation=stripTypeScriptTypes(source.slice(start,finish));
+const addDays=(date,days)=>{
+  const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);
+  return d.toISOString().slice(0,10);
+};
+class ApiError extends Error {
+  constructor(status,code,message){super(message);this.status=status;this.code=code;}
+}
+function harness({min=13,tier=3,merchant=50,holidays=[],bookings=[],tierError=false}={}){
+  const calls=[];
+  const from=(table)=>{
+    calls.push(table);
+    const q={
+      select(){return q;},eq(){return q;},lt(){return q;},gte(){return q;},
+      or(){return q;},order(){return q;},in(){return q;},
+      maybeSingle(){return Promise.resolve({data:{
+        min_advance_days:min,max_advance_days:merchant,booking_notice:'預約說明',
+        holiday_notice:'休假公告',out_of_range_notice:'線上範圍以外',
+        work_start_time:'09:00:00',work_end_time:'19:00:00',phone_booking_number:''
+      },error:null});},
+      limit(){return Promise.resolve({data:holidays,error:null});},
+      range(){return Promise.resolve({data:bookings,error:null});}
+    };
+    return q;
+  };
+  const db={from,rpc(name,args){
+    assert.equal(name,'member_booking_tier_privileges');
+    assert.equal(args.p_member_id,'member-ci');
+    return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier},error:null});
+  }};
+  const fn=vm.runInNewContext(implementation+'\nloadCalendar',{
+    ApiError,addDays,taipeiDate:()=> '2026-11-29',currentBusinessDate:()=> '2026-11-29',
+    Intl,Date,Map,Number,String,Array,Promise
+  });
+  return {calls,load:()=>fn(db,'2026-11','member-ci')};
+}
+test('AC-013: empty tier window is a normal calendar response including holidays and existing bookings',async()=>{
+  const holiday={calendar_item_id:'holiday-1',title:'休假',starts_on:'2026-11-30',ends_on:'2026-11-30',accent:'#abcabc'};
+  const booking={booking_date:'2026-11-29',start_time:'11:00:00',end_time:'12:00:00',start_at:'2026-11-29',end_at:'2026-11-29'};
+  const h=harness({min:13,tier:3,holidays:[holiday],bookings:[booking]});
+  const result=await h.load();
+  assert.equal(result.settings.minAdvanceDays,13);
+  assert.equal(result.settings.maxAdvanceDays,3);
+  assert.equal(result.earliestBookingDate,'2026-12-12');
+  assert.equal(result.latestBookingDate,'2026-12-02');
+  assert.ok(result.earliestBookingDate>result.latestBookingDate,'no eligible online date');
+  assert.equal(result.holidays.length,1,'holiday decoration remains available');
+  assert.equal(result.occupiedDates.length,1,'existing member booking still appears');
+  assert.deepEqual(h.calls,['booking_settings','calendar_items','bookings']);
+});
+test('AC-014: inherited and overlapping valid tier windows retain previous behavior',async()=>{
+  const inherited=await harness({min:2,tier:0,merchant:30}).load();
+  assert.equal(inherited.settings.maxAdvanceDays,30);
+  assert.equal(inherited.earliestBookingDate,'2026-12-01');
+  assert.equal(inherited.latestBookingDate,'2026-12-29');
+  const eligible=await harness({min:13,tier:20,merchant:50}).load();
+  assert.equal(eligible.latestBookingDate,'2026-12-19');
+});
+test('AC-015: malformed settings or failed tier lookup still fail closed',async()=>{
+  await assert.rejects(harness({min:-1}).load(),e=>e.code==='BOOKING_SETTINGS_INVALID'&&e.status===503);
+  await assert.rejects(harness({tier:0,merchant:400}).load(),e=>e.code==='BOOKING_SETTINGS_INVALID'&&e.status===503);
+  await assert.rejects(harness({tierError:true}).load(),e=>e.code==='TIER_PRIVILEGES_UNAVAILABLE'&&e.status===503);
+});
+test('AC-016: real booking date authorization and admin common setting checks are unchanged',()=>{
+  const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261129102000_tier_privileges.sql'),'utf8');
+  assert.match(sql,/RAISE EXCEPTION 'BOOKING_TOO_EARLY'/);
+  assert.match(sql,/RAISE EXCEPTION 'BOOKING_TOO_FAR'/);
+  assert.doesNotMatch(source,/maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays/);
+});
