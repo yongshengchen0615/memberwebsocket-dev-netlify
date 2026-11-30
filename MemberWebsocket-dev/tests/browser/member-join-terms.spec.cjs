@@ -3,7 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');let server,base;
 const terms={id:'terms-join-1',version:'7',title:'會員申請條款',summary:'QA 會員申請測試條款',body:'完整條款內容：會員申請前必須閱讀並同意目前有效版本。',required:true};
 const incomplete={memberId:'member-join-qa',memberCode:'',displayName:'QA Join Member',surname:'',salutation:'',birthday:'',phone:'',tier:'一般會員',status:'active',profileComplete:false,membershipRequired:true};
-function html(){return fs.readFileSync(path.join(root,'member/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/href="\.\.\//g,'href="/').replace(/href="\.\//g,'href="/member/').replace('</body>','<script src="/fixture.js"></script><script src="/member/app.js"></script><script src="/member/profile-extension.js"></script><script src="/vendor/friend-qrcode.js"></script><script src="/qr-scan-dialog.js"></script><script src="/member/member-growth.js"></script></body>');}
+function html(){return fs.readFileSync(path.join(root,'member/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/href="\.\.\//g,'href="/').replace(/href="\.\//g,'href="/member/').replace('</body>','<script src="/fixture.js"></script><script src="/member/member-phone.js"></script><script src="/member/app.js"></script><script src="/member/profile-extension.js"></script><script src="/vendor/friend-qrcode.js"></script><script src="/qr-scan-dialog.js"></script><script src="/member/member-growth.js"></script></body>');}
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{try{const u=new URL(req.url,'http://localhost');if(u.pathname==='/member-join'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html());return;}if(u.pathname==='/fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end(`
 const terms=${JSON.stringify(terms)},incomplete=${JSON.stringify(incomplete)};
 const active={...incomplete,memberCode:'QA-VERIFIED-1',surname:'林',salutation:'ms',birthday:'1991-01-01',phone:'+886912345678',phoneVerified:true,membershipRequired:false,profileComplete:true,joinedAt:'2026-10-05T00:00:00Z'};
@@ -14,7 +14,7 @@ window.MembershipProgress={render(){}};
 window.MemberSystem={bindDialogKeyboard(){},getSession:()=>({config:{brandName:'QA Lumen Club'},idToken:'fixture-id-token'}),loadConfig:async()=>({brandName:'QA Lumen Club'}),signIn:async()=> 'fixture-id-token',
 request:async(_c,_t,_token,action,payload={})=>{window.qaJoinCalls.push({action,payload:structuredClone(payload)});
 if(action==='user.member.bootstrap')return {profile:location.search.includes('active=1')?{...structuredClone(activeProfile),phoneVerificationRequired:location.search.includes('otp=1')}:structuredClone(incomplete),terms:structuredClone(terms),consentRequired:false,phoneVerificationRequired:location.search.includes('otp=1')};
-if(action==='user.member.phone.send')return {sent:true};
+if(action==='user.member.phone.send')return {sent:true,retryAfterSeconds:120};
 if(action==='user.member.profile.save'){if(location.search.includes('active=1')){if(location.search.includes('otp=1')&&payload.phone!==activeProfile.phone&&payload.otpCode!=='123456')throw Object.assign(new Error('新電話簡訊驗證碼不正確'),{code:'PHONE_OTP_INVALID'});activeProfile={...activeProfile,phone:payload.phone,phoneVerified:true};return {profile:{...structuredClone(activeProfile),phoneVerificationRequired:location.search.includes('otp=1')}};}if(location.search.includes('otp=1')&&payload.otpCode!=='123456')throw Object.assign(new Error('手機號碼尚未驗證'),{code:'PHONE_OTP_INVALID'});if(payload.accepted!==true)throw Object.assign(new Error('必須同意條款'),{code:'TERMS_CONSENT_REQUIRED'});if(payload.termsId!==terms.id||payload.termsVersion!==terms.version)throw Object.assign(new Error('條款版本已更新'),{code:'TERMS_VERSION_STALE'});return {profile:{...structuredClone(incomplete),memberCode:'QA-JOIN-1',surname:payload.surname,salutation:payload.salutation,birthday:payload.birthday,phone:payload.phone,joinedAt:'2026-10-05T00:00:00.000Z',profileComplete:true,membershipRequired:false}};}throw Object.assign(new Error('Unknown action: '+action),{code:'UNKNOWN_ACTION'});},
 subscribeRealtime:()=>()=>{},formatDate:v=>String(v||''),initials:()=> 'QA'};`);return;}
 const file=path.resolve(root,'.'+u.pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'application/octet-stream'});fs.createReadStream(file).pipe(res);}catch(e){res.writeHead(500);res.end(e.message);}});await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;});
@@ -39,6 +39,9 @@ expect((await page.evaluate(()=>qaNodes.memberCodeCopyCase())).status).toBe('pas
 const saves=await page.evaluate(()=>qaJoinCalls.filter(x=>x.action==='user.member.profile.save'));expect(saves).toHaveLength(1);expect(saves[0].payload).toMatchObject({surname:'測',salutation:'mr',birthday:'1990-01-15',phone:'+886912345678',termsId:'terms-join-1',termsVersion:'7',accepted:true});
 });
 test('member phone OTP appears beneath number input and must be entered before joining', async ({page}) => {
+  // Freeze the clock so the real 2-minute resend policy is tested without
+  // sleeping or bypassing the user's cooldown restriction.
+  await page.clock.install({time:new Date('2026-11-30T12:00:00Z')});
   await page.goto(base + '/member-join?otp=1');
   await expect(page.locator('#profilePhoneVerification')).toBeVisible();
   await page.locator('#profileSurname').fill('林');
@@ -60,7 +63,14 @@ test('member phone OTP appears beneath number input and must be entered before j
   await page.locator('#profilePhone').fill('0912345679');
   await expect(page.locator('#profilePhoneCode')).toHaveValue('');
   await expect(page.locator('#profilePhoneVerificationMessage')).toContainText('手機號碼已變更');
+  // A different destination must not bypass the same member's SMS cooldown.
+  await expect(page.locator('#profilePhoneSendCodeButton')).toBeDisabled();
+  await expect(page.locator('#profilePhoneSendCodeButton')).toContainText('重新發送（');
+  expect(await page.evaluate(() => qaJoinCalls.filter(x => x.action === 'user.member.phone.send'))).toHaveLength(1);
+  await page.clock.fastForward(120_000);
+  await expect(page.locator('#profilePhoneSendCodeButton')).toBeEnabled();
   await page.locator('#profilePhoneSendCodeButton').click();
+  expect(await page.evaluate(() => qaJoinCalls.filter(x => x.action === 'user.member.phone.send'))).toHaveLength(2);
   await page.locator('#profilePhoneCode').fill('123456');
   await page.locator('#saveProfileButton').click();
   await expect(page.locator('#memberView')).toBeVisible();
