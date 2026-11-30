@@ -7,6 +7,7 @@ const read=(p)=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
 const sql=read('supabase/migrations/20261130062000_tier_min_online_booking_days.sql');
 const admin=read('admin/app.js'), html=read('admin/index.html');
 const api=read('supabase/functions/api/index.ts');
+const memberProfileApi=read('supabase/functions/member-profile-api/index.ts');
 const booking=read('supabase/functions/booking-api/index.ts');
 const calendar=read('supabase/functions/booking-calendar-api/index.ts');
 const group=read('supabase/functions/booking-group-api/index.ts');
@@ -36,6 +37,7 @@ test('AC-001: nullable member-tier minimum, explicit 0 and 4 independent editor 
  assert.match(admin,/setting\.minOnlineBookingDays == null \? ''/);
  assert.match(api,/minOnlineBookingDays: row\.min_online_booking_days == null \? null/);
  assert.match(sql,/min_online_booking_days BETWEEN 0 AND 365/);
+ assert.match(memberProfileApi,/min_online_booking_days: row\.min_online_booking_days == null \? null : Number\(row\.min_online_booking_days\)/);
  assert.match(sql,/CASE WHEN item \? 'minOnlineBookingDays'/);
 });
 test('AC-002: same member tier minimum used in calendar, single booking, group and slots',()=>{
