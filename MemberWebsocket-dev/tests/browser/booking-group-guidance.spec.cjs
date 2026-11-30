@@ -69,19 +69,23 @@ test('mobile group booking scrolls expanded technician field into view and highl
       { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
       'member', 'fixture-token', 'user.booking.bootstrap',
     );
-    const party = document.querySelector('#bookingPartySize');
-    party.value = '2';
-    party.dispatchEvent(new Event('change', { bubbles: true }));
+    const addPerson = document.querySelector('.participant-add-button');
+    if (!addPerson) throw new Error('Expected inline add-participant button');
+    addPerson.click();
   });
 
   const first = page.locator('.participant-card[data-participant-index="0"]');
   const second = page.locator('.participant-card[data-participant-index="1"]');
   const warning = second.locator('.participant-item-warning');
+  await expect(second).toHaveAttribute('open', '');
+  await expect(first).not.toHaveAttribute('open', '');
+  await expect(warning).toBeHidden();
+  // Adding opens the new participant; switching back must keep the earlier card reachable.
+  await first.locator('summary').evaluate((element) => element.click());
   await expect(first).toHaveAttribute('open', '');
   await expect(second).not.toHaveAttribute('open', '');
-  await expect(warning).toBeHidden();
 
-  // AC-004: selecting multiple participants initially brings the first technician selector into view.
+  // AC-004: switching to the first participant brings their technician selector into view.
   // The upper bound alone falsely passes when the element is scrolled above the viewport.
   // Wait for the actual layout result from the requestAnimationFrame scroll, not a timer.
   await expect.poll(async () => first.evaluate((card) => {
