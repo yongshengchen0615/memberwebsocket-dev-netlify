@@ -33,3 +33,38 @@ test('booking typography does not override contact component-specific rules', ()
   assert.doesNotMatch(typography, /\.booking-contact-option\s+small\s*\{/);
   assert.doesNotMatch(typography, /\.booking-contact-fieldset\s+legend\s*\{/);
 });
+
+
+test('AC-001: member contact is automatic and the booking contact chooser is not displayed', () => {
+  const contactFieldset = html.match(/<fieldset class="booking-contact-fieldset"[^>]*>/)?.[0] || '';
+  assert.match(contactFieldset, /hidden/);
+  assert.doesNotMatch(html, /name="bookingContactSource" value="custom"/);
+  assert.match(html, /name="bookingContactSource" value="member" checked/);
+  assert.doesNotMatch(html, /本次重新填寫/);
+  const contactJs = fs.readFileSync(path.join(bookingDir, 'contact-details.js'), 'utf8');
+  assert.match(contactJs, /window\.MemberFriends\?\.selected\?\.\(\)/);
+  assert.doesNotMatch(contactJs, /改選「本次重新填寫」/);
+});
+
+test('AC-002: friend delegation explains automatic member data and never displays friend phone', () => {
+  const friends = fs.readFileSync(path.join(bookingDir, '..', 'friends.js'), 'utf8');
+  const group = fs.readFileSync(path.join(bookingDir, 'group-booking.js'), 'utf8');
+  assert.match(friends, /bookingFriendContactNotice/);
+  assert.match(friends, /直接使用好友的會員資料/);
+  assert.match(friends, /好友電話不顯示/);
+  assert.match(group, /window\.MemberFriends\?\.selected\?\.\(\)/);
+  assert.doesNotMatch(group, /本次重新填寫：/);
+  assert.match(group, /contactSource: 'member'/);
+});
+
+test('AC-003: friend contact is resolved server-side with accepted friendship verification and masked in member APIs', () => {
+  const root = path.join(bookingDir, '..');
+  const groupApi = fs.readFileSync(path.join(root, 'supabase/functions/booking-group-api/index.ts'), 'utf8');
+  const contactApi = fs.readFileSync(path.join(root, 'supabase/functions/booking-contact-api/booking.ts'), 'utf8');
+  assert.match(groupApi, /from\("member_friendships"\)/);
+  assert.match(groupApi, /eq\("status",\s*"accepted"\)/);
+  assert.match(groupApi, /from\("members"\)/);
+  assert.match(groupApi, /contactPhone:r\.service_recipient_member_id\s*\?\s*""/);
+  assert.match(contactApi, /redactFriendPhone/);
+  assert.match(contactApi, /service_recipient_member_id/);
+});
