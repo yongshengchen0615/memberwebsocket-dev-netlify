@@ -50,7 +50,7 @@ const bootstrap = `
     bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>'synthetic-token',
     subscribeRealtime(_cfg,_surface,cb){window.__realtime=cb;},
     request:async()=>({profile:{displayName:'測試會員'},offers:window.__offers,
-      usedTickets:[],usedTicketCount:0,bookingSelections:[]})
+      usedTickets:window.__history||[],usedTicketCount:(window.__history||[]).length,bookingSelections:[]})
   };
   window.MembershipProgress={render(){}};
 `;
@@ -208,5 +208,28 @@ test('AC-TICKET-STYLE-004: unsafe/missing style keys fail closed and modal never
   await expect(gold).not.toHaveAttribute('data-tier-card-style',/.+/);
   await gold.getByRole('button',{name:'查看解鎖條件'}).click();
   await expect(page.locator('#ticketModal .ticket-modal-card')).not.toHaveAttribute('data-tier-card-style',/.+/);
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+});
+
+test('AC-TICKET-STYLE-007: old used claim detail inherits lowest eligible tier instead of its former custom HEX', async ({page}) => {
+  await page.goto(base+'/');
+  await page.waitForFunction(()=>typeof window.__realtime==='function');
+  await page.evaluate(async()=>{
+    window.__history=[{
+      ticket:{eventTicketId:'OLD-SILVER',title:'歷史銀級票卷',
+        description:'保留使用時的票卷內容',ticketType:'coupon',
+        tierStyleKey:'platinum',accent:'#e3e3e3',accentMode:'lowest_tier',
+        allowedTierKeys:['silver','gold'],startsOn:'2026-11-01',endsOn:'2026-12-31'},
+      claim:{claimId:'HISTORY-SILVER',status:'used',usedAt:'2026-11-29T09:00:00Z'},
+      availability:'used',tierEligible:true,canUse:false,history:true
+    }];
+    await window.__realtime();
+  });
+  const button=page.locator('#usedTicketList .event-history-button').filter({hasText:'歷史銀級票卷'});
+  await expect(button).toBeVisible();
+  await button.click();
+  const modal=page.locator('#ticketModal .ticket-modal-card');
+  await expect(modal).toHaveAttribute('data-tier-card-style','platinum');
+  await expect(modal).toHaveCSS('background-color','rgb(56, 65, 78)');
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
 });

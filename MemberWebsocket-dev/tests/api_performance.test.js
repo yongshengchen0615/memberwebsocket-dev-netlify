@@ -214,6 +214,32 @@ test('event bootstrap counts issued stock and never advertises an unissued claim
   assert.equal(result.usedTickets[0].claim.claimId, 'HISTORY');
   assert.equal(result.usedTickets[0].ticket.eventTicketId, 'OLD');
 });
+test('AC-TICKET-STYLE-007: previously used custom-colour ticket inherits its campaign lowest eligible card style', async () => {
+  const historyClaim = {
+    member_id:member.id,event_ticket_id:'archived-event',
+    claim_id:'HISTORY-SILVER',status:'used',ticket_title:'歷史銀級券',
+    ticket_type:'coupon',ticket_description:'保留當時的票券說明',
+    event_tickets:{event_ticket_id:'OLD-SILVER',allowed_tier_keys:['silver','gold'],accent:'#e3e3e3'}
+  };
+  const db = database({rows:{
+    membership_tier_settings:[
+      {tier_key:'general',required_service_minutes:0,style_key:'sunset'},
+      {tier_key:'silver',required_service_minutes:60,style_key:'platinum'},
+      {tier_key:'gold',required_service_minutes:150,style_key:'gold'}
+    ],
+    event_ticket_claims:[historyClaim]
+  }});
+  const result = await api().eventBootstrap(db,member);
+  const used = result.usedTickets.find(row=>row.claim?.claimId==='HISTORY-SILVER');
+  assert.ok(used,'history claim is retained');
+  assert.equal(used.ticket.tierStyleKey,'platinum');
+  assert.equal(used.ticket.accent,'#b8cadc');
+  assert.equal(used.ticket.accentMode,'lowest_tier');
+  assert.equal(used.ticket.description,'保留當時的票券說明','usage snapshot content stays unchanged');
+  assert.equal(used.canUse,false,'a used ticket does not become redeemable');
+  assert.equal(db.writes.length,0,'no history data is changed to restyle its card');
+});
+
 test('event bootstrap exposes fixed tickets only to members who own the issued claim', async () => {
   const issued = { ...event, id: 'fixed-issued', event_ticket_id: 'FIXED-ISSUED', title: 'Issued Fixed', fixed_ticket_template_id: 'template-A' };
   const unissued = { ...event, id: 'fixed-unissued', event_ticket_id: 'FIXED-UNISSUED', title: 'Unissued Fixed', fixed_ticket_template_id: 'template-B' };

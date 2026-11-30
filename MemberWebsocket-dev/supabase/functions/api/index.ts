@@ -1577,6 +1577,10 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       usageInstructions: row.usage_instructions,
       prizes: row.prizes || [],
       accent: resolveOfferAccent(AUTO_ACCENT, eventRow.allowed_tier_keys, accentTierSettings),
+      accentMode: 'lowest_tier',
+      // Used-claim snapshot records have their own serializer: keep their card
+      // palette in sync with the same lowest eligible tier as live tickets.
+      tierStyleKey: offerTierStyleKey(eventRow.allowed_tier_keys, accentTierSettings),
       allowedTierKeys: eventRow.allowed_tier_keys || [...TIER_KEYS],
       startsOn: eventRow.starts_on || "",
       endsOn: eventRow.ends_on || "",
