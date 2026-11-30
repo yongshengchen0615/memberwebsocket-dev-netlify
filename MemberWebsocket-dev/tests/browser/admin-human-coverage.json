@@ -86,7 +86,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "d02dd09471ef70122453e3e771ad135ddcc98e3d373069c35859a3325725ae23",
-    "supabase/functions/api/index.ts": "7c910207970a565e622ba8d9b509f48aa8287c8673807c0fdae1c50d373fe8e5",
+    "supabase/functions/api/index.ts": "4688f99168159c28dfa3893c5c98195dd19eac418c1f139addfacbdee04626cf",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
@@ -868,5 +868,6 @@
   "tierSettingsUnifiedReview": "2026-11-29 PR #535 / Issue #536：覆核管理端現有 62 項人工作業旅程，特別是 MEMBER_TIERS 與 RUNNER_ADMIN_TIER_EDITOR_JOURNEY；將原分散兩網格的四階級門檻、會員卡樣式、四項階級特權和每月優惠公開開關，以每一級一張完整設定卡呈現。原管理員登入、CAS 原子儲存、服務時數升級、卡面預覽、輸入範圍、租戶隔離、後端票券/預約/活動結算、使用紀錄與申請條款的功能路徑均保留。MEMBER_TIERS 真實 Chromium 旅程已追加 DOM 容器歸屬與各級五項特權的斷言，保留儲存/重新載入驗證；新增 admin_tier_unified_layout.test.js (AC-001/002/003)，更新 admin/index.html 實際 SHA256 以觸發未審核 UI 變更防護。是否通過仍以最終 SHA 的全 CI / 測試站 smoke 為準。",
   "tierPrivilegeReview": "2026-11-29 PR #532：逐項覆核 62 個管理端 Chromium 操作旅程（尤其 MEMBER_TIERS、booking.34、票券與會員活動）；四階級在原有會員等級設定頁新增票券張數、線上預約最遠天數、會員活動額外累積分鐘比例與合資格集點卡額外點數。沿用原身份與租戶授權、CAS、稽核、票券上限、預約占用時段、完成結算冪等。MEMBER_TIERS 現場 Chromium 腳本擴充欄位保存與重新載入；Node tier_privileges.test.js 覆蓋範圍和加點負向契約；完整 PG、E2E、LINE 與部署依本版實際 CI 為準。已重新計算變更後 admin/index.html 和 admin/app.js 的 SHA256，其他 audited sources 維持原 hash。",
   "monthlyTierEmptyPrivilegesReview": "2026-11-29 修復：盤點會員端五入口月階級優惠與管理端既有 62 組人工旅程；本次原管理端階級編輯、商家授權、點數及預約真實判斷不變。僅顯示數值大於 0 的階級特權，四項全 0 或管理員關閉公開時不顯示整個特權區塊，活動票券與會員活動清單完整顯示；Chromium 390／1280 及 Node 新增正負驗收。calendar/index.html 只變更 JS 快取版號並同步審核 SHA256。資料庫向前遷移移除僅限設定間的互斥觸發器；actual booking min/max guards 保留。PR 與 merge SHA 全量 CI、PG、Preview smoke、真人 LINE 需獨立取證。",
+  "eventTicketTierCardStyleReview": "2026-11-30 票卷使用者頁：從 ticket.tierStyleKey（伺服器依最低可用階級計算）驅動十種與會員卡相同的卡面背景/主色/輔色，包含可用券、未解鎖券、已有自訂色的舊券、已使用/已轉贈詳情。API usedTickets 投影補上 tierStyleKey 與 accentMode、保留歷史 snapshot 內容與所有權；卡片/詳情使用白名單 data-tier-card-style，不根據目前會員階級自行計算，不更動核銷、轉贈、預約、LINE 資料。新增 Node 色盤一致/非法 style、舊 DOM adapter 相容及 Chromium 390/1280px 明暗/跨票卷/已使用歷史回歸；不減少原管理員人工旅程。針對最終 SHA 完整 CI、code review 與 Preview 冒煙驗證，人工 LINE 仍需獨立標示。",
   "bookingSlotBufferReview": "2026-11-30 PR #550：逐項核對原 booking.34 預約共用設定人工旅程（工作／跨夜、5–120 分鐘切分、最多超過下班時間、提前天數、店內服務、快照定位、管理員版號鎖及電話設定）和會員單人／多人、跨夜、櫃檯電話與 LINE 通知的相鄰行為。新增獨立 0–120 分鐘預約緩衝時間，0 預設維持原行為；僅會員查詢時段時前後灰化，不改既有服務總分鐘、已成立預約起迄、櫃檯電話可選規則或通知。保留全部既有 admin-human Chromium 旅程映射與 62 組案例，新增 booking_slot_buffer.test.js 單元／靜態契約及群組 VM 載入共用 helper；完整 Chromium、資料庫交易、權限和同 SHA CI 必須實際驗證，不能以本次清單審閱視為通過。 管理端與會員端新資產版本明確刷新，對應已審閱原有 admin-human 瀏覽器操作流程；程式部署與完整測試仍分開驗證。"
 }

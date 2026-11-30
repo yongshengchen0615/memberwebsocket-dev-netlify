@@ -343,6 +343,8 @@
   function renderTicketModal(offer) {
     const ticket = ticketForOffer(offer); const claim = offer.claim; const history = Boolean(offer.history); const reserved = !history && Boolean(offer.reservedForBooking);
     const transferMode = state.ticketModalMode === 'transfer' && canTransferTicket(offer);
+    // Reapply on each open/refetch: old modal themes must never leak to another ticket.
+    window.EventTicketUI.applyTierCardStyle(els.ticketModal.querySelector('.ticket-modal-card'), ticket);
     els.ticketModal.dataset.ticketMode = transferMode ? 'transfer' : 'use';
     els.ticketModalType.textContent = isFixedOffer(offer) ? '固定票券' : ticket.ticketType === 'lottery' ? '活動抽獎券' : ticket.ticketType === 'referral' ? '好友邀請券' : ticket.ticketType === 'membership_join' ? '加入會員券' : '活動優惠券'; els.ticketModalTitle.textContent = String(ticket.title || '票卷'); els.ticketModalDate.textContent = history ? offer.transferredOut ? `已轉贈：${eventTicketTimestamp(offer.transferredAt)} · 收件者：${String(offer.transferredToDisplayName || '好友')}` : `已使用：${eventTicketTimestamp(claim && claim.usedAt)}` : `${eventDates(ticket, claim)}${isFixedOffer(offer) ? '' : ` · 使用數量上限：${eventTicketQuotaText(ticket)}`}`; els.ticketModalDescription.textContent = String(ticket.description || '查看活動內容與使用說明。'); els.ticketModalUsageMethod.textContent = `使用方式：${String(ticket.usageMethod || '請依活動現場指示使用')}`; els.ticketModalUsageInstructions.textContent = String(ticket.usageInstructions || '票券發放後請在活動期間出示本券。');
     if (transferMode) els.ticketModalType.textContent = `轉贈好友 · ${els.ticketModalType.textContent}`;

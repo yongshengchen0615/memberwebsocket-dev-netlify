@@ -2,10 +2,21 @@
   'use strict';
   const types = { lottery: '活動抽獎券', referral: '好友邀請券', membership_join: '加入會員券' };
   const tiers = { general: '銅級會員', silver: '銀級會員', gold: '金級會員', platinum: '白金會員' };
+  // Style identity comes from the server's lowest eligible tier, never the viewer's tier.
+  const tierCardStyles = new Set(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
+  function applyTierCardStyle(element, ticket = {}) {
+    // Lightweight DOM adapters used for receipts/tests may not implement dataset.
+    if (!element || !element.dataset) return element;
+    const styleKey = String(ticket?.tierStyleKey || '');
+    if (tierCardStyles.has(styleKey)) element.dataset.tierCardStyle = styleKey;
+    else delete element.dataset.tierCardStyle;
+    return element;
+  }
   function create(ticket = {}, options = {}) {
     const card = document.createElement('article');
     card.className = 'event-ticket' + (options.history ? ' used-ticket' : '');
     card.style.setProperty('--ticket-accent', /^#[0-9a-f]{6}$/i.test(String(ticket.accent || '')) ? ticket.accent : '#d86e50');
+    applyTierCardStyle(card, ticket);
     const head = document.createElement('div'); head.className = 'event-ticket-head';
     const type = document.createElement('span'); type.className = 'event-ticket-type';
     type.textContent = options.fixed ? '固定票券' : types[ticket.ticketType] || '活動優惠券';
@@ -51,5 +62,5 @@
     card.append(head, title, copy, meta);
     return card;
   }
-  window.EventTicketUI = Object.freeze({ create });
+  window.EventTicketUI = Object.freeze({ create, applyTierCardStyle });
 })();
