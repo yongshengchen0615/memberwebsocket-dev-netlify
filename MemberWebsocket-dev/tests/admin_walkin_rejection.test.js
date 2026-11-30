@@ -11,8 +11,8 @@ const sql = read('supabase/migrations/20261122160000_admin_walkin_conflict_rejec
 test('AC-ADM-WALKIN-001: Reject opens accessible reason modal; no reason blocks submission', () => {
   assert.match(ui, /actionButton\('不通過'.*openRejectionModal\(booking, textarea\.value\)/);
   assert.match(ui, /data-admin-rejection-form novalidate/);
-  assert.match(ui, /<option value="">請選擇拒絕原因<\/option>/);
-  assert.match(ui, /\!\['technician_leave','unrecorded_phone_booking'\]\.includes\(reason\.value\)/);
+  assert.match(ui, /<option value="">\$\{escapeHtml\(reasonTitle\)\}<\/option>/);
+  assert.match(ui, /if \(!selectedRule\(\)\)/);
   assert.match(ui, /showMessage\(feedback,'請先選擇拒絕原因。'/);
   assert.match(ui, /reason\.focus\(\)/);
 });
@@ -51,7 +51,7 @@ test('AC-WALKIN-WINDOW-003/005: boundary-only adjacency counts, out-of-window is
  assert.match(migration,/WALKIN_ADMIN_ROUTER_CONTRACT_CHANGED/);
 });
 test('AC-ADM-WALKIN-006: Legacy status API cannot reject with walk-in reason without atomic details', () => {
-  assert.match(api, /if \(nextStatus === "rejected" && rejectionReason === "unrecorded_phone_booking"\)/);
+  assert.match(api, /if \(selectedReason\?\.requiresConflictTime\)/);
   assert.match(api, /ADMIN_WALKIN_DETAILS_REQUIRED/);
   assert.match(api, /if \(action === "admin\.booking\.reject-walkin"\)/);
   assert.match(api, /Number\.isInteger\(duration\)/);
