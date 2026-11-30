@@ -21,6 +21,7 @@ function setup({ profileRequest, lineProfileRequest }) {
   let logins = 0;
   let bootstraps = 0;
   let reloads = 0;
+  let lineProfileCalls = 0;
   const classList = () => {
     const values = new Set(['hidden']);
     return {
@@ -70,7 +71,7 @@ function setup({ profileRequest, lineProfileRequest }) {
     MembershipProgress: { render() {} },
     liff: {
       getDecodedIDToken: () => ({ name: '預設暱稱', picture: '' }),
-      getProfile: lineProfileRequest,
+      getProfile: (...args) => { lineProfileCalls += 1; return lineProfileRequest(...args); },
     },
   };
   const document = {
@@ -87,6 +88,7 @@ function setup({ profileRequest, lineProfileRequest }) {
   onReady();
   return {
     element, get counts() { return { configLoads, logins, bootstraps, reloads }; },
+    get lineProfileCalls() { return lineProfileCalls; },
   };
 }
 
@@ -198,4 +200,32 @@ test('AC-004: revoked authentication never reuses the token on a retry click', a
   app.element('retryButton').fire('click');
   await settle();
   assert.deepEqual(app.counts, { configLoads: 1, logins: 1, bootstraps: 1, reloads: 1 });
+});
+
+test('AC-005: malformed configuration failure retries with a fresh page, not stale in-memory config', async () => {
+  const line = deferred();
+  const invalid = Object.assign(new Error('設定錯誤'), { code: 'CONFIG_ERROR' });
+  const app = setup({
+    profileRequest: () => Promise.reject(invalid),
+    lineProfileRequest: () => line.promise,
+  });
+  await settle();
+  app.element('retryButton').fire('click');
+  await settle();
+  assert.deepEqual(app.counts, { configLoads: 1, logins: 1, bootstraps: 1, reloads: 1 });
+});
+
+test('AC-006: retrying a slow bootstrap does not duplicate an already pending LINE profile request', async () => {
+  const line = deferred();
+  const timeout = Object.assign(new Error('資料服務逾時'), { code: 'SERVICE_TIMEOUT' });
+  const app = setup({
+    profileRequest: call => call === 1 ? Promise.reject(timeout) : Promise.resolve({ profile: member, terms: { title: '條款', version: '1' } }),
+    lineProfileRequest: () => line.promise,
+  });
+  await settle();
+  assert.equal(app.lineProfileCalls, 1);
+  app.element('retryButton').fire('click');
+  await settle();
+  assert.equal(app.lineProfileCalls, 1, 'pending optional LINE profile must be shared during in-place retries');
+  assert.equal(app.element('memberView').classList.contains('hidden'), false);
 });
