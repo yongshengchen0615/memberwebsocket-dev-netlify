@@ -206,7 +206,8 @@ test('booking shows friend selector below the first technician only when an acce
   try{
     const panel=w.document.getElementById('friendsPanel');
     const select=w.document.getElementById('friendBookingRecipient');
-    const actions=w.document.getElementById('bookingRecipientActions');
+    assert.equal(w.document.getElementById('bookingRecipientActions'),null,'booking must not mount friend actions');
+    assert.equal(w.document.getElementById('bookingFriendsModal'),null,'booking must not mount an unused friends dialog');
     const help=w.document.getElementById('bookingRecipientHelp');
     assert.ok(panel.closest('.participant-card-body'),'friend selector must be in the participant card');
     assert.equal(panel.previousElementSibling.classList.contains('participant-technician-field'),true);
@@ -218,25 +219,25 @@ test('booking shows friend selector below the first technician only when an acce
     ready();await tick();
     assert.equal(select.options.length,2);
     assert.equal(panel.hidden,false,'accepted friends expose the recipient selector');
-    assert.equal(actions.hidden,true,'self booking does not show friend-management buttons');
+    assert.equal(w.document.getElementById('refreshFriends'),null,'booking has no manual friend refresh button');
     assert.equal(help.hidden,true,'self booking does not show friend-booking explanation');
 
     select.value='BBBB';select.dispatchEvent(new w.Event('change'));
     assert.equal(w.MemberFriends.selected(),'BBBB');
-    assert.equal(actions.hidden,false,'friend booking exposes management buttons');
+    assert.equal(w.document.getElementById('openBookingFriends'),null,'friend selection never reveals a manage button');
     assert.equal(help.hidden,false,'friend booking exposes explanation');
 
     select.value='';select.dispatchEvent(new w.Event('change'));
-    assert.equal(actions.hidden,true);
+    assert.equal(w.document.getElementById('openBookingFriends'),null);
     assert.equal(help.hidden,true);
     w.MemberFriends.lock('BBBB','王○');await tick();
     assert.equal(select.disabled,true);
     assert.equal(select.value,'BBBB');
-    assert.equal(actions.hidden,false,'editing existing friend booking retains context');
+    assert.equal(w.document.getElementById('openBookingFriends'),null,'locked recipient needs no manage button');
     w.MemberFriends.clear();await tick();
     assert.equal(select.disabled,false);
     assert.equal(w.MemberFriends.selected(),'');
-    assert.equal(actions.hidden,true);
+    assert.equal(w.document.getElementById('refreshFriends'),null);
   }finally{dom.window.close();}
 });
 
