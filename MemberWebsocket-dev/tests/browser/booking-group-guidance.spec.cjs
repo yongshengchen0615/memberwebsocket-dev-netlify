@@ -222,10 +222,9 @@ test('each booking participant retains one tinted surface across nested content 
       for (const surface of surfaces) {
         expect(surface.card.startsWith('rgb(') || surface.card.startsWith('rgba(')).toBe(true);
         expect(surface.card).not.toBe('rgb(255, 255, 255)');
-        for (const entry of surface.nested) {
-          expect(entry.color, `${theme} ${width}px: ${entry.selector} has a competing fill`)
-            .toBe('rgba(0, 0, 0, 0)');
-        }
+        const competing = surface.nested.filter((entry) => entry.color !== 'rgba(0, 0, 0, 0)');
+        expect(competing, `${theme} ${width}px: all participant surfaces must stay unfilled`)
+          .toEqual([]);
         expect(surface.serviceBorder).not.toBe('rgba(0, 0, 0, 0)');
       }
     }
