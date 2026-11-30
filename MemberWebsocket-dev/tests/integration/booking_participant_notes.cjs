@@ -30,11 +30,11 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
     w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
     await w.BookingSystem.request({supabaseUrl:'https://fixture.test',supabasePublishableKey:'test'},'member','fake-test-token','user.booking.bootstrap');
 
-    const party = w.document.getElementById('bookingPartySize');
-    assert.equal(party.options.length,2);
+    assert.equal(w.document.getElementById('bookingPartySize'),null);
     assert.equal(w.document.getElementById('memberNote').closest('label').hidden, true);
-    party.value = '2';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    const addPerson = () => w.document.querySelector('.participant-add-button')?.click();
+    const removePerson = () => w.document.querySelector('.participant-remove-button')?.click();
+    addPerson();
 
     const notes = () => [...w.document.querySelectorAll('[data-participant-note]')];
     assert.equal(notes().length,2);
@@ -50,11 +50,9 @@ test('two member notes remain isolated when collapsing, resizing, editing and ca
     assert.equal(notes()[0].value,'第一位需要安靜');
     assert.equal(notes()[1].value,'第二位力道較輕');
 
-    party.value = '1';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    removePerson();
     assert.deepEqual([...w.BookingGroupUI.notesSnapshot()],['第一位需要安靜']);
-    party.value = '2';
-    party.dispatchEvent(new w.Event('change', { bubbles:true }));
+    addPerson();
     assert.deepEqual([...w.BookingGroupUI.notesSnapshot()],['第一位需要安靜','']);
 
     bookingGroups = { [bookingId]: {partySize:2,participants:[
