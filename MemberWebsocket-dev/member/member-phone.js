@@ -106,7 +106,7 @@
       buttonTimers.set(button, timer);
     }
   }
-  window.addEventListener('pagehide', () => {
+  window.addEventListener?.('pagehide', () => {
     for (const timer of buttonTimers.values()) window.clearTimeout(timer);
     buttonTimers.clear();
   });
