@@ -79,6 +79,10 @@
         state.lineProfile = lineProfile;
         if (state.profile && !els.memberView.classList.contains('hidden')) {
           const displayName = String(state.profile.displayName || lineProfile?.displayName || 'LINE 使用者');
+          // A late LINE display name is optional, but must still replace the
+          // initial placeholder when the server has no authoritative name.
+          els.displayName.textContent = displayName;
+          els.memberName.textContent = displayName;
           renderMemberAvatar(lineProfile?.pictureUrl, displayName);
         }
       }).catch(() => {});
