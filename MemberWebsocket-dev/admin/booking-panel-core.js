@@ -9,7 +9,7 @@
   const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
   const state = {
     config: null,
-    booking: { settings: {}, bookings: [], groups: {}, technicians: [], primaryTechnicianId: '', frontdeskConflictPolicy: {} },
+    booking: { settings: {}, bookings: [], groups: {}, technicians: [], primaryTechnicianId: '', frontdeskConflictPolicy: {}, rejectionSettings: null },
     catalog: { serviceTypes: [], services: [], pointCards: [] },
     filter: new URLSearchParams(window.location.search).has('bookingId') ? 'all' : 'pending',
     subtab: new URLSearchParams(window.location.search).has('bookingId') ? 'queue' : 'technicians',
@@ -459,6 +459,7 @@
     document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => setFilter(button.dataset.bookingFilter || 'pending')));
     window.addEventListener('beforeunload', teardownRealtime);
     window.addEventListener('member-admin-session-ready', handleAdminSessionReady);
+    window.addEventListener('member-admin:frontdesk-rejection-settings-updated', () => void refreshAll(false));
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
     window.addEventListener('member-admin:booking-focus', handleOperationalBookingFocus);
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
@@ -698,6 +699,7 @@
       const nextBooking = {
         noShowRisk: booking.noShowRisk,
         frontdeskConflictPolicy: booking.frontdeskConflictPolicy || {},
+        rejectionSettings: booking.rejectionSettings || null,
         settings: { ...(booking.settings || {}), ...(catalog.settings || {}), ...(resources.settings || {}) },
         bookings,
         groups: groupData?.bookingGroups && typeof groupData.bookingGroups === 'object' ? groupData.bookingGroups : {},
@@ -2084,7 +2086,7 @@
       if (benefitCards) card.appendChild(benefitCards);
       if (booking.memberNote && !hasStoredParticipants) appendNote(card, `會員備註：${booking.memberNote}`, false);
       if (booking.adminNote) appendNote(card, `管理端說明：${booking.adminNote}`, true);
-      if (booking.rejectionReason) appendNote(card,'拒絕原因：'+({technician_leave:'預約中有休假技師',unrecorded_phone_booking:'該時段已被現場人員預約但未登記'}[booking.rejectionReason]||booking.rejectionReason),true);
+      if (booking.rejectionReason) appendNote(card, '拒絕原因：' + (booking.rejectionReasonLabel || ({technician_leave:'預約中有休假技師',unrecorded_phone_booking:'該時段已被現場人員預約但未登記'}[booking.rejectionReason] || booking.rejectionReason)), true);
       const cancellationPending = Boolean(booking.cancellationRequestedAt && !booking.cancellationReviewedAt);
       if (cancellationPending) appendNote(card, '會員已提出取消申請，請至「取消申請」分頁選擇保留預約或確認取消；審核完成前不可修改、確認或完成此預約。', true);
 
@@ -2749,6 +2751,19 @@
     }
     const bookedVacationTechnicians = [...candidateMap.values()];
 
+    // Both reviewer surfaces use the same authenticated merchant policy.
+    // The form is recreated from the latest booking bootstrap, not cached HTML.
+    const policy = state.booking.rejectionSettings;
+    // Preserve the existing review behavior during rolling deployments or
+    // against a legacy bootstrap fixture that predates rejectionSettings.
+    const legacyReasons = [
+      { id:'technician_leave', label:'預約中有休假技師', requiresConflictTime:false, hasVacationTechnicians:true },
+      { id:'unrecorded_phone_booking', label:'該時段已被現場人員預約但未登記', requiresConflictTime:true, hasVacationTechnicians:false },
+    ];
+    const reasonItems = Array.isArray(policy?.reasons)
+      ? policy.reasons.filter(item => item && item.enabled !== false) : legacyReasons;
+    const reasonTitle = String(policy?.dropdownTitle || '請選擇拒絕原因').trim() || '請選擇拒絕原因';
+    const selectedRule = () => reasonItems.find(item => item.id === reason.value);
     els.bookingAdminCrudModalTitle.textContent = '拒絕預約';
     els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form" data-admin-rejection-form novalidate>
       <p class="booking-admin-time">請先選擇拒絕原因，再確認送出。</p>
@@ -2758,10 +2773,9 @@
         <p>原預約時間：${escapeHtml(start || '—')} – ${escapeHtml(end || '—')}</p>
         <p>原預約總時長：${Number.isFinite(originalDuration) && originalDuration > 0 ? originalDuration+' 分鐘' : '未提供'}</p>
       </section>
-      <label>拒絕原因<select data-rejection-reason aria-label="選擇拒絕預約原因" required>
-        <option value="">請選擇拒絕原因</option>
-        <option value="technician_leave">預約中有休假技師</option>
-        <option value="unrecorded_phone_booking">該時段已被現場人員預約但未登記</option>
+      <label>${escapeHtml(reasonTitle)}<select data-rejection-reason aria-label="${escapeHtml(reasonTitle)}" required>
+        <option value="">${escapeHtml(reasonTitle)}</option>
+        ${reasonItems.map(item => `<option value="${escapeHtml(String(item.id))}">${escapeHtml(String(item.label))}</option>`).join('')}
       </select></label>
       <section data-admin-vacation-technicians class="booking-admin-settings-block" hidden>
         <strong>選擇休假的技師（可多選）</strong>
@@ -2847,8 +2861,8 @@
           candidate >= originalStart && candidate <= originalEnd);
     };
     const refresh = () => {
-      const isPhone = reason.value === 'unrecorded_phone_booking';
-      const isVacation = reason.value === 'technician_leave';
+      const isPhone = selectedRule()?.requiresConflictTime === true;
+      const isVacation = selectedRule()?.hasVacationTechnicians === true;
       phone.hidden = !isPhone;
       vacationPanel.hidden = !isVacation;
       vacationPreview.hidden = !isVacation;
@@ -2874,11 +2888,11 @@
     form.addEventListener('submit',async (event)=>{
       event.preventDefault();
       if (state.busy) return;
-      if (!['technician_leave','unrecorded_phone_booking'].includes(reason.value)) {
+      if (!selectedRule()) {
         showMessage(feedback,'請先選擇拒絕原因。','error'); reason.focus(); return;
       }
-      const isPhone = reason.value === 'unrecorded_phone_booking';
-      const isVacation = reason.value === 'technician_leave';
+      const isPhone = selectedRule()?.requiresConflictTime === true;
+      const isVacation = selectedRule()?.hasVacationTechnicians === true;
       const vacationTechnicianIds = isVacation ? selectedVacationIds() : [];
       if (isVacation && (!vacationTechnicianIds.length || vacationTechnicianIds.length > 10)) {
         showMessage(feedback, '請至少勾選一位休假技師（最多 10 位）。', 'error');
@@ -2905,7 +2919,7 @@
   }
 
   async function updateBookingStatus(booking, status, adminNote, rejectionReason = '') {
-    if(status==='rejected'&&!['technician_leave','unrecorded_phone_booking'].includes(rejectionReason)){
+    if(status==='rejected'&&!state.booking.rejectionSettings?.reasons?.some(item => item.id === rejectionReason && item.enabled !== false)){
       showMessage(els.bookingAdminServiceMessage,'請先選擇拒絕原因。','error');return;
     }
     if (status === 'completed') {

@@ -19,7 +19,9 @@ test('AC-FR-002: admin API validates and stores reason; settings are version-gua
  const booking=read('supabase/functions/booking-api/index.ts');
  const settings=read('supabase/functions/booking-admin-api/index.ts');
  assert.match(booking,/BOOKING_REJECTION_REASON_REQUIRED/);
- assert.match(booking,/patch\.rejection_reason\s*=\s*rejectionReason/);
+ assert.match(booking,/patch\.rejection_reason_id\s*=\s*rejectionReason/);
+ assert.match(booking,/patch\.rejection_reason_label\s*=\s*selectedReason!\.label/);
+ assert.match(booking,/patch\.rejection_member_description\s*=\s*selectedReason!\.memberDescription/);
  assert.match(settings,/admin\.booking\.rejection-message\.save/);
  assert.match(settings,/REJECTION_SETTINGS_MOVED/);
  assert.match(settings,/BOOKING_MESSAGES_UPDATED/);
