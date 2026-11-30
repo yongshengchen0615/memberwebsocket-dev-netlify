@@ -560,6 +560,7 @@ function tierSettingsClient(rows: any[]): any[] {
     styleKey: row.style_key || "forest",
     usableTicketsPerBooking: Number(row.usable_tickets_per_booking || 0),
     maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
+    minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
     activityBonusPoints: Number(row.activity_bonus_points || 0),
     showMonthlyPrivileges: row.show_monthly_privileges !== false,

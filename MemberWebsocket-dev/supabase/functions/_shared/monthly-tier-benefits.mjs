@@ -99,6 +99,7 @@ export function buildMonthlyTierOverview({
       privileges: setting?.show_monthly_privileges === false ? null : {
         usableTicketsPerBooking: privilegeNumber(setting?.usable_tickets_per_booking, 50),
         maxOnlineBookingDays: privilegeNumber(setting?.max_online_booking_days, 365),
+        minOnlineBookingDays: setting?.min_online_booking_days == null ? null : privilegeNumber(setting.min_online_booking_days, 365),
         activityBonusPercent: privilegeNumber(setting?.activity_bonus_percent, 100),
         activityBonusPoints: privilegeNumber(setting?.activity_bonus_points, 50),
       },

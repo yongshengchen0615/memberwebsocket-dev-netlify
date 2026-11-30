@@ -216,10 +216,15 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   const group = await normalizeGroup(supabase, body);
+  const tierResult = await supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id});
+  if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
+  const tier = tierResult.data || {};
   const bookingDate = dateValue(body.bookingDate);
   const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), group.settings.work_start_time, group.settings.work_end_time);
-  const earliestDate = addDays(today, Number(group.settings.min_advance_days || 0));
-  const maxAdvanceDays = Number(group.settings.max_advance_days || 0);
+  const minAdvanceDays = tier.minOnlineBookingDays == null ? Number(group.settings.min_advance_days || 0) : Number(tier.minOnlineBookingDays);
+  const earliestDate = addDays(today, minAdvanceDays);
+  const tierMax = Number(tier.maxOnlineBookingDays || 0);
+  const maxAdvanceDays = tierMax > 0 ? tierMax : Number(group.settings.max_advance_days || 0);
   const latestDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
   const dateWindow = { earliestBookingDate: earliestDate, latestBookingDate: latestDate || null };
   if (bookingDate < earliestDate || (latestDate && bookingDate > latestDate)) {
