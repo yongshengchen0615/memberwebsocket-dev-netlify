@@ -2550,11 +2550,11 @@
     member?.click();
     actual.contactMember = Boolean(document.getElementById('bookingCustomContactFields')?.classList.contains('hidden'));
 
-    const party = document.getElementById('bookingPartySize');
-    if (party && party.options.length >= 2) {
-      setFieldValue(party, '2');
+    const addPerson = document.querySelector('#participantCardList .participant-add-button');
+    if (addPerson) {
+      addPerson.click();
       actual.partySizeChanged = document.querySelectorAll('#participantCardList .participant-card').length === 2;
-      setFieldValue(party, '1');
+      document.querySelector('#participantCardList .participant-remove-button')?.click();
       await wait(40);
     }
 
@@ -2957,9 +2957,9 @@
   }
 
   async function bookingHumanGroupLifecycleCase() {
-    const party = document.getElementById('bookingPartySize');
-    if (!party || party.options.length < 2) {
-      return skip('目前多人預約上限不足 2 人。', { partySizeAtLeast: 2 }, { partySize: party ? party.options.length : 0 });
+    const addPerson = document.querySelector('#participantCardList .participant-add-button');
+    if (!addPerson) {
+      return skip('目前多人預約上限不足 2 人。', { partySizeAtLeast: 2 }, { addParticipantEnabled: false });
     }
     const note = 'QA HUMAN E2E GROUP ' + Date.now().toString(36);
     const actual = { partyTwo: false, firstAdded: false, firstQuantityTwo: false, secondAdded: false, slotSelected: false, created: false, preserved: false };
@@ -2970,7 +2970,7 @@
       const maxDateAttempts = Math.max(1, Math.min(5, enabledDateCount || 1));
       for (let attempt = 0; attempt < maxDateAttempts && !slot; attempt += 1) {
         await openBookingForSafeDate(attempt);
-        setFieldValue(party, '2');
+        document.querySelector('#participantCardList .participant-add-button')?.click();
         actual.partyTwo = actual.partyTwo || Boolean(await waitFor(() => document.querySelectorAll('#participantCardList .participant-card').length === 2, 1200));
         const cards = Array.from(document.querySelectorAll('#participantCardList .participant-card'));
         const firstAdd = chooseNormalServiceButton(cards[0] || document);
@@ -2990,7 +2990,7 @@
         if (slot) break;
 
         document.querySelectorAll('#participantCardList .selected-service-remove').forEach((button) => button.click());
-        setFieldValue(party, '1');
+        document.querySelector('#participantCardList .participant-remove-button')?.click();
         document.getElementById('closeAppointmentButton')?.click();
         await waitFor(() => document.getElementById('appointmentPanel')?.classList.contains('hidden'), 1200);
         await wait(80);
@@ -3024,7 +3024,7 @@
         actual.preserved = true;
         await refreshRealClient().catch(() => {});
       }
-      setFieldValue(document.getElementById('bookingPartySize'), '1');
+      document.querySelector('#participantCardList .participant-remove-button')?.click();
     }
     const ok = Object.values(actual).every(Boolean);
     return ok
