@@ -100,6 +100,38 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
     assert.match(fn,/BOOKING_TOO_EARLY/);
     assert.match(fn,/BOOKING_TOO_FAR/);
   });
+  const minimumSql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261130062000_tier_min_online_booking_days.sql'),'utf8');
+  await h.db.exec(minimumSql);
+  await t.test('AC-018: PG17 nullable tier lead time saves atomically, validates and provisions future merchants',async()=>{
+    for(const schema of ['public',first]){
+      const has=(await h.db.query('select count(*)::integer n from information_schema.columns where table_schema=$1 and table_name=$2 and column_name=$3',[schema,'membership_tier_settings','min_online_booking_days'])).rows[0].n;
+      assert.equal(has,1);
+      const anon=(await h.db.query('select has_function_privilege($1,$2,$3) allowed',['anon',schema+'.save_tier_settings_with_privileges(text,jsonb)','EXECUTE'])).rows[0].allowed;
+      assert.equal(anon,false);
+    }
+    const current=(await h.db.query("select tier_key,required_service_minutes,style_key from public.membership_tier_settings order by required_service_minutes")).rows;
+    const values=[null,0,2,365];
+    const rows=current.map((r,i)=>({tierKey:r.tier_key,requiredServiceMinutes:r.required_service_minutes,styleKey:r.style_key,minOnlineBookingDays:values[i]}));
+    await h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(rows)]);
+    const stored=(await h.db.query('select tier_key,min_online_booking_days from public.membership_tier_settings order by required_service_minutes')).rows;
+    assert.deepEqual(stored.map(x=>x.min_online_booking_days),values);
+    for(const value of [-1,366,1.5,'3']){
+      const rejected=rows.map(x=>({...x}));rejected[1].minOnlineBookingDays=value;
+      await assert.rejects(h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(rejected)]),/INVALID_TIER_PRIVILEGES/);
+    }
+    assert.equal((await h.db.query("select min_online_booking_days from public.membership_tier_settings where tier_key='silver'")).rows[0].min_online_booking_days,0,'invalid save rolled back');
+    const legacy=rows.map(({minOnlineBookingDays,...rest})=>rest);
+    await h.db.query('select public.save_tier_settings_with_privileges($1,$2::jsonb)',[h.root,JSON.stringify(legacy)]);
+    assert.equal((await h.db.query("select min_online_booking_days from public.membership_tier_settings where tier_key='silver'")).rows[0].min_online_booking_days,0,'old clients keep minimum');
+    const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
+    assert.ok(snapshot.tables.find(x=>x.name==='membership_tier_settings').columns.some(x=>x.name==='min_online_booking_days'));
+    assert.ok(snapshot.constraints.some(x=>x.name==='membership_tier_settings_min_online_booking_days_check'));
+    assert.ok(snapshot.functions.find(x=>x.name==='member_booking_tier_privileges').definition.includes('minOnlineBookingDays'));
+    const merchant=(await h.approve('U'+'5'.repeat(32),'tier-min-'+random().slice(0,8))).runtime_schema;
+    assert.equal((await h.db.query('select count(*)::integer n from information_schema.columns where table_schema=$1 and table_name=$2 and column_name=$3',[merchant,'membership_tier_settings','min_online_booking_days'])).rows[0].n,1);
+    const trigger=(await h.db.query("select pg_get_functiondef(p.oid) definition from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace where ns.nspname='public' and p.proname='enforce_booking_advance_window'")).rows[0].definition;
+    assert.match(trigger,/v_min_days:=coalesce\(v_tier_min_days,v_settings.min_advance_days,0\)/);
+  });
   await t.test('AC-012: future merchant blueprint cannot reintroduce cross-setting guard',async()=>{
     const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
     for(const name of ['tier_window_tier_guard','tier_window_booking_guard'])
