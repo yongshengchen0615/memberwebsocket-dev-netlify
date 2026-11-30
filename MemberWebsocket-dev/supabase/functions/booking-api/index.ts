@@ -1264,6 +1264,8 @@ async function adminRejectWalkin(supabase: SupabaseClient, identity: Identity, b
     p_actor:identity.lineUserId,
     p_body:{bookingId,expectedUpdatedAt,startTime,totalDurationMinutes:duration,
       adminNote:note,status:"rejected",rejectionReason:String(body.rejectionReason),
+      ...(adminRejectionReason(body.rejectionReason).hasVacationTechnicians
+        ? {vacationTechnicianIds:body.vacationTechnicianIds} : {}),
       requestId,phoneRequestId:"PHONE-"+requestId},
   });
   if (result.error) throw mapDatabaseError(result.error);
