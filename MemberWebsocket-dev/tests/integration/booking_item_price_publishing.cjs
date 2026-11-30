@@ -143,6 +143,23 @@ test('review regressions: preview price edits, legacy isolation, admin revocatio
  const h=await fixture();const {db,one,a,b,tenant:s,actor}=h;
  try{
   await h.publish(a,700);
+  await t.test('renaming a service type keeps effective price, base price and publication history',async()=>{
+   const before=await h.resolve(a);
+   const publications=(await one(`select count(*)::int n from ${s}.booking_service_price_publications`)).n;
+   // Type updates operate in a trusted preview context but are not quoted price writes.
+   const headers=JSON.stringify({'x-booking-price-preview':'1','x-booking-price-check':'0'});
+   await db.query("select set_config('request.headers',$1,false)",[headers]);
+   await db.query(`update ${s}.booking_services set service_type='renamed',description='__TYPE__:renamed' where id=$1`,[a]);
+   const row=await one(`select service_type,description,price_amount from ${s}.booking_services where id=$1`,[a]);
+   assert.equal(row.service_type,'renamed');
+   assert.equal(row.description,'__TYPE__:renamed');
+   assert.equal(row.price_amount,500,'label edits must preserve the original physical base price');
+   assert.deepEqual(await h.resolve(a),before,'effective price and version stay unchanged');
+   assert.equal((await one(`select count(*)::int n from ${s}.booking_service_price_publications`)).n,publications);
+   // An explicit stale-base write remains prohibited even when physically unchanged.
+   await assert.rejects(db.query(`update ${s}.booking_services set price_amount=500 where id=$1`,[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+   await db.query("select set_config('request.headers','{}',false)");
+  });
   await t.test('legacy snapshot remains on the unchanged base price',async()=>{
    await db.query(`insert into ${s}.booking_items(service_id,unit_price_amount) values($1,500)`,[a]);
    assert.equal((await one(`select unit_price_amount from ${s}.booking_items`)).unit_price_amount,500);
