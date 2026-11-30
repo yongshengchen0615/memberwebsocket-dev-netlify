@@ -28,8 +28,8 @@ test('AC-002: 70+10 means a 10-minute gap before and after a booking, not an ext
 
 test('AC-003: after-midnight and neighboring-day ranges use timestamps, not time-only values', () => {
   const original = localRange('2026-12-31', 23 * 60 + 30, 70);
-  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 50, 70), original, 10), true);
-  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 60, 70), original, 10), false);
+  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 49, 70), original, 10), true);
+  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 50, 70), original, 10), false);
 });
 
 test('AC-004: bad buffer values fail closed at the scheduling boundary', () => {
