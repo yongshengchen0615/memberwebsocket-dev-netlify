@@ -250,3 +250,38 @@ test('AC-004: a newly provisioned merchant inherits the metadata-only price guar
   await db.close();
  }
 });
+
+test('AC-006: service-type RPC installer removes obsolete group snapshot UPDATE without adding columns',async()=>{
+ const h=await fixture();const {db,a,tenant:s}=h;
+ try{
+  const name=s+'.save_booking_service_type';
+  const definition=[
+   'create or replace function '+name+'(p_type_id uuid,p_name text,',
+   '  p_reward_minutes_per_point integer default null,p_reward_point_card_id uuid default null,p_actor text default null)',
+   'returns jsonb language plpgsql as $body$',
+   'declare v_name text:=p_name;',
+   'begin',
+   '  update '+s+'.booking_services set title=v_name where id=p_type_id;',
+   '  update '+s+'.booking_participant_items bpi',
+   '  set service_type = v_name',
+   '  from '+s+'.booking_participants bp',
+   '  join '+s+'.bookings b on b.id = bp.booking_id',
+   "  where bpi.participant_id = bp.id and b.status in ('pending', 'confirmed')",
+   "  and lower(btrim(coalesce(bpi.service_type, ''))) = lower(btrim(v_name));",
+   "  return jsonb_build_object('ok',true);",
+   'end $body$;'
+  ].join('\n');
+  await db.exec(definition);
+  const signature=name+'(uuid,text,integer,uuid,text)';
+  const read=async()=>(await db.query('select pg_get_functiondef($1::regprocedure) definition',[signature])).rows[0].definition;
+  assert.match(await read(),/booking_participant_items bpi/,'original RPC references a nonexistent snapshot column');
+  await db.query('select platform_private.install_booking_type_rename_compat($1)',[s]);
+  const after=await read();
+  assert.doesNotMatch(after,/update \S+\.booking_participant_items bpi/);
+  assert.match(after,/update \S+\.booking_services set title=v_name/,'other service-type updates remain');
+  assert.equal((await db.query('select '+name+'($1,$2) data',[a,'renamed'])).rows[0].data.ok,true);
+  assert.equal((await db.query('select title from '+s+'.booking_services where id=$1',[a])).rows[0].title,'renamed');
+  await db.query('select platform_private.install_booking_type_rename_compat($1)',[s]);
+  assert.equal(await read(),after,'installer must be idempotent');
+ }finally{await db.close();}
+});
