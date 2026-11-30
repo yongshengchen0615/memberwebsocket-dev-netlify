@@ -58,6 +58,9 @@ test('AC-006: member-only slot APIs use one gap rule, phone booking and persiste
   const group = read('supabase/functions/booking-group-slots-api/index.ts');
   const legacyGroup = read('supabase/functions/booking-group-api/index.ts');
   const ui = read('booking/app.js');
+  const adminLoader = read('admin/booking-panel.js');
+  const adminHtml = read('admin/index.html');
+  const memberHtml = read('booking/index.html');
   assert.match(solo, /member \? Number\(settings\.slot_buffer_minutes \?\? 0\) : 0/);
   assert.match(solo, /overlapsWithBookingBuffer\(candidate, range, slotBufferMinutes\)/);
   assert.match(group, /overlapsWithBookingBuffer\(candidate, occupied, slotBufferMinutes\)/);
@@ -65,6 +68,9 @@ test('AC-006: member-only slot APIs use one gap rule, phone booking and persiste
   assert.match(legacyGroup, /overlapsWithBookingBuffer\(candidate,x,slotBufferMinutes\)/);
   assert.match(legacyGroup, /overlapsWithBookingBuffer\(\{start:candidate\.start,end:localRange/);
   assert.match(ui, /前後預留 \$\{bufferMinutes\} 分鐘緩衝/);
+  assert.match(adminLoader, /slot-buffer-20261130-1/);
+  assert.match(adminHtml, /slot-buffer-20261130-1/);
+  assert.match(memberHtml, /slot-buffer=20261130-1/);
   assert.match(solo, /endTime: clockTime\(candidateEnd\)/);
   assert.doesNotMatch(solo, /p_duration_minutes:.*slotBufferMinutes/);
   assert.doesNotMatch(group, /totalDurationMinutes:\s*group\.totalDurationMinutes\s*\+\s*slotBufferMinutes/);
