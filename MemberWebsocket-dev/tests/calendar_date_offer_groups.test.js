@@ -100,7 +100,7 @@ test('AC-004: holiday dates remain exclusive and cannot open member-facing detai
   const holiday = { calendarItemId:'holiday-1', itemType:'holiday', title:'技師休假',
     status:'active', startsOn:'2026-12-12', endsOn:'2026-12-12' };
   const { qa, open } = runDateDetails([activity, ticket, holiday]);
-  assert.deepEqual(qa.splitCalendarDateItems([holiday]).notices.map(item => item.title), ['技師休假'],
+  assert.deepEqual(Array.from(qa.splitCalendarDateItems([holiday]).notices, item => item.title), ['技師休假'],
     'Preserve holiday data for calendar priority rather than deleting it');
   await open();
   assert.deepEqual(sections(qa).map(heading), [], 'No visible holiday or ticket details in a closed day');
