@@ -163,17 +163,26 @@ async function fixture(mode) {
     assert.equal(w.document.querySelectorAll('[data-group-history]').length, 0, 'Other-day group cards stay out of the date dialog');
 
     // AC-001–004: group booking is a single-open accordion, without losing selections.
-    const partySize = el('bookingPartySize');
+    assert.equal(w.document.getElementById('bookingPartySize'), null, 'Member UI no longer has a party-size dropdown');
     const cards = () => [...el('participantCardList').querySelectorAll('details.participant-card')];
     const assertOnlyExpanded = (active, message) => {
       assert.deepEqual(cards().map((card) => card.open), cards().map((_, index) => index === active), message);
     };
     const setPartySize = (size) => {
-      partySize.value = String(size);
-      partySize.dispatchEvent(new w.Event('change', { bubbles: true }));
+      const previous = cards().length;
+      const step = Math.sign(size - previous);
+      for (let index = 1; index <= Math.abs(size - previous); index += 1) {
+        const button = el('participantCardList').querySelector(
+          step > 0 ? '.participant-add-button' : '.participant-remove-button',
+        );
+        assert.ok(button, 'The participant control must enforce the configured limit');
+        button.click();
+        assert.equal(cards().length, previous + index * step, 'Each click must change exactly one participant');
+      }
     };
     setPartySize(3);
     await waitForForegroundIdle();
+    cards()[0].querySelector('summary').click();
     const incompleteHint = '請先為所有預約者選擇預約項目，再查看可預約時間。';
     const slotCalls = () => calls.filter((action) => action === 'user.booking.group.slots').length;
     const callsBeforeIncomplete = slotCalls();
@@ -225,16 +234,24 @@ async function fixture(mode) {
     delayNextGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
     await requestStarted;
-    // Loading intentionally blocks click/submit; simulate a rapid form-state
-    // transition via change events instead of bypassing that safety guard.
-    setPartySize(2);
-    setPartySize(3);
-    assert.equal(el('slotHint').textContent, incompleteHint);
-    assert.equal(el('slotGrid').children.length, 0);
+    // A pending foreground request disables the controls. Unlike the removed
+    // select's synthetic change event, the new buttons must obey that lock.
+    assert.equal(cards().length, 3);
+    const removeDuringLoading = el('participantCardList').querySelector('.participant-remove-button');
+    assert.ok(removeDuringLoading, 'The last person has a remove control');
+    assert.equal(w.document.querySelector('.async-action-feedback')?.hidden, false, 'Foreground loading displays the interaction guard');
+    removeDuringLoading.click();
+    assert.equal(cards().length, 3, 'A disabled click cannot change the party');
     releaseGroupSlot();
     await waitForForegroundIdle();
-    assert.equal(el('slotHint').textContent, incompleteHint, 'Stale response must not replace incomplete selection prompt');
-    assert.equal(el('slotGrid').children.length, 0, 'Stale response must not restore a time button');
+    assert.ok(el('slotGrid').querySelector('button'), 'Current completed request restores available slots');
+    // Once idle, the real controls can remove and add a participant. The
+    // newly added participant has no items, so old time choices clear.
+    setPartySize(2);
+    await waitForForegroundIdle();
+    setPartySize(3);
+    assert.equal(el('slotHint').textContent, incompleteHint);
+    assert.equal(el('slotGrid').children.length, 0, 'An unfinished party must not retain old slots');
     cards()[1].querySelector('summary').click();
     assertOnlyExpanded(1, 'Returning to second participant closes third');
     assert.match(cards()[1].querySelector('.selected-service-list').textContent, /腳底40/, 'Switching participants keeps previously selected services');
@@ -245,6 +262,7 @@ async function fixture(mode) {
     cards()[2].querySelector('summary').click();
     setPartySize(2);
     assertOnlyExpanded(1, 'Reducing the number of participants clamps the active card');
+    await waitForForegroundIdle();
     setPartySize(1);
     assertOnlyExpanded(0, 'Returning to a single participant keeps that card expanded');
     await waitForForegroundIdle();

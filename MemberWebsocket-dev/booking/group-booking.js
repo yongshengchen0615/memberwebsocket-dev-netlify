@@ -191,32 +191,18 @@
     section.className = 'group-booking-fieldset';
     section.innerHTML = `
       <legend>多人預約</legend>
-      <div class="group-booking-topline">
-        <label>預約人數<select id="bookingPartySize" aria-label="預約人數"></select></label>
-      </div>
       <div id="primaryTechnicianRule" class="group-booking-rule" role="note"></div>
       <div id="participantCardList" class="participant-card-list"></div>`;
     picker.insertAdjacentElement('beforebegin', section);
     // The original whole-booking note stays in the DOM only for legacy fallback.
     const legacyNote = document.getElementById('memberNote');
     if (legacyNote?.closest('label')) legacyNote.closest('label').hidden = true;
-    document.getElementById('bookingPartySize').addEventListener('change', partySizeChanged);
     renderGroupControls();
   }
 
   function renderGroupControls() {
-    const party = document.getElementById('bookingPartySize');
-    if (!party) return;
-    const previousSize = state.partySize;
-    party.replaceChildren();
-    for (let value = 1; value <= state.maxPartySize; value += 1) {
-      const option = document.createElement('option');
-      option.value = String(value);
-      option.textContent = `${value} 人`;
-      party.appendChild(option);
-    }
-    state.partySize = clamp(previousSize, 1, state.maxPartySize);
-    party.value = String(state.partySize);
+    if (!document.getElementById('participantCardList')) return;
+    state.partySize = clamp(state.partySize, 1, state.maxPartySize);
     ensureParticipantCount(false);
     renderPrimaryRule();
     renderParticipantCards();
@@ -242,13 +228,15 @@
     rule.textContent = `預約成立條件：不論預約幾位，至少一位必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師或現場安排。`;
   }
 
-  function partySizeChanged(event) {
-    const previousPartySize = state.partySize;
-    state.partySize = clamp(Number(event.target.value || 1), 1, state.maxPartySize);
+  function changePartySize(nextSize) {
+    // Only add/remove the final participant; never discard another person's selections.
+    if (!Number.isInteger(nextSize) || Math.abs(nextSize - state.partySize) !== 1
+      || nextSize < 1 || nextSize > state.maxPartySize) return;
+    state.partySize = nextSize;
     ensureParticipantCount(false);
+    state.openCardIndex = nextSize - 1;
     renderParticipantCards();
-    updateSelectionSummary();
-    if (previousPartySize === 1 && state.partySize > 1) scrollToParticipantStart(0);
+    scrollToParticipantStart(state.openCardIndex);
     reloadSlots();
   }
 
@@ -322,6 +310,31 @@
       body.appendChild(createParticipantNoteField(index));
       details.appendChild(body);
       root.appendChild(details);
+
+      // Show the controls below the last card only, not in each collapsed card.
+      if (index === state.partySize - 1) {
+        const actions = document.createElement('div');
+        actions.className = 'participant-count-actions';
+        if (state.partySize < state.maxPartySize) {
+          const addButton = document.createElement('button');
+          addButton.type = 'button';
+          addButton.className = 'button button-outline participant-add-button';
+          addButton.textContent = '增加預約人';
+          addButton.setAttribute('aria-label', `增加${ordinal(state.partySize + 1)}位預約人`);
+          addButton.addEventListener('click', () => changePartySize(state.partySize + 1));
+          actions.appendChild(addButton);
+        }
+        if (state.partySize > 1) {
+          const removeButton = document.createElement('button');
+          removeButton.type = 'button';
+          removeButton.className = 'button button-outline participant-remove-button';
+          removeButton.textContent = '移除預約人';
+          removeButton.setAttribute('aria-label', `移除${ordinal(state.partySize)}位預約人`);
+          removeButton.addEventListener('click', () => changePartySize(state.partySize - 1));
+          actions.appendChild(removeButton);
+        }
+        if (actions.childElementCount) root.appendChild(actions);
+      }
     }
     updateCardSummaries();
     updateSelectionSummary();

@@ -319,7 +319,9 @@ test('full user test mode drives real UI flows on every member-facing surface', 
   assert.match(controller, /submitBookingButton/);
   assert.match(controller, /confirmBookingButton/);
   assert.match(controller, /申請取消/);
-  assert.match(controller, /bookingPartySize/);
+  assert.match(controller, /participant-add-button/);
+  assert.match(controller, /participant-remove-button/);
+  assert.doesNotMatch(controller, /bookingPartySize/);
   assert.match(controller, /user\.qa\.browser-run\.record/);
   assert.match(controller, /button\.id !== LAUNCHER_ID/);
   assert.match(controller, /qaInfrastructureControls/);
