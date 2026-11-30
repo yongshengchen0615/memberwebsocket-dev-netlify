@@ -104,6 +104,8 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
   await h.db.exec(visibilitySql);
   const minimumSql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261130062000_tier_min_online_booking_days.sql'),'utf8');
   await h.db.exec(minimumSql);
+  const legacySql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261130062500_tier_notice_legacy_booking_checks.sql'),'utf8');
+  await h.db.exec(legacySql);
   await t.test('AC-018: PG17 nullable tier lead time saves atomically, validates and provisions future merchants',async()=>{
     for(const schema of ['public',first]){
       const has=(await h.db.query('select count(*)::integer n from information_schema.columns where table_schema=$1 and table_name=$2 and column_name=$3',[schema,'membership_tier_settings','min_online_booking_days'])).rows[0].n;
@@ -133,6 +135,33 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
     assert.equal((await h.db.query('select count(*)::integer n from information_schema.columns where table_schema=$1 and table_name=$2 and column_name=$3',[merchant,'membership_tier_settings','min_online_booking_days'])).rows[0].n,1);
     const trigger=(await h.db.query("select pg_get_functiondef(p.oid) definition from pg_proc p join pg_namespace ns on ns.oid=p.pronamespace where ns.nspname='public' and p.proname='enforce_booking_advance_window'")).rows[0].definition;
     assert.match(trigger,/v_min_days:=coalesce\(v_tier_min_days,v_settings.min_advance_days,0\)/);
+  });
+  await t.test('AC-019: member booking and contact/group SQL writes honor effective notice without changing other logic',async()=>{
+    const functions=['create_booking_bundle_request','update_booking_bundle_request',
+      'create_group_booking_request','update_group_booking_request'];
+    for(const schema of ['public',first]){
+      const res=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname=any($2::text[])',[schema,functions]);
+      assert.equal(res.rows.length,4);
+      for(const f of res.rows){
+        assert.match(f.def,/member_booking_tier_privileges\(p_member_id\)/,'tier-bound online date for '+schema+'.'+f.proname);
+        assert.match(f.def,/minOnlineBookingDays/);
+        assert.match(f.def,/BOOK-%/,'only BOOK- online requests receive tier override');
+        assert.match(f.def,/v_settings.min_advance_days/,'non-member calls inherit shop minimum');
+        assert.match(f.def,/BOOKING_TOO_EARLY/,'retains early rejection');
+      }
+    }
+    // Repeated migrations must not mutate code or erase existing constraints.
+    await h.db.exec(legacySql);
+    const blueprint=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
+    for(const name of functions){
+      const body=blueprint.functions.find(x=>x.name===name)?.definition;
+      assert.ok(body,'template includes '+name);
+      assert.match(body,/minOnlineBookingDays/,'future merchant uses same early-date check');
+    }
+    const next=(await h.approve('U'+'6'.repeat(32),'tier-min-legacy-'+random().slice(0,8))).runtime_schema;
+    const fresh=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname=any($2::text[])',[next,functions]);
+    assert.equal(fresh.rows.length,4);
+    for(const f of fresh.rows)assert.match(f.def,/minOnlineBookingDays/);
   });
   await t.test('AC-012: future merchant blueprint cannot reintroduce cross-setting guard',async()=>{
     const snapshot=(await h.db.query("select snapshot from platform_private.business_templates where version='business-v1-20261019'")).rows[0].snapshot;
