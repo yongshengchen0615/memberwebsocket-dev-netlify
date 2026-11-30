@@ -38,3 +38,8 @@
 html[data-theme="dark"] #bookingView .participant-card {
   --participant-surface: rgb(var(--participant-rgb) / .34);
 }
+/* The shared selected-service rule includes html[data-theme] and #bookingView:
+   outrank it explicitly, including its mobile/dark variants. */
+html[data-theme] #bookingView .participant-card .selected-service-fieldset {
+  background: transparent;
+}
