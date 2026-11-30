@@ -75,3 +75,9 @@ test('AC-004: editing a friend booking resolves the active friend instead of tru
   assert.match(updateSection, /await friendBookingContact\(s,m,"",String\(existing\.data\.service_recipient_member_id\)\)/);
   assert.doesNotMatch(updateSection, /existing\.data\.contact_phone/);
 });
+
+test('AC-005: legacy single-booking API cannot override authenticated member contact', () => {
+  const legacyApi = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-contact-api/index.ts'), 'utf8');
+  assert.match(legacyApi, /const contact = requestContact\(\{ contactSource: "member" \}\);/);
+  assert.doesNotMatch(legacyApi, /const contact = requestContact\(body\);/);
+});
