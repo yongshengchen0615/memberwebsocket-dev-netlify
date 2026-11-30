@@ -62,10 +62,12 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    // Layout fixture reveals the final dialog; the separate booking flow E2E tests real navigation.
    await expect(page.locator('#bookingBenefitModal')).toBeHidden();
    await expect(page.locator('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field + #friendsPanel #friendBookingRecipient')).toBeVisible();
-   await expect(page.locator('#bookingRecipientActions')).toBeHidden();
+   await expect(page.locator('#bookingRecipientActions')).toHaveCount(0); // AC-001: booking no longer mounts redundant friend actions.
+   await expect(page.locator('#refreshFriends')).toHaveCount(0);
+   await expect(page.locator('#openBookingFriends')).toHaveCount(0);
    await page.locator('#friendBookingRecipient').selectOption('FRIEND-00002');
    expect(await page.evaluate(()=>MemberFriends.selected())).toBe('FRIEND-00002');
-   await expect(page.locator('#bookingRecipientActions')).toBeVisible();
+   await expect(page.locator('#bookingRecipientActions')).toHaveCount(0); // Selecting a friend must not restore deleted actions.
    await expect(page.locator('#bookingRecipientHelp')).toBeVisible();
    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
