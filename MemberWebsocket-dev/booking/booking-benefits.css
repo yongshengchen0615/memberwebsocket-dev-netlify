@@ -36,6 +36,21 @@
 }
 
 .booking-benefit.event-ticket {padding:24px;gap:13px;border-radius:21px;min-height:286px;background:var(--theme-surface);}
+/* Activity and ticket benefit cards follow the lowest eligible membership tier. */
+.booking-benefit.event-ticket[data-tier-card-style] { background: var(--ticket-card-background); }
+.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] {
+  background: var(--ticket-card-background); color: #fdf7ed;
+  border-color: color-mix(in srgb, var(--ticket-card-soft) 35%, transparent);
+}
+.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] :is(h4, .booking-benefit-meta) { color: #fdf7ed; }
+.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] :is(p, small) { color: var(--ticket-card-soft); }
+.booking-benefit.event-ticket[data-tier-card-style] :is(.booking-benefit-condition, .booking-benefit-disabled-reason, .booking-benefit-select) { color: var(--ticket-card-soft); }
+.booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select { border-color: color-mix(in srgb, var(--ticket-card-soft) 35%, transparent); }
+.booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select input { accent-color: var(--ticket-card-accent); }
+.booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-amount-condition {
+  background: color-mix(in srgb, var(--ticket-card-soft) 12%, transparent);
+  border-left-color: var(--ticket-card-accent); color: #fdf7ed;
+}
 .booking-benefit.event-ticket h3 {font-size:clamp(23px,4vw,32px);}
 .booking-benefit.event-ticket.is-selected {outline:2px solid var(--theme-accent);outline-offset:2px;}
 .booking-benefit.event-ticket .booking-benefit-select {padding-top:10px;border-top:1px solid var(--theme-border);}
@@ -92,7 +107,7 @@
 .booking-benefit-modal .booking-benefit small,
 .booking-benefit-modal .booking-benefit .booking-benefit-meta { font-size: .8rem; line-height: 1.5; }
 .booking-benefit-modal .booking-benefit-select { font-size: .9rem; }
-.booking-benefit-modal .booking-benefit.is-selected:not(.event-ticket) {
+.booking-benefit-modal .booking-benefit.is-selected:not(.event-ticket):not([data-tier-card-style]) {
   border-color: var(--theme-accent); background: var(--theme-surface-raised);
   box-shadow: inset 0 0 0 1px var(--theme-accent);
 }

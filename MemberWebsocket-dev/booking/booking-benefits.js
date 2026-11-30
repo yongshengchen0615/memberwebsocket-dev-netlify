@@ -364,6 +364,7 @@
         }
         if (pointUnavailable || eventUnavailable) card.setAttribute('aria-disabled', 'true');
         if (item.kind === 'points') card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
+        if (item.kind === 'calendar' && window.EventTicketUI?.applyTierCardStyle) window.EventTicketUI.applyTierCardStyle(card, item);
 
         const meta = document.createElement('p');
         meta.className = 'booking-benefit-meta';

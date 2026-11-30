@@ -8,16 +8,16 @@
 
 /* AC-TICKET-STYLE-001: tickets inherit their minimum eligible membership card palette.
    Palettes match member/styles.css; public tierStyleKey is restricted to the ten presets. */
-.event-ticket[data-tier-card-style="forest"], .ticket-modal-card[data-tier-card-style="forest"] { --ticket-card-background: #17352e; --ticket-card-accent: #df6b4d; --ticket-card-soft: #f3c9ab; }
-.event-ticket[data-tier-card-style="midnight"], .ticket-modal-card[data-tier-card-style="midnight"] { --ticket-card-background: #1a2340; --ticket-card-accent: #78a8f7; --ticket-card-soft: #dae6ff; }
-.event-ticket[data-tier-card-style="ocean"], .ticket-modal-card[data-tier-card-style="ocean"] { --ticket-card-background: #0d3b4c; --ticket-card-accent: #3dc4c5; --ticket-card-soft: #c9f0ea; }
-.event-ticket[data-tier-card-style="sunset"], .ticket-modal-card[data-tier-card-style="sunset"] { --ticket-card-background: #54261f; --ticket-card-accent: #ee896d; --ticket-card-soft: #ffd3b9; }
-.event-ticket[data-tier-card-style="lavender"], .ticket-modal-card[data-tier-card-style="lavender"] { --ticket-card-background: #33264d; --ticket-card-accent: #b999e8; --ticket-card-soft: #eadbff; }
-.event-ticket[data-tier-card-style="rose"], .ticket-modal-card[data-tier-card-style="rose"] { --ticket-card-background: #501d32; --ticket-card-accent: #e891ab; --ticket-card-soft: #ffd8e3; }
-.event-ticket[data-tier-card-style="gold"], .ticket-modal-card[data-tier-card-style="gold"] { --ticket-card-background: #45320e; --ticket-card-accent: #e6b84f; --ticket-card-soft: #ffe7a7; }
-.event-ticket[data-tier-card-style="platinum"], .ticket-modal-card[data-tier-card-style="platinum"] { --ticket-card-background: #38414e; --ticket-card-accent: #b8cadc; --ticket-card-soft: #e9eff5; }
-.event-ticket[data-tier-card-style="mint"], .ticket-modal-card[data-tier-card-style="mint"] { --ticket-card-background: #1e4039; --ticket-card-accent: #6bd0a0; --ticket-card-soft: #d1f4de; }
-.event-ticket[data-tier-card-style="cherry"], .ticket-modal-card[data-tier-card-style="cherry"] { --ticket-card-background: #4a1721; --ticket-card-accent: #ec6973; --ticket-card-soft: #ffd0d4; }
+.event-ticket[data-tier-card-style="forest"], .ticket-modal-card[data-tier-card-style="forest"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="forest"] { --ticket-card-background: #17352e; --ticket-card-accent: #df6b4d; --ticket-card-soft: #f3c9ab; }
+.event-ticket[data-tier-card-style="midnight"], .ticket-modal-card[data-tier-card-style="midnight"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="midnight"] { --ticket-card-background: #1a2340; --ticket-card-accent: #78a8f7; --ticket-card-soft: #dae6ff; }
+.event-ticket[data-tier-card-style="ocean"], .ticket-modal-card[data-tier-card-style="ocean"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="ocean"] { --ticket-card-background: #0d3b4c; --ticket-card-accent: #3dc4c5; --ticket-card-soft: #c9f0ea; }
+.event-ticket[data-tier-card-style="sunset"], .ticket-modal-card[data-tier-card-style="sunset"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="sunset"] { --ticket-card-background: #54261f; --ticket-card-accent: #ee896d; --ticket-card-soft: #ffd3b9; }
+.event-ticket[data-tier-card-style="lavender"], .ticket-modal-card[data-tier-card-style="lavender"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="lavender"] { --ticket-card-background: #33264d; --ticket-card-accent: #b999e8; --ticket-card-soft: #eadbff; }
+.event-ticket[data-tier-card-style="rose"], .ticket-modal-card[data-tier-card-style="rose"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="rose"] { --ticket-card-background: #501d32; --ticket-card-accent: #e891ab; --ticket-card-soft: #ffd8e3; }
+.event-ticket[data-tier-card-style="gold"], .ticket-modal-card[data-tier-card-style="gold"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="gold"] { --ticket-card-background: #45320e; --ticket-card-accent: #e6b84f; --ticket-card-soft: #ffe7a7; }
+.event-ticket[data-tier-card-style="platinum"], .ticket-modal-card[data-tier-card-style="platinum"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="platinum"] { --ticket-card-background: #38414e; --ticket-card-accent: #b8cadc; --ticket-card-soft: #e9eff5; }
+.event-ticket[data-tier-card-style="mint"], .ticket-modal-card[data-tier-card-style="mint"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="mint"] { --ticket-card-background: #1e4039; --ticket-card-accent: #6bd0a0; --ticket-card-soft: #d1f4de; }
+.event-ticket[data-tier-card-style="cherry"], .ticket-modal-card[data-tier-card-style="cherry"], .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="cherry"] { --ticket-card-background: #4a1721; --ticket-card-accent: #ec6973; --ticket-card-soft: #ffd0d4; }
 /* The global Material theme must not flatten a ticket's server-derived card identity. */
 .event-ticket[data-tier-card-style],
 html[data-theme] #eventView .event-ticket[data-tier-card-style] {
