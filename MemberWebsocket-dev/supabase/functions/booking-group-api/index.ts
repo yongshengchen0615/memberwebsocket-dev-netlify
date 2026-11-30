@@ -369,7 +369,7 @@ async function friendBookingContact(s: SupabaseClient, owner: any, memberCode: s
   const surname = asText(f.surname, 40);
   const salutation = asText(f.salutation, 10).toLowerCase();
   const phone = formatBookingPhone(asText(f.phone, 30));
-  if (!surname || !["mr", "ms"].includes(salutation) || !/^09\\d{8}$/.test(phone)) {
+  if (!surname || !["mr", "ms"].includes(salutation) || !/^09\d{8}$/.test(phone)) {
     throw new ApiError(409, "FRIEND_CONTACT_INCOMPLETE", "好友會員資料不完整，請好友先到會員卡補齊姓氏、稱謂與手機。");
   }
   return { source: "custom", surname, salutation, phone };
