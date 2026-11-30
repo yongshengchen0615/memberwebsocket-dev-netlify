@@ -5,6 +5,8 @@
   const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, birthdayPicker: { opener: null } };
   const els = {};
   let cardOpenRecorded = false;
+  let bootInFlight = false;
+  let bootGeneration = 0;
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
@@ -12,7 +14,8 @@
   window.addEventListener('DOMContentLoaded', () => {
     window.MemberSystem.bindDialogKeyboard();
     ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayYear', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
-    els.retryButton.addEventListener('click', () => window.location.reload());
+    // Retry a failed read without a redundant config fetch or LIFF sign-in.
+    els.retryButton.addEventListener('click', () => { void boot(); });
     els.refreshProfileButton.addEventListener('click', () => window.location.reload());
     els.profileForm.addEventListener('submit', saveProfile);
     els.profilePhoneSendCodeButton.addEventListener('click', sendPhoneVerificationCode);
@@ -43,18 +46,33 @@
   });
 
   async function boot() {
+    if (bootInFlight) return;
+    bootInFlight = true;
+    const generation = ++bootGeneration;
+    loginProgressValue = 8;
     setView('loading');
     try {
-      startLoginProgress('正在取得開啟設定…', 18);
-      state.config = await window.MemberSystem.loadConfig();
-      startLoginProgress('正在驗證 LINE 身分…', 48);
-      state.idToken = await window.MemberSystem.signIn(state.config, 'member');
+      if (!state.config) {
+        startLoginProgress('正在取得開啟設定…', 18);
+        state.config = await window.MemberSystem.loadConfig();
+      }
+      if (!state.idToken) {
+        startLoginProgress('正在驗證 LINE 身分…', 48);
+        state.idToken = await window.MemberSystem.signIn(state.config, 'member');
+      }
       startLoginProgress('正在同步會員資料…', 92);
-      const [lineProfile, result] = await Promise.all([
-        loadLineProfile(),
-        window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap'),
-      ]);
-      state.lineProfile = lineProfile;
+      const signedInToken = state.idToken;
+      // LINE's optional display-name/avatar request must never hold up the
+      // authenticated member bootstrap. A late response only updates the avatar.
+      void loadLineProfile().then((lineProfile) => {
+        if (generation !== bootGeneration || state.idToken !== signedInToken) return;
+        state.lineProfile = lineProfile;
+        if (state.profile && !els.memberView.classList.contains('hidden')) {
+          const displayName = String(state.profile.displayName || lineProfile?.displayName || 'LINE 使用者');
+          renderMemberAvatar(lineProfile?.pictureUrl, displayName);
+        }
+      }).catch(() => {});
+      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
       state.profile = result.profile || {};
       state.phoneVerificationRequired = result.phoneVerificationRequired === true;
       renderPhoneVerificationControls();
@@ -97,8 +115,14 @@
 
     } catch (error) {
       stopLoginProgress();
+      // Never reuse credentials after an explicit identity/scope denial.
+      if (['AUTH_REQUIRED', 'AUTH_INVALID', 'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'REQUEST_SCOPE_CHANGED'].includes(error?.code)) {
+        state.idToken = '';
+        state.config = null;
+      }
       showError(error);
     } finally {
+      bootInFlight = false;
       stopLoginProgress();
       els.app.setAttribute('aria-busy', 'false');
     }
