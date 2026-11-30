@@ -245,6 +245,10 @@
         snapshot = JSON.stringify([result.version, result.frontdesk, result.staff]);
         data = result;
         render();
+        if (action === 'platform.frontdesk.rejection-settings.save') {
+          // Refresh the booking review dialog in this tab without polling.
+          window.dispatchEvent(new CustomEvent('member-admin:frontdesk-rejection-settings-updated'));
+        }
         syncState.textContent = '最新版本已儲存並同步。';
         status.textContent = action === 'platform.frontdesk.staff.delete' ? '櫃檯帳號已移除；如需重新使用，須重新申請並審核。' :
           action === 'platform.frontdesk.staff.batch' ? '所有已修改的人員申請與權限已一次儲存。' :
