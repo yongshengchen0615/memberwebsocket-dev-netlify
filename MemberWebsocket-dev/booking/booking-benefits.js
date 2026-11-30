@@ -355,7 +355,10 @@
         const card = item.kind === 'event' && window.EventTicketUI
           ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: item.locked ? 'tier-locked' : eventUnavailable ? 'ended' : 'open' })
           : document.createElement('article');
-        card.classList.add('booking-benefit', 'ui-ticket');
+        card.classList.add('booking-benefit');
+        // Only point tickets use the shared neutral ticket shell; event and activity cards
+        // retain their own page palettes instead of being flattened by experience.css.
+        if (item.kind === 'points') card.classList.add('ui-ticket');
         card.classList.toggle('is-selected', isSelected);
         card.classList.toggle('is-unavailable', pointUnavailable || eventUnavailable);
         card.dataset.benefitKind = item.kind;
