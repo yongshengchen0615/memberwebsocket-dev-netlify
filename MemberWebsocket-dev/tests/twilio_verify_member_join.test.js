@@ -585,3 +585,11 @@ test('AC-SMS-005: already verified number does not reserve cooldown or bill SMS 
   assert.equal(h.cooldownReservations.length, 0);
   assert.equal(h.requests.length, 0);
 });
+
+test('AC-SMS-011: tenant-scoped membership routes only the global cooldown RPC through the service client', () => {
+  const runtime = fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/business-runtime.ts'), 'utf8');
+  const profile = fs.readFileSync(path.join(__dirname, '../supabase/functions/member-profile-api/index.ts'), 'utf8');
+  assert.match(runtime, /if\(name==='reserve_phone_sms_cooldown'\)return control\(\)\.rpc\(name/);
+  assert.match(profile, /supabase\.rpc\("reserve_phone_sms_cooldown"/);
+  assert.doesNotMatch(profile, /supabase\.schema\("public"\)\.rpc\("reserve_phone_sms_cooldown"/);
+});
