@@ -38,12 +38,38 @@
 .booking-benefit.event-ticket {padding:24px;gap:13px;border-radius:21px;min-height:286px;background:var(--theme-surface);}
 /* Activity and ticket benefit cards follow the lowest eligible membership tier. */
 .booking-benefit.event-ticket[data-tier-card-style] { background: var(--ticket-card-background); }
+/* Match the activity calendar's .calendar-detail-item.is-tier-style, using the
+   same shared colour variables as the ticket page. Only the booking layout differs. */
 .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] {
-  background: var(--ticket-card-background); color: #fdf7ed;
-  border-color: color-mix(in srgb, var(--ticket-card-soft) 35%, transparent);
+  background: var(--ticket-card-background);
+  color: #fdf7ed;
+  border: 1px solid color-mix(in srgb, var(--ticket-card-accent) 30%, transparent);
+  border-left: 4px solid var(--ticket-card-accent);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ticket-card-accent) 30%, transparent);
 }
-.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] :is(h4, .booking-benefit-meta) { color: #fdf7ed; }
+.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] h4 { color: #fdf7ed; }
 .booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] :is(p, small) { color: var(--ticket-card-soft); }
+.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style] .booking-benefit-meta {
+  align-self: start;
+  width: fit-content;
+  margin: 0;
+  padding: 3px 7px;
+  color: var(--ticket-card-background);
+  background: var(--ticket-card-accent);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-weight: 800;
+}
+.booking-benefit.event-ticket[data-tier-card-style].is-selected {
+  outline-color: var(--ticket-card-accent);
+}
+/* Match the event page's final dark theme.css status colours (theme-positive-*),
+   not the earlier event/styles.css declarations which theme.css overrides. */
+html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-tier-card-style] .event-ticket-state.open {
+  color: var(--theme-positive-text);
+  background-color: var(--theme-positive-soft);
+}
 .booking-benefit.event-ticket[data-tier-card-style] :is(.booking-benefit-condition, .booking-benefit-disabled-reason, .booking-benefit-select) { color: var(--ticket-card-soft); }
 .booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select { border-color: color-mix(in srgb, var(--ticket-card-soft) 35%, transparent); }
 .booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select input { accent-color: var(--ticket-card-accent); }

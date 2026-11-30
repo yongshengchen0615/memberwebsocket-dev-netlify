@@ -46,3 +46,20 @@ test('AC-004: calendar benefit cards use the same ten palette variables as ticke
     assert.ok(palette.includes('.event-ticket[data-tier-card-style="' + style + '"]'), 'missing ticket palette ' + style);
   }
 });
+
+
+test('AC-005: event and activity benefits do not inherit the neutral point-ticket shell', () => {
+  const ui = read('booking/booking-benefits.js');
+  const bookingStyles = read('booking/booking-benefits.css');
+  const calendarStyles = read('calendar/styles.css');
+  const ticketStyles = read('event-ticket-ui.css');
+  assert.match(ui, /card\.classList\.add\('booking-benefit'\)/);
+  assert.match(ui, /if \(item\.kind === 'points'\) card\.classList\.add\('ui-ticket'\)/);
+  assert.doesNotMatch(ui, /card\.classList\.add\('booking-benefit', 'ui-ticket'\)/);
+  assert.match(bookingStyles, /border-left: 4px solid var\(--ticket-card-accent\)/);
+  assert.match(bookingStyles, /\.booking-benefit-meta \{[\s\S]*?background: var\(--ticket-card-accent\)/);
+  assert.match(calendarStyles, /\.calendar-detail-item\.is-tier-style \{ background: var\(--tier-card-background\)/);
+  assert.match(ticketStyles, /\.event-ticket\[data-tier-card-style\]/);
+  const html = read('booking/index.html');
+  assert.match(html, /palette-parity=20261130-2/);
+});
