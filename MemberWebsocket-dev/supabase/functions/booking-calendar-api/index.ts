@@ -168,7 +168,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   // Effective horizon belongs to the authenticated member, not the query body.
   const tierResult = await supabase.rpc("member_booking_tier_privileges", {p_member_id: memberId});
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
-  const minAdvanceDays = Number(settingsResult.data.min_advance_days || 0);
+  const minAdvanceDays = tierResult.data?.minOnlineBookingDays == null ? Number(settingsResult.data.min_advance_days || 0) : Number(tierResult.data.minOnlineBookingDays);
   const tierDays = Number(tierResult.data?.maxOnlineBookingDays || 0);
   const maxAdvanceDays = tierDays > 0 ? tierDays : Number(settingsResult.data.max_advance_days || 0);
   // An independent tier maximum below merchant lead time means no online dates.
