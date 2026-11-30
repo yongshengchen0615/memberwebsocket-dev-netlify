@@ -140,7 +140,7 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
     const functions=['create_booking_bundle_request','update_booking_bundle_request',
       'create_group_booking_request','update_group_booking_request'];
     for(const schema of ['public',first]){
-      const res=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname=any($2::text[])',[schema,functions]);
+      const res=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname IN (SELECT jsonb_array_elements_text($2::jsonb))',[schema,functions]);
       assert.equal(res.rows.length,4);
       for(const f of res.rows){
         assert.match(f.def,/member_booking_tier_privileges\(p_member_id\)/,'tier-bound online date for '+schema+'.'+f.proname);
@@ -159,7 +159,7 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
       assert.match(body,/minOnlineBookingDays/,'future merchant uses same early-date check');
     }
     const next=(await h.approve('U'+'6'.repeat(32),'tier-min-legacy-'+random().slice(0,8))).runtime_schema;
-    const fresh=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname=any($2::text[])',[next,functions]);
+    const fresh=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname IN (SELECT jsonb_array_elements_text($2::jsonb))',[next,functions]);
     assert.equal(fresh.rows.length,4);
     for(const f of fresh.rows)assert.match(f.def,/minOnlineBookingDays/);
   });
