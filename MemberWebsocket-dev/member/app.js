@@ -8,6 +8,8 @@
   let bootInFlight = false;
   let bootGeneration = 0;
   let retryNeedsFreshLogin = false;
+  let lineProfileTask = null;
+  let lineProfileForToken = '';
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
@@ -68,7 +70,11 @@
       const signedInToken = state.idToken;
       // LINE's optional display-name/avatar request must never hold up the
       // authenticated member bootstrap. A late response only updates the avatar.
-      void loadLineProfile().then((lineProfile) => {
+      if (!lineProfileTask || lineProfileForToken !== signedInToken) {
+        lineProfileForToken = signedInToken;
+        lineProfileTask = Promise.resolve().then(() => loadLineProfile()).catch(() => ({ displayName: '', pictureUrl: '' }));
+      }
+      void lineProfileTask.then((lineProfile) => {
         if (generation !== bootGeneration || state.idToken !== signedInToken) return;
         state.lineProfile = lineProfile;
         if (state.profile && !els.memberView.classList.contains('hidden')) {
@@ -120,10 +126,15 @@
     } catch (error) {
       stopLoginProgress();
       // Never reuse credentials after an explicit identity/scope denial.
-      retryNeedsFreshLogin = ['AUTH_REQUIRED', 'AUTH_INVALID', 'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'REQUEST_SCOPE_CHANGED', 'SYSTEM_MAINTENANCE'].includes(error?.code);
+      // Only transport/response failures may reuse the authenticated boot
+      // context. Configuration, identity, business and policy errors must
+      // restore the previous full-page recovery behavior.
+      retryNeedsFreshLogin = !['SERVICE_TIMEOUT', 'NETWORK_ERROR', 'API_RESPONSE_ERROR'].includes(error?.code);
       if (retryNeedsFreshLogin) {
         state.idToken = '';
         state.config = null;
+        lineProfileTask = null;
+        lineProfileForToken = '';
       }
       showError(error);
     } finally {
