@@ -89,15 +89,16 @@ function itemClient(row: any): Json {
   };
 }
 
-export function contactClient(row: any): Json {
+export function contactClient(row: any, redactFriendPhone = false): Json {
   const source = asText(row.contact_source || "member", 20).toLowerCase() || "member";
   const member = row.members || {};
   const contactSurname = asText(row.contact_surname, 40)
     || (source === "member" ? asText(member.surname, 40) : "");
   const salutation = asText(row.contact_salutation, 10).toLowerCase()
     || (source === "member" ? asText(member.salutation, 10).toLowerCase() : "");
-  const contactPhone = formatBookingPhone(asText(row.contact_phone, 30))
-    || (source === "member" ? formatBookingPhone(asText(member.phone, 30)) : "");
+  const contactPhone = redactFriendPhone && row.service_recipient_member_id ? ""
+    : formatBookingPhone(asText(row.contact_phone, 30))
+      || (source === "member" ? formatBookingPhone(asText(member.phone, 30)) : "");
   return {
     bookingId: row.id,
     contactSource: source,
@@ -142,19 +143,19 @@ export async function hydrateBooking(supabase: SupabaseClient, bookingId: string
     cancelledAt: row.cancelled_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    ...contactClient(row),
+    ...contactClient(row, true),
   };
 }
 
 export async function contactsForIds(supabase: SupabaseClient, bookingIds: string[], memberId = ""): Promise<Json[]> {
   if (!bookingIds.length) return [];
   let query = supabase.from("bookings")
-    .select("id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)")
+    .select("id,service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)")
     .in("id", bookingIds);
   if (memberId) query = query.eq("member_id", memberId);
   const result = await query;
   if (result.error) throw mapDbError(result.error);
-  return (result.data || []).map(contactClient);
+  return (result.data || []).map((row: any) => contactClient(row, Boolean(memberId)));
 }
 
 export function requestContact(body: Json): Json {

@@ -216,6 +216,8 @@
     const showRecipient = isSingle && hasFriend;
     const showFriendDetails = showRecipient && Boolean(selectedCode || lockedRecipient?.code);
     panel.hidden = !showRecipient;
+    const friendContactNotice = el('bookingFriendContactNotice');
+    if (friendContactNotice) friendContactNotice.hidden = !showFriendDetails;
     for (const id of ['bookingRecipientActions', 'bookingRecipientHelp', 'friendStatus']) {
       const node = el(id);
       if (node) node.hidden = !showFriendDetails;
@@ -232,7 +234,7 @@
       panel.id = 'friendsPanel';
       panel.className = 'friends-panel booking-recipient';
       panel.hidden = true;
-      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">選擇好友代約</label><div id="bookingRecipientActions" class="booking-recipient-actions" hidden><button id="openBookingFriends" type="button" class="button booking-manage-friends" aria-haspopup="dialog" aria-controls="bookingFriendsModal" aria-expanded="false"><span class="booking-friends-icon" aria-hidden="true">👥</span>管理好友</button><button id="refreshFriends" type="button" class="button button-refresh">更新好友</button></div></div><select id="friendBookingRecipient" aria-describedby="friendStatus"><option value="">本人</option></select><details id="bookingRecipientHelp" class="booking-recipient-help" hidden><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite" hidden></p>';
+      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">選擇好友代約</label><div id="bookingRecipientActions" class="booking-recipient-actions" hidden><button id="openBookingFriends" type="button" class="button booking-manage-friends" aria-haspopup="dialog" aria-controls="bookingFriendsModal" aria-expanded="false"><span class="booking-friends-icon" aria-hidden="true">👥</span>管理好友</button><button id="refreshFriends" type="button" class="button button-refresh">更新好友</button></div></div><select id="friendBookingRecipient" aria-describedby="friendStatus bookingFriendContactNotice"><option value="">本人</option></select><details id="bookingRecipientHelp" class="booking-recipient-help" hidden><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="bookingFriendContactNotice" class="friend-feedback" role="status" hidden>好友代約將直接使用好友的會員資料，好友電話不顯示。</p><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite" hidden></p>';
       // This warning must stay outside the optional friend selector and collapsed participant cards.
       if (!el('bookingRecipientResetWarning')) {
         const warning = document.createElement('div');
@@ -258,7 +260,7 @@
       el('friendBookingRecipient').addEventListener('change', event => {
         selectedCode = event.target.value;
         setRecipientReviewRequired(false);
-        status(selectedCode ? '將替所選好友預約；送出前請再次確認受服務者。' : '本次為本人預約。');
+        status(selectedCode ? '已選擇好友代約，直接使用好友的會員資料；送出前請確認受服務者。' : '本次為本人預約。');
         syncBookingVisibility();
       });
       syncBookingVisibility();

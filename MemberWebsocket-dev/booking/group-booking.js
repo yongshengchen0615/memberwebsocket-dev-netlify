@@ -798,14 +798,8 @@
   }
 
   function contactPayload() {
-    const source = String(document.querySelector('input[name="bookingContactSource"]:checked')?.value || 'member');
-    if (source !== 'custom') return { contactSource: 'member' };
-    return {
-      contactSource: 'custom',
-      contactSurname: String(document.getElementById('bookingContactSurname')?.value || '').trim(),
-      contactSalutation: String(document.getElementById('bookingContactSalutation')?.value || '').trim(),
-      contactPhone: window.BookingContactPhone.format(document.getElementById('bookingContactPhone')?.value || ''),
-    };
+    // This is an explicit self/friend contract, not a client-editable phone field.
+    return { contactSource: 'member' };
   }
 
   function updateSelectionSummary() {
@@ -967,31 +961,17 @@
     totals.append(duration, durationNote, amount);
     box.appendChild(totals);
 
-    const contact = confirmationContactSummary();
-    const contactBox = document.createElement('div');
-    contactBox.className = 'group-confirm-participant booking-confirm-contact';
-    const contactTitle = document.createElement('strong');
-    contactTitle.textContent = '預約聯絡資料';
-    const contactValue = document.createElement('p');
-    contactValue.textContent = contact;
-    contactBox.append(contactTitle, contactValue);
-    box.appendChild(contactBox);
+    if (window.MemberFriends?.selected?.()) {
+      const contactBox = document.createElement('div');
+      contactBox.className = 'group-confirm-participant booking-confirm-contact';
+      const contactValue = document.createElement('p');
+      contactValue.textContent = '好友代約將直接使用好友的會員資料，好友電話不顯示。';
+      contactBox.append(contactValue);
+      box.appendChild(contactBox);
+    }
 
     root.replaceChildren(box);
     return true;
-  }
-
-  function confirmationContactSummary() {
-    const source = String(document.querySelector('input[name="bookingContactSource"]:checked')?.value || 'member');
-    if (source !== 'custom') {
-      const member = String(document.getElementById('bookingMemberContactSummary')?.textContent || '').trim();
-      return member ? `使用會員資料：${member}` : '使用會員資料';
-    }
-    const surname = String(document.getElementById('bookingContactSurname')?.value || '').trim();
-    const salutationValue = String(document.getElementById('bookingContactSalutation')?.value || '').trim();
-    const salutation = salutationValue === 'mr' ? '先生' : salutationValue === 'ms' ? '小姐' : '';
-    const phone = String(document.getElementById('bookingContactPhone')?.value || '').trim();
-    return `本次重新填寫：${surname}${salutation}${phone ? ` · ${phone}` : ''}`;
   }
 
   function renderBookingHistoryCard(node, booking) {

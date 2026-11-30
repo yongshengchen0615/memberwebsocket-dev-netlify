@@ -293,6 +293,16 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           }
         }
 
+        // SQL outbox notices can contain the service recipient's private phone.
+        // Derive the redaction decision from the booking row, not from a caller-
+        // supplied job body. Fail closed if the ownership metadata is unavailable.
+        if (job.channel === 'member' && job.booking_id) {
+          const recipientBooking = await db.from('bookings')
+            .select('service_recipient_member_id')
+            .eq('id',job.booking_id).maybeSingle();
+          if (recipientBooking.error || !recipientBooking.data) { failed++; return; }
+          deliveryJob = { ...deliveryJob, redactFriendPhone: Boolean(recipientBooking.data.service_recipient_member_id) };
+        }
         const result = await deliver(deliveryJob, token || '');
         const finish = await db.rpc('finish_booking_notification', {
           p_id: job.id, p_attempt: job.attempt_count, p_accepted: result.accepted,
