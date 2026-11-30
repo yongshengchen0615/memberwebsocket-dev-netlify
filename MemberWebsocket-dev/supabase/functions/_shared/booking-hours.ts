@@ -69,6 +69,15 @@ export function overlapsWithBookingBuffer(candidate: { start: number; end: numbe
   return candidate.start < occupied.end + gap && candidate.end + gap > occupied.start;
 }
 
+// A business-date booking can finish just before the second following date.
+// With a positive buffer, bookings on date±2 can affect member slots;
+// without a buffer preserve the original date±1 query for efficiency.
+// End offsets are limited to <2880 minutes and the configurable gap to 120.
+export function occupiedDatePaddingDays(bufferMinutes: number): number {
+  if (!Number.isInteger(bufferMinutes) || bufferMinutes < 0 || bufferMinutes > 120) throw new Error("INVALID_BOOKING_SLOT_BUFFER");
+  return bufferMinutes > 0 ? 2 : 1;
+}
+
 export function slotHasPassed(date: string, start: number, now = Date.now()): boolean {
   return Date.parse(timeOnBusinessDate(date, start)) <= now;
 }

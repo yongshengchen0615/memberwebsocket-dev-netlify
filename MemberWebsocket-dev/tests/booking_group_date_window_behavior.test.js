@@ -49,6 +49,7 @@ function buildSlots(holiday = false, configuredGroup = group) {
     clockTime: hours.clockTime,
     occupiedRange: hours.occupiedRange,
     overlapsWithBookingBuffer: hours.overlapsWithBookingBuffer,
+    occupiedDatePaddingDays: hours.occupiedDatePaddingDays,
     localRange: hours.localRange,
     slotHasPassed: (date, start) => hours.slotHasPassed(date, start, Date.parse('2026-09-24T00:00:00+08:00')),
     timeOnBusinessDate: hours.timeOnBusinessDate,

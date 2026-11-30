@@ -7,7 +7,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { resolveTestSession, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, unknown>;
 type Identity = { lineUserId: string; displayName: string };
@@ -737,14 +737,14 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
     if (owned.error) throw mapDatabaseError(owned.error);
     if (!owned.data || !["pending", "confirmed"].includes(owned.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
+  const slotBufferMinutes = member ? Number(settings.slot_buffer_minutes ?? 0) : 0; // Admin phone availability stays unchanged.
+  const occupiedPaddingDays = occupiedDatePaddingDays(slotBufferMinutes);
   const bookings = await supabase.from("bookings")
     .select("id,start_at,end_at")
-    .gte("booking_date", addDays(date, -1)).lte("booking_date", addDays(date, 1))
+    .gte("booking_date", addDays(date, -occupiedPaddingDays)).lte("booking_date", addDays(date, occupiedPaddingDays))
     .in("status", ["pending", "confirmed"]);
   if (bookings.error) throw mapDatabaseError(bookings.error);
   const occupied = (bookings.data || []).filter((row: any) => row.id !== excludedId).map(occupiedRange);
-  const slotBufferMinutes = member ? Number(settings.slot_buffer_minutes ?? 0) : 0; // Admin phone availability stays unchanged.
-
   const workStart = timeToMinutes(settings.work_start_time);
   const workEnd = workWindow(settings.work_start_time, settings.work_end_time).end;
   const interval = Number(settings.slot_interval_minutes || SLOT_START_INTERVAL_MINUTES);

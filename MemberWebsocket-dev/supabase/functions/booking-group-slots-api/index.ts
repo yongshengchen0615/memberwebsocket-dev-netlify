@@ -5,7 +5,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract } from "../_shared/auth-contract.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, any>;
 const STORE_SERVICE_ID = "00000000-0000-4000-8000-000000000010";
@@ -254,8 +254,10 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   const legacyTechnicianIds = group.settings.require_primary_technician !== false && group.primaryId
     ? [...new Set([...technicianIds, group.primaryId])]
     : technicianIds;
-  const firstDate = addDays(bookingDate, -1);
-  const lastDate = addDays(bookingDate, 1);
+  const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
+  const occupiedPaddingDays = occupiedDatePaddingDays(slotBufferMinutes);
+  const firstDate = addDays(bookingDate, -occupiedPaddingDays);
+  const lastDate = addDays(bookingDate, occupiedPaddingDays);
 
   const primaryQuery = legacyTechnicianIds.length ? supabase.from("bookings")
     .select("id,start_at,end_at")
@@ -299,7 +301,6 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   const workStart = toMinutes(group.settings.work_start_time);
   const workEnd = workWindow(group.settings.work_start_time, group.settings.work_end_time).end;
   const interval = Number(group.settings.slot_interval_minutes || SLOT_INTERVAL);
-  const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const output: Json[] = [];
   for (let start = workStart; slotFitsClosingTime(start, group.totalDurationMinutes, workEnd, Number(group.settings.max_end_overrun_minutes ?? 0)); start += interval) {
     const groupEnd = start + group.totalDurationMinutes;

@@ -6,7 +6,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, any>;
 type Identity = { lineUserId: string; displayName: string };
@@ -316,20 +316,21 @@ async function slots(s: SupabaseClient, m: any, body: Json) {
     excluded=uuid(body.bookingId,"預約"); const r=await s.from("bookings").select("id,status").eq("id",excluded).eq("member_id",m.id).maybeSingle();
     if (r.error) throw mapDbError(r.error); if (!r.data || !["pending","confirmed"].includes(r.data.status)) throw new ApiError(409,"BOOKING_NOT_EDITABLE","找不到可修改的預約。");
   }
+  const slotBufferMinutes=Number(cfg.slot_buffer_minutes??0), occupiedPaddingDays=occupiedDatePaddingDays(slotBufferMinutes);
   const legacyTechnicianIds=[...new Set([...g.assignments.map((x:any)=>x.technicianId),...(cfg.require_primary_technician !== false && g.primaryId ? [g.primaryId] : [])])];
-  const primaryRows=legacyTechnicianIds.length ? await s.from("bookings").select("id,start_at,end_at").gte("booking_date",addDays(date,-1)).lte("booking_date",addDays(date,1)).in("technician_id",legacyTechnicianIds).eq("party_size",1).in("status",["pending","confirmed"]) : {data:[],error:null};
+  const primaryRows=legacyTechnicianIds.length ? await s.from("bookings").select("id,start_at,end_at").gte("booking_date",addDays(date,-occupiedPaddingDays)).lte("booking_date",addDays(date,occupiedPaddingDays)).in("technician_id",legacyTechnicianIds).eq("party_size",1).in("status",["pending","confirmed"]) : {data:[],error:null};
   if (primaryRows.error) throw mapDbError(primaryRows.error);
   const primaryOccupied=(primaryRows.data||[]).filter((x:any)=>x.id!==excluded).map(occupiedRange);
 
   const techIds=[...new Set(g.assignments.map((x:any)=>x.technicianId))]; let reservationRows:any[]=[];
   if (techIds.length) {
-    const rr=await s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at").gte("booking_date",addDays(date,-1)).lte("booking_date",addDays(date,1)).eq("is_active",true).in("technician_id",techIds);
+    const rr=await s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at").gte("booking_date",addDays(date,-occupiedPaddingDays)).lte("booking_date",addDays(date,occupiedPaddingDays)).eq("is_active",true).in("technician_id",techIds);
     if (rr.error) throw mapDbError(rr.error); reservationRows=(rr.data||[]).filter((x:any)=>x.booking_id!==excluded);
   }
   const occupiedByTech=new Map<string,any[]>();
   for (const row of reservationRows) { const a=occupiedByTech.get(row.technician_id)||[]; a.push(occupiedRange(row)); occupiedByTech.set(row.technician_id,a); }
 
-  const workStart=toMinutes(cfg.work_start_time), workEnd=workWindow(cfg.work_start_time,cfg.work_end_time).end, interval=Number(cfg.slot_interval_minutes||SLOT_INTERVAL), slotBufferMinutes=Number(cfg.slot_buffer_minutes??0), out:Json[]=[];
+  const workStart=toMinutes(cfg.work_start_time), workEnd=workWindow(cfg.work_start_time,cfg.work_end_time).end, interval=Number(cfg.slot_interval_minutes||SLOT_INTERVAL), out:Json[]=[];
   for (let cursor=workStart; slotFitsClosingTime(cursor, g.duration, workEnd, Number(cfg.max_end_overrun_minutes ?? 0)); cursor+=interval) {
     const groupEnd=cursor+g.duration;
     const candidate=localRange(date,cursor,g.duration);

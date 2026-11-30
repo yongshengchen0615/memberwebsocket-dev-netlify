@@ -23,6 +23,10 @@ test('AC-002: 70+10 means a 10-minute gap before and after a booking, not an ext
   assert.equal(overlapsWithBookingBuffer(range(10 * 60 + 20, 11 * 60 + 30), booked, 10), false);
   assert.equal(overlapsWithBookingBuffer(range(7 * 60 + 40, 8 * 60 + 51), booked, 10), true);
   assert.equal(overlapsWithBookingBuffer(range(7 * 60 + 40, 8 * 60 + 50), booked, 10), false);
+  const { occupiedDatePaddingDays } = require('../supabase/functions/_shared/booking-hours.ts');
+  assert.equal(occupiedDatePaddingDays(0), 1);
+  assert.equal(occupiedDatePaddingDays(10), 2);
+  assert.equal(occupiedDatePaddingDays(120), 2);
   assert.deepEqual(booked, range(9 * 60, 10 * 60 + 10), 'buffer must not mutate the stored range');
 });
 
@@ -63,6 +67,10 @@ test('AC-006: member-only slot APIs use one gap rule, phone booking and persiste
   const memberHtml = read('booking/index.html');
   assert.match(solo, /member \? Number\(settings\.slot_buffer_minutes \?\? 0\) : 0/);
   assert.match(solo, /overlapsWithBookingBuffer\(candidate, range, slotBufferMinutes\)/);
+  assert.match(solo, /occupiedDatePaddingDays\(slotBufferMinutes\)/);
+  assert.match(solo, /addDays\(date, -occupiedPaddingDays\)/);
+  assert.match(group, /occupiedDatePaddingDays\(slotBufferMinutes\)/);
+  assert.match(legacyGroup, /occupiedDatePaddingDays\(slotBufferMinutes\)/);
   assert.match(group, /overlapsWithBookingBuffer\(candidate, occupied, slotBufferMinutes\)/);
   assert.match(group, /overlapsWithBookingBuffer\(\{ start: candidate\.start, end: participantEnd \}, occupied, slotBufferMinutes\)/);
   assert.match(legacyGroup, /overlapsWithBookingBuffer\(candidate,x,slotBufferMinutes\)/);
