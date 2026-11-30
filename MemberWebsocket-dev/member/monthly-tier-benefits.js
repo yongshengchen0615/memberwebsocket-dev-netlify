@@ -46,9 +46,10 @@
       const rows = [
         ['每筆預約可用票券', Number(perks.usableTicketsPerBooking), ' 張', ''],
         ['最遠線上預約', Number(perks.maxOnlineBookingDays), ' 天', ''],
+        ...(perks.minOnlineBookingDays == null ? [] : [['最少提前預約', Number(perks.minOnlineBookingDays), ' 天', '']]),
         ['會員活動服務時數加成', Number(perks.activityBonusPercent), '%', '+'],
         ['會員活動額外獎勵點數', Number(perks.activityBonusPoints), ' 點', '+']
-      ].filter(([, value]) => Number.isInteger(value) && value > 0);
+      ].filter(([label, value]) => Number.isInteger(value) && (value > 0 || label === '最少提前預約'));
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
         group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));

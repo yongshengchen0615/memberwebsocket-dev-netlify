@@ -573,7 +573,7 @@ async function bookingTierPrivileges(supabase: SupabaseClient, member: any): Pro
 async function memberBookingSettings(supabase: SupabaseClient, member: any): Promise<{settings:any;privileges:any}> {
   const [settings, privileges] = await Promise.all([bookingSettings(supabase), bookingTierPrivileges(supabase, member)]);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
-  return {settings: tierDays > 0 ? {...settings, max_advance_days: tierDays} : settings, privileges};
+  return {settings: {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
 }
 
 function assertBookingDateWindow(date: string, settings: any): void {
@@ -834,7 +834,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
   for (const row of [...(bookingResult.data || []), ...(noShowResult.data || [])]) bookingRows.set(row.id, row);
   const privileges = await bookingTierPrivileges(supabase, member);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
-  const memberSettings = tierDays > 0 ? {...settings,max_advance_days:tierDays} : settings;
+  const memberSettings = {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})};
   const target=await linkedBooking(supabase,asText(body.bookingId,60),String(member.id));
   if(target) bookingRows.set(target.id, target);
   return {

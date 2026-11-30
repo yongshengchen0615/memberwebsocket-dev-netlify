@@ -28,7 +28,7 @@ const addDays=(date,days)=>{
 class ApiError extends Error {
   constructor(status,code,message){super(message);this.status=status;this.code=code;}
 }
-function harness({min=13,tier=3,merchant=50,holidays=[],bookings=[],tierError=false}={}){
+function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[],tierError=false}={}){
   const calls=[];
   const from=(table)=>{
     calls.push(table);
@@ -48,7 +48,7 @@ function harness({min=13,tier=3,merchant=50,holidays=[],bookings=[],tierError=fa
   const db={from,rpc(name,args){
     assert.equal(name,'member_booking_tier_privileges');
     assert.equal(args.p_member_id,'member-ci');
-    return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier},error:null});
+    return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier,minOnlineBookingDays:tierMin},error:null});
   }};
   const fn=vm.runInNewContext(nextMonthHelper+'\n'+implementation+'\nloadCalendar',{
     ApiError,addDays,taipeiDate:()=> '2026-11-29',currentBusinessDate:()=> '2026-11-29',
@@ -77,6 +77,16 @@ test('AC-014: inherited and overlapping valid tier windows retain previous behav
   assert.equal(inherited.latestBookingDate,'2026-12-29');
   const eligible=await harness({min:13,tier:20,merchant:50}).load();
   assert.equal(eligible.latestBookingDate,'2026-12-19');
+});
+test('AC-017: null inherits, zero enables same day, positive tier lead time overrides merchant minimum',async()=>{
+  const inherited=await harness({min:7,tierMin:null,tier:20}).load();
+  assert.equal(inherited.settings.minAdvanceDays,7);
+  const sameDay=await harness({min:7,tierMin:0,tier:20}).load();
+  assert.equal(sameDay.settings.minAdvanceDays,0);
+  assert.equal(sameDay.earliestBookingDate,'2026-11-29');
+  const delayed=await harness({min:0,tierMin:5,tier:20}).load();
+  assert.equal(delayed.settings.minAdvanceDays,5);
+  assert.equal(delayed.earliestBookingDate,'2026-12-04');
 });
 test('AC-015: malformed settings or failed tier lookup still fail closed',async()=>{
   await assert.rejects(harness({min:-1}).load(),e=>e.code==='BOOKING_SETTINGS_INVALID'&&e.status===503);

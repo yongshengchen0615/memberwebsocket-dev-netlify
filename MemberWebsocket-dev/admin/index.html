@@ -166,7 +166,7 @@
             <p>每個階級集中設定升級門檻、會員卡樣式與特權；會員等級依累積服務時間自動判定，不可個別手動指定。</p>
           </div>
           <form id="tierSettingsForm" novalidate>
-            <p class="tier-settings-guidance">票券張數與最遠線上預約天數設為 0，代表沿用店家共用上限；活動加成與額外點數設為 0，代表無加成。特權顯示開關僅控制「本月階級優惠」畫面，不影響實際權益。</p>
+            <p class="tier-settings-guidance">票券張數與最遠線上預約天數設為 0，代表沿用店家共用上限；最少提前預約天數留空沿用店家、0 代表當天可預約；活動加成與額外點數設為 0，代表無加成。特權顯示開關僅控制「本月階級優惠」畫面，不影響實際權益。</p>
             <div class="tier-settings-grid" aria-label="各會員階級完整設定">
             <fieldset class="tier-combined-card" data-tier-group="general">
               <legend>銅級會員</legend>
@@ -176,7 +176,7 @@
               </div>
               <div class="tier-combined-perks" role="group" aria-labelledby="tierGeneralPrivilegeHeading">
                 <h4 id="tierGeneralPrivilegeHeading">階級特權</h4>
-                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="general" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="general" data-tier-perk="maxOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="general" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="general" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="general" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
+                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="general" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="general" data-tier-perk="maxOnlineBookingDays"></label><label>最少提前預約天數（留空沿用店家）<input type="number" min="0" max="365" step="1" placeholder="沿用店家" data-tier-key="general" data-tier-perk="minOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="general" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="general" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="general" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
               </div>
             </fieldset>
             <fieldset class="tier-combined-card" data-tier-group="silver">
@@ -187,7 +187,7 @@
               </div>
               <div class="tier-combined-perks" role="group" aria-labelledby="tierSilverPrivilegeHeading">
                 <h4 id="tierSilverPrivilegeHeading">階級特權</h4>
-                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="silver" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="silver" data-tier-perk="maxOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="silver" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="silver" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="silver" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
+                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="silver" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="silver" data-tier-perk="maxOnlineBookingDays"></label><label>最少提前預約天數（留空沿用店家）<input type="number" min="0" max="365" step="1" placeholder="沿用店家" data-tier-key="silver" data-tier-perk="minOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="silver" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="silver" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="silver" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
               </div>
             </fieldset>
             <fieldset class="tier-combined-card" data-tier-group="gold">
@@ -198,7 +198,7 @@
               </div>
               <div class="tier-combined-perks" role="group" aria-labelledby="tierGoldPrivilegeHeading">
                 <h4 id="tierGoldPrivilegeHeading">階級特權</h4>
-                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="gold" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="gold" data-tier-perk="maxOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="gold" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="gold" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="gold" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
+                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="gold" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="gold" data-tier-perk="maxOnlineBookingDays"></label><label>最少提前預約天數（留空沿用店家）<input type="number" min="0" max="365" step="1" placeholder="沿用店家" data-tier-key="gold" data-tier-perk="minOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="gold" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="gold" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="gold" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
               </div>
             </fieldset>
             <fieldset class="tier-combined-card" data-tier-group="platinum">
@@ -209,7 +209,7 @@
               </div>
               <div class="tier-combined-perks" role="group" aria-labelledby="tierPlatinumPrivilegeHeading">
                 <h4 id="tierPlatinumPrivilegeHeading">階級特權</h4>
-                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="platinum" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="platinum" data-tier-perk="maxOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="platinum" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="platinum" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="platinum" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
+                <div class="tier-combined-perk-fields"><label>每筆預約可用票券張數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="platinum" data-tier-perk="usableTicketsPerBooking"></label><label>最遠線上預約天數<input type="number" min="0" max="365" step="1" value="0" data-tier-key="platinum" data-tier-perk="maxOnlineBookingDays"></label><label>最少提前預約天數（留空沿用店家）<input type="number" min="0" max="365" step="1" placeholder="沿用店家" data-tier-key="platinum" data-tier-perk="minOnlineBookingDays"></label><label>會員活動服務時數加成（%）<input type="number" min="0" max="100" step="1" value="0" data-tier-key="platinum" data-tier-perk="activityBonusPercent"></label><label>會員活動額外獎勵點數<input type="number" min="0" max="50" step="1" value="0" data-tier-key="platinum" data-tier-perk="activityBonusPoints"></label><label class="tier-privilege-visibility"><input type="checkbox" data-tier-key="platinum" data-tier-perk="showMonthlyPrivileges" checked>在「本月階級優惠」顯示此階級特權</label></div>
               </div>
             </fieldset>
             </div>

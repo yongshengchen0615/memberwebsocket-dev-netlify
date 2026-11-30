@@ -117,7 +117,7 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     await expect(card).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Minutes')).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Style')).toHaveCount(1);
-    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(5);
+    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(6);
   }
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
@@ -125,6 +125,7 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   const privileged = {
     usableTicketsPerBooking:'4',
     maxOnlineBookingDays:'75',
+    minOnlineBookingDays:'2',
     activityBonusPercent:'25',
     activityBonusPoints:'2',
   };
