@@ -7,7 +7,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { resolveTestSession, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, unknown>;
 type Identity = { lineUserId: string; displayName: string };
@@ -313,6 +313,7 @@ function settingsClient(row: any): Json {
     allowEndOverrun: row?.allow_end_overrun === true,
     maxEndOverrunMinutes: Number(row?.max_end_overrun_minutes ?? 0),
     slotIntervalMinutes: Number(row?.slot_interval_minutes || 30),
+    slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
@@ -742,6 +743,7 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
     .in("status", ["pending", "confirmed"]);
   if (bookings.error) throw mapDatabaseError(bookings.error);
   const occupied = (bookings.data || []).filter((row: any) => row.id !== excludedId).map(occupiedRange);
+  const slotBufferMinutes = member ? Number(settings.slot_buffer_minutes ?? 0) : 0; // Admin phone availability stays unchanged.
 
   const workStart = timeToMinutes(settings.work_start_time);
   const workEnd = workWindow(settings.work_start_time, settings.work_end_time).end;
@@ -750,7 +752,7 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
   for (let cursor = workStart; slotFitsClosingTime(cursor, duration, workEnd, Number(settings.max_end_overrun_minutes ?? 0)); cursor += interval) {
     const candidateEnd = cursor + duration;
     const candidate = localRange(date, cursor, duration);
-    const overlap = occupied.some((range: any) => candidate.start < range.end && candidate.end > range.start);
+    const overlap = occupied.some((range: any) => overlapsWithBookingBuffer(candidate, range, slotBufferMinutes));
     const passed = slotHasPassed(date, cursor);
     slots.push({
       startTime: clockTime(cursor),
