@@ -78,5 +78,41 @@
     return { countryCode, localNumber };
   }
 
-  window.MemberPhone = Object.freeze({ COUNTRY_CODES, compose, split, normalizeStored, isValidE164, isValidPhone });
+  // UX-only countdown. The atomic public DB reservation is authoritative.
+  let cooldownUntil = 0;
+  const buttonTimers = new Map();
+  function rememberSmsCooldown(seconds) {
+    const value = Number(seconds);
+    if (Number.isInteger(value) && value > 0 && value <= 86400) {
+      cooldownUntil = Math.max(cooldownUntil, Date.now() + value * 1000);
+    }
+  }
+  function smsCooldownRemaining() {
+    return Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+  }
+  function renderSmsCooldownButton(button, normalLabel = '重新發送驗證碼') {
+    if (!button) return;
+    const oldTimer = buttonTimers.get(button);
+    if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+    buttonTimers.delete(button);
+    const left = smsCooldownRemaining();
+    button.disabled = left > 0;
+    button.textContent = left > 0
+      ? `重新發送（${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}）`
+      : normalLabel;
+    if (left > 0) {
+      // timer-policy: deadline; reason=render remaining server-authorized SMS cooldown; cleanup=pagehide/expiry; test=tests/phone_sms_cooldown_ui.test.js
+      const timer = window.setTimeout(() => renderSmsCooldownButton(button, normalLabel), 1000);
+      buttonTimers.set(button, timer);
+    }
+  }
+  window.addEventListener?.('pagehide', () => {
+    for (const timer of buttonTimers.values()) window.clearTimeout(timer);
+    buttonTimers.clear();
+  });
+
+  window.MemberPhone = Object.freeze({
+    COUNTRY_CODES, compose, split, normalizeStored, isValidE164, isValidPhone,
+    rememberSmsCooldown, smsCooldownRemaining, renderSmsCooldownButton,
+  });
 })();

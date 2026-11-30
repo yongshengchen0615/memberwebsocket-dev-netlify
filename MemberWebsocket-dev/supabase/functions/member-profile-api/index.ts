@@ -276,7 +276,7 @@ async function phoneVerification(endpoint: "Verifications" | "VerificationCheck"
   }
   return data as Record<string, unknown>;
 }
-async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member: any, phone: string): Promise<{ sent: boolean; alreadyVerified: boolean }> {
+async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member: any, phone: string): Promise<{ sent: boolean; alreadyVerified: boolean; retryAfterSeconds?: number }> {
   if (!requirePhoneOtp()) throw new ApiError(409, "PHONE_VERIFY_NOT_ENABLED", "目前未啟用手機簡訊驗證。");
   if (member.status !== "active" || member.is_test_account === true) {
     throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法進行手機驗證。");
@@ -297,17 +297,35 @@ async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member
     .eq("phone_verified_e164", phone).neq("id", member.id).maybeSingle();
   if (claimed.error) throw new ApiError(503, "PHONE_BINDING_UNAVAILABLE", "暫時無法確認此電話的綁定狀態。");
   if (claimed.data) throw new ApiError(409, "PHONE_ALREADY_USED", "此電話已完成其他會員綁定，請使用其他電話或聯繫管理員。");
-  for (const target of [`otp-member:${identity.lineUserId}`, `otp-destination:${phone}`]) {
+  const memberHash = await sha256(`otp-member:${identity.lineUserId}`);
+  const destinationHash = await sha256(`otp-destination:${phone}`);
+  for (const principalHash of [memberHash, destinationHash]) {
     const { data, error } = await supabase.rpc("consume_api_rate_limit", {
-      p_principal_hash: await sha256(target),
+      p_principal_hash: principalHash,
       p_is_write: true, p_cost: 1, p_read_limit: 90, p_write_limit: 3,
     });
     if (error) throw new ApiError(503, "RATE_LIMIT_UNAVAILABLE", "無法確認發送頻率限制。");
     if (!data) throw new ApiError(429, "PHONE_VERIFY_RATE_LIMITED", "驗證碼發送過於頻繁，請稍後再試。");
   }
+  // Use the shared public reservation for all tenants; a browser countdown
+  // alone cannot prevent concurrent requests or direct calls to this API.
+  const { data: cooldown, error: cooldownError } = await supabase.rpc("reserve_phone_sms_cooldown", {
+    p_member_hash: memberHash,
+    p_destination_hash: destinationHash,
+  });
+  if (cooldownError || !cooldown || typeof cooldown.allowed !== "boolean"
+      || !Number.isInteger(cooldown.retryAfterSeconds) || cooldown.retryAfterSeconds < 1) {
+    throw new ApiError(503, "PHONE_COOLDOWN_UNAVAILABLE", "暫時無法確認簡訊發送等待時間，請稍後再試。");
+  }
+  if (!cooldown.allowed) {
+    throw new ApiError(429, "PHONE_VERIFY_COOLDOWN", "簡訊發送過於頻繁，請依倒數時間稍後重試。",
+      { retryAfterSeconds: cooldown.retryAfterSeconds });
+  }
+  // A provider failure or ambiguous timeout keeps this reservation: the SMS
+  // might already have been delivered, so automatic retries are unsafe.
   const sent = await phoneVerification("Verifications", { To: phone, Channel: "sms" });
   if (sent.status !== "pending") throw new ApiError(503, "PHONE_VERIFY_UNAVAILABLE", "驗證碼未能成功發送，請稍後再試。");
-  return { sent: true, alreadyVerified: false };
+  return { sent: true, alreadyVerified: false, retryAfterSeconds: cooldown.retryAfterSeconds };
 }
 function verifiedPhoneWriteError(error: { code?: string; message?: string }): ApiError {
   const msg = String(error?.message || "");
