@@ -5,7 +5,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract } from "../_shared/auth-contract.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, currentBusinessDate } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, any>;
 const STORE_SERVICE_ID = "00000000-0000-4000-8000-000000000010";
@@ -299,17 +299,18 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   const workStart = toMinutes(group.settings.work_start_time);
   const workEnd = workWindow(group.settings.work_start_time, group.settings.work_end_time).end;
   const interval = Number(group.settings.slot_interval_minutes || SLOT_INTERVAL);
+  const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const output: Json[] = [];
   for (let start = workStart; slotFitsClosingTime(start, group.totalDurationMinutes, workEnd, Number(group.settings.max_end_overrun_minutes ?? 0)); start += interval) {
     const groupEnd = start + group.totalDurationMinutes;
     const candidate = localRange(bookingDate, start, group.totalDurationMinutes);
-    const primaryOverlap = primaryOccupied.some((occupied: any) => candidate.start < occupied.end && candidate.end > occupied.start);
+    const primaryOverlap = primaryOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
     const assignmentOverlap = group.assignments.some((assignment: any) => {
       const participantEnd = localRange(bookingDate, start, Number(assignment.durationMinutes || 0)).end;
       return (occupiedByTechnician.get(String(assignment.technicianId)) || [])
-        .some((occupied: any) => candidate.start < occupied.end && participantEnd > occupied.start);
+        .some((occupied: any) => overlapsWithBookingBuffer({ start: candidate.start, end: participantEnd }, occupied, slotBufferMinutes));
     });
-    const phoneOverlap = phoneOccupied.some((occupied: any) => candidate.start < occupied.end && candidate.end > occupied.start);
+    const phoneOverlap = phoneOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
     const passed = slotHasPassed(bookingDate, start);
     output.push({
       startTime: clockTime(start), endTime: clockTime(groupEnd),
@@ -320,7 +321,7 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   }
 
   return {
-    settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays },
+    settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
     totalDurationMinutes: group.totalDurationMinutes,
     totalAmount: group.totalAmount,
     ...dateWindow,

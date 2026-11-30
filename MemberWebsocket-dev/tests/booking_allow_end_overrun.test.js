@@ -52,7 +52,7 @@ test('AC-MIN-004/005: numeric admin field, dirty draft, save and readback',()=>{
   assert.match(admin,/Number\.isInteger\(maxEndOverrunMinutes\)/);
   assert.match(edge,/maxEndOverrunMinutes: Number\(row\?\.max_end_overrun_minutes \?\? 0\)/);
   assert.match(edge,/INVALID_BOOKING_END_OVERRUN_MINUTES/);
-  assert.match(edge,/save_booking_shared_settings_v10/);
+  assert.match(edge,/save_booking_shared_settings_v11/);
   assert.match(edge,/p_max_end_overrun_minutes: body\.maxEndOverrunMinutes \?\? null/);
 });
 

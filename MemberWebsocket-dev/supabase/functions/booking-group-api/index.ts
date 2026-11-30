@@ -6,7 +6,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
-import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate } from "../_shared/booking-hours.ts";
+import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, any>;
 type Identity = { lineUserId: string; displayName: string };
@@ -329,16 +329,16 @@ async function slots(s: SupabaseClient, m: any, body: Json) {
   const occupiedByTech=new Map<string,any[]>();
   for (const row of reservationRows) { const a=occupiedByTech.get(row.technician_id)||[]; a.push(occupiedRange(row)); occupiedByTech.set(row.technician_id,a); }
 
-  const workStart=toMinutes(cfg.work_start_time), workEnd=workWindow(cfg.work_start_time,cfg.work_end_time).end, interval=Number(cfg.slot_interval_minutes||SLOT_INTERVAL), out:Json[]=[];
+  const workStart=toMinutes(cfg.work_start_time), workEnd=workWindow(cfg.work_start_time,cfg.work_end_time).end, interval=Number(cfg.slot_interval_minutes||SLOT_INTERVAL), slotBufferMinutes=Number(cfg.slot_buffer_minutes??0), out:Json[]=[];
   for (let cursor=workStart; slotFitsClosingTime(cursor, g.duration, workEnd, Number(cfg.max_end_overrun_minutes ?? 0)); cursor+=interval) {
     const groupEnd=cursor+g.duration;
     const candidate=localRange(date,cursor,g.duration);
-    const mainOverlap=primaryOccupied.some((x:any)=>candidate.start<x.end && candidate.end>x.start);
-    const assignmentOverlap=g.assignments.some((a:any)=>(occupiedByTech.get(a.technicianId)||[]).some((x:any)=>candidate.start<x.end && localRange(date,cursor,Number(a.durationMinutes||0)).end>x.start));
+    const mainOverlap=primaryOccupied.some((x:any)=>overlapsWithBookingBuffer(candidate,x,slotBufferMinutes));
+    const assignmentOverlap=g.assignments.some((a:any)=>(occupiedByTech.get(a.technicianId)||[]).some((x:any)=>overlapsWithBookingBuffer({start:candidate.start,end:localRange(date,cursor,Number(a.durationMinutes||0)).end},x,slotBufferMinutes)));
     const passed=slotHasPassed(date,cursor);
     out.push({startTime:clockTime(cursor),endTime:clockTime(groupEnd),startAt:timeOnBusinessDate(date,cursor),endAt:timeOnBusinessDate(date,groupEnd),available:!mainOverlap&&!assignmentOverlap&&!passed});
   }
-  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:out };
+  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max,slotBufferMinutes}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:out };
 }
 
 function contact(body: Json) { const source=asText(body.contactSource,20)||"member"; return { source, surname:asText(body.contactSurname,40)||null, salutation:asText(body.contactSalutation,10)||null, phone:formatBookingPhone(asText(body.contactPhone,20))||null }; }
