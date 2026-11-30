@@ -68,3 +68,10 @@ test('AC-003: friend contact is resolved server-side with accepted friendship ve
   assert.match(contactApi, /redactFriendPhone/);
   assert.match(contactApi, /service_recipient_member_id/);
 });
+
+test('AC-004: editing a friend booking resolves the active friend instead of trusting legacy custom details', () => {
+  const groupApi = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-group-api/index.ts'), 'utf8');
+  const updateSection = groupApi.slice(groupApi.indexOf('async function updateBooking('), groupApi.indexOf('async function adminBootstrap('));
+  assert.match(updateSection, /await friendBookingContact\(s,m,"",String\(existing\.data\.service_recipient_member_id\)\)/);
+  assert.doesNotMatch(updateSection, /existing\.data\.contact_phone/);
+});
