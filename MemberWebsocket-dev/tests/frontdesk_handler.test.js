@@ -133,3 +133,13 @@ test('AC-LINE-009: frontdesk notification wake without a background runtime is a
  assert.equal((await r.json()).ok,true);
  assert.equal(dispatched,1,'without EdgeRuntime the wake must still settle before response');
 });
+
+test('AC-OPS-005: frontdesk booking window and elapsed-time failures are not mislabeled as infrastructure 503',async()=>{
+ const {frontdeskDatabaseError}=await import('../supabase/functions/_shared/frontdesk-handler.mjs');
+ for(const [code,status] of [['BOOKING_TOO_FAR',409],['BOOKING_TOO_EARLY',409],['BOOKING_TIME_PASSED',409]]){
+  const error=frontdeskDatabaseError({message:code});
+  assert.equal(error.status,status,code);
+  assert.equal(error.code,code);
+  assert.notEqual(error.message,'目前無法確認櫃檯服務，請稍後重試。');
+ }
+});
