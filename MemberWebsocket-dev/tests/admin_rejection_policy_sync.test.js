@@ -24,6 +24,11 @@ test('AC-ARS-002: management select uses saved title, sorted labels and escaped 
   assert.match(ui, /escapeHtml\(String\(item\.label\)\)/);
   assert.match(ui, /escapeHtml\(reasonTitle\)/);
   assert.match(ui, /if \(!selectedRule\(\)\)/);
+  // During an Edge/Netlify rolling deploy old bootstrap mocks still expose
+  // the original two actions; authoritative tenant policy always takes priority.
+  assert.match(ui, /const legacyReasons = \[/);
+  assert.match(ui, /Array\.isArray\(policy\?\.reasons\)/);
+  assert.match(ui, /: legacyReasons/);
   assert.doesNotMatch(ui, /<option value="technician_leave">預約中有休假技師<\/option>/);
   assert.match(editor, /member-admin:frontdesk-rejection-settings-updated/);
   assert.match(ui, /member-admin:frontdesk-rejection-settings-updated/);
