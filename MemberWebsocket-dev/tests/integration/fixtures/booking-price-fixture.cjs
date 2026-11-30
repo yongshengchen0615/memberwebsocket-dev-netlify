@@ -15,7 +15,7 @@ module.exports=async(options={})=>{
  create table platform_private.tenants(id uuid primary key,runtime_schema text,owner_line_user_id text,status text default 'active',features jsonb default '{"booking":true}',expires_at timestamptz,access_revoked_before timestamptz);
  create table platform_private.admin_qualifications(applicant_line_user_id text primary key,status text,access_revoked_before timestamptz);
  create table public.admins(line_user_id text primary key,status text,role text default 'admin');
- create table public.booking_services(id uuid primary key default gen_random_uuid(),title text not null,duration_minutes integer default 30,price_amount integer not null default 0,is_active boolean default true,deleted_at timestamptz,created_by text,updated_at timestamptz default clock_timestamp());
+ create table public.booking_services(id uuid primary key default gen_random_uuid(),title text not null,duration_minutes integer default 30,price_amount integer not null default 0,service_type text,description text,is_active boolean default true,deleted_at timestamptz,created_by text,updated_at timestamptz default clock_timestamp());
  create table public.booking_items(id uuid primary key default gen_random_uuid(),service_id uuid,unit_price_amount integer,service_title text);
  create table public.booking_participant_items(like public.booking_items including defaults);
  create table public.booking_audit_events(actor_line_user_id text,actor_role text,action text,target_type text,target_id text,result text,metadata jsonb);
@@ -53,6 +53,7 @@ module.exports=async(options={})=>{
  }
  if(migration)await db.exec(migration);
  for(const name of fs.readdirSync(dir).filter(x=>x.endsWith('_booking_immediate_price_publication_status.sql')))await db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
+ for(const name of fs.readdirSync(dir).filter(x=>x.endsWith('_booking_price_metadata_update_guard.sql')))await db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
  const one=async(sql,args=[]) =>(await db.query(sql,args)).rows[0];
  const resolve=async(id,s=tenant)=>(await one(`select ${s}.booking_price_resolve($1) value`,[id])).value;
  const publish=async(id,price,time=null,request=crypto.randomUUID(),version=null,s=tenant)=>{
