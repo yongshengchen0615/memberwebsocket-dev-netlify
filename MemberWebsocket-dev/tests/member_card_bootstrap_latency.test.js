@@ -129,3 +129,59 @@ test('AC-002: a read timeout retries bootstrap in place without restarting LINE 
   assert.equal(app.element('memberView').classList.contains('hidden'), false);
   assert.deepEqual(app.counts, { configLoads: 1, logins: 1, bootstraps: 2, reloads: 0 });
 });
+
+test('AC-003: bootstrap fetches tier progress and consent concurrently after identity validation', async () => {
+  const { stripTypeScriptTypes } = require('node:module');
+  const source = fs.readFileSync(
+    path.join(__dirname, '../supabase/functions/member-profile-api/index.ts'), 'utf8'
+  ).replace(/^import .*\n/gm, '');
+  const profileGate = deferred();
+  const termsGate = deferred();
+  const events = [];
+  let endpoint;
+  const context = vm.createContext({
+    events, profileGate: profileGate.promise, termsGate: termsGate.promise,
+    businessEnv: () => '', businessContext: () => null,
+    serveBusiness: (_name, handler) => { endpoint = handler; },
+    createClient: () => ({}), readJsonObject: request => request.json(),
+    resolveUserTestIdentity: async () => null,
+    TestModeAuthError: class extends Error {},
+    verifyLineIdTokenContract: async () => ({ lineUserId: 'synthetic-user', displayName: '會員' }),
+    memberOaGuidance: () => ({ required: false }),
+    InvitationError: class extends Error {}, crypto: require('node:crypto').webcrypto,
+    TextEncoder, Date, Request, Response, Headers, URL, URLSearchParams, AbortSignal, console,
+  });
+  vm.runInContext(stripTypeScriptTypes(source), context);
+  vm.runInContext(`
+    dbClient = () => ({});
+    consumeRateLimit = async () => {};
+    verifyLineIdToken = async () => ({ lineUserId: 'synthetic-user', displayName: '會員' });
+    ensureMember = async () => ({ id: 'synthetic-member', status: 'active', membership_status: 'active' });
+    profileFor = async () => {
+      events.push('profile-started');
+      await profileGate;
+      return { displayName: '會員', profileComplete: true };
+    };
+    termsForMember = async () => {
+      events.push('terms-started');
+      await termsGate;
+      return { terms: { id: 'terms-1' }, consentRequired: false };
+    };
+  `, context);
+  const responsePromise = endpoint(new Request('https://example.invalid', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'user.member.bootstrap', clientType: 'member', idToken: 'synthetic-token' }),
+  }));
+  await settle();
+  assert.deepEqual(events, ['profile-started', 'terms-started'],
+    'both independent reads should begin before either resolves');
+  profileGate.resolve();
+  termsGate.resolve();
+  const response = await responsePromise;
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.ok, true);
+  assert.equal(payload.data.profile.displayName, '會員');
+  assert.equal(payload.data.terms.id, 'terms-1');
+});
