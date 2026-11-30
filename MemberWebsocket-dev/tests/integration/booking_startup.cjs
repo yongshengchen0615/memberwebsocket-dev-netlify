@@ -163,17 +163,23 @@ async function fixture(mode) {
     assert.equal(w.document.querySelectorAll('[data-group-history]').length, 0, 'Other-day group cards stay out of the date dialog');
 
     // AC-001–004: group booking is a single-open accordion, without losing selections.
-    const partySize = el('bookingPartySize');
+    assert.equal(w.document.getElementById('bookingPartySize'), null, 'Member UI no longer has a party-size dropdown');
     const cards = () => [...el('participantCardList').querySelectorAll('details.participant-card')];
     const assertOnlyExpanded = (active, message) => {
       assert.deepEqual(cards().map((card) => card.open), cards().map((_, index) => index === active), message);
     };
     const setPartySize = (size) => {
-      partySize.value = String(size);
-      partySize.dispatchEvent(new w.Event('change', { bubbles: true }));
+      while (cards().length !== size) {
+        const button = el('participantCardList').querySelector(
+          cards().length < size ? '.participant-add-button' : '.participant-remove-button',
+        );
+        assert.ok(button, 'The participant control must enforce the configured limit');
+        button.click();
+      }
     };
     setPartySize(3);
     await waitForForegroundIdle();
+    cards()[0].querySelector('summary').click();
     const incompleteHint = '請先為所有預約者選擇預約項目，再查看可預約時間。';
     const slotCalls = () => calls.filter((action) => action === 'user.booking.group.slots').length;
     const callsBeforeIncomplete = slotCalls();
