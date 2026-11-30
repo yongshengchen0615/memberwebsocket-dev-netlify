@@ -169,12 +169,15 @@ async function fixture(mode) {
       assert.deepEqual(cards().map((card) => card.open), cards().map((_, index) => index === active), message);
     };
     const setPartySize = (size) => {
-      while (cards().length !== size) {
+      const previous = cards().length;
+      const step = Math.sign(size - previous);
+      for (let index = 1; index <= Math.abs(size - previous); index += 1) {
         const button = el('participantCardList').querySelector(
-          cards().length < size ? '.participant-add-button' : '.participant-remove-button',
+          step > 0 ? '.participant-add-button' : '.participant-remove-button',
         );
         assert.ok(button, 'The participant control must enforce the configured limit');
         button.click();
+        assert.equal(cards().length, previous + index * step, 'Each click must change exactly one participant');
       }
     };
     setPartySize(3);
