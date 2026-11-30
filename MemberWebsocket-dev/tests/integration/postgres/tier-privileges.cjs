@@ -158,7 +158,7 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
       assert.ok(body,'template includes '+name);
       assert.match(body,/minOnlineBookingDays/,'future merchant uses same early-date check');
     }
-    const next=(await h.approve('U'+'6'.repeat(32),'tier-min-legacy-'+random().slice(0,8))).runtime_schema;
+    const next=(await h.approve('U'+'7'.repeat(32),'tier-min-legacy-'+random().slice(0,8))).runtime_schema;
     const fresh=await h.db.query('select p.proname,pg_get_functiondef(p.oid) def from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname IN (SELECT jsonb_array_elements_text($2::jsonb))',[next,functions]);
     assert.equal(fresh.rows.length,4);
     for(const f of fresh.rows)assert.match(f.def,/minOnlineBookingDays/);
