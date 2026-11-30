@@ -34,7 +34,7 @@ test('Connection AC-002: monthly catalogue preserves labels, styles, privileges 
   assert.equal(result.tiers[0].label, '銅級自訂');
   assert.equal(result.tiers[0].styleKey, 'rose');
   assert.equal(result.tiers[0].privileges, null);
-  assert.deepEqual(result.tiers[2].privileges, { usableTicketsPerBooking: 3, maxOnlineBookingDays: 20, activityBonusPercent: 5, activityBonusPoints: 2 });
+  assert.deepEqual(result.tiers[2].privileges, { usableTicketsPerBooking: 3, maxOnlineBookingDays: 20, minOnlineBookingDays: null, activityBonusPercent: 5, activityBonusPoints: 2 });
   assert.deepEqual(result.tiers.map(tier => tier.offers.map(offer => offer.title).sort()), [
     ['通用券'], ['通用券'], ['通用券', '金級活動'], ['通用券', '金級活動'],
   ]);
@@ -719,13 +719,13 @@ test('AC-023: all four tiers show their own privilege values alongside the exist
   const keys=['general','silver','gold','platinum'];
   const result=buildMonthlyTierOverview({month:'2026-11',tierSettings:keys.map((tier_key,index)=>({
     tier_key,show_monthly_privileges:true,usable_tickets_per_booking:index+1,
-    max_online_booking_days:index+10,activity_bonus_percent:index*5,activity_bonus_points:index*2
+    max_online_booking_days:index+10,min_online_booking_days:index===0?0:null,activity_bonus_percent:index*5,activity_bonus_points:index*2
   }))});
   assert.equal(result.tiers.length,4);
   for(let index=0;index<4;index++){
     assert.equal(result.tiers[index].key,keys[index]);
     assert.deepEqual(result.tiers[index].privileges,{
-      usableTicketsPerBooking:index+1,maxOnlineBookingDays:index+10,
+      usableTicketsPerBooking:index+1,maxOnlineBookingDays:index+10,minOnlineBookingDays:index===0?0:null,
       activityBonusPercent:index*5,activityBonusPoints:index*2
     });
     assert.deepEqual(result.tiers[index].offers,[]);
@@ -744,7 +744,7 @@ test('AC-024: hidden tier removes privilege values only, preserving all tickets 
   assert.equal(result.tiers[1].privileges.usableTicketsPerBooking,3);
   assert.equal(result.tiers[1].offers.length,2);
   assert.deepEqual(result.tiers[2].privileges,{
-    usableTicketsPerBooking:0,maxOnlineBookingDays:0,activityBonusPercent:0,activityBonusPoints:0
+    usableTicketsPerBooking:0,maxOnlineBookingDays:0,minOnlineBookingDays:null,activityBonusPercent:0,activityBonusPoints:0
   },'legacy tiers remain visible with inherited limits');
 });
 
@@ -781,7 +781,7 @@ test('AC-026: visibility persists with legacy CAS/audit and future merchant prov
 
 test('AC-032: unset tier privileges are not advertised in the member catalogue', () => {
   const source=fs.readFileSync(path.join(__dirname,'..','member/monthly-tier-benefits.js'),'utf8');
-  assert.match(source,/Number\.isInteger\(value\) && value > 0/);
+  assert.match(source,/Number\.isInteger\(value\) && \(value > 0 \|\| label === '最少提前預約'\)/);
   assert.match(source,/if \(rows\.length > 0\)/);
   assert.doesNotMatch(source,/依店家共用上限|無加成|無加點/);
 });
