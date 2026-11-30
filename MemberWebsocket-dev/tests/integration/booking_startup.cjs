@@ -248,6 +248,7 @@ async function fixture(mode) {
     // Once idle, the real controls can remove and add a participant. The
     // newly added participant has no items, so old time choices clear.
     setPartySize(2);
+    await waitForForegroundIdle();
     setPartySize(3);
     assert.equal(el('slotHint').textContent, incompleteHint);
     assert.equal(el('slotGrid').children.length, 0, 'An unfinished party must not retain old slots');
@@ -261,6 +262,7 @@ async function fixture(mode) {
     cards()[2].querySelector('summary').click();
     setPartySize(2);
     assertOnlyExpanded(1, 'Reducing the number of participants clamps the active card');
+    await waitForForegroundIdle();
     setPartySize(1);
     assertOnlyExpanded(0, 'Returning to a single participant keeps that card expanded');
     await waitForForegroundIdle();
