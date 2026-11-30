@@ -248,7 +248,8 @@ test('reads are member-scoped, batched and strict on backend failure', async () 
   const db = database();
   await loadBookingBenefits(db, member, 'silver', today);
   for (const table of ['point_tickets', 'point_balances', 'event_ticket_claims']) assert.ok(db.calls.some(call => call.table === table && call.key === 'member_id' && call.value === member.id));
-  assert.equal(db.calls.filter(call => call.read).length, 15, 'one tier-scoped membership privilege read in addition to the original gift history');
+  assert.equal(db.calls.filter(call => call.read).length, 16, 'one tier-scoped privilege read and one shared tier palette read, batched with existing reads');
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.select === 'tier_key,style_key'));
   assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.key === 'tier_key' && call.value === 'silver'));
   assert.equal((await loadBookingBenefits(database({ membership_tier_settings: [{ tier_key: 'silver', usable_tickets_per_booking: 3 }] }), member, 'silver', today)).tierTicketLimit, 3);
   assert.ok(db.calls.some(call => call.table === 'event_ticket_transfers' && call.key === 'receiver_member_id' && call.value === member.id));
@@ -447,4 +448,27 @@ test('AC-BOOK-ISSUE-001: usage cap blocks reservation but does not revoke an iss
   assert.equal(event.usedCount,1);
   assert.equal(event.selectable,false);
   assert.match(event.disabledReason,/使用名額已額滿/);
+});
+
+
+test('AC-TIER-BOOKING: activity and event cards inherit the lowest permitted tier, not the viewer tier', async () => {
+  const { loadBookingBenefits } = await modulePromise;
+  const db = database({
+    membership_tier_settings: [
+      { tier_key: 'general', style_key: 'forest' },
+      { tier_key: 'silver', style_key: 'ocean' },
+      { tier_key: 'gold', style_key: 'gold' },
+      { tier_key: 'platinum', style_key: 'platinum' },
+    ],
+    event_tickets: [{ id: 'event', event_ticket_id: 'EVENT', title: '跨級票券', status: 'active', allowed_tier_keys: ['gold', 'silver', 'platinum'], quota: 2 }],
+    calendar_items: [{ calendar_item_id: 'CAL', title: '跨級活動', item_type: 'event', status: 'active', starts_on: today, ends_on: today, allowed_tier_keys: ['silver', 'gold'] }],
+  });
+  const result = await loadBookingBenefits(db, member, 'platinum', today);
+  assert.equal(result.items.find(item => item.kind === 'event').tierStyleKey, 'ocean');
+  assert.equal(result.items.find(item => item.kind === 'calendar').tierStyleKey, 'ocean');
+  assert.equal(result.items.find(item => item.kind === 'calendar').selectable, false);
+  const invalid = await loadBookingBenefits(database({
+    membership_tier_settings: [{ tier_key: 'silver', style_key: 'javascript:invalid' }],
+  }), member, 'silver', today);
+  assert.equal(invalid.items.find(item => item.kind === 'event').tierStyleKey, '');
 });
