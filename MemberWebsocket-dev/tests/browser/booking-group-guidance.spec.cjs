@@ -224,14 +224,14 @@ test('each booking participant retains one tinted surface across nested content 
       for (const surface of surfaces) {
         expect(surface.card.startsWith('rgb(') || surface.card.startsWith('rgba(')).toBe(true);
         expect(surface.card).not.toBe('rgb(255, 255, 255)');
-        const alphaText = surface.card.match(/,\\s*([\\d.]+)\\)$/)?.[1];
+        const alphaText = surface.card.match(/,\s*([\d.]+)\)$/)?.[1];
         expect(alphaText, `${theme} ${width}px: tint must use transparent RGB`).toBeTruthy();
         const alpha = Number(alphaText);
         expect(alpha, 'Card tint should remain visible without dominating the interface')
           .toBeGreaterThanOrEqual(theme === 'light' ? 0.10 : 0.16);
         expect(alpha, 'Card tint should be a soft wash instead of a saturated block')
           .toBeLessThanOrEqual(theme === 'light' ? 0.17 : 0.25);
-        const accent = surface.accentRgb.split(/\\s+/).map(Number);
+        const accent = surface.accentRgb.split(/\s+/).map(Number);
         expect(accent).toHaveLength(3);
         expect(accent.every((channel) => Number.isInteger(channel))).toBe(true);
         expect(Math.max(...accent) - Math.min(...accent),
