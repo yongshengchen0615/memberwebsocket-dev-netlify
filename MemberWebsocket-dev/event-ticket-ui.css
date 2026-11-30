@@ -4,3 +4,135 @@
 .event-ticket.is-unavailable {filter:grayscale(1);}
 .event-ticket .event-ticket-head {flex-wrap:wrap;}
 @media(max-width:650px){.event-ticket{min-height:0;padding:19px;}}
+
+
+/* AC-TICKET-STYLE-001: tickets inherit their minimum eligible membership card palette.
+   Palettes match member/styles.css; public tierStyleKey is restricted to the ten presets. */
+.event-ticket[data-tier-card-style="forest"], .ticket-modal-card[data-tier-card-style="forest"] { --ticket-card-background: #17352e; --ticket-card-accent: #df6b4d; --ticket-card-soft: #f3c9ab; }
+.event-ticket[data-tier-card-style="midnight"], .ticket-modal-card[data-tier-card-style="midnight"] { --ticket-card-background: #1a2340; --ticket-card-accent: #78a8f7; --ticket-card-soft: #dae6ff; }
+.event-ticket[data-tier-card-style="ocean"], .ticket-modal-card[data-tier-card-style="ocean"] { --ticket-card-background: #0d3b4c; --ticket-card-accent: #3dc4c5; --ticket-card-soft: #c9f0ea; }
+.event-ticket[data-tier-card-style="sunset"], .ticket-modal-card[data-tier-card-style="sunset"] { --ticket-card-background: #54261f; --ticket-card-accent: #ee896d; --ticket-card-soft: #ffd3b9; }
+.event-ticket[data-tier-card-style="lavender"], .ticket-modal-card[data-tier-card-style="lavender"] { --ticket-card-background: #33264d; --ticket-card-accent: #b999e8; --ticket-card-soft: #eadbff; }
+.event-ticket[data-tier-card-style="rose"], .ticket-modal-card[data-tier-card-style="rose"] { --ticket-card-background: #501d32; --ticket-card-accent: #e891ab; --ticket-card-soft: #ffd8e3; }
+.event-ticket[data-tier-card-style="gold"], .ticket-modal-card[data-tier-card-style="gold"] { --ticket-card-background: #45320e; --ticket-card-accent: #e6b84f; --ticket-card-soft: #ffe7a7; }
+.event-ticket[data-tier-card-style="platinum"], .ticket-modal-card[data-tier-card-style="platinum"] { --ticket-card-background: #38414e; --ticket-card-accent: #b8cadc; --ticket-card-soft: #e9eff5; }
+.event-ticket[data-tier-card-style="mint"], .ticket-modal-card[data-tier-card-style="mint"] { --ticket-card-background: #1e4039; --ticket-card-accent: #6bd0a0; --ticket-card-soft: #d1f4de; }
+.event-ticket[data-tier-card-style="cherry"], .ticket-modal-card[data-tier-card-style="cherry"] { --ticket-card-background: #4a1721; --ticket-card-accent: #ec6973; --ticket-card-soft: #ffd0d4; }
+/* The global Material theme must not flatten a ticket's server-derived card identity. */
+.event-ticket[data-tier-card-style],
+html[data-theme] #eventView .event-ticket[data-tier-card-style] {
+  background: var(--ticket-card-background);
+  color: #fdf7ed;
+  border-color: color-mix(in srgb, var(--ticket-card-accent) 45%, transparent);
+  box-shadow: 0 14px 36px rgba(12, 28, 24, .16);
+}
+.event-ticket[data-tier-card-style]::before { border-color: var(--ticket-card-soft); opacity: .35; }
+.event-ticket[data-tier-card-style]::after {
+  content: "";
+  position: absolute;
+  width: 115px;
+  height: 115px;
+  left: -74px;
+  bottom: -88px;
+  border-radius: 50%;
+  background: var(--ticket-card-accent);
+  pointer-events: none;
+}
+.event-ticket[data-tier-card-style] > * { position: relative; z-index: 1; }
+.event-ticket[data-tier-card-style] h3,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] h3 { color: #fdf7ed; }
+.event-ticket[data-tier-card-style] .event-ticket-description,
+.event-ticket[data-tier-card-style] .event-ticket-meta,
+.event-ticket[data-tier-card-style] .event-ticket-meta strong,
+.event-ticket[data-tier-card-style] .event-ticket-action > small,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] :is(.event-ticket-description, .event-ticket-meta, .event-ticket-meta strong, .event-ticket-action > small) {
+  color: var(--ticket-card-soft);
+}
+.event-ticket[data-tier-card-style] .event-ticket-meta,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-action {
+  border-color: color-mix(in srgb, var(--ticket-card-soft) 30%, transparent);
+}
+.event-ticket[data-tier-card-style] .event-ticket-type,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-type {
+  background: var(--ticket-card-accent);
+  color: var(--ticket-card-background);
+}
+.event-ticket[data-tier-card-style] .event-ticket-state {
+  color: #fdf7ed;
+  background: color-mix(in srgb, var(--ticket-card-soft) 18%, transparent);
+}
+.event-ticket[data-tier-card-style] .event-ticket-state.tier-locked {
+  color: #572d11;
+  background: #ffe3b6;
+}
+.event-ticket[data-tier-card-style] .event-ticket-state.reserved {
+  color: #503a0c;
+  background: #ffe6a9;
+}
+.event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button {
+  color: var(--ticket-card-background);
+  background: var(--ticket-card-soft);
+  border-color: var(--ticket-card-soft);
+  box-shadow: none;
+}
+.event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button.accent,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button.accent {
+  color: var(--ticket-card-background);
+  background: var(--ticket-card-accent);
+  border-color: var(--ticket-card-accent);
+}
+.event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button-secondary,
+html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button-secondary {
+  color: var(--ticket-card-soft);
+  background: transparent;
+  border-color: var(--ticket-card-soft);
+}
+@media (hover: hover) {
+  html[data-theme] #eventView .event-ticket[data-tier-card-style] .event-ticket-action-buttons .ticket-button-secondary:hover {
+    color: var(--ticket-card-background);
+    background: var(--ticket-card-soft);
+  }
+}
+/* Ticket detail follows the very same tier style without changing redemption rights. */
+.ticket-modal-card[data-tier-card-style],
+html[data-theme] #ticketModal .ticket-modal-card[data-tier-card-style] {
+  color: #fdf7ed;
+  background: var(--ticket-card-background);
+  border: 1px solid var(--ticket-card-accent);
+  border-top-width: 4px;
+}
+.ticket-modal-card[data-tier-card-style] h2,
+html[data-theme] #ticketModal .ticket-modal-card[data-tier-card-style] h2 { color: #fdf7ed; }
+.ticket-modal-card[data-tier-card-style] :is(.ticket-date, .ticket-description, .ticket-status-message, .ticket-gift-info),
+html[data-theme] #ticketModal .ticket-modal-card[data-tier-card-style] :is(.ticket-date, .ticket-description, .ticket-status-message, .ticket-gift-info) { color: var(--ticket-card-soft); }
+.ticket-modal-card[data-tier-card-style] .ticket-type {
+  color: var(--ticket-card-background);
+  background: var(--ticket-card-accent);
+}
+.ticket-modal-card[data-tier-card-style] .close-button {
+  color: #fdf7ed;
+  border-color: color-mix(in srgb, var(--ticket-card-soft) 40%, transparent);
+}
+.ticket-modal-card[data-tier-card-style] .instructions,
+html[data-theme] #ticketModal .ticket-modal-card[data-tier-card-style] .instructions {
+  background: color-mix(in srgb, var(--ticket-card-soft) 12%, transparent);
+}
+.ticket-modal-card[data-tier-card-style] .instructions strong { color: #fdf7ed; }
+.ticket-modal-card[data-tier-card-style] .instructions p { color: var(--ticket-card-soft); }
+.ticket-modal-card[data-tier-card-style] .modal-action:not(.modal-refresh-button),
+html[data-theme] #ticketModal .ticket-modal-card[data-tier-card-style] .modal-action:not(.modal-refresh-button) {
+  color: var(--ticket-card-background);
+  background: var(--ticket-card-accent);
+}
+.ticket-modal-card[data-tier-card-style] .modal-refresh-button {
+  color: #fdf7ed;
+  border-color: var(--ticket-card-soft);
+}
+.ticket-modal-card[data-tier-card-style] .ticket-transfer-panel {
+  background: var(--theme-surface-raised, #fffdf8);
+  color: var(--theme-text, #18241f);
+}
+@media (max-width: 700px) {
+  html[data-theme] #eventView .event-ticket[data-tier-card-style] { box-shadow: none; }
+}
