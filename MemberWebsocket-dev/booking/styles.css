@@ -2,30 +2,32 @@
 
 .booking-alert-modal{align-items:center}.booking-alert-modal-card{width:min(100%,380px);max-height:none;overflow:visible}.booking-alert-modal-card>p{margin:16px 0 0}.booking-alert-modal-actions{display:block}.booking-alert-modal-actions .button{width:100%}@media(max-width:720px){.booking-alert-modal{align-items:center;padding:20px}.booking-alert-modal-card{width:min(100%,380px);border-radius:20px}}
 
-/* Make the booking window easy to scan below the booking notice at every viewport width. */
+/* Quiet booking-window summary: present below the notice without competing with the calendar. */
 .booking-availability-banner {
-  display: grid;
-  gap: 5px;
-  margin: 12px 0 20px;
-  padding: 14px 16px;
-  border: 1px solid var(--theme-accent);
-  border-left: 4px solid var(--theme-accent);
-  border-radius: 14px;
-  background: var(--theme-accent-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0 14px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--theme-surface-muted);
 }
 .booking-availability-title {
-  color: var(--theme-accent);
-  font-size: 13px;
-  font-weight: 850;
-  line-height: 1.4;
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
 }
 .booking-availability-details {
   display: block;
   min-width: 0;
   color: var(--theme-text);
-  font-size: clamp(16px, 3.8vw, 18px);
-  font-weight: 850;
-  line-height: 1.65;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.55;
   white-space: normal;
   overflow-wrap: anywhere;
 }

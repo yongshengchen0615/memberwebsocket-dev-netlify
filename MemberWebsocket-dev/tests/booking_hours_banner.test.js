@@ -22,13 +22,21 @@ test('AC-001: booking hours are directly below the booking notice, before the ca
   assert.match(html.slice(notice, calendar), /id="workHoursBadge"[^>]*aria-live="polite"/);
 });
 
-test('AC-002: banner has theme-aware emphasis and text can wrap on small screens', () => {
-  assert.match(css, /\.booking-availability-banner\s*\{[^}]*border-left:\s*4px solid var\(--theme-accent\)/);
-  assert.match(css, /\.booking-availability-banner\s*\{[^}]*background:\s*var\(--theme-accent-soft\)/);
-  assert.match(css, /\.booking-availability-details\s*\{[^}]*font-size:\s*clamp\(16px,/);
-  assert.match(css, /\.booking-availability-details\s*\{[^}]*white-space:\s*normal/);
-  assert.match(css, /\.booking-availability-details\s*\{[^}]*overflow-wrap:\s*anywhere/);
-  assert.match(html, /styles\.css\?v=[^"']+booking-hours-banner=20261130-1/);
+test('AC-002: compact summary uses neutral theme colors and wraps on small screens', () => {
+  const banner = css.match(/\.booking-availability-banner\s*\{([^}]*)\}/)?.[1] || '';
+  const title = css.match(/\.booking-availability-title\s*\{([^}]*)\}/)?.[1] || '';
+  const details = css.match(/\.booking-availability-details\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(banner, /background:\s*var\(--theme-surface-muted\)/);
+  assert.match(banner, /flex-wrap:\s*wrap/);
+  assert.match(banner, /max-width:\s*100%/);
+  assert.doesNotMatch(banner, /border-left|--theme-accent/);
+  assert.match(title, /color:\s*var\(--theme-text-muted\)/);
+  assert.match(title, /font-size:\s*12px/);
+  assert.match(details, /font-size:\s*14px/);
+  assert.match(details, /font-weight:\s*650/);
+  assert.match(details, /white-space:\s*normal/);
+  assert.match(details, /overflow-wrap:\s*anywhere/);
+  assert.match(html, /styles\.css\?v=[^"']+booking-hours-banner=20261130-2/);
 });
 
 test('AC-003: existing hours and advance-day calculations remain intact', () => {
