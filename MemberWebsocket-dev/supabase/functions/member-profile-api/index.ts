@@ -535,7 +535,18 @@ serveBusiness('member-profile-api',async (request: Request) => {
         throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先同意更新後的會員條款。");
       return response(origin, { ok: true, status: 200, data: await monthlyTierBenefits(supabase, member) });
     }
-    if (action === "user.member.bootstrap") return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, member), phoneVerificationRequired: requirePhoneOtp(), ...await termsForMember(supabase, member), memberOa:memberOaGuidance({tenant:businessContext(),expectedChannelId:env("LINE_MEMBER_CHANNEL_ID") || "2010787602",member,verifiedBindingsJson:env("MEMBER_OA_VERIFIED_LINKS_JSON")}) } });
+    if (action === "user.member.bootstrap") {
+      // Both reads depend only on the verified member, not on one another.
+      // Run them together to eliminate a serial database round-trip.
+      const [profile, terms] = await Promise.all([
+        profileFor(supabase, member),
+        termsForMember(supabase, member),
+      ]);
+      return response(origin, { ok: true, status: 200, data: {
+        profile, phoneVerificationRequired: requirePhoneOtp(), ...terms,
+        memberOa: memberOaGuidance({tenant:businessContext(),expectedChannelId:env("LINE_MEMBER_CHANNEL_ID") || "2010787602",member,verifiedBindingsJson:env("MEMBER_OA_VERIFIED_LINKS_JSON")}),
+      } });
+    }
     if (action === "user.member.phone.send") {
       const sending = await sendPhoneOtp(supabase, identity, member, normalizePhone(body.phone));
       return response(origin, { ok: true, status: 200, data: sending });
