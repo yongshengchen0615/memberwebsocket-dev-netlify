@@ -10,7 +10,7 @@
   <title>會員系統｜預約</title>
   <link rel="preconnect" href="https://static.line-scdn.net" crossorigin>
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
- <link rel="stylesheet" href="./styles.css?v=lumen-design-system-20260924-1">
+ <link rel="stylesheet" href="./styles.css?v=lumen-design-system-20260924-1&booking-hours-banner=20261130-1">
   <link rel="stylesheet" href="./calendar-flow.css?v=phone-booking-day-modal-20261107-1&phone-service-reference=20261125-2&holiday-notice=20261127-1&out-of-range-notice=20261128-1">
   <link rel="stylesheet" href="./calendar-holiday-theme.css?v=booking-calendar-holiday-theme-20260916-2-ui-20261007-1&holiday-contrast=20261127-2&holiday-range=20261128-1">
   <link rel="stylesheet" href="./membership-progress.css?v=booking-tier-style-20260910-1">
@@ -141,10 +141,13 @@
       <section class="booking-card" data-booking-standard aria-labelledby="bookingTitle">
         <div class="section-heading">
           <div><p class="kicker">My calendar</p><h2 id="bookingTitle">預約日曆</h2><p>點選日期查看當日紀錄與可用預約方式；按「線上預約」選擇項目與時間。反灰日期仍可點選查看紀錄。</p></div>
-          <span id="workHoursBadge" class="slot-unit">載入中</span>
         </div>
 
         <div id="bookingNotice" class="service-info" role="note" aria-live="polite"><strong>預約說明：</strong><span>正在載入…</span></div>
+        <div class="booking-availability-banner" role="note" aria-label="預約時間與開放範圍">
+          <strong class="booking-availability-title">預約時間與開放範圍</strong>
+          <span id="workHoursBadge" class="booking-availability-details" aria-live="polite">載入中</span>
+        </div>
 
         <section class="calendar-shell" aria-label="預約日期日曆">
           <div class="calendar-toolbar">
