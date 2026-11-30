@@ -198,6 +198,12 @@ test('each booking participant retains one tinted surface across nested content 
     await page.locator('html').evaluate((node, value) => { node.dataset.theme = value; }, theme);
     for (const width of [390, 1024]) {
       await page.setViewportSize({ width, height: 844 });
+      // Theme.css transitions button color during mode switches. Assert the
+      // fully settled foreground, not an intermediate animation frame.
+      // Poll real computed styles instead of guessing a sleep duration.
+      await expect.poll(async () => page.locator('.participant-card').first().evaluate((card) => (
+        getComputedStyle(card.querySelector('.service-add-button')).color === getComputedStyle(card).color
+      ))).toBe(true);
       const surfaces = await page.locator('.participant-card').evaluateAll((cards) => cards.map((card) => {
         const color = (node) => getComputedStyle(node).backgroundColor;
         const selectors = [
