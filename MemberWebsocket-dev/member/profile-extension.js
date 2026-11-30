@@ -178,7 +178,7 @@
     const required = currentProfile?.phoneVerificationRequired === true;
     document.getElementById('phoneEditVerification')?.classList.toggle('hidden', !required || !changed);
     if (!phoneOtpSending) {
-      window.MemberPhone?.renderSmsCooldownButton(document.getElementById('phoneEditSendCodeButton'),
+      window.MemberPhone?.renderSmsCooldownButton?.(document.getElementById('phoneEditSendCodeButton'),
         phoneOtpSentTo ? '重新發送驗證碼' : '發送新電話驗證碼');
     }
     const status = document.getElementById('phoneEditStatusMessage');
@@ -201,7 +201,7 @@
   }
 
   async function sendPhoneEditCode() {
-    if (phoneOtpSending || window.MemberPhone?.smsCooldownRemaining() > 0) return;
+    if (phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = phoneEditCandidate();
     if (!phone) return showModalMessage('phone', '請先填寫正確的手機號碼。');
     if (!phoneEditHasChanged(phone)) return showModalMessage('phone', '目前號碼未變更，不需要重複驗證。');
@@ -213,7 +213,7 @@
     hideModalMessage('phone');
     try {
       const result = await requestProfile('user.member.phone.send', { phone });
-      if (result?.sent === true) window.MemberPhone?.rememberSmsCooldown(result.retryAfterSeconds);
+      if (result?.sent === true) window.MemberPhone?.rememberSmsCooldown?.(result.retryAfterSeconds);
       if (phoneEditCandidate() !== phone) {
         phoneOtpSentTo = '';
         if (hint) hint.textContent = '電話號碼已變更，請重新發送驗證碼。';
@@ -228,13 +228,13 @@
       }
     } catch (error) {
       if (error?.code === 'PHONE_VERIFY_COOLDOWN') {
-        window.MemberPhone?.rememberSmsCooldown(error?.details?.retryAfterSeconds);
+        window.MemberPhone?.rememberSmsCooldown?.(error?.details?.retryAfterSeconds);
       }
       showModalMessage('phone', error?.message || '簡訊暫時無法發送，請稍後再試。');
     } finally {
       finishFeedback?.();
       phoneOtpSending = false;
-      window.MemberPhone?.renderSmsCooldownButton(button,
+      window.MemberPhone?.renderSmsCooldownButton?.(button,
         phoneOtpSentTo ? '重新發送驗證碼' : '發送新電話驗證碼');
     }
   }
