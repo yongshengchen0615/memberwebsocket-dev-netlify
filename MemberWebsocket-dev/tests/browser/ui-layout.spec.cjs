@@ -268,8 +268,8 @@ test('AC-BOOK-PALETTE: booking ticket and activity cards match source pages in b
     await expect(activity.locator('input')).toHaveCount(0);
 
     const bookingStyles=await page.evaluate(keys=>{
-      const ticket=document.querySelector('#bookingBenefitsList [data-benefit-kind="event"]');
-      const activity=document.querySelector('#bookingBenefitsList [data-benefit-kind="calendar"]');
+      const ticket=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="event"]');
+      const activity=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="calendar"]');
       return keys.map(key=>{
         ticket.dataset.tierCardStyle=key;activity.dataset.tierCardStyle=key;
         const t=el=>getComputedStyle(ticket.querySelector(el)),a=el=>getComputedStyle(activity.querySelector(el));
