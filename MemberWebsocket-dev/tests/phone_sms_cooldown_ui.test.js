@@ -63,10 +63,10 @@ test('AC-SMS-007: repeated server cooldown values never shorten the active deadl
 });
 
 test('AC-SMS-008: join and change-phone flows both consume 429 retryAfterSeconds', () => {
-  assert.match(signup, /rememberSmsCooldown\(result\.retryAfterSeconds\)/);
-  assert.match(signup, /rememberSmsCooldown\(error\?\.details\?\.retryAfterSeconds\)/);
-  assert.match(edit, /rememberSmsCooldown\(result\.retryAfterSeconds\)/);
-  assert.match(edit, /rememberSmsCooldown\(error\?\.details\?\.retryAfterSeconds\)/);
-  assert.match(signup, /smsCooldownRemaining\(\) > 0/);
-  assert.match(edit, /smsCooldownRemaining\(\) > 0/);
+  assert.match(signup, /rememberSmsCooldown\?\.\(result\.retryAfterSeconds\)/);
+  assert.match(signup, /rememberSmsCooldown\?\.\(error\?\.details\?\.retryAfterSeconds\)/);
+  assert.match(edit, /rememberSmsCooldown\?\.\(result\.retryAfterSeconds\)/);
+  assert.match(edit, /rememberSmsCooldown\?\.\(error\?\.details\?\.retryAfterSeconds\)/);
+  assert.match(signup, /smsCooldownRemaining\?\.\(\) > 0/);
+  assert.match(edit, /smsCooldownRemaining\?\.\(\) > 0/);
 });
