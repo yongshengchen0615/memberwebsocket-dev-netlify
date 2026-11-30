@@ -18,12 +18,14 @@ begin
     then raise exception 'ADMIN_REJECTION_SYNC_CONTRACT_CHANGED';end if;
   d := replace(d,w,$new$or coalesce(p_body->>'rejectionReason','') !~ '^(technician_leave|unrecorded_phone_booking|custom_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$'$new$);
   
-  w := $old$ end if;
+  w := $old$  return r.result||'{"alreadyApplied":true}'::jsonb;
+ end if;
 
  execute format('select to_jsonb(b) from %I.bookings b where b.id=$1 for update',t.runtime_schema)$old$;
   if (length(d)-length(replace(d,w,'')))<>length(w)
     then raise exception 'ADMIN_REJECTION_SYNC_CONTRACT_CHANGED';end if;
-  d := replace(d,w,$new$ end if;
+  d := replace(d,w,$new$  return r.result||'{"alreadyApplied":true}'::jsonb;
+ end if;
  -- Resolve tenant policy only after the exact idempotency replay gate.
  v_reason_id:=p_body->>'rejectionReason';
  select x.value into v_reason
@@ -72,12 +74,14 @@ begin
     then raise exception 'ADMIN_REJECTION_SYNC_CONTRACT_CHANGED';end if;
   d := replace(d,w,$new$or coalesce(p_body->>'rejectionReason','') !~ '^(technician_leave|unrecorded_phone_booking|custom_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$'$new$);
   
-  w := $old$ end if;
+  w := $old$  return r.result||'{"alreadyApplied":true}'::jsonb;
+ end if;
 
  execute format('select to_jsonb(b) from %I.bookings b where b.id=$1 for update',t.runtime_schema)$old$;
   if (length(d)-length(replace(d,w,'')))<>length(w)
     then raise exception 'ADMIN_REJECTION_SYNC_CONTRACT_CHANGED';end if;
-  d := replace(d,w,$new$ end if;
+  d := replace(d,w,$new$  return r.result||'{"alreadyApplied":true}'::jsonb;
+ end if;
  v_reason_id:=p_body->>'rejectionReason';
  select x.value into v_reason
  from jsonb_array_elements(coalesce(t.module_line#>'{booking,frontdesk,rejectionSettings}',
