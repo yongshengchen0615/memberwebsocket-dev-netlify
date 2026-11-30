@@ -1,0 +1,48 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+test('AC-001: booking server uses lowest eligible tier style for event tickets and activities', () => {
+  const source = read('supabase/functions/_shared/booking-benefits.ts');
+  assert.match(source, /select\('tier_key,style_key'\)/);
+  assert.match(source, /select\('usable_tickets_per_booking'\)/);
+  assert.match(source, /const lowest = tierOrder\.find\(key => !allowed\.length \|\| allowed\.includes\(key\)\)/);
+  assert.match(source, /tierStyleKey: styleForLowestEligibleTier\(offer\.allowedTierKeys\)/);
+  assert.match(source, /tierStyleKey: styleForLowestEligibleTier\(item\.allowed_tier_keys\)/);
+  assert.match(source, /tierSettings\.data\?\.usable_tickets_per_booking/);
+});
+
+test('AC-002: booking modal applies the shared membership palette to activities and event tickets', () => {
+  const ui = read('booking/booking-benefits.js');
+  const css = read('booking/booking-benefits.css');
+  const eventUI = read('event-ticket-ui.js');
+  assert.match(ui, /window\.EventTicketUI\.create\(item/);
+  assert.match(ui, /item\.kind === 'calendar' && window\.EventTicketUI\?\.applyTierCardStyle/);
+  assert.match(eventUI, /tierCardStyles\.has\(styleKey\)/);
+  assert.match(css, /\.booking-benefit\.event-ticket\[data-tier-card-style\] \{ background: var\(--ticket-card-background\)/);
+  assert.match(css, /\.booking-benefit\[data-benefit-kind="calendar"\]\[data-tier-card-style\]/);
+  assert.match(css, /:not\(\[data-tier-card-style\]\)/);
+});
+
+test('AC-003: benefit styling does not change booking selection or redemption eligibility', () => {
+  const ui = read('booking/booking-benefits.js');
+  const source = read('supabase/functions/_shared/booking-benefits.ts');
+  assert.match(ui, /const selectableKinds = new Set\(\['points', 'event'\]\)/);
+  assert.match(source, /selectable: false, selectionId: ''/);
+  assert.match(ui, /ticketRequirementMet\(item\)/);
+  assert.match(ui, /input\.disabled =/);
+  const html = read('booking/index.html');
+  assert.match(html, /tier-palette=20261130-1/);
+});
+
+
+test('AC-004: calendar benefit cards use the same ten palette variables as tickets', () => {
+  const palette = read('event-ticket-ui.css');
+  const names = ['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry'];
+  for (const style of names) {
+    assert.ok(palette.includes('.booking-benefit[data-benefit-kind="calendar"][data-tier-card-style="' + style + '"] {'), 'missing activity palette ' + style);
+    assert.ok(palette.includes('.event-ticket[data-tier-card-style="' + style + '"]'), 'missing ticket palette ' + style);
+  }
+});
