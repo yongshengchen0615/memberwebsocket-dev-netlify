@@ -2973,6 +2973,8 @@
         document.querySelector('#participantCardList .participant-add-button')?.click();
         actual.partyTwo = actual.partyTwo || Boolean(await waitFor(() => document.querySelectorAll('#participantCardList .participant-card').length === 2, 1200));
         const cards = Array.from(document.querySelectorAll('#participantCardList .participant-card'));
+        // The new person opens by default; expand the first card before choosing its services.
+        if (cards[0] && !cards[0].open) cards[0].querySelector('summary')?.click();
         const firstAdd = chooseNormalServiceButton(cards[0] || document);
         firstAdd?.click();
         actual.firstAdded = actual.firstAdded || Boolean(await waitFor(() => cards[0]?.querySelector('.selected-service-remove') || document.querySelector('#participantCardList .participant-card[data-participant-index="0"] .selected-service-remove'), 1200));
