@@ -15,17 +15,25 @@ const ids = [
   'ticketModalMessage','ticketModalLocationStatus','ticketModalLocationButton',
   'ticketTransferPanel','ticketTransferFriendSelect','ticketTransferStatus','ticketTransferButton'
 ];
-const markup = ids.map((id) => {
+const markupForId = (id) => {
   if (id === 'ticketTransferFriendSelect') return '<select id="ticketTransferFriendSelect"><option value="">選擇</option></select>';
   if (id === 'ticketTransferPanel') return '<section id="ticketTransferPanel" hidden></section>';
   if (id.includes('Button') || ['closeTicketModal','joinMemberButton','retryButton','ticketModalAction'].includes(id))
     return '<button id="' + id + '" type="button"></button>';
   return '<div id="' + id + '"></div>';
-}).join('\n');
+};
+// Keep the modal's real nested card structure for inherited tier-style assertions.
+const modalStart = ids.indexOf('ticketModal');
+const markup = ids.slice(0, modalStart).map(markupForId).join('\n')
+  + '<div id="ticketModal" class="ticket-modal hidden"><div class="ticket-modal-card">'
+  + ids.slice(modalStart + 1).map(markupForId).join('\n')
+  + '</div></div>';
 const bootstrap = `
+  const cardStyles={ACTIVE:'sunset',GOLD:'gold',FLAG:'rose',GIFT:'mint',BOOK:'forest',OLD:'ocean',AWAY:'cherry'};
   const offer=(id,title,tierEligible,canUse,extra={})=>({
     ticket:{eventTicketId:id,title,description:'票券使用說明',ticketType:'coupon',
-      startsOn:'2026-11-01',endsOn:'2026-12-31',allowedTierLabels:tierEligible?['一般會員']:['金級會員']},
+      startsOn:'2026-11-01',endsOn:'2026-12-31',allowedTierLabels:tierEligible?['一般會員']:['金級會員'],
+      accent:'#e3e3e3',accentMode:'lowest_tier',tierStyleKey:cardStyles[id]||'forest'},
     claim:{claimId:'CLAIM-'+id,status:'available'},availability:'active',
     tierEligible,canUse,...extra
   });
@@ -145,4 +153,60 @@ test('AC-EVENT-PREVIEW-004: unissued higher-tier preview is visible but cannot b
   await expect(page.locator('#ticketModalStatus')).toContainText('白金會員');
   await expect(page.locator('#ticketModalAction')).toBeDisabled();
   expect(errors).toEqual([]);
+});
+
+for (const width of [390, 1280]) {
+  test('AC-TICKET-STYLE-001..003: legacy custom HEX cannot override tier card styles in ticket list or detail at '+width+'px', async ({page}) => {
+    const errors=[]; page.on('pageerror', e=>errors.push(e.message));
+    await page.setViewportSize({width,height:850});
+    await page.goto(base+'/');
+    const gold = page.locator('.event-offer-group--locked .event-ticket').filter({hasText:'金級限定券'});
+    const active = page.locator('.event-offer-group--available .event-ticket').filter({hasText:'一般可用券'});
+    await expect(gold).toHaveAttribute('data-tier-card-style','gold');
+    await expect(active).toHaveAttribute('data-tier-card-style','sunset');
+    for (const [card,bg] of [[gold,'rgb(69, 50, 14)'],[active,'rgb(84, 38, 31)']]) {
+      const colors = await card.evaluate(el=>({
+        background:getComputedStyle(el).backgroundColor,
+        title:getComputedStyle(el.querySelector('h3')).color,
+        description:getComputedStyle(el.querySelector('.event-ticket-description')).color
+      }));
+      expect(colors.background).toBe(bg);
+      expect(colors.title).toBe('rgb(253, 247, 237)');
+      expect(colors.description).not.toBe('rgb(227, 227, 227)');
+    }
+    await gold.getByRole('button',{name:'查看解鎖條件'}).click();
+    let modal=page.locator('#ticketModal .ticket-modal-card');
+    await expect(modal).toHaveAttribute('data-tier-card-style','gold');
+    await expect(modal).toHaveCSS('background-color','rgb(69, 50, 14)');
+    await expect(page.locator('#ticketModalAction')).toBeDisabled();
+    await page.locator('#closeTicketModal').click();
+    await active.getByRole('button',{name:'使用票券'}).click();
+    await expect(modal).toHaveAttribute('data-tier-card-style','sunset');
+    await expect(modal).toHaveCSS('background-color','rgb(84, 38, 31)');
+    // Ticket identity is independent of global dark/light UI appearance.
+    await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+    await expect(active).toHaveCSS('background-color','rgb(84, 38, 31)');
+    await expect(modal).toHaveCSS('background-color','rgb(84, 38, 31)');
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)).toBe(false);
+  });
+}
+
+test('AC-TICKET-STYLE-004: unsafe/missing style keys fail closed and modal never keeps a previous ticket theme', async ({page}) => {
+  await page.goto(base+'/');
+  const active=page.locator('.event-offer-group--available .event-ticket').filter({hasText:'一般可用券'});
+  await active.getByRole('button',{name:'使用票券'}).click();
+  await expect(page.locator('#ticketModal .ticket-modal-card')).toHaveAttribute('data-tier-card-style','sunset');
+  await page.locator('#closeTicketModal').click();
+  await page.evaluate(async()=>{
+    window.__offers=window.__offers.map(offer=>offer.ticket.eventTicketId==='GOLD'
+      ? {...offer,ticket:{...offer.ticket,tierStyleKey:'url(javascript:alert(1))'}}
+      : offer);
+    await window.__realtime();
+  });
+  const gold=page.locator('.event-offer-group--locked .event-ticket').filter({hasText:'金級限定券'});
+  await expect(gold).not.toHaveAttribute('data-tier-card-style',/.+/);
+  await gold.getByRole('button',{name:'查看解鎖條件'}).click();
+  await expect(page.locator('#ticketModal .ticket-modal-card')).not.toHaveAttribute('data-tier-card-style',/.+/);
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
 });
