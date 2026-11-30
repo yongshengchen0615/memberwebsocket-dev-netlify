@@ -29,10 +29,10 @@
   <script src="./common.js?v=booking-member-chat-20261003-1-p1-secure-20261008-1-line-offline-20261012-1-takeover-20261013-1-silent-takeover-20261013-2-booking-session-20261013-3-connection-efficiency-20261014-1-request-scope-20261029-2-member-sync-3s-20261030-1-item-prices-20261105-1-booking-notice-20261107-1&grants=20261107-1&api=canonical-20261110-1&transport=20261128-1" defer></script>
   <script src="./booking-date-display.js?v=booking-weekday-20260912-1" defer></script>
   <script src="./contact-phone.js?v=booking-tw-mobile-09-20261125-1" defer></script>
-  <script src="./contact-details.js?v=test-mode-20260920-1&phone-local=20261125-1" defer></script>
+  <script src="./contact-details.js?v=test-mode-20260920-1&phone-local=20261125-1&auto-contact=20261130-1" defer></script>
   <script src="./service-type-color.js?v=booking-shared-type-color-map-20260918-4" defer></script>
   <script src="./service-price-sort.js?v=member-service-price-asc-20261125-1" defer></script>
-  <script src="./group-booking.js?v=async-architecture-20260921-1-ticket-service-requirements-20261002-1-test-data-20261009-1-accessible-1-ticket-source-20261004-1-booking-settings-20261006-2-p2-20261006-1-item-prices-20261105-1-single-participant-accordion-20261108-1&grants=20261107-1-individual-notes-20261109-1&amount=20261110-1&api=canonical-20261110-1&transport=20261111-1&phone-local=20261125-1&participant-guidance=20261125-1&slot-incomplete-hint=20261125-1&offer-review=20261127-1&friend-placement=20261129-1&service-price-order=20261125-1" defer></script>
+  <script src="./group-booking.js?v=async-architecture-20260921-1-ticket-service-requirements-20261002-1-test-data-20261009-1-accessible-1-ticket-source-20261004-1-booking-settings-20261006-2-p2-20261006-1-item-prices-20261105-1-single-participant-accordion-20261108-1&grants=20261107-1-individual-notes-20261109-1&amount=20261110-1&api=canonical-20261110-1&transport=20261111-1&phone-local=20261125-1&participant-guidance=20261125-1&slot-incomplete-hint=20261125-1&offer-review=20261127-1&friend-placement=20261129-1&service-price-order=20261125-1&auto-contact=20261130-1" defer></script>
   <script src="./liff-fresh-login.js?v=member-presence-20260920-1-p1-secure-20261008-1-booking-session-20261013-3" defer></script>
   <script src="./membership-progress.js?v=booking-tier-member-parity-20260914-2" defer></script>
   <script src="../member/monthly-tier-benefits.js?v=20261129-current-tier-heading-1" defer></script>
@@ -59,7 +59,7 @@
   <script src="../theme.js?v=m3-ui-20260929-1"></script>
   <link rel="stylesheet" href="./booking-accessible.css?v=snapshot-limits-20261012-1-snapshot-mode-entry-gps-20261012-1-snapshot-layout-20261012-1-history-tabs-20261014-1-day-records-20261030-1-hide-calendar-20261102-1">
   <link rel="stylesheet" href="../friends.css?v=booking-manage-friends-20261101-1&friend-context=20261129-1">
-  <script src="../friends.js?v=booking-manage-friends-20261101-1&grants=20261107-1&loading=20261123-1&friend-context=20261129-1" defer></script>
+  <script src="../friends.js?v=booking-manage-friends-20261101-1&grants=20261107-1&loading=20261123-1&friend-context=20261129-1&auto-contact=20261130-1" defer></script>
   <link rel="stylesheet" href="../event-ticket-ui.css?v=ongoing-20261008-1">
   <script src="../event-ticket-ui.js?v=ongoing-20261008-1&usage-quota=20261123-2" defer></script>
   <link rel="stylesheet" href="member-booking-details.css?v=20261014-1">
@@ -172,19 +172,10 @@
               </div>
 
               <div class="booking-selection-modal-body">
-              <fieldset class="booking-contact-fieldset">
-                <legend>預約資料</legend>
-                <div id="bookingRecipientHost"></div>
-                <div class="booking-contact-options" role="radiogroup" aria-label="預約資料來源">
-                  <label class="booking-contact-option"><input type="radio" name="bookingContactSource" value="member" checked><span><strong>使用會員資料</strong><br><small id="bookingMemberContactSummary">正在載入會員資料…</small></span></label>
-                  <label class="booking-contact-option"><input type="radio" name="bookingContactSource" value="custom"><span><strong>本次重新填寫</strong><br><small>只套用到這筆預約</small></span></label>
-                </div>
-                <div id="bookingCustomContactFields" class="booking-contact-custom hidden">
-                  <label>姓氏<input id="bookingContactSurname" type="text" maxlength="40" autocomplete="family-name" placeholder="例如：王"></label>
-                  <label>稱謂<select id="bookingContactSalutation"><option value="">請選擇</option><option value="mr">先生</option><option value="ms">小姐</option></select></label>
-                  <label>電話<input id="bookingContactPhone" type="tel" maxlength="20" inputmode="tel" autocomplete="tel" placeholder="例如：0912-345-678"></label>
-                </div>
-                <small class="booking-contact-help">＊重新填寫只會用於本次預約，不會修改會員卡內的會員資料。</small>
+              <fieldset class="booking-contact-fieldset" hidden style="display:none">
+                <legend>預約資料（自動使用會員資料）</legend>
+                <input type="radio" name="bookingContactSource" value="member" checked hidden>
+                <small id="bookingMemberContactSummary" hidden>正在載入會員資料…</small>
               </fieldset>
 
               <div id="editingBookingNotice" class="service-info hidden" role="status">
@@ -292,7 +283,7 @@
         <div><p class="booking-flow-progress" aria-label="預約流程第 1 步，共 2 步">步驟 1 / 2 · 確認內容</p><h2 id="bookingConfirmTitle">確認預約</h2></div>
         <button id="closeBookingConfirmButton" class="booking-modal-close" type="button" aria-label="關閉">×</button>
       </div>
-      <p>請確認預約項目、時間與聯絡資料。下一步選擇是否使用優惠，最後送出預約。</p>
+      <p>請確認預約項目、時間與受服務對象。下一步選擇是否使用優惠，最後送出預約。</p>
       <div id="bookingConfirmSummary" class="booking-confirm-summary"></div>
       <p id="bookingReminderConfirmSummary" class="booking-reminder-confirm" aria-live="polite"></p>
       <div id="bookingConfirmMessage" class="form-message hidden" role="status" aria-live="polite"></div>

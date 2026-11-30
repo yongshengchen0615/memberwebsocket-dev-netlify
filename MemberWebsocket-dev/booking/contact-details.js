@@ -137,32 +137,20 @@
   }
 
   function getContactPayload(strict = false) {
-    const source = selectedSource();
-    if (source === 'member') {
-      if (strict && validateMemberContact()) throw clientError('BOOKING_CONTACT_INCOMPLETE', validateMemberContact());
-      return { contactSource: 'member' };
+    // Always use signed-in member contact; delegated friends are resolved on the server.
+    if (strict && !window.MemberFriends?.selected?.()) {
+      const error = validateMemberContact();
+      if (error) throw clientError('BOOKING_CONTACT_INCOMPLETE', error);
     }
-    const surname = String(document.getElementById('bookingContactSurname')?.value || '').trim();
-    const salutation = String(document.getElementById('bookingContactSalutation')?.value || '').trim();
-    const phone = String(document.getElementById('bookingContactPhone')?.value || '').trim();
-    if (strict) {
-      const error = validateCustomContact(surname, salutation, phone);
-      if (error) throw clientError('INVALID_BOOKING_CONTACT', error);
-    }
-    return { contactSource: 'custom', contactSurname: surname, contactSalutation: salutation, contactPhone: window.BookingContactPhone.format(phone) };
+    return { contactSource: 'member' };
   }
 
   function selectedSource() {
-    return String(document.querySelector('input[name="bookingContactSource"]:checked')?.value || 'member');
+    return 'member';
   }
 
   function validateContact() {
-    if (selectedSource() === 'member') return validateMemberContact();
-    return validateCustomContact(
-      String(document.getElementById('bookingContactSurname')?.value || '').trim(),
-      String(document.getElementById('bookingContactSalutation')?.value || '').trim(),
-      String(document.getElementById('bookingContactPhone')?.value || '').trim(),
-    );
+    return window.MemberFriends?.selected?.() ? '' : validateMemberContact();
   }
 
   function validateMemberContact() {
@@ -170,7 +158,7 @@
     const salutation = String(cachedProfile.salutation || '').trim();
     const phone = normalizePhone(cachedProfile.phone);
     if (!surname || !['mr', 'ms'].includes(salutation) || !/^\+?\d{8,15}$/.test(phone)) {
-      return '會員資料中的姓氏、稱謂或電話尚未完整，請先回會員卡補齊，或改選「本次重新填寫」。';
+      return '會員資料中的姓氏、稱謂或電話尚未完整，請先回會員卡補齊後再預約。';
     }
     return '';
   }
@@ -199,7 +187,7 @@
     const surname = String(cachedProfile.surname || '').trim();
     const label = salutationLabel(cachedProfile.salutation);
     const phone = window.BookingContactPhone.format(cachedProfile.phone);
-    summary.textContent = surname && label && phone ? `${surname}${label}｜${phone}` : '會員預約資料尚未完整，可選擇本次重新填寫。';
+    summary.textContent = surname && label && phone ? `${surname}${label}｜${phone}` : '會員預約資料尚未完整，請回會員卡補齊。';
   }
 
   function setMemberContactMode() {
