@@ -1,0 +1,85 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const { overlapsWithBookingBuffer, localRange } = require('../supabase/functions/_shared/booking-hours.ts');
+
+const mins = (value) => Date.parse('2026-12-12T00:00:00Z') + value * 60_000;
+const range = (start, end) => ({ start: mins(start), end: mins(end) });
+
+test('AC-001: no buffer preserves original overlap semantics and exact boundaries', () => {
+  const booked = range(9 * 60, 10 * 60 + 10); // 09:00–10:10, 70 minutes
+  assert.equal(overlapsWithBookingBuffer(range(10 * 60 + 10, 11 * 60 + 20), booked, 0), false);
+  assert.equal(overlapsWithBookingBuffer(range(10 * 60 + 9, 11 * 60 + 19), booked, 0), true);
+  assert.equal(overlapsWithBookingBuffer(range(7 * 60 + 50, 9 * 60), booked, 0), false);
+});
+
+test('AC-002: 70+10 means a 10-minute gap before and after a booking, not an extended booking', () => {
+  const booked = range(9 * 60, 10 * 60 + 10);
+  assert.equal(overlapsWithBookingBuffer(range(10 * 60 + 19, 11 * 60 + 29), booked, 10), true);
+  assert.equal(overlapsWithBookingBuffer(range(10 * 60 + 20, 11 * 60 + 30), booked, 10), false);
+  assert.equal(overlapsWithBookingBuffer(range(7 * 60 + 40, 8 * 60 + 51), booked, 10), true);
+  assert.equal(overlapsWithBookingBuffer(range(7 * 60 + 40, 8 * 60 + 50), booked, 10), false);
+  assert.deepEqual(booked, range(9 * 60, 10 * 60 + 10), 'buffer must not mutate the stored range');
+});
+
+test('AC-003: after-midnight and neighboring-day ranges use timestamps, not time-only values', () => {
+  const original = localRange('2026-12-31', 23 * 60 + 30, 70);
+  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 50, 70), original, 10), true);
+  assert.equal(overlapsWithBookingBuffer(localRange('2027-01-01', 60, 70), original, 10), false);
+});
+
+test('AC-004: bad buffer values fail closed at the scheduling boundary', () => {
+  for (const invalid of [-1, 121, 0.25, NaN, Infinity, undefined]) {
+    assert.throws(() => overlapsWithBookingBuffer(range(100, 160), range(170, 190), invalid), /INVALID_BOOKING_SLOT_BUFFER/);
+  }
+});
+
+test('AC-005: admin settings and server contract require a separate persisted buffer', () => {
+  const admin = read('admin/booking-panel-core.js');
+  const api = read('supabase/functions/booking-admin-api/index.ts');
+  const member = read('supabase/functions/booking-api/index.ts');
+  assert.match(admin, /id="bookingAdminSlotBufferMinutes" type="number" min="0" max="120" step="1" value="0"/);
+  assert.match(admin, /SETTINGS_INPUT_IDS.*bookingAdminSlotBufferMinutes/);
+  assert.match(admin, /slotBufferMinutes:.*|slotBufferMinutes,/);
+  assert.match(admin, /settings\.slotBufferMinutes \?\? 0/);
+  assert.match(api, /slotBufferMinutes: Number\(row\?\.slot_buffer_minutes \?\? 0\)/);
+  assert.match(api, /save_booking_shared_settings_v11/);
+  assert.match(api, /p_slot_buffer_minutes: slotBufferMinutes/);
+  assert.match(api, /INVALID_BOOKING_SLOT_BUFFER/);
+  assert.match(member, /slotBufferMinutes: Number\(row\?\.slot_buffer_minutes \?\? 0\)/);
+});
+
+test('AC-006: member-only slot APIs use one gap rule, phone booking and persisted durations remain unchanged', () => {
+  const solo = read('supabase/functions/booking-api/index.ts');
+  const group = read('supabase/functions/booking-group-slots-api/index.ts');
+  const legacyGroup = read('supabase/functions/booking-group-api/index.ts');
+  const ui = read('booking/app.js');
+  assert.match(solo, /member \? Number\(settings\.slot_buffer_minutes \?\? 0\) : 0/);
+  assert.match(solo, /overlapsWithBookingBuffer\(candidate, range, slotBufferMinutes\)/);
+  assert.match(group, /overlapsWithBookingBuffer\(candidate, occupied, slotBufferMinutes\)/);
+  assert.match(group, /overlapsWithBookingBuffer\(\{ start: candidate\.start, end: participantEnd \}, occupied, slotBufferMinutes\)/);
+  assert.match(legacyGroup, /overlapsWithBookingBuffer\(candidate,x,slotBufferMinutes\)/);
+  assert.match(legacyGroup, /overlapsWithBookingBuffer\(\{start:candidate\.start,end:localRange/);
+  assert.match(ui, /前後預留 \$\{bufferMinutes\} 分鐘緩衝/);
+  assert.match(solo, /endTime: clockTime\(candidateEnd\)/);
+  assert.doesNotMatch(solo, /p_duration_minutes:.*slotBufferMinutes/);
+  assert.doesNotMatch(group, /totalDurationMinutes:\s*group\.totalDurationMinutes\s*\+\s*slotBufferMinutes/);
+});
+
+test('AC-007: migration covers tenant isolation, new merchants, range, CAS, audit and service-only RPC', () => {
+  const sql = read('supabase/migrations/20261130023300_booking_slot_buffer_minutes.sql');
+  assert.match(sql, /slot_buffer_minutes integer not null default 0/);
+  assert.match(sql, /slot_buffer_minutes between 0 and 120/);
+  assert.match(sql, /platform_private\.business_templates/);
+  assert.match(sql, /install_booking_slot_buffer/);
+  assert.match(sql, /platform_provision_business_before_booking_slot_buffer/);
+  assert.match(sql, /save_booking_shared_settings_v10\(/);
+  assert.match(sql, /p_expected_updated_at/);
+  assert.match(sql, /BOOKING_SLOT_BUFFER_UPDATED/);
+  assert.match(sql, /revoke all on function public\.save_booking_shared_settings_v11/);
+  assert.match(sql, /grant execute on function public\.save_booking_shared_settings_v11[\s\S]+to service_role/);
+});
