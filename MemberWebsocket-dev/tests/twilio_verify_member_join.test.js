@@ -23,6 +23,9 @@ function harness(options = {}) {
   let handler;
   let requests = [];
   let limitAllowed = true;
+  let cooldownResult = { allowed: true, retryAfterSeconds: 120 };
+  let cooldownError = null;
+  const cooldownReservations = [];
   let twilioUnavailable = false;
   let required = options.required !== false;
   let claimedPhone = null;
@@ -58,6 +61,10 @@ function harness(options = {}) {
         return Promise.resolve({ data: { ...member }, error: null });
       }
       if (name === 'consume_api_rate_limit') return Promise.resolve({ data: limitAllowed, error: null });
+      if (name === 'reserve_phone_sms_cooldown') {
+        cooldownReservations.push(args);
+        return Promise.resolve({ data: cooldownResult, error: cooldownError });
+      }
       if (name === 'member_service_minute_totals') return Promise.resolve({ data: [{ member_id: member.id, total_minutes: 0 }], error: null });
       if (name === 'accept_membership_terms_api') {
         const payload = args.p_payload;
@@ -74,6 +81,7 @@ function harness(options = {}) {
       }
       throw new Error('Unexpected RPC: ' + name);
     },
+    schema(name) { assert.equal(name, 'public'); return db; },
     from(table) {
       let row = table === 'members' ? member : table === 'membership_terms' ? terms : null;
       const query = {
@@ -159,7 +167,9 @@ function harness(options = {}) {
     return { status: res.status, body: await res.json() };
   }
   return {
-    call, member, requests,
+    call, member, requests, cooldownReservations,
+    setCooldown(allowed, retryAfterSeconds = 120) { cooldownResult = { allowed, retryAfterSeconds }; },
+    setCooldownUnavailable() { cooldownError = { message: 'RPC unavailable' }; },
     setRateLimit(allowed) { limitAllowed = allowed; },
     setRequired(value) { required = value; },
     setTwilioUnavailable(value) { twilioUnavailable = value; },
@@ -516,3 +526,62 @@ for (const remoteBody of [{ status: 'failed' }, { status: 'blocked' }, [], null]
     assert.equal(h.requests.length, 1, 'paid send never retries');
   });
 }
+
+test('AC-SMS-001: an authorized SMS send returns the authoritative 120-second cooldown', async () => {
+  const h = harness({ provider: 'bird' });
+  const result = await h.call('user.member.phone.send', { phone: join.phone });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.retryAfterSeconds, 120);
+  assert.equal(h.cooldownReservations.length, 1);
+  assert.match(h.cooldownReservations[0].p_member_hash, /^[a-f0-9]{64}$/);
+  assert.match(h.cooldownReservations[0].p_destination_hash, /^[a-f0-9]{64}$/);
+  assert.notEqual(h.cooldownReservations[0].p_member_hash, h.cooldownReservations[0].p_destination_hash);
+  assert.equal(h.requests.length, 1);
+});
+
+test('AC-SMS-002: a denied server cooldown returns a countdown and makes no paid provider request', async () => {
+  const h = harness({ provider: 'bird' });
+  h.setCooldown(false, 240);
+  const result = await h.call('user.member.phone.send', { phone: join.phone });
+  assert.equal(result.status, 429);
+  assert.equal(result.body.error.code, 'PHONE_VERIFY_COOLDOWN');
+  assert.equal(result.body.error.details.retryAfterSeconds, 240);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.member.phone_verified_e164, null);
+});
+
+test('AC-SMS-003: a missing or malformed cooldown RPC fails closed', async () => {
+  const unavailable = harness({ provider: 'bird' });
+  unavailable.setCooldownUnavailable();
+  const failed = await unavailable.call('user.member.phone.send', { phone: join.phone });
+  assert.equal(failed.status, 503);
+  assert.equal(failed.body.error.code, 'PHONE_COOLDOWN_UNAVAILABLE');
+  assert.equal(unavailable.requests.length, 0);
+
+  const malformed = harness({ provider: 'bird' });
+  malformed.setCooldown(true, 0);
+  const bad = await malformed.call('user.member.phone.send', { phone: join.phone });
+  assert.equal(bad.status, 503);
+  assert.equal(malformed.requests.length, 0);
+});
+
+test('AC-SMS-004: cooldown governs resends, never delays validation of an already received code', async () => {
+  const h = harness({ provider: 'bird' });
+  h.setCooldown(false, 120);
+  assert.equal((await h.call('user.member.phone.send', { phone: join.phone })).status, 429);
+  const verified = await h.call('user.member.profile.save', { ...join, otpCode: '123456' });
+  assert.equal(verified.status, 200);
+  assert.equal(h.member.membership_status, 'active');
+  assert.equal(h.requests.length, 1);
+  assert.match(h.requests[0].address, /\/check$/);
+});
+
+test('AC-SMS-005: already verified number does not reserve cooldown or bill SMS again', async () => {
+  const h = harness({ provider: 'bird' });
+  Object.assign(h.member, { phone: join.phone, phone_verified_e164: join.phone, phone_verified_at: '2026-11-01T00:00:00Z' });
+  const result = await h.call('user.member.phone.send', { phone: join.phone });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.alreadyVerified, true);
+  assert.equal(h.cooldownReservations.length, 0);
+  assert.equal(h.requests.length, 0);
+});
