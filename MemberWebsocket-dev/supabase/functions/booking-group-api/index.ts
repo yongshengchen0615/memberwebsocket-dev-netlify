@@ -377,7 +377,8 @@ async function friendBookingContact(s: SupabaseClient, owner: any, memberCode: s
   const surname = asText(f.surname, 40);
   const salutation = asText(f.salutation, 10).toLowerCase();
   const phone = formatBookingPhone(asText(f.phone, 30));
-  if (!surname || !["mr", "ms"].includes(salutation) || !/^09\d{8}$/.test(phone)) {
+  if (!surname || !["mr", "ms"].includes(salutation)
+      || !(/^09\d{8}$/.test(phone) || /^\+[1-9]\d{7,14}$/.test(phone))) {
     throw new ApiError(409, "FRIEND_CONTACT_INCOMPLETE", "好友會員資料不完整，請好友先到會員卡補齊姓氏、稱謂與手機。");
   }
   return { source: "custom", surname, salutation, phone };
@@ -454,14 +455,16 @@ async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
   const g=await normalizeGroup(s,m,body), bookingId=uuid(body.bookingId,"預約"), expected=asText(body.expectedUpdatedAt,80), bookingDate=dateValue(body.bookingDate);
   assertBookingDateWindow(g.cfg,bookingDate);
   if (!expected || !Number.isFinite(Date.parse(expected))) throw new ApiError(400,"INVALID_INPUT","缺少預約版本，請重新整理。");
-  const existing=await s.from("bookings").select("service_recipient_member_id,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
+  const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
   if(existing.error)throw mapDbError(existing.error);
   if(!existing.data)throw new ApiError(404,"BOOKING_NOT_EDITABLE","找不到可修改的預約。");
   // Legacy delegated bookings could contain the creator's custom details.
   // Refresh from the authorized recipient on every edit rather than copying them.
   const c=existing.data.service_recipient_member_id
     ? await friendBookingContact(s,m,"",String(existing.data.service_recipient_member_id))
-    : contact({contactSource:"member"});
+    : existing.data.contact_source === "custom"
+      ? {source:"custom",surname:existing.data.contact_surname,salutation:existing.data.contact_salutation,phone:existing.data.contact_phone}
+      : contact({contactSource:"member"});
   assertOriginalBookingOnlineEditable(existing.data,g.cfg);
   if(existing.data?.service_recipient_member_id && g.participants.length!==1)throw new ApiError(400,"FRIEND_SINGLE_RECIPIENT_REQUIRED","代好友預約只支援單人服務。");
   const benefits=await validateBookingBenefitSelectionLimit(s,body.benefits);
