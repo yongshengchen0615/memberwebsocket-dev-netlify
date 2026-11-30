@@ -47,3 +47,9 @@ test('AC-TICKET-STYLE-003: real user ticket renderer and detail dialog use ticke
   assert.match(html,/event-ticket-ui\.js\?v=[^"]*tier-card=/);
   assert.doesNotMatch(ui,/ticket\.allowedTierKeys\s*\?\s*.*styleKey/,'do not derive tier permissions on client');
 });
+
+test('AC-TICKET-STYLE-006: lightweight DOM adapters without dataset keep existing ticket semantics',()=>{
+  const stub={style:{setProperty(){}},className:'event-ticket'};
+  assert.equal(applyTierCardStyle(stub,{tierStyleKey:'gold'}),stub);
+  assert.equal(applyTierCardStyle(null,{tierStyleKey:'gold'}),null);
+});

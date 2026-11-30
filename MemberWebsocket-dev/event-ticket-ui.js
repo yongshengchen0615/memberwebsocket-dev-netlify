@@ -5,6 +5,8 @@
   // Style identity comes from the server's lowest eligible tier, never the viewer's tier.
   const tierCardStyles = new Set(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
   function applyTierCardStyle(element, ticket = {}) {
+    // Lightweight DOM adapters used for receipts/tests may not implement dataset.
+    if (!element || !element.dataset) return element;
     const styleKey = String(ticket?.tierStyleKey || '');
     if (tierCardStyles.has(styleKey)) element.dataset.tierCardStyle = styleKey;
     else delete element.dataset.tierCardStyle;
