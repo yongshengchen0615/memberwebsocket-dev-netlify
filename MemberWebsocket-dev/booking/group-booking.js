@@ -696,12 +696,21 @@
   }
 
   function missingItemsHint() {
-    if (state.partySize === 1) return state.primaryItems.length ? '' : '請先選擇至少一個預約項目。';
+    if (state.partySize === 1 && !state.primaryItems.length) return '請先選擇至少一個預約項目。';
     const missingExtra = state.extras.slice(0, state.partySize - 1)
       .some((selections) => extraSelectionsToItems(selections).length === 0);
-    return !state.primaryItems.length || missingExtra
-      ? '請先為所有預約者選擇預約項目，再查看可預約時間。'
-      : '';
+    if (state.partySize > 1 && (!state.primaryItems.length || missingExtra)) {
+      return '請先為所有預約者選擇預約項目，再查看可預約時間。';
+    }
+    if (state.requirePrimaryTechnician) {
+      if (!state.primaryTechnicianId || !technicianById(state.primaryTechnicianId)) {
+        return '管理端尚未設定可用的主要技師，請聯繫店家。';
+      }
+      if (!state.participantTechnicians.slice(0, state.partySize).includes(state.primaryTechnicianId)) {
+        return '請先選擇主要技師，再查看可預約時間。';
+      }
+    }
+    return '';
   }
 
   function buildParticipants(primaryItems, strict = false) {
