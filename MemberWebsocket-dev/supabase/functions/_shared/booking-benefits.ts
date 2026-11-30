@@ -24,7 +24,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const empty={data:[],error:null};
   // Member and tier are resolved by the authenticated handler, never the body.
   // Fixed-size batched reads; no ticket issuance, claim or redemption occurs here.
-  const [allPointOffers, events, calendar, eventSettings, pointSettings, pendingPointSelections, pendingSnapshotReceipts, receivedGiftRes, tierSettings] = await Promise.all([
+  const [allPointOffers, events, calendar, eventSettings, pointSettings, pendingPointSelections, pendingSnapshotReceipts, receivedGiftRes, tierSettings, tierPaletteSettings] = await Promise.all([
     loadLatestPointOffers(db, String(member.id), true, true),
     loadLatestEventOffers(db, String(member.id), tier, true, true),
     allowed('calendar')?db.from('calendar_items')
@@ -52,7 +52,11 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     allowed('events')?db.from('event_ticket_transfers')
       .select('claim_id').eq('receiver_member_id', String(member.id)):Promise.resolve(empty),
     db.from('membership_tier_settings')
-      .select('tier_key,style_key,usable_tickets_per_booking'),
+      .select('usable_tickets_per_booking')
+      .eq('tier_key', tier)
+      .maybeSingle(),
+    db.from('membership_tier_settings')
+      .select('tier_key,style_key'),
   ]);
   if (calendar.error) throw calendar.error;
   if (eventSettings.error) throw eventSettings.error;
@@ -61,6 +65,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   if (pendingSnapshotReceipts.error) throw pendingSnapshotReceipts.error;
   if (receivedGiftRes.error) throw receivedGiftRes.error;
   if (tierSettings.error) throw tierSettings.error;
+  if (tierPaletteSettings.error) throw tierPaletteSettings.error;
   const receivedGiftClaimIds = new Set<string>((receivedGiftRes.data || []).map((row: any) => String(row.claim_id || '')));
   // One visible reward per booking; reserve distinct physical IDs internally.
   const points = chooseBookingPointOffers(allPointOffers, pendingPointSelections.data || [], currentBookingId);
@@ -70,7 +75,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     ).filter((selection: any) => selection?.kind === 'event')
       .map((selection: any) => String(selection.id || '')).filter(Boolean)
   );
-  const tierRows = Array.isArray(tierSettings.data) ? tierSettings.data : [];
+  const tierRows = Array.isArray(tierPaletteSettings.data) ? tierPaletteSettings.data : [];
   const tierOrder = ['general', 'silver', 'gold', 'platinum'];
   const tierStyles = new Set(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
   const styleForLowestEligibleTier = (keys: unknown): string => {
@@ -79,7 +84,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     const style = tierRows.find((row: any) => row.tier_key === lowest)?.style_key;
     return tierStyles.has(String(style || '')) ? String(style) : '';
   };
-  const rawTierTicketLimit = Number(tierRows.find((row: any) => row.tier_key === tier)?.usable_tickets_per_booking || 0);
+  const rawTierTicketLimit = Number(tierSettings.data?.usable_tickets_per_booking || 0);
   const tierTicketLimit = Number.isInteger(rawTierTicketLimit) && rawTierTicketLimit >= 1 && rawTierTicketLimit <= 50 ? rawTierTicketLimit : 0;
   const rawEventLimit = Number(eventSettings.data?.max_tickets_per_day ?? 1);
   const eventTicketMaxPerDay = Number.isInteger(rawEventLimit) && rawEventLimit >= 0 && rawEventLimit <= 50 ? rawEventLimit : 1;
