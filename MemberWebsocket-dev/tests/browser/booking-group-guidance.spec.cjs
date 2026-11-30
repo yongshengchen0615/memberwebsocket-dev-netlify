@@ -166,7 +166,7 @@ test('each booking participant retains one tinted surface across nested content 
                   <legend>可選預約項目</legend>
                   <section class="service-info service-type-group service-type-color-0">
                     <strong>身體</strong><div class="service-picker">
-                      <div class="service-choice">身體按摩</div>
+                      <div class="service-choice">身體按摩 <button class="service-add-button" type="button">增加</button></div>
                     </div>
                   </section>
                 </fieldset>
@@ -216,6 +216,11 @@ test('each booking participant retains one tinted surface across nested content 
           accentRgb: getComputedStyle(card).getPropertyValue('--participant-rgb').trim(),
           nested: selectors.map((selector) => ({ selector, color: color(card.querySelector(selector)) })),
           serviceBorder: getComputedStyle(card.querySelector('.service-info.service-type-group')).borderLeftColor,
+          groupTopBorder: getComputedStyle(card.querySelector('.service-info.service-type-group')).borderTopColor,
+          choiceBorder: getComputedStyle(card.querySelector('.service-choice')).borderTopColor,
+          chosenBorder: getComputedStyle(card.querySelector('.selected-service-item')).borderTopColor,
+          actionBackground: color(card.querySelector('.service-add-button')),
+          actionForeground: getComputedStyle(card.querySelector('.service-add-button')).color,
         };
       }));
       expect(surfaces).toHaveLength(10);
@@ -240,7 +245,19 @@ test('each booking participant retains one tinted surface across nested content 
         const competing = surface.nested.filter((entry) => entry.color !== 'rgba(0, 0, 0, 0)');
         expect(competing, `${theme} ${width}px: all participant surfaces must stay unfilled`)
           .toEqual([]);
-        expect(surface.serviceBorder).not.toBe('rgba(0, 0, 0, 0)');
+        // Booking options follow the participant's hue, while only the narrow
+        // service-type left rule retains the category's original accent.
+        const rgbChannels = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+        for (const optionColor of [
+          surface.groupTopBorder, surface.choiceBorder, surface.chosenBorder, surface.actionBackground,
+        ]) {
+          expect(rgbChannels(optionColor), `${theme} ${width}px: booking option mismatches participant palette`)
+            .toEqual(accent);
+        }
+        expect(surface.serviceBorder, 'The category accent must remain separate')
+          .not.toBe(surface.groupTopBorder);
+        expect(surface.actionForeground, 'Action text must use the normal theme foreground')
+          .toBe(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--theme-text').trim() ? getComputedStyle(document.querySelector('.participant-card .participant-technician-field select')).color : getComputedStyle(document.body).color));
       }
     }
   }
