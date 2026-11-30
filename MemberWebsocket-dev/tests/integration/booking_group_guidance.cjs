@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const root = path.join(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'booking/group-booking.js'), 'utf8');
 
-async function setup(initialPartySize = 2) {
+async function setup(initialPartySize = 2, maxPartySize = 3) {
   const dom = new JSDOM(`<!doctype html><html><body>
     <div id="appointmentPanel"><div class="booking-selection-modal-body">
       <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
@@ -30,7 +30,7 @@ async function setup(initialPartySize = 2) {
   w.BookingSystem = {
     request: async (_config, _type, _token, action) => action === 'user.booking.group.bootstrap'
       ? {
-          settings: { maxPartySize: 3, primaryTechnicianId: 'tech-1' },
+          settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
           technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
           bookingGroups: {},
         }
@@ -46,7 +46,7 @@ async function setup(initialPartySize = 2) {
   w.fetch = async () => new Response(JSON.stringify({
     ok: true,
     data: {
-      settings: { maxPartySize: 3, primaryTechnicianId: 'tech-1' },
+      settings: { maxPartySize, primaryTechnicianId: 'tech-1' },
       technicians: [{ technicianId: 'tech-1', name: '主要技師', isActive: true }],
       bookingGroups: {},
     },
@@ -58,10 +58,13 @@ async function setup(initialPartySize = 2) {
     { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
     'member', 'fixture-token', 'user.booking.bootstrap',
   );
-  const party = w.document.getElementById('bookingPartySize');
+  assert.equal(w.document.getElementById('bookingPartySize'), null, 'The dropdown must not return');
+  for (let index = 1; index < initialPartySize; index += 1) {
+    const add = w.document.querySelector('.participant-add-button');
+    assert.ok(add, `Add button available before participant ${index + 1}`);
+    add.click();
+  }
   if (initialPartySize !== 1) {
-    party.value = String(initialPartySize);
-    party.dispatchEvent(new w.Event('change', { bubbles: true }));
     await new Promise(resolve => setTimeout(resolve, 50));
     scrolls.length = 0;
   }
@@ -128,29 +131,27 @@ test('AC-003: a replaced participant card must not cause delayed scrolling', asy
   try {
     const staleCard = f.card(1);
     staleCard.querySelector('summary').click();
-    const party = f.w.document.getElementById('bookingPartySize');
-    party.value = '3';
-    party.dispatchEvent(new f.w.Event('change', { bubbles: true }));
+    f.w.document.querySelector('.participant-add-button').click();
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(staleCard.isConnected, false);
-    assert.equal(f.scrolls.length, 0, 'Stale animation callbacks cannot scroll an unrelated card');
+    assert.equal(f.scrolls.length, 1, 'Only the newly added participant may scroll');
+    assert.equal(f.scrolls[0].element, f.card(2).querySelector('summary'), 'A replaced card cannot scroll');
   } finally {
     f.dom.window.close();
   }
 });
 
-test('AC-004: choosing multiple people initially reveals the first technician selector at the start of the section', async () => {
+test('AC-004: adding a person opens the new card and scrolls to its technician selector', async () => {
   const f = await setup(1);
   try {
     assert.equal(f.scrolls.length, 0, 'One-person bootstrap must not scroll');
-    const party = f.w.document.getElementById('bookingPartySize');
-    party.value = '2';
-    party.dispatchEvent(new f.w.Event('change', { bubbles: true }));
+    f.w.document.querySelector('.participant-add-button').click();
     await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(f.card(0).open, true);
-    assert.equal(f.scrolls.at(-1)?.element, f.card(0).querySelector('summary'));
+    assert.equal(f.card(1).open, true);
+    assert.equal(f.card(0).open, false);
+    assert.equal(f.scrolls.at(-1)?.element, f.card(1).querySelector('summary'));
     assert.equal(f.scrolls.at(-1)?.options?.block, 'start');
-    assert.ok(f.card(0).querySelector('.participant-technician-field'));
+    assert.ok(f.card(1).querySelector('.participant-technician-field'));
   } finally {
     f.dom.window.close();
   }
@@ -169,6 +170,44 @@ test('AC-005: rapid accordion switching only scrolls the currently active partic
     assert.equal(f.scrolls.length, 1, 'Only the final active card may scroll');
     assert.equal(f.scrolls[0].element, firstSummary);
     assert.equal(f.scrolls[0].options.block, 'start');
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('AC-006: actions move beneath the last participant and respect the admin maximum', async () => {
+  const f = await setup(1, 3);
+  try {
+    const root = f.w.document.getElementById('participantCardList');
+    const actions = () => root.querySelector('.participant-count-actions');
+    assert.equal(root.querySelectorAll('.participant-card').length, 1);
+    assert.equal(root.querySelectorAll('.participant-add-button').length, 1);
+    assert.equal(root.querySelectorAll('.participant-remove-button').length, 0);
+    assert.equal(actions().previousElementSibling, f.card(0));
+    root.querySelector('.participant-add-button').click();
+    assert.equal(root.querySelectorAll('.participant-card').length, 2);
+    assert.equal(actions().previousElementSibling, f.card(1));
+    assert.equal(root.querySelectorAll('.participant-add-button').length, 1);
+    assert.equal(root.querySelectorAll('.participant-remove-button').length, 1);
+    root.querySelector('.participant-add-button').click();
+    assert.equal(root.querySelectorAll('.participant-card').length, 3);
+    assert.equal(actions().previousElementSibling, f.card(2));
+    assert.equal(root.querySelector('.participant-add-button'), null, 'Never exceed configured maximum');
+    assert.equal(root.querySelectorAll('.participant-remove-button').length, 1);
+    root.querySelector('.participant-remove-button').click();
+    assert.equal(root.querySelectorAll('.participant-card').length, 2);
+    assert.ok(root.querySelector('.participant-add-button'), 'Add returns below the new final card');
+  } finally {
+    f.dom.window.close();
+  }
+});
+
+test('AC-007: max one person shows no add/remove controls', async () => {
+  const f = await setup(1, 1);
+  try {
+    assert.equal(f.w.document.querySelectorAll('.participant-card').length, 1);
+    assert.equal(f.w.document.querySelector('.participant-add-button'), null);
+    assert.equal(f.w.document.querySelector('.participant-remove-button'), null);
   } finally {
     f.dom.window.close();
   }
