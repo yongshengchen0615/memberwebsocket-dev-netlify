@@ -2754,7 +2754,14 @@
     // Both reviewer surfaces use the same authenticated merchant policy.
     // The form is recreated from the latest booking bootstrap, not cached HTML.
     const policy = state.booking.rejectionSettings;
-    const reasonItems = Array.isArray(policy?.reasons) ? policy.reasons.filter(item => item && item.enabled !== false) : [];
+    // Preserve the existing review behavior during rolling deployments or
+    // against a legacy bootstrap fixture that predates rejectionSettings.
+    const legacyReasons = [
+      { id:'technician_leave', label:'預約中有休假技師', requiresConflictTime:false, hasVacationTechnicians:true },
+      { id:'unrecorded_phone_booking', label:'該時段已被現場人員預約但未登記', requiresConflictTime:true, hasVacationTechnicians:false },
+    ];
+    const reasonItems = Array.isArray(policy?.reasons)
+      ? policy.reasons.filter(item => item && item.enabled !== false) : legacyReasons;
     const reasonTitle = String(policy?.dropdownTitle || '請選擇拒絕原因').trim() || '請選擇拒絕原因';
     const selectedRule = () => reasonItems.find(item => item.id === reason.value);
     els.bookingAdminCrudModalTitle.textContent = '拒絕預約';
