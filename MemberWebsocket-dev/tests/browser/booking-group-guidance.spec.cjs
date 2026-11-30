@@ -155,7 +155,7 @@ test('each booking participant retains one tinted surface across nested content 
     <section id="bookingView">
       <div id="appointmentPanel">
         <div class="participant-card-list">
-          ${[0, 1].map((index) => `
+          ${Array.from({ length: 10 }, (_, index) => `
             <details class="participant-card" data-participant-index="${index}" open>
               <summary>第${index + 1}位預約人</summary>
               <div class="participant-card-body">
@@ -213,15 +213,30 @@ test('each booking participant retains one tinted surface across nested content 
         ];
         return {
           card: color(card),
+          accentRgb: getComputedStyle(card).getPropertyValue('--participant-rgb').trim(),
           nested: selectors.map((selector) => ({ selector, color: color(card.querySelector(selector)) })),
           serviceBorder: getComputedStyle(card.querySelector('.service-info.service-type-group')).borderLeftColor,
         };
       }));
-      expect(surfaces).toHaveLength(2);
-      expect(surfaces[0].card).not.toBe(surfaces[1].card);
+      expect(surfaces).toHaveLength(10);
+      expect(new Set(surfaces.map((surface) => surface.card)).size,
+        `${theme} ${width}px: each booking participant needs an identifiable tint`).toBe(10);
       for (const surface of surfaces) {
         expect(surface.card.startsWith('rgb(') || surface.card.startsWith('rgba(')).toBe(true);
         expect(surface.card).not.toBe('rgb(255, 255, 255)');
+        const alphaText = surface.card.match(/,\\s*([\\d.]+)\\)$/)?.[1];
+        expect(alphaText, `${theme} ${width}px: tint must use transparent RGB`).toBeTruthy();
+        const alpha = Number(alphaText);
+        expect(alpha, 'Card tint should remain visible without dominating the interface')
+          .toBeGreaterThanOrEqual(theme === 'light' ? 0.10 : 0.16);
+        expect(alpha, 'Card tint should be a soft wash instead of a saturated block')
+          .toBeLessThanOrEqual(theme === 'light' ? 0.17 : 0.25);
+        const accent = surface.accentRgb.split(/\\s+/).map(Number);
+        expect(accent).toHaveLength(3);
+        expect(accent.every((channel) => Number.isInteger(channel))).toBe(true);
+        expect(Math.max(...accent) - Math.min(...accent),
+          'Participant accent colors should share a muted, coherent saturation range')
+          .toBeLessThanOrEqual(75);
         const competing = surface.nested.filter((entry) => entry.color !== 'rgba(0, 0, 0, 0)');
         expect(competing, `${theme} ${width}px: all participant surfaces must stay unfilled`)
           .toEqual([]);
