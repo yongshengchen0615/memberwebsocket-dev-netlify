@@ -54,7 +54,18 @@ function buildSlots(holiday = false, configuredGroup = group) {
     slotHasPassed: (date, start) => hours.slotHasPassed(date, start, Date.parse('2026-09-24T00:00:00+08:00')),
     timeOnBusinessDate: hours.timeOnBusinessDate,
   };
-  return vm.runInNewContext(slotSource + '\nslots', context);
+  const actual=vm.runInNewContext(slotSource + '\nslots', context);
+  return (db,member,body)=>{
+    const actor=member||{id:'member-1'};
+    const client=Object.assign(Object.create(db||{}),{
+      async rpc(name,args) {
+        assert.equal(name,'member_booking_tier_privileges');
+        assert.equal(args.p_member_id,actor.id);
+        return {data:{maxOnlineBookingDays:0,minOnlineBookingDays:null},error:null};
+      }
+    });
+    return actual(client,actor,body);
+  };
 }
 
 const range = { earliestBookingDate: '2026-09-28', latestBookingDate: '2026-10-27' };
