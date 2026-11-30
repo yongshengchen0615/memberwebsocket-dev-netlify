@@ -64,6 +64,12 @@
 .booking-benefit.event-ticket[data-tier-card-style].is-selected {
   outline-color: var(--ticket-card-accent);
 }
+/* The ticket page keeps the "open" status green in dark mode; mirror that one
+   event/styles.css status rule without copying the rest of the page stylesheet. */
+html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-tier-card-style] .event-ticket-state.open {
+  color: #a9e9c2;
+  background-color: #163626;
+}
 .booking-benefit.event-ticket[data-tier-card-style] :is(.booking-benefit-condition, .booking-benefit-disabled-reason, .booking-benefit-select) { color: var(--ticket-card-soft); }
 .booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select { border-color: color-mix(in srgb, var(--ticket-card-soft) 35%, transparent); }
 .booking-benefit.event-ticket[data-tier-card-style] .booking-benefit-select input { accent-color: var(--ticket-card-accent); }
