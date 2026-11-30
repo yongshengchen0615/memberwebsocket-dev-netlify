@@ -115,38 +115,6 @@
   }
 
 
-  function installBookingFriendsModal(main) {
-    const bookingFriendsModal = document.createElement('section');
-    bookingFriendsModal.id = 'bookingFriendsModal';
-    bookingFriendsModal.className = 'booking-modal booking-friends-modal hidden';
-    bookingFriendsModal.setAttribute('role', 'dialog');
-    bookingFriendsModal.setAttribute('aria-modal', 'true');
-    bookingFriendsModal.setAttribute('aria-labelledby', 'bookingFriendsTitle');
-    bookingFriendsModal.innerHTML = '<div class="booking-modal-card booking-friends-card"><div class="booking-modal-heading"><div><p class="kicker">My friends</p><h2 id="bookingFriendsTitle">我的好友名單</h2></div><button id="closeBookingFriends" type="button" class="booking-modal-close" aria-label="關閉好友名單">×</button></div><p id="friendListStatus" class="friend-feedback" role="status" aria-live="polite"></p><div id="friendList" class="booking-friends-list"></div><div id="friendReceivedBookings" class="booking-friends-bookings"></div></div>';
-    main.append(bookingFriendsModal);
-    const trigger = el('openBookingFriends');
-    const close = () => {
-      bookingFriendsModal.classList.add('hidden');
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.focus();
-    };
-    trigger.addEventListener('click', () => {
-      if (!profile) return;
-      bookingFriendsModal.classList.remove('hidden');
-      trigger.setAttribute('aria-expanded', 'true');
-      el('closeBookingFriends').focus();
-      status('正在更新好友名單…', 'loading', 'friends');
-      void refresh(false);
-    });
-    el('closeBookingFriends').addEventListener('click', close);
-    bookingFriendsModal.addEventListener('click', event => {
-      if (event.target === bookingFriendsModal) close();
-    });
-    bookingFriendsModal.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.preventDefault(); close(); }
-    });
-  }
-
   function invalidate() {
     pendingCode = '';
     stopScan();
@@ -218,7 +186,7 @@
     panel.hidden = !showRecipient;
     const friendContactNotice = el('bookingFriendContactNotice');
     if (friendContactNotice) friendContactNotice.hidden = !showFriendDetails;
-    for (const id of ['bookingRecipientActions', 'bookingRecipientHelp', 'friendStatus']) {
+    for (const id of ['bookingRecipientHelp', 'friendStatus']) {
       const node = el(id);
       if (node) node.hidden = !showFriendDetails;
     }
@@ -234,7 +202,7 @@
       panel.id = 'friendsPanel';
       panel.className = 'friends-panel booking-recipient';
       panel.hidden = true;
-      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">選擇好友代約</label><div id="bookingRecipientActions" class="booking-recipient-actions" hidden><button id="openBookingFriends" type="button" class="button booking-manage-friends" aria-haspopup="dialog" aria-controls="bookingFriendsModal" aria-expanded="false"><span class="booking-friends-icon" aria-hidden="true">👥</span>管理好友</button><button id="refreshFriends" type="button" class="button button-refresh">更新好友</button></div></div><select id="friendBookingRecipient" aria-describedby="friendStatus bookingFriendContactNotice"><option value="">本人</option></select><details id="bookingRecipientHelp" class="booking-recipient-help" hidden><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="bookingFriendContactNotice" class="friend-feedback" role="status" hidden>好友代約將直接使用好友的會員資料，好友電話不顯示。</p><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite" hidden></p>';
+      panel.innerHTML = '<div class="booking-recipient-heading"><label for="friendBookingRecipient">選擇好友代約</label></div><select id="friendBookingRecipient" aria-describedby="friendStatus bookingFriendContactNotice"><option value="">本人</option></select><details id="bookingRecipientHelp" class="booking-recipient-help" hidden><summary>代好友預約說明</summary><p>好友接受邀請後可代約單人服務。<span data-member-any="points events">票券由建立者選用自己的票券；</span>完成服務後，好友取得正常<span data-member-requires="points">點數與</span>服務分鐘，代約者取得<span data-member-requires="points">每種已設定集點規則的服務類型 1 點及</span>一半服務分鐘（不足 1 分鐘向下取整）。</p></details><p id="bookingFriendContactNotice" class="friend-feedback" role="status" hidden>好友代約將直接使用好友的會員資料，好友電話不顯示。</p><p id="friendStatus" class="friend-feedback" role="status" aria-live="polite" hidden></p>';
       // This warning must stay outside the optional friend selector and collapsed participant cards.
       if (!el('bookingRecipientResetWarning')) {
         const warning = document.createElement('div');
@@ -256,7 +224,6 @@
       const firstTechnician = document.querySelector('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field');
       if (firstTechnician) firstTechnician.insertAdjacentElement('afterend', panel);
       else main.append(panel);
-      installBookingFriendsModal(main);
       el('friendBookingRecipient').addEventListener('change', event => {
         selectedCode = event.target.value;
         setRecipientReviewRequired(false);
@@ -320,7 +287,7 @@
 
     }
 
-    el('refreshFriends').addEventListener('click', () => void refresh());
+    if (!booking) el('refreshFriends').addEventListener('click', () => void refresh());
   }
 
   async function copyInvitationLink() {
@@ -432,7 +399,8 @@
     const panel = el('friendsPanel');
     panel.dataset.state = 'loading';
     panel.setAttribute('aria-busy', 'true');
-    el('refreshFriends').disabled = true;
+    const refreshButton = el('refreshFriends');
+    if (refreshButton) refreshButton.disabled = true;
     if (showLoading) status('正在載入好友…', 'loading', booking ? 'action' : 'friends');
 
     try {
@@ -450,9 +418,6 @@
           select.disabled = true;
           panel.dataset.state = 'ready';
           if (showLoading) status('編輯既有預約，服務對象維持原會員。');
-          if (!el('bookingFriendsModal')?.classList.contains('hidden')) {
-            status('好友名單已更新；既有預約的服務對象不可更換。', 'success', 'friends');
-          }
           syncBookingVisibility();
           return;
         }
@@ -478,23 +443,20 @@
       if (showLoading && !recipientRemoved) {
         status(booking && el('friendBookingRecipient').options.length === 1 ? '目前沒有可代約好友，本次為本人預約。' : '好友資料已更新。', 'success', booking ? 'action' : 'friends');
       }
-      if (booking && !el('bookingFriendsModal')?.classList.contains('hidden')) {
-        status('好友名單已更新。', 'success', 'friends');
-      }
     } catch (error) {
       if (current === generation) {
         panel.dataset.state = 'error';
         status(
-          error?.message || '好友資料載入失敗，請更新好友重試。',
+          error?.message || (booking ? '好友資料載入失敗，請稍後重新開啟預約頁面。' : '好友資料載入失敗，請更新好友重試。'),
           'error',
-          booking && !el('bookingFriendsModal')?.classList.contains('hidden') ? 'friends' : booking ? 'action' : 'friends'
+          booking ? 'action' : 'friends'
         );
       }
     } finally {
       finishFeedback?.();
       loading = false;
       panel.setAttribute('aria-busy', 'false');
-      if (el('refreshFriends')) el('refreshFriends').disabled = false;
+      if (refreshButton) refreshButton.disabled = false;
       if (current !== generation && profile) void refresh(false);
     }
   }
@@ -526,7 +488,6 @@
       syncBookingVisibility();
       window.MemberReferral?.close();
       el('closeMemberFriends')?.click();
-      el('closeBookingFriends')?.click();
       return;
     }
 
@@ -554,7 +515,6 @@
         if (el(id)) el(id).disabled = false;
       }
       if (booking) {
-        el('bookingFriendsModal')?.remove();
         el('friendsPanel')?.remove();
       }
     }
