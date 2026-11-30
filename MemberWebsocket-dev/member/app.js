@@ -218,7 +218,7 @@
   function renderPhoneVerificationControls() {
     els.profilePhoneVerification.classList.toggle('hidden', !state.phoneVerificationRequired);
     if (!state.phoneOtpSending) {
-      window.MemberPhone?.renderSmsCooldownButton(els.profilePhoneSendCodeButton,
+      window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
         state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
     }
     if (!state.profileSaveLocked) {
@@ -233,12 +233,12 @@
       els.profilePhoneCode.value = '';
       showPhoneVerificationMessage('手機號碼已變更，請重新發送驗證碼。');
     }
-    window.MemberPhone?.renderSmsCooldownButton(els.profilePhoneSendCodeButton,
+    window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
       state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
   }
 
   async function sendPhoneVerificationCode() {
-    if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining() > 0) return;
+    if (!state.phoneVerificationRequired || state.phoneOtpSending || window.MemberPhone?.smsCooldownRemaining?.() > 0) return;
     const phone = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) || '';
     if (!phone) return showPhoneVerificationMessage('請先輸入正確且可接收簡訊的手機號碼。');
     state.phoneOtpSending = true;
@@ -247,7 +247,7 @@
     els.profilePhoneSendCodeButton.textContent = '正在發送…';
     try {
       const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.phone.send', { phone });
-      if (result?.sent === true) window.MemberPhone?.rememberSmsCooldown(result.retryAfterSeconds);
+      if (result?.sent === true) window.MemberPhone?.rememberSmsCooldown?.(result.retryAfterSeconds);
       const stillCurrent = window.MemberPhone?.compose(els.profileCountryCode.value, els.profilePhone.value) === phone;
       if (stillCurrent) {
         state.phoneOtpSentTo = phone;
@@ -260,13 +260,13 @@
       }
     } catch (error) {
       if (error?.code === 'PHONE_VERIFY_COOLDOWN') {
-        window.MemberPhone?.rememberSmsCooldown(error?.details?.retryAfterSeconds);
+        window.MemberPhone?.rememberSmsCooldown?.(error?.details?.retryAfterSeconds);
       }
       showPhoneVerificationMessage(error?.message || '驗證碼暫時無法發送，請稍後再試。');
     } finally {
       finishFeedback?.();
       state.phoneOtpSending = false;
-      window.MemberPhone?.renderSmsCooldownButton(els.profilePhoneSendCodeButton,
+      window.MemberPhone?.renderSmsCooldownButton?.(els.profilePhoneSendCodeButton,
         state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
     }
   }
