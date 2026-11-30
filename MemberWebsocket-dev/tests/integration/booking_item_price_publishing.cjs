@@ -220,3 +220,33 @@ test('immediate publication response is published at the controlled transaction 
   assert.equal((await h.resolve(h.a)).priceAmount,700);
  }finally{await h.db.close();}
 });
+
+test('AC-004: a newly provisioned merchant inherits the metadata-only price guard',async()=>{
+ const h=await fixture();
+ const {db,one,actor,a}=h;
+ const s='business_'+'c'.repeat(32);
+ const tenantId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ try{
+  await db.exec('create schema '+s);
+  for(const table of ['admins','booking_services','booking_items','booking_participant_items','booking_audit_events']){
+   await db.exec('create table '+s+'.'+table+' (like public.'+table+' including all)');
+  }
+  await db.query('insert into platform_private.tenants(id,runtime_schema,owner_line_user_id) values($1,$2,$3)',[tenantId,s,actor]);
+  await db.query('insert into '+s+'.admins(line_user_id,status) values($1,$2)',[actor,'active']);
+  await db.query('select public.platform_provision_business($1)',[tenantId]);
+  const installed=await one('select count(*)::int n from pg_trigger where tgrelid=to_regclass($1) and tgname=$2 and not tgisinternal',
+   [s+'.booking_services','booking_prices_a_explicit_amount']);
+  assert.equal(installed.n,1,'new merchant must receive the explicit price writer guard');
+  await db.query('insert into '+s+'.booking_services(id,title,price_amount,service_type) values($1,$2,$3,$4)',[a,'new merchant',500,'original']);
+  await h.publish(a,700,null,crypto.randomUUID(),null,s);
+  const before=await h.resolve(a,s);
+  const headers=JSON.stringify({'x-booking-price-preview':'1','x-booking-price-check':'0'});
+  await db.query("select set_config('request.headers',$1,false)",[headers]);
+  await db.query('update '+s+".booking_services set service_type='renamed' where id=$1",[a]);
+  assert.equal((await one('select price_amount from '+s+'.booking_services where id=$1',[a])).price_amount,500);
+  assert.deepEqual(await h.resolve(a,s),before);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+ }finally{
+  await db.close();
+ }
+});
