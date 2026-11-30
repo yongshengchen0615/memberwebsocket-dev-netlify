@@ -65,6 +65,8 @@ async function setup(initialPartySize = 2, maxPartySize = 3) {
     add.click();
   }
   if (initialPartySize !== 1) {
+    // Restore the fixture's original starting accordion state after inline additions.
+    w.document.querySelector('.participant-card[data-participant-index="0"] summary')?.click();
     await new Promise(resolve => setTimeout(resolve, 50));
     scrolls.length = 0;
   }
