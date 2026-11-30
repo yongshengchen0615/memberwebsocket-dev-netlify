@@ -6,11 +6,12 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 
 test('AC-001: booking server uses lowest eligible tier style for event tickets and activities', () => {
   const source = read('supabase/functions/_shared/booking-benefits.ts');
-  assert.match(source, /select\('tier_key,style_key,usable_tickets_per_booking'\)/);
+  assert.match(source, /select\('tier_key,style_key'\)/);
+  assert.match(source, /select\('usable_tickets_per_booking'\)/);
   assert.match(source, /const lowest = tierOrder\.find\(key => !allowed\.length \|\| allowed\.includes\(key\)\)/);
   assert.match(source, /tierStyleKey: styleForLowestEligibleTier\(offer\.allowedTierKeys\)/);
   assert.match(source, /tierStyleKey: styleForLowestEligibleTier\(item\.allowed_tier_keys\)/);
-  assert.match(source, /tierRows\.find\(\(row: any\) => row\.tier_key === tier\)\?\.usable_tickets_per_booking/);
+  assert.match(source, /tierSettings\.data\?\.usable_tickets_per_booking/);
 });
 
 test('AC-002: booking modal applies the shared membership palette to activities and event tickets', () => {
