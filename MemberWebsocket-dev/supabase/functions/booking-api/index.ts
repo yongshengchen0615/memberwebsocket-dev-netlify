@@ -1237,7 +1237,7 @@ function adminRejectionSettings() {
 }
 function adminRejectionReason(value: unknown) {
   const id = String(value ?? "");
-  const item = adminRejectionSettings().reasons.find((reason) => reason.id === id && reason.enabled !== false);
+  const item = adminRejectionSettings().reasons.find((reason: { id: string; enabled?: boolean }) => reason.id === id && reason.enabled !== false);
   if (!item) throw new ApiError(400, "BOOKING_REJECTION_REASON_REQUIRED", "請選擇目前可用的拒絕預約原因，並重新整理設定。");
   return item;
 }
