@@ -48,6 +48,8 @@ function buildSlots(holiday = false, configuredGroup = group) {
     currentBusinessDate: hours.currentBusinessDate,
     clockTime: hours.clockTime,
     occupiedRange: hours.occupiedRange,
+    overlapsWithBookingBuffer: hours.overlapsWithBookingBuffer,
+    occupiedDatePaddingDays: hours.occupiedDatePaddingDays,
     localRange: hours.localRange,
     slotHasPassed: (date, start) => hours.slotHasPassed(date, start, Date.parse('2026-09-24T00:00:00+08:00')),
     timeOnBusinessDate: hours.timeOnBusinessDate,
@@ -83,6 +85,56 @@ test('group slots retain booking limits on a normally available date', async () 
   assert.equal(result.earliestBookingDate, range.earliestBookingDate);
   assert.equal(result.latestBookingDate, range.latestBookingDate);
   assert.ok(result.slots.length > 0);
+});
+
+
+test('AC-BUF-008: two-day occupancy query catches buffered long-overnight neighbors without changing booking times', async () => {
+  const bookingDate = '2026-10-01';
+  const settings = {
+    ...group.settings, require_primary_technician: false,
+    work_start_time: '00:30:00', work_end_time: '00:00:00',
+    max_end_overrun_minutes: 1439, slot_interval_minutes: 30,
+    slot_buffer_minutes: 120,
+  };
+  const scenarios = [
+    {
+      bookedDate: '2026-09-29',
+      occupied: { id: 'old-phone', start_at: '2026-09-29T23:30:00+08:00', end_at: '2026-09-30T23:29:00+08:00' },
+      duration: 60, startTime: '00:30',
+    },
+    {
+      bookedDate: '2026-10-03',
+      occupied: { id: 'next-phone', start_at: '2026-10-03T00:30:00+08:00', end_at: '2026-10-03T01:00:00+08:00' },
+      duration: 1439, startTime: '23:30',
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const queryDates = {};
+    const db = { from(table) {
+      assert.equal(table, 'bookings', 'optional technician must query only phone occupancy');
+      const builder = {
+        select() { return this; },
+        gte(key, value) { queryDates.first = [key, value]; return this; },
+        lte(key, value) { queryDates.last = [key, value]; return this; },
+        like() { return this; },
+        in() { return this; },
+        then(resolve) {
+          const matches = queryDates.first[1] <= scenario.bookedDate && scenario.bookedDate <= queryDates.last[1];
+          return Promise.resolve({ data: matches ? [scenario.occupied] : [], error: null }).then(resolve);
+        },
+      };
+      return builder;
+    } };
+    const result = await buildSlots(false, {
+      ...group, settings, assignments: [], totalDurationMinutes: scenario.duration,
+    })(db, null, { bookingDate });
+    assert.deepEqual(queryDates.first, ['booking_date', '2026-09-29']);
+    assert.deepEqual(queryDates.last, ['booking_date', '2026-10-03']);
+    assert.equal(result.slots.find(slot => slot.startTime === scenario.startTime)?.available, false);
+    assert.equal(result.slots.find(slot => slot.startTime === scenario.startTime)?.unavailableReason, 'occupied');
+    assert.equal(result.settings.slotBufferMinutes, 120);
+  }
 });
 
 test('optional onsite booking does not reserve or collide with an unselected primary technician', async () => {

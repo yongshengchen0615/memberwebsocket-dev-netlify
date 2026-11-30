@@ -674,9 +674,10 @@
   function renderSlots(slots, previouslySelected, totalDuration) {
     els.slotGrid.replaceChildren();
     const availableCount = slots.filter((slot) => slot.available).length;
+    const bufferMinutes = Number(state.data.settings?.slotBufferMinutes ?? 0);
     els.slotHint.textContent = slots.length
       ? availableCount
-        ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。已被其他預約重疊的時間不可選。`
+        ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。${bufferMinutes > 0 ? `前後預留 ${bufferMinutes} 分鐘緩衝，過近時段不可選。` : '已被其他預約重疊的時間不可選。'}`
         : '這一天目前沒有可容納完整服務時間的時段。'
       : '這一天沒有可預約時段。';
 
@@ -695,7 +696,7 @@
       button.textContent = `${slot.startAt?.slice(0, 10) !== els.bookingDate.value ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== els.bookingDate.value ? '（隔日結束）' : ''}`;
       button.disabled = !slot.available;
       button.setAttribute('aria-pressed', 'false');
-      if (!slot.available) button.title = '這段時間與其他預約重疊、已經過期或超出上班時間';
+      if (!slot.available) button.title = bufferMinutes > 0 ? '此時段可能與其他預約或緩衝時間衝突，也可能已經過期' : '這段時間與其他預約重疊、已經過期或超出上班時間';
       button.addEventListener('click', () => selectSlot(button, slot));
       els.slotGrid.appendChild(button);
       if (slot.available && slot.startTime === previouslySelected) selectSlot(button, slot);

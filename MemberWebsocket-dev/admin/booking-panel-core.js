@@ -37,7 +37,7 @@
     messagesDraftVersion: '',
     messagesSaving: false,
   };
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminSlotBufferMinutes','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
 
@@ -146,6 +146,7 @@
                   <label class="booking-admin-settings-field"><span>開始工作時間</span><input id="bookingAdminStartTime" type="time" step="300" value="09:00" required><small>會員端可選擇的第一個開始時段。</small></label>
                   <label class="booking-admin-settings-field"><span>結束工作時間</span><input id="bookingAdminEndTime" type="time" step="300" value="17:00" required><small>早於開始時間代表隔日結束，例如 14:00–02:00。</small></label>
                   <label class="booking-admin-settings-field"><span>時段切分間隔</span><div class="booking-admin-number-field"><input id="bookingAdminSlotInterval" type="number" min="5" max="120" step="5" value="30" required><span aria-hidden="true">分鐘</span></div><small>可設 5–120 分鐘，服務長度仍依各項目計算。</small></label>
+                   <label class="booking-admin-settings-field"><span>預約緩衝時間</span><div class="booking-admin-number-field"><input id="bookingAdminSlotBufferMinutes" type="number" min="0" max="120" step="1" value="0" required><span aria-hidden="true">分鐘</span></div><small>兩筆預約之間至少保留這段時間；只影響會員端可選時段，不延長服務或預約紀錄。0 代表不限制。</small></label>
                 </div>
                 <label class="booking-admin-settings-field"><span>最多超過結束工作時間</span><div class="booking-admin-number-field"><input id="bookingAdminMaxEndOverrunMinutes" type="number" min="0" max="1439" step="1" value="0" required><span aria-hidden="true">分鐘</span></div><small>0 分鐘代表不可超過。例：19:00 結束工作、設定 30 分鐘，服務最晚可於 19:30 完成；預約仍須在 19:00 前開始。</small></label>
                 <p id="bookingAdminHoursPreview" class="booking-admin-hours-preview" role="status" aria-live="polite"></p>
@@ -389,7 +390,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminSlotBufferMinutes','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -946,6 +947,7 @@
     els.bookingAdminEndTime.value = String(settings.workEndTime || '17:00');
     els.bookingAdminMaxEndOverrunMinutes.value = String(settings.maxEndOverrunMinutes ?? 0);
     els.bookingAdminSlotInterval.value = String(Number(settings.slotIntervalMinutes || 30));
+    els.bookingAdminSlotBufferMinutes.value = String(Number(settings.slotBufferMinutes ?? 0));
     els.bookingAdminAdvanceDays.value = String(Number(settings.minAdvanceDays || 0));
     els.bookingAdminMaxAdvanceDays.value = String(Number(settings.maxAdvanceDays || 0));
     els.bookingAdminPhoneNumber.value = String(settings.phoneBookingNumber || '');
@@ -1167,6 +1169,7 @@
     const maxAdvanceDays = Number(els.bookingAdminMaxAdvanceDays.value);
     const storeServiceMinutes = Number(els.bookingAdminStoreServiceMinutes.value);
     const slotIntervalMinutes = Number(els.bookingAdminSlotInterval.value);
+    const slotBufferMinutes = Number(els.bookingAdminSlotBufferMinutes.value);
     const maxEndOverrunMinutes = Number(els.bookingAdminMaxEndOverrunMinutes.value);
     const workStartTime = els.bookingAdminStartTime.value;
     const workEndTime = els.bookingAdminEndTime.value;
@@ -1178,6 +1181,7 @@
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0)) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
+    if (els.bookingAdminSlotBufferMinutes.value === '' || !Number.isInteger(slotBufferMinutes) || slotBufferMinutes < 0 || slotBufferMinutes > 120) return showMessage(els.bookingAdminSettingsMessage, '預約緩衝時間必須介於 0–120 分鐘。', 'error');
     if (els.bookingAdminMaxEndOverrunMinutes.value === '' || !Number.isInteger(maxEndOverrunMinutes) || maxEndOverrunMinutes < 0 || maxEndOverrunMinutes > 1439) return showMessage(els.bookingAdminSettingsMessage, '最多超過結束工作時間必須介於 0–1439 分鐘。', 'error');
     const snapshotLocations = window.TicketLocationEditors?.snapshot?.get() || [];
     if (els.bookingAdminSnapshotLocationRequired.checked && !snapshotLocations.length) return showMessage(els.bookingAdminSettingsMessage, '請先新增至少一個快照允許地點，才能啟用定位限制。', 'error');
@@ -1195,6 +1199,7 @@
         workEndTime: els.bookingAdminEndTime.value,
         maxEndOverrunMinutes,
         slotIntervalMinutes,
+        slotBufferMinutes,
         minAdvanceDays,
         maxAdvanceDays,
         phoneBookingNumber,

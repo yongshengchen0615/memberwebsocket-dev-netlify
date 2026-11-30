@@ -143,6 +143,7 @@ function settingsClient(row: any, storeService?: any): Json {
     allowEndOverrun: row?.allow_end_overrun === true,
     maxEndOverrunMinutes: Number(row?.max_end_overrun_minutes ?? 0),
     slotIntervalMinutes: Number(row?.slot_interval_minutes || 30),
+    slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
@@ -383,9 +384,14 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   if (body.snapshotLocationRequired === true && snapshotLocations.length === 0) {
     throw new ApiError(400, "SNAPSHOT_LOCATION_NOT_CONFIGURED", "請先設定至少一個允許快照的地點。");
   }
+  const slotBufferMinutes = body.slotBufferMinutes ?? null;
+  if (slotBufferMinutes !== null && (typeof slotBufferMinutes !== "number" || !Number.isInteger(slotBufferMinutes) || slotBufferMinutes < 0 || slotBufferMinutes > 120)) {
+    throw new ApiError(400, "INVALID_BOOKING_SLOT_BUFFER", "預約緩衝時間必須介於 0–120 分鐘。");
+  }
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  const result = await supabase.rpc("save_booking_shared_settings_v10", {
+  const result = await supabase.rpc("save_booking_shared_settings_v11", {
     p_max_end_overrun_minutes: body.maxEndOverrunMinutes ?? null,
+    p_slot_buffer_minutes: slotBufferMinutes,
     p_phone_booking_number: phoneBookingNumber,
     p_snapshot_locations: snapshotLocations,
     p_ticket_booking_required: body.ticketBookingRequired ?? null,
