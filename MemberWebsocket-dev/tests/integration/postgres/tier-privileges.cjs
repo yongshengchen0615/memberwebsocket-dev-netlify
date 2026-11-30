@@ -100,6 +100,8 @@ test('AC-001..008: PG17 migration, merchant blueprint, authorization, CAS and is
     assert.match(fn,/BOOKING_TOO_EARLY/);
     assert.match(fn,/BOOKING_TOO_FAR/);
   });
+  const visibilitySql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261129130000_monthly_tier_privilege_visibility.sql'),'utf8');
+  await h.db.exec(visibilitySql);
   const minimumSql=fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations/20261130062000_tier_min_online_booking_days.sql'),'utf8');
   await h.db.exec(minimumSql);
   await t.test('AC-018: PG17 nullable tier lead time saves atomically, validates and provisions future merchants',async()=>{
