@@ -309,7 +309,7 @@ async function sendPhoneOtp(supabase: SupabaseClient, identity: Identity, member
   }
   // Use the shared public reservation for all tenants; a browser countdown
   // alone cannot prevent concurrent requests or direct calls to this API.
-  const { data: cooldown, error: cooldownError } = await supabase.schema("public").rpc("reserve_phone_sms_cooldown", {
+  const { data: cooldown, error: cooldownError } = await supabase.rpc("reserve_phone_sms_cooldown", {
     p_member_hash: memberHash,
     p_destination_hash: destinationHash,
   });
