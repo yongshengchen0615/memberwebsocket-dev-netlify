@@ -1,4 +1,4 @@
-.group-booking-fieldset{margin:0 0 18px;padding:16px;border:1px solid rgba(34,45,38,.12);border-radius:16px;background:rgba(255,255,255,.66)}.group-booking-fieldset legend{padding:0 6px;font-weight:700}.participant-technician-field{display:grid;gap:6px}.participant-technician-field select{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(34,45,38,.18);border-radius:12px;background:#fff;color:inherit;font:inherit;box-sizing:border-box}.group-booking-rule{margin:10px 0 14px;padding:10px 12px;border-radius:12px;background:rgba(34,45,38,.055);font-size:.9rem;line-height:1.55}.group-booking-rule.error{background:rgba(164,62,62,.08);color:#8d3535}.participant-card-list{display:grid;gap:10px}.participant-card{--participant-rgb:116 97 63;overflow:hidden;border:1px solid rgb(var(--participant-rgb) / .28);border-left:4px solid rgb(var(--participant-rgb) / .78);border-radius:15px;background:rgb(var(--participant-rgb) / .035);min-width:0}.participant-card[data-participant-index="0"]{--participant-rgb:112 91 59}.participant-card[data-participant-index="1"]{--participant-rgb:71 111 142}.participant-card[data-participant-index="2"]{--participant-rgb:169 91 64}.participant-card[data-participant-index="3"]{--participant-rgb:116 91 145}.participant-card[data-participant-index="4"]{--participant-rgb:55 128 113}.participant-card[data-participant-index="5"]{--participant-rgb:157 119 46}.participant-card[data-participant-index="6"]{--participant-rgb:157 82 105}.participant-card[data-participant-index="7"]{--participant-rgb:83 104 124}.participant-card[data-participant-index="8"]{--participant-rgb:48 126 145}.participant-card[data-participant-index="9"]{--participant-rgb:132 78 128}.participant-card[open]{border-color:rgb(var(--participant-rgb) / .46);border-left-color:rgb(var(--participant-rgb) / .92);box-shadow:0 8px 22px rgb(var(--participant-rgb) / .10)}.participant-card>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;cursor:pointer;user-select:none;background:rgb(var(--participant-rgb) / .095)}.participant-card>summary::-webkit-details-marker{display:none}.participant-heading{display:grid;gap:3px;min-width:0}.participant-heading>strong{display:flex;align-items:center;gap:8px;font-size:1rem}.participant-heading>strong::before{content:"";width:9px;height:9px;flex:0 0 9px;border-radius:999px;background:rgb(var(--participant-rgb) / .92);box-shadow:0 0 0 3px rgb(var(--participant-rgb) / .12)}.participant-heading>span{font-size:.84rem;color:rgba(34,45,38,.64);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.participant-chevron{font-size:1.1rem;transition:transform .18s ease}.participant-card[open] .participant-chevron{transform:rotate(180deg)}.participant-card-body{display:grid;gap:14px;padding:0 16px 16px;border-top:1px solid rgb(var(--participant-rgb) / .16);background:rgb(255 255 255 / .74);min-width:0}.participant-technician-field{margin-top:14px}.participant-technician-field>span{font-weight:700}.participant-service-stack{display:grid;gap:14px;min-width:0}.participant-service-stack>.service-picker-fieldset,.participant-service-stack>.selected-service-fieldset,.participant-card-body>.service-picker-fieldset,.participant-card-body>.selected-service-fieldset{margin:0}.group-selection-summary{display:grid;gap:10px}.group-selection-participant{display:grid;gap:3px;padding-bottom:9px;border-bottom:1px solid rgba(34,45,38,.09)}.group-selection-participant strong{font-size:.92rem}.group-selection-participant p,.group-selection-totals p{margin:0;font-size:.88rem;line-height:1.5}.group-selection-totals{display:grid;gap:4px}.group-selection-totals>strong{font-size:.94rem}.group-selection-totals>strong span{font-size:.78rem;font-weight:600;color:rgba(34,45,38,.62)}.group-confirm-summary,.group-history-summary{display:grid;gap:10px;padding:12px 14px;border-radius:12px;background:rgba(34,45,38,.055);margin-bottom:10px}.group-confirm-summary>strong,.group-history-summary>strong{font-size:.95rem}.group-confirm-participant,.group-history-participant{display:grid;gap:4px;padding-top:9px;border-top:1px solid rgba(34,45,38,.09)}.group-confirm-participant p,.group-history-participant p,.group-confirm-summary p,.group-history-summary p{margin:0;font-size:.9rem;line-height:1.5}.group-history-summary{margin-top:10px}@media(max-width:680px){.group-booking-fieldset{padding:13px}.participant-card{border-left-width:5px}.participant-card>summary{padding:13px 14px;background:rgb(var(--participant-rgb) / .13)}.participant-card-body{padding:0 13px 13px}.participant-heading>span{white-space:normal}.group-selection-totals>strong span{display:block;margin-top:2px}}
+.group-booking-fieldset{margin:0 0 18px;padding:16px;border:1px solid rgba(34,45,38,.12);border-radius:16px;background:rgba(255,255,255,.66)}.group-booking-fieldset legend{padding:0 6px;font-weight:700}.participant-technician-field{display:grid;gap:6px}.participant-technician-field select{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(34,45,38,.18);border-radius:12px;background:#fff;color:inherit;font:inherit;box-sizing:border-box}.group-booking-rule{margin:10px 0 14px;padding:10px 12px;border-radius:12px;background:rgba(34,45,38,.055);font-size:.9rem;line-height:1.55}.group-booking-rule.error{background:rgba(164,62,62,.08);color:#8d3535}.participant-card-list{display:grid;gap:10px}.participant-card{--participant-rgb:116 97 63;overflow:hidden;border:1px solid rgb(var(--participant-rgb) / .28);border-left:4px solid rgb(var(--participant-rgb) / .78);border-radius:15px;background:rgb(var(--participant-rgb) / .035);min-width:0}.participant-card[data-participant-index="0"]{--participant-rgb:131 113 94}.participant-card[data-participant-index="1"]{--participant-rgb:88 116 138}.participant-card[data-participant-index="2"]{--participant-rgb:91 128 107}.participant-card[data-participant-index="3"]{--participant-rgb:129 102 123}.participant-card[data-participant-index="4"]{--participant-rgb:142 123 79}.participant-card[data-participant-index="5"]{--participant-rgb:78 123 125}.participant-card[data-participant-index="6"]{--participant-rgb:144 104 96}.participant-card[data-participant-index="7"]{--participant-rgb:99 109 137}.participant-card[data-participant-index="8"]{--participant-rgb:114 129 86}.participant-card[data-participant-index="9"]{--participant-rgb:132 103 116}.participant-card[open]{border-color:rgb(var(--participant-rgb) / .46);border-left-color:rgb(var(--participant-rgb) / .92);box-shadow:0 8px 22px rgb(var(--participant-rgb) / .10)}.participant-card>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;cursor:pointer;user-select:none;background:rgb(var(--participant-rgb) / .095)}.participant-card>summary::-webkit-details-marker{display:none}.participant-heading{display:grid;gap:3px;min-width:0}.participant-heading>strong{display:flex;align-items:center;gap:8px;font-size:1rem}.participant-heading>strong::before{content:"";width:9px;height:9px;flex:0 0 9px;border-radius:999px;background:rgb(var(--participant-rgb) / .92);box-shadow:0 0 0 3px rgb(var(--participant-rgb) / .12)}.participant-heading>span{font-size:.84rem;color:rgba(34,45,38,.64);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.participant-chevron{font-size:1.1rem;transition:transform .18s ease}.participant-card[open] .participant-chevron{transform:rotate(180deg)}.participant-card-body{display:grid;gap:14px;padding:0 16px 16px;border-top:1px solid rgb(var(--participant-rgb) / .16);background:rgb(255 255 255 / .74);min-width:0}.participant-technician-field{margin-top:14px}.participant-technician-field>span{font-weight:700}.participant-service-stack{display:grid;gap:14px;min-width:0}.participant-service-stack>.service-picker-fieldset,.participant-service-stack>.selected-service-fieldset,.participant-card-body>.service-picker-fieldset,.participant-card-body>.selected-service-fieldset{margin:0}.group-selection-summary{display:grid;gap:10px}.group-selection-participant{display:grid;gap:3px;padding-bottom:9px;border-bottom:1px solid rgba(34,45,38,.09)}.group-selection-participant strong{font-size:.92rem}.group-selection-participant p,.group-selection-totals p{margin:0;font-size:.88rem;line-height:1.5}.group-selection-totals{display:grid;gap:4px}.group-selection-totals>strong{font-size:.94rem}.group-selection-totals>strong span{font-size:.78rem;font-weight:600;color:rgba(34,45,38,.62)}.group-confirm-summary,.group-history-summary{display:grid;gap:10px;padding:12px 14px;border-radius:12px;background:rgba(34,45,38,.055);margin-bottom:10px}.group-confirm-summary>strong,.group-history-summary>strong{font-size:.95rem}.group-confirm-participant,.group-history-participant{display:grid;gap:4px;padding-top:9px;border-top:1px solid rgba(34,45,38,.09)}.group-confirm-participant p,.group-history-participant p,.group-confirm-summary p,.group-history-summary p{margin:0;font-size:.9rem;line-height:1.5}.group-history-summary{margin-top:10px}@media(max-width:680px){.group-booking-fieldset{padding:13px}.participant-card{border-left-width:5px}.participant-card>summary{padding:13px 14px;background:rgb(var(--participant-rgb) / .13)}.participant-card-body{padding:0 13px 13px}.participant-heading>span{white-space:normal}.group-selection-totals>strong span{display:block;margin-top:2px}}
 .booking-confirm-ticket-list{margin:2px 0 0;padding-left:20px;color:inherit;font-size:.9rem;line-height:1.55}.booking-confirm-ticket-list li+li{margin-top:3px}@media(max-width:680px){.booking-confirm-ticket-list{padding-left:18px;font-size:.86rem}}
 
 .participant-note-field{display:grid;gap:6px;min-width:0;font-weight:600}.participant-note-field textarea{box-sizing:border-box;width:100%;min-height:76px;resize:vertical;padding:10px 12px;border:1px solid rgba(34,45,38,.2);border-radius:12px;background:#fff;color:inherit;font:inherit;font-weight:400;line-height:1.5}
@@ -14,10 +14,10 @@
 .participant-count-actions .button{flex:1 1 150px;min-height:44px;border-radius:12px;font-weight:700}
 .participant-count-actions .participant-remove-button{border-color:rgba(156,61,49,.4);color:var(--theme-danger-text,#9c3d31)}
 
-/* A participant is one visual surface: the heading, details and service rows
-   share their participant tint. Keep service-type border/heading accents. */
+/* Low-chroma participant palette keeps the whole card calm and readable.
+   A service category remains identifiable by its narrow colored side rule and label. */
 #bookingView .participant-card {
-  --participant-surface: rgb(var(--participant-rgb) / .22);
+  --participant-surface: rgb(var(--participant-rgb) / .16);
   background: var(--participant-surface);
 }
 #bookingView .participant-card > summary,
@@ -28,18 +28,37 @@
 #bookingView .participant-card .participant-note-field textarea {
   background: transparent;
 }
-/* Service-type panels use !important theme colors; preserve their color-coded
-   borders and labels while removing competing white/pastel fill layers. */
-#bookingView .participant-card .service-info.service-type-group,
-#bookingView .participant-card .service-choice,
-#bookingView .participant-card .selected-service-item {
-  background: transparent !important;
+#bookingView .participant-card .participant-heading > span {
+  color: var(--theme-text-muted, #66736d);
 }
-html[data-theme="dark"] #bookingView .participant-card {
-  --participant-surface: rgb(var(--participant-rgb) / .34);
-}
-/* The shared selected-service rule includes html[data-theme] and #bookingView:
-   outrank it explicitly, including its mobile/dark variants. */
+/* Override the shared fieldset and mobile surfaces without affecting another
+   booking dialog; the participant card owns its own coherent base tint. */
 html[data-theme] #bookingView .participant-card .selected-service-fieldset {
   background: transparent;
+}
+/* Service categories keep their original left accent + heading, but broad
+   pastel fills and multi-colored borders no longer compete with each person. */
+html[data-theme] #bookingView .participant-card .service-info.service-type-group {
+  background: transparent !important;
+  border-top-color: rgb(var(--participant-rgb) / .24) !important;
+  border-right-color: rgb(var(--participant-rgb) / .24) !important;
+  border-bottom-color: rgb(var(--participant-rgb) / .24) !important;
+}
+html[data-theme] #bookingView .participant-card :is(.service-choice, .selected-service-item) {
+  background: transparent !important;
+  border-color: rgb(var(--participant-rgb) / .32) !important;
+}
+/* Make the add-item action belong to this person's palette. Keep "remove"
+   using the existing danger color so destructive intent remains unambiguous. */
+html[data-theme] #bookingView .participant-card .service-add-button {
+  background: rgb(var(--participant-rgb) / .18);
+  border-color: rgb(var(--participant-rgb) / .44);
+  color: var(--md-sys-color-on-surface, var(--theme-text, #25362c));
+}
+html[data-theme="dark"] #bookingView .participant-card {
+  --participant-surface: rgb(var(--participant-rgb) / .22);
+}
+html[data-theme="dark"] #bookingView .participant-card .service-add-button {
+  background: rgb(var(--participant-rgb) / .24);
+  border-color: rgb(var(--participant-rgb) / .52);
 }
