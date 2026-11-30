@@ -52,9 +52,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     allowed('events')?db.from('event_ticket_transfers')
       .select('claim_id').eq('receiver_member_id', String(member.id)):Promise.resolve(empty),
     db.from('membership_tier_settings')
-      .select('usable_tickets_per_booking')
-      .eq('tier_key', tier)
-      .maybeSingle(),
+      .select('tier_key,style_key,usable_tickets_per_booking'),
   ]);
   if (calendar.error) throw calendar.error;
   if (eventSettings.error) throw eventSettings.error;
@@ -72,7 +70,16 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     ).filter((selection: any) => selection?.kind === 'event')
       .map((selection: any) => String(selection.id || '')).filter(Boolean)
   );
-  const rawTierTicketLimit = Number(tierSettings.data?.usable_tickets_per_booking || 0);
+  const tierRows = Array.isArray(tierSettings.data) ? tierSettings.data : [];
+  const tierOrder = ['general', 'silver', 'gold', 'platinum'];
+  const tierStyles = new Set(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
+  const styleForLowestEligibleTier = (keys: unknown): string => {
+    const allowed = Array.isArray(keys) ? keys.map(String).filter(key => tierOrder.includes(key)) : [];
+    const lowest = tierOrder.find(key => !allowed.length || allowed.includes(key));
+    const style = tierRows.find((row: any) => row.tier_key === lowest)?.style_key;
+    return tierStyles.has(String(style || '')) ? String(style) : '';
+  };
+  const rawTierTicketLimit = Number(tierRows.find((row: any) => row.tier_key === tier)?.usable_tickets_per_booking || 0);
   const tierTicketLimit = Number.isInteger(rawTierTicketLimit) && rawTierTicketLimit >= 1 && rawTierTicketLimit <= 50 ? rawTierTicketLimit : 0;
   const rawEventLimit = Number(eventSettings.data?.max_tickets_per_day ?? 1);
   const eventTicketMaxPerDay = Number.isInteger(rawEventLimit) && rawEventLimit >= 0 && rawEventLimit <= 50 ? rawEventLimit : 1;
@@ -291,7 +298,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         return {
           kind: 'event', id: offer.eventTicketId, title: offer.title,
           description: offer.description, accent: offer.accent, ticketType: offer.ticketType, quota: offer.quota, claimedCount: offer.claimedCount, usedCount: offer.usedCount,
-          allowedTierKeys: offer.allowedTierKeys, fixedTicketTemplateId: offer.fixedTicketTemplateId,
+          allowedTierKeys: offer.allowedTierKeys, tierStyleKey: styleForLowestEligibleTier(offer.allowedTierKeys), fixedTicketTemplateId: offer.fixedTicketTemplateId,
           subtitle: locked ? visibility.lockReason : !offer.claimId ? '未發放，僅供會員等級預覽' : receivedAsGift ? '好友轉贈票券 · 不限會員階級' : '已發放，尚未使用',
           statusLabel: locked ? '需升級' : usageExhausted ? '活動使用名額已額滿' : reservedForOtherBooking ? '已預約使用，不能重複登記' : reservedInSnapshot ? '快照待審核，不能重複登記' : offer.claimId ? '可使用' : '未發放', startsOn: offer.startsOn, endsOn: offer.endsOn,
           requiresLocation: offer.requiresLocation === true,
@@ -310,6 +317,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
       }),
       ...activities.map((item: any) => ({
         kind: 'calendar', id: item.calendar_item_id, title: item.title,
+        tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
         subtitle: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy).lockReason || '適用於目前會員階級', statusLabel: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy).locked ? '需升級' : '活動進行中',
         startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',
         selectable: false, selectionId: '',
