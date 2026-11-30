@@ -234,16 +234,23 @@ async function fixture(mode) {
     delayNextGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
     await requestStarted;
-    // Loading intentionally blocks click/submit; simulate a rapid form-state
-    // transition via change events instead of bypassing that safety guard.
+    // A pending foreground request disables the controls. Unlike the removed
+    // select's synthetic change event, the new buttons must obey that lock.
+    assert.equal(cards().length, 3);
+    const removeDuringLoading = el('participantCardList').querySelector('.participant-remove-button');
+    assert.ok(removeDuringLoading, 'The last person has a remove control');
+    assert.equal(removeDuringLoading.disabled, true, 'Foreground loading locks changes');
+    removeDuringLoading.click();
+    assert.equal(cards().length, 3, 'A disabled click cannot change the party');
+    releaseGroupSlot();
+    await waitForForegroundIdle();
+    assert.ok(el('slotGrid').querySelector('button'), 'Current completed request restores available slots');
+    // Once idle, the real controls can remove and add a participant. The
+    // newly added participant has no items, so old time choices clear.
     setPartySize(2);
     setPartySize(3);
     assert.equal(el('slotHint').textContent, incompleteHint);
-    assert.equal(el('slotGrid').children.length, 0);
-    releaseGroupSlot();
-    await waitForForegroundIdle();
-    assert.equal(el('slotHint').textContent, incompleteHint, 'Stale response must not replace incomplete selection prompt');
-    assert.equal(el('slotGrid').children.length, 0, 'Stale response must not restore a time button');
+    assert.equal(el('slotGrid').children.length, 0, 'An unfinished party must not retain old slots');
     cards()[1].querySelector('summary').click();
     assertOnlyExpanded(1, 'Returning to second participant closes third');
     assert.match(cards()[1].querySelector('.selected-service-list').textContent, /腳底40/, 'Switching participants keeps previously selected services');
