@@ -38,6 +38,14 @@ for (const theme of ['light', 'dark']) {
           containerWidth: detail.clientWidth,
           background: getComputedStyle(el).backgroundColor,
           noticeBackground: getComputedStyle(document.querySelector('#bookingNotice')).backgroundColor,
+          mutedBackground: (() => {
+            const probe = document.createElement('span');
+            probe.style.backgroundColor = 'var(--theme-surface-muted)';
+            el.appendChild(probe);
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return color;
+          })(),
           borderLeftWidth: parseFloat(getComputedStyle(el).borderLeftWidth),
           titleFont: parseFloat(getComputedStyle(el.querySelector('.booking-availability-title')).fontSize),
         };
@@ -46,7 +54,8 @@ for (const theme of ['light', 'dark']) {
       expect(metrics.font).toBeLessThan(15);
       expect(metrics.lineHeight).toBeGreaterThan(metrics.font);
       expect(metrics.textWidth).toBeLessThanOrEqual(metrics.containerWidth + 1);
-      expect(metrics.background).toBe(metrics.noticeBackground);
+      expect(metrics.background).toBe(metrics.mutedBackground);
+      expect(metrics.background).not.toBe(metrics.noticeBackground);
       expect(metrics.borderLeftWidth).toBe(0);
       expect(metrics.titleFont).toBeLessThan(metrics.font);
       expect(bannerBox.x + bannerBox.width).toBeLessThanOrEqual(width + 1);
