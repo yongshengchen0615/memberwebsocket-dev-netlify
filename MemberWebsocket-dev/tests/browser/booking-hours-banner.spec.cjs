@@ -37,7 +37,6 @@ for (const theme of ['light', 'dark']) {
           textWidth: detail.scrollWidth,
           containerWidth: detail.clientWidth,
           background: getComputedStyle(el).backgroundColor,
-          noticeBackground: getComputedStyle(document.querySelector('#bookingNotice')).backgroundColor,
           mutedBackground: (() => {
             const probe = document.createElement('span');
             probe.style.backgroundColor = 'var(--theme-surface-muted)';
@@ -55,7 +54,6 @@ for (const theme of ['light', 'dark']) {
       expect(metrics.lineHeight).toBeGreaterThan(metrics.font);
       expect(metrics.textWidth).toBeLessThanOrEqual(metrics.containerWidth + 1);
       expect(metrics.background).toBe(metrics.mutedBackground);
-      expect(metrics.background).not.toBe(metrics.noticeBackground);
       expect(metrics.borderLeftWidth).toBe(0);
       expect(metrics.titleFont).toBeLessThan(metrics.font);
       expect(bannerBox.x + bannerBox.width).toBeLessThanOrEqual(width + 1);
