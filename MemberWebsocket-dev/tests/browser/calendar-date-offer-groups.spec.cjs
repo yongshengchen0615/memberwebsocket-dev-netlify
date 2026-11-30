@@ -86,7 +86,7 @@ test.beforeAll(async () => {
     const selected = cases[url.searchParams.get('case')] || cases.mixed;
     const fixture = JSON.stringify(selected).replace(/</g, '\\u003c');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end('<!doctype html><html lang="zh-Hant"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/calendar/styles.css"><link rel="stylesheet" href="/calendar/mobile-type-badges.css"></head><body><div id="app" class="app-shell">'
+    res.end('<!doctype html><html lang="zh-Hant"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--theme-surface:#fff;--theme-surface-muted:#e6e8ea;--theme-disabled-text:#606870}</style><link rel="stylesheet" href="/calendar/styles.css"><link rel="stylesheet" href="/calendar/mobile-type-badges.css"></head><body><div id="app" class="app-shell">'
       + ids.filter(id => !['calendarView','calendarGrid','calendarDetailModal','closeCalendarDetailButton','calendarDetailTitle','calendarDetailDate','calendarDetailItems'].includes(id))
           .map(id => '<div id="' + id + '"></div>').join('')
       + '<main id="calendarView"><section id="calendarGrid" class="calendar-grid"></section></main>'
@@ -121,7 +121,7 @@ async function open(page, which) {
   });
   await page.goto(secureOrigin + '/calendar/?case=' + which);
   await expect(page.locator('#calendarView')).toBeVisible();
-  if (which !== 'hidden') {
+  if (which !== 'hidden' && which !== 'holiday') {
     await page.locator('[data-calendar-date="2026-12-12"]').click();
     await expect(page.locator('#calendarDetailModal')).toBeVisible();
   }
@@ -154,14 +154,32 @@ for (const width of [320, 390, 1280]) {
   });
 }
 
-test('holiday remains exclusive and no unusable actions appear', async ({page}) => {
-  await open(page, 'holiday');
-  await expect(page.locator('.calendar-detail-group.notice')).toContainText('技師休假');
-  await expect(page.locator('.calendar-detail-group.available')).toHaveCount(0);
-  await expect(page.locator('.calendar-detail-group.locked')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#calendarDetailModal')).toBeHidden();
-});
+for (const width of [320, 390, 1280]) {
+  test('holiday stays grey, non-interactive and never exposes same-day offers at ' + width + 'px', async ({page}, info) => {
+    await page.setViewportSize({ width, height:800 });
+    await open(page, 'holiday');
+    const holidayDay = page.locator('#calendarGrid .calendar-day.is-holiday');
+    await expect(holidayDay).toHaveCount(1);
+    await expect(holidayDay).toHaveText('12');
+    await expect(holidayDay).toHaveAttribute('aria-label', /休假日/);
+    await expect(page.locator('#calendarGrid [data-calendar-date="2026-12-12"]')).toHaveCount(0);
+    await expect(page.locator('#calendarGrid .calendar-item')).toHaveCount(0);
+    await expect(page.locator('.calendar-detail-group.notice')).toHaveCount(0);
+    await expect(page.locator('#calendarDetailModal')).toBeHidden();
+    const rendered = await holidayDay.evaluate(el => ({
+      tag: el.tagName,
+      cursor: getComputedStyle(el).cursor,
+      background: getComputedStyle(el).backgroundColor,
+      normalBackground: getComputedStyle(document.querySelector('#calendarGrid .calendar-day:not(.is-holiday)')).backgroundColor,
+      dayNumberBackground: getComputedStyle(el.querySelector('.day-number')).backgroundColor
+    }));
+    expect(rendered.tag).toBe('ARTICLE');
+    expect(rendered.cursor).toBe('default');
+    expect(rendered.background).not.toBe(rendered.normalBackground);
+    expect(rendered.dayNumberBackground).toBe('rgba(0, 0, 0, 0)');
+    await page.screenshot({path:info.outputPath('holiday-grey-'+width+'.png')});
+  });
+}
 
 test('locked-only dates are visible and hidden items are not invented by the client', async ({page}) => {
   await open(page, 'locked');
