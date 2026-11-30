@@ -285,3 +285,19 @@ test('AC-006: service-type RPC installer removes obsolete group snapshot UPDATE 
   assert.equal(await read(),after,'installer must be idempotent');
  }finally{await db.close();}
 });
+
+test('AC-007: stale quote is rejected before direct price update guard',async()=>{
+ const h=await fixture();const {db,a,tenant:s}=h;
+ try{
+  const stale=await h.resolve(a);
+  await h.publish(a,700);
+  await h.quote([{serviceId:a,...stale}]);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_CHANGED/);
+  await h.quote([{serviceId:a,...await h.resolve(a)}]);
+  await assert.rejects(db.query('update '+s+'.booking_services set price_amount=500 where id=$1',[a]),/BOOKING_PRICE_USE_PUBLISHING/);
+  const effective=await h.resolve(a);
+  await db.query('update '+s+'.booking_services set title=$1,price_amount=$2 where id=$3',['metadata only with valid quote',effective.priceAmount,a]);
+  assert.equal((await h.one('select price_amount from '+s+'.booking_services where id=$1',[a])).price_amount,500);
+  assert.equal((await h.resolve(a)).priceAmount,700);
+ }finally{await db.close();}
+});
