@@ -54,6 +54,7 @@ module.exports=async(options={})=>{
  if(migration)await db.exec(migration);
  for(const name of fs.readdirSync(dir).filter(x=>x.endsWith('_booking_immediate_price_publication_status.sql')))await db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
  for(const name of fs.readdirSync(dir).filter(x=>x.endsWith('_booking_price_metadata_update_guard.sql')))await db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
+ for(const name of fs.readdirSync(dir).filter(x=>x.endsWith('_booking_type_rename_participant_snapshot_compat.sql')))await db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
  const one=async(sql,args=[]) =>(await db.query(sql,args)).rows[0];
  const resolve=async(id,s=tenant)=>(await one(`select ${s}.booking_price_resolve($1) value`,[id])).value;
  const publish=async(id,price,time=null,request=crypto.randomUUID(),version=null,s=tenant)=>{
