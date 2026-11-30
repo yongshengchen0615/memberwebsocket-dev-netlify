@@ -7,6 +7,7 @@
   let cardOpenRecorded = false;
   let bootInFlight = false;
   let bootGeneration = 0;
+  let retryNeedsFreshLogin = false;
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
@@ -15,7 +16,10 @@
     window.MemberSystem.bindDialogKeyboard();
     ['app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'retryButton', 'profileSetupView', 'profileForm', 'profileBirthday', 'profileBirthdayDisplay', 'profileBirthdayPickerButton', 'profileBirthdayPickerModal', 'profileBirthdayPickerTitle', 'closeProfileBirthdayPicker', 'cancelProfileBirthdayPicker', 'confirmProfileBirthdayPicker', 'profileBirthdayPickerMessage', 'profileBirthdayYear', 'profileBirthdayMonth', 'profileBirthdayDay', 'profileCountryCode', 'profilePhone', 'profilePhoneVerification', 'profilePhoneSendCodeButton', 'profilePhoneCode', 'profilePhoneVerificationMessage', 'profileFormMessage', 'joinTermsSummary', 'joinTermsTitle', 'joinTermsBody', 'joinTermsAccepted', 'termsRenewView', 'renewTermsForm', 'renewTermsSummary', 'renewTermsTitle', 'renewTermsBody', 'renewTermsAccepted', 'renewTermsMessage', 'renewTermsButton', 'saveProfileButton', 'refreshProfileButton', 'memberView', 'memberPass', 'brandName', 'displayName', 'memberStatus', 'memberInitial', 'memberName', 'memberTier', 'joinedAt', 'memberBirthday', 'memberPhone', 'membershipProgress'].forEach((id) => { els[id] = document.getElementById(id); });
     // Retry a failed read without a redundant config fetch or LIFF sign-in.
-    els.retryButton.addEventListener('click', () => { void boot(); });
+    els.retryButton.addEventListener('click', () => {
+      if (retryNeedsFreshLogin) return window.location.reload();
+      void boot();
+    });
     els.refreshProfileButton.addEventListener('click', () => window.location.reload());
     els.profileForm.addEventListener('submit', saveProfile);
     els.profilePhoneSendCodeButton.addEventListener('click', sendPhoneVerificationCode);
@@ -116,7 +120,8 @@
     } catch (error) {
       stopLoginProgress();
       // Never reuse credentials after an explicit identity/scope denial.
-      if (['AUTH_REQUIRED', 'AUTH_INVALID', 'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'REQUEST_SCOPE_CHANGED'].includes(error?.code)) {
+      retryNeedsFreshLogin = ['AUTH_REQUIRED', 'AUTH_INVALID', 'SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED', 'REQUEST_SCOPE_CHANGED', 'SYSTEM_MAINTENANCE'].includes(error?.code);
+      if (retryNeedsFreshLogin) {
         state.idToken = '';
         state.config = null;
       }
