@@ -81,3 +81,23 @@ test('AC-005: legacy single-booking API cannot override authenticated member con
   assert.match(legacyApi, /const contact = requestContact\(\{ contactSource: "member" \}\);/);
   assert.doesNotMatch(legacyApi, /const contact = requestContact\(body\);/);
 });
+
+test('AC-006: delegated member LINE notices are redacted only for the verified recipient, not administrators', () => {
+  const root = path.join(bookingDir, '..', 'supabase/functions');
+  const dispatcher = fs.readFileSync(path.join(root, 'booking-line-notifications/index.ts'), 'utf8');
+  const delivery = fs.readFileSync(path.join(root, 'booking-line-notifications/delivery.ts'), 'utf8');
+  assert.match(dispatcher, /service_recipient_member_id/);
+  assert.match(dispatcher, /redactFriendPhone:/);
+  assert.match(delivery, /redactFriendPhone\?: boolean/);
+  assert.match(delivery, /job\.channel === 'member' && job\.redactFriendPhone === true/);
+});
+
+test('AC-007: international phones and legacy non-friend snapshots remain usable', () => {
+  const group = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-group-api/index.ts'), 'utf8');
+  assert.match(group, /\^\\\+\[1-9\]\\d\{7,14\}\$/);
+  const update = group.slice(group.indexOf('async function updateBooking('), group.indexOf('async function adminBootstrap('));
+  assert.match(update, /contact_source/);
+  assert.match(update, /contact_surname/);
+  assert.match(update, /contact_phone/);
+  assert.match(update, /existing\.data\.contact_source === "custom"/);
+});
