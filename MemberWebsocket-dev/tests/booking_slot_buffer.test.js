@@ -77,7 +77,7 @@ test('AC-006: member-only slot APIs use one gap rule, phone booking and persiste
 });
 
 test('AC-007: migration covers tenant isolation, new merchants, range, CAS, audit and service-only RPC', () => {
-  const sql = read('supabase/migrations/20261130023300_booking_slot_buffer_minutes.sql');
+  const sql = read('supabase/migrations/20261130023350_booking_slot_buffer_minutes_20261130.sql');
   assert.match(sql, /slot_buffer_minutes integer not null default 0/);
   assert.match(sql, /slot_buffer_minutes between 0 and 120/);
   assert.match(sql, /platform_private\.business_templates/);

@@ -27,7 +27,7 @@ test('AC-002 admin phone is part of draft detection, validation, save, readback'
   assert.match(adminApi,/phoneBookingNumber: String\(row\?\.phone_booking_number \|\| ""\)/);
   // v11 delegates to v10, v9 and v8; phone validation and CAS remain in the original chain.
   assert.match(adminApi,/save_booking_shared_settings_v11/);
-  assert.match(read('supabase/migrations/20261130023300_booking_slot_buffer_minutes.sql'),/save_booking_shared_settings_v10\(/);
+  assert.match(read('supabase/migrations/20261130023350_booking_slot_buffer_minutes_20261130.sql'),/save_booking_shared_settings_v10\(/);
   assert.match(read('supabase/migrations/20261108210000_booking_end_overrun_minutes.sql'),/save_booking_shared_settings_v9\(/);
   assert.match(read('supabase/migrations/20261108173000_booking_allow_end_overrun.sql'),/save_booking_shared_settings_v8\(/);
   assert.match(adminApi,/p_phone_booking_number: phoneBookingNumber/);
