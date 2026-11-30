@@ -25,6 +25,7 @@ export type Job = {
   frontdeskCanReview?: boolean;
   frontdeskUri?: string;
   frontdeskDirectCancellation?: boolean;
+  redactFriendPhone?: boolean;
 };
 export type Delivery = { accepted: boolean; retryable: boolean; status: number | null; lineRequestId: string };
 
@@ -671,8 +672,11 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   // Normalize only phone display rows before any member/admin/frontdesk Flex parser.
   // Do not change the stored outbox event, member profile or delivery recipient.
   const phoneFormattedText = formatBookingLinePhoneFields(job.message_text, formatBookingPhone);
-  const visibleText = job.channel === 'admin' ? phoneFormattedText :
-    phoneFormattedText.replace(/^(?:預約編號|原預約編號|新增預約編號|訂單編號)[：:][^\r\n]*(?:\r?\n|$)/gm, '');
+  const recipientSafeText = job.channel === 'member' && job.redactFriendPhone === true
+    ? phoneFormattedText.replace(/^[ \t]*(?:電話|聯絡電話|聯絡手機|手機號碼|手機)[：:][^\r\n]*(?:\r?\n|$)/gm, '')
+    : phoneFormattedText;
+  const visibleText = job.channel === 'admin' ? recipientSafeText :
+    recipientSafeText.replace(/^(?:預約編號|原預約編號|新增預約編號|訂單編號)[：:][^\r\n]*(?:\r?\n|$)/gm, '');
   const parsed = parseBookingMessage(visibleText);
   // Presentation only: the trusted frontdesk mode never changes the stored event.
   // The event key distinguishes an actual cancellation from an older pending

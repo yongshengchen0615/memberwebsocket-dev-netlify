@@ -30,13 +30,14 @@ test('AC-002 booking formatter loads before member contact and group booking scr
   assert.ok(formatter !== -1 && formatter < contact && contact < group);
 });
 
-test('AC-003 member profile, custom booking, edits and group bookings use local phone formatter', () => {
+test('AC-003 member contact and legacy booking edits format phone while friend phone stays server-owned', () => {
   const contact = read('booking/contact-details.js');
   const group = read('booking/group-booking.js');
   assert.match(contact, /const phone = window\.BookingContactPhone\.format\(cachedProfile\.phone\)/);
-  assert.match(contact, /contactPhone: window\.BookingContactPhone\.format\(phone\)/);
   assert.match(contact, /window\.BookingContactPhone\.format\(booking\.contactPhone/);
-  assert.match(group, /contactPhone: window\.BookingContactPhone\.format\(/);
+  assert.match(contact, /return \{ contactSource: 'member' \}/);
+  assert.match(group, /contactSource: 'member'/);
+  assert.doesNotMatch(group, /contactPhone: window\.BookingContactPhone\.format\(document\.getElementById/);
 });
 
 test('AC-004 booking APIs normalize Taiwan mobile on write and on read without changing other countries', () => {
@@ -49,5 +50,6 @@ test('AC-004 booking APIs normalize Taiwan mobile on write and on read without c
   assert.match(contact, /formatBookingPhone\(asText\(row\.contact_phone/);
   assert.match(contact, /formatBookingPhone\(asText\(member\.phone/);
   assert.match(group, /phone:formatBookingPhone\(asText\(body\.contactPhone/);
-  assert.match(group, /contactPhone:formatBookingPhone\(r\.contact_phone/);
+  assert.match(group, /formatBookingPhone\(asText\(f\.phone/);
+  assert.match(group, /contactPhone:r\.service_recipient_member_id \? "" : formatBookingPhone\(r\.contact_phone/);
 });

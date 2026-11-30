@@ -950,3 +950,17 @@ Deno.test('AC-006: administrator copy booking action is disabled only for config
   assert(JSON.stringify(legacy).includes('複製預約內容'),
     'legacy administrator copy action must remain');
 });
+
+Deno.test('AC-006: delegated member notifications never disclose friend phones in LINE Flex cards', () => {
+  const phone = '+886912345678';
+  for (const title of ['預約申請','預約提醒','預約未通過','預約取消','確認修改預約','拒絕修改預約','預約完成']) {
+    const message_text = ['【' + title + '】','預約人：朋友','日期：2026/11/30','時段：10:00–11:00',
+      '電話：' + phone,'聯絡電話：' + phone,'預約項目：身體60'].join('\n');
+    const member = buildBookingFlexMessage({...sampleJob,channel:'member',redactFriendPhone:true,message_text});
+    const serialized = JSON.stringify(member);
+    assert(!serialized.includes(phone) && !serialized.includes('0912345678'), title + ' must not expose delegated phone');
+    assert(member.altText.includes(title),title + ' keeps notice purpose');
+    const admin = buildBookingFlexMessage({...sampleJob,channel:'admin',redactFriendPhone:true,message_text});
+    assert(JSON.stringify(admin).includes('0912345678'),title + ' admin must retain contact');
+  }
+});

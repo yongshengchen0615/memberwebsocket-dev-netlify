@@ -51,7 +51,8 @@ async function handleMemberWrite(supabase: any, identity: Identity, member: any,
   const startTime = normalizeTime(body.startTime);
   const items = normalizeItems(body.items);
   const memberNote = asText(body.memberNote, 500);
-  const contact = requestContact(body);
+  // Contact data comes from the authenticated member; client-provided overrides are ignored.
+  const contact = requestContact({ contactSource: "member" });
   const reminderEnabled = body.reminderEnabled === undefined ? false : body.reminderEnabled;
   const reminderTime = body.reminderTime === undefined ? "18:00" : body.reminderTime;
   if (typeof reminderEnabled !== "boolean" || typeof reminderTime !== "string"
