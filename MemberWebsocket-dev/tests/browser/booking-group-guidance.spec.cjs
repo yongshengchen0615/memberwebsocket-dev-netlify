@@ -221,6 +221,7 @@ test('each booking participant retains one tinted surface across nested content 
           chosenBorder: getComputedStyle(card.querySelector('.selected-service-item')).borderTopColor,
           actionBackground: color(card.querySelector('.service-add-button')),
           actionForeground: getComputedStyle(card.querySelector('.service-add-button')).color,
+          cardForeground: getComputedStyle(card).color,
         };
       }));
       expect(surfaces).toHaveLength(10);
@@ -247,7 +248,7 @@ test('each booking participant retains one tinted surface across nested content 
           .toEqual([]);
         // Booking options follow the participant's hue, while only the narrow
         // service-type left rule retains the category's original accent.
-        const rgbChannels = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+        const rgbChannels = (value) => (value.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
         for (const optionColor of [
           surface.groupTopBorder, surface.choiceBorder, surface.chosenBorder, surface.actionBackground,
         ]) {
@@ -256,8 +257,8 @@ test('each booking participant retains one tinted surface across nested content 
         }
         expect(surface.serviceBorder, 'The category accent must remain separate')
           .not.toBe(surface.groupTopBorder);
-        expect(surface.actionForeground, 'Action text must use the normal theme foreground')
-          .toBe(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--theme-text').trim() ? getComputedStyle(document.querySelector('.participant-card .participant-technician-field select')).color : getComputedStyle(document.body).color));
+        expect(surface.actionForeground, 'Action text must match the participant foreground')
+          .toBe(surface.cardForeground);
       }
     }
   }
