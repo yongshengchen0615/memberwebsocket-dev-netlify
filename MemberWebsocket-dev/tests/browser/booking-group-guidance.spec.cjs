@@ -148,3 +148,85 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await expect(second.locator('.participant-item-warning')).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+
+test('each booking participant retains one tinted surface across nested content on mobile and desktop', async ({ page }) => {
+  await page.setContent(`<!doctype html><html lang="zh-Hant" data-theme="light"><body>
+    <section id="bookingView">
+      <div id="appointmentPanel">
+        <div class="participant-card-list">
+          ${[0, 1].map((index) => `
+            <details class="participant-card" data-participant-index="${index}" open>
+              <summary>第${index + 1}位預約人</summary>
+              <div class="participant-card-body">
+                <label class="participant-technician-field">預約技師
+                  <select><option>現場安排</option></select>
+                </label>
+                <fieldset class="service-picker-fieldset">
+                  <legend>可選預約項目</legend>
+                  <section class="service-info service-type-group service-type-color-0">
+                    <strong>身體</strong><div class="service-picker">
+                      <div class="service-choice">身體按摩</div>
+                    </div>
+                  </section>
+                </fieldset>
+                <fieldset class="selected-service-fieldset">
+                  <legend>目前選擇</legend>
+                  <div class="selected-service-item">已選按摩</div>
+                </fieldset>
+                <label class="participant-note-field">個別備註
+                  <textarea aria-label="個別備註"></textarea>
+                </label>
+              </div>
+            </details>`).join('')}
+        </div>
+      </div>
+    </section>
+  </body></html>`);
+  // The real booking page loads these sheets in this relative order. Later
+  // global theme/mobile rules must not bring back white participant panels.
+  for (const sheet of [
+    'booking/styles.css',
+    'booking/member-booking-format.css',
+    'booking/group-booking.css',
+    'theme.css',
+    'experience.css',
+    'booking/booking-mobile.css',
+  ]) await page.addStyleTag({ content: read(sheet) });
+
+  for (const theme of ['light', 'dark']) {
+    await page.locator('html').evaluate((node, value) => { node.dataset.theme = value; }, theme);
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      const surfaces = await page.locator('.participant-card').evaluateAll((cards) => cards.map((card) => {
+        const color = (node) => getComputedStyle(node).backgroundColor;
+        const selectors = [
+          'summary',
+          '.participant-card-body',
+          '.service-picker-fieldset',
+          '.selected-service-fieldset',
+          '.service-info.service-type-group',
+          '.service-choice',
+          '.selected-service-item',
+          '.participant-technician-field select',
+          '.participant-note-field textarea',
+        ];
+        return {
+          card: color(card),
+          nested: selectors.map((selector) => ({ selector, color: color(card.querySelector(selector)) })),
+          serviceBorder: getComputedStyle(card.querySelector('.service-info.service-type-group')).borderLeftColor,
+        };
+      }));
+      expect(surfaces).toHaveLength(2);
+      expect(surfaces[0].card).not.toBe(surfaces[1].card);
+      for (const surface of surfaces) {
+        expect(surface.card.startsWith('rgb(') || surface.card.startsWith('rgba(')).toBe(true);
+        expect(surface.card).not.toBe('rgb(255, 255, 255)');
+        const competing = surface.nested.filter((entry) => entry.color !== 'rgba(0, 0, 0, 0)');
+        expect(competing, `${theme} ${width}px: all participant surfaces must stay unfilled`)
+          .toEqual([]);
+        expect(surface.serviceBorder).not.toBe('rgba(0, 0, 0, 0)');
+      }
+    }
+  }
+});

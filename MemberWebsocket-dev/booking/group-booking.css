@@ -13,3 +13,33 @@
 .participant-count-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:2px}
 .participant-count-actions .button{flex:1 1 150px;min-height:44px;border-radius:12px;font-weight:700}
 .participant-count-actions .participant-remove-button{border-color:rgba(156,61,49,.4);color:var(--theme-danger-text,#9c3d31)}
+
+/* A participant is one visual surface: the heading, details and service rows
+   share their participant tint. Keep service-type border/heading accents. */
+#bookingView .participant-card {
+  --participant-surface: rgb(var(--participant-rgb) / .22);
+  background: var(--participant-surface);
+}
+#bookingView .participant-card > summary,
+#bookingView .participant-card .participant-card-body,
+#bookingView .participant-card .service-picker-fieldset,
+#bookingView .participant-card .selected-service-fieldset,
+#bookingView .participant-card .participant-technician-field select,
+#bookingView .participant-card .participant-note-field textarea {
+  background: transparent;
+}
+/* Service-type panels use !important theme colors; preserve their color-coded
+   borders and labels while removing competing white/pastel fill layers. */
+#bookingView .participant-card .service-info.service-type-group,
+#bookingView .participant-card .service-choice,
+#bookingView .participant-card .selected-service-item {
+  background: transparent !important;
+}
+html[data-theme="dark"] #bookingView .participant-card {
+  --participant-surface: rgb(var(--participant-rgb) / .34);
+}
+/* The shared selected-service rule includes html[data-theme] and #bookingView:
+   outrank it explicitly, including its mobile/dark variants. */
+html[data-theme] #bookingView .participant-card .selected-service-fieldset {
+  background: transparent;
+}
