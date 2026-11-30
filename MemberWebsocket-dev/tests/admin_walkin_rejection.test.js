@@ -120,3 +120,18 @@ test('AC-ADM-WALKIN-010: no service selection is required for admin walk-in; pai
  // require at least one real selected item.
  assert.match(api,/if \(!rawItems\.length \|\| rawItems\.length > 20\) throw new ApiError\(400, "INVALID_BOOKING_ITEMS"/);
 });
+
+test('AC-OPS-001..004: only privileged, transaction-scoped PHONE registration bypasses online window',()=>{
+ const migration=read('supabase/migrations/20261130143000_authorized_phone_booking_window.sql');
+ assert.match(migration,/authorized_phone_booking_request_id/);
+ assert.match(migration,/new\.member_id IS NULL/);
+ assert.match(migration,/new\.service_id = '00000000-0000-4000-8000-000000000010'::uuid/);
+ assert.match(migration,/new\.contact_source = 'custom'/);
+ assert.match(migration,/current_setting\('app\.authorized_phone_booking_request_id', true\) = new\.request_id/);
+ assert.match(migration,/set_config\('app\.authorized_phone_booking_request_id', p_request_id, true\)/);
+ assert.match(migration,/platform_private\.admin_create_duration_booking/);
+ assert.match(migration,/platform_private\.frontdesk_create_duration_booking/);
+ assert.match(migration,/business_templates/);
+ assert.match(migration,/PHONE_BOOKING_WINDOW_CONTRACT_CHANGED/);
+ assert.doesNotMatch(migration,/DISABLE TRIGGER|DROP TRIGGER/i);
+});
