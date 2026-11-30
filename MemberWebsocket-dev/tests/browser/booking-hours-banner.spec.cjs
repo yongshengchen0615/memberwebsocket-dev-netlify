@@ -13,7 +13,7 @@ const css = ['theme.css', 'booking/styles.css', 'booking/booking-mobile.css'].ma
 
 for (const theme of ['light', 'dark']) {
   for (const width of [320, 390, 1280]) {
-    test('AC-001/002: booking availability banner is prominent below notice (' + theme + ', ' + width + 'px)', async ({ page }) => {
+    test('AC-001/002: booking hours remain readable but visually subtle below notice (' + theme + ', ' + width + 'px)', async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.setContent('<!doctype html><html lang="zh-Hant" data-theme="' + theme + '"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>' + css + '</style></head><body><main id="bookingView" class="app-shell">' + noticeAndBanner + '</main></body></html>');
       await page.locator('#workHoursBadge').evaluate(el => { el.textContent = '09:00–19:00 · 提前 2 天 · 可預約 10 天內'; });
@@ -38,12 +38,17 @@ for (const theme of ['light', 'dark']) {
           containerWidth: detail.clientWidth,
           background: getComputedStyle(el).backgroundColor,
           noticeBackground: getComputedStyle(document.querySelector('#bookingNotice')).backgroundColor,
+          borderLeftWidth: parseFloat(getComputedStyle(el).borderLeftWidth),
+          titleFont: parseFloat(getComputedStyle(el.querySelector('.booking-availability-title')).fontSize),
         };
       });
-      expect(metrics.font).toBeGreaterThanOrEqual(16);
+      expect(metrics.font).toBeGreaterThanOrEqual(14);
+      expect(metrics.font).toBeLessThan(15);
       expect(metrics.lineHeight).toBeGreaterThan(metrics.font);
       expect(metrics.textWidth).toBeLessThanOrEqual(metrics.containerWidth + 1);
-      expect(metrics.background).not.toBe(metrics.noticeBackground);
+      expect(metrics.background).toBe(metrics.noticeBackground);
+      expect(metrics.borderLeftWidth).toBe(0);
+      expect(metrics.titleFont).toBeLessThan(metrics.font);
       expect(bannerBox.x + bannerBox.width).toBeLessThanOrEqual(width + 1);
     });
   }
