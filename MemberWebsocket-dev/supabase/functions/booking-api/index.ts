@@ -1,6 +1,7 @@
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { linkedBooking } from "../_shared/linked-booking.ts";
+import { defaultRejectionSettings, normalizeRejectionSettings } from "../_shared/frontdesk-rejection-settings.mjs";
 import { directFrontdeskCancellationEnabled } from "../_shared/frontdesk-cancellation-mode.mjs";
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -1229,6 +1230,18 @@ async function adminBootstrap(supabase: SupabaseClient, body:Json={}): Promise<J
   };
 }
 
+// Trusted, tenant-owned policy. Never accept reason metadata from browser JSON.
+function adminRejectionSettings() {
+  const configured = businessContext()?.module_line?.booking?.frontdesk?.rejectionSettings;
+  return configured ? normalizeRejectionSettings(configured) : defaultRejectionSettings();
+}
+function adminRejectionReason(value: unknown) {
+  const id = String(value ?? "");
+  const item = adminRejectionSettings().reasons.find((reason) => reason.id === id && reason.enabled !== false);
+  if (!item) throw new ApiError(400, "BOOKING_REJECTION_REASON_REQUIRED", "請選擇目前可用的拒絕預約原因，並重新整理設定。");
+  return item;
+}
+
 async function adminRejectWalkin(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
   const bookingId = requireUuid(body.bookingId,"預約");
   const requestId = requireUuid(body.requestId,"操作");
@@ -1239,7 +1252,7 @@ async function adminRejectWalkin(supabase: SupabaseClient, identity: Identity, b
   if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
     throw new ApiError(400,"INVALID_BOOKING_VERSION","預約版本不正確，請重新整理。");
   }
-  if (body.status !== "rejected" || body.rejectionReason !== "unrecorded_phone_booking") {
+  if (body.status !== "rejected" || !adminRejectionReason(body.rejectionReason).requiresConflictTime) {
     throw new ApiError(400,"BOOKING_REJECTION_REASON_REQUIRED","請選擇有效的拒絕預約原因。");
   }
   if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime)
@@ -1250,7 +1263,7 @@ async function adminRejectWalkin(supabase: SupabaseClient, identity: Identity, b
   const result = await supabase.rpc("platform_admin_reject_walkin",{
     p_actor:identity.lineUserId,
     p_body:{bookingId,expectedUpdatedAt,startTime,totalDurationMinutes:duration,
-      adminNote:note,status:"rejected",rejectionReason:"unrecorded_phone_booking",
+      adminNote:note,status:"rejected",rejectionReason:String(body.rejectionReason),
       requestId,phoneRequestId:"PHONE-"+requestId},
   });
   if (result.error) throw mapDatabaseError(result.error);
@@ -1262,7 +1275,7 @@ async function adminRejectVacation(supabase: SupabaseClient, identity: Identity,
   const requestId=requireUuid(body.requestId,"操作");
   const expectedUpdatedAt=asText(body.expectedUpdatedAt,80);
   const adminNote=asText(body.adminNote,500);
-  if (body.status!=="rejected" || body.rejectionReason!=="technician_leave") {
+  if (body.status!=="rejected" || !adminRejectionReason(body.rejectionReason).hasVacationTechnicians || adminRejectionReason(body.rejectionReason).requiresConflictTime) {
     throw new ApiError(400,"BOOKING_REJECTION_REASON_REQUIRED","請選擇技師休假拒絕原因。");
   }
   if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
@@ -1281,7 +1294,7 @@ async function adminRejectVacation(supabase: SupabaseClient, identity: Identity,
   const result=await supabase.rpc("platform_admin_reject_vacation",{
     p_actor:identity.lineUserId,
     p_body:{bookingId,requestId,expectedUpdatedAt,status:"rejected",
-      rejectionReason:"technician_leave",adminNote,vacationTechnicianIds},
+      rejectionReason:String(body.rejectionReason),adminNote,vacationTechnicianIds},
   });
   if(result.error)throw mapDatabaseError(result.error);
   return result.data&&typeof result.data==="object"?result.data as Json:{};
@@ -1308,13 +1321,11 @@ async function adminStatusUpdate(supabase: SupabaseClient, identity: Identity, b
   }
   const adminNote = asText(body.adminNote, 500);
   const rejectionReason = String(body.rejectionReason || "");
-  if (nextStatus === "rejected" && !["technician_leave", "unrecorded_phone_booking"].includes(rejectionReason)) {
-    throw new ApiError(400, "BOOKING_REJECTION_REASON_REQUIRED", "請選擇有效的拒絕預約原因。");
-  }
-  if (nextStatus === "rejected" && rejectionReason === "technician_leave") {
+  const selectedReason = nextStatus === "rejected" ? adminRejectionReason(rejectionReason) : null;
+  if (selectedReason?.hasVacationTechnicians) {
     throw new ApiError(400, "VACATION_TECHNICIANS_REQUIRED", "請於拒絕預約視窗勾選休假技師。");
   }
-  if (nextStatus === "rejected" && rejectionReason === "unrecorded_phone_booking") {
+  if (selectedReason?.requiresConflictTime) {
     throw new ApiError(400, "ADMIN_WALKIN_DETAILS_REQUIRED", "請在拒絕視窗設定衝突預約時間與服務總時長。");
   }
   if (nextStatus !== "rejected" && rejectionReason) {
@@ -1345,7 +1356,12 @@ async function adminStatusUpdate(supabase: SupabaseClient, identity: Identity, b
   } else if (nextStatus === "rejected") {
     patch.rejected_by = identity.lineUserId;
     patch.rejected_at = now;
-    patch.rejection_reason = rejectionReason;
+    // Legacy internal routing code stays stable; immutable custom metadata is
+    // saved in the same conditional UPDATE for LINE and historical views.
+    patch.rejection_reason = "technician_leave";
+    patch.rejection_reason_id = rejectionReason;
+    patch.rejection_reason_label = selectedReason!.label;
+    patch.rejection_member_description = selectedReason!.memberDescription;
   } else {
     patch.cancelled_by = identity.lineUserId;
     patch.cancelled_at = now;
@@ -1392,6 +1408,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   if (action === "admin.booking.bootstrap") {
     const data=await adminBootstrap(supabase,body);
     if(businessContext()) data.noShowRisk=await bookingRisk(supabase,identity,"admin.booking.risk.get",{});
+    data.rejectionSettings = adminRejectionSettings();
     return data;
   }
   if (action === "admin.booking.phone.slots") return await adminPhoneSlots(supabase, body);
