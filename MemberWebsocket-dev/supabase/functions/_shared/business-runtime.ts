@@ -85,6 +85,11 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    if(active && active.id!==c.id)throw Error('CROSS_BUSINESS_SCHEMA');
    const current=active||c;
    if(name==='get_line_messaging_token')return Promise.resolve({data:notificationToken(current,'member')||null,error:null});
+   // A single service-only, non-tenant SMS reservation is shared across
+   // merchants. Never relax the generic cross-business schema boundary.
+   if(name==='reserve_phone_sms_cooldown')return control().rpc(name,{
+    p_member_hash:params?.p_member_hash,p_destination_hash:params?.p_destination_hash,
+   });
    if(name==='get_grant_dispatch_secret'||name==='get_e2e_artifact_retention_secret')return control().rpc(name);
    if(name==='booking_notification_config')return control().rpc(name).then(({data,error}:any)=>({error,data:error?null:{BOOKING_NOTIFICATION_DISPATCH_SECRET:data?.BOOKING_NOTIFICATION_DISPATCH_SECRET,
     LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN:notificationToken(current,'admin'),LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN:notificationToken(current,'member'),
