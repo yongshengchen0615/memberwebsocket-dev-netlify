@@ -96,14 +96,16 @@ test('AC-003: eligible tickets keep their current merchant link without altering
   assert.ok(flatten(first).some(node => node.textContent === '票卷'));
 });
 
-test('AC-004: holiday dates retain their exclusive notice and do not pretend to have usable benefits', async () => {
+test('AC-004: holiday dates remain exclusive and cannot open member-facing detail modals', async () => {
   const holiday = { calendarItemId:'holiday-1', itemType:'holiday', title:'技師休假',
     status:'active', startsOn:'2026-12-12', endsOn:'2026-12-12' };
   const { qa, open } = runDateDetails([activity, ticket, holiday]);
+  assert.deepEqual(Array.from(qa.splitCalendarDateItems([holiday]).notices, item => item.title), ['技師休假'],
+    'Preserve holiday data for calendar priority rather than deleting it');
   await open();
-  assert.deepEqual(sections(qa).map(heading), ['休假提醒']);
-  assert.equal(cards(sections(qa)[0]).length, 1);
-  assert.equal(qa.els.calendarDetailDate.textContent, '1 項相關日期說明');
+  assert.deepEqual(sections(qa).map(heading), [], 'No visible holiday or ticket details in a closed day');
+  assert.equal(qa.state.detailTrigger, null, 'Holiday must not open the detail dialog');
+  assert.equal(qa.els.closeCalendarDetailButton.focused, undefined, 'Holiday must not move focus into a hidden dialog');
 });
 
 test('AC-005: empty groups are omitted and malicious titles are presented as text', async () => {

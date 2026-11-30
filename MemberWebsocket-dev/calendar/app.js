@@ -86,14 +86,11 @@
       if (entries.length) displayedDates.push(entries);
       day.setUTCDate(day.getUTCDate() + 1);
     }
-    const holidayCount = displayedDates.filter((entries) => entries.some((item) => item.itemType === 'holiday')).length;
     const eventCount = new Set(displayedDates.flat().filter((item) => item.itemType === 'event')
       .map((item) => item.calendarDisplaySourceId || item.calendarItemId || item)).size;
     els.monthTitle.textContent = calendarMonthLabel(state.visibleMonth);
     els.calendarGrid.replaceChildren(...weekdayHeaders(), ...calendarDays(visibleRange));
-    els.calendarSummary.textContent = displayedDates.length
-      ? String(displayedDates.length) + ' 個日期 · ' + String(holidayCount) + ' 個休假日 · ' + String(eventCount) + ' 個活動'
-      : '這個月尚未設定日期';
+    els.calendarSummary.textContent = eventCount ? `${eventCount} 個活動` : '這個月尚無活動或票卷日期';
     els.calendarOngoingTickets.classList.toggle('hidden', state.ongoingTickets.length === 0);
     els.calendarOngoingTicketList.replaceChildren(...state.ongoingTickets.map(createCalendarDetailItem));
     els.emptyView.classList.toggle('hidden', displayedDates.length !== 0 || state.ongoingTickets.length !== 0);
@@ -108,8 +105,8 @@
     });
   }
 
-  // A holiday owns its date in both the grid and the details modal.
-  // Keep the original events in the snapshot so removing the holiday restores them.
+  // Holidays take visual priority over events; keep the original snapshot so
+  // removing the holiday restores the events without modifying their data.
   function visibleCalendarItemsOnDate(items, isoDate) {
     const entries = items.filter((item) => itemOnDate(item, isoDate));
     const holidays = entries.filter((item) => item.itemType === 'holiday' && (!item.status || item.status === 'active'));
@@ -176,9 +173,11 @@
     while (current && end && current <= end) {
       const isoDate = toIsoDate(current);
       const entries = visibleCalendarItemsOnDate(state.items, isoDate);
-      const cell = document.createElement(entries.length ? 'button' : 'article');
-      cell.className = 'calendar-day' + (current.getUTCMonth() !== state.visibleMonth.getUTCMonth() ? ' outside' : '') + (isoDate === today ? ' today' : '');
-      if (entries.length) {
+      const isHoliday = entries.some((item) => item.itemType === 'holiday');
+      const cell = document.createElement(entries.length && !isHoliday ? 'button' : 'article');
+      cell.className = 'calendar-day' + (current.getUTCMonth() !== state.visibleMonth.getUTCMonth() ? ' outside' : '') + (isoDate === today ? ' today' : '') + (isHoliday ? ' is-holiday' : '');
+      if (isHoliday) cell.setAttribute('aria-label', `${calendarDateLabel(isoDate)}，休假日`);
+      if (entries.length && !isHoliday) {
         cell.type = 'button';
         cell.classList.add('has-entries');
         cell.dataset.calendarDate = isoDate;
@@ -189,7 +188,7 @@
       number.className = 'day-number';
       number.textContent = String(current.getUTCDate());
       cell.append(number);
-      entries.forEach((item) => cell.append(createCalendarItem(item)));
+      if (!isHoliday) entries.forEach((item) => cell.append(createCalendarItem(item)));
       result.push(cell);
       current.setUTCDate(current.getUTCDate() + 1);
     }
@@ -236,7 +235,7 @@
 
   async function openCalendarDateDetails(isoDate, trigger) {
     const items = visibleCalendarItemsOnDate(state.items, isoDate);
-    if (!items.length) return;
+    if (!items.length || items.some((item) => item.itemType === 'holiday')) return;
     const groups = splitCalendarDateItems(items);
     const sections = [];
     if (groups.notices.length) sections.push(createCalendarDetailGroup('休假提醒', groups.notices, 'notice'));

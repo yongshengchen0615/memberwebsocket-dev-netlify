@@ -35,7 +35,7 @@
     calendar: [
       { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '展開查看本月各階級票券及會員活動，實際參加仍依資格判定。' },
       { selector: '.calendar-toolbar', title: '切換月份', description: '使用左右按鈕切換月份，也可以回到本月。' },
-      { selector: '#calendarGrid', title: '查看休假日與活動', description: '有活動或休假的日期可點開查看詳細內容。' },
+      { selector: '#calendarGrid', title: '查看休假日與活動', description: '點選有會員活動或票卷的日期查看內容；灰色日期不開放活動。' },
     ],
     booking: [
       { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '預約前可展開查看各階級本月優惠；可使用資格仍在送出預約時確認。' },
