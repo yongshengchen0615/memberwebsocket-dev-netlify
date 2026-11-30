@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const database = require('./database.cjs');
 
-const migration = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/20261130115255_phone_sms_progressive_cooldown.sql'), 'utf8');
+const migration = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/20261130130000_phone_sms_progressive_cooldown.sql'), 'utf8');
 const a = 'a'.repeat(64), b = 'b'.repeat(64), c = 'c'.repeat(64);
 
 test('AC-SMS-009: migration is idempotent, private to service_role, and escalating cooldown survives requests', async () => {
