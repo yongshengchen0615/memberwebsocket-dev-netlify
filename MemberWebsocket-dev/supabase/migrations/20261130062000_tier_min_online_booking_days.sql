@@ -23,39 +23,7 @@ BEGIN
         FOR item IN SELECT value FROM jsonb_array_elements(p_settings) LOOP
           IF item ? 'minOnlineBookingDays' AND item->'minOnlineBookingDays' <> 'null'::jsonb THEN
             IF jsonb_typeof(item->'minOnlineBookingDays') <> 'number'
-               OR coalesce(item->>'minOnlineBookingDays','') !~ '^(0|[1-9][0-9]{0,2}) coalesce(item->>'usableTicketsPerBooking','0') !~ '^(0|[1-9][0-9]{0,2})$'
-             OR coalesce(item->>'maxOnlineBookingDays','0') !~ '^(0|[1-9][0-9]{0,2})$'
-             OR coalesce(item->>'activityBonusPercent','0') !~ '^(0|[1-9][0-9]{0,2})$'
-             OR coalesce(item->>'activityBonusPoints','0') !~ '^(0|[1-9][0-9]{0,2})$' THEN
-            RAISE EXCEPTION 'INVALID_TIER_PRIVILEGES';
-          END IF;
-          IF item ? 'showMonthlyPrivileges'
-             AND jsonb_typeof(item->'showMonthlyPrivileges') IS DISTINCT FROM 'boolean' THEN
-            RAISE EXCEPTION 'INVALID_TIER_PRIVILEGES';
-          END IF;
-          ticket_limit := coalesce((item->>'usableTicketsPerBooking')::integer,0);
-          booking_days := coalesce((item->>'maxOnlineBookingDays')::integer,0);
-          bonus_percent := coalesce((item->>'activityBonusPercent')::integer,0);
-          bonus_points := coalesce((item->>'activityBonusPoints')::integer,0);
-          IF ticket_limit > 50 OR booking_days > 365 OR bonus_percent > 100 OR bonus_points > 50 THEN
-            RAISE EXCEPTION 'INVALID_TIER_PRIVILEGES';
-          END IF;
-        END LOOP;
-        -- Keep the current transaction's four-tier validation, optimistic CAS and audit.
-        PERFORM %1$I.save_tier_settings(p_actor_line_user_id,p_settings);
-        FOR item IN SELECT value FROM jsonb_array_elements(p_settings) LOOP
-          UPDATE %1$I.membership_tier_settings
-          SET usable_tickets_per_booking = nullif((item->>'usableTicketsPerBooking')::integer,0),
-              max_online_booking_days = nullif((item->>'maxOnlineBookingDays')::integer,0),
-              min_online_booking_days = CASE WHEN item ? 'minOnlineBookingDays' THEN (item->>'minOnlineBookingDays')::integer ELSE min_online_booking_days END,
-              activity_bonus_percent = coalesce((item->>'activityBonusPercent')::integer,0),
-              activity_bonus_points = coalesce((item->>'activityBonusPoints')::integer,0),
-              show_monthly_privileges = CASE WHEN item ? 'showMonthlyPrivileges'
-                THEN (item->>'showMonthlyPrivileges')::boolean ELSE show_monthly_privileges END
-          WHERE tier_key = item->>'tierKey';
-        END LOOP;
-      END $body$;
-    $fn$,scope_name); THEN
+               OR coalesce(item->>'minOnlineBookingDays','') !~ '^(0|[1-9][0-9]{0,2})$' THEN
               RAISE EXCEPTION 'INVALID_TIER_PRIVILEGES';
             END IF;
             IF (item->>'minOnlineBookingDays')::integer > 365 THEN RAISE EXCEPTION 'INVALID_TIER_PRIVILEGES'; END IF;
@@ -84,6 +52,7 @@ BEGIN
           UPDATE %1$I.membership_tier_settings
           SET usable_tickets_per_booking = nullif((item->>'usableTicketsPerBooking')::integer,0),
               max_online_booking_days = nullif((item->>'maxOnlineBookingDays')::integer,0),
+              min_online_booking_days = CASE WHEN item ? 'minOnlineBookingDays' THEN (item->>'minOnlineBookingDays')::integer ELSE min_online_booking_days END,
               activity_bonus_percent = coalesce((item->>'activityBonusPercent')::integer,0),
               activity_bonus_points = coalesce((item->>'activityBonusPoints')::integer,0),
               show_monthly_privileges = CASE WHEN item ? 'showMonthlyPrivileges'
