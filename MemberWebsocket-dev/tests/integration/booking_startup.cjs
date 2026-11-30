@@ -239,7 +239,7 @@ async function fixture(mode) {
     assert.equal(cards().length, 3);
     const removeDuringLoading = el('participantCardList').querySelector('.participant-remove-button');
     assert.ok(removeDuringLoading, 'The last person has a remove control');
-    assert.equal(removeDuringLoading.disabled, true, 'Foreground loading locks changes');
+    assert.equal(w.document.querySelector('.async-action-feedback')?.hidden, false, 'Foreground loading displays the interaction guard');
     removeDuringLoading.click();
     assert.equal(cards().length, 3, 'A disabled click cannot change the party');
     releaseGroupSlot();
