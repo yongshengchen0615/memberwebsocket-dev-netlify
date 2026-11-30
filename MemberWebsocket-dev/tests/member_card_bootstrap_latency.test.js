@@ -185,3 +185,17 @@ test('AC-003: bootstrap fetches tier progress and consent concurrently after ide
   assert.equal(payload.data.profile.displayName, '會員');
   assert.equal(payload.data.terms.id, 'terms-1');
 });
+
+test('AC-004: revoked authentication never reuses the token on a retry click', async () => {
+  const line = deferred();
+  const revoked = Object.assign(new Error('登入工作階段已撤銷'), { code: 'SESSION_REVOKED' });
+  const app = setup({
+    profileRequest: () => Promise.reject(revoked),
+    lineProfileRequest: () => line.promise,
+  });
+  await settle();
+  assert.equal(app.element('errorView').classList.contains('hidden'), false);
+  app.element('retryButton').fire('click');
+  await settle();
+  assert.deepEqual(app.counts, { configLoads: 1, logins: 1, bootstraps: 1, reloads: 1 });
+});
