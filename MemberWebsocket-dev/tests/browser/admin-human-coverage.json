@@ -42,7 +42,7 @@
   "offerAccentSourceReview": "2026-11-29 新需求：移除票卷與會員活動自訂色及識別色來源選項，所有新舊項目按最低可使用階級的會員卡完整色盤顯示於會員日曆日期標籤與日期詳情卡片。API 讀取既有 HEX 也強制依階級解析，舊版管理端送出自訂色時服務端覆寫 tier:lowest；會員等級設定仍由原授權管理，休假日維持舊色。固定週期票券的獨立 API 仍採既有 HEX 儲存相容契約，管理端不再暴露顏色控制，會員收到的 event ticket 已以現有 tier 重新解析。原 62 個管理員旅程不減少；新增相關 Node、API 投影、390/1280px Chromium 日期/詳情/鎖定票券/休假回歸。合併與部署須依同 SHA 完整 CI 驗證，不以靜態審查代替實測。 針對原 admin.bootstrap 單次 membership_tier_settings 查詢效能不變條件，Edge 將同一已授權請求的既有階級設定 Promise 共用給票卷與活動投影；新增 api_performance AC-016 驗證舊資料覆蓋且零額外查詢/寫入。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "f4f72d7d5c8219cf62976b8594faa5bdebac0d5a0a7832bedbc8fa4f916cbb1d",
+    "admin/index.html": "164f9c961bbc3da5f10db7cefc644423973059c822327f2de46aef9b8f1680a2",
     "admin/app.js": "11354359d81f62283ba5ebee1b69f777950fa2a2ec4919d18e927f0809721c2d",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
@@ -53,8 +53,8 @@
     "admin/fixed-ticket-calendar-option.js": "0bbc53970ff0ec7408985b001113f64de718963bcfbc793f563a44f2e068f1f1",
     "admin/pointcard-redemption-limit.js": "fbba580c9babdac950b2f619c3f3b949fe89ae0c1365e2555f758d1a8818035c",
     "admin/event-ticket-redemption-limit.js": "263a564d64845c5abb4ed5167305b0bffefb064130a0268ab533b481d320b688",
-    "admin/booking-panel.js": "1230c66907448a5cbc199c9800416e26b5c299a048e6765758896545a1a3af08",
-    "admin/booking-panel-core.js": "f46be7530be562990918ab2c0d757f8e21b3e1749c2db427c6e86e9f98f4d0b9",
+    "admin/booking-panel.js": "d2150f5216de090fad7e147563afa691657d412464972dc370288c93592ff984",
+    "admin/booking-panel-core.js": "d664e919bf2020e21cd1b0b2602b1b8fdf2026e97f9d0a1d1605726ee4bea998",
     "admin/booking-resources.js": "6a9c9d9ab1530869d13191668c251e02258a8b5830cb80abafbda3bf556e6319",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "810d09beb8650d5a88237172a95d6bdbc19c83888e1ab17ef92ec3c5b2de9674",
@@ -72,7 +72,7 @@
     "platform/platform.css": "adef4577cbae41c584fe16fce5c6372ab86a994f37226a9a6cc5116bb5bcecf2",
     "admin/business-line-settings.css": "ceab14d19f8137f529bdaa39c590ce5329304a9a3a8c515afd54bdb802a3f0c3",
     "booking/common.js": "3e30a680a4aa465c0d6311b744f8af7ea3bc510a33e66883649dea5d498e8c3f",
-    "admin/frontdesk-settings.js": "f0c3dbd0bdec4ea16a2f210cb10edaf77ed4147b092b4eae83d11f9529dc3fd3",
+    "admin/frontdesk-settings.js": "081cd3d21c23c8ecdeee42219e9d6ea4e2fe1c67348ed1b440c005db506b5fa2",
     "frontdesk/app.js": "7cc16bc01e7cd2580b26b75af24f8f4e33a7165e5899abe2a2c7763c6a23925d",
     "frontdesk/styles.css": "2b88ce64e7500c43d9641fd369f04c007ff80492bc35cdd0961d8a3f187043e0",
     "frontdesk/index.html": "2fef371c80793d0cf5c16c07ad95a25478707dcd82e9a02c65b88216bbfc9a05",
@@ -871,5 +871,6 @@
   "eventTicketTierCardStyleReview": "2026-11-30 票卷使用者頁：從 ticket.tierStyleKey（伺服器依最低可用階級計算）驅動十種與會員卡相同的卡面背景/主色/輔色，包含可用券、未解鎖券、已有自訂色的舊券、已使用/已轉贈詳情。API usedTickets 投影補上 tierStyleKey 與 accentMode、保留歷史 snapshot 內容與所有權；卡片/詳情使用白名單 data-tier-card-style，不根據目前會員階級自行計算，不更動核銷、轉贈、預約、LINE 資料。新增 Node 色盤一致/非法 style、舊 DOM adapter 相容及 Chromium 390/1280px 明暗/跨票卷/已使用歷史回歸；不減少原管理員人工旅程。針對最終 SHA 完整 CI、code review 與 Preview 冒煙驗證，人工 LINE 仍需獨立標示。",
   "bookingSlotBufferReview": "2026-11-30 PR #550：逐項核對原 booking.34 預約共用設定人工旅程（工作／跨夜、5–120 分鐘切分、最多超過下班時間、提前天數、店內服務、快照定位、管理員版號鎖及電話設定）和會員單人／多人、跨夜、櫃檯電話與 LINE 通知的相鄰行為。新增獨立 0–120 分鐘預約緩衝時間，0 預設維持原行為；僅會員查詢時段時前後灰化，不改既有服務總分鐘、已成立預約起迄、櫃檯電話可選規則或通知。保留全部既有 admin-human Chromium 旅程映射與 62 組案例，新增 booking_slot_buffer.test.js 單元／靜態契約及群組 VM 載入共用 helper；完整 Chromium、資料庫交易、權限和同 SHA CI 必須實際驗證，不能以本次清單審閱視為通過。 管理端與會員端新資產版本明確刷新，對應已審閱原有 admin-human 瀏覽器操作流程；程式部署與完整測試仍分開驗證。",
   "tierMinimumBookingReview": "2026-11-30 PR #553：覆核既有管理端六工作區全部人工作業旅程；新增於既有會員等級門檻／卡面樣式／階級特權表單的各級「最少提前預約天數」(留空沿用店家、0 當天、1–365)。保留原按鈕、儲存預設、卡面、管理權限、現有 62 組 Chromium 旅程、交易／舊版兼容。新增 admin_tier_unified_layout.test.js、tier_min_advance_booking.test.js 和 PG17 真實交易；本次 reviewSources 依修改後的 HTML、app、api SHA256 更新。Edge/Chromium/完整 CI/實際 LINE Provider 仍依同 SHA 結果為準，未執行者不視為通過。",
-  "memberCalendarHolidayGreyReview": "2026-11-30 PR #557：已覆核會員端活動日曆灰色休假日修改對 Project #5 既有 calendar.24／calendar.25／calendar.26／calendar.42 旅程的影響；保留 CALENDAR_NAV、CALENDAR_holiday、CALENDAR_event、RUNNER_ADMIN_CALENDAR_NAVIGATION、RUNNER_ADMIN_CALENDAR_CRUD 等既有 Chromium 管理端操作，不修改休假資料、活動票券資格與管理端 CRUD。新會員 UI 休假日僅反灰不可點，重疊活動保持隱藏；新增 calendar_holiday_grey_only.test.js 執行實際日期 DOM 函式，更新 calendar_date_offer_groups.test.js 既有假日 modal 斷言、calendar_activity_label.test.js 文案契約。reviewedSources 三個修改檔的 SHA256 已對照 GitHub 正式來源計算。完整 CI／Preview／手機與深色外觀的實際結果須在同一最終 SHA 個別查證，單次 PR 審閱不是測試通過證明。"
+  "memberCalendarHolidayGreyReview": "2026-11-30 PR #557：已覆核會員端活動日曆灰色休假日修改對 Project #5 既有 calendar.24／calendar.25／calendar.26／calendar.42 旅程的影響；保留 CALENDAR_NAV、CALENDAR_holiday、CALENDAR_event、RUNNER_ADMIN_CALENDAR_NAVIGATION、RUNNER_ADMIN_CALENDAR_CRUD 等既有 Chromium 管理端操作，不修改休假資料、活動票券資格與管理端 CRUD。新會員 UI 休假日僅反灰不可點，重疊活動保持隱藏；新增 calendar_holiday_grey_only.test.js 執行實際日期 DOM 函式，更新 calendar_date_offer_groups.test.js 既有假日 modal 斷言、calendar_activity_label.test.js 文案契約。reviewedSources 三個修改檔的 SHA256 已對照 GitHub 正式來源計算。完整 CI／Preview／手機與深色外觀的實際結果須在同一最終 SHA 個別查證，單次 PR 審閱不是測試通過證明。",
+  "adminRejectionSettingsSyncReview": "2026-11-30 PR #563：覆核既有 62 組管理員 Chromium 操作旅程及拒絕新預約、休假技師、現場衝突配對、櫃檯原因設定儲存與跨商家權限。管理端預約拒絕改讀取經身分驗證的商家原因清單及下拉標題，沿用前端 HTML escape，依原因旗標分派原 SQL 原子交易並保存原因 ID/名稱/會員說明快照；設定儲存觸發同分頁重新讀取。未新增、刪除、隱藏任何既有管理員流程或功能入口；既有取消申請、價格、會員卡、LINE 身分與授權、管理端現場補登互斥維持。更新 AC-ARS-001～006 及既有原因測試，管理端資產版本更新並依本輪最終檔案更新來源 SHA256。所有全專案 regression、PG17、Chromium、Deno 及測試環境部署需依 PR 最終 SHA 完成驗證；真實 LINE provider 尚不在模擬結果之內。"
 }
