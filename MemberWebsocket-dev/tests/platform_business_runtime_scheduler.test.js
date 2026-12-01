@@ -17,7 +17,7 @@ test('monitoring covers the business runtime schedule without exposing cron comm
 });
 
 const grantSecretRecovery = fs.readFileSync(
-  path.resolve(__dirname, '../supabase/migrations/20261201095500_restore_tenant_grant_dispatch_secret.sql'),
+  path.resolve(__dirname, '../supabase/migrations/20261201230000_restore_tenant_grant_dispatch_secret.sql'),
   'utf8',
 );
 
