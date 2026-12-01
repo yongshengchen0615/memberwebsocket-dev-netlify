@@ -312,7 +312,14 @@ test('full user test mode drives real UI flows on every member-facing surface', 
   ]) {
     assert.match(controller, new RegExp('function ' + functionName + '\\('), functionName);
   }
-  assert.match(controller, /document\.getElementById\('saveHonorificEditButton'\)\?\.click\(\)/);
+  // The four identity fields now share one 14-day lock: never require
+  // a write-and-immediate-restore journey that violates this invariant.
+  assert.match(controller, /async function memberHumanProfileEditCase\(/);
+  assert.match(controller, /document\.getElementById\('editAllProfileButton'\)/);
+  assert.match(controller, /document\.getElementById\('allProfileReason'\)\?\.required === true/);
+  assert.match(controller, /actual\.apiGuarded/);
+  assert.match(controller, /actual\.unchanged/);
+  assert.doesNotMatch(controller, /document\.getElementById\('saveHonorificEditButton'\)\?\.click\(\)/);
   assert.match(controller, /ticket-overview-use/);
   assert.match(controller, /ticketModalAction/);
   assert.match(controller, /data-calendar-date/);
