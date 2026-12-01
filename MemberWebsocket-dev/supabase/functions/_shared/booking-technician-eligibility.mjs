@@ -1,11 +1,10 @@
-// Shared contract for member booking slot previews and writes.
-// A null allowed_service_ids is the pre-existing unrestricted technician policy.
-export function isOilMassageService(service) {
-  const label = [
-    service?.title, service?.service_title, service?.serviceTitle,
-    service?.service_type, service?.serviceType, service?.description,
-  ].filter((part) => typeof part === 'string').join(' ');
-  return label.includes('油壓');
+// Shared contract for group-booking quotes and writes.
+// Restriction is explicitly set by the administrator on a service TYPE,
+// never inferred from a service title such as "油壓".
+// Null allowed_service_ids retains the legacy unrestricted technician policy.
+export function requiresFemaleTechnicianForFemaleClient(service) {
+  return service?.female_requires_female_technician === true
+    || service?.femaleRequiresFemaleTechnician === true;
 }
 
 export function bookingTechnicianViolation(participant, technician, services) {
@@ -14,9 +13,9 @@ export function bookingTechnicianViolation(participant, technician, services) {
     return { code: 'INVALID_PARTICIPANT_GENDER', message: '請選擇正確的預約人性別。' };
   }
   const rows = Array.isArray(services) ? services : [];
-  const isOil = rows.some(isOilMassageService);
-  if (isOil && !gender) {
-    return { code: 'BOOKING_PARTICIPANT_GENDER_REQUIRED', message: '預約油壓前，請先選擇每位預約人的性別。' };
+  const hasGenderRule = rows.some(requiresFemaleTechnicianForFemaleClient);
+  if (hasGenderRule && !gender) {
+    return { code: 'BOOKING_PARTICIPANT_GENDER_REQUIRED', message: '此項目類型有性別服務限制，請先選擇預約人性別。' };
   }
   const technicianId = participant?.technicianId || null;
   if (technicianId && !technician) {
@@ -28,8 +27,8 @@ export function bookingTechnicianViolation(participant, technician, services) {
       return { code: 'BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED', message: '所選技師無法提供其中一項服務，請更換技師或預約項目。' };
     }
   }
-  if (gender === 'female' && isOil && (!technician || technician.gender !== 'female')) {
-    return { code: 'BOOKING_FEMALE_OIL_TECHNICIAN_REQUIRED', message: '女性客人預約油壓，必須指定女性技師。' };
+  if (gender === 'female' && hasGenderRule && (!technician || technician.gender !== 'female')) {
+    return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此類型的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
   }
   return null;
 }
