@@ -297,6 +297,7 @@
     detail.append(heading, description);
     if (item.itemType === 'event') {
       const tierAccess = document.createElement('p');
+      tierAccess.hidden = state.config?.membershipTierEnabled === false;
       tierAccess.className = 'calendar-detail-tier-access' + (isLocked ? ' ineligible' : '');
       const labels = Array.isArray(item.allowedTierLabels) && item.allowedTierLabels.length ? item.allowedTierLabels.join('、') : '未設定';
       tierAccess.textContent = isLocked

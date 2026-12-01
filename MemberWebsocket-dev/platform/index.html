@@ -77,22 +77,31 @@
         <h2 id="grantDialogTitle">調整已核准功能</h2>
         <p id="grantDescription"></p>
         <fieldset><legend>可開放的功能</legend><div id="grantFeatures" class="features"></div></fieldset>
-        <fieldset id="grantEntitlements"><legend>功能細項與數量限制</legend>
-          <p class="hint">額度留空代表不限量，0 代表不可新增／啟用。停用功能時保留原設定與歷史紀錄。</p>
-          <fieldset><legend>會員卡 — 開放階級</legend><div class="features">
-            <label><input type="checkbox" data-grant-tier="general" checked disabled>銅級會員（基本階級）</label>
-            <label><input type="checkbox" data-grant-tier="silver">銀級會員</label>
-            <label><input type="checkbox" data-grant-tier="gold">金級會員</label>
-            <label><input type="checkbox" data-grant-tier="platinum">白金會員</label>
-          </div></fieldset>
-          <div class="grid">
-            <label>集點卡 — 可啟用張數<input type="number" data-grant-limit="pointCardLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
-            <label>活動票券 — 可啟用張數<input type="number" data-grant-limit="eventTicketLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
-            <label>會員活動 — 每月可啟用數（固定票券不計）<input type="number" data-grant-limit="monthlyActivityLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
-            <label>預約 — 可啟用技師人數<input type="number" data-grant-limit="technicianLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
+        <fieldset id="grantEntitlements" class="grant-entitlements"><legend>功能細項與數量限制</legend>
+          <p class="grant-entitlements-help">依功能分組設定。留空表示不限量，填入 0 代表不可新增／啟用；關閉功能時保留歷史紀錄與設定。</p>
+          <div class="grant-entitlement-grid">
+            <section class="grant-entitlement-card" data-entitlement-feature="membership" aria-labelledby="grantTierHeading">
+              <div class="grant-entitlement-card-heading"><div><h3 id="grantTierHeading">會員卡</h3><p>會員階級功能</p></div><span class="grant-setting-type">顯示與使用</span></div>
+              <label class="grant-switch"><input type="checkbox" data-grant-tier-enabled><span><strong>啟用會員階級功能</strong><small>關閉後不顯示會員階級、升級進度與本月階級優惠，活動票券及會員活動不以階級限制，卡面統一使用白金級樣式。</small></span></label>
+            </section>
+            <section class="grant-entitlement-card" data-entitlement-feature="points" aria-labelledby="grantPointsHeading">
+              <div class="grant-entitlement-card-heading"><div><h3 id="grantPointsHeading">集點卡</h3><p>張數及票券類型</p></div><span class="grant-setting-type">數量限制</span></div>
+              <label class="grant-number-field"><span>最多可啟用張數</span><input type="number" data-grant-limit="pointCardLimit" min="0" max="99999" step="1" inputmode="numeric" placeholder="不限量"><small>僅計算啟用的集點卡。</small></label>
+              <label class="grant-switch"><input type="checkbox" data-grant-lottery><span><strong>允許抽獎券</strong><small>集點卡優惠券一律可用，不提供停用設定。</small></span></label>
+            </section>
+            <section class="grant-entitlement-card" data-entitlement-feature="events" aria-labelledby="grantTicketsHeading">
+              <div class="grant-entitlement-card-heading"><div><h3 id="grantTicketsHeading">活動票券</h3><p>可啟用的活動票券數</p></div><span class="grant-setting-type">數量限制</span></div>
+              <label class="grant-number-field"><span>最多可啟用張數</span><input type="number" data-grant-limit="eventTicketLimit" min="0" max="99999" step="1" inputmode="numeric" placeholder="不限量"><small>達到上限後不可再啟用新活動票券。</small></label>
+            </section>
+            <section class="grant-entitlement-card" data-entitlement-feature="calendar" aria-labelledby="grantActivitiesHeading">
+              <div class="grant-entitlement-card-heading"><div><h3 id="grantActivitiesHeading">會員活動</h3><p>每月可啟用的活動數</p></div><span class="grant-setting-type">數量限制</span></div>
+              <label class="grant-number-field"><span>每月活動上限</span><input type="number" data-grant-limit="monthlyActivityLimit" min="0" max="99999" step="1" inputmode="numeric" placeholder="不限量"><small>固定票券不列入活動數量。</small></label>
+            </section>
+            <section class="grant-entitlement-card" data-entitlement-feature="booking" aria-labelledby="grantBookingHeading">
+              <div class="grant-entitlement-card-heading"><div><h3 id="grantBookingHeading">預約</h3><p>技師人數限制</p></div><span class="grant-setting-type">數量限制</span></div>
+              <label class="grant-number-field"><span>最多可啟用技師人數</span><input type="number" data-grant-limit="technicianLimit" min="0" max="99999" step="1" inputmode="numeric" placeholder="不限量"><small>僅計算啟用中的技師。</small></label>
+            </section>
           </div>
-          <label><input type="checkbox" data-grant-lottery>集點卡允許抽獎券</label>
-          <p class="hint">集點卡優惠券固定可用，不提供關閉選項。</p>
         </fieldset>
         <p class="hint">此處只修改功能授權，不接收或顯示任何商家 LINE 憑證。異動不會繞過商家資料隔離驗證。</p>
         <p id="grantMessage" role="status" aria-live="polite"></p>

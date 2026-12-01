@@ -1,5 +1,6 @@
-import { businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
+
 import { AUTO_ACCENT, offerAccentMode, offerTierStyleKey, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { createClient } from '../_shared/business-runtime.ts';
 
@@ -69,7 +70,7 @@ function calendarClient(row: any, accentTierSettings: any[] = []): CalendarItem 
       ? resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings)
       : resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
     accentMode: row.item_type === 'event' ? 'lowest_tier' : offerAccentMode(row.accent),
-    tierStyleKey: row.item_type === 'event' ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : null,
+    tierStyleKey: row.item_type === 'event' ? ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum') : null,
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
@@ -129,6 +130,8 @@ function normalizedTierKeys(item: CalendarItem): string[] {
 
 function decorateTierEligibility(item: CalendarItem, profile: Json): CalendarItem {
   if (String(item.itemType || "") !== "event") return item;
+  if (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)
+    return {...item,allowedTierLabels:[],tierEligible:true};
   const allowedTierKeys = normalizedTierKeys(item);
   const memberTierKey = asText(profile.tierKey || "general", 30);
   return {
@@ -360,7 +363,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         ...item,
         accent: resolveOfferAccent(AUTO_ACCENT, linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
         accentMode: 'lowest_tier',
-        tierStyleKey: offerTierStyleKey(linkedTicket.allowed_tier_keys, tierSettingsResult.data || []),
+        tierStyleKey: ((typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false) ? offerTierStyleKey(linkedTicket.allowed_tier_keys, tierSettingsResult.data || []) : 'platinum'),
         allowedTierKeys: Array.isArray(linkedTicket.allowed_tier_keys) ? linkedTicket.allowed_tier_keys : [],
         visibilityPolicy: linkedTicket.visibility_policy || 'eligible_only',
       } : item;
@@ -371,7 +374,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     const ongoingTickets: CalendarItem[] = [];
     const policy=await loadVisibilityPolicy(db);
     const visibility = (item:CalendarItem): CalendarItem[] => {
-      const v = tierVisibility(item.allowedTierKeys, profile.tierKey, item.visibilityPolicy || policy);
+      const v = tierVisibility(item.allowedTierKeys, profile.tierKey, item.visibilityPolicy || policy, (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false));
       return item.itemType === "holiday" ? [item] : v.visible ? [{ ...item, ...v }] : [];
     };
     items=items.flatMap(visibility);

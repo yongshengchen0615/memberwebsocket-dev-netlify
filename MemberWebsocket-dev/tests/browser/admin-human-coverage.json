@@ -46,7 +46,7 @@
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
     "admin/index.html": "751059b94c41e3a86cc2362630c18fa36111340bf10922e74061a8cb8ac50e70",
-    "admin/app.js": "a4cae3045cfddcc27219973c9f201133b619b759115384265678d309c2146e10",
+    "admin/app.js": "79ec6e9c195222fada4251c520f1e9afb8632955b92f597ed0429fcfb39c6408",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
     "admin/grant-automation.js": "2617ebe7ec00008ce01d083cfaf55caab526a002ee1183f8b566710af53a26f1",
@@ -65,14 +65,14 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "5f3218d1798f285d8b1c971a3658dd4c49525d8468ecd4c8a7fb79f653e7c85f",
     "admin/workspace.html": "673297d1046ff924d2609027220baf96f3416218e9771032fd45f68f55cde99c",
-    "platform/app.js": "d452a6aa9e0811ba5cd13d281ea5c8c16fb2d67bce73ab4512b3a154b604ad3d",
+    "platform/app.js": "f83653ce735a841d8d1f3b67629a36b13edbf2b166e119bf5f746a957091a1df",
     "admin/business-workspace.js": "0d49c7a5369a7242581684aa626264a5e8f90e2c391b064e144a4f744071ee31",
-    "business-context.js": "59597bc3bd01401c6aba71c44a9c4145cb25241bcd0c94990712a5618ac60e1b",
+    "business-context.js": "954f9ecdda6cae132815bbba5493134e17bbd3f99c70c01c0ebb1fad04da2419",
     "admin/business-line-settings.js": "126e8d2dea1be5f84ad385a66c621b86dec188e6e254659337975ddfcefb179f",
     "admin/booking-risk.js": "a18bba899216a17cef819554cb216a6f0430709e30e5a241dcb60ee5d3f77462",
-    "platform/index.html": "660fbc14b37aa3da43fb068c2c29843a89a1e515bf4734b0c2cbe01a2e2ef211",
+    "platform/index.html": "45748346df1f3b35ed9701ceec571a8b00ba98d6e523b327f640b0f917840485",
     "admin/productized-workspace.js": "8102b4a4dd3bef05542472bf328ceafc9e853bf765ea552301e016255818ec15",
-    "platform/platform.css": "adef4577cbae41c584fe16fce5c6372ab86a994f37226a9a6cc5116bb5bcecf2",
+    "platform/platform.css": "cc3e4f4c44c2153b2f90f04a1836002fa96d2a7886bbfa3b418b7fa6d4489ccb",
     "admin/business-line-settings.css": "ceab14d19f8137f529bdaa39c590ce5329304a9a3a8c515afd54bdb802a3f0c3",
     "booking/common.js": "3e30a680a4aa465c0d6311b744f8af7ea3bc510a33e66883649dea5d498e8c3f",
     "admin/frontdesk-settings.js": "06a119974e85381349b11a2be6d0d20d9e1628f0ef4e4d5844a54beed6596c64",
@@ -84,12 +84,12 @@
     "admin/frontdesk-settings/frontdesk-settings-page.css": "f9295dfdd008208d7f56a5fd69d01ccd40e2c98a5b75934096d2fbb2a0965ddb",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
     "calendar/index.html": "659db2bc4d330b838d9651b66a981980ecba63864fac2fb3b6788ab7977b554a",
-    "calendar/app.js": "785e5197d057cc6be83608edc95c0f0fee48869abf430cbce180773a8a4fe95b",
-    "supabase/functions/member-calendar-api/index.ts": "f1727b905ddbec3d53738b85111b6b1d2f899eae6aa901f7c537beaa7b9c39bb",
+    "calendar/app.js": "4a28ecf3d54984ea6860fb788491ef616e4b5427f12bdfedf8e28a277b4a0ee2",
+    "supabase/functions/member-calendar-api/index.ts": "62c1885a8963dcaca7efcda1f16ff918914e7900e6559264771ee67488b52de9",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "f8111e84bd6a583e58669fc9ee58166b1d48b9a887a3c6814ef5e6e83da21f30",
+    "supabase/functions/api/index.ts": "2251d30e70eb95242c4d237bbb495faf19c742ae7ca702f136bf132aff9a7a17",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
@@ -879,5 +879,6 @@
   "bookingGenderEligibilityReview": "2026-12-01 PR #572：已覆核管理端原有服務類型 BOOKING_TYPE、技師 BOOKING_TECHNICIAN、主要技師 BOOKING_RESOURCE_SETTINGS 與多人預約 BOOKING_PARTICIPANTS 工作流程；新增類型「女性顧客僅女性技師」選項與逐技師性別／可服務項目清單，不刪減或繞過原流程。使用原有 62 組 admin-human Chromium 案例、新增 booking_technician_eligibility.test.js 及多租戶 SQL 規則檢查驗證；新功能的性別負向情境不等同原 62 個旅程，尚需獨立 E2E 證據。本次檢查後更新受影響來源的 SHA256；只涉及測試環境，正式部署未授權。 資產快取覆核：管理端 admin/index.html、booking-panel.js 改載入新的 booking-panel-core.js 和 booking-resources.js 版本；會員端 booking/index.html 更新 group-booking.js/css 版本以避免舊版緩存；原 admin-human 功能節點數不變。 快取契約更新採同一 v 版本字串（index.html 與核心動態 loader），並同步更新原有精確版本回歸斷言。 2026-12-01 補充：依既有 BOOKING_TECHNICIAN 旅程覆核技師性別文案，明確改為「管理端項目類型」規則來源，不再以油壓名稱當成隱含判斷；來源 SHA256 由 GitHub Admin Human Inventory 驗證。",
   "adminTechnicianEditorProfileGenderReview": "2026-12-01: 管理端技師編輯將基本資料、按項目類型分類的可服務項目、公開狀態分區；全選/清除及選擇數不影響欄位 ID、儲存 API、主要技師與停用防呆。沿用原已審核 BOOKING_TECHNICIAN Chromium 旅程增加 390/1280px 版面與操作檢查。會員本人第一位預約者依已驗證會員 profile.salutation 的 mr/ms 推導性別且取消重複下拉選擇；好友代約仍獨立選擇，不沿用代約人性別；缺稱謂維持原有必選與伺服器限制。無新資料表或權限。完整 CI、Preview 及真實 LINE 體驗由實際發布證據判定。 已與同日 PR #581 的項目類型批次排序一併整合，保留管理端原有類型排序回歸案例及經審核的來源雜湊。",
   "merchantSharedLoginEditableReview": "2026-12-01：商家共用管理端登入設定後續修改採獨立入口。實際一般管理端 Login Channel 仍由部署 config.json 伺服器驗證；商家僅能儲存與目前受信任 Channel 配對的 LIFF，需跨 Channel 時不得直接改商家資料冒充全域登入。前端儲存不與功能 LIFF/通知密文混送；SQL 使用商家 owner/qualification/revocation、版本 CAS、租戶專屬 request hash 冪等與稽核紀錄，原子更新共用設定及模組內 admin 欄位。保留原 62 個 admin-human 旅程、櫃檯申請/權限/通知、預約及票券/集點等模組。新增 AC-SHARED-LOGIN-001..007 整合與負向測試；完整同 SHA CI、隔離 PostgreSQL、部署後 Chromium、真人 LINE Provider 仍需獨立實際驗證。",
-  "merchantSharedAdminNotificationReview": "2026-12-01：商家共用登入設定同區塊新增管理員接收通知（沿用原 booking/admin Notification route 唯一表單），可重新修改通知。LINE Login Channel/LIFF 與 Messaging API Channel/Token 分開儲存，不能藉通知修改更換管理員登入，授權仍由伺服器與既有 booking grant 逐筆檢查。相同 Channel 可保留私密加密 Token；初次設定、更換 Channel 或停用後重啟需重新填 Token。會員接收通知維持原 booking 功能分頁。對跨商家、停權、token 失效及重試重放須保持既有拒絕和冪等性；匿名、已登入但無權限使用者不可看到或修改他人通知。新自動化 AC-SHARED-LOGIN-008/009 需與原全專案回歸、PG17、Chromium、Deno、Netlify 與發布後煙霧驗證一起執行，真人 LINE OA 收件另行驗收。"
+  "merchantSharedAdminNotificationReview": "2026-12-01：商家共用登入設定同區塊新增管理員接收通知（沿用原 booking/admin Notification route 唯一表單），可重新修改通知。LINE Login Channel/LIFF 與 Messaging API Channel/Token 分開儲存，不能藉通知修改更換管理員登入，授權仍由伺服器與既有 booking grant 逐筆檢查。相同 Channel 可保留私密加密 Token；初次設定、更換 Channel 或停用後重啟需重新填 Token。會員接收通知維持原 booking 功能分頁。對跨商家、停權、token 失效及重試重放須保持既有拒絕和冪等性；匿名、已登入但無權限使用者不可看到或修改他人通知。新自動化 AC-SHARED-LOGIN-008/009 需與原全專案回歸、PG17、Chromium、Deno、Netlify 與發布後煙霧驗證一起執行，真人 LINE OA 收件另行驗收。",
+  "merchantTierFeatureToggleReview": "2026-12-02 PR #600：逐項覆核現有62個管理端真人操作旅程，沒有刪除或跳過 member、points、event、calendar、integration、booking 的原始案例。功能細項改卡片排版，依原 feature grants 停用隸屬輸入；總管理員僅可控制是否使用階級功能，不再選個別階級；關閉時不顯示會員階級與本月優惠，後端資格判定對每租戶跳過階級門檻但保留票券發放、期限、預約與核銷限制。Root CAS、LINE 登入和櫃檯權限仍依原後端檢查；新增 Node 與 PG17 驗收，完整 Chromium、E2E、Edge/TEST/Netlify 需另以最終 SHA CI 證據驗證。本次僅更新確實變動的來源 sha256，未弱化原有核對。 已再次核對最後的會員票卷名稱與活動日曆階級門檻來源，維持原『活動票卷』會員端字樣；原有管理端『活動票券』標籤不改。"
 }

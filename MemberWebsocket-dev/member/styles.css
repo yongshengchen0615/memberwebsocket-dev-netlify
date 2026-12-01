@@ -180,3 +180,6 @@ button, input { line-height: 1.35; }
 }
 
 #memberPass[hidden], #membershipProgress[hidden] { display: none !important; }
+
+/* Disabled member tier is a merchant-wide feature, not a hidden rank. */
+#memberPass .tier[hidden],#membershipProgress[hidden]{display:none!important}

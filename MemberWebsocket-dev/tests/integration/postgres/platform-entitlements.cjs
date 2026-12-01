@@ -7,7 +7,7 @@ const fixture=require('../business-runtime-fixture.cjs');
 const migrations=path.resolve(__dirname,'../../../supabase/migrations');
 const release=(db,name)=>db.exec(fs.readFileSync(path.join(migrations,name),'utf8'));
 const defaults=()=>({
- membershipTiers:['general','silver','gold','platinum'],
+ membershipTiers:['general','silver','gold','platinum'],membershipTierEnabled:true,
  pointCardLimit:null,pointLotteryEnabled:true,eventTicketLimit:null,
  monthlyActivityLimit:null,technicianLimit:null,
 });
@@ -24,7 +24,9 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
   const a=tenantA.runtime_schema,b=tenantB.runtime_schema,root=h.root;
   await release(h.db,'20261201224000_platform_tenant_feature_entitlements.sql');
   await release(h.db,'20261201225000_platform_tenant_quota_enforcement.sql');
-  const conf={...defaults(),membershipTiers:['general','silver'],pointLotteryEnabled:false,
+  await release(h.db,'20261202000500_membership_tier_feature_toggle.sql');
+  await release(h.db,'20261202001000_membership_tier_server_eligibility.sql');
+  const conf={...defaults(),membershipTierEnabled:false,pointLotteryEnabled:false,
     pointCardLimit:1,eventTicketLimit:1,monthlyActivityLimit:1,technicianLimit:1};
   await t.test('old businesses default to unrestricted and refuse invalid entitlements',async()=>{
    const inherited=await value(h.db,'select entitlements from platform_private.tenants where id=$1',[tenantB.id]);
@@ -58,6 +60,19 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
    `insert into ${tenant}.calendar_items(calendar_item_id,title,item_type,status,starts_on,ends_on,source_event_ticket_id,created_by,updated_by)
       values($1,'quota',$2,'active',$3::date,$4::date,$5,$6,$6) returning id`,
    ['ENT-CAL-'+suffix,type,start,end,source,root]);
+  await t.test('merchant-wide tier toggle is enforced by the database and bypasses stale coupon restrictions',async()=>{
+    const off=(await value(h.db,'select entitlements from platform_private.tenants where id=$1',[tenantA.id])).entitlements;
+    assert.equal(off.membershipTierEnabled,false);
+    assert.equal((await value(h.db,`select ${a}.tier_allows('general',ARRAY['platinum']::text[]) eligible`)).eligible,true);
+    assert.equal((await value(h.db,`select ${b}.tier_allows('general',ARRAY['platinum']::text[]) eligible`)).eligible,false);
+    await h.db.query('update platform_private.tenants set entitlements=$2::jsonb where id=$1',
+      [tenantA.id,JSON.stringify({...off,membershipTierEnabled:true})]);
+    assert.equal((await value(h.db,`select ${a}.tier_allows('general',ARRAY['platinum']::text[]) eligible`)).eligible,false);
+    await h.db.query('update platform_private.tenants set entitlements=$2::jsonb where id=$1',
+      [tenantA.id,JSON.stringify(off)]);
+    await bad(()=>h.db.query('update platform_private.tenants set entitlements=$2::jsonb where id=$1',
+      [tenantA.id,JSON.stringify({...off,membershipTierEnabled:'false'})]),/platform_tenant_entitlements_valid/);
+  });
   await t.test('point card, active technician and active ticket cannot exceed cap but other tenant is independent',async()=>{
    await insertCard('A');await bad(()=>insertCard('B'),/PLATFORM_QUOTA_EXCEEDED/);
    await insertCard('B-tenant',b);
@@ -107,7 +122,7 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
    await h.db.query(`insert into ${a}.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
      values(${a}.new_public_id('SE'),$1,100000,'synthetic','synthetic',$2)`,[member.id,'ent-test-'+id()]);
    const tier=await value(h.db,`select ${a}.current_tier_key($1) tier`,[member.id]);
-   assert.equal(tier.tier,'silver');
+   assert.equal(tier.tier,'platinum');
    assert.equal((await value(h.db,`select sum(minutes)::int n from ${a}.service_time_entries where member_id=$1`,[member.id])).n,100000);
   });
  }finally{await h.db.close();}

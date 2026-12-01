@@ -168,7 +168,8 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     serviceMinutesTotal: total,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    tierStyleKey: current.style_key || "forest",
+    membershipTierEnabled: (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false),
+    tierStyleKey: (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false) ? "platinum" : (current.style_key || "forest"),
     ...(includeTierPresentations ? { tierPresentations: tierPresentations(settings) } : {}),
     tierProgress: {
       serviceMinutesTotal: total,
@@ -552,6 +553,8 @@ serveBusiness('member-profile-api',async (request: Request) => {
       return response(origin,{ok:true,status:200,data:{recorded:true}});
     }
     if (action === "user.member.monthly-tier-benefits") {
+      if ((typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false))
+        throw new ApiError(403, 'FEATURE_DISABLED', '此商家未啟用會員階級功能。');
       if (member.status !== "active" || member.membership_status !== "active")
         throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先啟用會員資格。");
       if ((await termsForMember(supabase, member)).consentRequired)
