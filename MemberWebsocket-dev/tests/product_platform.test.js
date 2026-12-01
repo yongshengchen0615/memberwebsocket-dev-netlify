@@ -303,7 +303,7 @@ test('AC-TIER-005: merchant can skip rank thresholds, card styles and privileges
 
 test('AC-TIER-006: SQL privilege toggle covers existing, future and cross-tenant checks',()=>{
  const fs=require('node:fs'),p=require('node:path');
- const sql=fs.readFileSync(p.join(__dirname,'../supabase/migrations/20261202002000_membership_tier_privilege_toggle.sql'),'utf8');
+ const sql=fs.readFileSync(p.join(__dirname,'../supabase/migrations/20261202020000_membership_tier_privilege_toggle.sql'),'utf8');
  assert.match(sql,/CREATE OR REPLACE FUNCTION platform_private\.install_tenant_tier_privilege_toggle/);
  assert.match(sql,/member_tiers_enabled\(\)/);
  assert.match(sql,/member_booking_tier_privileges\(p_member_id uuid\)/);
