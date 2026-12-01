@@ -284,7 +284,14 @@ test('AC-571: selecting a restricted service after a male therapist prompts and 
     }));
     assert.ok(notices.some(item => item.message.includes('原先選擇的技師已移除')));
     assert.equal(technician().value,'');
-    assert.ok(technician().querySelector('option[value=""]')?.disabled);
+    assert.equal(technician().querySelector('option[value=""]')?.disabled, false);
+    assert.equal(technician().querySelector('option[value=""]')?.textContent, '現場安排女技師');
+    await w.BookingSystem.request(config,'member','token','user.booking.slots',{
+      bookingDate:'2099-12-01',items:[{serviceId,quantity:1}],
+    });
+    assert.equal(slotCalls.length,1);
+    assert.equal(slotCalls[0].participants[0].technicianId,null);
+    assert.equal(slotCalls[0].participants[0].gender,'female');
     assert.ok(!options().includes(maleId),'Restricted female client must not see male therapist');
     assert.ok(!options().includes(unqualifiedFemaleId),'Female therapist lacking this service must be filtered');
     assert.ok(options().includes(femaleId),'Eligible female therapist must be available');
@@ -294,9 +301,9 @@ test('AC-571: selecting a restricted service after a male therapist prompts and 
     await w.BookingSystem.request(config,'member','token','user.booking.slots',{
       bookingDate:'2099-12-01',items:[{serviceId,quantity:1}],
     });
-    assert.equal(slotCalls.length,1);
-    assert.equal(slotCalls[0].participants[0].technicianId,femaleId);
-    assert.equal(slotCalls[0].participants[0].gender,'female');
+    assert.equal(slotCalls.length,2);
+    assert.equal(slotCalls[1].participants[0].technicianId,femaleId);
+    assert.equal(slotCalls[1].participants[0].gender,'female');
 
     // The type setting is female-client-specific; male clients retain male
     // and qualified female therapist options.
