@@ -98,6 +98,7 @@
         for (const input of route.form.querySelectorAll('input,select,button')) input.disabled = blocked;
         if (!saving && route.pending && route.save) route.save.disabled = false;
         route.test.disabled = blocked || route.dirty || tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose]?.mode === 'disabled';
+        route.test.title = route.dirty ? (route.purpose === 'admin' ? '請先按「一起儲存登入與管理員通知設定」，確認儲存成功後再傳送測試。' : '請先儲存本用途通知設定後再傳送測試。') : '';
         if (!saving && route.testPending) route.test.disabled = false;
         route.test.textContent = route.testPending ? '重試相同測試操作' : '傳送測試給我';
         if(route.save)route.save.textContent = route.pending ? '重試相同儲存操作' : '驗證並儲存通知設定';
@@ -321,8 +322,9 @@
       shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變。';
     }catch(error){
       if(epoch!==generation)return;
-      shared.status.textContent=error.message;
-      if(adminRoute)adminRoute.status.textContent=error.message;
+      const explanation=error.uncertain ? '儲存結果尚未確認，請重試同一操作。' : '儲存被拒絕，登入與管理員通知設定均未更新。';
+      shared.status.textContent=explanation+' '+error.message;
+      if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
       if(!error.uncertain)shared.pending=null;
       if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();
       if(error.code==='PLATFORM_CONFLICT' && shared)
@@ -448,7 +450,7 @@
         const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
         token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
         if(disabled.checked)token.value='';
-        status.textContent='本用途有尚未儲存的設定。';lock();});
+        status.textContent=purpose==='admin'?'管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。':'本用途有尚未儲存的設定，請先儲存後傳送測試。';lock();});
       view.routes.set(purpose,route);details.append(form);
     }
     view.section.append(details);
