@@ -38,7 +38,7 @@ export function renderBookingLineParticipantDisplay(message, participants) {
   const lines = original.replace(/\r\n?/g, '\n').split('\n');
   const output = [];
   const seen = new Set();
-  let section = '';
+  let isReplacementSection = false;
   let block = null;
 
   function flush() {
@@ -68,14 +68,15 @@ export function renderBookingLineParticipantDisplay(message, participants) {
     const trimmed = line.trim();
     if (trimmed.startsWith('【') && trimmed.endsWith('】')) {
       flush();
-      section = trimmed;
+      if (trimmed === '【櫃檯新增的預約資料】') isReplacementSection = true;
+      if (trimmed === '【原預約資料】') isReplacementSection = false;
       output.push(line);
       continue;
     }
     const position = positionOf(trimmed);
     if (position !== null) {
       flush();
-      block = {position, isReplacement: section === '【櫃檯新增的預約資料】', lines: [line]};
+      block = {position, isReplacement: isReplacementSection, lines: [line]};
     } else if (block) block.lines.push(line);
     else output.push(line);
   }
