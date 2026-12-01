@@ -66,7 +66,7 @@ test('AC-004: admin arrows send complete versioned permutation to authorized API
 });
 
 test('AC-005: atomic SQL validates full order, versions, and service_role-only execution', () => {
-  const sql = source('supabase/migrations/20261201014000_booking_service_type_reorder.sql');
+  const sql = source('supabase/migrations/20261201130000_booking_service_type_reorder.sql');
   assert.match(sql, /lock table public\.booking_service_types in share row exclusive mode/);
   assert.match(sql, /count\(distinct id\)/);
   assert.match(sql, /updated_at is distinct from requested\.version/);
