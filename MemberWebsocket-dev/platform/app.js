@@ -700,7 +700,8 @@
     if(!grantPending){
       const proposed=readGrantEntitlements();
       const baseline=grantTenant.entitlements||defaultEntitlements;
-      const entitlementsChanged=JSON.stringify(proposed)!==JSON.stringify(baseline);
+      const entitlementsChanged=Object.keys(proposed).some(key=>
+        Array.isArray(proposed[key])?JSON.stringify(proposed[key])!==JSON.stringify(baseline[key]):proposed[key]!==baseline[key]);
       grantPending={
         tenantId:grantTenant.id,expectedVersion:grantTenant.version,requestId:crypto.randomUUID(),
         features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)])),
