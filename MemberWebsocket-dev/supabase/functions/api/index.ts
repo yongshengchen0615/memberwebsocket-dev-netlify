@@ -3,7 +3,7 @@ import { syncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
 import { removeMember } from "../_shared/member-removal.ts";
 import { tierVisibility, tierEligible, loadVisibilityPolicy, shouldPreviewUnissuedHigherTierTicket } from "../_shared/tier-visibility.ts";
-const tenantTierFeatureEnabled = (): boolean => businessContext()?.entitlements?.membershipTierEnabled !== false;
+
 import { AUTO_ACCENT, offerAccentMode, offerTierStyleKey, resolveOfferAccent } from "../_shared/offer-accent.mjs";
 import { bookingTicketUsageError, ticketBookingId } from "../_shared/booking-ticket-usage.ts";
 import { loadBookingBenefits } from "../_shared/booking-benefits.ts";
@@ -611,8 +611,8 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     serviceMinutesTotal,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    membershipTierEnabled: businessContext()?.entitlements?.membershipTierEnabled !== false,
-    tierStyleKey: businessContext()?.entitlements?.membershipTierEnabled === false ? "platinum" : (current.style_key || "forest"),
+    membershipTierEnabled: (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false),
+    tierStyleKey: (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false) ? "platinum" : (current.style_key || "forest"),
     tierProgress: {
       serviceMinutesTotal,
       currentRequiredServiceMinutes: Number(current.required_service_minutes || 0),
@@ -1331,10 +1331,10 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount 
     } : {}),
     accent: resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings),
     accentMode: 'lowest_tier',
-    tierStyleKey: tenantTierFeatureEnabled() ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum',
+    tierStyleKey: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum',
     allowedTierKeys: Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
-    allowedTierLabels: tenantTierFeatureEnabled() ? (Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS]).map((key:string) => TIER_LABELS[key]).filter(Boolean) : [],
+    allowedTierLabels: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? (Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [...TIER_KEYS]).map((key:string) => TIER_LABELS[key]).filter(Boolean) : [],
     requiredServiceIds: Array.isArray(row.required_service_ids) ? row.required_service_ids : [],
     requiredServiceMatchMode: Array.isArray(row.required_service_groups) && row.required_service_groups.length ? "groups" : row.required_service_match_mode === "all" ? "all" : "any",
     requiredServiceGroups: Array.isArray(row.required_service_groups) ? row.required_service_groups : [],
@@ -1530,7 +1530,8 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const receivedAsGift = Boolean(gift);
     // An unissued higher-tier campaign may be previewed, but is not a physical claim.
     // Never preview private referral or fixed templates, or another member's inventory.
-    if (!claimRow && !shouldPreviewUnissuedHigherTierTicket(row,profile.tierKey,today,tenantTierFeatureEnabled())) return [];
+    if (!claimRow && typeof businessContext === 'function' && (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)) return [];
+    if (!claimRow && !shouldPreviewUnissuedHigherTierTicket(row,profile.tierKey,today)) return [];
     if (claimRow && String(claimRow.status || "") === "used") return [];
     const ticket = {
       ...eventTicketClient(row,counts.get(row.id)||0,false,usedCounts.get(row.id)||0,accentTierSettings),
@@ -1544,7 +1545,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const claimExpired = Boolean(claimRow?.expires_at && Date.parse(claimRow.expires_at) <= Date.now());
     const availability = claimExpired ? "expired" : scheduled ? "scheduled" : ended ? "ended" : "active";
     const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,
-      claimRow ? (row.visibility_policy || visibilityPolicy) : 'higher_preview',tenantTierFeatureEnabled());
+      claimRow ? (row.visibility_policy || visibilityPolicy) : 'higher_preview',(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));
     if (!visibility.visible && !claimRow) return [];
     const tierEligible = visibility.tierEligible || receivedAsGift;
     const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
@@ -1588,7 +1589,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       accentMode: 'lowest_tier',
       // Used-claim snapshot records have their own serializer: keep their card
       // palette in sync with the same lowest eligible tier as live tickets.
-      tierStyleKey: tenantTierFeatureEnabled() ? offerTierStyleKey(eventRow.allowed_tier_keys, accentTierSettings) : 'platinum',
+      tierStyleKey: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(eventRow.allowed_tier_keys, accentTierSettings) : 'platinum',
       allowedTierKeys: eventRow.allowed_tier_keys || [...TIER_KEYS],
       startsOn: eventRow.starts_on || "",
       endsOn: eventRow.ends_on || "",
@@ -1636,8 +1637,8 @@ function calendarClient(row: any, accentTierSettings: any[] = []): Json {
       ? resolveOfferAccent(AUTO_ACCENT, row.allowed_tier_keys, accentTierSettings)
       : resolveOfferAccent(row.accent, row.allowed_tier_keys, accentTierSettings),
     accentMode: row.item_type === 'event' ? 'lowest_tier' : offerAccentMode(row.accent),
-    tierStyleKey: row.item_type === 'event' ? (tenantTierFeatureEnabled() ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum') : null,
-    allowedTierKeys: tenantTierFeatureEnabled() && Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
+    tierStyleKey: row.item_type === 'event' ? ((typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) ? offerTierStyleKey(row.allowed_tier_keys, accentTierSettings) : 'platinum') : null,
+    allowedTierKeys: (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)) && Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [],
     visibilityPolicy: row.visibility_policy || 'eligible_only',
     linkLabel: row.link_label || "",
     linkUrl: row.link_url || "",
@@ -1803,7 +1804,7 @@ async function grantAvailableTicketSection(
     const scheduled = Boolean(row.starts_on && today < String(row.starts_on));
     const ended = Boolean(row.ends_on && today > String(row.ends_on));
     const allowedTierKeys = Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [];
-    return !scheduled && !ended && tierEligible(allowedTierKeys, tierKey, tenantTierFeatureEnabled());
+    return !scheduled && !ended && tierEligible(allowedTierKeys, tierKey, (typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));
   });
   const eventIds = eligibleEventRows.map((row:any) => row.id);
 
@@ -2732,7 +2733,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       calendarItems(supabase,true),
     ]);
     const policy=await loadVisibilityPolicy(supabase);
-    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,tenantTierFeatureEnabled());return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
+    const visibleItems=items.flatMap((item:any)=>{const v=tierVisibility(item.allowedTierKeys,profile.tierKey,policy,(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));return item.itemType==='holiday'?[item]:v.visible?[{...item,...v}]:[];});
     if (action === "user.calendar.bootstrap") return { profile,items:visibleItems };
     const date = asText(body.date,20);
     return { profile,items:visibleItems.filter((item:any) => item.startsOn <= date && (item.endsOn || item.startsOn) >= date) };
