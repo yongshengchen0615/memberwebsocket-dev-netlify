@@ -2,7 +2,7 @@ import { businessEnv, businessContext, serveBusiness } from '../_shared/business
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
 import { loadAdminCopyText } from "./booking-actions.ts";
 import { loadMemberPendingBookingDetails } from './pending-details.mjs';
-import { loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
+import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
@@ -48,7 +48,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
       }
 
       const benefits = await loadBookingConfirmationBenefits(db, job);
-      const flex = buildBookingFlexMessage({ ...job, benefits });
+      const displayText = await enrichBookingLineNotice(db, job.booking_id, job.message_text);
+      const flex = buildBookingFlexMessage({ ...job, message_text: displayText, benefits });
       const bodyContents = Array.isArray((flex.contents?.body as any)?.contents)
         ? (flex.contents.body as any).contents
         : [];
@@ -106,8 +107,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         };
       }
 
-      const realFlex = buildBookingFlexMessage({ ...job, benefits });
-      const emptyFlex = buildBookingFlexMessage({ ...job, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
+      const previewJob = productionMember
+        ? { ...job, message_text: await enrichBookingLineNotice(db, job.booking_id, job.message_text) }
+        : job;
+      const realFlex = buildBookingFlexMessage({ ...previewJob, benefits });
+      const emptyFlex = buildBookingFlexMessage({ ...previewJob, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
       const emptySerialized = JSON.stringify(emptyFlex);
       const emptyStateMatches = emptySerialized.match(/目前無可用項目/g)?.length || 0;
       const today = taipeiDate();
@@ -127,8 +131,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           : new Response('', { status: 200, headers: { 'x-line-request-id': 'self-test-ok' } });
       }) as typeof fetch;
 
-      const failed = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
-      const retried = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
+      const failed = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
+      const retried = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
       const retryKeyStable = retryKeys.length === 2 && retryKeys[0] === job.id && retryKeys[1] === job.id;
 
       return json({
