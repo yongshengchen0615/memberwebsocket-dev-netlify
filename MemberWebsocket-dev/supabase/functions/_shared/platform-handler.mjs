@@ -1,5 +1,6 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
+import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
@@ -88,7 +89,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
         if(body.feature!==undefined && (!Object.hasOwn(FEATURES,body.feature)||tenant.features[body.feature]!==true))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放。');
-        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,
+        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
       if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 10_000) throw new PlatformError(401,'AUTH_REQUIRED','請使用 LINE 帳號登入。');
@@ -527,10 +528,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家 ID、版本或操作識別碼不正確。');
         const features=normalizeGrantInput(body.features);
         if (!features) throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請逐項勾選有效功能。');
-        const hash=await payloadHash({tenantId:body.tenantId,expectedVersion:body.expectedVersion,features});
-        const result=await db.rpc('platform_update_tenant_features',{
+        const hasLimits=body.entitlements!==undefined;
+        const entitlements=hasLimits?normalizeEntitlements(body.entitlements):null;
+        const hash=await payloadHash({tenantId:body.tenantId,expectedVersion:body.expectedVersion,features,...(hasLimits?{entitlements}:{})});
+        const result=await db.rpc(hasLimits?'platform_update_tenant_feature_entitlements':'platform_update_tenant_features',{
           p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
-          p_features:features,p_request_id:body.requestId,p_payload_hash:hash,
+          p_features:features,...(hasLimits?{p_entitlements:entitlements}:{}),
+          p_request_id:body.requestId,p_payload_hash:hash,
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
