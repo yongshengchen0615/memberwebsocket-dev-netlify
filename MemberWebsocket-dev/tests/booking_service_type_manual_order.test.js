@@ -83,8 +83,8 @@ test('AC-006: admin and member assets carry updated cache keys', () => {
   assert.match(memberHtml, /service-price-sort\.js\?v=[^"]+type-order=20261201-1/);
   assert.ok(memberHtml.indexOf('service-price-sort.js') < memberHtml.indexOf('group-booking.js'));
   assert.ok(memberHtml.indexOf('service-price-sort.js') < memberHtml.indexOf('./app.js?v='));
-  assert.match(memberHtml, /group-booking\.js\?v=type-order-20261201-1-/);
-  assert.match(memberHtml, /\.\/app\.js\?v=type-order-20261201-1-/);
+  assert.match(memberHtml, /group-booking\.js\?v=async-architecture[^"']+type-order=20261201-1/);
+  assert.match(memberHtml, /\.\/app\.js\?v=booking-member-chat[^"']+type-order=20261201-1/);
   assert.match(adminHtml, /booking-panel\.js\?v=[^"]+type-order-20261201-1/);
   assert.match(adminHtml, /booking-panel\.css\?v=[^"]+type-order-20261201-1/);
   assert.match(loader, /booking-panel-core\.js'?, '.*type-order-20261201-1/);
