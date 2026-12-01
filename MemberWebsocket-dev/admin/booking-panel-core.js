@@ -11,6 +11,8 @@
     config: null,
     booking: { settings: {}, bookings: [], groups: {}, technicians: [], primaryTechnicianId: '', frontdeskConflictPolicy: {}, rejectionSettings: null },
     catalog: { serviceTypes: [], services: [], pointCards: [] },
+    typeOrderDraftIds: null,
+    typeOrderBaseRows: null,
     filter: new URLSearchParams(window.location.search).has('bookingId') ? 'all' : 'pending',
     subtab: new URLSearchParams(window.location.search).has('bookingId') ? 'queue' : 'technicians',
     queueMode: 'standard',
@@ -119,6 +121,13 @@
             <div id="bookingAdminTypeMessage" class="form-message hidden" role="status"></div>
             <div id="bookingAdminTypeList" class="booking-admin-service-list"></div>
             <div id="bookingAdminTypeEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>尚未建立項目類型</p></div>
+            <div class="booking-admin-type-order-footer" aria-label="項目類型排序設定">
+              <p id="bookingAdminTypeOrderStatus" role="status" aria-live="polite">上下移可先調整類型順序，最後再一鍵儲存。</p>
+              <div class="booking-admin-type-order-buttons">
+                <button id="bookingAdminDiscardTypeOrderButton" class="button button-outline" type="button" disabled>還原排序</button>
+                <button id="bookingAdminSaveTypeOrderButton" class="button button-dark" type="button" disabled>儲存排序</button>
+              </div>
+            </div>
           </div>
           <div class="booking-admin-catalog-section booking-admin-catalog-services">
             <div class="booking-admin-list-heading"><strong>預約項目</strong></div>
@@ -392,7 +401,7 @@
   function cacheElements() {
     [
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminSlotBufferMinutes','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
-      'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
+      'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
@@ -427,6 +436,8 @@
     ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval'].forEach((id) => els[id].addEventListener('input', renderHoursPreview));
     els.bookingAdminMaxEndOverrunMinutes.addEventListener('input', renderHoursPreview);
     els.bookingAdminNewTypeButton.addEventListener('click', () => openTypeModal(null));
+    els.bookingAdminSaveTypeOrderButton.addEventListener('click', saveTypeOrder);
+    els.bookingAdminDiscardTypeOrderButton.addEventListener('click', discardTypeOrder);
     els.bookingAdminTechniciansSubtab.addEventListener('click', () => setSubtab('technicians'));
     els.bookingAdminServicesSubtab.addEventListener('click', () => setSubtab('services'));
     els.bookingAdminSettingsSubtab.addEventListener('click', () => setSubtab('settings'));
@@ -459,6 +470,11 @@
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
     document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => setFilter(button.dataset.bookingFilter || 'pending')));
     window.addEventListener('beforeunload', teardownRealtime);
+    window.addEventListener('beforeunload', (event) => {
+      if (!typeOrderChanged()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
     window.addEventListener('member-admin-session-ready', handleAdminSessionReady);
     window.addEventListener('member-admin:frontdesk-rejection-settings-updated', () => void refreshAll(false));
     window.addEventListener('member-admin:booking-snapshot-request', handleOperationalSnapshotRequest);
@@ -993,8 +1009,43 @@
     els.bookingAdminConfirmedCount.textContent = String(bookings.filter((booking) => booking.status === 'confirmed').length);
   }
 
+  // Draft permutations are display-only until one explicit save.
+  function typeOrderChanged() {
+    return Array.isArray(state.typeOrderDraftIds) && Array.isArray(state.typeOrderBaseRows)
+      && state.typeOrderDraftIds.join('|') !== state.typeOrderBaseRows.map((row) => row.id).join('|');
+  }
+
+  function typeOrderConflict() {
+    if (!typeOrderChanged()) return false;
+    const server = (state.catalog.serviceTypes || []).map((type) => ({
+      id: type.id, updatedAt: type.updatedAt || '',
+    }));
+    return JSON.stringify(server) !== JSON.stringify(state.typeOrderBaseRows);
+  }
+
+  function typeOrderRows() {
+    const server = state.catalog.serviceTypes || [];
+    if (!typeOrderChanged()) return server;
+    const byId = new Map(server.map((type) => [type.id, type]));
+    const ordered = state.typeOrderDraftIds.map((id) => byId.get(id)).filter(Boolean);
+    const stagedIds = new Set(state.typeOrderDraftIds);
+    return ordered.concat(server.filter((type) => !stagedIds.has(type.id)));
+  }
+
+  function updateTypeOrderDraftStatus() {
+    const dirty = typeOrderChanged();
+    const conflict = typeOrderConflict();
+    els.bookingAdminDiscardTypeOrderButton.disabled = state.busy || !dirty;
+    els.bookingAdminSaveTypeOrderButton.disabled = state.busy || !dirty || conflict;
+    els.bookingAdminSaveTypeOrderButton.textContent = state.busy ? '儲存中…' : '儲存排序';
+    els.bookingAdminTypeOrderStatus.textContent = conflict
+      ? '排序草稿已保留，但伺服器的類型或版本已改變。請先還原排序再重新調整，以免覆蓋其他管理員的修改。'
+      : dirty ? '有未儲存的排序變更；可繼續上下移，完成後按「儲存排序」才會同步至管理端與會員端。'
+        : '目前排序已儲存。上下移只調整本頁草稿，按「儲存排序」後才會正式套用。';
+  }
+
   function renderTypes() {
-    const rows = state.catalog.serviceTypes || [];
+    const rows = typeOrderRows();
     els.bookingAdminTypeList.replaceChildren();
     els.bookingAdminTypeEmpty.classList.toggle('hidden', rows.length > 0);
     rows.forEach((type, index) => {
@@ -1019,27 +1070,76 @@
       actions.append(moveControls, actionButton('修改', 'button button-outline', () => openTypeModal(type)), actionButton('刪除', 'button button-danger', () => deleteType(type)));
       row.append(content, actions); els.bookingAdminTypeList.appendChild(row);
     });
+    updateTypeOrderDraftStatus();
   }
 
-  async function reorderType(index, offset) {
+  function reorderType(index, offset) {
     if (state.busy) return;
-    const rows = state.catalog.serviceTypes || [];
+    const rows = typeOrderRows();
     const target = index + offset;
     if (!Number.isInteger(index) || !Number.isInteger(offset) || target < 0 || target >= rows.length) return;
-    const ordered = rows.slice();
+    if (!state.typeOrderDraftIds) {
+      state.typeOrderBaseRows = (state.catalog.serviceTypes || []).map((type) => ({
+        id: type.id, updatedAt: type.updatedAt || '',
+      }));
+    }
+    const ordered = rows.map((type) => type.id);
     [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
-    const typeOrders = ordered.map((type) => ({
-      typeId: type.id,
-      expectedUpdatedAt: type.updatedAt || '',
+    state.typeOrderDraftIds = ordered;
+    if (!typeOrderChanged()) {
+      state.typeOrderDraftIds = null;
+      state.typeOrderBaseRows = null;
+    }
+    clearMessage(els.bookingAdminTypeMessage);
+    renderTypes();
+  }
+
+  function discardTypeOrder() {
+    if (state.busy || !typeOrderChanged()) return;
+    state.typeOrderDraftIds = null;
+    state.typeOrderBaseRows = null;
+    renderTypes();
+    showMessage(els.bookingAdminTypeMessage, '已還原至目前伺服器排序，未儲存的移動已取消。', 'success');
+  }
+
+  async function saveTypeOrder() {
+    if (state.busy || !typeOrderChanged()) return;
+    if (typeOrderConflict()) {
+      updateTypeOrderDraftStatus();
+      return showMessage(els.bookingAdminTypeMessage, '伺服器項目類型已有更新，請先還原排序並重新調整。', 'error');
+    }
+    const baseline = new Map(state.typeOrderBaseRows.map((row) => [row.id, row.updatedAt]));
+    const orderedIds = state.typeOrderDraftIds.slice();
+    const typeOrders = orderedIds.map((id) => ({
+      typeId: id, expectedUpdatedAt: baseline.get(id) || '',
     }));
-    await runPageAction(els.bookingAdminTypeMessage, async () => {
-      try {
-        await manageRequest('admin.booking.type.reorder', { typeOrders }, true);
-      } catch (error) {
-        if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshAll(false);
-        throw error;
+    state.busy = true;
+    const finishPending = window.AdminBookingUX?.begin?.();
+    clearMessage(els.bookingAdminTypeMessage);
+    updateTypeOrderDraftStatus();
+    try {
+      const result = await manageRequest('admin.booking.type.reorder', { typeOrders }, true);
+      if (result?.reordered !== true) {
+        throw clientError('API_RESPONSE_UNCERTAIN', '儲存結果無法確認；請重新載入核對排序，不要直接重複提交。');
       }
-    });
+      state.typeOrderDraftIds = null;
+      state.typeOrderBaseRows = null;
+      await refreshAll(false);
+      const matches = orderedIds.join('|') === (state.catalog.serviceTypes || []).map((row) => row.id).join('|');
+      showMessage(els.bookingAdminTypeMessage, matches
+        ? '排序已儲存；管理端與會員端將依新順序顯示。'
+        : '伺服器已確認排序提交，但重新載入的資料尚未核對成功，請重新整理確認。', matches ? 'success' : 'error');
+    } catch (error) {
+      if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshAll(false);
+      const uncertain = error?.code === 'API_RESPONSE_UNCERTAIN';
+      showMessage(els.bookingAdminTypeMessage, uncertain
+        ? error.message
+        : error?.message || '儲存失敗，未儲存排序草稿已保留。', 'error');
+    } finally {
+      state.busy = false;
+      finishPending?.();
+      renderTypes();
+    }
   }
 
   // Group for display only: keep the API catalog, selection and edit state unchanged.

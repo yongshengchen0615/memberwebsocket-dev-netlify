@@ -50,19 +50,40 @@ test('AC-003: member single and group booking consume persisted order with safe 
   }
 });
 
-test('AC-004: admin arrows send complete versioned permutation to authorized API', () => {
+test('AC-004: arrows only stage locally; save sends exactly one complete versioned API operation', () => {
   const core = source('admin/booking-panel-core.js');
   const api = source('supabase/functions/booking-admin-api/index.ts');
+  const move = core.split('  function reorderType(index, offset) {')[1].split('  function discardTypeOrder() {')[0];
+  const save = core.split('  async function saveTypeOrder() {')[1].split('  // Group for display only:')[0];
   assert.match(core, /moveUp\.disabled = index === 0/);
   assert.match(core, /moveDown\.disabled = index === rows\.length - 1/);
-  assert.match(core, /typeOrders = ordered\.map/);
-  assert.match(core, /expectedUpdatedAt: type\.updatedAt/);
-  assert.match(core, /admin\.booking\.type\.reorder/);
+  assert.match(move, /state\.typeOrderDraftIds = ordered/);
+  assert.match(move, /renderTypes\(\)/);
+  assert.doesNotMatch(move, /manageRequest|bookingRequest|runPageAction/);
+  assert.match(core, /bookingAdminSaveTypeOrderButton\.addEventListener\('click', saveTypeOrder\)/);
+  assert.match(core, /bookingAdminDiscardTypeOrderButton\.addEventListener\('click', discardTypeOrder\)/);
+  assert.match(save, /typeOrders = orderedIds\.map/);
+  assert.match(save, /expectedUpdatedAt: baseline\.get\(id\)/);
+  assert.equal((save.match(/manageRequest\('admin\.booking\.type\.reorder'/g) || []).length, 1);
+  assert.match(core, /function typeOrderConflict\(\)/);
+  assert.match(core, /window\.addEventListener\('beforeunload'/);
   assert.match(core, /groupServicesByTypeAndPrice\(rows, state\.catalog\.serviceTypes/);
   assert.match(api, /async function typeReorder/);
   assert.match(api, /reorder_booking_service_types/);
   assert.match(api, /requireActiveAdminContract/);
   assert.match(api, /BOOKING_SERVICE_TYPES_REORDERED/);
+});
+
+test('AC-004b: controls display unsaved status, support discard and retain stale-version protection', () => {
+  const core = source('admin/booking-panel-core.js');
+  assert.match(core, /id="bookingAdminSaveTypeOrderButton"/);
+  assert.match(core, /id="bookingAdminDiscardTypeOrderButton"/);
+  assert.match(core, /id="bookingAdminTypeOrderStatus"/);
+  assert.match(core, /未儲存的排序變更/);
+  assert.match(core, /state\.typeOrderDraftIds = null/);
+  assert.match(core, /typeOrderConflict\(\)/);
+  assert.match(core, /state\.typeOrderBaseRows/);
+  assert.match(core, /未儲存排序草稿已保留/);
 });
 
 test('AC-005: atomic SQL validates full order, versions, and service_role-only execution', () => {
@@ -87,5 +108,7 @@ test('AC-006: admin and member assets carry updated cache keys', () => {
   assert.match(memberHtml, /\.\/app\.js\?v=booking-member-chat[^"']+type-order=20261201-1/);
   assert.match(adminHtml, /booking-panel\.js\?v=[^"]+type-order-20261201-1/);
   assert.match(adminHtml, /booking-panel\.css\?v=[^"]+type-order-20261201-1/);
-  assert.match(loader, /booking-panel-core\.js'?, '.*type-order-20261201-1/);
+  assert.match(loader, /booking-panel-core\.js'?, '.*type-order-20261201-1-batch-save-20261201-1/);
+  assert.match(adminHtml, /booking-panel\.js\?v=[^"]+batch-save-20261201-1/);
+  assert.match(adminHtml, /booking-panel\.css\?v=[^"]+batch-save-20261201-1/);
 });
