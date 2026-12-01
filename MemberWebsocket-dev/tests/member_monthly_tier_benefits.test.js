@@ -18,6 +18,10 @@ test('Connection AC-001: monthly catalogue reads tiers once without loading priv
 
 test('Connection AC-002: monthly catalogue preserves labels, styles, privileges and all published offers', async () => {
   const api = await loadCatalogue();
+  // This is a catalogue consistency test, not a clock test. Avoid expiring
+  // the fixture on the first day of a new calendar month.
+  const { currentTaipeiMonth } = await load();
+  const activeMonth = currentTaipeiMonth();
   const rows = {
     membership_tier_settings: [
       { tier_key: 'general', tier_label: ' 銅級自訂 ', style_key: 'rose', required_service_minutes: 0,
@@ -26,11 +30,11 @@ test('Connection AC-002: monthly catalogue preserves labels, styles, privileges 
         usable_tickets_per_booking: 3, max_online_booking_days: 20, activity_bonus_percent: 5, activity_bonus_points: 2 },
     ],
     event_tickets: [{ id: 'ticket-a', title: '通用券', ticket_type: 'coupon', status: 'active', allowed_tier_keys: ['general'] }],
-    calendar_items: [{ id: 'activity-a', title: '金級活動', item_type: 'event', status: 'active', starts_on: '2026-11-15', allowed_tier_keys: ['gold'] }],
+    calendar_items: [{ id: 'activity-a', title: '金級活動', item_type: 'event', status: 'active', starts_on: `${activeMonth}-15`, allowed_tier_keys: ['gold'] }],
   };
   const db = catalogueDatabase({ rows, errorTable: 'member_service_minute_totals' });
   const result = JSON.parse(JSON.stringify(await api.monthlyTierBenefits(db, { id: 'member-a' })));
-  assert.equal(result.month, '2026-11');
+  assert.equal(result.month, activeMonth);
   assert.equal(result.tiers[0].label, '銅級自訂');
   assert.equal(result.tiers[0].styleKey, 'rose');
   assert.equal(result.tiers[0].privileges, null);
