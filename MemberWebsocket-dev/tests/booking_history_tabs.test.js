@@ -41,7 +41,9 @@ test('tab refactor keeps booking cancellation and card accordion interfaces inta
   assert.match(app, /BookingMemberUI\?\.organizeBookingHistory\?\.\(\)/);
   assert.match(app, /cancelBooking\(booking, cancelButton\)/);
   assert.match(app, /editBooking\(booking\)/);
-  assert.match(ui, /handleBookingHistoryClick/);
+  assert.match(ui, /bindBookingHistorySummary/);
+  assert.match(ui, /boundBookingHistorySummaries = new WeakSet\(\)/);
+  assert.doesNotMatch(ui, /handleBookingHistoryClick/, 'history controls must not depend on list bubbling');
   assert.match(ui, /toggle = document.createElement\('button'\)/);
   assert.match(ui, /toggle.setAttribute\('aria-expanded', String\(expanded\)\)/);
   assert.doesNotMatch(ui, /handleBookingHistoryKeydown/, 'native buttons own keyboard activation');

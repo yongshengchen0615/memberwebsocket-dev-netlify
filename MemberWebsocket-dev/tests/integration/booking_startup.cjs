@@ -124,14 +124,18 @@ async function fixture(mode) {
     assert.match(bookingCard.querySelector('.booking-service-items, .group-history-summary')?.textContent || '', /腳底40/, 'Service details remain in individual or group booking cards');
     const bookingHeader = bookingCard.querySelector(':scope > .booking-item-top');
     const headerToggle = bookingHeader?.querySelector(':scope > button.booking-history-toggle');
-    const totalsToggle = bookingCard.querySelector(':scope > .member-booking-format-totals > button.booking-history-toggle');
-    assert.ok(headerToggle && totalsToggle, 'Both summary surfaces provide native mobile tap targets');
+    const totalsSurface = bookingCard.querySelector(':scope > .member-booking-format-totals');
+    assert.ok(headerToggle && totalsSurface, 'Visible header control and totals surface must exist');
+    assert.equal(bookingCard.querySelectorAll('.booking-history-toggle').length, 1, 'No invisible overlapping buttons remain');
     assert.equal(headerToggle.getAttribute('aria-expanded'), 'false');
+    assert.match(headerToggle.textContent, /展開預約詳細資料/);
+    bookingHeader.addEventListener('click', (event) => event.stopPropagation());
     headerToggle.click();
-    assert.equal(headerToggle.getAttribute('aria-expanded'), 'true', 'Header button expands booking details');
-    assert.equal(totalsToggle.getAttribute('aria-expanded'), 'true', 'Both button states stay synchronized');
-    totalsToggle.click();
-    assert.equal(headerToggle.getAttribute('aria-expanded'), 'false', 'Totals button collapses details');
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'true', 'Direct button listener works even when bubbling is stopped');
+    assert.match(headerToggle.textContent, /收合預約詳細資料/);
+    totalsSurface.addEventListener('click', (event) => event.stopPropagation());
+    totalsSurface.click();
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'false', 'Direct totals listener collapses without bubbling to bookingList');
     // Actions inside the card must never change the accordion state.
     const action = w.document.createElement('button');
     bookingCard.appendChild(action);
