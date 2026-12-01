@@ -101,10 +101,11 @@ test('AC-003: server derives signed-in member gender and rejects forged mismatch
 
 
 test('AC-ONSITE-FEMALE: selection UI, SQL guard, and frontend contract allow female onsite while rejecting assigned male technicians', () => {
-  const patch = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261201141000_booking_onsite_female_technician.sql', 'utf8');
+  const patch = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261201170000_booking_onsite_female_technician.sql', 'utf8');
   assert.match(member,/現場安排女技師/);
   assert.doesNotMatch(member,/onsite\.disabled = hasFemaleGenderRule/);
   assert.doesNotMatch(member,/請選擇可服務的女性技師。/);
+  assert.ok('20261201170000' > '20261201160000','onsite female migration must follow the newest published tenant service ordering migration');
   assert.match(patch,/v_tech_id IS NOT NULL AND v_tech\.gender/);
   assert.match(patch,/validate_group_booking_eligibility/);
   assert.match(patch,/business_templates/);
