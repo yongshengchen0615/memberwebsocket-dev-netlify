@@ -164,6 +164,8 @@ test('AC-TIER-005 — tier-off admin skips grade thresholds, card styles and pri
   await expect(p.locator('#eventTicketAllowedTiers')).toBeHidden();
   await click(p,'calendarTab');
   await click(p,'newCalendarItemButton');
+  await expect(p.locator('#calendarItemForm')).toBeVisible();
+  await expect(p.locator('#calendarItemType')).toBeHidden();
   await expect(p.locator('#calendarItemAllowedTiers')).toBeHidden();
   // This admin workspace deliberately hides the type selector; exercise the
   // internal type-change event without fabricating a visible user control.
@@ -172,12 +174,14 @@ test('AC-TIER-005 — tier-off admin skips grade thresholds, card styles and pri
     type.value='holiday';
     type.dispatchEvent(new Event('change',{bubbles:true}));
   });
+  await expect(p.locator('#calendarItemBookingRules')).toBeHidden();
   await expect(p.locator('#calendarItemAllowedTiers')).toBeHidden();
   await p.evaluate(()=>{
     const type=document.getElementById('calendarItemType');
     type.value='event';
     type.dispatchEvent(new Event('change',{bubbles:true}));
   });
+  await expect(p.locator('#calendarItemBookingRules')).toBeVisible();
   await expect(p.locator('#calendarItemAllowedTiers')).toBeHidden();
   fixture.entitlements={...fixture.entitlements,membershipTierEnabled:true};
   await p.reload();
