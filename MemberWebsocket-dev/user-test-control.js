@@ -3119,9 +3119,13 @@
         const summary = row?.querySelector('summary');
         const heading = row?.querySelector('.booking-item-top');
         if (summary) {
-          const before = row.open; summary.click();
-          disclosureMatches = row.open !== before; summary.click();
-          disclosureMatches = disclosureMatches && row.open === before;
+          // History rows can be article wrappers around native details.
+          // Snapshot rows are details themselves. Verify the actual disclosure
+          // in both cases instead of assuming the row owns .open.
+          const disclosure = summary.closest('details') || row;
+          const before = disclosure.open; summary.click();
+          disclosureMatches = disclosure.open !== before; summary.click();
+          disclosureMatches = disclosureMatches && disclosure.open === before;
         } else if (heading) {
           const before = row.classList.contains('is-expanded'); heading.click();
           disclosureMatches = row.classList.contains('is-expanded') !== before; heading.click();

@@ -92,15 +92,16 @@ test('member booking history cards collapse to the four-field summary and keep o
   assert.ok(memberUi.includes('function applyBookingCardAccordionState(card, expanded)'));
   assert.ok(memberUi.includes("surface.addEventListener('click', (event) => {"));
   assert.ok(!memberUi.includes('handleBookingHistoryClick'), 'direct surface listeners do not require bubbling to #bookingList');
-  assert.ok(memberUi.includes("toggle = document.createElement('button')"));
-  assert.ok(memberUi.includes("toggle.type = 'button'"));
-  assert.ok(memberUi.includes("toggle.setAttribute('aria-expanded', String(expanded))"));
+  assert.ok(memberUi.includes("details = document.createElement('details')"));
+  assert.ok(memberUi.includes("const summary = document.createElement('summary')"));
+  assert.ok(memberUi.includes('details.open = expanded'));
+  assert.ok(memberUi.includes("summary.setAttribute('aria-expanded', String(expanded))"));
   assert.ok(!memberUi.includes("handleBookingHistoryKeydown"), 'native button keyboard activation must not double toggle');
   assert.ok(css.includes('touch-action:manipulation'));
-  assert.ok(read('booking/index.html').includes('samsung-visible-toggle=20261201-2'));
-  assert.ok(memberUi.includes("toggle.textContent = expanded ? '收合預約詳細資料 ▲' : '展開預約詳細資料 ▼'"));
-  assert.ok(css.includes('position:static;flex:1 0 100%'), 'tap target must be visible, not an invisible overlay');
-  assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals)'));
+  assert.ok(read('booking/index.html').includes('native-details=20261201-3'));
+  assert.ok(memberUi.includes("title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料'"));
+  assert.ok(css.includes('booking-history-native>summary'), 'native summary follows working participant-card pattern');
+  assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals):not(.booking-history-native)'));
 });
 
 test('legacy booking post-renderer files are removed', () => {

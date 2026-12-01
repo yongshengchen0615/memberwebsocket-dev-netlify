@@ -38,14 +38,19 @@ test('my bookings has four mutually exclusive status tabs with live counts', () 
 test('tab refactor keeps booking cancellation and card accordion interfaces intact', () => {
   const app = read('booking/app.js');
   const ui = read('booking/member-ui.js');
+  const qa = read('user-test-control.js');
+  assert.match(qa, /const disclosure = summary.closest\('details'\) \|\| row/);
+  assert.match(qa, /disclosure.open !== before/);
   assert.match(app, /BookingMemberUI\?\.organizeBookingHistory\?\.\(\)/);
   assert.match(app, /cancelBooking\(booking, cancelButton\)/);
   assert.match(app, /editBooking\(booking\)/);
   assert.match(ui, /bindBookingHistorySummary/);
   assert.match(ui, /boundBookingHistorySummaries = new WeakSet\(\)/);
   assert.doesNotMatch(ui, /handleBookingHistoryClick/, 'history controls must not depend on list bubbling');
-  assert.match(ui, /toggle = document.createElement\('button'\)/);
-  assert.match(ui, /toggle.setAttribute\('aria-expanded', String\(expanded\)\)/);
+  assert.match(ui, /details = document.createElement\('details'\)/);
+  assert.match(ui, /const summary = document.createElement\('summary'\)/);
+  assert.match(ui, /details.open = expanded/);
+  assert.match(ui, /summary.setAttribute\('aria-expanded', String\(expanded\)\)/);
   assert.doesNotMatch(ui, /handleBookingHistoryKeydown/, 'native buttons own keyboard activation');
   assert.match(ui, /syncBookingAccordionState\(bookingList\)/);
   execFileSync(process.execPath, ['--check', path.join(root, 'booking/member-ui.js')], { stdio: 'pipe' });
