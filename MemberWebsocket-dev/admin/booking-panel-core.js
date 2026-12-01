@@ -24,6 +24,7 @@
     badgeLoading: false,
     badgeQueued: false,
     badgeStartPromise: null,
+    previousPointsGrant: null,
     unreadCount: 0,
     pendingCount: 0,
     accessiblePendingCount: 0,
@@ -1263,7 +1264,19 @@
     }
   }
 
-  window.addEventListener('member-admin:features-updated',()=>syncTypeRewardCards());
+  // A revoked points grant intentionally withholds pointCards from the booking
+  // bootstrap. When access returns, re-fetch the authoritative catalog before
+  // rebuilding the still-open type editor's options; keep its unsaved fields.
+  window.addEventListener('member-admin:features-updated', () => {
+    const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
+    const wasAllowed = state.previousPointsGrant;
+    state.previousPointsGrant = pointsAllowed;
+    if (pointsAllowed && wasAllowed === false && window.BusinessWorkspace?.allows('booking') !== false) {
+      void refreshAll(false);
+    } else {
+      syncTypeRewardCards();
+    }
+  });
   function syncTypeRewardCards() {
     const select=els.bookingAdminCrudModalBody?.querySelector('[data-type-reward-card]');
     if(!select||window.BusinessWorkspace?.allows('points')===false)return;
