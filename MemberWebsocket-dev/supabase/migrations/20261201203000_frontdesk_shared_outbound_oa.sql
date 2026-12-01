@@ -1,7 +1,43 @@
--- AC-FD-SHARE: explicitly opted-in tenants can use a verified Messaging API
--- Channel as a shared OUTBOUND-ONLY frontdesk notification destination. Inbound
--- Webhook ownership, operator identity, encrypted routes and staff isolation
--- remain unchanged. Legacy requests default to exclusive mode.
+-- AC-FD-SHARE-003/004/006: explicit shared Messaging Channel is outbound-only.
+-- The persisted route flag is authoritative for SQL triggers (not a client header).
+-- Existing notification routes default to exclusive inbound ownership, preserving
+-- both webhook routing and per-tenant staff authorization. No owner IDs are changed.
+ALTER TABLE platform_private.module_notification_routes
+ ADD COLUMN IF NOT EXISTS outbound_only_shared boolean NOT NULL DEFAULT false;
+
+DO $check$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='platform_private.module_notification_routes'::regclass
+  AND conname='module_notification_routes_outbound_only_shared_check')
+ THEN
+  ALTER TABLE platform_private.module_notification_routes ADD CONSTRAINT module_notification_routes_outbound_only_shared_check
+   CHECK (NOT outbound_only_shared OR (feature='booking' AND purpose='frontdesk' AND mode='custom'));
+ END IF;
+END $check$;
+
+CREATE OR REPLACE FUNCTION platform_private.sync_line_channel_owners(p_tenant_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare channels text[];channel text;
+begin
+ perform pg_advisory_xact_lock(hashtextextended('platform:line-channel-owners',0));
+ select array_agg(distinct id order by id) into channels from (
+  select t.line_config->>'messagingChannelId' id from platform_private.tenants t join platform_private.tenant_secrets ts on ts.tenant_id=t.id where t.id=p_tenant_id and t.credentials_configured
+  union all select m.value->'line'->>'messagingChannelId' from platform_private.tenants t cross join lateral jsonb_each(t.module_line) m
+   join platform_private.module_secrets ms on ms.tenant_id=t.id and ms.feature=m.key where t.id=p_tenant_id and m.value->>'credentialsConfigured'='true'
+  union all select channel_id from platform_private.module_notification_routes where tenant_id=p_tenant_id and mode='custom' and verified_at is not null and envelope is not null and outbound_only_shared=false
+ ) c where id ~ '^[0-9]{5,30}$';
+ foreach channel in array coalesce(channels,array[]::text[]) loop
+  insert into platform_private.line_channel_owners as existing(channel_id,tenant_id) values(channel,p_tenant_id)
+   on conflict(channel_id) do update set tenant_id=excluded.tenant_id where existing.tenant_id=excluded.tenant_id;
+  if not found then raise exception 'LINE_CHANNEL_IN_USE';end if;
+ end loop;
+ delete from platform_private.line_channel_owners where tenant_id=p_tenant_id and not(channel_id=any(coalesce(channels,array[]::text[])));
+end $function$
+;
+
 CREATE OR REPLACE FUNCTION public.platform_frontdesk_admin(p_actor text, p_tenant_id uuid, p_issued_at timestamp with time zone, p_action text, p_body jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -44,9 +80,10 @@ begin
     select t.id,'booking',x.envelope,'tenant' from platform_private.tenant_secrets x where x.tenant_id=t.id
     on conflict(tenant_id,feature) do nothing;
   end if;
-  insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
-   values(t.id,'booking','frontdesk',case when (p_body->>'enabled')::boolean then 'custom' else 'disabled' end,p_body->>'messagingChannelId',p_body->'envelope',clock_timestamp())
-   on conflict(tenant_id,feature,purpose) do update set mode=excluded.mode,channel_id=excluded.channel_id,envelope=coalesce(nullif(excluded.envelope,'null'),module_notification_routes.envelope),verified_at=excluded.verified_at,updated_at=clock_timestamp();
+  insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at,outbound_only_shared)
+   values(t.id,'booking','frontdesk',case when (p_body->>'enabled')::boolean then 'custom' else 'disabled' end,p_body->>'messagingChannelId',p_body->'envelope',clock_timestamp(),
+   (p_body->>'enabled')::boolean and coalesce((p_body->>'sharedNotificationOnly')::boolean,false))
+   on conflict(tenant_id,feature,purpose) do update set mode=excluded.mode,channel_id=excluded.channel_id,envelope=coalesce(nullif(excluded.envelope,'null'),module_notification_routes.envelope),verified_at=excluded.verified_at,outbound_only_shared=excluded.outbound_only_shared,updated_at=clock_timestamp();
   update platform_private.tenants set module_line=jsonb_set(module_line,'{booking}',coalesce(module_line->'booking',jsonb_build_object('line',line_config,'credentialsConfigured',credentials_configured))||jsonb_build_object('frontdesk',cfg,'notifications',coalesce(module_line->'booking'->'notifications','{}')||jsonb_build_object('frontdesk',jsonb_build_object('mode',case when (p_body->>'enabled')::boolean then 'custom' else 'disabled' end,'channelId',p_body->>'messagingChannelId','verifiedAt',clock_timestamp())))),version=version+1,updated_at=clock_timestamp(),updated_by=p_actor where id=t.id returning * into t;
 
  elsif p_action='preferences.save' then
