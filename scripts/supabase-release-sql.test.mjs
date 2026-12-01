@@ -149,7 +149,7 @@ test('AC-SORT-TENANT-002: invalid preexisting tenant RPC aborts release with unc
     CREATE TABLE ${merchantA}.booking_service_types (LIKE public.booking_service_types INCLUDING ALL);
     INSERT INTO platform_private.tenants VALUES ('${merchantA}');
     CREATE FUNCTION ${merchantA}.reorder_booking_service_types(p_type_ids uuid[],p_expected_updated_at timestamptz[])
-      RETURNS void LANGUAGE plpgsql AS $ BEGIN NULL; END; $;
+      RETURNS void LANGUAGE plpgsql AS 'BEGIN NULL; END;';
   `);
   await db.exec(typeSortOriginalSQL);
   await assert.rejects(db.exec(tenantTypeSortSQL), /BOOKING_TYPE_SORT_TENANT_RPC_DRIFT/);
