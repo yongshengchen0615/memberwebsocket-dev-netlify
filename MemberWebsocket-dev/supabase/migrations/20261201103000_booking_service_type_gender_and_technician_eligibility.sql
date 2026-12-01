@@ -105,7 +105,7 @@ BEGIN
           FOR v_item IN SELECT value FROM jsonb_array_elements(v_participant->'items')
           LOOP
             SELECT * INTO v_service FROM %1$I.booking_services
-              WHERE id=(v_item->>'serviceId')::uuid;
+              WHERE id=(v_item->>'serviceId')::uuid FOR SHARE;
             IF NOT FOUND THEN RAISE EXCEPTION 'BOOKING_SERVICE_NOT_FOUND'; END IF;
             IF v_tech_id IS NOT NULL AND v_tech.allowed_service_ids IS NOT NULL AND
               NOT (v_service.id = ANY(v_tech.allowed_service_ids)) THEN
@@ -114,7 +114,7 @@ BEGIN
             SELECT coalesce(t.female_requires_female_technician,false)
             INTO v_female_rule FROM %1$I.booking_service_types t
               WHERE lower(btrim(t.name))=lower(btrim(v_service.service_type))
-              LIMIT 1;
+              LIMIT 1 FOR SHARE;
             IF coalesce(v_female_rule,false) THEN
               IF v_gender='' THEN RAISE EXCEPTION 'BOOKING_PARTICIPANT_GENDER_REQUIRED'; END IF;
               IF v_gender='female' AND (v_tech_id IS NULL OR v_tech.gender<>'female') THEN
