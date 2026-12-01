@@ -45,8 +45,8 @@
   "offerAccentSourceReview": "2026-11-29 新需求：移除票卷與會員活動自訂色及識別色來源選項，所有新舊項目按最低可使用階級的會員卡完整色盤顯示於會員日曆日期標籤與日期詳情卡片。API 讀取既有 HEX 也強制依階級解析，舊版管理端送出自訂色時服務端覆寫 tier:lowest；會員等級設定仍由原授權管理，休假日維持舊色。固定週期票券的獨立 API 仍採既有 HEX 儲存相容契約，管理端不再暴露顏色控制，會員收到的 event ticket 已以現有 tier 重新解析。原 62 個管理員旅程不減少；新增相關 Node、API 投影、390/1280px Chromium 日期/詳情/鎖定票券/休假回歸。合併與部署須依同 SHA 完整 CI 驗證，不以靜態審查代替實測。 針對原 admin.bootstrap 單次 membership_tier_settings 查詢效能不變條件，Edge 將同一已授權請求的既有階級設定 Promise 共用給票卷與活動投影；新增 api_performance AC-016 驗證舊資料覆蓋且零額外查詢/寫入。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "59fcf82126970abfa9d9794c16101feda7150a21d48fd71c54e7d9555f76ace1",
-    "admin/app.js": "79ec6e9c195222fada4251c520f1e9afb8632955b92f597ed0429fcfb39c6408",
+    "admin/index.html": "7f2c3d76c2c920a5468d9df115d50b41fc4eb2c3fe682a486e19cb79cff1186e",
+    "admin/app.js": "55d1734d9277a5d310c51475edd7a8d2dd71b6b4de86667d677793b0f1ea5a25",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
     "admin/grant-automation.js": "2617ebe7ec00008ce01d083cfaf55caab526a002ee1183f8b566710af53a26f1",
@@ -63,7 +63,7 @@
     "admin/booking-cancellation-sync.js": "810d09beb8650d5a88237172a95d6bdbc19c83888e1ab17ef92ec3c5b2de9674",
     "admin/booking-receipt-admin.js": "b5873c2753c0f2f9c267d0d13583405c2205cc70c0f2103f5899f741a74cf920",
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
-    "admin/ticket-visibility.js": "5f3218d1798f285d8b1c971a3658dd4c49525d8468ecd4c8a7fb79f653e7c85f",
+    "admin/ticket-visibility.js": "a8b9e5f2a49ac640cba8d698bca3053c89ea06061458731932fd7b2c7e7c9347",
     "admin/workspace.html": "93977e343bc33cc161a7d708de5ad08a9a055b0348af689114d771439024fa67",
     "platform/app.js": "f83653ce735a841d8d1f3b67629a36b13edbf2b166e119bf5f746a957091a1df",
     "admin/business-workspace.js": "0d49c7a5369a7242581684aa626264a5e8f90e2c391b064e144a4f744071ee31",
@@ -89,7 +89,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "2251d30e70eb95242c4d237bbb495faf19c742ae7ca702f136bf132aff9a7a17",
+    "supabase/functions/api/index.ts": "6664a839a4e78a05f274f515e22ddfd1ca2327a852ce40bc0881c51fd4cf9149",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
@@ -881,5 +881,6 @@
   "merchantSharedLoginEditableReview": "2026-12-01：商家共用管理端登入設定後續修改採獨立入口。實際一般管理端 Login Channel 仍由部署 config.json 伺服器驗證；商家僅能儲存與目前受信任 Channel 配對的 LIFF，需跨 Channel 時不得直接改商家資料冒充全域登入。前端儲存不與功能 LIFF/通知密文混送；SQL 使用商家 owner/qualification/revocation、版本 CAS、租戶專屬 request hash 冪等與稽核紀錄，原子更新共用設定及模組內 admin 欄位。保留原 62 個 admin-human 旅程、櫃檯申請/權限/通知、預約及票券/集點等模組。新增 AC-SHARED-LOGIN-001..007 整合與負向測試；完整同 SHA CI、隔離 PostgreSQL、部署後 Chromium、真人 LINE Provider 仍需獨立實際驗證。",
   "merchantSharedAtomicSaveReview": "2026-12-02 PR #601：已覆核管理端商家共用 LIFF／LINE 入口與預約管理員接收通知的統一儲存旅程。單一按鈕及一個 Edge 動作透過同交易 SQL 包裝既有商家授權與通知路由 RPC；任一步失敗會回滾版本、登入欄位、通知、audit 和 requests；保留不確定結果的同 requestId 重試與成功後 server bootstrap 回讀。管理員通知不再獨立提交，但測試通知、會員通知各自維持原本權限與操作。新增 business_line_settings.cjs 的 AC-001..005、更新 390/1280px notification-settings.spec.cjs；跨租戶和 Channel 驗證沿用既有回歸。實際 LINE 收件及正式環境仍待授權驗收。",
   "merchantSharedAdminNotificationReview": "2026-12-01：商家共用登入設定同區塊新增管理員接收通知（沿用原 booking/admin Notification route 唯一表單），可重新修改通知。LINE Login Channel/LIFF 與 Messaging API Channel/Token 分開儲存，不能藉通知修改更換管理員登入，授權仍由伺服器與既有 booking grant 逐筆檢查。相同 Channel 可保留私密加密 Token；初次設定、更換 Channel 或停用後重啟需重新填 Token。會員接收通知維持原 booking 功能分頁。對跨商家、停權、token 失效及重試重放須保持既有拒絕和冪等性；匿名、已登入但無權限使用者不可看到或修改他人通知。新自動化 AC-SHARED-LOGIN-008/009 需與原全專案回歸、PG17、Chromium、Deno、Netlify 與發布後煙霧驗證一起執行，真人 LINE OA 收件另行驗收。",
-  "merchantTierFeatureToggleReview": "2026-12-02 PR #600：逐項覆核現有62個管理端真人操作旅程，沒有刪除或跳過 member、points、event、calendar、integration、booking 的原始案例。功能細項改卡片排版，依原 feature grants 停用隸屬輸入；總管理員僅可控制是否使用階級功能，不再選個別階級；關閉時不顯示會員階級與本月優惠，後端資格判定對每租戶跳過階級門檻但保留票券發放、期限、預約與核銷限制。Root CAS、LINE 登入和櫃檯權限仍依原後端檢查；新增 Node 與 PG17 驗收，完整 Chromium、E2E、Edge/TEST/Netlify 需另以最終 SHA CI 證據驗證。本次僅更新確實變動的來源 sha256，未弱化原有核對。 已再次核對最後的會員票卷名稱與活動日曆階級門檻來源，維持原『活動票卷』會員端字樣；原有管理端『活動票券』標籤不改。"
+  "merchantTierFeatureToggleReview": "2026-12-02 PR #600：逐項覆核現有62個管理端真人操作旅程，沒有刪除或跳過 member、points、event、calendar、integration、booking 的原始案例。功能細項改卡片排版，依原 feature grants 停用隸屬輸入；總管理員僅可控制是否使用階級功能，不再選個別階級；關閉時不顯示會員階級與本月優惠，後端資格判定對每租戶跳過階級門檻但保留票券發放、期限、預約與核銷限制。Root CAS、LINE 登入和櫃檯權限仍依原後端檢查；新增 Node 與 PG17 驗收，完整 Chromium、E2E、Edge/TEST/Netlify 需另以最終 SHA CI 證據驗證。本次僅更新確實變動的來源 sha256，未弱化原有核對。 已再次核對最後的會員票卷名稱與活動日曆階級門檻來源，維持原『活動票卷』會員端字樣；原有管理端『活動票券』標籤不改。",
+  "merchantTierVisibilityOffReview": "2026-12-02：逐項覆核原有 62 組管理端 Chromium 人工旅程；商家 Root 關閉會員階級時，活動票券與會員活動的階級顯示 fieldset、會員階級設定及獨立可見性政策介面皆需隱藏且不可儲存，既有設定保留供再次啟用。前端增補 CSS hidden class 防止顯示 grid 覆蓋 HTML hidden 屬性；Edge 拒絕已停用時設定可見性政策；預約優惠與 LINE 通知依核准商家 entitlement 停用階級過濾，但保留已領券、日期、額度、其他規則及跨租戶分隔；未刪除或弱化既有測試。同版 CI/真實 LINE 驗收尚需個別證據。 2026-12-02 補充：關閉會員階級時連「等級、卡面與特權」分頁及其表單一起隱藏；UI submit 與 API 寫入雙重禁止，既有設定不刪除；booking API 不沿用舊階級票券使用張數／預約天數特權，改用共用預約規則。新增 AC-TIER-005 原瀏覽器真人旅程之隔離 DOM 模擬（原有旅程不刪除），登入、角色、交易、RLS 與其他模組保持不變，完整 CI 與真人測試尚須驗收。"
 }
