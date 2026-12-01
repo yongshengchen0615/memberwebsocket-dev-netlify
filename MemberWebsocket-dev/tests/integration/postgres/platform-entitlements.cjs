@@ -89,9 +89,9 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
    const approved=await value(h.db,`select id from ${a}.event_tickets where status='active' limit 1`);
    await insertCalendar('ONE','2027-01-31','2027-02-01');
    await bad(()=>insertCalendar('TWO','2027-02-10','2027-02-10'),/PLATFORM_QUOTA_EXCEEDED/);
-   await insertCalendar('FIXED','2027-02-10','2027-02-10',a,'ticket',approved.id);
+   await insertCalendar('FIXED','2027-02-10','2027-02-10',a,'event',approved.id);
    await insertCalendar('MARCH','2027-03-01','2027-03-01');
-   const n=await value(h.db,`select count(*)::int n from ${a}.calendar_items where item_type='event' and status='active'`);
+   const n=await value(h.db,`select count(*)::int n from ${a}.calendar_items where item_type='event' and status='active' and source_event_ticket_id is null`);
    assert.equal(n.n,2);
   });
   await t.test('lottery template cannot activate; coupon remains valid',async()=>{
