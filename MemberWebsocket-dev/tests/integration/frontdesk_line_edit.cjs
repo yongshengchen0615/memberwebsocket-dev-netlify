@@ -53,7 +53,18 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
   assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.data.version,2);
   const beforeCalls=providerCalls;
   r=await save({...original,liffId:'2010999999-new-desk'},2);
-  assert.equal(r.status,200,JSON.stringify(r));
+  let diagnostic='';
+  if(r.status!==200) {
+   try {
+    await h.db.query('select public.platform_frontdesk_admin($1,$2,$3,$4,$5::jsonb) as result',
+     [owner,tenant.id,new Date().toISOString(),'settings.save',JSON.stringify({
+      requestId:randomUUID(),payloadHash:'a'.repeat(64),expectedVersion:2,
+      loginChannelId:original.loginChannelId,liffId:'2010999999-new-desk',
+      messagingChannelId:original.messagingChannelId,enabled:true,sharedNotificationOnly:false,envelope:null
+     })]);
+   }catch(error){diagnostic=error.message;}
+  }
+  assert.equal(r.status,200,JSON.stringify(r)+' RAW SQL: '+diagnostic);
   assert.equal(r.body.data.frontdesk.liffId,'2010999999-new-desk');
   assert.equal(providerCalls,beforeCalls,'unchanged Messaging Channel does not revalidate or leak encrypted token');
   const routeBefore=(await h.db.query("select channel_id,envelope from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='frontdesk'",[tenant.id])).rows[0];
