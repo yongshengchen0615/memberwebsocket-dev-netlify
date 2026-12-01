@@ -12,6 +12,7 @@
 .booking-item.booking-history-collapsible .booking-history-chevron{font-size:18px;line-height:1;transition:transform .18s ease}
 .booking-item.booking-history-collapsible>.booking-history-native[open]>summary .booking-history-chevron{transform:rotate(180deg)}
 .booking-item.booking-history-collapsible>.booking-history-native>.booking-history-body{display:grid;gap:8px;padding-top:12px;min-width:0}
+.booking-item.booking-history-collapsible>.booking-history-native:not([open])>.booking-history-body{display:none!important}
 @media(prefers-reduced-motion:reduce){.booking-item.booking-history-collapsible .booking-history-chevron{transition:none}}
 
 .booking-item.booking-history-collapsible:not(.is-expanded)>.booking-item-top>.status-badge{display:none!important}

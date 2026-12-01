@@ -154,15 +154,15 @@ test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignor
     await expect(cards).toHaveCount(3);
     const first = cards.first();
     const second = cards.nth(1);
-    const firstHeader = first.locator(':scope > .booking-item-top > button.booking-history-toggle');
-    const secondHeader = second.locator(':scope > .booking-item-top > button.booking-history-toggle');
+    const firstHeader = first.locator(':scope > details.booking-history-native > summary');
+    const secondHeader = second.locator(':scope > details.booking-history-native > summary');
     const secondTotals = second.locator(':scope > .member-booking-format-totals');
 
     await expect(firstHeader).toHaveAttribute('aria-expanded', 'false');
     await firstHeader.tap();
     await expect(first).toHaveClass(/is-expanded/);
     await expect(firstHeader).toHaveAttribute('aria-expanded', 'true');
-    await expect(first.locator(':scope > p').first()).toBeVisible();
+    await expect(first.locator('details.booking-history-native > .booking-history-body > p').first()).toBeVisible();
 
     await secondHeader.tap();
     await expect(first).not.toHaveClass(/is-expanded/);
@@ -199,7 +199,7 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
       const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
       const header = first.locator(':scope > .booking-item-top');
       const total = first.locator(':scope > .member-booking-format-totals');
-      const headerButton = header.locator(':scope > button.booking-history-toggle');
+      const headerButton = first.locator(':scope > details.booking-history-native > summary');
       await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
 
       // Tap actual on-screen coordinates, as a finger would, rather than invoke .click().
@@ -212,7 +212,7 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
         const y = rect.y + rect.height / 2;
         const hit = await page.evaluate(([left, top]) => {
           const element = document.elementFromPoint(left, top);
-          return { summary: Boolean(element?.closest('button.booking-history-toggle, .member-booking-format-totals')) };
+          return { summary: Boolean(element?.closest('summary.booking-history-summary, .member-booking-format-totals')) };
         }, [x, y]);
         expect(hit.summary).toBe(true);
         expect(await target.evaluate((element) => getComputedStyle(element).touchAction)).toBe('manipulation');
@@ -250,10 +250,10 @@ test('AC-BOOK-SAMSUNG-002: Samsung Android 16 visible button works even when anc
     const second = page.locator('#bookingHistoryPanel-reserved .booking-item').nth(1);
     const top = first.locator(':scope > .booking-item-top');
     const totals = first.locator(':scope > .member-booking-format-totals');
-    const toggle = top.locator(':scope > button.booking-history-toggle');
+    const toggle = first.locator(':scope > details.booking-history-native > summary');
     await expect(toggle).toBeVisible();
     await expect(toggle).toContainText('展開預約詳細資料');
-    await expect(first.locator('.booking-history-toggle')).toHaveCount(1);
+    await expect(first.locator('details.booking-history-native > summary')).toHaveCount(1);
     expect(await toggle.evaluate((node) => getComputedStyle(node).position)).toBe('static');
     expect((await toggle.boundingBox()).height).toBeGreaterThanOrEqual(44);
 
@@ -267,11 +267,44 @@ test('AC-BOOK-SAMSUNG-002: Samsung Android 16 visible button works even when anc
     await expect(first).not.toHaveClass(/is-expanded/);
 
     // A second card, rendered and rebound independently, remains functional.
-    await second.locator(':scope > .booking-item-top > button.booking-history-toggle').tap();
+    await second.locator(':scope > details.booking-history-native > summary').tap();
     await expect(second).toHaveClass(/is-expanded/);
     await toggle.tap();
     await expect(first).toHaveClass(/is-expanded/);
     await expect(second).not.toHaveClass(/is-expanded/);
+  } finally {
+    await context.close();
+  }
+});
+
+test('AC-BOOK-NATIVE-003: match working multi-person details/summary disclosure with synchronized single-open cards', async ({ browser }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'], viewport: {width:412,height:915} });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', route => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
+    const second = page.locator('#bookingHistoryPanel-reserved .booking-item').nth(1);
+    const disclosure = first.locator(':scope > details.booking-history-native');
+    const summary = disclosure.locator(':scope > summary');
+    await expect(disclosure).not.toHaveAttribute('open');
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toBeHidden();
+    await summary.tap();
+    await expect(disclosure).toHaveAttribute('open', '');
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    await expect(first.locator('details.booking-history-native > .booking-history-body > .booking-actions')).toBeVisible();
+    await second.locator(':scope > details.booking-history-native > summary').tap();
+    await expect(disclosure).not.toHaveAttribute('open');
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await second.locator('.booking-actions button').tap();
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await second.locator(':scope > details.booking-history-native > summary').press('Enter');
+    await expect(second.locator(':scope > details.booking-history-native')).not.toHaveAttribute('open');
+    await second.locator(':scope > details.booking-history-native > summary').press('Space');
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
+    await page.evaluate(() => window.BookingMemberUI.organizeBookingHistory());
+    await expect(second.locator(':scope > details.booking-history-native')).toHaveAttribute('open', '');
   } finally {
     await context.close();
   }
