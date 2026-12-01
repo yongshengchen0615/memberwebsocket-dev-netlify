@@ -1,4 +1,5 @@
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
+import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -146,9 +147,10 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
   const primaryId = optionalUuid(settings.primary_technician_id, "主要技師");
   if (settings.require_primary_technician !== false && !primaryId) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
 
-  const techResult = await supabase.from("booking_technicians").select("id,is_active").eq("is_active", true);
+  const techResult = await supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true);
   if (techResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師設定。");
   const activeTechnicians = new Set((techResult.data || []).map((row: any) => String(row.id)));
+  const technicianMap = new Map((techResult.data || []).map((row: any) => [String(row.id), row]));
   if (settings.require_primary_technician !== false && !activeTechnicians.has(primaryId)) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_DISABLED", "主要技師目前未開放預約。");
 
   const serviceIds = new Set<string>();
@@ -178,11 +180,11 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
       serviceIds.add(serviceId);
       items.push({ serviceId, quantity });
     }
-    normalized.push({ technicianId: technicianId || null, items });
+    normalized.push({ technicianId: technicianId || null, gender: participant.gender ?? "", items });
   }
   if (settings.require_primary_technician !== false && !primarySelected) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "每筆預約至少要有一位選擇主要技師。");
 
-  const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service").in("id", [...serviceIds, STORE_SERVICE_ID]);
+  const servicesResult = await supabase.from("booking_services").select("id,is_active,duration_minutes,price_amount,requires_companion_service,title,service_type,description").in("id", [...serviceIds, STORE_SERVICE_ID]);
   if (servicesResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約項目。");
   const serviceMap = new Map((servicesResult.data || []).map((row: any) => [String(row.id), row]));
   const storeService = serviceMap.get(STORE_SERVICE_ID);
@@ -192,6 +194,8 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
   let totalAmount = Number(storeService.price_amount || 0);
   const assignments: Json[] = [];
   for (const participant of normalized) {
+    const violation = bookingTechnicianViolation(participant, participant.technicianId ? technicianMap.get(participant.technicianId) : null, participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean));
+    if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantServiceMinutes = 0;
     let hasAddOn = false;
     let hasRegular = false;
