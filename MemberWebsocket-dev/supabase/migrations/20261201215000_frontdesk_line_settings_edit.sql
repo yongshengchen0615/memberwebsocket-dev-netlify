@@ -50,6 +50,15 @@ declare
     and cfg is not null then
     execute format('update %I.notice_outbox set status=''skipped'',last_error=''FRONTDESK_CHANNEL_CHANGED'' where channel=''frontdesk'' and status in (''pending'',''sending'')',t.runtime_schema);
   end if;$guard$;
+  -- Original handler attempts INSERT ... ON CONFLICT for every save. A custom
+  -- route with null envelope fails its CHECK before ON CONFLICT can reuse the
+  -- encrypted credential. Reuse must instead UPDATE the verified row.
+  route_begin text := 'insert into platform_private.module_notification_routes(';
+  route_end text := 'update platform_private.tenants set module_line=';
+  route_position integer;
+  route_length integer;
+  original_route text;
+  updated_route text;
   old_apply text := 'on conflict(tenant_id,login_channel_id,line_user_id) do nothing;';
   new_apply text := $upsert$on conflict(tenant_id,login_channel_id,line_user_id) do update
    set oa_verified_at=excluded.oa_verified_at,
@@ -65,6 +74,26 @@ begin
   end if;
   admin_def:=replace(admin_def,old_login_guard,new_login_guard);
   admin_def:=replace(admin_def,old_messaging_guard,new_messaging_guard);
+  route_position:=strpos(admin_def,route_begin);
+  if route_position=0 then raise exception 'FRONTDESK_LINE_EDIT_ROUTE_CONTRACT_DRIFT';end if;
+  route_length:=strpos(substr(admin_def,route_position),route_end)-1;
+  if route_length<=0 then raise exception 'FRONTDESK_LINE_EDIT_ROUTE_CONTRACT_DRIFT';end if;
+  original_route:=substr(admin_def,route_position,route_length);
+  updated_route:=$route$
+  if (p_body->>'enabled')::boolean=true
+     and (p_body->'envelope' is null or jsonb_typeof(p_body->'envelope')='null') then
+    update platform_private.module_notification_routes
+       set mode='custom',verified_at=clock_timestamp(),updated_at=clock_timestamp(),
+           outbound_only_shared=coalesce((p_body->>'sharedNotificationOnly')::boolean,false)
+     where tenant_id=t.id and feature='booking' and purpose='frontdesk'
+       and channel_id=p_body->>'messagingChannelId'
+       and envelope is not null and mode='custom';
+    if not found then raise exception 'FRONTDESK_TOKEN_REQUIRED';end if;
+  else
+$route$||original_route||$route$
+  end if;
+  $route$;
+  admin_def:=replace(admin_def,original_route,updated_route);
   execute admin_def;
 
   select pg_get_functiondef('public.platform_frontdesk_request(uuid,text,text,timestamptz,text,jsonb)'::regprocedure)
