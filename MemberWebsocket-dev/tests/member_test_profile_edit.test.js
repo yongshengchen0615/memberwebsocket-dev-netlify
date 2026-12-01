@@ -87,3 +87,34 @@ test('member modal automation waits for real UI transitions and keeps safe diagn
   assert.ok(openFunction.indexOf("modal.classList.remove('hidden')") < openFunction.indexOf('const profile = await ensureCurrentProfile()'));
   assert.match(openFunction, /if \(!modal\.classList\.contains\('hidden'\)\) document\.getElementById\('birthdayEditYear'\)\?\.focus\(\)/);
 });
+
+
+test('AC-PROFILE-001 through 006: one shared edit, explanation, deadline and atomic guarded API', () => {
+  const html = read('member/index.html');
+  const frontend = read('member/profile-unified-edit.js');
+  const api = read('supabase/functions/member-profile-api/index.ts');
+  const sql = read('supabase/migrations/20261201180500_member_profile_14_day_confirmation.sql');
+
+  for (const id of ['editAllProfileButton','allProfileSurname','allProfileSalutation','allProfileBirthday',
+    'allProfileCountryCode','allProfilePhone','allProfileReason','allProfileVerification','saveAllProfileEditButton']) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+  assert.match(html, /profile-unified-edit\.js\?v=/);
+  assert.match(frontend, /user\.member\.profile\.save/);
+  assert.match(frontend, /surname, salutation, birthday, phone, reason/);
+  assert.match(frontend, /phoneChanged && profile\.phoneVerificationRequired === true/);
+  assert.match(frontend, /member-profile-updated/);
+  assert.match(frontend, /profileNextEditableAt/);
+  assert.match(api, /profileLastConfirmedAt: profileLastConfirmedAt\(member\)/);
+  assert.match(api, /profileNextEditableAt: profileNextEditableAt\(member\)/);
+  assert.match(api, /supabase\.rpc\("member_save_confirmed_profile"/);
+  assert.match(api, /if \(changed\) ensureProfileEditable\(member\)/);
+  assert.doesNotMatch(api, /PHONE_CHANGE_SEPARATE/);
+  assert.match(sql, /INTERVAL '14 days'/);
+  assert.match(sql, /FOR UPDATE/);
+  assert.match(sql, /PROFILE_REASON_REQUIRED/);
+  assert.match(sql, /profile_confirmed_at = v_now/);
+  assert.match(sql, /platform_private\.business_sql/);
+  assert.match(sql, /confirmationCooldownDays/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.member_save_confirmed_profile/);
+});
