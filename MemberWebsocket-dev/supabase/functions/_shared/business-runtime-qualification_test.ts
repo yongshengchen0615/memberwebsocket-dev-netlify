@@ -181,24 +181,28 @@ Deno.test('#97 runtime: each merchant uses its own current qualification and job
 }));
 
 Deno.test('AC-LOGIN-001: tenant LINE configuration cannot replace the approved Owner authentication Channel',()=>{
- const approved=(Deno.env.get('LINE_ADMIN_CHANNEL_ID')||'').trim()||'2010791619';
- const channels=[
-  {adminCustomLineReady:false,customLineReady:false},
-  {adminCustomLineReady:true,customLineReady:true},
-  {adminCustomLineReady:false,customLineReady:true},
-  {adminCustomLineReady:true,customLineReady:false},
- ];
- for(const flags of channels){
-  const context={...flags,line_config:{
-    adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
-    memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
-    messagingChannelId:'2099887799',
-   },credentials:{channelAccessToken:'synthetic'},features:{frontdesk:true}};
-  scope.run(context,()=>{
-   assert(businessEnv('LINE_ADMIN_CHANNEL_ID')===approved,
-    'an approved Owner login must not change when a tenant saves admin, member, OA or frontdesk LINE settings');
-   if(flags.customLineReady) assert(businessEnv('LINE_MEMBER_CHANNEL_ID')==='2099887700',
-    'member-specific LINE integration remains tenant scoped');
-  });
- }
+ const originalEnv=Deno.env.get;
+ try{
+  // Reuse the isolated environment fixture; no --allow-env privilege needed.
+  for(const approved of ['2010791619','2011356226']){
+   Deno.env.get=(name:string)=>name==='LINE_ADMIN_CHANNEL_ID'?approved:undefined;
+   for(const flags of [
+    {adminCustomLineReady:false,customLineReady:false},
+    {adminCustomLineReady:true,customLineReady:true},
+    {adminCustomLineReady:false,customLineReady:true},
+    {adminCustomLineReady:true,customLineReady:false},
+   ]){
+    scope.run({...flags,line_config:{
+      adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
+      memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
+      messagingChannelId:'2099887799',
+     },credentials:{channelAccessToken:'synthetic'},features:{frontdesk:true}},()=>{
+     assert(businessEnv('LINE_ADMIN_CHANNEL_ID')===approved,
+      'merchant LINE settings must not change the approved Owner login Channel');
+     if(flags.customLineReady)assert(businessEnv('LINE_MEMBER_CHANNEL_ID')==='2099887700',
+      'member LINE settings remain scoped by tenant');
+    });
+   }
+  }
+ }finally{Deno.env.get=originalEnv;}
 });
