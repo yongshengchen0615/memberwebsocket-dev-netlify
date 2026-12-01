@@ -150,6 +150,32 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   for(const [key,value] of Object.entries(privileged))
     await expect(p.locator('[data-tier-key="silver"][data-tier-perk="'+key+'"]')).toHaveValue(value);
 });
+test('AC-TIER-005 — tier-off admin skips grade thresholds, card styles and privilege setup, and re-enabling restores drafts',async({page:p},info)=>{
+  const fixture=info.fixture;
+  const saved=structuredClone(fixture.tierSettings);
+  fixture.entitlements={membershipTiers:['general','silver','gold','platinum'],membershipTierEnabled:false,pointLotteryEnabled:true};
+  await p.reload();
+  await expect(p.locator('#memberTierSettingsTab')).toBeHidden();
+  await expect(p.locator('#memberTierSettingsPanel')).toBeHidden();
+  await expect(p.locator('#tierSettingsForm')).toBeHidden();
+  await p.evaluate(()=>document.getElementById('tierSettingsForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(calls(fixture,'admin.member-tiers.save')).toHaveLength(0);
+  await click(p,'eventsTab');
+  await expect(p.locator('#eventTicketAllowedTiers')).toBeHidden();
+  await click(p,'calendarTab');
+  await click(p,'newCalendarItemButton');
+  await expect(p.locator('#calendarItemAllowedTiers')).toBeHidden();
+  await select(p,'calendarItemType','holiday');
+  await select(p,'calendarItemType','event');
+  await expect(p.locator('#calendarItemAllowedTiers')).toBeHidden();
+  fixture.entitlements={...fixture.entitlements,membershipTierEnabled:true};
+  await p.reload();
+  await expect(p.locator('#memberTierSettingsTab')).toBeVisible();
+  await click(p,'memberTierSettingsTab');
+  await expect(p.locator('#tierSettingsForm')).toBeVisible();
+  expect(fixture.tierSettings).toEqual(saved);
+});
+
 test('MEMBER_TERMS — draft create, edit, activate and active version becomes readonly',async({page:p},info)=>{
   await click(p,'memberTermsTab');await click(p,'termsNewDraft');await fill(p,'termsVersion','QA-2');await fill(p,'termsTitle','QA new terms');await fill(p,'termsSummary','QA summary');await fill(p,'termsBody','QA complete terms');await fill(p,'termsEffectiveAt','2026-10-04T12:00');await p.locator('label.terms-policy-card:has(#termsReconsent)').click();expect(await p.evaluate(()=>document.getElementById('termsReconsent').checked)).toBe(true);await click(p,'termsSave');
   await expect(p.locator('#termsId')).not.toHaveValue('');await fill(p,'termsSummary','QA edited');await click(p,'termsSave');await expect.poll(()=>calls(info.fixture,'admin.terms.draft.save').length).toBe(2);
