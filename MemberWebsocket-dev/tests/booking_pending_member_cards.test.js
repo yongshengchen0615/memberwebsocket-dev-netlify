@@ -24,9 +24,9 @@ test('AC-BLK-001: member pending Flex shows one complete booking-data card for t
     ],
     participants: [
       { label: '第一位預約', items: ['按摩 × 2'], duration: '70 分鐘',
-        amount: 'NT$1,600', technician: '10技師', note: '希望靠窗' },
+        amount: 'NT$1,600', technician: '10技師', gender: '男性', note: '希望靠窗' },
       { label: '第二位預約', items: ['腳底45'], duration: '55 分鐘',
-        amount: 'NT$900', technician: '現場安排', note: '' },
+        amount: 'NT$900', technician: '現場安排女技師', gender: '女性', note: '' },
     ],
     services: [],
   };
@@ -37,9 +37,9 @@ test('AC-BLK-001: member pending Flex shows one complete booking-data card for t
   const text = booking.contents.filter(c => c.type === 'text').map(c => c.text);
   for (const expected of ['預約日期','2026/11/22','預約時間：2026/11/22 14:00–2026/11/22 15:10',
     '預約人：陳先生','預約人數：2 位','第一位預約','預約項目：按摩 × 2',
-    '個別時間：70 分鐘','個別金額：NT$1,600','預約技師：10技師',
+    '個別時間：70 分鐘','個別金額：NT$1,600','性別：男性','預約技師：10技師',
     '個別備註：希望靠窗','第二位預約','預約項目：腳底45',
-    '個別金額：NT$900']) assert.ok(text.includes(expected), expected);
+    '個別金額：NT$900','性別：女性','預約技師：現場安排女技師']) assert.ok(text.includes(expected), expected);
   assert.equal((JSON.stringify(cards).match(/預約資料/g) || []).length, 1);
   assert.equal(cards[0].contents[0].text, '預約狀態');
   assert.equal(cards[0].contents[1].text, '等待管理員確認預約');
