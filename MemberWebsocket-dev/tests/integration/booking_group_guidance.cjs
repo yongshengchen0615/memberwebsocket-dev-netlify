@@ -305,6 +305,20 @@ test('AC-571: selecting a restricted service after a male therapist prompts and 
     assert.ok(options().includes(maleId));
     assert.ok(options().includes(femaleId));
     assert.ok(!options().includes(unqualifiedFemaleId));
+
+    // A previously empty technician choice must also be filtered immediately
+    // when the member changes from an unrestricted to a restricted item.
+    technician().value = '';
+    technician().dispatchEvent(new w.Event('change',{bubbles:true}));
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{detail:{items:[]}}));
+    gender().value = 'female';
+    gender().dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.ok(options().includes(maleId),'Unrestricted service selection shows male therapist');
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{
+      detail:{items:[{serviceId,quantity:1}]},
+    }));
+    assert.ok(!options().includes(maleId),'Even without a previously selected therapist, the restricted type must immediately filter male options');
+    assert.ok(options().includes(femaleId));
   } finally {
     w.close();
   }
