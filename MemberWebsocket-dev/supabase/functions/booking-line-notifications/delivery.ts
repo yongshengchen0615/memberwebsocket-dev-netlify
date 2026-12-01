@@ -537,7 +537,11 @@ function makeAltText(parsed: ParsedBookingMessage): string {
   const date = parsed.fields.find((field) => field.label === '日期')?.value || '';
   const time = parsed.fields.find((field) => field.label === '時段')?.value || '';
   const service = parsed.participants[0]?.items[0] || parsed.services[0] || '';
-  const summary = [parsed.title, date, time, service].filter(Boolean).join('｜');
+  const first = parsed.participants[0];
+  const summary = [parsed.title, date, time, service,
+    first?.gender ? '性別：' + first.gender : '',
+    first?.technician === '現場安排女技師' ? '現場安排女技師' : '',
+  ].filter(Boolean).join('｜');
   return truncate(summary || parsed.fallbackText, MAX_ALT_TEXT);
 }
 
@@ -788,7 +792,10 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   return {
     type: 'flex',
     altText: job.channel === 'frontdesk'
-      ? truncate([displayTitle, ...frontdeskSummaryLines(parsed).slice(0, 2)].join('｜'), MAX_ALT_TEXT)
+      ? truncate([displayTitle, ...frontdeskSummaryLines(parsed).slice(0, 2),
+        ...(parsed.participants[0]?.gender ? ['性別：' + parsed.participants[0].gender] : []),
+        ...(parsed.participants[0]?.technician === '現場安排女技師' ? ['現場安排女技師'] : []),
+      ].join('｜'), MAX_ALT_TEXT)
       : rejection
         ? truncate([displayTitle, '原預約已拒絕',
           visibleText.match(/^原預約會員：([^\r\n]+)/m)?.[1]||'',
