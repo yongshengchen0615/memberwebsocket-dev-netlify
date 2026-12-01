@@ -65,3 +65,12 @@ test('type editor owns policy, both Edge endpoints load the same type-level rule
   assert.match(schema,/business_templates/);
   assert.doesNotMatch(fs.readFileSync('MemberWebsocket-dev/supabase/functions/_shared/booking-technician-eligibility.mjs','utf8'),/includes\(['"]油壓['"]\)/);
 });
+
+
+test('legacy admin clients preserve existing type restrictions and grandfathered technician capabilities', () => {
+  assert.match(typeApi,/femaleRule === undefined/);
+  assert.match(typeApi,/existing\.data\.female_requires_female_technician === true/);
+  assert.match(typeApi,/p_female_requires_female_technician: femaleRule/);
+  assert.match(groupApi,/allowedServiceIds !== undefined && !allowedServiceIds\.length/);
+  assert.match(groupApi,/allowed_service_ids:allowedServiceIds/);
+});
