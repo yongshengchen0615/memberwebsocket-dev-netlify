@@ -134,6 +134,7 @@
 
   window.addEventListener('booking:selection-changed', (event) => {
     syncPrimaryItems(event?.detail?.items);
+    notifyGenderRuleNeeded(0);
     const cleared = reconcileParticipantTechnicians();
     if (cleared) renderParticipantCards();
     updateCardSummaries();
@@ -424,6 +425,11 @@
     return true;
   }
 
+  function notifyGenderRuleNeeded(index) {
+    if (!hasFemaleGenderRule(index) || state.participantGenders[index]) return;
+    system.showNotice('此項目類型有限制：女性預約人必須由女性技師服務。請先選擇這位預約人的性別，系統就會顯示符合資格的技師。', {title:'預約項目性別限制'});
+  }
+
   function reconcileParticipantTechnicians() {
     let changed = false;
     let genderRestricted = false;
@@ -470,6 +476,7 @@
     if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female') {
       const note = document.createElement('small');
       note.textContent = '此類型女性顧客僅能預約女性技師；已排除不符合的技師。';
+      if (!state.technicians.some((technician) => technicianEligibleForParticipant(index, technician))) note.textContent = '目前沒有可服務此項目的女性技師，請更換項目或聯絡店家。';
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
@@ -628,6 +635,7 @@
       selections.push({ selectionId: crypto.randomUUID(), serviceId: service.serviceId });
       state.extras[extraIndex] = selections;
       state.openCardIndex = index;
+      notifyGenderRuleNeeded(index);
       reconcileParticipantTechnicians();
       renderParticipantCards();
       updateSelectionSummary();
@@ -672,6 +680,7 @@
       clearParticipantFormMessage();
       state.extras[extraIndex] = selections;
       state.openCardIndex = index;
+      notifyGenderRuleNeeded(index);
       reconcileParticipantTechnicians();
       renderParticipantCards();
       updateSelectionSummary();
