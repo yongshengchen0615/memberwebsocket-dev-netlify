@@ -95,6 +95,8 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
   assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.data.version,4);
   let people=(await h.db.query('select status,oa_verified_at,access_revoked_before,version from platform_private.frontdesk_staff where tenant_id=$1',[tenant.id])).rows;
   assert.equal(people[0].status,'pending');assert.equal(people[0].oa_verified_at,null);
+  let projected=(await h.db.query('select platform_private.frontdesk_staff_json(s) staff from platform_private.frontdesk_staff s where s.tenant_id=$1',[tenant.id])).rows[0].staff;
+  assert.equal(projected.oaVerified,false,'pending users can see the safe OA re-verification state');
   assert.ok(people[0].access_revoked_before);
   assert.equal((await h.db.query('select public.platform_frontdesk_delivery($1,$2) result',[tenant.id,staff])).rows[0].result.allowed,false);
   const cfg=r.body.data.frontdesk;
@@ -102,6 +104,8 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
    [tenant.id,staff,original.loginChannelId,JSON.stringify({oaVerified:true,verifiedMessagingChannelId:channel,verifiedConfigRevision:cfg.revision,displayName:'Staff again'})]);
   people=(await h.db.query('select status,oa_verified_at,version from platform_private.frontdesk_staff where tenant_id=$1',[tenant.id])).rows;
   assert.equal(people[0].status,'pending');assert.ok(people[0].oa_verified_at,'new OA verification recorded');
+  projected=(await h.db.query('select platform_private.frontdesk_staff_json(s) staff from platform_private.frontdesk_staff s where s.tenant_id=$1',[tenant.id])).rows[0].staff;
+  assert.equal(projected.oaVerified,true,'new OA proof hides the re-verification action while approval is pending');
   const staffRow=(await h.db.query('select id,version from platform_private.frontdesk_staff where tenant_id=$1',[tenant.id])).rows[0];
   r=await call({action:'platform.frontdesk.staff.save',staffId:staffRow.id,expectedVersion:staffRow.version,
     status:'approved',permissionMode:'review',requestId:randomUUID()});
@@ -117,6 +121,14 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
   assert.equal((await h.db.query('select public.platform_frontdesk_delivery($1,$2) result',[tenant.id,staff])).rows[0].result.allowed,false);
   assert.equal(JSON.stringify(r).includes('synthetic-login-rotation-token'),false);
  }finally{await h.db.close();}
+});
+
+test('AC-FD-LINE-EDIT re-verification: pending staff can re-submit OA proof through existing guarded API',()=>{
+ const src=fs.readFileSync(path.resolve(__dirname,'../../frontdesk/app.js'),'utf8');
+ assert.match(src,/if\\(person\\.oaVerified===false\\)/);
+ assert.match(src,/重新驗證櫃檯官方帳號/);
+ assert.match(src,/const result=await request\\('frontdesk\\.apply'\\)/);
+ assert.match(src,/await sendFrontdeskApplicationFromCurrentChat\\(result\\.staff\\)/);
 });
 
 test('AC-FD-LINE-EDIT UI: saved LINE values remain editable, token stays blank for same Channel, rotation asks confirmation',async()=>{
