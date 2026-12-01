@@ -123,7 +123,7 @@
       createOfferGroup('未解鎖', 'locked', lockedOffers,
         '尚未符合會員階級；查看票券詳情可了解解鎖門檻。', '目前沒有未解鎖的票券')
     ] : [
-      createOfferGroup('活動票券', 'available', eligibleOffers,
+      createOfferGroup('活動票卷', 'available', eligibleOffers,
         '活動票券仍須符合有效期限、預約與使用條件。', '目前沒有可使用的票券')
     ] : []));
     els.usedTicketList.replaceChildren(...state.usedTickets.map(createHistoryItem));
