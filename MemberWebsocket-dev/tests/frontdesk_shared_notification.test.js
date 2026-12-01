@@ -93,6 +93,10 @@ test('AC-FD-SHARE-004: shared notification SQL leaves webhook ownership and staf
  assert.match(migration, /FRONTDESK_CHANNEL_CONFLICT/);
  assert.match(migration, /coalesce\(\(p_body->>'sharedNotificationOnly'\)::boolean,false\) is distinct from true/);
  assert.match(migration, /module_notification_routes\(tenant_id,feature,purpose/);
+ assert.match(migration, /ADD COLUMN IF NOT EXISTS outbound_only_shared boolean NOT NULL DEFAULT false/);
+ assert.match(migration, /and outbound_only_shared=false/, 'the sync trigger must exclude outbound-only shared frontdesk routes');
+ assert.match(migration, /outbound_only_shared=excluded\.outbound_only_shared/, 'saving must update the trusted database route flag');
+ assert.match(migration, /CHECK \(NOT outbound_only_shared OR \(feature='booking' AND purpose='frontdesk' AND mode='custom'\)\)/);
  assert.doesNotMatch(migration, /delete from platform_private\.line_channel_owners|drop table platform_private\.line_channel_owners/);
  assert.match(original, /unique\(tenant_id,login_channel_id,line_user_id\)/);
  assert.match(handler, /platform_frontdesk_request/);
