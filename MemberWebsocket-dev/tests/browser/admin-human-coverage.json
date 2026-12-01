@@ -54,8 +54,8 @@
     "admin/pointcard-redemption-limit.js": "fbba580c9babdac950b2f619c3f3b949fe89ae0c1365e2555f758d1a8818035c",
     "admin/event-ticket-redemption-limit.js": "263a564d64845c5abb4ed5167305b0bffefb064130a0268ab533b481d320b688",
     "admin/booking-panel.js": "d2150f5216de090fad7e147563afa691657d412464972dc370288c93592ff984",
-    "admin/booking-panel-core.js": "d664e919bf2020e21cd1b0b2602b1b8fdf2026e97f9d0a1d1605726ee4bea998",
-    "admin/booking-resources.js": "6a9c9d9ab1530869d13191668c251e02258a8b5830cb80abafbda3bf556e6319",
+    "admin/booking-panel-core.js": "93a8e4715c2a21bfe8a45b56035cf8645e13401ccb6d020bf7de571626b549ed",
+    "admin/booking-resources.js": "01e83f2cfb1263004c3a6f35ae395a68aaed55e42cb1d30b7f2ead650cbfc8b9",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "810d09beb8650d5a88237172a95d6bdbc19c83888e1ab17ef92ec3c5b2de9674",
     "admin/booking-receipt-admin.js": "b5873c2753c0f2f9c267d0d13583405c2205cc70c0f2103f5899f741a74cf920",
@@ -372,7 +372,7 @@
     {
       "id": "booking.29",
       "module": "booking",
-      "name": "服務類型 CRUD 與時數集點回饋規則",
+      "name": "服務類型 CRUD、時數集點與女性顧客限女性技師服務設定",
       "cases": [
         "BOOKING_TYPE"
       ]
@@ -397,7 +397,7 @@
     {
       "id": "booking.32",
       "module": "booking",
-      "name": "技師新增修改、停用恢復與主要技師保護",
+      "name": "技師新增修改、性別及可服務項目、停用恢復與主要技師保護",
       "cases": [
         "BOOKING_TECHNICIAN"
       ]
@@ -872,5 +872,6 @@
   "bookingSlotBufferReview": "2026-11-30 PR #550：逐項核對原 booking.34 預約共用設定人工旅程（工作／跨夜、5–120 分鐘切分、最多超過下班時間、提前天數、店內服務、快照定位、管理員版號鎖及電話設定）和會員單人／多人、跨夜、櫃檯電話與 LINE 通知的相鄰行為。新增獨立 0–120 分鐘預約緩衝時間，0 預設維持原行為；僅會員查詢時段時前後灰化，不改既有服務總分鐘、已成立預約起迄、櫃檯電話可選規則或通知。保留全部既有 admin-human Chromium 旅程映射與 62 組案例，新增 booking_slot_buffer.test.js 單元／靜態契約及群組 VM 載入共用 helper；完整 Chromium、資料庫交易、權限和同 SHA CI 必須實際驗證，不能以本次清單審閱視為通過。 管理端與會員端新資產版本明確刷新，對應已審閱原有 admin-human 瀏覽器操作流程；程式部署與完整測試仍分開驗證。",
   "tierMinimumBookingReview": "2026-11-30 PR #553：覆核既有管理端六工作區全部人工作業旅程；新增於既有會員等級門檻／卡面樣式／階級特權表單的各級「最少提前預約天數」(留空沿用店家、0 當天、1–365)。保留原按鈕、儲存預設、卡面、管理權限、現有 62 組 Chromium 旅程、交易／舊版兼容。新增 admin_tier_unified_layout.test.js、tier_min_advance_booking.test.js 和 PG17 真實交易；本次 reviewSources 依修改後的 HTML、app、api SHA256 更新。Edge/Chromium/完整 CI/實際 LINE Provider 仍依同 SHA 結果為準，未執行者不視為通過。",
   "memberCalendarHolidayGreyReview": "2026-11-30 PR #557：已覆核會員端活動日曆灰色休假日修改對 Project #5 既有 calendar.24／calendar.25／calendar.26／calendar.42 旅程的影響；保留 CALENDAR_NAV、CALENDAR_holiday、CALENDAR_event、RUNNER_ADMIN_CALENDAR_NAVIGATION、RUNNER_ADMIN_CALENDAR_CRUD 等既有 Chromium 管理端操作，不修改休假資料、活動票券資格與管理端 CRUD。新會員 UI 休假日僅反灰不可點，重疊活動保持隱藏；新增 calendar_holiday_grey_only.test.js 執行實際日期 DOM 函式，更新 calendar_date_offer_groups.test.js 既有假日 modal 斷言、calendar_activity_label.test.js 文案契約。reviewedSources 三個修改檔的 SHA256 已對照 GitHub 正式來源計算。完整 CI／Preview／手機與深色外觀的實際結果須在同一最終 SHA 個別查證，單次 PR 審閱不是測試通過證明。",
-  "adminRejectionSettingsSyncReview": "2026-11-30 PR #563：覆核既有 62 組管理員 Chromium 操作旅程及拒絕新預約、休假技師、現場衝突配對、櫃檯原因設定儲存與跨商家權限。管理端預約拒絕改讀取經身分驗證的商家原因清單及下拉標題，沿用前端 HTML escape，依原因旗標分派原 SQL 原子交易並保存原因 ID/名稱/會員說明快照；設定儲存觸發同分頁重新讀取。未新增、刪除、隱藏任何既有管理員流程或功能入口；既有取消申請、價格、會員卡、LINE 身分與授權、管理端現場補登互斥維持。更新 AC-ARS-001～006 及既有原因測試，管理端資產版本更新並依本輪最終檔案更新來源 SHA256。所有全專案 regression、PG17、Chromium、Deno 及測試環境部署需依 PR 最終 SHA 完成驗證；真實 LINE provider 尚不在模擬結果之內。"
+  "adminRejectionSettingsSyncReview": "2026-11-30 PR #563：覆核既有 62 組管理員 Chromium 操作旅程及拒絕新預約、休假技師、現場衝突配對、櫃檯原因設定儲存與跨商家權限。管理端預約拒絕改讀取經身分驗證的商家原因清單及下拉標題，沿用前端 HTML escape，依原因旗標分派原 SQL 原子交易並保存原因 ID/名稱/會員說明快照；設定儲存觸發同分頁重新讀取。未新增、刪除、隱藏任何既有管理員流程或功能入口；既有取消申請、價格、會員卡、LINE 身分與授權、管理端現場補登互斥維持。更新 AC-ARS-001～006 及既有原因測試，管理端資產版本更新並依本輪最終檔案更新來源 SHA256。所有全專案 regression、PG17、Chromium、Deno 及測試環境部署需依 PR 最終 SHA 完成驗證；真實 LINE provider 尚不在模擬結果之內。",
+  "bookingGenderEligibilityReview": "2026-12-01 PR #572：已覆核管理端原有服務類型 BOOKING_TYPE、技師 BOOKING_TECHNICIAN、主要技師 BOOKING_RESOURCE_SETTINGS 與多人預約 BOOKING_PARTICIPANTS 工作流程；新增類型「女性顧客僅女性技師」選項與逐技師性別／可服務項目清單，不刪減或繞過原流程。使用原有 62 組 admin-human Chromium 案例、新增 booking_technician_eligibility.test.js 及多租戶 SQL 規則檢查驗證；新功能的性別負向情境不等同原 62 個旅程，尚需獨立 E2E 證據。本次檢查後更新受影響來源的 SHA256；只涉及測試環境，正式部署未授權。"
 }
