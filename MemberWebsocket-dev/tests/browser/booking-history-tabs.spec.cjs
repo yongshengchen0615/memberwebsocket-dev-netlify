@@ -205,6 +205,7 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
       // Tap actual on-screen coordinates, as a finger would, rather than invoke .click().
       for (const surface of [header, total]) {
         const target = surface.locator(':scope > button.booking-history-toggle');
+        await target.scrollIntoViewIfNeeded();
         const rect = await target.boundingBox();
         expect(rect).toBeTruthy();
         const x = rect.x + Math.min(rect.width / 2, 70);
