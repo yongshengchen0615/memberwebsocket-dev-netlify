@@ -99,7 +99,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
+      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -398,7 +398,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
       }
-      if (body.action === 'platform.shared-login.save') {
+      if (body.action === 'platform.shared-login.save' || body.action === 'platform.shared-login-notification.save') {
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion < 1 || !body.line || typeof body.line !== 'object'
           || Array.isArray(body.line)
@@ -420,14 +420,45 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || current.status!=='active' || current.expired
           || !workspace.application?.qualificationId)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放共用登入設定。');
+        const combined=body.action==='platform.shared-login-notification.save';
+        let mode=null, channelId=null, envelope=null;
+        if(combined){
+          if(current.features?.booking!==true)throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未核准預約通知功能。');
+          const notice=body.notification;
+          if(!notice || typeof notice!=='object' || Array.isArray(notice)
+            || Object.keys(notice).some(key=>!['mode','messagingChannelId','channelAccessToken'].includes(key))
+            || !['custom','disabled'].includes(notice.mode))
+            throw new PlatformError(400,'INVALID_NOTIFICATION_ROUTE','管理員通知設定不正確。');
+          validateNotificationRoute({feature:'booking',purpose:'admin',...notice});
+          mode=notice.mode;
+          if(mode==='custom'){
+            channelId=notice.messagingChannelId;
+            const scope=current.id+':booking:notify:admin';
+            if(notice.channelAccessToken){
+              await verifyNotificationToken(notice.channelAccessToken,channelId,fetchImpl);
+              envelope=await sealCredentials(scope,{channelAccessToken:notice.channelAccessToken},await encryptionKey());
+            }else{
+              const previous=current.moduleLine?.booking?.notifications?.admin;
+              if(previous?.mode!=='custom' || previous.channelId!==channelId)
+                throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','新增、重新啟用或更換管理員通知 Channel 時，必須輸入完整 Token。');
+              const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:current.id,p_feature:'booking'});
+              if(stored.error)throw databaseError(stored.error);
+              envelope=stored.data?.admin?.envelope;
+              if(!envelope)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','管理員通知憑證不存在，請重新輸入 Token。');
+              const existing=await openCredentials(scope,envelope,await encryptionKey());
+              await verifyNotificationToken(existing.channelAccessToken,channelId,fetchImpl);
+            }
+          }
+        }
         const hash=await payloadHash({action:body.action,expectedVersion:body.expectedVersion,
-          line:body.line});
-        const result=await db.rpc('platform_save_shared_login_for_merchant',{
+          line:body.line,...(combined?{notification:body.notification}:{})});
+        const result=await db.rpc(combined?'platform_save_shared_login_with_admin_notice':'platform_save_shared_login_for_merchant',{
           p_actor:actor,p_tenant_id:current.id,
           p_issued_at:new Date(identity.issuedAtMs).toISOString(),
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,
           p_payload_hash:hash,p_admin_channel_id:body.line.adminChannelId,
           p_admin_liff_id:body.line.adminLiffId,p_trusted_channel_id:pinned,
+          ...(combined?{p_mode:mode,p_channel_id:channelId,p_envelope:envelope}:{})
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
