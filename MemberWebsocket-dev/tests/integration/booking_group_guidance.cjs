@@ -214,3 +214,98 @@ test('AC-007: max one person shows no add/remove controls', async () => {
     f.dom.window.close();
   }
 });
+
+
+test('AC-571: selecting a restricted service after a male therapist prompts and filters to eligible female therapists', async () => {
+  const serviceId = '20000000-0000-4000-8000-000000000071';
+  const otherServiceId = '20000000-0000-4000-8000-000000000072';
+  const maleId = '40000000-0000-4000-8000-000000000071';
+  const femaleId = '40000000-0000-4000-8000-000000000072';
+  const unqualifiedFemaleId = '40000000-0000-4000-8000-000000000073';
+  const notices = [];
+  const slotCalls = [];
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <fieldset class="service-picker-fieldset"><legend>項目</legend></fieldset>
+    <fieldset class="selected-service-fieldset"><legend>已選項目</legend></fieldset>
+    <div id="selectionSummary" class="hidden"></div>
+    <div id="formMessage" class="hidden"></div>
+    <input id="bookingDate" value="">
+  </body></html>`, {url:'https://booking.example.test/', runScripts:'outside-only'});
+  const w = dom.window;
+  const config = {supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'};
+  w.matchMedia = () => ({matches:false});
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.BookingServiceTypeColor = {slot: () => 0};
+  w.BookingSystem = {
+    request: async (_cfg,_client,_token,action,payload) => {
+      if (action === 'user.booking.group.bootstrap') {
+        return {settings:{maxPartySize:2,requirePrimaryTechnician:false},serviceTypeRules:[
+          {serviceType:'舒壓保養',femaleRequiresFemaleTechnician:true},
+        ],technicians:[
+          {technicianId:maleId,name:'男技師',gender:'male',allowedServiceIds:[serviceId],isActive:true},
+          {technicianId:femaleId,name:'女技師',gender:'female',allowedServiceIds:[serviceId],isActive:true},
+          {technicianId:unqualifiedFemaleId,name:'不能做此項目的女技師',gender:'female',allowedServiceIds:[otherServiceId],isActive:true},
+        ],bookingGroups:{}};
+      }
+      if (action === 'user.booking.bootstrap') return {settings:{},bookings:[],services:[
+        {serviceId,title:'測試舒緩課程',description:'__TYPE__:舒壓保養',serviceType:'舒壓保養',durationMinutes:60,priceAmount:800,isActive:true},
+      ]};
+      if (action === 'user.booking.group.slots') {
+        slotCalls.push(payload);
+        return {settings:{},slots:[],totalDurationMinutes:60,totalAmount:800};
+      }
+      throw Error('Unexpected action '+action);
+    },
+    clientError: (code,message) => Object.assign(new Error(message),{code}),
+    showNotice: (message,meta) => notices.push({message,meta}),
+    formatDate: date => date,
+  };
+  try {
+    w.eval(source);
+    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    await w.BookingSystem.request(config,'member','token','user.booking.bootstrap');
+    const card = () => w.document.querySelector('.participant-card[data-participant-index="0"]');
+    const gender = () => card().querySelector('.participant-gender-field select');
+    const technician = () => card().querySelector('.participant-technician-field select');
+    const options = () => [...technician().options].map(option => option.value);
+
+    // Without a restricted item, the member can choose the male therapist.
+    gender().value = 'female';
+    gender().dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.ok(options().includes(maleId));
+    technician().value = maleId;
+    technician().dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.equal(technician().value,maleId);
+
+    // When a restricted type is selected, clear the invalid assignment and
+    // show only female therapists who can actually provide the service.
+    w.dispatchEvent(new w.CustomEvent('booking:selection-changed',{
+      detail:{items:[{serviceId,quantity:1}]},
+    }));
+    assert.ok(notices.some(item => item.message.includes('原先選擇的技師已移除')));
+    assert.equal(technician().value,'');
+    assert.ok(technician().querySelector('option[value=""]')?.disabled);
+    assert.ok(!options().includes(maleId),'Restricted female client must not see male therapist');
+    assert.ok(!options().includes(unqualifiedFemaleId),'Female therapist lacking this service must be filtered');
+    assert.ok(options().includes(femaleId),'Eligible female therapist must be available');
+
+    technician().value = femaleId;
+    technician().dispatchEvent(new w.Event('change',{bubbles:true}));
+    await w.BookingSystem.request(config,'member','token','user.booking.slots',{
+      bookingDate:'2099-12-01',items:[{serviceId,quantity:1}],
+    });
+    assert.equal(slotCalls.length,1);
+    assert.equal(slotCalls[0].participants[0].technicianId,femaleId);
+    assert.equal(slotCalls[0].participants[0].gender,'female');
+
+    // The type setting is female-client-specific; male clients retain male
+    // and qualified female therapist options.
+    gender().value='male';
+    gender().dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.ok(options().includes(maleId));
+    assert.ok(options().includes(femaleId));
+    assert.ok(!options().includes(unqualifiedFemaleId));
+  } finally {
+    w.close();
+  }
+});
