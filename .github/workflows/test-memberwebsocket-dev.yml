@@ -176,7 +176,7 @@ jobs:
         run: node --test MemberWebsocket-dev/tests/integration/frontdesk_access.cjs MemberWebsocket-dev/tests/integration/frontdesk_direct_cancellation.cjs
       - name: Check frontdesk API and race contracts
         if: matrix.suite == 'frontdesk-api'
-        run: node --test MemberWebsocket-dev/tests/integration/frontdesk_api.cjs MemberWebsocket-dev/tests/integration/frontdesk_legacy.cjs MemberWebsocket-dev/tests/integration/frontdesk_race.cjs
+        run: node --test MemberWebsocket-dev/tests/integration/frontdesk_api.cjs MemberWebsocket-dev/tests/integration/frontdesk_legacy.cjs MemberWebsocket-dev/tests/integration/frontdesk_race.cjs MemberWebsocket-dev/tests/integration/frontdesk_line_edit.cjs
       - name: Check frontdesk UI and review contracts
         if: matrix.suite == 'frontdesk-ui'
         run: node --test --test-timeout=60000 MemberWebsocket-dev/tests/integration/frontdesk_ui.cjs MemberWebsocket-dev/tests/integration/booking_frontdesk_cancel_ui.cjs MemberWebsocket-dev/tests/integration/booking_onsite_edit_ui.cjs
