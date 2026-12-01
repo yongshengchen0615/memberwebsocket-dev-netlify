@@ -373,9 +373,24 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           await verifyNotificationToken(credentials.channelAccessToken,inheritedChannel,fetchImpl);
         }
         if (body.mode === 'custom') {
-          await verifyNotificationToken(body.channelAccessToken,body.messagingChannelId,fetchImpl);
-          encrypted = await sealCredentials(current.id+':'+body.feature+':notify:'+body.purpose,
-            {channelAccessToken:body.channelAccessToken},await encryptionKey());
+          const scope=current.id+':'+body.feature+':notify:'+body.purpose;
+          if (body.channelAccessToken) {
+            await verifyNotificationToken(body.channelAccessToken,body.messagingChannelId,fetchImpl);
+            encrypted = await sealCredentials(scope,{channelAccessToken:body.channelAccessToken},await encryptionKey());
+          } else {
+            // Reusing a secret is permitted only for an already-enabled
+            // *identical* notification Channel. Never accept a blank Token
+            // for first-time configuration, re-enabling or Channel changes.
+            const configured=current.moduleLine?.[body.feature]?.notifications?.[body.purpose];
+            if (configured?.mode!=='custom' || configured.channelId!==body.messagingChannelId)
+              throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','新增、重新啟用或更換通知 Channel 時，必須輸入完整 Token。');
+            const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:current.id,p_feature:body.feature});
+            if(stored.error)throw databaseError(stored.error);
+            encrypted=stored.data?.[body.purpose]?.envelope;
+            if(!encrypted)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','此用途沒有可沿用的通知憑證，請重新輸入完整 Token。');
+            const existing=await openCredentials(scope,encrypted,await encryptionKey());
+            await verifyNotificationToken(existing.channelAccessToken,body.messagingChannelId,fetchImpl);
+          }
         }
         const result = await merchantWrite('platform_save_notification_route',{p_actor:actor,p_feature:body.feature,p_purpose:body.purpose,p_mode:body.mode,
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash,
