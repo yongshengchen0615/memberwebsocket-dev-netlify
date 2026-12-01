@@ -100,8 +100,8 @@ test('AC-LINE-GENDER-006: service-type policy, not title, drives the onsite qual
   });
   const people=await load(fixture.db,'booking-a');
   assert.equal(people[0].female_technician_required,true);
-  assert.equal(people[1].female_technician_required,undefined);
-  assert.equal(people[2].female_technician_required,undefined);
+  assert.equal(people[1].female_technician_required,false);
+  assert.equal(people[2].female_technician_required,false);
   assert.match(render('【預約】\n第一位預約\n預約技師：現場安排',people),/現場安排女技師/);
   assert.deepEqual(fixture.reads.map(x=>x.table),['booking_participants','booking_participant_items',
     'booking_services','booking_service_types']);
@@ -134,11 +134,12 @@ test('AC-LINE-GENDER-009: worker enriches after recipient authorization and befo
   const member=read('supabase/functions/booking-line-notifications/member-pending-cards.mjs');
   assert.match(worker,/loadBookingLineParticipantDisplay\(db, bookingId\)/);
   assert.match(worker,/renderBookingLineParticipantDisplay\(deliveryJob.message_text, people\)/);
-  assert.ok(worker.indexOf('platform_frontdesk_delivery')<worker.indexOf('renderBookingLineParticipantDisplay'));
+  const renderCall = worker.lastIndexOf('renderBookingLineParticipantDisplay(deliveryJob.message_text, people)');
+  assert.ok(worker.indexOf('platform_frontdesk_delivery')<renderCall);
   assert.ok(worker.indexOf('loadBookingReminderMessage(db, job.booking_id)')<
-    worker.indexOf('renderBookingLineParticipantDisplay'));
-  assert.ok(worker.indexOf('redactFriendPhone')<worker.indexOf('renderBookingLineParticipantDisplay'));
-  assert.ok(worker.indexOf('renderBookingLineParticipantDisplay')<worker.indexOf('const result = await deliver'));
+    renderCall);
+  assert.ok(worker.indexOf('redactFriendPhone')<renderCall);
+  assert.ok(renderCall<worker.indexOf('const result = await deliver'));
   assert.match(presentation,/currentParticipant.gender = value/);
   assert.match(presentation,/fieldRow\('性別', participant.gender\)/);
   assert.match(presentation,/frontdeskLine\(.*person.gender/);
