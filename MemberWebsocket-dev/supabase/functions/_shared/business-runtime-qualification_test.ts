@@ -1,6 +1,6 @@
 import { businessHandler,businessContext,createClient } from './business-runtime.ts';
 import { assertTenantIdentity } from './tenant-access.mjs';
-import { businessFetch } from './business-scope.ts';
+import { businessEnv, businessFetch, scope } from './business-scope.ts';
 
 const assert=(condition:unknown,message='assertion failed')=>{if(!condition)throw Error(message);};
 const owner='U'+'a'.repeat(32),other='U'+'b'.repeat(32),member='U'+'c'.repeat(32);
@@ -179,3 +179,26 @@ Deno.test('#97 runtime: each merchant uses its own current qualification and job
  assert((await job(request({action:undefined,idToken:undefined,dispatchSecret:'synthetic-secret'}))).status===200);
  assert(invoked===2);assert(f.calls.filter(c=>c.path==='/oauth2/v2.1/verify').length===before,'job must retain its dispatch-secret verifier');
 }));
+
+Deno.test('AC-LOGIN-001: tenant LINE configuration cannot replace the approved Owner authentication Channel',()=>{
+ const approved=(Deno.env.get('LINE_ADMIN_CHANNEL_ID')||'').trim()||'2010791619';
+ const channels=[
+  {adminCustomLineReady:false,customLineReady:false},
+  {adminCustomLineReady:true,customLineReady:true},
+  {adminCustomLineReady:false,customLineReady:true},
+  {adminCustomLineReady:true,customLineReady:false},
+ ];
+ for(const flags of channels){
+  const context={...flags,line_config:{
+    adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
+    memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
+    messagingChannelId:'2099887799',
+   },credentials:{channelAccessToken:'synthetic'},features:{frontdesk:true}};
+  scope.run(context,()=>{
+   assert(businessEnv('LINE_ADMIN_CHANNEL_ID')===approved,
+    'an approved Owner login must not change when a tenant saves admin, member, OA or frontdesk LINE settings');
+   if(flags.customLineReady) assert(businessEnv('LINE_MEMBER_CHANNEL_ID')==='2099887700',
+    'member-specific LINE integration remains tenant scoped');
+  });
+ }
+});

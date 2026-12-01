@@ -37,6 +37,10 @@ test('AC-401-003: merchant admins must use the approved account channel even wit
  assert.doesNotMatch(business,/const adminChannel=c\.adminCustomLineReady/);
  assert.doesNotMatch(read('supabase/functions/_shared/platform-handler.mjs'),/trustedChannel = business\.line/);
  assert.match(contract,/isAdminLogin === undefined \? expectedChannelId === adminChannelId : isAdminLogin === true/);
+ const envScope=read('supabase/functions/_shared/business-scope.ts');
+ assert.match(envScope,/if\(name==='LINE_ADMIN_CHANNEL_ID'\)return rawEnv\(name\)\|\|'2010791619'/);
+ assert.doesNotMatch(envScope,/if\(name==='LINE_ADMIN_CHANNEL_ID'\)[^\n]*c\.line_config/,
+  'tenant LINE data must not replace the approved Owner Channel at the environment boundary');
 });
 
 test('AC-401-004: unavailable config is not replaced by a legacy channel or a leaked provider error',async()=>{
