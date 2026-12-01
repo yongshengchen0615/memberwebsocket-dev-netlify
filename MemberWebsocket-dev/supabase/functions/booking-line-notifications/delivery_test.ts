@@ -997,7 +997,7 @@ Deno.test('AC-LINE-GENDER-010: actual LINE Flex shows sex and onsite female tech
   }
 });
 
-Deno.test('AC-LINE-GENDER-011: LINE push preview includes first person's gender and onsite qualifier', () => {
+Deno.test('AC-LINE-GENDER-011: LINE push preview includes first participant gender and onsite qualifier', () => {
   const job = {id:'10000000-0000-4000-8000-000000000001',
     booking_id:'20000000-0000-4000-8000-000000000002',
     recipient:'U'+'a'.repeat(32),attempt_count:1,
