@@ -57,6 +57,10 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(d.querySelector('#businessLine-membership [name=memberChannelId]').value,line.memberChannelId);
   assert.equal(d.querySelector('[data-line-webhook="membership"]').open,true,'Webhook status should be expanded by default');
   assert.equal(d.querySelector('[data-business-line-feature="membership"] details').open,true,'notification details should be expanded');
+  const notificationGuide=d.querySelector('[data-business-line-feature="membership"] details').textContent;
+  assert.match(notificationGuide,/不要為了通知帳號而更換共用管理端登入 Channel/);
+  assert.match(notificationGuide,/管理端登入不屬於相同 Provider/);
+  assert.match(notificationGuide,/不能把 Token 驗證成功視為訊息已送達/);
   fill(points,'memberChannelId','2099999999');
   fill(points,'pointsLiffId','2099999999-unsaved');
   points.dispatchEvent(new w.Event('submit',{cancelable:true}));
