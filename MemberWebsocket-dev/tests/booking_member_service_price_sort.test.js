@@ -29,7 +29,7 @@ class FakeElement {
   appendChild(item) { this.children.push(item); return item; }
 }
 
-function renderGroups(source, services, priceOrder, withSorter = true) {
+function renderGroups(source, services, priceOrder, withSorter = true, configuredTypeOrder = []) {
   const start = source.indexOf('  function appendServiceCategoryGroups(');
   const end = source.indexOf(source === app ? '\n  function addSelection(' : '\n  function createExtraServiceChoiceRow(', start);
   assert.ok(start >= 0 && end > start, 'must load the actual member grouping function');
@@ -42,6 +42,9 @@ function renderGroups(source, services, priceOrder, withSorter = true) {
     serviceTypeOf: (service) => String(service?.description || '').replace(/^__TYPE__:/, '').trim(),
     serviceTypeKey: (value) => String(value || '').trim().toLowerCase(),
     serviceTypeRewardText: () => '',
+    state: source === app
+      ? { data: { settings: { serviceTypes: configuredTypeOrder } } }
+      : { serviceTypeOrder: configuredTypeOrder },
   };
   const render = vm.runInNewContext(
     '(() => { ' + source.slice(start, end) + '; return appendServiceCategoryGroups; })()',
@@ -143,4 +146,24 @@ test('AC-006: unavailable optional sorter must not break primary/group booking r
       { title: '按摩（2）', ids: ['expensive', 'cheap'] },
     ], 'missing enhancement script preserves functional booking choices');
   }
+});
+
+test('AC-007: admin-configured type order renders consistently for single and group booking, preserving price order', () => {
+  const entries = [
+    service('massage-high', '按摩', 1000),
+    service('beauty-high', '美容', 800),
+    service('massage-low', '按摩', 200),
+    service('beauty-low', '美容', 100),
+    service('legacy', '未設定類型', 50),
+  ];
+  const original = JSON.stringify(entries);
+  const expected = [
+    { title: '美容（2）', ids: ['beauty-low', 'beauty-high'] },
+    { title: '按摩（2）', ids: ['massage-low', 'massage-high'] },
+    { title: '未設定類型（1）', ids: ['legacy'] },
+  ];
+  for (const source of [app, groupBooking]) {
+    assert.deepEqual(renderGroups(source, entries, true, true, ['美容', '按摩']), expected);
+  }
+  assert.equal(JSON.stringify(entries), original, 'category order does not mutate shared services');
 });
