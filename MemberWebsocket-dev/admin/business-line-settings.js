@@ -291,10 +291,10 @@
   async function saveEntry(view, event) {
     event.preventDefault();
     const epoch=generation;
+    const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
       normalizeEntry(view);normalizeShared();
-      const firstTimeShared=!(tenant.line?.adminChannelId && tenant.line?.adminLiffId);
       if(firstTimeShared && shared && !validForm(shared.form))return;
       if(!validForm(view.form)){
         if(shared)shared.status.textContent='請先填寫目前功能的 LIFF ID 與會員 Login Channel，才能完成首次共用登入設定。';
