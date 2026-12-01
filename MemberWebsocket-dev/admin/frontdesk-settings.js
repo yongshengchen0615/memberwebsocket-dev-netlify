@@ -372,7 +372,14 @@
         '', cfg.enabled !== false);
       noticeFields.append(messaging.wrap, token.wrap);
       notifications.append(noticeFields);
-      notifications.append(node('small', '櫃檯 LINE Login 與通知 Messaging API 必須屬於同一 Provider；系統驗證 Channel 後才會儲存。櫃檯通知只發送給已核准且加入官方帳號的人員。'));
+      const sharingLabel = node('label', '', 'business-notification-toggle frontdesk-share-toggle');
+      const sharedNotificationOnly = node('input');
+      sharedNotificationOnly.type = 'checkbox';
+      sharedNotificationOnly.name = 'sharedNotificationOnly';
+      sharedNotificationOnly.checked = cfg.sharedNotificationOnly === true;
+      sharingLabel.append(sharedNotificationOnly, node('span', '允許與其他商家共用此 LINE 官方帳號作為櫃檯通知出口'));
+      notifications.append(sharingLabel);
+      notifications.append(node('small', '共用模式只允許寄送通知，不接管其他商家的 Webhook；各商家仍須各自完成 Token 驗證、櫃檯人員申請及權限審核。櫃檯 LINE Login 與通知 Messaging API 必須屬於同一 Provider。'));
       const saveButton = node('button', '驗證並儲存櫃檯設定', 'button button-outline frontdesk-primary');
       saveButton.type = 'submit';
       form.append(notifications, saveButton);
@@ -404,7 +411,8 @@
             loginChannelId: channel.input.value.trim(),
             liffId: liff.input.value.trim(),
             messagingChannelId: messaging.input.value.trim(),
-            enabled: !disabled.checked
+            enabled: !disabled.checked,
+            sharedNotificationOnly: sharedNotificationOnly.checked
           },
           channelAccessToken: token.input.value.trim()
         }, saveButton);
