@@ -19,6 +19,7 @@ export const handler = createPlatformHandler({
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   verifyIdentity:lineVerifiers.verifyIdentity,
   verifyApplicantIdentity:lineVerifiers.verifyApplicantIdentity,
+  trustedAdminChannelId:lineVerifiers.adminChannelId,
   verifiedMemberOaBindingsJson:env('MEMBER_OA_VERIFIED_LINKS_JSON'),
 });
 Deno.serve(handler);
