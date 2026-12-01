@@ -372,7 +372,7 @@
         '', cfg.enabled !== false);
       noticeFields.append(messaging.wrap, token.wrap);
       notifications.append(noticeFields);
-      const sharingLabel = node('label', '', 'business-notification-toggle frontdesk-share-toggle');
+      const sharingLabel = node('label', '', 'frontdesk-share-toggle');
       const sharedNotificationOnly = node('input');
       sharedNotificationOnly.type = 'checkbox';
       sharedNotificationOnly.name = 'sharedNotificationOnly';
