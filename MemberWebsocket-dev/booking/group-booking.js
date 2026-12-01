@@ -135,8 +135,10 @@
   window.addEventListener('booking:selection-changed', (event) => {
     syncPrimaryItems(event?.detail?.items);
     notifyGenderRuleNeeded(0);
-    const cleared = reconcileParticipantTechnicians();
-    if (cleared) renderParticipantCards();
+    reconcileParticipantTechnicians();
+    // A restriction can change even when no technician was previously chosen.
+    // Rebuild candidate options after every primary-item update.
+    renderParticipantCards();
     updateCardSummaries();
     updateSelectionSummary();
   });
