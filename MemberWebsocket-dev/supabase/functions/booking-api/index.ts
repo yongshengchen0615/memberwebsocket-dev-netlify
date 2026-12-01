@@ -810,10 +810,11 @@ async function audit(supabase: SupabaseClient, identity: Identity, role: "member
 }
 
 async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}): Promise<Json> {
-  const [settings, services, serviceTypeRewards, bookingResult, noShowResult] = await Promise.all([
+  const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult] = await Promise.all([
     bookingSettings(supabase),
     activeServices(supabase),
     bookingServiceTypeRewards(supabase),
+    bookingServiceTypes(supabase),
     supabase.from("bookings")
       .select("*")
       .eq("member_id", member.id)
@@ -841,7 +842,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
   return {
     serverNow: new Date().toISOString(),
     today: currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
-    settings: { ...settingsClient(memberSettings), serviceTypeRewards,
+    settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
       usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
     services: services.map(serviceClient),
     // Members receive the designated public rejection explanation, not

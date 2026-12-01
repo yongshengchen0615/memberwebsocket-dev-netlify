@@ -61,6 +61,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_BOOKING_NOTICE", 400, "INVALID_BOOKING_NOTICE", "預約說明不可超過 2,000 字。"],
     ["INVALID_STORE_SERVICE_MINUTES", 400, "INVALID_STORE_SERVICE_MINUTES", "店內服務分鐘必須介於 1–720 分鐘。"],
     ["BOOKING_STORE_SERVICE_MISSING", 503, "BOOKING_STORE_SERVICE_MISSING", "店內服務系統設定不存在，請聯絡管理員。"],
+    ["BOOKING_SERVICE_TYPE_ORDER_CONFLICT", 409, "BOOKING_SERVICE_TYPE_ORDER_CONFLICT", "項目類型排序已被其他操作變更，已重新載入最新資料，請再操作一次。"],
+    ["INVALID_SERVICE_TYPE_ORDER", 400, "INVALID_SERVICE_TYPE_ORDER", "排序內容不完整或格式不正確，請重新整理。"],
     ["BOOKING_SERVICE_TYPE_IN_USE", 409, "BOOKING_SERVICE_TYPE_IN_USE", "此項目類型仍有預約項目使用，請先修改或刪除相關預約項目。"],
     ["BOOKING_SERVICE_TYPE_NOT_FOUND", 404, "BOOKING_SERVICE_TYPE_NOT_FOUND", "找不到這個項目類型。"],
     ["DUPLICATE_SERVICE_TYPE", 409, "DUPLICATE_SERVICE_TYPE", "已有相同名稱的項目類型。"],
@@ -497,6 +499,34 @@ async function typeUpdate(supabase: SupabaseClient, identity: Identity, body: Js
   });
   return await bootstrap(supabase);
 }
+async function typeReorder(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
+  const orders = body.typeOrders;
+  if (!Array.isArray(orders) || orders.length < 1 || orders.length > 1001) {
+    throw new ApiError(400, "INVALID_SERVICE_TYPE_ORDER", "排序內容不完整，請重新整理。");
+  }
+  const ids: string[] = [];
+  const versions: string[] = [];
+  for (const entry of orders) {
+    if (!entry || typeof entry !== "object" || typeof entry.expectedUpdatedAt !== "string"
+      || !entry.expectedUpdatedAt || !Number.isFinite(Date.parse(entry.expectedUpdatedAt))) {
+      throw new ApiError(400, "INVALID_SERVICE_TYPE_ORDER", "排序版本不正確，請重新整理。");
+    }
+    ids.push(requireUuid(entry.typeId, "項目類型"));
+    versions.push(entry.expectedUpdatedAt);
+  }
+  if (new Set(ids).size !== ids.length) {
+    throw new ApiError(400, "INVALID_SERVICE_TYPE_ORDER", "不可重複排列相同的項目類型。");
+  }
+  const result = await supabase.rpc("reorder_booking_service_types", {
+    p_type_ids: ids, p_expected_updated_at: versions,
+  });
+  if (result.error) throw mapDatabaseError(result.error);
+  await audit(supabase, identity, "BOOKING_SERVICE_TYPES_REORDERED", "booking_service_type", "catalog", {
+    typeCount: ids.length,
+  });
+  return { reordered: true };
+}
+
 async function typeDelete(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
   const typeId = requireUuid(body.typeId, "項目類型");
   const result = await supabase.rpc("delete_booking_service_type", { p_type_id: typeId, p_actor: identity.lineUserId });
@@ -610,6 +640,7 @@ async function route(supabase: SupabaseClient, identity: Identity, action: strin
   if (action === "admin.booking.reminder-message.save") return await reminderMessageSave(supabase, identity, body);
   if (action === "admin.booking.type.create") return await typeCreate(supabase, identity, body);
   if (action === "admin.booking.type.update") return await typeUpdate(supabase, identity, body);
+  if (action === "admin.booking.type.reorder") return await typeReorder(supabase, identity, body);
   if (action === "admin.booking.type.delete") return await typeDelete(supabase, identity, body);
   if (action === "admin.booking.service.save") return await serviceSave(supabase, identity, body);
   if (action === "admin.booking.service.delete") return await serviceDelete(supabase, identity, body);

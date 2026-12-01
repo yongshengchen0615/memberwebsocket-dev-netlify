@@ -377,7 +377,12 @@
       group.entries.push(entry);
     }
 
-    for (const group of groups.values()) {
+    const configuredTypeOrder = typeof state === 'object' ? state.data?.settings?.serviceTypes : [];
+    const sortTypes = window.BookingServicePriceSort?.sortGroupsByType;
+    const visibleGroups = typeof sortTypes === 'function'
+      ? sortTypes(Array.from(groups.values()), configuredTypeOrder)
+      : Array.from(groups.values());
+    for (const group of visibleGroups) {
       const section = document.createElement('section');
       const colorSlot = window.BookingServiceTypeColor?.slot?.(group.label) ?? 0;
       section.className = `service-info service-type-group service-type-color-${colorSlot}`;

@@ -997,7 +997,7 @@
     const rows = state.catalog.serviceTypes || [];
     els.bookingAdminTypeList.replaceChildren();
     els.bookingAdminTypeEmpty.classList.toggle('hidden', rows.length > 0);
-    rows.forEach((type) => {
+    rows.forEach((type, index) => {
       const row = document.createElement('div');
       row.className = 'booking-admin-service-row';
       row.style.cursor = 'default';
@@ -1006,8 +1006,39 @@
       const small = document.createElement('small'); small.textContent = [type.femaleRequiresFemaleTechnician ? '女性顧客限女性技師' : '不限技師性別', type.rewardMinutesPerPoint && type.rewardPointCardId ? `完成服務每 ${type.rewardMinutesPerPoint} 分鐘 → ${type.rewardPointCardTitle || '指定集點卡'} +1 點` : '未設定完成服務自動集點'].join(' · ');
       content.append(title, small);
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
-      actions.append(actionButton('修改', 'button button-outline', () => openTypeModal(type)), actionButton('刪除', 'button button-danger', () => deleteType(type)));
+      actions.classList.add('booking-admin-type-actions');
+      const moveControls = document.createElement('span');
+      moveControls.className = 'booking-admin-type-move';
+      const moveUp = actionButton('上移', 'button button-outline', () => reorderType(index, -1));
+      const moveDown = actionButton('下移', 'button button-outline', () => reorderType(index, 1));
+      moveUp.disabled = index === 0;
+      moveDown.disabled = index === rows.length - 1;
+      moveUp.setAttribute('aria-label', `上移項目類型${type.name}`);
+      moveDown.setAttribute('aria-label', `下移項目類型${type.name}`);
+      moveControls.append(moveUp, moveDown);
+      actions.append(moveControls, actionButton('修改', 'button button-outline', () => openTypeModal(type)), actionButton('刪除', 'button button-danger', () => deleteType(type)));
       row.append(content, actions); els.bookingAdminTypeList.appendChild(row);
+    });
+  }
+
+  async function reorderType(index, offset) {
+    if (state.busy) return;
+    const rows = state.catalog.serviceTypes || [];
+    const target = index + offset;
+    if (!Number.isInteger(index) || !Number.isInteger(offset) || target < 0 || target >= rows.length) return;
+    const ordered = rows.slice();
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    const typeOrders = ordered.map((type) => ({
+      typeId: type.id,
+      expectedUpdatedAt: type.updatedAt || '',
+    }));
+    await runPageAction(els.bookingAdminTypeMessage, async () => {
+      try {
+        await manageRequest('admin.booking.type.reorder', { typeOrders }, true);
+      } catch (error) {
+        if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshAll(false);
+        throw error;
+      }
     });
   }
 

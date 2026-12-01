@@ -42,7 +42,7 @@
   "offerAccentSourceReview": "2026-11-29 新需求：移除票卷與會員活動自訂色及識別色來源選項，所有新舊項目按最低可使用階級的會員卡完整色盤顯示於會員日曆日期標籤與日期詳情卡片。API 讀取既有 HEX 也強制依階級解析，舊版管理端送出自訂色時服務端覆寫 tier:lowest；會員等級設定仍由原授權管理，休假日維持舊色。固定週期票券的獨立 API 仍採既有 HEX 儲存相容契約，管理端不再暴露顏色控制，會員收到的 event ticket 已以現有 tier 重新解析。原 62 個管理員旅程不減少；新增相關 Node、API 投影、390/1280px Chromium 日期/詳情/鎖定票券/休假回歸。合併與部署須依同 SHA 完整 CI 驗證，不以靜態審查代替實測。 針對原 admin.bootstrap 單次 membership_tier_settings 查詢效能不變條件，Edge 將同一已授權請求的既有階級設定 Promise 共用給票卷與活動投影；新增 api_performance AC-016 驗證舊資料覆蓋且零額外查詢/寫入。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "7a0855e6a66b8252a4aef2dbb044daafa802daceec9946478be70a59a3d7e050",
+    "admin/index.html": "a56936bf3db35fc53c52ffa4399c4c834f3b17bc8a47472c04cce9e229872ea5",
     "admin/app.js": "11354359d81f62283ba5ebee1b69f777950fa2a2ec4919d18e927f0809721c2d",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
@@ -53,8 +53,8 @@
     "admin/fixed-ticket-calendar-option.js": "0bbc53970ff0ec7408985b001113f64de718963bcfbc793f563a44f2e068f1f1",
     "admin/pointcard-redemption-limit.js": "fbba580c9babdac950b2f619c3f3b949fe89ae0c1365e2555f758d1a8818035c",
     "admin/event-ticket-redemption-limit.js": "263a564d64845c5abb4ed5167305b0bffefb064130a0268ab533b481d320b688",
-    "admin/booking-panel.js": "de17a4558978ea289ce7c99db3adf9da290b003cd8ec5ea015718813bb1b4bb8",
-    "admin/booking-panel-core.js": "82ab33a3d888ebc943981e9768702d5cdbc10601eee4775408c529b375d89f74",
+    "admin/booking-panel.js": "5db157267741ed63d25e91f57baf6818eaa685a74d4da295a3c915c5e4b1e74b",
+    "admin/booking-panel-core.js": "fcf25cba17d22516478b7320749b081d70c36f65eb0ea2ce40c3506a451fd12e",
     "admin/booking-resources.js": "89024c3555ac61a02e2cf04a9dae932a8f57f55f9e2b9997e366bd8b2a39b612",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "810d09beb8650d5a88237172a95d6bdbc19c83888e1ab17ef92ec3c5b2de9674",
@@ -372,7 +372,7 @@
     {
       "id": "booking.29",
       "module": "booking",
-      "name": "服務類型 CRUD、時數集點與女性顧客限女性技師服務設定",
+      "name": "服務類型 CRUD、女性技師性別限制與排序上下移、管理端／會員端同步、時數集點回饋規則",
       "cases": [
         "BOOKING_TYPE"
       ]
