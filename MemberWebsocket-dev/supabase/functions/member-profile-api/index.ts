@@ -599,7 +599,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
       const parsedBirthday = /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? new Date(`${birthday}T00:00:00Z`) : null;
       const today = new Date();
       const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime()) || parsedBirthday.getTime() > todayUtc) {
+      if (!parsedBirthday || Number.isNaN(parsedBirthday.getTime())
+          || parsedBirthday.toISOString().slice(0, 10) !== birthday
+          || parsedBirthday.getTime() > todayUtc || birthday < "1900-01-01") {
         throw new ApiError(400, "INVALID_BIRTHDAY", "請選擇正確的出生年月日，生日不可晚於今天。");
       }
     }
