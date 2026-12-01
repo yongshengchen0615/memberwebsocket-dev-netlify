@@ -87,7 +87,7 @@ async function start(consentRequired, options = {}) {
 }
 
 for (const first of ['LINE 簡介', '會員資料']) {
-  test(`AC-001: member startup overlaps both reads and waits for both, with ${first} arriving first`, async () => {
+  test(`AC-001: member startup requires authorized member data but does not wait for LINE, ${first} arrives first`, async () => {
     const lineProfile = Promise.withResolvers();
     const membership = Promise.withResolvers();
     const resolveLineProfile = () => lineProfile.resolve({ displayName: 'LINE 測試會員' });
@@ -104,20 +104,49 @@ for (const first of ['LINE 簡介', '會員資料']) {
       assert.equal(get('loadingView').classList.contains('hidden'), false);
       assert.equal(get('memberView').classList.contains('hidden'), true);
 
-      if (first === 'LINE 簡介') resolveLineProfile();
-      else resolveMembership();
-      await new Promise(setImmediate);
-      assert.equal(get('memberView').classList.contains('hidden'), true);
-
-      resolveLineProfile();
-      resolveMembership();
+      if (first === 'LINE 簡介') {
+        resolveLineProfile();
+        await new Promise(setImmediate);
+        // LINE identity alone must never disclose a protected member card.
+        assert.equal(get('memberView').classList.contains('hidden'), true);
+        resolveMembership();
+      } else {
+        resolveMembership();
+        await new Promise(setImmediate);
+        // Member bootstrap is authoritative; the optional LINE request can
+        // finish later without blocking display or card-open auditing.
+        assert.equal(get('memberView').classList.contains('hidden'), false);
+        assert.equal(get('memberName').textContent, 'LINE 使用者');
+        resolveLineProfile();
+      }
       await new Promise(setImmediate);
       assert.equal(get('memberView').classList.contains('hidden'), false);
       assert.equal(get('memberName').textContent, 'LINE 測試會員');
+      assert.equal(get('displayName').textContent, 'LINE 測試會員');
       assert.equal(calls.filter((call) => call.action === 'user.member.card.open').length, 1);
+      assert.equal(calls.filter((call) => call.action === 'user.member.bootstrap').length, 1);
+      assert.equal(lineRequests, 1);
     } finally { dom.window.close(); }
   });
 }
+
+test('AC-001: late optional LINE profile never overwrites authoritative server display name', async () => {
+  const optional = Promise.withResolvers();
+  const serverProfile = { ...profile, displayName: '會員資料姓名' };
+  const { dom, w, calls } = await start(false, {
+    profile: serverProfile,
+    liff: { getProfile: () => optional.promise },
+  });
+  try {
+    const name = w.document.getElementById('memberName');
+    assert.equal(w.document.getElementById('memberView').classList.contains('hidden'), false);
+    assert.equal(name.textContent, '會員資料姓名');
+    optional.resolve({ displayName: '不同的 LINE 暱稱' });
+    await new Promise(setImmediate);
+    assert.equal(name.textContent, '會員資料姓名');
+    assert.equal(calls.filter((call) => call.action === 'user.member.card.open').length, 1);
+  } finally { dom.window.close(); }
+});
 
 test('AC-002: failed LINE profile read uses the decoded token name and opens the member card', async () => {
   const { dom, w, calls } = await start(false, { liff: {
