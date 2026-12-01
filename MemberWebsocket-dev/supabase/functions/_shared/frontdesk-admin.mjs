@@ -23,7 +23,11 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
   if(!/^[0-9a-f-]{36}$/i.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','操作識別碼或版本不正確。');
   input={requestId:body.requestId,expectedVersion:body.expectedVersion};
   if(action==='settings.save'){
-   const raw=body.settings||{},line={loginChannelId:raw.loginChannelId,liffId:raw.liffId,messagingChannelId:raw.messagingChannelId,enabled:raw.enabled},token=body.channelAccessToken;
+   const raw=body.settings||{};
+   if(raw.sharedNotificationOnly!==undefined && typeof raw.sharedNotificationOnly!=='boolean')
+    throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用櫃檯通知設定必須是明確的布林值。');
+   const line={loginChannelId:raw.loginChannelId,liffId:raw.liffId,messagingChannelId:raw.messagingChannelId,
+    enabled:raw.enabled,sharedNotificationOnly:raw.sharedNotificationOnly===true},token=body.channelAccessToken;
    if(!/^\d{5,30}$/.test(line.loginChannelId||'')||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(line.liffId||'')||!line.liffId.startsWith(line.loginChannelId+'-')||typeof line.enabled!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫正確的櫃檯 Login Channel 與 LIFF ID。');
    const disabling=line.enabled===false&&!token;
    if(!/^\d{5,30}$/.test(line.messagingChannelId||'')||(!disabling&&(typeof token!=='string'||token.length<20||token.length>4000||/\s/.test(token))))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫完整的櫃檯 Messaging Channel 與 access token。');

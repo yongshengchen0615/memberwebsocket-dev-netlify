@@ -44,11 +44,11 @@ test('AC-002: every merchant surface uses saved feature IDs and clears missing l
   assert.equal(config.platformLiffId,'2012065297-Root');
  }
 });
-test('AC-002: missing merchant LINE settings clear all member IDs but preserve management; saved merchant admin overrides account',async()=>{
+test('AC-002: merchant LIFF settings never override account administrator identity, even for another Provider',async()=>{
  for(const line of [{},{memberChannelId:'2010787602'},{adminLiffId:'2099999999-MerchantAdmin'}]){
   const config=globalConfig();await publicFixture('member',line).configure(config);
   for(const key of featureKeys)assert.equal(config[key],'');
-  assert.equal(config.adminLiffId,line.adminLiffId||'2010791619-Account');
+  assert.equal(config.adminLiffId,'2010791619-Account','merchant admin channel cannot replace approved owner login');
   assert.equal(config.platformLiffId,'2012065297-Root');
  }
 });

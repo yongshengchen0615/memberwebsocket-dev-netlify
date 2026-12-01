@@ -89,7 +89,7 @@ test('AC-303/305: real handler + SQL reject revoked, cross-business, cross-modul
   assert.deepEqual(rows.find(r=>r.slug==='other-shop').line_config,other.line_config);
  }finally{await h.db.close();}
 });
-test('AC-306: scoped settings use the database Channel, never a caller-selected Channel or business',async()=>{
+test('AC-306: approved account Owner Channel cannot be overridden by merchant or caller LINE settings',async()=>{
  const h=await fixture();try{
   const t=await h.approve(owner,'channel-shop',{...features,points:false});
   const updated={...line,adminChannelId:'2099999999',adminLiffId:'2099999999-admin'};
@@ -99,7 +99,8 @@ test('AC-306: scoped settings use the database Channel, never a caller-selected 
   let selected;
   const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:new Set(),verifyApplicantIdentity:async(_token,channel)=>{selected=channel;return{lineUserId:owner,issuedAtMs:Date.now()};},verifyIdentity:()=>assert.fail('root verifier must not be used')});
   const response=await handler(new Request('https://backend.test',{method:'POST',body:JSON.stringify({action:'platform.application.bootstrap',idToken:'synthetic',business:t.slug,adminChannelId:'attacker-selected'})}));
-  assert.equal(response.status,200);assert.equal(selected,'2099999999');
+  assert.equal(response.status,200);
+  assert.equal(selected,undefined,'the account Owner verifier must use its pinned Channel, never a caller-provided audience');
  }finally{await h.db.close();}
 });
 test('AC-303: late-mounted modules immediately inherit current grants and settings integration',async()=>{

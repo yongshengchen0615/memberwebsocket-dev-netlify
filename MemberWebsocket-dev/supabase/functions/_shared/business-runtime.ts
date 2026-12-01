@@ -167,9 +167,9 @@ async function assertBusinessAdmin(c:Context,body:any){
  // Resolve the trusted admin channel without loading any merchant credentials.
  // This is the same readiness rule credentials() uses for downstream handlers.
  c.adminCustomLineReady=Boolean(c.line_config?.adminLiffId?.startsWith(c.line_config?.adminChannelId+'-'));
- const adminChannel=c.adminCustomLineReady
-  ? scope.run(c,()=>businessEnv('LINE_ADMIN_CHANNEL_ID'))
-  : await deploymentAdminChannelId();
+ // Merchant ownership was approved under the account-level administrator Channel.
+ // Tenant LINE settings control business integrations, never owner identity.
+ const adminChannel=await deploymentAdminChannelId();
  // Tenant audiences come from trusted DB scope; default audiences from this environment's pinned LIFF.
  if (!/^\d{5,30}$/.test(adminChannel || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
  const identity=await scope.run(c,()=>verifyMerchantAdminIdToken({idToken:body.idToken},adminChannel));
@@ -333,7 +333,15 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    // This read-only catalogue never sends messages or verifies a channel
    // secret. Keep LINE audience selection and all tenant/auth checks, while
    // avoiding unused Messaging/notification credential reads and decryption.
-   const identityOnly=sessionSurface.test(action)||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
+   // Management sign-in and read-only landing must never depend on optional
+    // merchant Messaging/notification credentials. Identity, Owner qualification,
+    // tenant state and action authorization were already verified above.
+    const adminIdentityOnly=name==='api'&&[
+     'admin.bootstrap','admin.summary','admin.sync.status',
+     'admin.session.claim','admin.session.logout',
+    ].includes(action);
+    const identityOnly=sessionSurface.test(action)||adminIdentityOnly
+     ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));
    const edgeRuntime=(globalThis as {EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;

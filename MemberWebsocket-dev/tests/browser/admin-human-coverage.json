@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "sharedFrontdeskOwnerLoginReview": "2026-12-01 PR #591：逐項審核現有 62 項管理端人工操作旅程，管理端會員、集點、票卷、日曆、預約及櫃檯審核按鈕仍沿用原權限與流程。本輪只使 Owner 身分固定使用核准時的全域 LINE Login Channel，商家自有 Channel 仍供會員功能；櫃檯 UI 增加明確勾選共用 outbound-only OA，不會改動任何櫃檯人員的審核狀態、收件權限、跨租戶資料讀寫或 webhook 唯一性。新增 Node AC-FD-SHARE-001～004、Deno #97 跨 Provider 失敗案例，保留原有 Chromium 旅程，源碼雜湊依本 PR 檔案計算；完整 CI、測試站與真實 LINE 收件須以個別執行證據驗收，不能宣稱此文字代表通過。",
   "memberTicketLabelReview": "2026-11-29 PR #543：以最新 Integrated-Marketing-Platform 基線保留所有其他 PR 的功能變更，只將會員端活動票券的顯示文字改為票卷。管理端、events 授權、票券發放、轉贈、預約與核銷契約不變；已覆核既有管理員瀏覽器旅程及來源 SHA256。完整 CI、Chromium 與整合站仍依同 SHA 驗收。",
   "memberMonthlyCalendarIndependentReview": "2026-11-28 PR #513：已覆核全部既有 62 項管理端人工操作旅程，工作流程 ID、操作順序、權限與測試節點均不變。只更新五個會員入口本月階級優惠共用 JS 快取版本與提示，票券從原始 event_tickets 讀取、不依附勾選加入日曆，會員活動從既存 calendar_items 讀取，並排除缺少 eventTicketId 的歷史票券日曆鏡像；原商家授權、可見性、發行/核銷與日曆發布不變。calendar/index.html 僅改資源快取版本，重新計算其 SHA256 並更新 reviewedSources；新增 AC-027/028/029，現有 62 項 admin-human Chromium 旅程保留。Edge、完整同 SHA CI、測試站及真實 LINE 驗收分別依實際執行狀態判定。",
   "bookingPartyMinimumExactReview": "2026-11-27 PR #509：檢查活動票券 EVENT_coupon/referral/membership_join/lottery 與會員活動 CALENDAR_event 的新增、編輯、讀回、刪除及既有會員等級、服務、金額、日期條件。人數限制改為不限、至少 N 位、剛好 N 位，原資料庫 min/max 映射維持不變，新增 EVENT_PARTY_RULE_MODES、CALENDAR_PARTY_RULE_MODES 真實 Chromium 旅程測試涵蓋空值、零人防呆、回填、切換與後端 payload；全部既有 62 組管理功能與原 runner 案例仍保留。舊版不等上下限資料明確標示須重新設定，不自動覆寫；TEST DB public/tenant 現無現存的舊區間。正式資料、LINE 收件、跨商家授權不在本輪變更；須以最終 SHA 完整 CI 與測試站 smoke 為準。",
@@ -64,7 +65,7 @@
     "admin/workspace.html": "253d46537b69d6279a6effe706f0399a432c6dd2aab9f831e6242e63f9b2b64b",
     "platform/app.js": "5479bac6126e7e307741d4f3fe1ef0c5c9d5e10501150131495a3b4c7b7e13d4",
     "admin/business-workspace.js": "0d49c7a5369a7242581684aa626264a5e8f90e2c391b064e144a4f744071ee31",
-    "business-context.js": "7070fc90097eefc0a7d0b0339ecff139f1916036d4e1a0e3888c30e452a7b6c7",
+    "business-context.js": "59597bc3bd01401c6aba71c44a9c4145cb25241bcd0c94990712a5618ac60e1b",
     "admin/business-line-settings.js": "37dfb317f9f25923f9acebb55e53da6cfbbfb38207b2feeae7bf649831ad7e74",
     "admin/booking-risk.js": "a18bba899216a17cef819554cb216a6f0430709e30e5a241dcb60ee5d3f77462",
     "platform/index.html": "e81a2cf81256ab0dfe4cdd2e0aeb6a120ae5d0708ca23bc4183e82f2e89bb8fb",
@@ -72,7 +73,7 @@
     "platform/platform.css": "adef4577cbae41c584fe16fce5c6372ab86a994f37226a9a6cc5116bb5bcecf2",
     "admin/business-line-settings.css": "ceab14d19f8137f529bdaa39c590ce5329304a9a3a8c515afd54bdb802a3f0c3",
     "booking/common.js": "3e30a680a4aa465c0d6311b744f8af7ea3bc510a33e66883649dea5d498e8c3f",
-    "admin/frontdesk-settings.js": "081cd3d21c23c8ecdeee42219e9d6ea4e2fe1c67348ed1b440c005db506b5fa2",
+    "admin/frontdesk-settings.js": "2fab3c9be435d71e067770b7fccd0394eb2464fed8def78d287210b78c2ad0d9",
     "frontdesk/app.js": "7cc16bc01e7cd2580b26b75af24f8f4e33a7165e5899abe2a2c7763c6a23925d",
     "frontdesk/styles.css": "2b88ce64e7500c43d9641fd369f04c007ff80492bc35cdd0961d8a3f187043e0",
     "frontdesk/index.html": "2fef371c80793d0cf5c16c07ad95a25478707dcd82e9a02c65b88216bbfc9a05",
@@ -86,7 +87,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "8f6798e143e167c28cd872b537c66f0d3e34fc30a5a3f20061933e676208253f",
+    "supabase/functions/api/index.ts": "6713ef40b5fa9b49e79a181a2bfa6f5f3c800409a351ba95a77944925f666a38",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [

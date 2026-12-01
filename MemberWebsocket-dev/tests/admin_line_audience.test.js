@@ -25,16 +25,22 @@ test('AC-401-002: cross-project and malformed config fail closed before authoriz
  }
 });
 
-test('AC-401-003: default and tenant admin routes remain distinct and verified server-side',()=>{
+test('AC-401-003: merchant admins must use the approved account channel even with custom tenant LINE settings',()=>{
  const business=read('supabase/functions/_shared/business-runtime.ts');
  const api=read('supabase/functions/api/index.ts'),contract=read('supabase/functions/_shared/auth-contract.ts');
- assert.match(business,/c\.adminCustomLineReady\s*\? scope\.run\(c,\(\)=>businessEnv\('LINE_ADMIN_CHANNEL_ID'\)\)\s*: await deploymentAdminChannelId\(\)/);
+ assert.match(business,/const adminChannel=await deploymentAdminChannelId\(\)/);
  assert.match(business,/verifyMerchantAdminIdToken\(\{idToken:body\.idToken\},adminChannel\)/);
- assert.match(api,/clientType === "admin" && !businessContext\(\)\?\.adminCustomLineReady/);
+ assert.match(api,/if \(clientType === "admin"\)/);
  assert.match(api,/expectedChannelId: await channelIdFor\(clientType\)/);
  assert.match(api,/isAdminLogin: clientType === "admin"/);
  assert.match(contract,/isActiveAdmin && \(/);
+ assert.doesNotMatch(business,/const adminChannel=c\.adminCustomLineReady/);
+ assert.doesNotMatch(read('supabase/functions/_shared/platform-handler.mjs'),/trustedChannel = business\.line/);
  assert.match(contract,/isAdminLogin === undefined \? expectedChannelId === adminChannelId : isAdminLogin === true/);
+ const envScope=read('supabase/functions/_shared/business-scope.ts');
+ assert.match(envScope,/if\(name==='LINE_ADMIN_CHANNEL_ID'\)return rawEnv\(name\)\|\|'2010791619'/);
+ assert.doesNotMatch(envScope,/if\(name==='LINE_ADMIN_CHANNEL_ID'\)[^\n]*c\.line_config/,
+  'tenant LINE data must not replace the approved Owner Channel at the environment boundary');
 });
 
 test('AC-401-004: unavailable config is not replaced by a legacy channel or a leaked provider error',async()=>{

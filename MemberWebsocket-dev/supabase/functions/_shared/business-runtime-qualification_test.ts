@@ -1,6 +1,6 @@
 import { businessHandler,businessContext,createClient } from './business-runtime.ts';
 import { assertTenantIdentity } from './tenant-access.mjs';
-import { businessFetch } from './business-scope.ts';
+import { businessEnv, businessFetch, scope } from './business-scope.ts';
 
 const assert=(condition:unknown,message='assertion failed')=>{if(!condition)throw Error(message);};
 const owner='U'+'a'.repeat(32),other='U'+'b'.repeat(32),member='U'+'c'.repeat(32);
@@ -123,13 +123,17 @@ Deno.test('#97 runtime: only provider-issued freshness passes resume and combine
  assert((await handle(request())).status===401,'tenant cutoff must also remain authoritative');assert(invoked===1);
 }));
 
-Deno.test('#97 runtime: trusted custom admin channel verifies the original token before any credential read',()=>transport(async f=>{
+Deno.test('#97 runtime: Owner verification uses approved account Channel despite tenant Provider change',()=>transport(async f=>{
  f.context={...tenant,line_config:{adminChannelId:'2010999999',adminLiffId:'2010999999-admin'}};
  let invoked=0;const handle=businessHandler('api',()=>{invoked++;return new Response('{}');});
  const original=token();assert((await handle(request({idToken:original,channel:'2012000000'}))).status===200);assert(invoked===1);
  const verify=f.calls.find(c=>c.path==='/oauth2/v2.1/verify');
- assert(verify?.body.client_id==='2010999999','trusted business channel not used');assert(verify?.body.id_token===original,'verifier did not receive original token');
+ assert(verify?.body.client_id==='2010791619','account Owner must verify against approved Channel');assert(verify?.body.id_token===original,'verifier did not receive original token');
  assert(f.calls[0].path.endsWith('/platform_business_context_v2'),'qualification metadata must come from mandatory v2 RPC');
+ f.verifiedAudience='2010999999';
+ const forbidden=await handle(request({idToken:original}));
+ assert(forbidden.status===401,'tenant Provider token must not act as Owner');
+ assert(invoked===1,'wrong-audience token must not reach admin handler');
 }));
 
 Deno.test('#97 runtime: missing or invalid qualification metadata and unavailable v2 RPC fail closed',()=>transport(async f=>{
@@ -174,4 +178,55 @@ Deno.test('#97 runtime: each merchant uses its own current qualification and job
  const before=f.calls.filter(c=>c.path==='/oauth2/v2.1/verify').length;
  assert((await job(request({action:undefined,idToken:undefined,dispatchSecret:'synthetic-secret'}))).status===200);
  assert(invoked===2);assert(f.calls.filter(c=>c.path==='/oauth2/v2.1/verify').length===before,'job must retain its dispatch-secret verifier');
+}));
+
+Deno.test('AC-LOGIN-001: tenant LINE configuration cannot replace the approved Owner authentication Channel',()=>{
+ const originalEnv=Deno.env.get;
+ try{
+  // Reuse the isolated environment fixture; no --allow-env privilege needed.
+  for(const approved of ['2010791619','2011356226']){
+   Deno.env.get=(name:string)=>name==='LINE_ADMIN_CHANNEL_ID'?approved:undefined;
+   for(const flags of [
+    {adminCustomLineReady:false,customLineReady:false},
+    {adminCustomLineReady:true,customLineReady:true},
+    {adminCustomLineReady:false,customLineReady:true},
+    {adminCustomLineReady:true,customLineReady:false},
+   ]){
+    scope.run({...flags,line_config:{
+      adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
+      memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
+      messagingChannelId:'2099887799',
+     },credentials:{channelAccessToken:'synthetic'},features:{frontdesk:true}},()=>{
+     assert(businessEnv('LINE_ADMIN_CHANNEL_ID')===approved,
+      'merchant LINE settings must not change the approved Owner login Channel');
+     if(flags.customLineReady)assert(businessEnv('LINE_MEMBER_CHANNEL_ID')==='2099887700',
+      'member LINE settings remain scoped by tenant');
+    });
+   }
+  }
+ }finally{Deno.env.get=originalEnv;}
+});
+
+Deno.test('AC-LOGIN-002: approved management landing stays accessible when LINE notification credentials are unreadable',()=>transport(async f=>{
+ f.context={...tenant,credentials_configured:true,line_config:{
+  adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
+  messagingChannelId:'2099887799',memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
+ }};
+ let loaded=0;
+ const handler=businessHandler('api',()=>{
+  loaded++;
+  assert(businessContext()?.verifiedAdmin?.actor===owner,'must retain provider-verified Owner identity');
+  assert(!businessContext()?.credentials,'login must not load optional Messaging secrets');
+  return Response.json({ok:true});
+ });
+ for(const action of ['admin.bootstrap','admin.summary','admin.sync.status']){
+  const result=await handler(request({action}));
+  assert(result.status===200,'unreadable merchant notification credentials cannot block '+action);
+ }
+ assert(loaded===3,'all protected landing actions should reach the verified handler');
+ assert(f.calls.every(c=>!c.path.includes('credentials')),'sign-in unexpectedly loaded configured Messaging credentials');
+ f.context={...f.context,owner_qualification_status:'suspended'};
+ assert((await handler(request({action:'admin.bootstrap'}))).status===403,
+  'skipping optional Messaging credentials must never skip Owner suspension');
+ assert(loaded===3,'suspended admin reached the protected handler');
 }));
