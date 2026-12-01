@@ -710,3 +710,17 @@
 #bookingPanel .booking-id-copy-button{justify-self:start;max-width:100%;min-height:30px;padding:5px 10px;border:1px solid var(--theme-border,rgba(23,53,46,.18));border-radius:9px;background:var(--theme-surface-muted,#f3f6f2);color:var(--theme-text,#17352e);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 #bookingPanel .booking-id-copy-button:focus-visible{outline:2px solid var(--theme-accent,#df6b4d);outline-offset:2px}
 #bookingPanel .booking-id-copy-button:disabled{opacity:.6;cursor:wait}
+
+/* Service-type ordering controls across desktop and mobile. */
+#bookingPanel .booking-admin-type-actions{align-items:center;flex:0 0 auto}
+#bookingPanel .booking-admin-type-move{display:inline-flex;gap:5px}
+#bookingPanel .booking-admin-type-move .button{min-width:50px;min-height:40px}
+#bookingPanel .booking-admin-type-move .button:disabled{opacity:.38;cursor:not-allowed}
+@media(max-width:640px){
+  #bookingPanel .booking-admin-type-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+  #bookingPanel .booking-admin-type-move{grid-column:1/-1}
+  #bookingPanel .booking-admin-type-move .button{flex:1;min-width:0}
+  #bookingPanel .booking-admin-type-actions>.button{min-width:0}
+  #bookingPanel #bookingAdminTypeList .booking-admin-service-row{flex-wrap:wrap}
+  #bookingPanel #bookingAdminTypeList .booking-admin-service-row>span:first-child{flex:1 0 100%}
+}
