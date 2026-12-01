@@ -1,8 +1,6 @@
 -- Enforce merchant entitlements in the same PostgreSQL transactions that create
 -- the merchant's records. Concurrent inserts serialize on a per-table tenant lock.
 -- Historical data survives reductions and feature revocation.
-BEGIN;
-
 CREATE OR REPLACE FUNCTION platform_private.tier_entitled(p_schema text,p_tier text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT coalesce((SELECT t.entitlements->'membershipTiers' ? p_tier
@@ -159,4 +157,3 @@ BEGIN
  PERFORM platform_private.install_tenant_entitlements(s);
 END $FN$;
 
-COMMIT;
