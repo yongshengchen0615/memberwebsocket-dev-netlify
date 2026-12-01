@@ -287,6 +287,8 @@ for (const width of [390, 1280]) {
     await page.addStyleTag({content:read('booking/group-booking.css')});
     await page.evaluate(() => {
       window.__friendCode = '';
+      // Inline about:blank fixtures can lack secure-context randomUUID; production LIFF uses HTTPS.
+      if (!window.crypto.randomUUID) window.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
       window.BookingServiceTypeColor = {slot:()=>0};
       window.MemberFriends = {selected:()=>window.__friendCode,syncBookingVisibility:()=>{}};
       window.BookingSystem = {
@@ -331,6 +333,7 @@ for (const width of [390, 1280]) {
     const second=page.locator('.participant-card[data-participant-index="1"]');
     await second.locator('.participant-gender-field select').selectOption('female');
     await second.locator('.service-add-button').first().click();
+    await expect(second.locator('.selected-service-item')).toHaveCount(1);
     await expect(second.locator('.participant-technician-field option[value=""]')).toHaveText('現場安排女技師');
     await expect(second.locator('.participant-technician-field option[value=""]')).toBeEnabled();
     await expect(second.locator('.participant-technician-field select')).toHaveValue('');
