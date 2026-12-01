@@ -1,0 +1,76 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const groupApi = fs.readFileSync('MemberWebsocket-dev/supabase/functions/booking-group-api/index.ts', 'utf8');
+const slotsApi = fs.readFileSync('MemberWebsocket-dev/supabase/functions/booking-group-slots-api/index.ts', 'utf8');
+const member = fs.readFileSync('MemberWebsocket-dev/booking/group-booking.js', 'utf8');
+const admin = fs.readFileSync('MemberWebsocket-dev/admin/booking-resources.js', 'utf8');
+const typesUi = fs.readFileSync('MemberWebsocket-dev/admin/booking-panel-core.js', 'utf8');
+const typeApi = fs.readFileSync('MemberWebsocket-dev/supabase/functions/booking-admin-api/index.ts', 'utf8');
+const schema = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261201103000_booking_service_type_gender_and_technician_eligibility.sql', 'utf8');
+
+test('explicit service-type flag, not item name, drives female-technician restriction', async () => {
+  const { bookingTechnicianViolation: check, requiresFemaleTechnicianForFemaleClient: restricted } =
+    await import('../../MemberWebsocket-dev/supabase/functions/_shared/booking-technician-eligibility.mjs');
+  const oilNameOnly = { id:'oil', title:'傳統油壓', female_requires_female_technician:false };
+  const restrictedType = { id:'restricted', title:'舒壓保養', female_requires_female_technician:true };
+  const unrestricted = { id:'feet', title:'腳底按摩', female_requires_female_technician:false };
+  const woman = { gender:'female', allowed_service_ids:['oil','restricted','feet'] };
+  const man = { gender:'male', allowed_service_ids:['oil','feet','restricted'] };
+  assert.equal(restricted(oilNameOnly), false, 'service title alone must never enforce gender');
+  assert.equal(restricted(restrictedType), true, 'type flag must enforce even if name does not mention oil massage');
+  assert.equal(check({gender:'female',technicianId:'m'},man,[oilNameOnly]),null);
+  assert.equal(check({gender:'female',technicianId:'m'},man,[restrictedType]).code,'BOOKING_FEMALE_TECHNICIAN_REQUIRED');
+  assert.equal(check({gender:'female',technicianId:null},null,[restrictedType]).code,'BOOKING_FEMALE_TECHNICIAN_REQUIRED');
+  assert.equal(check({gender:'',technicianId:'w'},woman,[restrictedType]).code,'BOOKING_PARTICIPANT_GENDER_REQUIRED');
+  assert.equal(check({gender:'female',technicianId:'w'},woman,[restrictedType]),null);
+  assert.equal(check({gender:'male',technicianId:'m'},man,[restrictedType]),null);
+  assert.equal(check({gender:'female',technicianId:'m'},man,[unrestricted]),null);
+  assert.equal(check({gender:'female',technicianId:'w'},{gender:'female',allowed_service_ids:[]},[unrestricted]).code,'BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED');
+  assert.equal(check({gender:'male',technicianId:'old'},{gender:'unspecified',allowed_service_ids:null},[unrestricted]),null);
+  assert.equal(check({gender:'other',technicianId:null},null,[unrestricted]).code,'INVALID_PARTICIPANT_GENDER');
+});
+
+test('user can change each participant gender and filter incompatible male technicians before slot search', () => {
+  assert.match(member,/participantGenders:/);
+  assert.match(member,/function createParticipantGenderField\(/);
+  assert.match(member,/function technicianEligibleForParticipant\(/);
+  assert.match(member,/function reconcileParticipantTechnicians\(/);
+  assert.match(member,/hasFemaleGenderRule\(index\) && state\.participantGenders\[index\] === 'female'/);
+  assert.match(member,/state\.technicians\.filter\(\(technician\) => technicianEligibleForParticipant\(index, technician\)\)/);
+  assert.match(member,/reconcileParticipantTechnicians\(\)/);
+  assert.match(member,/title:'預約技師條件提醒'/);
+  assert.match(member,/gender: state\.participantGenders\[0\]/);
+  assert.match(member,/gender: state\.participantGenders\[index \+ 1\]/);
+  assert.match(member,/state\.participantGenders = participants\.map/);
+});
+
+test('type editor owns policy, both Edge endpoints load the same type-level rule and validate', () => {
+  assert.match(typesUi,/data-type-female-tech-required/);
+  assert.match(typesUi,/femaleRequiresFemaleTechnician/);
+  assert.match(typeApi,/save_booking_service_type_with_gender/);
+  assert.match(typeApi,/p_female_requires_female_technician/);
+  for (const src of [groupApi,slotsApi]) {
+    assert.match(src,/bookingTechnicianViolation/);
+    assert.match(src,/booking_service_types/);
+    assert.match(src,/female_requires_female_technician/);
+  }
+  assert.match(groupApi,/serviceTypeRules:/);
+  assert.match(admin,/technicianGender/);
+  assert.match(admin,/allowedServiceIds/);
+  assert.match(schema,/validate_group_booking_eligibility/);
+  assert.match(schema,/booking_technicians_gender_values/);
+  assert.match(schema,/booking_participants_gender_values/);
+  assert.match(schema,/business_templates/);
+  assert.doesNotMatch(fs.readFileSync('MemberWebsocket-dev/supabase/functions/_shared/booking-technician-eligibility.mjs','utf8'),/includes\(['"]油壓['"]\)/);
+});
+
+
+test('legacy admin clients preserve existing type restrictions and grandfathered technician capabilities', () => {
+  assert.match(typeApi,/femaleRule === undefined/);
+  assert.match(typeApi,/existing\.data\.female_requires_female_technician === true/);
+  assert.match(typeApi,/p_female_requires_female_technician: femaleRule/);
+  assert.match(groupApi,/allowedServiceIds !== undefined && !allowedServiceIds\.length/);
+  assert.match(groupApi,/allowed_service_ids:allowedServiceIds/);
+});

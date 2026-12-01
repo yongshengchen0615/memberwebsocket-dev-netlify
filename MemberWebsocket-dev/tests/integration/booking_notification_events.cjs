@@ -109,3 +109,65 @@ test('AC-MOD-SQL-001: audited member edits enqueue one scoped pending LINE notic
   assert.match(template,/member-modification-pending/,'new tenant provisioning must include the notification');
  }finally{await h.db.close();}
 });
+
+
+test('AC-007: admin reassignment and changed services cannot bypass member gender/capability rules',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const migrationRoot=path.resolve(__dirname,'../../supabase/migrations');
+ const h=await setup();
+ try{
+  // This fixture intentionally starts from the pre-price-context business
+  // blueprint. The full V2 migration has a strict current-function anchor,
+  // already dry-run twice on the live test database. For this older fixture,
+  // install the EXACT policy validator text from that migration (not a mock),
+  // then exercise the new admin migration with real SQL transactions.
+  const baseMigration=fs.readFileSync(path.join(migrationRoot,
+    '20261201103000_booking_service_type_gender_and_technician_eligibility.sql'),'utf8');
+  const marker='    EXECUTE format($fn$\n      CREATE OR REPLACE FUNCTION %1$I.validate_group_booking_eligibility(';
+  const from=baseMigration.indexOf(marker);
+  assert.ok(from>=0,'The live eligibility function must exist in its migration');
+  const section=baseMigration.slice(from);
+  const match=/^    EXECUTE format\(\$fn\$\n([\s\S]*?)\n    \$fn\$,v_schema\);/.exec(section);
+  assert.ok(match && match[1].includes('BOOKING_FEMALE_TECHNICIAN_REQUIRED'),'Must reuse the actual policy');
+  for(const schema of ['public',h.s]){
+   const qSchema='"'+schema.replaceAll('"','""')+'"';
+   await h.db.exec(`alter table ${qSchema}.booking_service_types add column if not exists female_requires_female_technician boolean not null default false;`);
+   await h.db.exec(`alter table ${qSchema}.booking_technicians add column if not exists gender text not null default 'unspecified';`);
+   await h.db.exec(`alter table ${qSchema}.booking_technicians add column if not exists allowed_service_ids uuid[];`);
+   await h.db.exec(`alter table ${qSchema}.booking_participants add column if not exists gender text;`);
+   await h.db.exec(match[1].replaceAll('%1$I',qSchema).replaceAll('%%rowtype','%rowtype'));
+  }
+  await h.db.exec(fs.readFileSync(path.join(migrationRoot,
+    '20261201114500_booking_admin_gender_eligibility_reassignment.sql'),'utf8'));
+  const bookingId=await h.make();
+  const version=async()=>(await h.state(bookingId)).updated_at;
+  const participant=(await h.q('select id from S.booking_participants where booking_id=$1',[bookingId]))[0].id;
+  await h.q("update S.booking_participants set gender='female' where id=$1",[participant]);
+  await h.q("update S.booking_service_types set female_requires_female_technician=true where name='QA'");
+  await h.q("update S.booking_technicians set gender='female',allowed_service_ids=array[$2::uuid] where id=$1",[h.tech,h.svc]);
+  const male=(await h.q("insert into S.booking_technicians(name,gender,allowed_service_ids,created_by)values('QA male technician','male',array[$1::uuid],$2)returning id",[h.svc,owner]))[0].id;
+  const reassign=async tech=>h.q('select S.admin_update_booking_participant_technicians_request($1,$2,$3,$4)',[bookingId,await version(),owner,[{position:1,technicianId:tech}]]);
+  const originalVersion=String(await version());
+  await assert.rejects(reassign(male),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  assert.equal(String(await version()),originalVersion,'denied admin reassignment must leave booking version unchanged');
+  assert.equal((await h.q('select technician_id from S.booking_participants where id=$1',[participant]))[0].technician_id,null);
+  await reassign(h.tech);
+  assert.equal((await h.q('select technician_id from S.booking_participants where id=$1',[participant]))[0].technician_id,h.tech);
+
+  const svc2=(await h.q("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by)values('QA unsupported service',30,200,'QA',$1)returning id",[owner]))[0].id;
+  const edit=async serviceId=>h.q('select S.admin_update_booking_participant_items_request($1,$2,$3,$4)',[
+    bookingId,await version(),owner,[{position:1,items:[{serviceId,quantity:1}]}],
+  ]);
+  const before=String(await version());
+  await assert.rejects(edit(svc2),/BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED/);
+  assert.equal(String(await version()),before,'denied admin item change must roll back');
+  assert.deepEqual((await h.q('select service_id from S.booking_participant_items where participant_id=$1',[participant])).map(x=>x.service_id),[h.svc]);
+
+  const fn=(await h.db.query("select count(*)::int n from platform_private.business_templates b cross join lateral jsonb_array_elements(b.snapshot->'functions') f where b.version='business-v1-20261019' and f->>'name'='validate_stored_booking_eligibility'")).rows[0];
+  assert.equal(fn.n,1,'new merchants inherit the admin policy validator');
+  for(const name of ['admin_update_booking_participant_items_request','admin_update_booking_participant_technicians_request']){
+   const result=(await h.db.query("select f->>'definition' as definition from platform_private.business_templates b cross join lateral jsonb_array_elements(b.snapshot->'functions') f where b.version='business-v1-20261019' and f->>'name'=$1",[name])).rows[0];
+   assert.match(result.definition,/validate_stored_booking_eligibility/);
+  }
+ }finally{await h.db.close();}
+});

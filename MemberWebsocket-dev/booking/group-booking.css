@@ -62,3 +62,11 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
   background: rgb(var(--participant-rgb) / .24);
   border-color: rgb(var(--participant-rgb) / .52);
 }
+
+
+/* Gender and compatible-technician selectors use the same per-participant palette. */
+#bookingView .participant-gender-field{display:grid;gap:6px;min-width:0;margin-top:14px}
+#bookingView .participant-gender-field>span{font-weight:700}
+#bookingView .participant-gender-field select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid rgb(var(--participant-rgb) / .36);border-radius:12px;background:transparent;color:inherit;font:inherit}
+#bookingView .participant-card .participant-technician-field{margin-top:0}
+#bookingView .participant-card .participant-technician-field small{display:block;font-size:.82rem;line-height:1.5;color:var(--theme-text-muted,#506458)}

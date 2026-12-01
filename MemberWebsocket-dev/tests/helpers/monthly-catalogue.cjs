@@ -12,7 +12,12 @@ exports.loadCatalogue = async (source = fs.readFileSync(apiPath, 'utf8')) => {
     static now() { return Date.parse('2026-11-15T04:00:00Z'); }
   }
   const context = vm.createContext({
-    ...shared, Date: FixedDate, Intl, URL, Response, console,
+    ...shared,
+    // The shared helper is an ESM function with its own global Date. Inject
+    // the same fixed test clock at this VM boundary instead of relying on
+    // the real calendar month; preserve the existing November assertions.
+    currentTaipeiMonth: (now = new FixedDate()) => shared.currentTaipeiMonth(now),
+    Date: FixedDate, Intl, URL, Response, console,
     Deno: { env: { get: () => '' } }, businessEnv: () => '',
     businessContext: () => context.tenant,
     serveBusiness: (_name, handler) => { context.handler = handler; },
