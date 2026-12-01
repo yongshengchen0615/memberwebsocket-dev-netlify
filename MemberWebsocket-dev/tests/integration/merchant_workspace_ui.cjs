@@ -394,7 +394,7 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
   assert.ok(notification.elements.namedItem('channelAccessToken'));
   submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
   fill('pointsLiffId','2010123456-points-a');submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
-  assert.equal(shared.elements.adminLiffId.value,'2010791619-admin');assert.equal(shared.elements.adminLiffId.readOnly,true);
+  assert.equal(shared.elements.adminLiffId.value,'2010791619-admin');assert.equal(shared.elements.adminLiffId.readOnly,false);
   assert.equal(settings.calls.filter(x=>x.action==='platform.line.save').length,2);assert.ok(settings.calls.filter(x=>x.action==='platform.line.save').every(x=>x.feature==='points'));
   const rows=(await db.db.query('select slug,line_config,module_line,features from platform_private.tenants order by slug')).rows;assert.equal(rows.length,2);assert.equal(rows[0].module_line.points.line.pointsLiffId,'2010123456-points-a');assert.deepEqual(rows[1].line_config,{});assert.deepEqual(rows[1].module_line,{});assert.equal(rows[1].features.booking,true);
   const entry=await db.platformCall({action:'platform.business.public',business:'real-line-a',feature:'points'});assert.equal(entry.status,200);assert.equal(entry.body.data.line.pointsLiffId,'2010123456-points-a');

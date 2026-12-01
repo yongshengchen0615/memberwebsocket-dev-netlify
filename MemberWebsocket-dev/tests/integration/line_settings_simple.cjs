@@ -25,7 +25,7 @@ test('simple entry saves exact LIFF URL using real handler/SQL without separatel
   assert.equal(shared.parentElement.hidden,false,'shared identity must stay visible after save');
   assert.equal(shared.elements.adminLiffId.value,'2010791619-admin');
   assert.equal(shared.elements.adminChannelId.value,'2010791619');
-  assert.equal(shared.elements.adminLiffId.readOnly,true);
+  assert.equal(shared.elements.adminLiffId.readOnly,false);
   assert.equal((await t.h.db.query('select count(*)::int n from platform_private.module_secrets')).rows[0].n,0);
   assert.equal(t.d.querySelector('[data-feature-client=membership]').search,'?business=simple-line');
   const links=t.d.querySelector('[data-business-line-feature=membership] .business-client-links');

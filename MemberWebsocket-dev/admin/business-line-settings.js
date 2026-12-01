@@ -7,7 +7,8 @@
     calendar: ['calendar', '活動日曆', 'calendar', 'calendarLiffId'],
     booking: ['booking', '預約', 'booking', 'bookingLiffId'],
   };
-  // Login identity belongs to the business; LIFF and notification routes belong to each feature.
+  // The shared admin panel displays the booking admin-notification route.
+  // Auth and notification credentials continue to use separate, protected writes.
   const businessLogin = {
     adminChannelId: '商家管理端 Login Channel ID',
     adminLiffId: '商家管理端 LIFF ID',
@@ -30,13 +31,13 @@
   function discard(view) {
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
-    for(const route of view.routes?.values()||[]){route.pending=null;route.testPending=null;route.dirty=false;}
+    for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.testPending=null;route.dirty=false;}
     view.section.remove();
   }
   function clear() {
     generation++;
     for(const view of views.values())discard(view);views.clear();
-    if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.section.remove();shared=null;}
+    if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
     navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
   }
   function revoke(error) {
@@ -52,7 +53,7 @@
     if(next.status==='suspended'||next.expired){revoke({code:'BUSINESS_FORBIDDEN',message:'此商家的 LINE 設定權限尚未開放。'});return;}
     const created=render();for(const view of views.values())if(!created.has(view))update(view);lock();
   }
-  const pendingOperation = () => [...views.values()].some(v => v.pending || [...(v.routes?.values() || [])].some(r => r.pending || r.testPending));
+  const pendingOperation = () => Boolean(shared?.pending) || [...views.values()].some(v => v.pending || [...(v.routes?.values() || [])].some(r => r.pending || r.testPending));
   function node(tag, text, className) {
     const result = document.createElement(tag); if (text) result.textContent = text;
     if (className) result.className = className; return result;
@@ -103,10 +104,11 @@
       }
     }
     if(shared){
-      const configured=Boolean(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
-      for(const input of shared.form.querySelectorAll('input'))input.disabled=saving || pendingOperation();
-      shared.save.disabled=saving || pendingOperation() || configured;
-      shared.save.textContent=[...views.values()].some(view=>view.pending)?'重試相同儲存操作':'儲存首次共用登入與目前功能入口';
+      const blocked=saving || pendingOperation();
+      for(const input of shared.form.querySelectorAll('input'))input.disabled=blocked;
+      shared.save.disabled=saving || (blocked && !shared.pending);
+      shared.save.textContent=shared.pending?'重試相同共用登入設定儲存':'儲存商家共用登入設定';
+      if(shared.reload)shared.reload.disabled=blocked;
     }
   }
   function liffValue(value) {
@@ -141,13 +143,13 @@
     for(const input of shared.form.querySelectorAll('input')){
       if(!shared.dirty.has(input.name) && !shared.derived.has(input.name))
         input.value=tenant.line?.[input.name] || '';
-      input.required=!tenant.line?.[input.name];
-      input.readOnly=Boolean(tenant.line?.[input.name]);
+      input.required=true;
+      input.readOnly=false;
     }
     normalizeShared();
     shared.status.textContent=tenant.line?.adminChannelId && tenant.line?.adminLiffId
-      ? '商家共用登入設定已儲存。資料保持顯示供核對；既有登入身分不可由功能頁修改。'
-      : '尚未完成首次設定：請同時填寫下方所選功能的會員 Login Channel 與 LIFF 入口，再儲存。';
+      ? '共用設定已儲存，可修改並獨立儲存。跨 Channel 變更必須符合本站目前有效的管理端登入 Channel；登入憑證不會因儲存而切換。'
+      : '尚未設定商家共用登入資料；請輸入目前環境的管理端 Login Channel 及相符 LIFF。';
     lock();
   }
   function renderShared() {
@@ -158,26 +160,44 @@
       const section=node('section','','business-line-settings business-line-shared');
       section.id=domId('businessLineSharedSection');
       section.dataset.businessLineShared='true';
-      section.append(node('h2','商家共用登入設定（僅首次設定）'),
-        node('p','此設定跨功能共用，已儲存資料會持續顯示供核對。管理端 Login 身分首次設定後不可任意更換。'));
+      section.append(node('h2','商家共用登入設定'),
+        node('p','已儲存的共用設定可以修改。管理端 LINE 登入 Channel 由本環境統一驗證，商家不得將其切換至未啟用的 Channel；更新 LIFF 資料不會自動修改全站管理端入口或 LINE Developers 設定。'));
       const form=node('form');
       form.id=domId('businessLineSharedForm');form.noValidate=true;
       addField(form,'adminLiffId','商家管理端 LIFF ID 或 LINE 入口網址');
       addField(form,'adminChannelId',businessLogin.adminChannelId);
       const status=node('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-      const save=node('button','儲存首次共用登入與目前功能入口','button button-dark');
-      save.type='submit';form.append(save,status);section.append(form);
-      shared={section,form,status,save,dirty:new Set(),derived:new Set()};
+      const save=node('button','儲存商家共用登入設定','button button-dark');
+      save.type='submit';
+      const reload=node('button','載入最新共用登入設定','button button-outline');reload.type='button';
+      form.append(save,reload,status);section.append(form);
+      shared={section,form,status,save,reload,pending:null,dirty:new Set(),derived:new Set()};
+      reload.onclick=()=>{if(saving || pendingOperation())return;
+        shared.dirty.clear();shared.derived.clear();void load(true);};
       form.addEventListener('input',event=>{
         shared.dirty.add(event.target.name);shared.derived.delete(event.target.name);
-        normalizeShared(event.target);status.textContent='共用登入設定尚未儲存，請同時完成目前功能入口。';lock();
+        normalizeShared(event.target);status.textContent='共用登入設定尚未儲存。';lock();
       });
-      form.addEventListener('submit',event=>{
-        const view=[...views.values()].find(item=>item.pending)||views.get(activeFeature)||views.values().next().value;
-        if(view)void saveEntry(view,event);
-      });
+      form.addEventListener('submit',event=>void saveShared(event));
     }
     if(shared.section.parentElement!==container)container.prepend(shared.section);
+    // Keep the existing booking/admin notification route, credentials and API.
+    // Reparent its single form next to the common Login fields; do not duplicate
+    // the sensitive Token input or expose it in the Login request.
+    const adminRoute=views.get('booking')?.routes?.get('admin');
+    if(adminRoute){
+      if(!shared.adminNotice){
+        const panel=node('div','','business-shared-admin-notifications');
+        panel.dataset.sharedAdminNotifications='true';
+        panel.append(node('h3','管理員接收通知'),
+          node('p','管理員通知與共用登入顯示在同一區塊，儲存與驗證分開執行。修改通知 Channel 不會更改登入 Channel；原 Token 已加密保存，未更換 Channel 可留空保留。'));
+        shared.section.append(panel);shared.adminNotice=panel;
+      }
+      if(adminRoute.form.parentElement!==shared.adminNotice)
+        shared.adminNotice.append(adminRoute.form);
+    }else if(shared.adminNotice){
+      shared.adminNotice.remove();shared.adminNotice=null;
+    }
     updateShared();
   }
   function validForm(form) {
@@ -213,7 +233,8 @@
         route.token.value = '';
       }
       route.fields.hidden = false; // Keep the configured Channel visible even when notifications are disabled.
-      route.channel.required = route.token.required = !route.disabled.checked;
+      route.channel.required = !route.disabled.checked;
+      route.token.required = !route.disabled.checked && !(saved?.mode === 'custom' && saved.channelId === route.channel.value);
       route.summary.textContent = saved?.mode === 'disabled' ? '已停用：此用途不發送通知。'
         : saved?.mode === 'custom' ? '已驗證獨立 Channel ' + saved.channelId + '；Token 已加密保存。'
         : (tenant.moduleLine?.[view.feature]?.credentialsConfigured || tenant.credentialsConfigured) ? '原設定沿用本功能官方帳號。要更換通知帳號，請輸入 Channel ID 及完整 Token。' : '尚未設定通知官方帳號，請輸入 Channel ID 及完整 Token。';
@@ -250,13 +271,50 @@
     }
     view.links.append(actions, node('p', 'LIFF Endpoint URL（含商家代碼）'), code);
   }
+  async function saveShared(event) {
+    event.preventDefault();
+    const epoch=generation;
+    if(saving || (!shared?.pending && pendingOperation()) || !tenant || !shared)return;
+    if(!shared.pending){
+      normalizeShared();
+      if(!validForm(shared.form))return;
+      const line={adminChannelId:shared.form.elements.adminChannelId.value.trim(),
+        adminLiffId:shared.form.elements.adminLiffId.value.trim()};
+      const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
+      if(configuredChannel && line.adminChannelId!==configuredChannel){
+        shared.status.textContent='目前環境的管理端登入 Channel 為 '+configuredChannel+'。請使用此 Channel；更換全站 Channel 須由平台先完成部署與登入驗證。';
+        return;
+      }
+      const changed=tenant.line?.adminChannelId!==line.adminChannelId
+        || tenant.line?.adminLiffId!==line.adminLiffId;
+      if(changed && !window.confirm('確定修改商家共用登入資料？這只會更新商家設定，不會切換全站管理端 LINE 登入。請先確認新 LIFF 所屬 Channel 與 LINE Developers Endpoint URL。'))return;
+      shared.pending={expectedVersion:tenant.version,requestId:crypto.randomUUID(),line};
+    }
+    saving=true;lock();shared.status.textContent='正在儲存商家共用登入設定…';
+    try{
+      const result=await request('platform.shared-login.save',shared.pending);
+      tenant=result.tenant;shared.pending=null;shared.dirty.clear();shared.derived.clear();
+      adapter?.onUpdate?.(tenant);
+      for(const view of views.values())update(view);
+      updateShared();
+      shared.status.textContent='商家共用登入設定已更新；會員入口、通知憑證與管理端原登入方式均保留。';
+    }catch(error){
+      if(epoch!==generation)return;
+      shared.status.textContent=error.message;
+      if(!error.uncertain)shared.pending=null;
+      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();
+      if(error.code==='PLATFORM_CONFLICT' && shared)
+        shared.status.textContent+=' 請載入最新共用設定再重試。';
+    }finally{if(epoch===generation){saving=false;lock();}}
+  }
   async function saveEntry(view, event) {
     event.preventDefault();
     const epoch=generation;
+    const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
       normalizeEntry(view);normalizeShared();
-      if(shared && !validForm(shared.form))return;
+      if(firstTimeShared && shared && !validForm(shared.form))return;
       if(!validForm(view.form)){
         if(shared)shared.status.textContent='請先填寫目前功能的 LIFF ID 與會員 Login Channel，才能完成首次共用登入設定。';
         return;
@@ -266,7 +324,9 @@
       // Other modules' unsaved drafts never enter this request.
       for (const input of view.form.querySelectorAll('input'))
         if (view.dirty.has(input.name) || view.derived.has(input.name) || !line[input.name]) line[input.name] = input.value.trim();
-      for (const input of shared?.form.querySelectorAll('input') || [])
+      // An unsaved shared form is never smuggled into a module save.
+      // Only the legacy first-time setup path carries those fields.
+      if(firstTimeShared)for (const input of shared?.form.querySelectorAll('input') || [])
         if(shared.dirty.has(input.name) || shared.derived.has(input.name) || !line[input.name])line[input.name]=input.value.trim();
       // Preserve stored legacy module secrets; LINE entry only edits identity and LIFF.
       view.pending = {feature:view.feature, expectedVersion:tenant.version, requestId:crypto.randomUUID(), line,
@@ -276,7 +336,7 @@
     try {
       const result = await request('platform.line.save', view.pending);
       tenant = result.tenant; view.pending = null; view.dirty.clear();view.derived.clear();
-      if(shared){shared.dirty.clear();shared.derived.clear();}
+      if(shared && firstTimeShared){shared.dirty.clear();shared.derived.clear();}
       adapter?.onUpdate?.(tenant);
       for (const v of views.values()) update(v, v === view);
       updateShared();
@@ -353,7 +413,9 @@
       test.onclick=()=>void testNotification(view,route);
       form.append(summary,save,test,status);form.addEventListener('submit',event=>void saveNotification(view,route,event));
       form.addEventListener('input',()=>{route.dirty=true;
-        channel.required=token.required=!disabled.checked;
+        channel.required=!disabled.checked;
+        const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
+        token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
         if(disabled.checked)token.value='';
         status.textContent='本用途有尚未儲存的設定。';lock();});
       view.routes.set(purpose,route);details.append(form);
