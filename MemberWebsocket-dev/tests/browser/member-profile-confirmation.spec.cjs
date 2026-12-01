@@ -33,6 +33,8 @@ const fixtureScript = String.raw`
     }
   };
   window.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('loadingView')?.classList.add('hidden');
+    document.getElementById('memberView')?.classList.remove('hidden');
     window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile: { ...profile } } }));
   });
 })();
