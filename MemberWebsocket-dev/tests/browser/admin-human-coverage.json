@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "merchantEntitlementsReview": "2026-12-01 PR #595：已逐項覆核原有六區域管理端真人操作旅程，會員名冊／集點卡、優惠券／抽獎券、活動票券／會員活動／預約、LINE 登入及櫃檯撤權均維持原流程。此次只在總管理員新增商家功能額度與階級勾選，管理端依核准階級關閉額外編輯控制、隱藏未授權抽獎券選項；業務寫入由商家資料庫交易鎖與授權檢查負責，前端禁用不取代權限；沒有刪除、改名或跳過任何既有 browser journey。新增 AC-ENT-001～005 契約案例，原 Chromium 全量、POSTGRES 真實併發、LINE 及測試站 E2E 仍須同 SHA 執行取證；本段不代表測試通過。",
+  "merchantEntitlementsReview": "2026-12-01 PR #595：已逐項覆核原有六區域管理端真人操作旅程，會員名冊／集點卡、優惠券／抽獎券、活動票券／會員活動／預約、LINE 登入及櫃檯撤權均維持原流程。此次只在總管理員新增商家功能額度與階級勾選，管理端依核准階級關閉額外編輯控制、隱藏未授權抽獎券選項；業務寫入由商家資料庫交易鎖與授權檢查負責，前端禁用不取代權限；沒有刪除、改名或跳過任何既有 browser journey。新增 AC-ENT-001～005 契約案例，原 Chromium 全量、POSTGRES 真實併發、LINE 及測試站 E2E 仍須同 SHA 執行取證；本段不代表測試通過。 已覆核 API 新增配額錯誤代碼與使用者提示，既有工作流程、權限及敏感欄位不變；新增平台配額超限與抽獎券停用訊息，不修改活動票券核銷/預約 API 的其餘狀態。",
   "frontdeskEditableLineReview": "2026-12-01 PR #593：逐項覆核管理端櫃檯 LINE 入口設定、通知 Token、共用 outbound-only 通知設定與 62 組既有管理端人工旅程。原櫃檯獨立設定頁的 LINE 欄位在儲存後唯讀，本輪開放授權商家 Owner 修改；更換登入 Channel 撤銷舊人員授權，通知 OA 變更時舊人員需重新驗證後審核，保留管理端固定登入 Channel 與其他管理功能。新增 frontdesk_line_edit.cjs 隔離 DB/Handler/JSDOM 及 CI，原有 admin-human Chromium 旅程不減少；此來源 SHA256 配合 PR 新版檔案更新。完整同 SHA CI 與真人 LINE 登入／通知須分別核實，尚未宣稱完成。",
   "sharedFrontdeskOwnerLoginReview": "2026-12-01 PR #591：逐項審核現有 62 項管理端人工操作旅程，管理端會員、集點、票卷、日曆、預約及櫃檯審核按鈕仍沿用原權限與流程。本輪只使 Owner 身分固定使用核准時的全域 LINE Login Channel，商家自有 Channel 仍供會員功能；櫃檯 UI 增加明確勾選共用 outbound-only OA，不會改動任何櫃檯人員的審核狀態、收件權限、跨租戶資料讀寫或 webhook 唯一性。新增 Node AC-FD-SHARE-001～004、Deno #97 跨 Provider 失敗案例，保留原有 Chromium 旅程，源碼雜湊依本 PR 檔案計算；完整 CI、測試站與真實 LINE 收件須以個別執行證據驗收，不能宣稱此文字代表通過。",
   "memberTicketLabelReview": "2026-11-29 PR #543：以最新 Integrated-Marketing-Platform 基線保留所有其他 PR 的功能變更，只將會員端活動票券的顯示文字改為票卷。管理端、events 授權、票券發放、轉贈、預約與核銷契約不變；已覆核既有管理員瀏覽器旅程及來源 SHA256。完整 CI、Chromium 與整合站仍依同 SHA 驗收。",
@@ -89,7 +89,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "6713ef40b5fa9b49e79a181a2bfa6f5f3c800409a351ba95a77944925f666a38",
+    "supabase/functions/api/index.ts": "f8111e84bd6a583e58669fc9ee58166b1d48b9a887a3c6814ef5e6e83da21f30",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
