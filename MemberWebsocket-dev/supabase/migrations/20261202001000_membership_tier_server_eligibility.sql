@@ -6,8 +6,7 @@ BEGIN
  IF p_schema IS NULL OR p_schema !~ '^business_[a-f0-9]{32}$'
    OR NOT EXISTS(SELECT 1 FROM platform_private.tenants WHERE runtime_schema=p_schema)
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_BUSINESS_SCHEMA'; END IF;
- IF to_regprocedure(format('%I.tier_allows(text,text[])',p_schema)) IS NULL
- THEN RAISE EXCEPTION 'PLATFORM_MISSING_TIER_HELPER'; END IF;
+ -- Older provisioned tenants can lack the helper; creating it is safe and idempotent.
  EXECUTE format($DDL$
    CREATE OR REPLACE FUNCTION %1$I.tier_allows(p_current text,p_allowed text[])
    RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $FN$
