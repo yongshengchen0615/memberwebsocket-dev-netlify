@@ -531,7 +531,7 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
       if ((existing.data||[]).length !== allowedServiceIds.length) throw new ApiError(400,"INVALID_TECHNICIAN_SERVICES","其中一個可服務項目未開放，請更新項目清單。");
     }
   }
-  if (!id && isActive && (!allowedServiceIds || !allowedServiceIds.length)) throw new ApiError(400,"TECHNICIAN_SERVICE_REQUIRED","公開新技師前，請至少設定一項可服務項目。");
+  if (!id && isActive && allowedServiceIds !== undefined && !allowedServiceIds.length) throw new ApiError(400,"TECHNICIAN_SERVICE_REQUIRED","公開新技師前，請至少設定一項可服務項目。");
   const capabilityPatch = { ...(gender !== undefined ? {gender} : {}), ...(allowedServiceIds !== undefined ? {allowed_service_ids:allowedServiceIds} : {}) };
   if (id && !isActive) { const cfg=await settings(s); if (String(cfg.primary_technician_id||"")===id) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師不可停用，請先變更主要技師。"); }
   let saved:any;
