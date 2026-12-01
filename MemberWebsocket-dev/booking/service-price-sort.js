@@ -23,5 +23,19 @@
       .sort((left, right) => compareServicesByPrice(readService(left), readService(right)));
   }
 
-  window.BookingServicePriceSort = Object.freeze({ sortEntriesByPrice });
+  // Display-only group order; unknown old types retain their relative order.
+  function sortGroupsByType(groups, serviceTypes) {
+    const order = new Map();
+    (Array.isArray(serviceTypes) ? serviceTypes : []).forEach((value) => {
+      const key = String(value || '').trim().toLocaleLowerCase('zh-Hant-TW');
+      if (key && !order.has(key)) order.set(key, order.size);
+    });
+    return (Array.isArray(groups) ? groups : []).slice().sort((left, right) => {
+      const a = order.get(String(left?.label || '').trim().toLocaleLowerCase('zh-Hant-TW')) ?? Number.MAX_SAFE_INTEGER;
+      const b = order.get(String(right?.label || '').trim().toLocaleLowerCase('zh-Hant-TW')) ?? Number.MAX_SAFE_INTEGER;
+      return a - b;
+    });
+  }
+
+  window.BookingServicePriceSort = Object.freeze({ sortEntriesByPrice, sortGroupsByType });
 })();
