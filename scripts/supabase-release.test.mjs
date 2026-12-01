@@ -211,6 +211,20 @@ test('AC-CALENDAR-RELEASE-001: visibility migrations follow the already-publishe
   assert.ok(calendarVersions[0] < calendarVersions[1], 'public columns/RPC must precede tenant rollout');
 });
 
+// AC-TIER-RELEASE-001: the TEST release ledger already includes the atomic
+// shared LINE login migration 20261202013000. An unapplied migration with an
+// earlier version cannot be added after that without OUT_OF_ORDER_MIGRATION.
+test('AC-TIER-RELEASE-001: tier privilege migration sorts after the testing ledger head', () => {
+  const plan = loadReleasePlan(path.resolve(import.meta.dirname, '..'));
+  const existing = plan.migrations.find(item => item.filename === '20261202013000_atomic_shared_login_admin_notification.sql');
+  const tier = plan.migrations.find(item => item.filename === '20261202020000_membership_tier_privilege_toggle.sql');
+  assert.ok(existing, 'retain previously deployed atomic shared-login migration');
+  assert.ok(tier, 'tier privilege migration must participate in release plan');
+  assert.ok(tier.version > existing.version, 'new migration must be later than already-applied Test ledger');
+  assert.equal(plan.migrations.some(item => item.filename === '20261202002000_membership_tier_privilege_toggle.sql'), false,
+    'never ship the unapplied out-of-order migration');
+});
+
 // If the API cache is not refreshed, PostgreSQL can have the RPC while
 // PostgREST returns PGRST202. No new migration is required to refresh it.
 test('AC-SORT-RELEASE-002: existing-ledger release still sends one committed schema cache reload', async t => {
