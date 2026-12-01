@@ -35,6 +35,7 @@ type ParsedBookingParticipant = {
   duration: string;
   amount: string;
   technician: string;
+  gender: string;
   note: string;
 };
 
@@ -124,7 +125,7 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
     }
 
     if (/^第(?:[一二三四五六七八九十]+|\s*\d+\s*)位預約$/.test(line)) {
-      currentParticipant = { label: truncate(line, 40), items: [], duration: '', amount: '', technician: '', note: '' };
+      currentParticipant = { label: truncate(line, 40), items: [], duration: '', amount: '', technician: '', gender: '', note: '' };
       participants.push(currentParticipant);
       readingServices = false;
       continue;
@@ -150,6 +151,10 @@ function parseBookingMessage(message: string): ParsedBookingMessage {
       }
       if (label === '預約技師') {
         currentParticipant.technician = value || '現場安排';
+        continue;
+      }
+      if (label === '性別' && ['男性','女性'].includes(value)) {
+        currentParticipant.gender = value;
         continue;
       }
       if (label === '個別備註' || label === '個別備注') {
@@ -356,6 +361,7 @@ function participantsCard(participants: ParsedBookingParticipant[], accent: stri
           color: TEXT_COLOR,
           wrap: true,
         },
+        ...(participant.gender ? [fieldRow('性別', participant.gender)] : []),
         fieldRow('預約項目', participant.items.length ? participant.items.join('、') : '—'),
         ...(memberConfirmation ? [] : [
           fieldRow('個別時間', participant.duration || '—'),
@@ -439,7 +445,7 @@ function frontdeskCards(parsed: ParsedBookingMessage): Array<Record<string, unkn
   const people = parsed.participants.length ? parsed.participants :
     parsed.services.length ? [{
       label: '第一位預約', items: parsed.services, technician: frontdeskValue(parsed, '預約技師'),
-      duration: '', amount: '', note: '',
+      duration: '', amount: '', gender: '', note: '',
     }] : [];
   if (!people.length) return [summary];
   const contents: Array<Record<string, unknown>> = [];
@@ -449,6 +455,7 @@ function frontdeskCards(parsed: ParsedBookingMessage): Array<Record<string, unkn
       type: 'box', layout: 'vertical', spacing: 'sm',
       contents: [
         frontdeskLine(person.label, true),
+        ...(person.gender ? [frontdeskLine(`性別：${person.gender}`)] : []),
         frontdeskLine(`預約項目：${person.items.length ? person.items.join('、') : '—'}`),
         frontdeskLine(`預約技師：${person.technician || '現場安排'}`),
         ...(person.note ? [frontdeskLine(`個別備註：${person.note}`)] : []),
@@ -589,7 +596,7 @@ function frontdeskRejectionCards(source: string): Array<Record<string, unknown>>
       const at=line.indexOf('：');
       const label=at>0?line.slice(0,at):'';
       const value=at>0?line.slice(at+1).trim():'';
-      if(['預約項目','預約技師','個別備註'].includes(label)) {
+      if(['預約項目','預約技師','性別','個別備註'].includes(label)) {
         if(value&&!current.values.has(label))current.values.set(label,truncate(value,500));
         collectingNote=label==='個別備註'&&Boolean(value);
         continue;
@@ -634,7 +641,7 @@ function frontdeskRejectionCards(source: string): Array<Record<string, unknown>>
         {type:'text',text:sectionName+' · '+person.label,size:'md',color:TEXT_COLOR,weight:'bold',wrap:true},
         {type:'separator',margin:'sm',color:'#E5EAE7'},
       ];
-      for (const [caption,key] of [['項目','預約項目'],['技師','預約技師'],['個別備註','個別備註']]) {
+      for (const [caption,key] of [['性別','性別'],['項目','預約項目'],['技師','預約技師'],['個別備註','個別備註']]) {
         const raw=person.values.get(key)||'';
         const text=key==='預約項目'?visibleFrontdeskRejectionServices(raw):raw;
         if(text&&text!=='—')contents.push(fieldRow(caption,text));
