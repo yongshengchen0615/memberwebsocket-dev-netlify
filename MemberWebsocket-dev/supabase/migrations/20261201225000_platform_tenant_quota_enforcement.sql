@@ -25,10 +25,15 @@ BEGIN
 
  IF TG_TABLE_NAME='ticket_templates' OR TG_TABLE_NAME='point_tickets' THEN
   IF NEW.ticket_type='lottery' AND (limits->>'pointLotteryEnabled')::boolean=false THEN
-   IF TG_OP='INSERT' OR
-     (TG_TABLE_NAME='ticket_templates' AND NEW.status='active'
-       AND (OLD.ticket_type IS DISTINCT FROM 'lottery' OR OLD.status IS DISTINCT FROM 'active'))
-   THEN RAISE EXCEPTION 'PLATFORM_LOTTERY_DISABLED'; END IF;
+   IF TG_OP='INSERT' THEN
+    RAISE EXCEPTION 'PLATFORM_LOTTERY_DISABLED';
+   ELSIF TG_TABLE_NAME='ticket_templates' THEN
+    -- Reject changing any draft to a new lottery template or activating an
+    -- existing lottery template, but permit harmless edits to historic drafts.
+    IF NEW.ticket_type IS DISTINCT FROM OLD.ticket_type OR
+      (NEW.status='active' AND OLD.status IS DISTINCT FROM 'active')
+    THEN RAISE EXCEPTION 'PLATFORM_LOTTERY_DISABLED'; END IF;
+   END IF;
   END IF;
   RETURN NEW;
  END IF;
