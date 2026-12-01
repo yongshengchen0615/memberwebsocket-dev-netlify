@@ -47,3 +47,16 @@ test('AC-004 valid migration strings may contain both generated dollar-quote del
   assert.deepEqual((await db.query('SELECT v FROM public.release_quote_fixture ORDER BY v')).rows,
     [{ v: '$apply$' }, { v: '$migration_20261116001000$' }, { v: '$release_apply$' }]);
 });
+
+// A fresh RPC can exist in pg_proc but still be missing from PostgREST's
+// schema cache (PGRST202). Release always sends a transactional refresh.
+test('AC-SORT-RELEASE-001: migration transaction reloads PostgREST exactly once, even with no new migrations', async t => {
+  const sql = migrationSQL({ migrations: [] }, sha);
+  assert.equal((sql.match(/NOTIFY pgrst, 'reload schema';/g) || []).length, 1);
+  assert.ok(sql.indexOf('NOTIFY pgrst') > sql.indexOf('END $validate$;'));
+  assert.ok(sql.indexOf('NOTIFY pgrst') < sql.lastIndexOf('COMMIT;'));
+  const db = await fixture(t);
+  await db.exec(sql);
+  await db.exec(sql);
+  assert.equal((await db.query('SELECT count(*)::int n FROM deployment_private.schema_releases')).rows[0].n, 0);
+});
