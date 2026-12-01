@@ -245,30 +245,43 @@
     if (!card) return;
     const top = card.querySelector(':scope > .booking-item-top');
     const totals = card.querySelector(':scope > .member-booking-format-totals');
+    let details = card.querySelector(':scope > details.booking-history-native');
+    if (!details) {
+      // Reuse the native details/summary pattern of multi-person booking cards.
+      details = document.createElement('details');
+      details.className = 'booking-history-native';
+      const summary = document.createElement('summary');
+      summary.className = 'booking-history-summary';
+      const title = document.createElement('strong');
+      title.className = 'booking-history-summary-label';
+      const chevron = document.createElement('span');
+      chevron.className = 'booking-history-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '⌄';
+      summary.append(title, chevron);
+      summary.addEventListener('click', (event) => {
+        event.preventDefault();
+        toggleBookingCard(card);
+      });
+      const body = document.createElement('div');
+      body.className = 'booking-history-body';
+      // Preserve existing booking details, ticket and action handlers.
+      [...card.children].filter(node => node !== top && node !== totals)
+        .forEach(node => body.appendChild(node));
+      details.append(summary, body);
+      card.appendChild(details);
+    }
+    details.open = expanded;
+    const summary = details.querySelector(':scope > summary');
+    if (summary) {
+      summary.setAttribute('aria-expanded', String(expanded));
+      const title = summary.querySelector('.booking-history-summary-label');
+      if (title) title.textContent = expanded ? '收合預約詳細資料' : '展開預約詳細資料';
+    }
     card.classList.add('booking-history-collapsible');
     card.classList.toggle('is-expanded', expanded);
     card.dataset.bookingExpanded = expanded ? '1' : '0';
-
-    if (top) {
-      let toggle = top.querySelector(':scope > button.booking-history-toggle');
-      if (!toggle) {
-        // A visible native button avoids the transparent hit-area overlay used
-        // by the previous implementation, which is unreliable on some phones.
-        toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'booking-history-toggle';
-        top.appendChild(toggle);
-        toggle.addEventListener('click', (event) => {
-          event.stopPropagation();
-          toggleBookingCard(card);
-        });
-      }
-      toggle.textContent = expanded ? '收合預約詳細資料 ▲' : '展開預約詳細資料 ▼';
-      toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.setAttribute('aria-label', expanded ? '收合預約詳細資料' : '展開預約詳細資料');
-      bindBookingHistorySummary(top, card);
-    }
-    // Totals stay tappable without a second overlaid, invisible button.
+    bindBookingHistorySummary(top, card);
     bindBookingHistorySummary(totals, card);
   }
 
