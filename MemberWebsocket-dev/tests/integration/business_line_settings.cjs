@@ -155,7 +155,12 @@ test('AC-307: approved feature-specific LINE settings do not require unrelated n
   assert.equal(d.querySelector('[data-business-line-feature="usage"]'),null);
   assert.equal(d.querySelector('#businessLineSharedForm input[name=adminLiffId]').readOnly,false,'first-time shared Login identity remains configurable');
   assert.equal(d.querySelectorAll('[data-business-line-shared]').length,1);
-  assert.equal(d.querySelector('#notification-booking-admin').closest('details').open,true);
+  assert.equal(d.querySelector('#notification-booking-admin').closest('[data-business-line-shared]')?.dataset.businessLineShared,'true',
+    'admin notification settings must live in the shared merchant Login panel');
+  assert.equal(d.querySelector('[data-business-line-feature="booking"] #notification-booking-admin'),null,
+    'booking tab must not repeat the admin Channel/Token form');
+  assert.equal(d.querySelector('#notification-booking-member').closest('details').open,true,
+    'member notifications remain in booking-specific settings');
   assert.equal(d.querySelector('[data-line-webhook="booking"]').open,true);
  } finally {dom?.window.close();await h.db.close();}
 });
@@ -299,5 +304,38 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   assert.equal(calls[2].action,'platform.line.save');
   assert.equal(calls[2].line.adminChannelId,'2010791619');
   assert.equal(calls[2].line.adminLiffId,'2010791619-new');
+ }finally{dom.window.close();}
+});
+
+
+test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, masked secret and booking-grant boundary',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notify-shared',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document;w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-live'}})};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  const current={id:'11111111-1111-4111-8111-111111111111',slug:'notify-shared',status:'active',version:7,
+    features:{membership:true,booking:true},
+    line:{adminChannelId:'2010791619',adminLiffId:'2010791619-live'},
+    moduleLine:{booking:{line:{bookingLiffId:'2010787602-booking',memberChannelId:'2010787602'},notifications:{
+      admin:{mode:'custom',channelId:'2010123456',verifiedAt:'2026-12-01T12:00:00Z'}
+    }},membership:{line:{memberLiffId:'2010787602-member',memberChannelId:'2010787602'},notifications:{}}}};
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:current},request:async()=>({tenant:current})});
+  const group=d.querySelector('[data-shared-admin-notifications]');
+  assert.ok(group,'admin notice fields should be located in shared Login section');
+  const admin=d.querySelector('#merchant-notification-booking-admin');
+  assert.ok(group.contains(admin));
+  assert.equal(d.querySelectorAll('#merchant-notification-booking-admin').length,1);
+  assert.equal(d.querySelector('[data-business-line-feature="booking"]').contains(admin),false);
+  assert.equal(admin.elements.messagingChannelId.value,'2010123456');
+  assert.equal(admin.elements.channelAccessToken.value,'','secret must never be returned to DOM');
+  assert.equal(admin.elements.channelAccessToken.required,false,'unchanged saved Channel keeps encrypted Token');
+  admin.elements.messagingChannelId.value='2010123457';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(admin.elements.channelAccessToken.required,true,'changing Channel requires fresh Token');
+  assert.ok(d.querySelector('[data-business-line-feature="booking"] #merchant-notification-booking-member'),'member notices remain scoped to booking');
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:current},request:async()=>({tenant:current})});
+  assert.equal(d.querySelectorAll('[data-shared-admin-notifications]').length,1,'no repeated admin notice panel on rerender');
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:{...current,features:{membership:true,booking:false}}},request:async()=>({tenant:current})});
+  assert.equal(d.querySelector('[data-shared-admin-notifications]'),null,'revoked booking grant hides its admin notice controls');
  }finally{dom.window.close();}
 });
