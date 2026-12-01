@@ -12,7 +12,7 @@
   const POINT_CARD_STYLE_KEYS = Object.freeze(['citrus', 'coral', 'lagoon', 'skyline', 'violet', 'berry', 'cocoa', 'lime', 'denim', 'peach']);
   const POINT_CARD_STYLE_LABELS = Object.freeze({ citrus: '柑橘氣泡', coral: '珊瑚蘇打', lagoon: '潟湖水光', skyline: '晴空城市', violet: '電光紫', berry: '莓果霓虹', cocoa: '可可拿鐵', lime: '萊姆汽水', denim: '丹寧晴藍', peach: '蜜桃冰沙' });
   const LEGACY_POINT_CARD_STYLE_MAP = Object.freeze({ forest: 'lagoon', midnight: 'skyline', ocean: 'denim', sunset: 'coral', lavender: 'violet', rose: 'berry', gold: 'citrus', platinum: 'cocoa', mint: 'lime', cherry: 'peach' });
-  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
+  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
   const els = {};
   const LOGIN_PROGRESS_TICK_MS = 650;
   const MEMBER_PRESENCE_POLL_MS = 15_000;
@@ -662,6 +662,8 @@
     const openEditors = new Set(Object.entries(state.editorModals)
       .filter(([, entry]) => !entry.modal.classList.contains('hidden')).map(([key]) => key));
     if(result.features){state.config.grantedFeatures=result.features;window.BusinessWorkspace?.apply(result);}
+    if(result.entitlements && Array.isArray(result.entitlements.membershipTiers)) state.entitlements=result.entitlements;
+    applyAdminEntitlementControls();
     if (state.memberKind === 'real') {
       state.members = mergeNewerPresenceObservations(result.members, requestStartedAt);
       memberPresencePageVersion++;
@@ -831,6 +833,22 @@
     els.memberNextPageButton.disabled = page.page >= page.totalPages;
     els.memberPageStatus.textContent = `第 ${page.page} / ${page.totalPages} 頁`;
   }
+  function applyAdminEntitlementControls() {
+    const allowed=state.entitlements?.membershipTiers||['general','silver','gold','platinum'];
+    for(const tier of ['silver','gold','platinum']) {
+      for(const field of els.tierSettingsForm.querySelectorAll('[data-tier-key="'+tier+'"]'))
+        field.disabled=!allowed.includes(tier);
+      const controls={silver:[els.tierSilverMinutes,els.tierSilverStyle],
+        gold:[els.tierGoldMinutes,els.tierGoldStyle],
+        platinum:[els.tierPlatinumMinutes,els.tierPlatinumStyle]}[tier];
+      for(const field of controls)field.disabled=!allowed.includes(tier);
+    }
+    const lotteryOption=els.ticketType?.querySelector('option[value="lottery"]');
+    if(lotteryOption){
+      lotteryOption.disabled=state.entitlements?.pointLotteryEnabled===false;
+      lotteryOption.hidden=state.entitlements?.pointLotteryEnabled===false;
+    }
+  }
   function renderTierSettings() {
     const inputsByKey = { general: els.tierGeneralMinutes, silver: els.tierSilverMinutes, gold: els.tierGoldMinutes, platinum: els.tierPlatinumMinutes };
     const stylesByKey = { general: els.tierGeneralStyle, silver: els.tierSilverStyle, gold: els.tierGoldStyle, platinum: els.tierPlatinumStyle };
@@ -851,6 +869,7 @@
       const visibility = els.tierSettingsForm.querySelector(`[data-tier-key="${setting.tierKey}"][data-tier-perk="showMonthlyPrivileges"]`);
       if (visibility) visibility.checked = setting.showMonthlyPrivileges !== false;
     });
+    applyAdminEntitlementControls();
     syncTierStylePreviews();
     updateEventTicketAccentValue();
     updateCalendarItemAccentValue();
@@ -2232,6 +2251,7 @@
     if (!ticket.usageMethod || ticket.usageMethod.length > 120) return '請填寫使用方式（最多 120 字）。';
     if (!ticket.usageInstructions || ticket.usageInstructions.length > 500) return '請填寫使用說明（最多 500 字）。';
     if (ticket.requiresLocation && (!ticket.redemptionLocations.length || ticket.redemptionLocations.length > 20 || ticket.redemptionLocations.some((location) => !location.name?.trim() || location.name.length > 100 || !Number.isFinite(Number(location.latitude)) || Math.abs(Number(location.latitude)) > 90 || !Number.isFinite(Number(location.longitude)) || Math.abs(Number(location.longitude)) > 180 || !Number.isInteger(Number(location.radiusMeters)) || Number(location.radiusMeters) < 50 || Number(location.radiusMeters) > 2000))) return '請設定 1–20 個有效地點（名稱、座標、50–2000 公尺半徑）。';
+    if (ticket.ticketType === 'lottery' && state.entitlements?.pointLotteryEnabled === false && ticket.status === 'active') return '總管理員尚未開放抽獎券。';
     if (ticket.ticketType !== 'lottery') return '';
     if (!ticket.prizes.length || ticket.prizes.length > 30) return '抽獎券至少要設定 1 個獎項，最多 30 個獎項。';
     let total = 0;

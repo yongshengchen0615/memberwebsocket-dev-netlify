@@ -149,6 +149,9 @@ function mapDatabaseError(error: unknown): ApiError {
   if (bookingError) return bookingError as ApiError;
   const message = String((error as { message?: string })?.message || "");
   const rules: Array<[string, number, string, string]> = [
+    ["PLATFORM_QUOTA_EXCEEDED",409,"PLATFORM_QUOTA_EXCEEDED","已達總管理員設定的數量上限，請調整已啟用項目或聯絡總管理員。"],
+    ["PLATFORM_LOTTERY_DISABLED",403,"PLATFORM_LOTTERY_DISABLED","此商家未開放抽獎券，優惠券仍可使用。"],
+    ["PLATFORM_ENTITLEMENTS_UNAVAILABLE",503,"PLATFORM_ENTITLEMENTS_UNAVAILABLE","暫時無法確認商家功能配額，請稍後再試。"],
     ["BOOKING_CONFLICT",409,"BOOKING_CONFLICT","預約已被更新，請重新載入票券後再選擇。"],
     ["RECEIPT_NOT_PENDING",409,"RECEIPT_NOT_PENDING","快照已審核或不再等待審核，無法取消票券。"],
     ["RECEIPT_NOT_OWNED",403,"RECEIPT_NOT_OWNED","不可操作其他會員的快照。"],

@@ -78,6 +78,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
   }}} as any);
  return new Proxy(client,{get(target,key){
   if(key==='businessFeatures')return c.features;
+  if(key==='businessEntitlements')return c.entitlements;
   if(key==='storage')return storageAdapter(target.storage,c);
   if(key==='schema')return(name:string)=>{if(name!==c.runtime_schema)throw Error('CROSS_BUSINESS_SCHEMA');return client;};
   if(key==='rpc')return(name:string,params?:any,options?:any)=>{
