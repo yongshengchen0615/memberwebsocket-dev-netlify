@@ -20,6 +20,7 @@ function isTicketBackedCalendarActivity(item: any): boolean {
 
 export async function loadBookingBenefits(db: SupabaseClient, member: any, tier: string, today: string, currentBookingId = '') {
   const features=(db as any).businessFeatures;
+  const tierEnabled=(db as any).businessEntitlements?.membershipTierEnabled !== false;
   const allowed=(feature:string)=>!features||features[feature]===true;
   const empty={data:[],error:null};
   // Member and tier are resolved by the authenticated handler, never the body.
@@ -79,6 +80,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const tierOrder = ['general', 'silver', 'gold', 'platinum'];
   const tierStyles = new Set(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
   const styleForLowestEligibleTier = (keys: unknown): string => {
+    if (!tierEnabled) return 'platinum';
     const allowed = Array.isArray(keys) ? keys.map(String).filter(key => tierOrder.includes(key)) : [];
     const lowest = tierOrder.find(key => !allowed.length || allowed.includes(key));
     const style = tierRows.find((row: any) => row.tier_key === lowest)?.style_key;
@@ -216,10 +218,10 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
 
   const visibilityPolicy=await loadVisibilityPolicy(db);
   const isReceivedGift=(offer:any)=>Boolean(offer.claimId && receivedGiftClaimIds.has(String(offer.claimId)));
-  const visibleEvents=events.filter(offer=>tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy).visible || isReceivedGift(offer));
+  const visibleEvents=events.filter(offer=>(tierEnabled || Boolean(offer.claimId)) && (tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled).visible || isReceivedGift(offer)));
   const activities = (calendar.data || []).filter((item: any) =>
     !isTicketBackedCalendarActivity(item) &&
-    (isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true) || (tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy).visible && isEligibleTierActivity(item,(item.allowed_tier_keys||[])[0],today,member.birthday,undefined,undefined,true)))
+    (isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled) || (tierEnabled && tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).visible && isEligibleTierActivity(item,(item.allowed_tier_keys||[])[0],today,member.birthday,undefined,undefined,true,true)))
   ).slice(0, 8);
   return {
     asOf: new Date().toISOString(),
@@ -273,7 +275,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const reserved = (pendingPointSelections.data || []).find((row: any) => row.benefit_kind === 'event' && row.benefit_ref === offer.claimId);
         const reservedForOtherBooking = Boolean(reserved && reserved.booking_id !== currentBookingId);
         const reservedInSnapshot = Boolean(offer.claimId && eventClaimsInSnapshots.has(String(offer.claimId)));
-        const visibility=tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy);
+        const visibility=tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled);
         const receivedAsGift=isReceivedGift(offer);
         const tierEligible=visibility.tierEligible || receivedAsGift;
         const locked=visibility.locked && !receivedAsGift;
@@ -323,13 +325,13 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
       ...activities.map((item: any) => ({
         kind: 'calendar', id: item.calendar_item_id, title: item.title,
         tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
-        subtitle: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy).lockReason || '適用於目前會員階級', statusLabel: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy).locked ? '需升級' : '活動進行中',
+        subtitle: tierEnabled ? (tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).lockReason || '適用於目前會員階級') : '會員活動', statusLabel: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).locked ? '需升級' : '活動進行中',
         startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',
         selectable: false, selectionId: '',
         requiredServiceIds: item.required_service_ids || [], requiredServiceGroups: item.required_service_groups || [],
         minBookingAmountMode: item.min_booking_amount_mode || 'none', minBookingAmount: Number(item.min_booking_amount || 0),
         minBookingPartySize: Number(item.min_booking_party_size || 0), maxBookingPartySize: Number(item.max_booking_party_size || 0),
-        conditionLabel: '會員條件：目前會員階級適用 · 活動資訊僅供預約參考' + (Number(item.min_booking_party_size || 0)>0 && Number(item.min_booking_party_size || 0)===Number(item.max_booking_party_size || 0) ? ` · 剛好 ${item.min_booking_party_size} 位` : (Number(item.min_booking_party_size || 0) ? ` · 至少 ${item.min_booking_party_size} 位` : '') + (Number(item.max_booking_party_size || 0) ? ` · 最多 ${item.max_booking_party_size} 位` : '')) + (item.min_booking_amount_mode !== 'none' ? ` · 最低消費 NT${Number(item.min_booking_amount || 0).toLocaleString('en-US')}` : ''),
+        conditionLabel: (tierEnabled ? '會員條件：目前會員階級適用 · ' : '') + '活動資訊僅供預約參考' + (Number(item.min_booking_party_size || 0)>0 && Number(item.min_booking_party_size || 0)===Number(item.max_booking_party_size || 0) ? ` · 剛好 ${item.min_booking_party_size} 位` : (Number(item.min_booking_party_size || 0) ? ` · 至少 ${item.min_booking_party_size} 位` : '') + (Number(item.max_booking_party_size || 0) ? ` · 最多 ${item.max_booking_party_size} 位` : '')) + (item.min_booking_amount_mode !== 'none' ? ` · 最低消費 NT${Number(item.min_booking_amount || 0).toLocaleString('en-US')}` : ''),
         disabledReason: '',
       })),
     ],
