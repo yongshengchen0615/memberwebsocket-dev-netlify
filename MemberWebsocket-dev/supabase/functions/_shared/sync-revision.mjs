@@ -21,5 +21,13 @@ export async function syncRevision(db, surface, actor, createError) {
   const grants = db.businessFeatures;
   const signature = grants ? ':g' + ['membership','points','events','calendar','integrations','booking','testing','usage']
     .map(feature => grants[feature] === true ? '1' : '0').join('') : '';
-  return {revision:revision + signature};
+  const entitlements = db.businessEntitlements;
+  const tierKeys = ['general','silver','gold','platinum'];
+  const quotas = ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit'];
+  const quotaRevision = entitlements && typeof entitlements==='object'
+    ? ':q' + tierKeys.map(tier=>entitlements.membershipTiers?.includes(tier)?'1':'0').join('')
+      + (entitlements.pointLotteryEnabled===true?'1':'0')
+      + ':' + quotas.map(key=>entitlements[key]===null?'-':Number(entitlements[key]).toString(36)).join('.')
+    : '';
+  return {revision:revision + signature + quotaRevision};
 }
