@@ -663,6 +663,7 @@
       .filter(([, entry]) => !entry.modal.classList.contains('hidden')).map(([key]) => key));
     if(result.features){state.config.grantedFeatures=result.features;window.BusinessWorkspace?.apply(result);}
     if(result.entitlements && Array.isArray(result.entitlements.membershipTiers)) state.entitlements=result.entitlements;
+    syncMerchantTierFeature();
     applyAdminEntitlementControls();
     if (state.memberKind === 'real') {
       state.members = mergeNewerPresenceObservations(result.members, requestStartedAt);
@@ -2481,6 +2482,15 @@
     }
     return '';
   }
+  function syncMerchantTierFeature() {
+    const enabled=state.entitlements?.membershipTierEnabled!==false;
+    document.querySelectorAll('#eventTicketAllowedTiers,#calendarItemAllowedTiers,#tierSettingsForm').forEach(node=>{
+      node.hidden=!enabled;
+      node.setAttribute('aria-hidden',enabled?'false':'true');
+    });
+    const memberTierField=document.getElementById('memberTier');
+    if(memberTierField?.closest('label'))memberTierField.closest('label').hidden=!enabled;
+  }
   function updateEventTicketTierSummary() {
     const root = document.getElementById('eventTicketAllowedTiers');
     const summary = document.getElementById('eventTicketTierSummary');
@@ -2987,7 +2997,7 @@
   function ensureCalendarItemTierAccess() {
     let access = document.getElementById('calendarItemAllowedTiers');
     if (!access) {
-      access = createCalendarTierAccess(); access.id = 'calendarItemAllowedTiers';
+      access = createCalendarTierAccess(); access.id = 'calendarItemAllowedTiers'; if(state.entitlements?.membershipTierEnabled===false)access.hidden=true;
       const titleField = els.calendarItemTitle.closest('label');
       if (titleField) els.calendarItemForm.insertBefore(access, titleField);
     }

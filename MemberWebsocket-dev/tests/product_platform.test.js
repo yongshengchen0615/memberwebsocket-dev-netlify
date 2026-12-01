@@ -165,18 +165,19 @@ test('AC-ENT-001: per-tenant limits are validated, normalized, and never merge u
  const {DEFAULT_ENTITLEMENTS,normalizeEntitlements}=await shared('platform-entitlements.mjs');
  const defaults=structuredClone(DEFAULT_ENTITLEMENTS);
  assert.deepEqual(normalizeEntitlements(defaults),defaults);
- const custom={...defaults,membershipTiers:['gold','general'],pointCardLimit:0,pointLotteryEnabled:false,eventTicketLimit:4,monthlyActivityLimit:12,technicianLimit:20};
+ const custom={...defaults,membershipTierEnabled:false,pointCardLimit:0,pointLotteryEnabled:false,eventTicketLimit:4,monthlyActivityLimit:12,technicianLimit:20};
  const approved=normalizeEntitlements(custom);
- assert.deepEqual(approved.membershipTiers,['general','gold']);
+ assert.deepEqual(approved.membershipTiers,['general','silver','gold','platinum']);
+ assert.equal(approved.membershipTierEnabled,false);
  assert.equal(approved.pointCardLimit,0,'zero is a hard quota, not unlimited');
  assert.equal(approved.eventTicketLimit,4);
  assert.equal(approved.monthlyActivityLimit,12);
  assert.equal(approved.technicianLimit,20);
  for(const value of [-1,1.5,'3',100000,NaN,Infinity,undefined])
   assert.throws(()=>normalizeEntitlements({...custom,pointCardLimit:value}),e=>e.code==='INVALID_ENTITLEMENTS');
- for(const tiers of [[],['silver'],['general','general'],['general','unknown'],'general',null])
+ for(const tiers of [[],['silver'],['general','silver'],['general','general'],['general','unknown'],'general',null])
   assert.throws(()=>normalizeEntitlements({...custom,membershipTiers:tiers}),e=>e.code==='INVALID_ENTITLEMENTS');
- for(const corrupt of [null,[],{}, {...custom,pointLotteryEnabled:'true'},
+ for(const corrupt of [null,[],{}, {...custom,pointLotteryEnabled:'true'}, {...custom,membershipTierEnabled:'false'},
      {...custom,role:'root'}, {...custom,eventTicketLimit:'unlimited'}])
   assert.throws(()=>normalizeEntitlements(corrupt),e=>e.code==='INVALID_ENTITLEMENTS');
 });
@@ -184,7 +185,7 @@ test('AC-ENT-001: per-tenant limits are validated, normalized, and never merge u
 test('AC-ENT-002: merchant context keeps restricted quotas and redacts private fields',async()=>{
  const {publicTenant}=await shared('platform-policy.mjs');
  const {DEFAULT_ENTITLEMENTS}=await shared('platform-entitlements.mjs');
- const assigned={...structuredClone(DEFAULT_ENTITLEMENTS),technicianLimit:3,pointLotteryEnabled:false,membershipTiers:['general','silver']};
+ const assigned={...structuredClone(DEFAULT_ENTITLEMENTS),technicianLimit:3,pointLotteryEnabled:false,membershipTierEnabled:false};
  const row={id:tenantId,entitlements:assigned,features:{membership:true,points:true},envelope:'secret-test-value'};
  const output=publicTenant(row);
  assert.deepEqual(output.entitlements,assigned);
@@ -226,6 +227,36 @@ test('AC-ENT-003: root saves both grants and entitlements via authenticated one-
  assert.match(calls.find(x=>x.name==='platform_update_tenant_feature_entitlements').params.p_payload_hash,/^[0-9a-f]{64}$/);
  assert.equal((await call({...requestBody,entitlements:{...entitlements,technicianLimit:-1}})).status,400);
  assert.equal(calls.filter(x=>x.name==='platform_update_tenant_feature_entitlements').length,1);
+});
+
+test('AC-TIER-001: off switch replaces per-rank editor and hides monthly tiers without API requests',async()=>{
+ const fs=require('node:fs');
+ const html=fs.readFileSync(path.join(__dirname,'../platform/index.html'),'utf8');
+ const editor=fs.readFileSync(path.join(__dirname,'../platform/app.js'),'utf8');
+ const member=fs.readFileSync(path.join(__dirname,'../member/app.js'),'utf8');
+ const monthly=fs.readFileSync(path.join(__dirname,'../member/monthly-tier-benefits.js'),'utf8');
+ const style=fs.readFileSync(path.join(__dirname,'../platform/platform.css'),'utf8');
+ assert.match(html,/data-grant-tier-enabled/);
+ assert.doesNotMatch(html,/data-grant-tier=/);
+ for(const key of ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit'])
+  assert.match(html,new RegExp('data-grant-limit="'+key+'"'));
+ assert.match(editor,/syncGrantDetailAvailability/);
+ assert.match(style,/grant-entitlement-grid/);
+ assert.match(style,/max-width:680px/);
+ assert.match(member,/els.memberTier.hidden=!tierEnabled/);
+ assert.match(member,/els.membershipProgress.hidden=!tierEnabled/);
+ assert.match(member,/:'platinum'/);
+ assert.match(monthly,/config\?\.membershipTierEnabled !== false/);
+});
+test('AC-TIER-002: backend keeps tier restriction when on and allows all ranks when off',async()=>{
+ const fs=require('node:fs');
+ const src=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/tier-visibility.ts'),'utf8');
+ assert.match(src,/if \(!tierEnabled\) return \{visible:true,tierEligible:true,locked:false/);
+ assert.match(src,/if \(!tierEnabled\) return true/);
+ const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261202001000_membership_tier_server_eligibility.sql'),'utf8');
+ assert.match(sql,/CREATE OR REPLACE FUNCTION %1\$I.tier_allows/);
+ assert.match(sql,/membershipTierEnabled/);
+ assert.match(sql,/install_tenant_tier_toggle/);
 });
 
 test('AC-ENT-004: original frontdesk revocation and independent login remain intact',()=>{

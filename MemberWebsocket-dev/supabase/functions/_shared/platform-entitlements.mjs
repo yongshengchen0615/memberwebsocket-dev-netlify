@@ -19,9 +19,9 @@ export function normalizeEntitlements(value) {
   if(Object.keys(value).length!==expected.length || Object.keys(value).some(key=>!expected.includes(key)))
     throw new PlatformError(400,'INVALID_ENTITLEMENTS','功能額度欄位不完整或包含不允許的設定。');
   const tiers=value.membershipTiers;
-  if(!Array.isArray(tiers) || !tiers.length || !tiers.includes('general') ||
-    tiers.some(key=>typeof key!=='string'||!TIER_KEYS.includes(key)) || new Set(tiers).size!==tiers.length)
-    throw new PlatformError(400,'INVALID_ENTITLEMENTS','會員階級設定必須包含銅級，且不得重複。');
+  if(!Array.isArray(tiers) || tiers.length!==TIER_KEYS.length ||
+    TIER_KEYS.some(key=>!tiers.includes(key)) || new Set(tiers).size!==TIER_KEYS.length)
+    throw new PlatformError(400,'INVALID_ENTITLEMENTS','會員階級不再逐級授權，必須保留全部階級並使用功能開關。');
   if(typeof value.membershipTierEnabled!=='boolean')
     throw new PlatformError(400,'INVALID_ENTITLEMENTS','會員階級功能開關格式不正確。');
   if(typeof value.pointLotteryEnabled!=='boolean')
