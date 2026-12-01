@@ -118,6 +118,27 @@ function tierPresentations(settings: any[]): Json[] {
     activity_bonus_points: Number(row.activity_bonus_points || 0),
   }));
 }
+function profileLastConfirmedAt(member: any): string | null {
+  return member.membership_status === "active"
+    ? String(member.profile_confirmed_at || member.joined_at || member.created_at || "") || null
+    : null;
+}
+
+function profileNextEditableAt(member: any): string | null {
+  const timestamp = profileLastConfirmedAt(member);
+  const ms = timestamp ? Date.parse(timestamp) : NaN;
+  return Number.isFinite(ms) ? new Date(ms + 14 * 24 * 60 * 60 * 1000).toISOString() : null;
+}
+
+function ensureProfileEditable(member: any): void {
+  const nextEditableAt = profileNextEditableAt(member);
+  if (member.membership_status === "active" && nextEditableAt && Date.now() < Date.parse(nextEditableAt)) {
+    throw new ApiError(409, "MEMBER_PROFILE_COOLDOWN",
+      "會員資料確認後 14 天內不可再次修改，請在期限結束後一次修改需要更新的資料。",
+      { nextEditableAt });
+  }
+}
+
 async function profileFor(supabase: SupabaseClient, member: any, includeTierPresentations = false): Promise<Json> {
   const [settings, total] = await Promise.all([tierSettings(supabase), serviceMinutesTotal(supabase, member.id)]);
   let current = settings[0] || { tier_key: "general", tier_label: "銅級會員", required_service_minutes: 0, style_key: "forest" };
@@ -137,6 +158,8 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     phone: normalizePhone(member.phone) || member.phone || "",
     phoneVerified: Boolean(member.phone_verified_at && member.phone_verified_e164 === normalizePhone(member.phone)),
     phoneVerificationRequired: requirePhoneOtp(),
+    profileLastConfirmedAt: profileLastConfirmedAt(member),
+    profileNextEditableAt: profileNextEditableAt(member),
     surname,
     salutation,
     salutationLabel: salutation === "mr" ? "先生" : salutation === "ms" ? "小姐" : "",
@@ -537,6 +560,7 @@ serveBusiness('member-profile-api',async (request: Request) => {
     }
     if (action === "user.member.bootstrap") return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, member), phoneVerificationRequired: requirePhoneOtp(), ...await termsForMember(supabase, member), memberOa:memberOaGuidance({tenant:businessContext(),expectedChannelId:env("LINE_MEMBER_CHANNEL_ID") || "2010787602",member,verifiedBindingsJson:env("MEMBER_OA_VERIFIED_LINKS_JSON")}) } });
     if (action === "user.member.phone.send") {
+      if (member.membership_status === "active" && normalizePhone(body.phone) !== normalizePhone(member.phone)) ensureProfileEditable(member);
       const sending = await sendPhoneOtp(supabase, identity, member, normalizePhone(body.phone));
       return response(origin, { ok: true, status: 200, data: sending });
     }
@@ -581,9 +605,6 @@ serveBusiness('member-profile-api',async (request: Request) => {
     }
     if (hasPhone && !isValidPhone(phone)) throw new ApiError(400, "INVALID_PHONE", "請選擇國碼並填寫正確的電話號碼。");
     const phoneChanged = hasPhone && phone !== normalizePhone(member.phone);
-    if (member.membership_status === "active" && phoneChanged && requirePhoneOtp() && (hasBirthday || hasSurname || hasSalutation)) {
-      throw new ApiError(400, "PHONE_CHANGE_SEPARATE", "請單獨修改電話並完成簡訊認證，其他資料請另外儲存。");
-    }
     if (hasSurname && (!surname || surname.length > 40)) throw new ApiError(400, "INVALID_SURNAME", "請填寫姓氏。");
     if (hasSalutation && !["mr", "ms"].includes(salutation)) throw new ApiError(400, "INVALID_SALUTATION", "請選擇先生或小姐。");
 
@@ -647,24 +668,55 @@ serveBusiness('member-profile-api',async (request: Request) => {
       if (refreshed.error) throw new ApiError(500, "DATABASE_ERROR", "會員資料暫時無法讀取。");
       return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, refreshed.data) } });
     }
+    // Active profile modifications are one confirmation: all four fields share
+    // one cooldown, one reason and one DB transaction. Validate eligibility
+    // before consuming an SMS code; recheck under the database row lock.
+    const changed = (hasBirthday && birthday !== String(member.birthday || ""))
+      || (hasPhone && phoneChanged)
+      || (hasSurname && surname !== asText(member.surname, 40))
+      || (hasSalutation && salutation !== asText(member.salutation, 10).toLowerCase());
+    if (changed) ensureProfileEditable(member);
+    const reason = asText(body.reason, 500);
+    if (changed && reason.length < 5) {
+      throw new ApiError(400, "PROFILE_REASON_REQUIRED", "再次修改會員資料，請填寫至少 5 個字的修改原因。");
+    }
     if (phoneChanged && requirePhoneOtp()) {
       if (member.status !== "active" || member.is_test_account === true) {
         throw new ApiError(403, "PHONE_VERIFY_NOT_ALLOWED", "此會員目前無法修改電話。");
       }
       await verifyPhoneOtp(phone, asText(body.otpCode, 20));
-      const committed = await supabase.rpc("member_commit_verified_phone", {
-        p_actor: identity.lineUserId, p_phone: phone,
-        p_expected_updated_at: member.updated_at, p_join_payload: null,
-      });
-      if (committed.error) throw verifiedPhoneWriteError(committed.error);
-      return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, committed.data) } });
     }
-    const updated = await supabase.rpc("save_member_profile_audited", {
-      p_actor:identity.lineUserId,p_expected_updated_at:member.updated_at,
-      p_fields:Object.fromEntries(profileFields.map(field => [field,patch[field]])),
+    const updated = await supabase.rpc("member_save_confirmed_profile", {
+      p_actor: identity.lineUserId,
+      p_expected_updated_at: member.updated_at,
+      p_fields: Object.fromEntries(profileFields.map(field => [field, patch[field]])),
+      p_reason: reason,
+      p_phone_verified: phoneChanged && requirePhoneOtp(),
     });
-    if (updated.error) throw new ApiError(409,"PROFILE_CONFLICT","會員資料已更新或暫時無法儲存，請重新載入後再試。");
-    return response(origin, { ok:true, status:200, data:{ profile:await profileFor(supabase,updated.data) } });
+    if (updated.error) {
+      const message = String(updated.error.message || "");
+      if (updated.error.code === "23505" || message.includes("members_verified_phone_unique")) {
+        throw verifiedPhoneWriteError(updated.error);
+      }
+      if (message.includes("MEMBER_PROFILE_COOLDOWN")) {
+        throw new ApiError(409, "MEMBER_PROFILE_COOLDOWN",
+          "會員資料確認後 14 天內不可再次修改，請重新整理確認可修改日期。");
+      }
+      if (message.includes("PROFILE_REASON_REQUIRED")) {
+        throw new ApiError(400, "PROFILE_REASON_REQUIRED", "再次修改會員資料必須填寫至少 5 個字的原因。");
+      }
+      if (message.includes("INVALID_PROFILE_FIELDS")) {
+        throw new ApiError(400, "INVALID_PROFILE_FIELDS", "會員資料格式不正確，請檢查後再試。");
+      }
+      if (message.includes("PROFILE_CONFLICT")) {
+        throw new ApiError(409, "PROFILE_CONFLICT", "會員資料已更新，請重新載入後再試。");
+      }
+      if (message.includes("MEMBERSHIP_REQUIRED")) {
+        throw new ApiError(403, "MEMBERSHIP_REQUIRED", "此會員目前無法修改資料。");
+      }
+      throw new ApiError(503, "PROFILE_SAVE_UNAVAILABLE", "會員資料儲存結果尚未確認，請重新整理後確認，勿重複送出。");
+    }
+    return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, updated.data) } });
 
   } catch (error) {
     const e = error instanceof ApiError || error instanceof InvitationError ? error : new ApiError(500, "INTERNAL_ERROR", "會員資料服務暫時無法完成操作。");
