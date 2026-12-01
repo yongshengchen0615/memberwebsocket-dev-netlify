@@ -386,15 +386,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || body.expectedVersion < 1 || !body.line || typeof body.line !== 'object'
           || Array.isArray(body.line)
           || Object.keys(body.line).sort().join(',') !== 'adminChannelId,adminLiffId'
-          || !/^\\d{5,30}$/.test(body.line.adminChannelId || '')
-          || !/^\\d{5,30}-[A-Za-z0-9_-]+$/.test(body.line.adminLiffId || '')
+          || !/^\d{5,30}$/.test(body.line.adminChannelId || '')
+          || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.line.adminLiffId || '')
           || !body.line.adminLiffId.startsWith(body.line.adminChannelId + '-'))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用登入 Channel 與 LIFF ID 必須相互對應。');
         // A tenant setting must not change the deployment-pinned identity
         // verifier. Never derive the effective audience from caller data.
         const pinned=typeof trustedAdminChannelId==='function'
           ? await trustedAdminChannelId() : null;
-        if (!/^\\d{5,30}$/.test(pinned || '')
+        if (!/^\d{5,30}$/.test(pinned || '')
           || body.line.adminChannelId !== pinned)
           throw new PlatformError(409,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL',
             '管理端登入 Channel 由系統統一設定；請使用目前管理端的 Channel。跨 Channel 更換需先完成平台登入設定。');
