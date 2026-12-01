@@ -125,10 +125,10 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
 
 test('AC-FD-LINE-EDIT re-verification: pending staff can re-submit OA proof through existing guarded API',()=>{
  const src=fs.readFileSync(path.resolve(__dirname,'../../frontdesk/app.js'),'utf8');
- assert.match(src,/if\\(person\\.oaVerified===false\\)/);
+ assert.match(src,/if\(person\.oaVerified===false\)/);
  assert.match(src,/重新驗證櫃檯官方帳號/);
- assert.match(src,/const result=await request\\('frontdesk\\.apply'\\)/);
- assert.match(src,/await sendFrontdeskApplicationFromCurrentChat\\(result\\.staff\\)/);
+ assert.match(src,/const result=await request\('frontdesk\.apply'\)/);
+ assert.match(src,/await sendFrontdeskApplicationFromCurrentChat\(result\.staff\)/);
 });
 
 test('AC-FD-LINE-EDIT UI: saved LINE values remain editable, token stays blank for same Channel, rotation asks confirmation',async()=>{
