@@ -610,7 +610,8 @@ function profileFrom(member: any, settings: any[], serviceMinutesTotal: number):
     serviceMinutesTotal,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    tierStyleKey: current.style_key || "forest",
+    membershipTierEnabled: businessContext()?.entitlements?.membershipTierEnabled !== false,
+    tierStyleKey: businessContext()?.entitlements?.membershipTierEnabled === false ? "platinum" : (current.style_key || "forest"),
     tierProgress: {
       serviceMinutesTotal,
       currentRequiredServiceMinutes: Number(current.required_service_minutes || 0),

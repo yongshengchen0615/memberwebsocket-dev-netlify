@@ -136,7 +136,7 @@
   // Once newer grants arrive, older feature identity still uses its own body.
   const data=state.latest||body.data;
   configs.add(config);
-  config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;
+  config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;config.membershipTierEnabled=data.entitlements?.membershipTierEnabled!==false;
   if(!refresh)for(const key of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId']){
    // Member feature LIFFs use merchant settings; the trusted account-admin LIFF
     // must never be replaced by a tenant-scoped Channel. Missing IDs must

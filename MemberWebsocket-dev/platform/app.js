@@ -657,15 +657,13 @@
   const grantDialog=el('grantDialog'),grantForm=el('grantForm');
   let grantPending=null,grantTenant=null;
   const defaultEntitlements={
-    membershipTiers:['general','silver','gold','platinum'],
+    membershipTiers:['general','silver','gold','platinum'],membershipTierEnabled:true,
     pointCardLimit:null,pointLotteryEnabled:true,eventTicketLimit:null,
     monthlyActivityLimit:null,technicianLimit:null,
   };
   function loadGrantEntitlements(tenant) {
     const settings=tenant?.entitlements||defaultEntitlements;
-    for(const input of grantForm.querySelectorAll('[data-grant-tier]')) {
-      input.checked=String(input.dataset.grantTier)==='general'||settings.membershipTiers.includes(input.dataset.grantTier);
-    }
+    grantForm.querySelector('[data-grant-tier-enabled]').checked=settings.membershipTierEnabled!==false;
     for(const input of grantForm.querySelectorAll('[data-grant-limit]')) {
       const value=settings[input.dataset.grantLimit];
       input.value=value===null||value===undefined?'':String(value);
@@ -673,9 +671,8 @@
     grantForm.querySelector('[data-grant-lottery]').checked=settings.pointLotteryEnabled===true;
   }
   function readGrantEntitlements() {
-    const membershipTiers=Array.from(grantForm.querySelectorAll('[data-grant-tier]'))
-      .filter(input=>input.checked).map(input=>input.dataset.grantTier);
-    const entitlements={membershipTiers,
+    const entitlements={membershipTiers:[...defaultEntitlements.membershipTiers],
+      membershipTierEnabled:grantForm.querySelector('[data-grant-tier-enabled]').checked,
       pointLotteryEnabled:grantForm.querySelector('[data-grant-lottery]').checked};
     for(const input of grantForm.querySelectorAll('[data-grant-limit]'))
       entitlements[input.dataset.grantLimit]=input.value.trim()===''?null:Number(input.value);
@@ -691,10 +688,19 @@
       wrap.append(input,document.createTextNode(label));list.append(wrap);
     }
     loadGrantEntitlements(tenant);
+    syncGrantDetailAvailability();
     el('grantMessage').textContent='';el('saveGrant').disabled=false;
     grantDialog.showModal();
   }
-  grantForm.addEventListener('change',()=>{grantPending=null;});
+  function syncGrantDetailAvailability() {
+    for(const section of grantForm.querySelectorAll('[data-entitlement-feature]')) {
+      const feature=section.dataset.entitlementFeature;
+      const available=grantForm.querySelector('[data-grant-feature="'+feature+'"]')?.checked===true;
+      section.setAttribute('aria-disabled',available?'false':'true');
+      for(const field of section.querySelectorAll('input'))field.disabled=!available;
+    }
+  }
+  grantForm.addEventListener('change',()=>{grantPending=null;syncGrantDetailAvailability();});
   grantForm.addEventListener('submit',async event=>{
     event.preventDefault();if(!grantTenant)return;
     if(!grantPending){

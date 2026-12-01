@@ -150,3 +150,28 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   background:var(--platform-surface-muted,#e8eee7);
 }
 @media(max-width:650px){#myMerchantList [data-frontdesk-settings-entry].tenant-action-secondary{width:100%}}
+
+/* Feature detail cards keep quotas legible and aligned across desktop/mobile. */
+#grantDialog{width:min(900px,calc(100% - 24px))}
+#grantEntitlements{min-width:0}
+.grant-entitlements-help{margin:0 0 14px;font-size:13px}
+.grant-entitlement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grant-entitlement-card{min-width:0;padding:18px;border:1px solid var(--platform-border-strong,#d9e3dc);border-radius:14px;background:var(--platform-surface-muted,#f5f8f5)}
+.grant-entitlement-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:16px}
+.grant-entitlement-card h3{font-size:17px;margin:0 0 3px;line-height:1.4}
+.grant-entitlement-card-heading p{font-size:12px;margin:0;line-height:1.5}
+.grant-setting-type{flex-shrink:0;border-radius:20px;border:1px solid var(--platform-border-strong,#d9e3dc);padding:4px 8px;font-size:11px;white-space:nowrap;color:var(--platform-text-muted,#586c61)}
+.grant-number-field{gap:7px}
+.grant-number-field>span{font-size:13px}
+.grant-number-field input{width:100%;min-width:0;min-height:48px;font-variant-numeric:tabular-nums}
+.grant-number-field small{display:block;line-height:1.6}
+.grant-switch{display:flex;flex-direction:row;align-items:flex-start;gap:12px;padding:12px;border-radius:10px;background:var(--platform-surface-raised,#fff);border:1px solid var(--platform-border-strong,#dfe6db);cursor:pointer}
+.grant-entitlement-card .grant-switch+ .grant-switch,.grant-entitlement-card .grant-number-field+.grant-switch{margin-top:14px}
+.grant-switch input{flex:0 0 20px;width:20px;min-width:20px;height:20px;min-height:20px;margin:1px 0 0;accent-color:var(--platform-primary,#1e5941)}
+.grant-switch span{display:block;min-width:0}
+.grant-switch strong{font-size:14px;line-height:1.5}
+.grant-switch small{display:block;margin-top:4px;line-height:1.65}
+.grant-entitlement-card[aria-disabled="true"]{opacity:.55}
+.grant-entitlement-card[aria-disabled="true"] .grant-switch{cursor:not-allowed}
+#grantDialog .form-actions{position:sticky;bottom:0;background:var(--platform-surface-raised,#fff);padding:14px 0 0;z-index:1;border-top:1px solid var(--platform-border-strong,#d9e3dc)}
+@media(max-width:680px){#grantDialog{padding:18px 14px}.grant-entitlement-grid{grid-template-columns:1fr;gap:12px}.grant-entitlement-card{padding:16px}.grant-entitlement-card-heading{gap:8px}.grant-entitlement-card h3{font-size:16px}#grantDialog .form-actions{flex-wrap:wrap}#grantDialog .form-actions button{width:100%}}

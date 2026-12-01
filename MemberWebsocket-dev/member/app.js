@@ -157,8 +157,10 @@
     els.displayName.textContent = displayName;
     renderMemberAvatar(state.lineProfile?.pictureUrl, displayName);
     els.memberName.textContent = displayName;
-    els.memberTier.textContent = String(profile.tier || '銅級會員');
-    const tierStyleKey = safeTierStyle(profile.tierStyleKey);
+    const tierEnabled=state.config?.membershipTierEnabled!==false && profile.membershipTierEnabled!==false;
+    els.memberTier.hidden=!tierEnabled;
+    els.memberTier.textContent=tierEnabled?String(profile.tier || '銅級會員'):'';
+    const tierStyleKey=tierEnabled?safeTierStyle(profile.tierStyleKey):'platinum';
     MEMBER_TIER_STYLE_KEYS.forEach((styleKey) => els.memberPass.classList.remove(`tier-style-${styleKey}`));
     els.memberPass.classList.add(`tier-style-${tierStyleKey}`);
     els.memberPass.dataset.tierStyle = tierStyleKey;
@@ -172,6 +174,7 @@
     els.memberBirthday.textContent = String(profile.birthday || '未填寫');
     els.memberPhone.textContent = String(profile.phone || '未填寫');
     window.MembershipProgress.render(els.membershipProgress, profile);
+    els.membershipProgress.hidden=!tierEnabled;
     window.MemberMonthlyTierBenefits?.bind(document.querySelector('[data-member-monthly-tier-widget]'), state.config, state.idToken, profile, 'member');
     els.memberStatus.textContent = isActive ? '使用中' : '暫停';
     els.memberStatus.parentElement.classList.toggle('inactive', !isActive);

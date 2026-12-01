@@ -182,7 +182,8 @@
     const clientType = String(surface || 'member');
     const permitted = surfaces.has(clientType) && Boolean(config && idToken && profile && profile.lineUserId)
       && String(profile?.status || '').toLowerCase() === 'active'
-      && profile?.membershipRequired !== true && profile?.profileComplete !== false;
+      && profile?.membershipRequired !== true && profile?.profileComplete !== false
+      && config?.membershipTierEnabled !== false && profile?.membershipTierEnabled !== false;
     const business = String(window.BusinessContext?.slug || config?.business || '');
     const currentMonth = new Intl.DateTimeFormat('en-US', {timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
     const key = permitted ? JSON.stringify([config.supabaseUrl, business, idToken, profile.lineUserId, profile.tierKey, clientType, currentMonth]) : '';

@@ -168,7 +168,8 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     serviceMinutesTotal: total,
     tierKey: current.tier_key,
     tier: current.tier_label,
-    tierStyleKey: current.style_key || "forest",
+    membershipTierEnabled: businessContext()?.entitlements?.membershipTierEnabled !== false,
+    tierStyleKey: businessContext()?.entitlements?.membershipTierEnabled === false ? "platinum" : (current.style_key || "forest"),
     ...(includeTierPresentations ? { tierPresentations: tierPresentations(settings) } : {}),
     tierProgress: {
       serviceMinutesTotal: total,
