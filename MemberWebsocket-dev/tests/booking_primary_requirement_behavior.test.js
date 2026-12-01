@@ -6,7 +6,9 @@ const store='00000000-0000-4000-8000-000000000010';
 for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions',slug,'index.ts'),'utf8');
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
- const actual=vm.runInNewContext(code+'\nnormalizeGroup',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal});
+ const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
+ const bookingTechnicianViolation=vm.runInNewContext(policyCode+'\nbookingTechnicianViolation');
+ const actual=vm.runInNewContext(code+'\nnormalizeGroup',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation});
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
  function db(required=true,primaryId=primary) {
   const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required};
@@ -15,7 +17,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
     assert.equal(args.p_member_id,'member-verified');
     return {data:{minOnlineBookingDays:null,maxOnlineBookingDays:0},error:null};
   },from(table){
-   const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,is_active:true},{id:other,is_active:true}]:[
+   const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,is_active:true,gender:'male',allowed_service_ids:null},{id:other,is_active:true,gender:'female',allowed_service_ids:null}]:table==='booking_service_types'?[]:[
     {id:service,is_active:true,duration_minutes:30,price_amount:100},{id:store,is_active:true,duration_minutes:10,price_amount:0}
    ];
    const q={select(){return q;},eq(){return q;},order(){return q;},in(){return q;},single(){return q;},then(resolve,reject){return Promise.resolve({data:value,error:null}).then(resolve,reject);}};return q;
