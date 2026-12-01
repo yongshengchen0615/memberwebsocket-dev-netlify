@@ -11,14 +11,14 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
  const tenant=await h.approve(owner,'notice-browser',features);h.allowedOrigins.add(base);
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  const provider=[];let lose=true,valid=true;
- const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,verifyIdentity:()=>{throw Error('ROOT_NOT_ALLOWED');},verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),
+ const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,verifyIdentity:()=>{throw Error('ROOT_NOT_ALLOWED');},verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),trustedAdminChannelId:async()=> '2010791619',
  fetchImpl:async(url,options)=>{provider.push({url,options});return new Response(JSON.stringify({client_id:valid?'2010123456':'wrong',expires_in:3600}),{status:200,headers:{'x-line-request-id':'synthetic-request-id'}});}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.setViewportSize({width,height:900});
   await page.route('https://fixture.supabase.co/**',async route=>{
    const body=route.request().postDataJSON();const response=await handler(new Request(route.request().url(),{method:'POST',headers:{Origin:base},body:JSON.stringify(body)}));
-   if(body.action==='platform.notifications.save'&&lose){lose=false;return route.abort('failed');}
+   if(body.action==='platform.shared-login-notification.save'&&lose){lose=false;return route.abort('failed');}
    return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
   });
   await page.goto(base+'/');expect(await page.evaluate(()=>document.characterSet)).toBe('UTF-8');
@@ -40,11 +40,20 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(page.locator('[data-business-line-shared]').filter({has:admin})).toBeVisible();
   await expect(page.locator('[data-business-line-feature="booking"]').filter({has:admin})).toHaveCount(0);
   await page.locator('[data-business-line-feature="booking"] > details').filter({has:member}).evaluate(d=>d.open=true);
+  const shared=page.locator('#businessLineSharedForm');
+  await expect(admin.locator('button[type=submit]')).toHaveCount(0);
+  await shared.locator('[name=adminLiffId]').fill('2010791619-notice-browser');
+  await shared.locator('[name=adminChannelId]').fill('2010791619');
   await expect(admin.locator('select')).toHaveCount(0);await admin.locator('[name=messagingChannelId]').fill('2010123456');await admin.locator('[name=channelAccessToken]').fill('synthetic-browser-notification-token-123456');
-  await admin.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(admin.locator('[role=status]')).toContainText('無法確認');
+  page.once('dialog',dialog=>dialog.accept());
+  await shared.getByRole('button',{name:'一起儲存登入與管理員通知設定'}).click();
+  await expect(admin.locator('[role=status]')).toContainText('無法確認');
   await expect(member.getByRole('button',{name:'驗證並儲存通知設定'})).toBeDisabled();
-  await admin.getByRole('button',{name:'重試相同儲存操作'}).click();await expect(admin.locator('[role=status]')).toContainText('已儲存');await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
-  let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(2);expect(saved.module_line.booking.notifications.member).toBeUndefined();
+  await shared.getByRole('button',{name:'重試相同設定儲存'}).click();
+  await expect(admin.locator('[role=status]')).toContainText('一起儲存');
+  await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
+  let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(3);expect(saved.module_line.booking.notifications.member).toBeUndefined();
+  await expect(shared.locator('[name=adminLiffId]')).toHaveValue('2010791619-notice-browser');
   await admin.getByRole('button',{name:'傳送測試給我'}).click();await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');
   const push=provider.find(c=>c.url.endsWith('/push'));expect(JSON.parse(push.options.body).to).toBe(owner);expect(push.options.headers['X-Line-Retry-Key']).toMatch(/^[a-f0-9-]{36}$/);
   valid=false;await expect(member.locator('select')).toHaveCount(0);await member.locator('[name=messagingChannelId]').fill('2010123456');await member.locator('[name=channelAccessToken]').fill('synthetic-invalid-channel-token-123456');await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(member.locator('[role=status]')).toContainText('不屬於');

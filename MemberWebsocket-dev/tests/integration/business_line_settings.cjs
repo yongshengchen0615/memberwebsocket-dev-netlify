@@ -283,8 +283,8 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   assert.equal(shared.querySelector('button[type=submit]').disabled,false,'uncertain result keeps replay accessible');
   assert.equal(shared.elements.adminLiffId.disabled,true,'unknown outcome freezes the request snapshot');
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>shared.textContent.includes('已更新'));
-  assert.equal(calls.length,2);
+  await until(()=>shared.textContent.includes('已儲存並從伺服器核對'));
+  assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2);
   assert.equal(calls[0].requestId,calls[1].requestId);
   assert.deepEqual(calls[0].line,calls[1].line);
   assert.equal(shared.elements.adminLiffId.value,'2010791619-new');
@@ -294,16 +294,16 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   shared.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  assert.equal(calls.length,2,'untrusted replacement Channel must be blocked before network');
+  assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'untrusted replacement Channel must be blocked before network');
   assert.match(shared.textContent,/目前環境的管理端登入 Channel/);
   // Unlike the old combined save, a separate member LIFF write does not read
   // the unsaved admin-channel edits from the shared form.
   const member=d.querySelector('#merchant-businessLine-membership');
   member.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>calls.length===3);
-  assert.equal(calls[2].action,'platform.line.save');
-  assert.equal(calls[2].line.adminChannelId,'2010791619');
-  assert.equal(calls[2].line.adminLiffId,'2010791619-new');
+  await until(()=>calls.some(c=>c.action==='platform.line.save'));
+  const lastSave=calls.find(c=>c.action==='platform.line.save');
+  assert.equal(lastSave.line.adminChannelId,'2010791619');
+  assert.equal(lastSave.line.adminLiffId,'2010791619-new');
  }finally{dom.window.close();}
 });
 
@@ -329,6 +329,8 @@ test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, ma
   assert.equal(admin.elements.messagingChannelId.value,'2010123456');
   assert.equal(admin.elements.channelAccessToken.value,'','secret must never be returned to DOM');
   assert.equal(admin.elements.channelAccessToken.required,false,'unchanged saved Channel keeps encrypted Token');
+  assert.equal(group.querySelectorAll('button[type=submit]').length,0,'admin notice must not have a separate save button');
+  assert.equal(d.querySelectorAll('#merchant-businessLineSharedForm button[type=submit]').length,1,'one shared settings submit');
   admin.elements.messagingChannelId.value='2010123457';
   admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
   assert.equal(admin.elements.channelAccessToken.required,true,'changing Channel requires fresh Token');
@@ -337,5 +339,107 @@ test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, ma
   assert.equal(d.querySelectorAll('[data-shared-admin-notifications]').length,1,'no repeated admin notice panel on rerender');
   w.BusinessLineSettings.mount({root:d.body,data:{tenant:{...current,features:{membership:true,booking:false}}},request:async()=>({tenant:current})});
   assert.equal(d.querySelector('[data-shared-admin-notifications]'),null,'revoked booking grant hides its admin notice controls');
+ }finally{dom.window.close();}
+});
+
+test('AC-001/002/003: combined login + booking/admin notice writes atomically, reads back after reload and replays once',async()=>{
+ const h=await fixture();try{
+  const flags={...features,booking:true};
+  const t=await h.approve(owner,'unified-notice-shop',flags);
+  const initial=await h.call({action:'platform.line.save',business:t.slug,feature:'membership',
+    expectedVersion:1,requestId:crypto.randomUUID(),line,
+    credentials:{channelAccessToken:'',channelSecret:''}},'manager');
+  assert.equal(initial.status,200,JSON.stringify(initial.body.error));
+  const changed={adminChannelId:'2010791619',adminLiffId:'2010791619-unified'};
+  const notification={mode:'custom',messagingChannelId:'2010123456',
+    channelAccessToken:'synthetic-admin-notification-token-123456789'};
+  const requestId=crypto.randomUUID();
+  const payload={action:'platform.shared-login-notification.save',business:t.slug,
+    expectedVersion:initial.body.data.tenant.version,requestId,line:changed,notification};
+  const saved=await h.call(payload,'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error)+' SQL: '+String(h.rpc.lastError?.message||'none'));
+  assert.equal(saved.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+  assert.equal(saved.body.data.tenant.moduleLine.booking.notifications.admin.mode,'custom');
+  assert.equal(saved.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  const replay=await h.call(payload,'manager');
+  assert.equal(replay.status,200,JSON.stringify(replay.body.error));
+  assert.equal(replay.body.data.tenant.version,saved.body.data.tenant.version);
+  const refresh=await h.call({action:'platform.application.bootstrap',business:t.slug},'manager');
+  assert.equal(refresh.status,200);
+  assert.equal(refresh.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+  assert.equal(refresh.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  const rows=(await h.db.query("select action,detail from platform_private.audit_events where action in ('MERCHANT_SHARED_LOGIN_UPDATED','NOTIFICATION_ROUTE_UPDATED')")).rows;
+  assert.equal(rows.filter(x=>x.action==='MERCHANT_SHARED_LOGIN_UPDATED').length,1);
+  assert.equal(rows.filter(x=>x.action==='NOTIFICATION_ROUTE_UPDATED').length,1);
+  const raw=(await h.db.query("select envelope from platform_private.module_notification_routes where feature='booking' and purpose='admin'")).rows[0];
+  const {openCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const {key}=require('./platform-fixture.cjs');
+  assert.equal((await openCredentials(t.id+':booking:notify:admin',raw.envelope,key)).channelAccessToken,notification.channelAccessToken);
+  assert.equal(JSON.stringify([saved.body,refresh.body,rows]).includes(notification.channelAccessToken),false,'secrets never appear in responses or audit');
+ }finally{await h.db.close();}
+});
+
+test('AC-003/004: failure in notification step rolls back login update, version, audit and idempotency writes',async()=>{
+ const h=await fixture();try{
+  const t=await h.approve(owner,'atomic-rollback-shop',{...features,booking:false});
+  const before=(await h.db.query('select version,line_config,module_line from platform_private.tenants where id=$1',[t.id])).rows[0];
+  const requestId=crypto.randomUUID();
+  const rpc=await h.rpc('platform_save_shared_login_with_admin_notice',{
+    p_actor:owner,p_tenant_id:t.id,p_issued_at:new Date().toISOString(),
+    p_expected_version:before.version,p_request_id:requestId,p_payload_hash:'a'.repeat(64),
+    p_admin_channel_id:'2010791619',p_admin_liff_id:'2010791619-rollback',p_trusted_channel_id:'2010791619',
+    p_mode:'disabled',p_channel_id:null,p_envelope:null
+  });
+  assert.ok(rpc.error,'booking grant must reject notification step');
+  const after=(await h.db.query('select version,line_config,module_line from platform_private.tenants where id=$1',[t.id])).rows[0];
+  assert.deepEqual(after,before,'a second-step rejection cannot persist the first-step LIFF update');
+  assert.equal((await h.db.query("select count(*)::int n from platform_private.requests where operation in ('merchant_shared_login','notification:booking:admin')")).rows[0].n,0);
+  assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action in ('MERCHANT_SHARED_LOGIN_UPDATED','NOTIFICATION_ROUTE_UPDATED')")).rows[0].n,0);
+  await h.db.exec('set role authenticated');
+  await assert.rejects(h.db.query("select public.platform_save_shared_login_with_admin_notice('x',null,null,1,null,null,null,null,null,'disabled',null,null)"),/permission denied/);
+  await h.db.exec('reset role');
+ }finally{await h.db.close();}
+});
+
+test('AC-005: merchant shared Login plus dirty admin notice emits one atomic save and server readback',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=unified-ui',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document;
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-admin'}})};
+  w.confirm=()=>true;
+  let stored={id:'11111111-1111-4111-8111-111111111111',slug:'unified-ui',status:'active',version:5,
+    features:{...features,booking:true},line:{adminChannelId:'2010791619',adminLiffId:'2010791619-old'},
+    moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}},
+      membership:{line:{memberChannelId:'2010787602',memberLiffId:'2010787602-member'}}}};
+  const calls=[];
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:stored},request:async(action,payload)=>{
+    calls.push({action,payload});
+    if(action==='platform.shared-login-notification.save'){
+      stored={...stored,version:stored.version+2,line:{...stored.line,...payload.line},
+        moduleLine:{...stored.moduleLine,booking:{...stored.moduleLine.booking,notifications:{admin:{mode:payload.notification.mode,channelId:payload.notification.messagingChannelId}}}}};
+    }
+    return {tenant:stored,application:{status:'approved'}};
+  }});
+  const shared=d.querySelector('#merchant-businessLineSharedForm');
+  const admin=d.querySelector('#merchant-notification-booking-admin');
+  assert.equal(admin.querySelectorAll('button[type=submit]').length,0);
+  shared.elements.adminLiffId.value='2010791619-new';
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  admin.elements.messagingChannelId.value='2010123457';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  admin.elements.channelAccessToken.value='synthetic-new-notice-token-123456789';
+  admin.elements.channelAccessToken.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>shared.textContent.includes('伺服器核對'));
+  assert.deepEqual(calls.map(c=>c.action),['platform.shared-login-notification.save','platform.application.bootstrap']);
+  assert.equal(calls[0].payload.notification.messagingChannelId,'2010123457');
+  assert.equal(shared.elements.adminLiffId.value,'2010791619-new');
+  assert.equal(admin.elements.channelAccessToken.value,'');
+  // Explicit reload discards stale local draft, replacing it with server values.
+  shared.elements.adminLiffId.value='2010791619-local-old';
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  d.querySelector('#merchant-businessLineSharedForm button[type=button]').click();
+  await until(()=>shared.elements.adminLiffId.value==='2010791619-new');
  }finally{dom.window.close();}
 });
