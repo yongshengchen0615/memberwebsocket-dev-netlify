@@ -537,7 +537,11 @@ test('AC-LINE-403: the shared save button persists changed admin notice without 
   assert.equal(admin.elements.channelAccessToken.value,'','token must be cleared after success');
   assert.equal(admin.querySelector('button[type=button]').disabled,false,'test immediately enabled after persistent save');
   d.querySelector('#merchant-businessLineSharedForm button[type=button]').click();
-  await until(()=>shared.elements.adminLiffId.value==='2012890611-legacy');
+  // The Login LIFF was intentionally unchanged, so its value alone is not
+  // evidence that the asynchronous authoritative reload has finished.
+  await until(()=>calls.filter(c=>c.action==='platform.application.bootstrap').length===2
+    && shared.querySelector('[role=status]').textContent.includes('目前顯示伺服器已儲存'));
+  assert.equal(shared.elements.adminLiffId.value,'2012890611-legacy');
   assert.equal(admin.elements.messagingChannelId.value,'2012905117','reload reads back the newly saved notification Channel');
  }finally{dom.window.close();}
 });
