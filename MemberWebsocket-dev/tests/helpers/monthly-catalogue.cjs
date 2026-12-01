@@ -12,9 +12,11 @@ exports.loadCatalogue = async (source = fs.readFileSync(apiPath, 'utf8')) => {
     static now() { return Date.parse('2026-11-15T04:00:00Z'); }
   }
   const context = vm.createContext({
-    // The imported shared module keeps its own global Date; inject the fixed clock
-    // across the VM boundary so the month-level catalogue fixture stays deterministic.
-    ...shared, currentTaipeiMonth: (now = new FixedDate()) => shared.currentTaipeiMonth(now),
+    ...shared,
+    // The shared helper is an ESM function with its own global Date. Inject
+    // the same fixed test clock at this VM boundary instead of relying on
+    // the real calendar month; preserve the existing November assertions.
+    currentTaipeiMonth: (now = new FixedDate()) => shared.currentTaipeiMonth(now),
     Date: FixedDate, Intl, URL, Response, console,
     Deno: { env: { get: () => '' } }, businessEnv: () => '',
     businessContext: () => context.tenant,
