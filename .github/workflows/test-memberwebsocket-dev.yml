@@ -387,6 +387,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/deployment-release.cjs
           MemberWebsocket-dev/tests/integration/postgres/tier-privileges.cjs
           MemberWebsocket-dev/tests/integration/postgres/platform-entitlements.cjs
+          MemberWebsocket-dev/tests/integration/postgres/merchant-tier-privilege-toggle.cjs
       - name: Save PostgreSQL acceptance results
         if: always()
         uses: actions/upload-artifact@v4

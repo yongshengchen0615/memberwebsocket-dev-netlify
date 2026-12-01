@@ -112,6 +112,28 @@ test('deleted, ineligible, future and expired event offers are excluded', async 
   }
 });
 
+test('AC-TIER-004: tier-off merchant retains high-tier claimed ticket and activity in scheduled and booking LINE summaries', async () => {
+  const { buildLatestAvailableOffersSection, loadLatestEventOffers } = await offers;
+  const overrides = {
+    event_tickets: [{ id: 'event-1', title: '白金限定已領券', status: 'active', quota: 0, allowed_tier_keys: ['platinum'] }],
+    event_ticket_claims: [{ member_id: 'member-1', event_ticket_id: 'event-1', ticket_title: '白金限定已領券', status: 'claimed', event_tickets: { status: 'active', allowed_tier_keys: ['platinum'] } }],
+    calendar_items: [{ id: 'calendar-1', title: '白金限定活動', item_type: 'event', status: 'active', allowed_tier_keys: ['platinum'] }],
+  };
+  const { db } = fixture(overrides);
+  const ranked = await buildLatestAvailableOffersSection(db, 'member-1', 'silver', { strict: true });
+  assert.doesNotMatch(ranked, /白金限定已領券/);
+  db.businessEntitlements = { membershipTierEnabled: false };
+  const scheduled = await buildLatestAvailableOffersSection(db, 'member-1', 'silver', { strict: true });
+  assert.match(scheduled, /白金限定已領券/);
+  const preview = await loadLatestEventOffers(db, 'member-1', 'silver', true, true);
+  assert.equal(preview.length, 1, 'tier-off only exposes the real owned claim, never synthetic previews');
+  const { loadBookingConfirmationBenefits } = await benefits;
+  const confirmed = await loadBookingConfirmationBenefits(db, { booking_id: 'booking-1', recipient: 'LINE-1' });
+  assert.equal(confirmed.eventTickets.length, 1);
+  assert.equal(confirmed.tierActivities.length, 1);
+  assert.match(confirmed.tierActivities[0], /白金限定活動/);
+});
+
 test('strict scheduled messages fail instead of announcing stale inventory after a count error', async () => {
   const { buildLatestAvailableOffersSection } = await offers;
   const { db } = fixture({}, 'event_ticket_claim_counts');

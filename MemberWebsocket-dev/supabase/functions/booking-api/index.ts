@@ -565,7 +565,8 @@ async function bookingSettings(supabase: SupabaseClient): Promise<any> {
 }
 
 async function bookingTierPrivileges(supabase: SupabaseClient, member: any): Promise<any> {
-  if (!member?.id) return {};
+  // Disabled tiers use merchant booking limits, not previously stored per-rank privileges.
+  if (businessContext()?.entitlements?.membershipTierEnabled === false || !member?.id) return {};
   const response = await supabase.rpc("member_booking_tier_privileges", { p_member_id: member.id });
   if (response.error) throw mapDatabaseError(response.error);
   return response.data && typeof response.data === "object" ? response.data : {};
