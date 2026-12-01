@@ -474,3 +474,107 @@ test('AC-LINE-401: multi-merchant manager atomically saves selected merchant Log
   assert.deepEqual(untouched,before,'a shared setting save must never alter a different approved merchant');
  }finally{await h.db.close();}
 });
+test('AC-LINE-402: a saved admin notification can be tested after an input change is reverted',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=saved-notice',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  const saved={id:'11111111-1111-4111-8111-111111111111',slug:'saved-notice',status:'active',version:8,
+   features:{...features,booking:true},line:{adminChannelId:'2010791619',adminLiffId:'2010791619-saved'},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}};
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-saved'}})};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:saved},
+   request:async(action,payload)=>{calls.push({action,payload});return action==='platform.application.bootstrap'?{tenant:saved,application:{status:'approved'}}:{tenant:saved};}});
+  const admin=d.querySelector('#merchant-notification-booking-admin');
+  const testButton=admin.querySelector('button[type=button]');
+  assert.equal(testButton.disabled,false,'the stored custom notice starts testable');
+  admin.elements.messagingChannelId.value='2010123457';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(testButton.disabled,true,'a changed Channel cannot be tested without saving');
+  admin.elements.messagingChannelId.value='2010123456';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(testButton.disabled,false,'restoring saved Channel must restore ability to test');
+  testButton.click();
+  await until(()=>calls.some(c=>c.action==='platform.notifications.test'));
+  assert.equal(calls.filter(c=>c.action==='platform.notifications.save').length,0);
+ }finally{dom.window.close();}
+});
+
+test('AC-LINE-403: the shared save button persists changed admin notice without forcing a legacy Login Channel replacement',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=legacy-login',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  let stored={id:'11111111-1111-4111-8111-111111111111',slug:'legacy-login',status:'active',version:8,
+   features:{...features,booking:true},line:{adminChannelId:'2012890611',adminLiffId:'2012890611-legacy'},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2012905116'}}}}};
+  // The effective admin LINE identity is pinned to the shared deployment
+  // Channel; an existing merchant may still have a different historical one.
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-pinned'}})};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:stored},
+   request:async(action,payload)=>{
+    calls.push({action,payload});
+    if(action==='platform.notifications.save'){
+      stored={...stored,version:stored.version+1,moduleLine:{booking:{notifications:{admin:{mode:payload.mode,channelId:payload.messagingChannelId}}}}};
+      return {tenant:stored};
+    }
+    if(action==='platform.application.bootstrap')return {tenant:stored,application:{status:'approved'}};
+    throw Error('only a scoped notification save is authorized without replacing the Login Channel');
+   }});
+  const shared=d.querySelector('#merchant-businessLineSharedForm'),admin=d.querySelector('#merchant-notification-booking-admin');
+  assert.equal(shared.elements.adminChannelId.value,'2012890611');
+  admin.elements.messagingChannelId.value='2012905117';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  admin.elements.channelAccessToken.value='synthetic-new-admin-notice-token-123456789';
+  admin.elements.channelAccessToken.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>calls.some(c=>c.action==='platform.notifications.save'));
+  await until(()=>shared.textContent.includes('伺服器核對'));
+  assert.deepEqual(calls.map(c=>c.action),['platform.notifications.save','platform.application.bootstrap']);
+  assert.equal(stored.line.adminChannelId,'2012890611','legacy admin identity remains untouched');
+  assert.equal(stored.line.adminLiffId,'2012890611-legacy');
+  assert.equal(stored.moduleLine.booking.notifications.admin.channelId,'2012905117');
+  assert.equal(admin.elements.channelAccessToken.value,'','token must be cleared after success');
+  assert.equal(admin.querySelector('button[type=button]').disabled,false,'test immediately enabled after persistent save');
+  d.querySelector('#merchant-businessLineSharedForm button[type=button]').click();
+  // The Login LIFF was intentionally unchanged, so its value alone is not
+  // evidence that the asynchronous authoritative reload has finished.
+  await until(()=>calls.filter(c=>c.action==='platform.application.bootstrap').length===2
+    && shared.querySelector('[role=status]').textContent.includes('目前顯示伺服器已儲存'));
+  assert.equal(shared.elements.adminLiffId.value,'2012890611-legacy');
+  assert.equal(admin.elements.messagingChannelId.value,'2012905117','reload reads back the newly saved notification Channel');
+ }finally{dom.window.close();}
+});
+test('AC-LINE-404: a scoped notice-only SQL update commits without changing a legacy merchant Login Channel',async()=>{
+ const h=await fixture();try{
+  const t=await h.approve(owner,'legacy-notice-db',{...features,booking:true});
+  const original={...line,adminChannelId:'2012890611',adminLiffId:'2012890611-legacy'};
+  const created=await h.call({action:'platform.line.save',business:t.slug,feature:'membership',
+    expectedVersion:1,requestId:crypto.randomUUID(),line:original,
+    credentials:{channelAccessToken:'',channelSecret:''}},'manager');
+  assert.equal(created.status,200,JSON.stringify(created.body.error));
+  const start=created.body.data.tenant.version;
+  const payload={action:'platform.notifications.save',business:t.slug,feature:'booking',purpose:'admin',
+    mode:'custom',messagingChannelId:'2010123456',
+    channelAccessToken:'synthetic-notice-only-token-12345678',
+    requestId:crypto.randomUUID(),expectedVersion:start};
+  const saved=await h.call(payload,'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+  const reload=await h.call({action:'platform.application.bootstrap',business:t.slug},'manager');
+  assert.equal(reload.status,200);
+  assert.equal(reload.body.data.tenant.version,start+1);
+  assert.equal(reload.body.data.tenant.line.adminChannelId,original.adminChannelId);
+  assert.equal(reload.body.data.tenant.line.adminLiffId,original.adminLiffId);
+  assert.equal(reload.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  const persisted=(await h.db.query(
+    'select version,line_config,module_line from platform_private.tenants where id=$1',[t.id])).rows[0];
+  assert.equal(persisted.line_config.adminChannelId,original.adminChannelId);
+  assert.equal(persisted.module_line.booking.notifications.admin.channelId,'2010123456');
+  const repeated=await h.call(payload,'manager');
+  assert.equal(repeated.status,200,JSON.stringify(repeated.body.error));
+  assert.equal(repeated.body.data.tenant.version,start+1);
+  assert.equal((await h.db.query(
+    "select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='NOTIFICATION_ROUTE_UPDATED'",[t.id]
+  )).rows[0].n,1,'the repeated notice-only request cannot duplicate the save');
+ }finally{await h.db.close();}
+});

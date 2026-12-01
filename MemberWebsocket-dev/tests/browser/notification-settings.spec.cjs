@@ -57,6 +57,15 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
   let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(3);expect(saved.module_line.booking.notifications.member).toBeUndefined();
   await expect(shared.locator('[name=adminLiffId]')).toHaveValue('2010791619-notice-browser');
+  // A no-op edit may fire input events (including mobile/autofill).
+  // Restoring the persisted Channel must re-enable the test without another write.
+  await admin.locator('[name=messagingChannelId]').fill('2010123457');
+  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
+  await admin.locator('[name=messagingChannelId]').fill('2010123456');
+  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
+  await shared.getByRole('button',{name:'載入最新共用登入設定'}).click();
+  await expect(admin.locator('[name=messagingChannelId]')).toHaveValue('2010123456');
+  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
   await admin.getByRole('button',{name:'傳送測試給我'}).click();await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');
   pushStatus=400;
   await admin.getByRole('button',{name:'傳送測試給我'}).click();
