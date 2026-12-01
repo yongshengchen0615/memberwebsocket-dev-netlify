@@ -17,7 +17,9 @@
     requirePrimaryTechnician: true,
     technicians: [],
     participantTechnicians: [],
+    participantGenders: [],
     participantNotes: [],
+    serviceTypeRules: new Map(),
     services: [],
     serviceTypeRewards: [],
     primaryItems: [],
@@ -44,6 +46,7 @@
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
       state.technicians = Array.isArray(group.technicians) ? group.technicians.filter((item) => item.isActive) : [];
+      state.serviceTypeRules = new Map((Array.isArray(group.serviceTypeRules) ? group.serviceTypeRules : []).map((type) => [serviceTypeKey(type.serviceType), type.femaleRequiresFemaleTechnician === true]));
       const storeService = Array.isArray(base.services)
         ? base.services.find((item) => item.serviceId === STORE_SERVICE_ID)
         : null;
@@ -131,6 +134,8 @@
 
   window.addEventListener('booking:selection-changed', (event) => {
     syncPrimaryItems(event?.detail?.items);
+    const cleared = reconcileParticipantTechnicians();
+    if (cleared) renderParticipantCards();
     updateCardSummaries();
     updateSelectionSummary();
   });
@@ -248,6 +253,8 @@
     if (state.extras.length > Math.max(0, state.partySize - 1)) state.extras.length = Math.max(0, state.partySize - 1);
     while (state.participantNotes.length < state.partySize) state.participantNotes.push('');
     if (state.participantNotes.length > state.partySize) state.participantNotes.length = state.partySize;
+    while (state.participantGenders.length < state.partySize) state.participantGenders.push('');
+    if (state.participantGenders.length > state.partySize) state.participantGenders.length = state.partySize;
 
     if (initial || !previous.length) {
       state.participantTechnicians[0] = state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : '';
@@ -298,6 +305,7 @@
 
       const body = document.createElement('div');
       body.className = 'participant-card-body';
+      body.appendChild(createParticipantGenderField(index));
       body.appendChild(createTechnicianField(index));
       if (index === 0 && friendPanel) body.appendChild(friendPanel);
 
@@ -373,6 +381,68 @@
     return label;
   }
 
+  function createParticipantGenderField(index) {
+    const wrap = document.createElement('label');
+    wrap.className = 'participant-gender-field';
+    const title = document.createElement('span');
+    title.textContent = '此位預約人性別';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `${participantLabel(index)}性別`);
+    for (const [value, label] of [['','請選擇性別'], ['male','男性'], ['female','女性']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    select.value = state.participantGenders[index] || '';
+    select.addEventListener('change', () => {
+      state.participantGenders[index] = select.value;
+      const cleared = reconcileParticipantTechnicians();
+      state.openCardIndex = index;
+      renderParticipantCards();
+      if (cleared) updateSelectionSummary();
+      reloadSlots();
+    });
+    wrap.append(title,select);
+    return wrap;
+  }
+
+  function participantServices(index) {
+    const items = index === 0 ? state.primaryItems : extraSelectionsToItems(state.extras[index - 1]);
+    return items.map((item) => state.services.find((svc) => svc.serviceId === item.serviceId)).filter(Boolean);
+  }
+
+  function hasFemaleGenderRule(index) {
+    return participantServices(index).some((svc) => state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(svc))) === true);
+  }
+
+  function technicianEligibleForParticipant(index, technician) {
+    if (!technician?.isActive) return false;
+    const services = participantServices(index);
+    if (Array.isArray(technician.allowedServiceIds) && services.some((svc) => !technician.allowedServiceIds.includes(svc.serviceId))) return false;
+    if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female') return false;
+    return true;
+  }
+
+  function reconcileParticipantTechnicians() {
+    let changed = false;
+    let genderRestricted = false;
+    for (let index = 0; index < state.partySize; index += 1) {
+      const selected = state.participantTechnicians[index];
+      if (!selected) continue;
+      const technician = technicianById(selected);
+      if (!technician || technicianEligibleForParticipant(index, technician)) continue;
+      genderRestricted ||= hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female';
+      state.participantTechnicians[index] = '';
+      changed = true;
+    }
+    if (changed) system.showNotice(genderRestricted
+      ? '此項目類型限制女性顧客須由女性技師服務，原先選擇的技師已移除。以下僅顯示符合性別及項目資格的技師，請重新選擇。'
+      : '原選擇的技師無法服務目前的預約項目，已移除不符合資格的技師。請改選清單中的技師。',
+      {title:'預約技師條件提醒'});
+    return changed;
+  }
+
   function createTechnicianField(index) {
     const wrap = document.createElement('label');
     wrap.className = 'participant-technician-field';
@@ -384,10 +454,11 @@
     const onsite = document.createElement('option');
     onsite.value = '';
     onsite.textContent = '現場安排';
+    onsite.disabled = hasFemaleGenderRule(index) && state.participantGenders[index] === 'female';
     select.appendChild(onsite);
 
     const selectedElsewhere = new Set(state.participantTechnicians.filter((id, i) => i !== index && id));
-    state.technicians.forEach((technician) => {
+    state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician)).forEach((technician) => {
       const option = document.createElement('option');
       option.value = technician.technicianId;
       option.textContent = technician.technicianId === state.primaryTechnicianId ? `${technician.name}（主要技師）` : technician.name;
@@ -395,6 +466,12 @@
       select.appendChild(option);
     });
     select.value = state.participantTechnicians[index] || '';
+    if (!select.value) state.participantTechnicians[index] = '';
+    if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female') {
+      const note = document.createElement('small');
+      note.textContent = '此類型女性顧客僅能預約女性技師；已排除不符合的技師。';
+      wrap.appendChild(note);
+    }
     select.addEventListener('change', () => {
       state.participantTechnicians[index] = String(select.value || '');
       state.openCardIndex = index;
@@ -550,6 +627,7 @@
       selections.push({ selectionId: crypto.randomUUID(), serviceId: service.serviceId });
       state.extras[extraIndex] = selections;
       state.openCardIndex = index;
+      reconcileParticipantTechnicians();
       renderParticipantCards();
       updateSelectionSummary();
       reloadSlots();
@@ -593,6 +671,7 @@
       clearParticipantFormMessage();
       state.extras[extraIndex] = selections;
       state.openCardIndex = index;
+      reconcileParticipantTechnicians();
       renderParticipantCards();
       updateSelectionSummary();
       reloadSlots();
@@ -715,6 +794,10 @@
     if (state.partySize > 1 && (!state.primaryItems.length || missingExtra)) {
       return '請先為所有預約者選擇預約項目，再查看可預約時間。';
     }
+    for (let index = 0; index < state.partySize; index += 1) {
+      if (hasFemaleGenderRule(index) && !state.participantGenders[index]) return `${participantLabel(index)}有性別服務限制，請先選擇性別。`;
+      if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && !state.participantTechnicians[index]) return `${participantLabel(index)}請選擇可服務的女性技師。`;
+    }
     if (state.requirePrimaryTechnician) {
       if (!state.primaryTechnicianId || !technicianById(state.primaryTechnicianId)) {
         return '管理端尚未設定可用的主要技師，請聯繫店家。';
@@ -734,6 +817,11 @@
       return null;
     }
     if (!validateCompanionItems(state.primaryItems, participantLabel(0), strict)) return null;
+    const missingGender = missingGenderEligibilityHint();
+    if (missingGender) {
+      if (strict) throw clientError('BOOKING_GENDER_SELECTION_REQUIRED',missingGender);
+      return null;
+    }
     ensureParticipantCount(false);
     const primaryCount = state.participantTechnicians.filter((id) => id && id === state.primaryTechnicianId).length;
     if (state.requirePrimaryTechnician && (!state.primaryTechnicianId || primaryCount < 1)) {
@@ -748,6 +836,7 @@
 
     const participants = [{
       technicianId: state.participantTechnicians[0] || null,
+      gender: state.participantGenders[0] || '',
       items: state.primaryItems,
       memberNote: String(state.participantNotes[0] || '').trim(),
     }];
@@ -760,6 +849,7 @@
       if (!validateCompanionItems(items, participantLabel(index + 1), strict)) return null;
       participants.push({
         technicianId: state.participantTechnicians[index + 1] || null,
+        gender: state.participantGenders[index + 1] || '',
         items,
         memberNote: String(state.participantNotes[index + 1] || '').trim(),
       });
@@ -781,6 +871,7 @@
     state.partySize = clamp(Number(group.partySize || 1), 1, state.maxPartySize);
     const participants = Array.isArray(group.participants) ? group.participants : [];
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
+    state.participantGenders = participants.map((participant) => String(participant.gender || ''));
     state.participantNotes = participants.map((participant) => String(participant.memberNote || ''));
     state.primaryItems = Array.isArray(participants[0]?.items)
       ? participants[0].items.map((item) => ({ serviceId: item.serviceId, quantity: Number(item.quantity || 1) }))
@@ -798,6 +889,7 @@
     state.extras = [];
     state.participantTechnicians = [state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : ''];
     state.participantNotes = [''];
+    state.participantGenders = [''];
     state.openCardIndex = 0;
     renderGroupControls();
   }
