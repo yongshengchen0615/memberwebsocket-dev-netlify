@@ -1,5 +1,6 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
+import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
@@ -30,6 +31,7 @@ const SQL_ERRORS = {
   PLATFORM_ACCESS_REQUEST_NOT_FOUND:[404,'找不到待審核的 Platform 管理員登入紀錄。'],
   PLATFORM_INVALID_ACCESS_REVIEW:[400,'權限核准資料不正確。'],
   PLATFORM_INVALID_ACCESS_IDENTITY:[400,'LINE 身分資料格式不正確。'],
+  PLATFORM_INVALID_ENTITLEMENTS:[400,'功能配額設定不完整或格式不正確。'],
   PLATFORM_SHARED_LOGIN_PINNED_CHANNEL:[409,'管理端登入 Channel 由系統統一設定。請使用目前管理端登入 Channel 與相符 LIFF；跨 Channel 更換需先完成平台登入設定與重新驗證。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
@@ -89,7 +91,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
         if(body.feature!==undefined && (!Object.hasOwn(FEATURES,body.feature)||tenant.features[body.feature]!==true))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放。');
-        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,
+        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
       if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 10_000) throw new PlatformError(401,'AUTH_REQUIRED','請使用 LINE 帳號登入。');
@@ -562,10 +564,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家 ID、版本或操作識別碼不正確。');
         const features=normalizeGrantInput(body.features);
         if (!features) throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請逐項勾選有效功能。');
-        const hash=await payloadHash({tenantId:body.tenantId,expectedVersion:body.expectedVersion,features});
-        const result=await db.rpc('platform_update_tenant_features',{
+        const hasLimits=body.entitlements!==undefined;
+        const entitlements=hasLimits?normalizeEntitlements(body.entitlements):null;
+        const hash=await payloadHash({tenantId:body.tenantId,expectedVersion:body.expectedVersion,features,...(hasLimits?{entitlements}:{})});
+        const result=await db.rpc(hasLimits?'platform_update_tenant_feature_entitlements':'platform_update_tenant_features',{
           p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
-          p_features:features,p_request_id:body.requestId,p_payload_hash:hash,
+          p_features:features,...(hasLimits?{p_entitlements:entitlements}:{}),
+          p_request_id:body.requestId,p_payload_hash:hash,
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
