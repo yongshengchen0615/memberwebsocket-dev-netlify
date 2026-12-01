@@ -15,7 +15,9 @@ declare
  scoped_hash text;
  updated_modules jsonb;
 begin
- perform platform_private.booking_price_authority_lock();
+ -- Do not require newer booking-price locks for merchant LINE-only writes.
+ -- On runtimes with that contract, the existing BEFORE UPDATE trigger obtains
+ -- the lock itself; the independent LINE transaction never changes pricing.
  if p_actor is null or p_tenant_id is null or p_issued_at is null
    or p_expected_version is null or p_expected_version < 1
    or p_request_id is null or p_payload_hash is null
