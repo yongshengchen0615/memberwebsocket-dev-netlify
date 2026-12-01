@@ -310,8 +310,9 @@
         return;
       }
       if(!changed && !adminRoute?.dirty){
-        await load(true);
-        if(epoch===generation && shared)shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
+        const refreshed=await load(true);
+        if(refreshed && epoch===generation && shared)
+          shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
         return;
       }
       const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
@@ -353,14 +354,23 @@
           || (saved.notification.mode==='custom' && route?.channelId!==saved.notification.messagingChannelId))))
         throw Object.assign(Error('伺服器回讀與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。'),{uncertain:true});
       tenant=latest;shared.pending=null;shared.dirty.clear();shared.derived.clear();
-      if(combined && adminRoute){adminRoute.dirty=false;adminRoute.token.value='';adminRoute.status.textContent='管理員通知設定已與 LIFF 一起儲存。';}
+      if(combined && adminRoute){
+        adminRoute.dirty=false;adminRoute.token.value='';
+        adminRoute.status.textContent=noticeOnly
+          ? '管理員通知設定已儲存並從伺服器確認；既有管理端登入資料未變更。'
+          : '管理員通知設定已與 LIFF 一起儲存，並從伺服器確認。';
+      }
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
       shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變。';
     }catch(error){
       if(epoch!==generation)return;
-      const explanation=error.uncertain ? '儲存結果尚未確認，請重試同一操作。' : '儲存被拒絕，登入與管理員通知設定均未更新。';
+      const explanation=error.uncertain
+        ? '儲存結果尚未確認，請重試同一操作。'
+        : shared?.pending?.noticeOnly
+          ? '管理員通知儲存被拒絕；既有登入資料未變更。'
+          : '儲存被拒絕，登入與管理員通知設定均未更新。';
       shared.status.textContent=explanation+' '+error.message;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
       if(!error.uncertain)shared.pending=null;
@@ -493,7 +503,9 @@
           ? purpose==='admin'
             ? '管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。'
             : '本用途有尚未儲存的設定，請先儲存後傳送測試。'
-          : '目前通知欄位與伺服器已儲存的設定一致，可直接傳送測試。';
+          : saved?.mode==='disabled' || !saved
+            ? '目前通知欄位與已儲存設定相同；此用途尚未啟用通知，必須先啟用並儲存才能測試。'
+            : '目前通知欄位與伺服器已儲存的設定一致，可直接傳送測試。';
         lock();
       });
       view.routes.set(purpose,route);details.append(form);
@@ -599,7 +611,7 @@
     return created;
   }
   async function load(force = false, source = null) {
-    if (loading || saving || pendingOperation()) return;
+    if (loading || saving || pendingOperation()) return false;
     const epoch=generation,business=adapter?.business||window.MemberAdminSession?.get()?.config.business;if(!business)return;
     loading = true;
     try {
@@ -633,13 +645,15 @@
         if(!created.has(view)||force&&view===source)update(view, force && view === source);
       }
       if(source)source.status.textContent='已載入本區塊最新 LINE 設定，請確認後再儲存。';
+      return true;
     } catch (error) {
       if(epoch!==generation)return;
-      if(revoke(error))return;
+      if(revoke(error))return false;
       let status=find('businessLineLoadStatus');
       if(!status){status=node('p');status.id='businessLineLoadStatus';status.setAttribute('role','alert');document.getElementById('businessWorkspaceStatus')?.append(status);}
       status.textContent=error.message;
       if(source)source.status.textContent=error.message;
+      return false;
     } finally { if(epoch===generation)loading=false; }
   }
   function apply(data) {
