@@ -38,6 +38,9 @@ test('my bookings has four mutually exclusive status tabs with live counts', () 
 test('tab refactor keeps booking cancellation and card accordion interfaces intact', () => {
   const app = read('booking/app.js');
   const ui = read('booking/member-ui.js');
+  const qa = read('user-test-control.js');
+  assert.match(qa, /const disclosure = summary.closest\('details'\) \|\| row/);
+  assert.match(qa, /disclosure.open !== before/);
   assert.match(app, /BookingMemberUI\?\.organizeBookingHistory\?\.\(\)/);
   assert.match(app, /cancelBooking\(booking, cancelButton\)/);
   assert.match(app, /editBooking\(booking\)/);
