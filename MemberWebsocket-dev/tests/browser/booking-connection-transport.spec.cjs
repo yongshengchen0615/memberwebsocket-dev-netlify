@@ -33,7 +33,7 @@ for (const width of [390, 1280]) test(`AC-001 Chromium ${width}: actual group wr
     const call = h.calls.at(-1);
     expect(call.url).toBe(config.supabaseUrl + '/functions/v1/booking-group-slots-api');
     expect(call.body.expectedPrices).toEqual([{ serviceId: 'S', priceAmount: 100, priceVersion: 4 }]);
-    expect(call.body.participants[0]).toEqual({ technicianId: null, items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
+    expect(call.body.participants[0]).toEqual({ technicianId: null, gender: '', items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
     h.release(); expect((await page.evaluate(() => window.burst)).length).toBe(100);
     await page.evaluate(() => window.fixtureSlots()); expect(h.calls.length - before).toBe(2);
     h.hold(); const separate = h.calls.length;
