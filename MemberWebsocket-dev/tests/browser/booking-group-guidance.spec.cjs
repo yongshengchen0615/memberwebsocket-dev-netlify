@@ -348,6 +348,9 @@ for (const width of [390, 1280]) {
     await expect(card.locator('.participant-gender-profile-notice')).toHaveCount(0);
     const friendGender=card.locator('.participant-gender-field select');
     await expect(friendGender).toHaveValue('');
+    // Adding the second person collapsed the first card. Reopen it before interacting.
+    await card.locator('summary').click();
+    await expect(card).toHaveAttribute('open', '');
     await friendGender.selectOption('female');
     await expect(friendGender).toHaveValue('female');
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('booking:member-loaded',{detail:{profile:{salutation:'mr'}}})));
