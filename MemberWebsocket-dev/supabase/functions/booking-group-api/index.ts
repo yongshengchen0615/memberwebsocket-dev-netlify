@@ -275,12 +275,20 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json) {
   }
   if (cfg.require_primary_technician !== false && !primarySelected) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。");
 
-  const sr = await s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]); if (sr.error) throw mapDbError(sr.error);
+  const [sr,typesResult] = await Promise.all([
+    s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]),
+    s.from("booking_service_types").select("name,female_requires_female_technician"),
+  ]);
+  if (sr.error) throw mapDbError(sr.error); if (typesResult.error) throw mapDbError(typesResult.error);
+  const typeRules = new Map((typesResult.data||[]).map((row:any)=>[String(row.name||"").trim().toLowerCase(),row.female_requires_female_technician===true]));
   const sm = new Map((sr.data||[]).map((x:any)=>[String(x.id),x])), store=sm.get(STORE_SERVICE_ID);
   if (!store || !store.is_active) throw new ApiError(409,"BOOKING_SERVICE_DISABLED","店內服務目前未開放。");
   let maxParticipantDuration=0, amount=Number(store.price_amount||0); const assignments:Json[]=[];
   for (const p of normalized) {
-    const violation = bookingTechnicianViolation(p, p.technicianId ? techMap.get(p.technicianId) : null, p.items.map((x:any)=>sm.get(x.serviceId)).filter(Boolean));
+    const violation = bookingTechnicianViolation(p, p.technicianId ? techMap.get(p.technicianId) : null, p.items.map((x:any)=>{
+      const service = sm.get(x.serviceId);
+      return service ? {...service,female_requires_female_technician:typeRules.get(String(service.service_type||"").trim().toLowerCase())===true} : null;
+    }).filter(Boolean));
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantDuration=0, hasAddOn=false, hasRegular=false;
     for (const x of p.items) {
@@ -313,9 +321,14 @@ function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
 }
 
 async function memberBootstrap(s: SupabaseClient, m: any) {
-  const cfg=await settings(s), techs=await activeTechs(s), br=await s.from("bookings").select("id").eq("member_id",m.id).order("created_at",{ascending:false}).limit(50);
-  if (br.error) throw mapDbError(br.error); const ids=(br.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]) };
+  const [cfg,techs,br,typesResult] = await Promise.all([
+    settings(s), activeTechs(s),
+    s.from("bookings").select("id").eq("member_id",m.id).order("created_at",{ascending:false}).limit(50),
+    s.from("booking_service_types").select("name,female_requires_female_technician"),
+  ]);
+  if (br.error) throw mapDbError(br.error); if (typesResult.error) throw mapDbError(typesResult.error);
+  const ids=(br.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), serviceTypeRules:(typesResult.data||[]).map((row:any)=>({serviceType:row.name,femaleRequiresFemaleTechnician:row.female_requires_female_technician===true})), bookingGroups:Object.fromEntries([...groups.entries()]) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
