@@ -17,7 +17,7 @@ BEGIN
   WHERE n.nspname = 'public'
     AND p.proname = 'reorder_booking_service_types'
     AND p.prokind = 'f'
-    AND p.proargtypes = 'uuid[] timestamptz[]'::regtype[]::oidvector;
+    AND p.oid = to_regprocedure('public.reorder_booking_service_types(uuid[],timestamptz[])');
 
   IF position('public.booking_service_types' IN v_public_function) = 0
      OR position('BOOKING_SERVICE_TYPE_ORDER_CONFLICT' IN v_public_function) = 0
