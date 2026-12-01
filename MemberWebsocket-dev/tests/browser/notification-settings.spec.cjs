@@ -35,7 +35,11 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(page.locator('[data-business-line-feature="booking"]')).toBeVisible();
   await expect(page.locator('[data-business-line-feature="membership"]')).toBeHidden();
   const admin=page.locator('#notification-booking-admin'),member=page.locator('#notification-booking-member');
-  await page.locator('[data-business-line-feature="booking"] > details').filter({has:admin}).evaluate(d=>d.open=true);
+  // The admin-notice form now belongs to the common merchant Login section;
+  // member notifications remain in their original booking details panel.
+  await expect(page.locator('[data-business-line-shared]').filter({has:admin})).toBeVisible();
+  await expect(page.locator('[data-business-line-feature="booking"]').filter({has:admin})).toHaveCount(0);
+  await page.locator('[data-business-line-feature="booking"] > details').filter({has:member}).evaluate(d=>d.open=true);
   await expect(admin.locator('select')).toHaveCount(0);await admin.locator('[name=messagingChannelId]').fill('2010123456');await admin.locator('[name=channelAccessToken]').fill('synthetic-browser-notification-token-123456');
   await admin.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(admin.locator('[role=status]')).toContainText('無法確認');
   await expect(member.getByRole('button',{name:'驗證並儲存通知設定'})).toBeDisabled();

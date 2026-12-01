@@ -97,7 +97,9 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await expect(memberSection.locator(':scope > [role=status]')).toContainText('已儲存');
   await expect(memberSection.locator('.business-client-line-link')).toHaveAttribute('href','https://liff.line.me/2010787602-member/?business='+row.slug);
   await expect(sharedLogin.locator('[name=adminLiffId]')).toHaveValue(fields.adminLiffId);
-  await expect(sharedLogin.locator('[name=adminLiffId]')).toHaveAttribute('readonly','');
+  await expect(sharedLogin.locator('[name=adminLiffId]')).not.toHaveAttribute('readonly','');
+  await expect(sharedLogin.locator('[name=adminChannelId]')).not.toHaveAttribute('readonly','');
+  await expect(sharedLogin.getByRole('button',{name:'儲存商家共用登入設定'})).toBeEnabled();
   await expect(memberLine.locator('[name=channelAccessToken]')).toHaveCount(0);
   await expect(memberSection.locator('#notification-membership-member [name=channelAccessToken]')).toHaveCount(1);
   expect((await h.db.query('select module_line from platform_private.tenants')).rows[0].module_line.points).toBeUndefined();

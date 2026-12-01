@@ -32,6 +32,7 @@ const SQL_ERRORS = {
   PLATFORM_INVALID_ACCESS_REVIEW:[400,'權限核准資料不正確。'],
   PLATFORM_INVALID_ACCESS_IDENTITY:[400,'LINE 身分資料格式不正確。'],
   PLATFORM_INVALID_ENTITLEMENTS:[400,'功能配額設定不完整或格式不正確。'],
+  PLATFORM_SHARED_LOGIN_PINNED_CHANNEL:[409,'管理端登入 Channel 由系統統一設定。請使用目前管理端登入 Channel 與相符 LIFF；跨 Channel 更換需先完成平台登入設定與重新驗證。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
@@ -50,7 +51,7 @@ const normalizeGrantInput = value => {
   if(value.frontdesk===true)grants.frontdesk=true;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -98,7 +99,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
+      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -372,14 +373,63 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           await verifyNotificationToken(credentials.channelAccessToken,inheritedChannel,fetchImpl);
         }
         if (body.mode === 'custom') {
-          await verifyNotificationToken(body.channelAccessToken,body.messagingChannelId,fetchImpl);
-          encrypted = await sealCredentials(current.id+':'+body.feature+':notify:'+body.purpose,
-            {channelAccessToken:body.channelAccessToken},await encryptionKey());
+          const scope=current.id+':'+body.feature+':notify:'+body.purpose;
+          if (body.channelAccessToken) {
+            await verifyNotificationToken(body.channelAccessToken,body.messagingChannelId,fetchImpl);
+            encrypted = await sealCredentials(scope,{channelAccessToken:body.channelAccessToken},await encryptionKey());
+          } else {
+            // Reusing a secret is permitted only for an already-enabled
+            // *identical* notification Channel. Never accept a blank Token
+            // for first-time configuration, re-enabling or Channel changes.
+            const configured=current.moduleLine?.[body.feature]?.notifications?.[body.purpose];
+            if (configured?.mode!=='custom' || configured.channelId!==body.messagingChannelId)
+              throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','新增、重新啟用或更換通知 Channel 時，必須輸入完整 Token。');
+            const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:current.id,p_feature:body.feature});
+            if(stored.error)throw databaseError(stored.error);
+            encrypted=stored.data?.[body.purpose]?.envelope;
+            if(!encrypted)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','此用途沒有可沿用的通知憑證，請重新輸入完整 Token。');
+            const existing=await openCredentials(scope,encrypted,await encryptionKey());
+            await verifyNotificationToken(existing.channelAccessToken,body.messagingChannelId,fetchImpl);
+          }
         }
         const result = await merchantWrite('platform_save_notification_route',{p_actor:actor,p_feature:body.feature,p_purpose:body.purpose,p_mode:body.mode,
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash,
           p_channel_id:body.mode==='custom'?body.messagingChannelId:inheritedChannel,p_envelope:encrypted},workspace);
         if (result.error) throw databaseError(result.error);
+        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+      }
+      if (body.action === 'platform.shared-login.save') {
+        if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)
+          || body.expectedVersion < 1 || !body.line || typeof body.line !== 'object'
+          || Array.isArray(body.line)
+          || Object.keys(body.line).sort().join(',') !== 'adminChannelId,adminLiffId'
+          || !/^\d{5,30}$/.test(body.line.adminChannelId || '')
+          || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.line.adminLiffId || '')
+          || !body.line.adminLiffId.startsWith(body.line.adminChannelId + '-'))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用登入 Channel 與 LIFF ID 必須相互對應。');
+        // A tenant setting must not change the deployment-pinned identity
+        // verifier. Never derive the effective audience from caller data.
+        const pinned=typeof trustedAdminChannelId==='function'
+          ? await trustedAdminChannelId() : null;
+        if (!/^\d{5,30}$/.test(pinned || '')
+          || body.line.adminChannelId !== pinned)
+          throw new PlatformError(409,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL',
+            '管理端登入 Channel 由系統統一設定；請使用目前管理端的 Channel。跨 Channel 更換需先完成平台登入設定。');
+        const workspace=await mine(),current=workspace.tenant;
+        if (!current || workspace.application?.status!=='approved'
+          || current.status!=='active' || current.expired
+          || !workspace.application?.qualificationId)
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放共用登入設定。');
+        const hash=await payloadHash({action:body.action,expectedVersion:body.expectedVersion,
+          line:body.line});
+        const result=await db.rpc('platform_save_shared_login_for_merchant',{
+          p_actor:actor,p_tenant_id:current.id,
+          p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+          p_expected_version:body.expectedVersion,p_request_id:body.requestId,
+          p_payload_hash:hash,p_admin_channel_id:body.line.adminChannelId,
+          p_admin_liff_id:body.line.adminLiffId,p_trusted_channel_id:pinned,
+        });
+        if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
       }
       if (body.action === 'platform.line.save') {

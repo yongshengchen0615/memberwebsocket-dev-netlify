@@ -108,3 +108,37 @@ test('AC-186: configuring notifications before a newly granted module preserves 
   assert.equal((await h.db.query('select line_config from platform_private.tenants where id=$1',[h.t.id])).rows[0].line_config.adminChannelId,line.adminChannelId);
  }finally{await h.db.close();}
 });
+
+
+test('AC-SHARED-LOGIN-009: admin notification edits reuse encrypted Token only for same Channel; re-enable requires fresh secret',async()=>{
+ const h=await setup();
+ try{
+  const first=await h.save();assert.equal(first.status,200,JSON.stringify(first.body.error));
+  const before=(await h.db.query("select envelope from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='admin'",[h.t.id])).rows[0].envelope;
+  const countBefore=h.provider.filter(x=>x.url==='https://api.line.me/v2/oauth/verify').length;
+  const reused=await h.save({channelAccessToken:''});
+  assert.equal(reused.status,200,JSON.stringify(reused.body.error));
+  assert.equal(reused.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  const after=(await h.db.query("select envelope from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='admin'",[h.t.id])).rows[0].envelope;
+  assert.deepEqual(after,before,'an unchanged verified Channel must preserve original encrypted envelope');
+  assert.equal(h.provider.filter(x=>x.url==='https://api.line.me/v2/oauth/verify').length,countBefore+1);
+  assert.equal(JSON.stringify(reused.body).includes(token),false,'Token must never appear in API response');
+  const other=await h.save({messagingChannelId:'2010123457',channelAccessToken:''});
+  assert.equal(other.status,400,'changing Channel with blank Token must fail');
+  assert.equal(other.body.error.code,'INVALID_NOTIFICATION_CREDENTIALS');
+  assert.equal((await h.db.query("select channel_id from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='admin'",[h.t.id])).rows[0].channel_id,'2010123456');
+  const disabled=await h.save({mode:'disabled',channelAccessToken:''});
+  assert.equal(disabled.status,200,JSON.stringify(disabled.body.error));
+  const disabledRow=(await h.db.query("select envelope from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='admin'",[h.t.id])).rows[0];
+  assert.equal(disabledRow.envelope,null,'disabling clears encrypted notification credential for this purpose');
+  const reenable=await h.save({channelAccessToken:''});
+  assert.equal(reenable.status,400,'disabled notification cannot be re-enabled with an empty Token');
+  const newSecret='synthetic-reenabled-admin-notification-token-20261201';
+  const fresh=await h.save({channelAccessToken:newSecret});
+  assert.equal(fresh.status,200,JSON.stringify(fresh.body.error));
+  const encrypted=(await h.db.query("select envelope from platform_private.module_notification_routes where tenant_id=$1 and feature='booking' and purpose='admin'",[h.t.id])).rows[0].envelope;
+  const {openCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  assert.equal((await openCredentials(h.t.id+':booking:notify:admin',encrypted,key)).channelAccessToken,newSecret);
+  assert.equal(JSON.stringify(fresh.body).includes(newSecret),false);
+ }finally{await h.db.close();}
+});
