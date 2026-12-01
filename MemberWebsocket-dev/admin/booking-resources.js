@@ -27,6 +27,8 @@
     technicianExpectedUpdatedAt: 'bookingAdminTechnicianExpectedUpdatedAt',
     technicianName: 'bookingAdminTechnicianName',
     technicianSortOrder: 'bookingAdminTechnicianSortOrder',
+    technicianGender: 'bookingAdminTechnicianGender',
+    technicianServices: 'bookingAdminTechnicianServices',
     technicianActive: 'bookingAdminTechnicianActive',
     technicianTitle: 'bookingAdminTechnicianFormTitle',
     technicianSave: 'bookingAdminSaveTechnicianButton',
@@ -163,6 +165,18 @@
                 <input id="${ids.technicianSortOrder}" type="number" min="0" max="9999" step="1" value="0" required>
               </label>
             </div>
+            <label>技師性別
+              <select id="${ids.technicianGender}" required>
+                <option value="unspecified">未設定（舊技師）</option>
+                <option value="male">男性技師</option>
+                <option value="female">女性技師</option>
+              </select>
+              <small>女性客人的油壓只能安排女性技師；未設定性別的技師不可承接該類服務。</small>
+            </label>
+            <fieldset class="booking-admin-technician-services"><legend>這位技師可預約的項目</legend>
+              <p>僅勾選技師實際能服務的項目。舊技師未設定時會預設全選，可自行調整。</p>
+              <div id="${ids.technicianServices}" class="booking-admin-technician-service-list"></div>
+            </fieldset>
             <label class="booking-admin-toggle">
               <input id="${ids.technicianActive}" type="checkbox" checked>
               <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；主要技師不可直接停用，請先變更主要技師。</small></span>
@@ -265,6 +279,7 @@
       state.data = {
         settings: data.settings || {},
         technicians: Array.isArray(data.technicians) ? data.technicians : [],
+        services: Array.isArray(data.services) ? data.services : [],
       };
       document.getElementById(ids.maxPartySize).value = String(Number(state.data.settings.maxPartySize) || 1);
       document.getElementById(ids.requirePrimaryTechnician).checked = state.data.settings.requirePrimaryTechnician !== false;
@@ -354,6 +369,9 @@
     if (state.savingTechnician) return;
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
     const sortOrder = Number(document.getElementById(ids.technicianSortOrder)?.value);
+    const gender = String(document.getElementById(ids.technicianGender)?.value || 'unspecified');
+    const allowedServiceIds = [...(document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]:checked') || [])].map((node) => node.value);
+    if (Boolean(document.getElementById(ids.technicianActive)?.checked) && !allowedServiceIds.length) return showTechnicianModalMessage('公開技師前，請至少勾選一項可預約服務。', 'error');
     if (!name) return showMessage('請輸入技師名稱。', 'error');
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showMessage('技師排序必須是 0–9999 的整數。', 'error');
 
@@ -367,6 +385,8 @@
         expectedUpdatedAt: document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined,
         name,
         sortOrder,
+        gender,
+        allowedServiceIds,
         isActive: Boolean(document.getElementById(ids.technicianActive)?.checked),
       }, true);
       const saved = result.technician;
@@ -437,6 +457,8 @@
       const meta = document.createElement('small');
       const tags = [`排序 ${Number(technician.sortOrder) || 0}`, technician.isActive ? '已公開' : '已停用'];
       if (technician.technicianId === primaryId) tags.push('主要技師');
+      tags.push(technician.gender === 'female' ? '女性技師' : technician.gender === 'male' ? '男性技師' : '性別未設定');
+      tags.push(Array.isArray(technician.allowedServiceIds) ? `可服務 ${technician.allowedServiceIds.length} 項` : '沿用全部項目');
       meta.textContent = tags.join(' · ');
       copy.append(name, meta);
 
@@ -581,6 +603,8 @@
     document.getElementById(ids.technicianName).value = String(technician.name || '');
     document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
     document.getElementById(ids.technicianActive).checked = Boolean(technician.isActive);
+    document.getElementById(ids.technicianGender).value = technician.gender || 'unspecified';
+    renderTechnicianServiceChoices(technician.allowedServiceIds);
     document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = '儲存修改';
     showTechnicianModal();
@@ -594,9 +618,36 @@
     document.getElementById(ids.technicianExpectedUpdatedAt).value = '';
     document.getElementById(ids.technicianSortOrder).value = '0';
     document.getElementById(ids.technicianActive).checked = true;
+    document.getElementById(ids.technicianGender).value = 'unspecified';
+    renderTechnicianServiceChoices([]);
     document.getElementById(ids.technicianTitle).textContent = '新增技師';
     document.getElementById(ids.technicianSave).textContent = '儲存技師';
     showTechnicianModal();
+  }
+
+  function renderTechnicianServiceChoices(selectedIds) {
+    const root = document.getElementById(ids.technicianServices);
+    if (!root) return;
+    root.replaceChildren();
+    const services = state.data?.services || [];
+    if (!services.length) {
+      const note = document.createElement('small');
+      note.textContent = '目前沒有開放的預約項目，請先到「預約項目」設定。';
+      root.appendChild(note);
+      return;
+    }
+    const allowed = selectedIds === null || selectedIds === undefined ? null : new Set(selectedIds.map(String));
+    for (const service of services) {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = String(service.serviceId);
+      checkbox.checked = allowed === null || allowed.has(String(service.serviceId));
+      const title = document.createElement('span');
+      title.textContent = [service.serviceType, service.title].filter(Boolean).join(' · ');
+      label.append(checkbox, title);
+      root.appendChild(label);
+    }
   }
 
   function showTechnicianModal() {
