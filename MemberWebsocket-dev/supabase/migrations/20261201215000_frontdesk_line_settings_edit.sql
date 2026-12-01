@@ -39,11 +39,11 @@ declare
     -- New Messaging OA must verify each existing staff member again. Old
     -- approvals and earlier auth tokens cannot authorize the new destination.
     update platform_private.frontdesk_staff
-       set status='pending',oa_verified_at=null,
-           access_revoked_before=clock_timestamp(),
+       set status=case when status='approved' then 'pending' else status end,
+           oa_verified_at=null,access_revoked_before=clock_timestamp(),
            version=version+1,updated_at=clock_timestamp()
      where tenant_id=t.id and login_channel_id=p_body->>'loginChannelId'
-       and status='approved';
+       and oa_verified_at is not null;
   end if;
   if (cfg->>'loginChannelId' is distinct from p_body->>'loginChannelId'
       or cfg->>'messagingChannelId' is distinct from p_body->>'messagingChannelId')
