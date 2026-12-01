@@ -889,7 +889,9 @@
     });
   }
   async function saveTierSettings(event) {
-    event.preventDefault(); if (requireRefreshBeforeWrite(els.tierSettingsFormMessage)) return; hideMessage(els.tierSettingsFormMessage);
+    event.preventDefault();
+    if (state.entitlements?.membershipTierEnabled === false) return;
+    if (requireRefreshBeforeWrite(els.tierSettingsFormMessage)) return; hideMessage(els.tierSettingsFormMessage);
     const tierSettings = collectTierSettings();
     const invalid = tierSettings.some((setting, index) => !Number.isInteger(setting.requiredServiceMinutes) || setting.requiredServiceMinutes < 0 || setting.requiredServiceMinutes > 10000000 || !MEMBERSHIP_TIER_STYLE_KEYS.includes(setting.styleKey) || (index === 0 ? setting.requiredServiceMinutes !== 0 : setting.requiredServiceMinutes <= tierSettings[index - 1].requiredServiceMinutes));
     if (invalid) return showMessage(els.tierSettingsFormMessage, '門檻必須由銅級會員 0 分鐘開始，銀級、金級與白金會員需依序遞增。');
@@ -2332,6 +2334,7 @@
         ticket.validityMode || 'fixed',
         ticket.validityDays ?? null,
         Array.isArray(ticket.allowedTierLabels) ? ticket.allowedTierLabels : [],
+        state.entitlements?.membershipTierEnabled !== false,
         ticket.ticketType || '',
         ticket.status || '',
         safeAccent(ticket.accent),
@@ -2359,7 +2362,8 @@
             : '不限期';
         const allowedTiers = Array.isArray(ticket.allowedTierLabels) && ticket.allowedTierLabels.length ? ticket.allowedTierLabels.join('、') : '全部等級';
         const meta = document.createElement('small');
-        meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : ticket.ticketType === 'referral' ? '好友邀請' : ticket.ticketType === 'membership_join' ? '加入會員' : '優惠券'} · ${allowedTiers} · ${dates} · ${limit} · ${statusLabel(ticket.status)}`;
+        const tierSummary = state.entitlements?.membershipTierEnabled === false ? '' : `${allowedTiers} · `;
+        meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : ticket.ticketType === 'referral' ? '好友邀請' : ticket.ticketType === 'membership_join' ? '加入會員' : '優惠券'} · ${tierSummary}${dates} · ${limit} · ${statusLabel(ticket.status)}`;
         next.append(title, meta);
         if (button) button.remove();
         button = next;
@@ -2486,10 +2490,26 @@
     const enabled=state.entitlements?.membershipTierEnabled!==false;
     document.querySelectorAll('#eventTicketAllowedTiers,#calendarItemAllowedTiers,#tierSettingsForm').forEach(node=>{
       node.hidden=!enabled;
+      node.classList.toggle('hidden',!enabled);
       node.setAttribute('aria-hidden',enabled?'false':'true');
     });
     const memberTierField=document.getElementById('memberTier');
     if(memberTierField?.closest('label'))memberTierField.closest('label').hidden=!enabled;
+    const tierTab=document.getElementById('memberTierSettingsTab');
+    const tierPanel=document.getElementById('memberTierSettingsPanel');
+    if(tierTab){
+      tierTab.hidden=!enabled;
+      tierTab.classList.toggle('hidden',!enabled);
+      tierTab.disabled=!enabled;
+      tierTab.setAttribute('aria-hidden',String(!enabled));
+    }
+    if(tierPanel){
+      tierPanel.hidden=!enabled;
+      if(!enabled)tierPanel.classList.add('hidden');
+    }
+    els.saveTierSettingsButton.disabled=!enabled;
+    if(!enabled&&tierTab?.getAttribute('aria-selected')==='true') window.MemberWorkspaceTabs?.select('directory');
+    window.dispatchEvent(new CustomEvent('admin:membership-tier-feature-changed',{detail:{enabled}}));
   }
   function updateEventTicketTierSummary() {
     const root = document.getElementById('eventTicketAllowedTiers');
@@ -2997,7 +3017,7 @@
   function ensureCalendarItemTierAccess() {
     let access = document.getElementById('calendarItemAllowedTiers');
     if (!access) {
-      access = createCalendarTierAccess(); access.id = 'calendarItemAllowedTiers'; if(state.entitlements?.membershipTierEnabled===false)access.hidden=true;
+      access = createCalendarTierAccess(); access.id = 'calendarItemAllowedTiers'; if(state.entitlements?.membershipTierEnabled===false){access.hidden=true;access.classList.add('hidden');}
       const titleField = els.calendarItemTitle.closest('label');
       if (titleField) els.calendarItemForm.insertBefore(access, titleField);
     }
@@ -3059,11 +3079,14 @@
     const access = document.getElementById('calendarItemAllowedTiers');
     if (!access) return;
     const isEvent = els.calendarItemType.value === 'event';
-    access.classList.toggle('hidden', !isEvent);
+    const tierEnabled = state.entitlements?.membershipTierEnabled !== false;
+    access.hidden = !isEvent || !tierEnabled;
+    access.classList.toggle('hidden', !isEvent || !tierEnabled);
+    access.setAttribute('aria-hidden', String(!isEvent || !tierEnabled));
     document.getElementById('calendarItemBookingRules').classList.toggle('hidden',!isEvent);
     document.querySelectorAll('#calendarItemBookingRules input, #calendarItemBookingRules select, #calendarItemBookingRules button').forEach(el => { el.disabled = !isEvent; });
-    document.getElementById('calendarItemVisibilityPolicy').disabled = !isEvent;
-    access.querySelectorAll('input[data-calendar-allowed-tier-key]').forEach((input) => { input.disabled = !isEvent; });
+    document.getElementById('calendarItemVisibilityPolicy').disabled = !isEvent || !tierEnabled;
+    access.querySelectorAll('input[data-calendar-allowed-tier-key]').forEach((input) => { input.disabled = !isEvent || !tierEnabled; });
     els.calendarItemEventLinkFields.classList.toggle('hidden', !isEvent);
     [els.calendarItemLinkLabel, els.calendarItemLinkUrl].forEach((input) => { input.disabled = !isEvent; });
     updateCalendarItemAccentValue();

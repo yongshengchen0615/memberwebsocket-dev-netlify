@@ -287,6 +287,7 @@ export async function loadLatestEventOffers(
   includeTierPreview = false,
 ): Promise<Array<CurrentEventOffer & { eventTicketId: string; startsOn: string; endsOn: string; allowedTierKeys: string[]; visibilityPolicy: string; description: string; accent: string; ticketType: string; quota: number | null; claimedCount: number; usedCount: number; fixedTicketTemplateId: string }>> {
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.events !== true) return [];
+  const tiersEnabled = (supabase as any).businessEntitlements?.membershipTierEnabled !== false;
   const today = taipeiDate();
   const eventsResult = await supabase
     .from("event_tickets")
@@ -302,7 +303,7 @@ export async function loadLatestEventOffers(
     const allowed = Array.isArray(row.allowed_tier_keys) ? row.allowed_tier_keys : [];
     return (!row.starts_on || text(row.starts_on) <= today) &&
       (!row.ends_on || text(row.ends_on) >= today) &&
-      (includeTierPreview || allowed.includes(tierKey));
+      (!tiersEnabled || includeTierPreview || allowed.includes(tierKey));
   });
   const ids = eligible.map((row: any) => row.id);
   if (!ids.length) return [];
@@ -331,6 +332,8 @@ export async function loadLatestEventOffers(
     includeTierPreview,
   ).filter((offer) => {
     if (offer.claimed) return true;
+    // A disabled tier feature must not invent an unissued claim or preview.
+    if (!tiersEnabled) return false;
     // Higher-tier previews may be displayed when the preview policy allows,
     // but no eligible, unissued ticket is ever actionable.
     const event: any = eventById.get(offer.eventId);

@@ -259,6 +259,64 @@ test('AC-TIER-002: backend keeps tier restriction when on and allows all ranks w
  assert.match(sql,/install_tenant_tier_toggle/);
 });
 
+test('AC-TIER-003: tier-off stops visibility editor, protects backend saves, and bypasses booking and LINE rank filters',()=>{
+ const fs=require('node:fs');
+ const admin=fs.readFileSync(path.join(__dirname,'../admin/app.js'),'utf8');
+ const panel=fs.readFileSync(path.join(__dirname,'../admin/ticket-visibility.js'),'utf8');
+ const api=fs.readFileSync(path.join(__dirname,'../supabase/functions/api/index.ts'),'utf8');
+ const activity=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/activity-eligibility.ts'),'utf8');
+ const booking=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-benefits.ts'),'utf8');
+ const notice=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-line-notifications/benefits.ts'),'utf8');
+ assert.match(admin,/admin:membership-tier-feature-changed/);
+ assert.match(admin,/node\.classList\.toggle\('hidden',!enabled\)/);
+ assert.match(admin,/access\.classList\.toggle\('hidden', !isEvent \|\| !tierEnabled\)/);
+ assert.match(admin,/access\.hidden = !isEvent \|\| !tierEnabled/);
+ assert.match(admin,/const tierSummary = state\.entitlements\?\.membershipTierEnabled === false/);
+ assert.match(panel,/section\.hidden = !enabled/);
+ assert.match(panel,/if \(!tierEnabled\) \{ status\.textContent = ''; return; \}/);
+ assert.match(panel,/button\.disabled = !enabled/);
+ assert.match(api,/MEMBERSHIP_TIER_DISABLED/);
+ assert.match(activity,/tierEligible\(tiers, tier, tierEnabled\)/);
+ assert.match(activity,/tierEligible\(event\.allowed_tier_keys, tier, tierEnabled\)/);
+ assert.match(booking,/businessEntitlements\?\.membershipTierEnabled !== false/);
+ assert.match(booking,/isEligibleTierActivity\(item, tier, today, member\.birthday, undefined, undefined, true, tierEnabled\)/);
+ assert.match(booking,/Boolean\(offer\.claimId\)/);
+ assert.match(booking,/if \(!tierEnabled\) return 'platinum'/);
+ assert.match(notice,/return !tierEnabled \|\| allowedTierKeys/);
+ const latest=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/latest-available-offers.ts'),'utf8');
+ assert.match(latest,/!tiersEnabled \|\| includeTierPreview \|\| allowed.includes\(tierKey\)/);
+ assert.match(latest,/if \(!tiersEnabled\) return false/);
+ assert.match(notice,/isEligibleTierActivity\(item, currentTier, today, member\.birthday, sourceEventById, claimCounts, false, tierEnabled\)/);
+});
+
+test('AC-TIER-005: merchant can skip rank thresholds, card styles and privileges without modifying historical settings',()=>{
+ const fs=require('node:fs'), root=require('node:path').join(__dirname,'..');
+ const admin=fs.readFileSync(require('node:path').join(root,'admin/app.js'),'utf8');
+ const api=fs.readFileSync(require('node:path').join(root,'supabase/functions/api/index.ts'),'utf8');
+ const booking=fs.readFileSync(require('node:path').join(root,'supabase/functions/booking-api/index.ts'),'utf8');
+ for(const token of ["memberTierSettingsTab","memberTierSettingsPanel","tierTab.disabled=!enabled","tierPanel.hidden=!enabled","els.saveTierSettingsButton.disabled=!enabled"])
+  assert.ok(admin.includes(token));
+ assert.match(admin,/if \(state\.entitlements\?\.membershipTierEnabled === false\) return;/);
+ assert.match(api,/if \(action === "admin\.member-tiers\.save"\) \{\s*if \(businessContext\(\)\?\.entitlements\?\.membershipTierEnabled === false\)/);
+ assert.match(booking,/if \(businessContext\(\)\?\.entitlements\?\.membershipTierEnabled === false \|\| !member\?\.id\) return \{\};/);
+});
+
+test('AC-TIER-006: SQL privilege toggle covers existing, future and cross-tenant checks',()=>{
+ const fs=require('node:fs'),p=require('node:path');
+ const sql=fs.readFileSync(p.join(__dirname,'../supabase/migrations/20261202002000_membership_tier_privilege_toggle.sql'),'utf8');
+ assert.match(sql,/CREATE OR REPLACE FUNCTION platform_private\.install_tenant_tier_privilege_toggle/);
+ assert.match(sql,/member_tiers_enabled\(\)/);
+ assert.match(sql,/member_booking_tier_privileges\(p_member_id uuid\)/);
+ assert.match(sql,/v_settings\.min_advance_days/);
+ assert.match(sql,/v_settings\.max_advance_days/);
+ assert.match(sql,/WHEN \(%1\$I\.member_tiers_enabled\(\)\)/);
+ assert.match(sql,/award_booking_tier_activity_bonus/);
+ assert.match(sql,/enforce_tier_ticket_selection_limit/);
+ assert.match(sql,/PERFORM platform_private\.install_tenant_tier_privilege_toggle\(s\)/);
+ const workflow=fs.readFileSync(p.join(__dirname,'../../.github/workflows/test-memberwebsocket-dev.yml'),'utf8');
+ assert.match(workflow,/merchant-tier-privilege-toggle\.cjs/);
+});
+
 test('AC-ENT-004: original frontdesk revocation and independent login remain intact',()=>{
  const fs=require('node:fs');
  const code=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261201224000_platform_tenant_feature_entitlements.sql'),'utf8');

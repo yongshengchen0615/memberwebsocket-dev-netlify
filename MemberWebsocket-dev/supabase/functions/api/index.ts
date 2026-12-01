@@ -2859,6 +2859,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return {visibilityPolicy:r.data.visibility_policy,updatedAt:r.data.updated_at};
   }
   if (action === "admin.ticket-visibility.save") {
+    if (businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,"MEMBERSHIP_TIER_DISABLED","商家未啟用會員階級功能，不能修改階級顯示規則。");
     const policy=asText(body.visibilityPolicy,40);
     if(!["eligible_only","higher_preview"].includes(policy)) throw new ApiError(400,"INVALID_VISIBILITY_POLICY","可見性設定不正確。");
     const r=await supabase.from("event_ticket_settings").update({visibility_policy:policy,updated_by:identity.lineUserId,updated_at:new Date().toISOString()}).eq("id",1).eq("updated_at",asText(body.expectedUpdatedAt,100)).select("updated_at").maybeSingle();
@@ -2980,6 +2982,8 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
   }
 
   if (action === "admin.member-tiers.save") {
+    if (businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,"MEMBERSHIP_TIER_DISABLED","商家未啟用會員階級功能，無須設定升級門檻、卡面樣式或階級特權。");
     if (!Array.isArray(body.tierSettings)) throw new ApiError(400,"INVALID_TIER_SETTINGS","會員等級設定格式不正確。");
     const rpc = await supabase.rpc("save_tier_settings_with_privileges",{ p_actor_line_user_id:identity.lineUserId,p_settings:body.tierSettings });
     if (rpc.error) throw mapDatabaseError(rpc.error);

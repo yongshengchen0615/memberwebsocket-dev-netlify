@@ -7,6 +7,7 @@ export function isEligibleTierActivity(
   item: any, tier: string, today: string, birthday: unknown,
   sourceEvents: Map<string, any> = new Map(), counts: Map<string, number> = new Map(),
   requireStarted = false,
+  tierEnabled = true,
 ): boolean {
   if (!item || item.item_type !== 'event') return false;
   const audience = String(item.audience_type || 'all');
@@ -16,7 +17,7 @@ export function isEligibleTierActivity(
     if (item.status !== 'targeted' || month < 1 || month > 12 || Number(item.audience_month) !== month) return false;
   } else if (item.status !== 'active') return false;
   const tiers = Array.isArray(item.allowed_tier_keys) ? item.allowed_tier_keys.filter((key: string) => TIER_KEYS.includes(key)) : [];
-  if (tiers.length && !tierEligible(tiers, tier)) return false;
+  if (tiers.length && !tierEligible(tiers, tier, tierEnabled)) return false;
   if (requireStarted && item.starts_on && String(item.starts_on) > today) return false;
   const end = String(item.ends_on || item.starts_on || '');
   if (end && end < today) return false;
@@ -26,7 +27,7 @@ export function isEligibleTierActivity(
     if (!event || event.status !== 'active' || event.deleted_at) return false;
     if (requireStarted && event.starts_on && String(event.starts_on) > today) return false;
     if (event.ends_on && String(event.ends_on) < today) return false;
-    if (!tierEligible(event.allowed_tier_keys, tier)) return false;
+    if (!tierEligible(event.allowed_tier_keys, tier, tierEnabled)) return false;
     if (Number(event.quota || 0) > 0 && (counts.get(sourceId) || 0) >= Number(event.quota)) return false;
   }
   return true;
