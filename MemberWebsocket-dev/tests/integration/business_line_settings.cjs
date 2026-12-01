@@ -197,3 +197,107 @@ test('AC-LIFF-001: saved event LIFF and direct client link retain their merchant
    'the generated LINE entry must carry the same merchant as the direct client link');
  }finally{dom.window.close();}
 });
+
+
+test('AC-SHARED-LOGIN-001..006: approved merchant can independently update stored shared admin LIFF without replacing module identities or secrets',async()=>{
+ const h=await fixture();
+ try{
+  const merchant=await h.approve(owner,'shared-edit-shop',features);
+  const original=(await h.call({action:'platform.line.save',business:merchant.slug,feature:'membership',
+    expectedVersion:1,requestId:crypto.randomUUID(),line,
+    credentials:{channelAccessToken:'',channelSecret:''}},'manager'));
+  assert.equal(original.status,200,JSON.stringify(original.body.error));
+  let current=original.body.data.tenant;
+  const changed={adminChannelId:'2010791619',adminLiffId:'2010791619-updated'};
+  const requestId=crypto.randomUUID();
+  const save=()=>h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:current.version,requestId,line:changed},'manager');
+  const good=await save();
+  assert.equal(good.status,200,JSON.stringify(good.body.error));
+  assert.equal(good.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+  const modules=good.body.data.tenant.moduleLine;
+  assert.equal(modules.membership.line.memberLiffId,'2010787602-member');
+  assert.equal(modules.membership.line.memberChannelId,'2010787602');
+  assert.equal(modules.membership.line.adminLiffId,changed.adminLiffId,'duplicated shared identity must be synchronized');
+  assert.equal(good.body.data.tenant.line.memberLiffId,'2010787602-member');
+  assert.equal(good.body.data.tenant.credentialsConfigured,false,'shared login edit must not demand notification secrets');
+  assert.equal(JSON.stringify(good.body.data).includes('synthetic-access-token'),false);
+  const replay=await save();
+  assert.equal(replay.status,200,JSON.stringify(replay.body.error));
+  assert.equal(replay.body.data.tenant.version,good.body.data.tenant.version);
+  assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_SHARED_LOGIN_UPDATED'")).rows[0].n,1);
+  current=good.body.data.tenant;
+  const reject=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:current.version,requestId:crypto.randomUUID(),
+    line:{adminChannelId:'2099999999',adminLiffId:'2099999999-foreign'}},'manager');
+  assert.equal(reject.status,409);
+  assert.equal(reject.body.error.code,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL','merchant must never override global LINE verifier');
+  const stale=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:1,requestId:crypto.randomUUID(),line:changed},'manager');
+  assert.equal(stale.body.error.code,'PLATFORM_CONFLICT');
+  const reused=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:1,requestId,line:{...changed,adminLiffId:'2010791619-replayed-forged'}},'manager');
+  assert.equal(reused.body.error.code,'PLATFORM_REQUEST_CONFLICT');
+  const session=await h.call({action:'platform.application.bootstrap',business:merchant.slug},'manager');
+  assert.equal(session.status,200,'shared LIFF update must not invalidate original admin sign-in');
+  assert.equal(session.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+ }finally{await h.db.close();}
+});
+
+test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved shared drafts never enter feature writes',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=shared-ui',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  let current={id:'11111111-1111-4111-8111-111111111111',slug:'shared-ui',status:'active',version:3,
+    features:{...features,points:false},
+    line:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},
+    moduleLine:{membership:{line:{memberChannelId:'2010787602',memberLiffId:'2010787602-member',
+      adminChannelId:'2010791619',adminLiffId:'2010791619-original'},credentialsConfigured:false,notifications:{}}}};
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-pinned'}})};
+  w.confirm=()=>true;
+  let drop=true;
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:current},request:async(action,payload)=>{
+    calls.push({action,requestId:payload.requestId,line:{...payload.line}});
+    if(action==='platform.shared-login.save'){
+      current={...current,version:current.version+1,line:{...current.line,...payload.line},
+        moduleLine:{membership:{...current.moduleLine.membership,
+          line:{...current.moduleLine.membership.line,...payload.line}}}};
+      if(drop){drop=false;throw Object.assign(Error('無法確認儲存結果'),{uncertain:true});}
+    }
+    return {tenant:current};
+  }});
+  const shared=d.querySelector('#merchant-businessLineSharedForm');
+  assert.ok(shared,'mounted merchant scope must show independent shared form');
+  assert.equal(shared.elements.adminLiffId.readOnly,false);
+  assert.equal(shared.querySelector('button[type=submit]').disabled,false);
+  shared.elements.adminLiffId.value='2010791619-new';
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>shared.textContent.includes('無法確認儲存結果'));
+  assert.equal(shared.querySelector('button[type=submit]').disabled,false,'uncertain result keeps replay accessible');
+  assert.equal(shared.elements.adminLiffId.disabled,true,'unknown outcome freezes the request snapshot');
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>shared.textContent.includes('已更新'));
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].requestId,calls[1].requestId);
+  assert.deepEqual(calls[0].line,calls[1].line);
+  assert.equal(shared.elements.adminLiffId.value,'2010791619-new');
+  assert.equal(shared.elements.adminLiffId.readOnly,false);
+  shared.elements.adminChannelId.value='2099999999';
+  shared.elements.adminLiffId.value='2099999999-wrong';
+  shared.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  assert.equal(calls.length,2,'untrusted replacement Channel must be blocked before network');
+  assert.match(shared.textContent,/目前環境的管理端登入 Channel/);
+  // Unlike the old combined save, a separate member LIFF write does not read
+  // the unsaved admin-channel edits from the shared form.
+  const member=d.querySelector('#merchant-businessLine-membership');
+  member.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>calls.length===3);
+  assert.equal(calls[2].action,'platform.line.save');
+  assert.equal(calls[2].line.adminChannelId,'2010791619');
+  assert.equal(calls[2].line.adminLiffId,'2010791619-new');
+ }finally{dom.window.close();}
+});
