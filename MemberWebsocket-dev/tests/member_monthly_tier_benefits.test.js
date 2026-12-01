@@ -20,8 +20,8 @@ test('Connection AC-002: monthly catalogue preserves labels, styles, privileges 
   const api = await loadCatalogue();
   // This is a catalogue consistency test, not a clock test. Avoid expiring
   // the fixture on the first day of a new calendar month.
-  const { currentTaipeiMonth } = await load();
-  const activeMonth = currentTaipeiMonth();
+  // loadCatalogue() installs a deterministic 2026-11 clock for this fixture.
+  const activeMonth = api.currentTaipeiMonth();
   const rows = {
     membership_tier_settings: [
       { tier_key: 'general', tier_label: ' 銅級自訂 ', style_key: 'rose', required_service_minutes: 0,
