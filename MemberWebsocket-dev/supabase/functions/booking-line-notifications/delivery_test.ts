@@ -964,3 +964,53 @@ Deno.test('AC-006: delegated member notifications never disclose friend phones i
     assert(JSON.stringify(admin).includes('0912345678'),title + ' admin must retain contact');
   }
 });
+
+
+Deno.test('AC-LINE-GENDER-010: actual LINE Flex shows sex and onsite female technician across recipient channels', () => {
+  const base = {
+    id: '10000000-0000-4000-8000-000000000001',
+    booking_id: '20000000-0000-4000-8000-000000000002',
+    recipient: 'U' + 'a'.repeat(32), attempt_count: 1,
+  };
+  for (const [channel, title] of [
+    ['admin','預約'], ['admin','修改預約'], ['member','預約申請'],
+    ['member','預約確認'], ['member','預約提醒'], ['frontdesk','預約'],
+    ['member','預約未通過'], ['admin','取消預約'],
+  ]) {
+    const message_text = [
+      '【' + title + '】','預約人：王小姐','日期：2026/12/02',
+      '時段：2026/12/02 10:00–11:00','預約人數：2 位',
+      '第一位預約','性別：男性','預約項目：肩頸30','預約技師：10技師',
+      '第二位預約','性別：女性','預約項目：身體60','預約技師：現場安排女技師',
+    ].join('\n');
+    const notice = buildBookingFlexMessage({...base,channel,message_text});
+    const rendered = collectComponents(notice.contents.body)
+      .filter(node => node.type === 'text').map(node => String(node.text)).join('|');
+    assert(rendered.includes('男性'),channel + ' ' + title + ': male sex label');
+    assert(rendered.includes('女性'),channel + ' ' + title + ': female sex label');
+    assert(rendered.includes('現場安排女技師'),channel + ' ' + title + ': female onsite assignment');
+    assert(rendered.includes('10技師'),channel + ' ' + title + ': specified technician unchanged');
+    if (channel === 'frontdesk') {
+      assert(rendered.includes('性別：女性'), 'frontdesk compact row includes gender');
+      assert(!rendered.includes('個別金額：'), 'frontdesk financial isolation remains');
+    }
+  }
+});
+
+Deno.test('AC-LINE-GENDER-011: LINE push preview includes first person's gender and onsite qualifier', () => {
+  const job = {id:'10000000-0000-4000-8000-000000000001',
+    booking_id:'20000000-0000-4000-8000-000000000002',
+    recipient:'U'+'a'.repeat(32),attempt_count:1,
+    message_text:['【預約提醒】','日期：2026/12/02','時段：10:00–11:00',
+      '第一位預約','性別：女性','預約項目：保養','預約技師：現場安排女技師'].join('\n')};
+  for (const channel of ['member','admin','frontdesk']) {
+    const notice = buildBookingFlexMessage({...job,channel});
+    assert(notice.altText.includes('性別：女性'),channel + ': push preview gender');
+    assert(notice.altText.includes('現場安排女技師'),channel + ': push preview assignment');
+  }
+  const unchanged = buildBookingFlexMessage({...job,channel:'member',
+    message_text:job.message_text.replace('性別：女性','性別：男性')
+      .replace('現場安排女技師','10技師')});
+  assert(!unchanged.altText.includes('現場安排女技師'),
+    'never claim onsite female when the notification specifies an assigned therapist');
+});
