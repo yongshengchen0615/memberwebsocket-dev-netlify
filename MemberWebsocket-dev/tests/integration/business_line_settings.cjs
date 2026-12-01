@@ -51,8 +51,8 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(d.querySelectorAll('#businessLineSharedForm').length,1,'shared identity must never be repeated for modules');
   assert.equal(shared.elements.adminChannelId.value,line.adminChannelId,'saved Channel must remain visible');
   assert.equal(shared.elements.adminLiffId.value,line.adminLiffId,'saved LIFF must remain visible');
-  assert.equal(shared.elements.adminChannelId.readOnly,true,'shared Login Channel remains immutable after setup');
-  assert.equal(shared.elements.adminLiffId.readOnly,true,'shared LIFF remains immutable after setup');
+  assert.equal(shared.elements.adminChannelId.readOnly,false,'saved common Channel can be revised to the pinned admin audience');
+  assert.equal(shared.elements.adminLiffId.readOnly,false,'saved common LIFF remains editable');
   assert.equal(points.elements.namedItem('adminChannelId'),null,'feature forms must not duplicate shared identity');
   assert.equal(d.querySelector('#businessLine-membership [name=memberChannelId]').value,line.memberChannelId);
   assert.equal(d.querySelector('[data-line-webhook="membership"]').open,true,'Webhook status should be expanded by default');
