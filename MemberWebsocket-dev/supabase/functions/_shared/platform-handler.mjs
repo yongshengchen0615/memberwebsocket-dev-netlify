@@ -344,7 +344,21 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const accepted=remote.ok||(remote.status===409&&Boolean(remote.headers.get('x-line-accepted-request-id')));
         const result={state:accepted?'accepted':'failed',status:remote.status,requestId:remote.headers.get('x-line-request-id')||''};
         const finish=await merchantWrite('platform_notification_test',{...args,p_result:result},workspace);if(finish.error)throw databaseError(finish.error);
-        if(!accepted)throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED','LINE 未接收測試通知。請確認已加入該官方帳號好友、Channel 位於相同 Provider，並檢查訊息額度。');
+        if(!accepted){
+          if(remote.status===400){
+            // Classify only a known recipient rejection. Never forward LINE's raw body or user ID to the client.
+            const lineError=await remote.json().catch(()=>null);
+            const recipientField=Array.isArray(lineError?.details) && lineError.details.some(detail =>
+              /^(to|recipient|destination)$/i.test(String(detail?.property||'')));
+            const recipientMessage=/(?:invalid|unknown|not found).{0,40}(?:user|recipient)|(?:user|recipient).{0,40}(?:invalid|unknown|not found)/i.test(String(lineError?.message||''));
+            if(recipientField || recipientMessage)throw new PlatformError(400,'LINE_TEST_RECIPIENT_INVALID',
+              'LINE 無法識別本次測試的收件者。測試訊息會傳給目前登入的管理員；若管理端 LINE Login 與通知官方帳號屬不同 Provider，兩者的 User ID 不可直接共用。請改用同 Provider 的測試登入身分，或先為通知官方帳號建立經驗證的接收者綁定。');
+            throw new PlatformError(400,'LINE_NOTIFICATION_FAILED',
+              'LINE API 拒絕測試通知（400）。請確認通知官方帳號、收件者 LINE Provider 與好友狀態，並檢查 Messaging API 設定。');
+          }
+          throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED',
+            'LINE 未接收測試通知。請確認已加入該官方帳號好友、Channel 位於相同 Provider，並檢查訊息額度。');
+        }
         return json({ok:true,data:result});
       }
       if (body.action === 'platform.notifications.save') {
