@@ -14,7 +14,14 @@ test('AC-TIER-006: PG17 disables saved rank privileges without erasing them and 
  try{
   const tenant=await h.approve('U'+'2'.repeat(32),'tier-perks-'+id());
   const s=sql(tenant.runtime_schema);
+  // The real release has already installed booking price/type compatibility before
+  // tier provisioning. Reproduce those dependencies instead of mocking installers.
   for(const file of [
+   '20261105044538_booking_item_price_publishing.sql',
+   '20261105063730_booking_immediate_price_publication_status.sql',
+   '20261130094852_booking_price_metadata_update_guard.sql',
+   '20261130095113_booking_type_rename_participant_snapshot_compat.sql',
+   '20261130095641_booking_price_quote_conflict_precedence.sql',
    '20261129102000_tier_privileges.sql',
    '20261129143000_tier_booking_window_independent.sql',
    '20261130062000_tier_min_online_booking_days.sql',
