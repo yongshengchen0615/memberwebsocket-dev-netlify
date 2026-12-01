@@ -335,7 +335,7 @@
     if (view.feature === 'calendar') return; // There is no calendar push event yet.
     const details = node('details'); details.open=true;details.append(node('summary','本功能通知接收用途（需要時設定）'));
     const purposeHelp = {membership:'會員加入與權益',points:'集點與兌換',events:'活動與票券',booking:'預約狀態'}[view.feature];
-    details.append(node('p',purposeHelp + '通知請直接輸入 LINE 官方帳號 Messaging API Channel ID 與完整 Channel access token。官方帳號與登入 Channel 須屬於相同 LINE Provider；預約管理通知僅送給商家已授權管理員。'));
+    details.append(node('p',purposeHelp + '通知請直接輸入 LINE 官方帳號 Messaging API Channel ID 與完整 Channel access token。若會員通知與會員 LIFF 連動，兩者必須屬於相同 LINE Provider。不要為了通知帳號而更換共用管理端登入 Channel。「傳送測試給我」使用目前登入管理員的 User ID；若通知官方帳號與管理端登入不屬於相同 Provider，LINE 可能拒絕此收件者。必須為各通知官方帳號驗證對應收件者，不能把 Token 驗證成功視為訊息已送達。'));
     for (const purpose of view.feature === 'booking' ? ['admin','member'] : ['member']) {
       const form = node('form'); form.noValidate=true;form.id = domId('notification-' + view.feature + '-' + purpose);
       form.append(node('h3',purpose === 'admin' ? '管理員接收通知' : '會員接收通知'));
