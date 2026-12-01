@@ -81,6 +81,15 @@
     if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});revoke(error);throw error;}
     if(epoch!==generation)throw {stale:true};return body.data;
   }
+  function noticeDraftChanged(view, route) {
+    const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose];
+    const mode=route.disabled.checked?'disabled':'custom';
+    // The secret is deliberately write-only. A nonempty replacement is a real
+    // change; an empty secret preserves the previously encrypted credential.
+    if(route.token.value.trim())return true;
+    if(!saved || saved.mode!==mode)return true;
+    return mode==='custom' && route.channel.value.trim()!==(saved.channelId||'');
+  }
   function lock() {
     for (const view of views.values()) {
       const blocked = saving || pendingOperation();
@@ -97,7 +106,8 @@
       for (const route of view.routes?.values() || []) {
         for (const input of route.form.querySelectorAll('input,select,button')) input.disabled = blocked;
         if (!saving && route.pending && route.save) route.save.disabled = false;
-        route.test.disabled = blocked || route.dirty || tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose]?.mode === 'disabled';
+        const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose];
+        route.test.disabled = blocked || route.dirty || !saved || saved.mode === 'disabled';
         route.test.title = route.dirty ? (route.purpose === 'admin' ? '請先按「一起儲存登入與管理員通知設定」，確認儲存成功後再傳送測試。' : '請先儲存本用途通知設定後再傳送測試。') : '';
         if (!saving && route.testPending) route.test.disabled = false;
         route.test.textContent = route.testPending ? '重試相同測試操作' : '傳送測試給我';
@@ -148,8 +158,12 @@
       input.readOnly=false;
     }
     normalizeShared();
+    const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
+    const savedChannel=tenant.line?.adminChannelId||'';
     shared.status.textContent=tenant.line?.adminChannelId && tenant.line?.adminLiffId
-      ? '共用設定已儲存，可修改並獨立儲存。跨 Channel 變更必須符合本站目前有效的管理端登入 Channel；登入憑證不會因儲存而切換。'
+      ? '目前顯示伺服器已儲存的商家登入設定（資料版本 '+tenant.version+'）。修改後須按「一起儲存」並看到伺服器核對成功；本訊息不表示本次修改已送出。'
+        +(configuredChannel && savedChannel!==configuredChannel
+          ? ' 注意：商家原有 Login Channel '+savedChannel+' 與目前全站登入 Channel '+configuredChannel+' 不同；修改登入 LIFF 須使用全站 Channel，但單獨修改管理員通知不必變更原登入資料。':'')
       : '尚未設定商家共用登入資料；請輸入目前環境的管理端 Login Channel 及相符 LIFF。';
     lock();
   }
@@ -279,30 +293,54 @@
     const adminRoute=views.get('booking')?.routes?.get('admin');
     if(!shared.pending){
       normalizeShared();
-      if(!validForm(shared.form))return;
-      if(adminRoute?.dirty && !validForm(adminRoute.form))return;
       const line={adminChannelId:shared.form.elements.adminChannelId.value.trim(),
         adminLiffId:shared.form.elements.adminLiffId.value.trim()};
-      const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
-      if(configuredChannel && line.adminChannelId!==configuredChannel){
-        shared.status.textContent='目前環境的管理端登入 Channel 為 '+configuredChannel+'。請使用此 Channel；更換全站 Channel 須由平台先完成部署與登入驗證。';
-        return;
-      }
       const changed=tenant.line?.adminChannelId!==line.adminChannelId
         || tenant.line?.adminLiffId!==line.adminLiffId;
+      // Existing merchants may have a historical Login Channel that differs
+      // from the deployment-pinned verifier. A notice-only edit must not force
+      // them to migrate or rewrite their sign-in identity.
+      if(changed && !validForm(shared.form)){
+        shared.status.textContent='登入欄位未通過格式或 Channel／LIFF 對應檢查；尚未提交，資料庫沒有變更。';
+        return;
+      }
+      if(adminRoute?.dirty && !validForm(adminRoute.form)){
+        shared.status.textContent='管理員通知 Channel 或 Token 尚未填寫正確；尚未提交，資料庫沒有變更。';
+        adminRoute.status.textContent=shared.status.textContent;
+        return;
+      }
+      if(!changed && !adminRoute?.dirty){
+        await load(true);
+        if(epoch===generation && shared)shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
+        return;
+      }
+      const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
+      if(changed && configuredChannel && line.adminChannelId!==configuredChannel){
+        shared.status.textContent='登入設定未儲存：目前登入驗證使用 Channel '+configuredChannel+'，但你輸入的是 '+line.adminChannelId+'。這次未向後端送出寫入，請改用本站管理端 Channel 及同屬該 Channel 的 LIFF ID；僅修改通知時則不需要更換登入設定。';
+        return;
+      }
       if(changed && !window.confirm('確定修改商家共用登入資料？這只會更新商家設定，不會切換全站管理端 LINE 登入。請先確認新 LIFF 所屬 Channel 與 LINE Developers Endpoint URL。'))return;
       const notice=adminRoute?.dirty?{
         mode:adminRoute.disabled.checked?'disabled':'custom',
         messagingChannelId:adminRoute.disabled.checked?'':adminRoute.channel.value.trim(),
         channelAccessToken:adminRoute.disabled.checked?'':adminRoute.token.value.trim()
       }:null;
-      shared.pending={expectedVersion:tenant.version,requestId:crypto.randomUUID(),line,...(notice?{notification:notice}:{})};
+      shared.pending={expectedVersion:tenant.version,requestId:crypto.randomUUID(),line,
+        noticeOnly:!changed && Boolean(notice),...(notice?{notification:notice}:{})};
     }
     saving=true;lock();shared.status.textContent='正在驗證並儲存設定…';
     try{
-      const combined=Boolean(shared.pending.notification);
       const saved=shared.pending;
-      await request(combined?'platform.shared-login-notification.save':'platform.shared-login.save',saved);
+      const combined=Boolean(saved.notification);
+      const noticeOnly=saved.noticeOnly===true;
+      const action=noticeOnly?'platform.notifications.save':combined?'platform.shared-login-notification.save':'platform.shared-login.save';
+      const payload=noticeOnly?{
+        feature:'booking',purpose:'admin',mode:saved.notification.mode,
+        messagingChannelId:saved.notification.messagingChannelId,
+        channelAccessToken:saved.notification.channelAccessToken,
+        expectedVersion:saved.expectedVersion,requestId:saved.requestId
+      }:saved;
+      await request(action,payload);
       // Always read the real server snapshot before reporting success; the
       // previous reload path mistakenly kept locally dirty shared inputs.
       const readback=await request('platform.application.bootstrap');
@@ -445,12 +483,19 @@
         form.append(summary,save,test,status);
         form.addEventListener('submit',event=>void saveNotification(view,route,event));
       }
-      form.addEventListener('input',()=>{route.dirty=true;
+      form.addEventListener('input',()=>{
         channel.required=!disabled.checked;
         const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
         token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
         if(disabled.checked)token.value='';
-        status.textContent=purpose==='admin'?'管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。':'本用途有尚未儲存的設定，請先儲存後傳送測試。';lock();});
+        route.dirty=noticeDraftChanged(view,route);
+        status.textContent=route.dirty
+          ? purpose==='admin'
+            ? '管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。'
+            : '本用途有尚未儲存的設定，請先儲存後傳送測試。'
+          : '目前通知欄位與伺服器已儲存的設定一致，可直接傳送測試。';
+        lock();
+      });
       view.routes.set(purpose,route);details.append(form);
     }
     view.section.append(details);
