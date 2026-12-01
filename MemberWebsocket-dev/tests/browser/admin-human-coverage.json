@@ -131,9 +131,10 @@
     {
       "id": "member.05",
       "module": "member",
-      "name": "銅銀金白金各級門檻、卡面與四項階級特權及公開開關集中設定，儲存後重載且不同階級不混用",
+      "name": "銅銀金白金各級門檻、卡面及階級特權；商家關閉階級時管理端分頁與表單隱藏且不得儲存，重新啟用恢復原設定。",
       "cases": [
         "MEMBER_TIERS",
+        "AC-TIER-005",
         "RUNNER_ADMIN_TIER_EDITOR_JOURNEY"
       ]
     },
