@@ -70,7 +70,11 @@ BEGIN
  SELECT * INTO current_tenant FROM platform_private.tenants WHERE id=p_tenant_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_TENANT_NOT_FOUND'; END IF;
  IF current_tenant.version<>p_expected_version THEN RAISE EXCEPTION 'PLATFORM_CONFLICT'; END IF;
- v_grants:=p_features||jsonb_build_object('frontdesk',coalesce(p_features->>'frontdesk'='true',false));
+ -- Some legacy tenants keep eight feature keys. Preserve their CHECK shape;
+ -- merchants already migrated to frontdesk retain that ninth key.
+ v_grants:=CASE WHEN current_tenant.features ? 'frontdesk'
+   THEN p_features||jsonb_build_object('frontdesk',coalesce(p_features->>'frontdesk'='true',false))
+   ELSE p_features END;
  v_revoked:=(coalesce(current_tenant.features->>'frontdesk'='true',false) AND v_grants->>'frontdesk'='false')
   OR (current_tenant.features->>'booking'='true' AND v_grants->>'booking'='false');
  UPDATE platform_private.tenants
