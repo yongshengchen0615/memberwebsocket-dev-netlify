@@ -5,6 +5,9 @@ do $frontdesk_line_edit$
 declare
   admin_def text;
   apply_def text;
+  staff_def text;
+  old_oa_marker text := '''reviewedAt'',s.reviewed_at);';
+  new_oa_marker text := '''reviewedAt'',s.reviewed_at,''oaVerified'',s.oa_verified_at is not null);';
   old_login_guard text := 'if cfg->>''loginChannelId'' is not null and (cfg->>''loginChannelId'' is distinct from p_body->>''loginChannelId'' or cfg->>''liffId'' is distinct from p_body->>''liffId'') then raise exception ''PLATFORM_IMMUTABLE_IDENTITY'';end if;';
   old_messaging_guard text := 'if cfg->>''messagingChannelId'' is not null and cfg->>''messagingChannelId'' is distinct from p_body->>''messagingChannelId''' || E'\n   ' ||
     'and exists(select 1 from platform_private.frontdesk_staff where tenant_id=t.id) then raise exception ''PLATFORM_IMMUTABLE_IDENTITY'';end if;';
@@ -103,6 +106,17 @@ $route$||original_route||$route$
   end if;
   apply_def:=replace(apply_def,old_apply,new_apply);
   execute apply_def;
+
+  -- Expose only the boolean proof status; never reveal an OA token or user secret.
+  -- Pending users must be able to distinguish a new-channel re-verification
+  -- from an ordinary already-verified application awaiting manager review.
+  select pg_get_functiondef('platform_private.frontdesk_staff_json(platform_private.frontdesk_staff)'::regprocedure)
+    into strict staff_def;
+  if position(old_oa_marker in staff_def)=0 then
+    raise exception 'FRONTDESK_LINE_EDIT_STAFF_PROJECTION_DRIFT';
+  end if;
+  staff_def:=replace(staff_def,old_oa_marker,new_oa_marker);
+  execute staff_def;
 end $frontdesk_line_edit$;
 
 -- Existing function owner, SECURITY INVOKER behavior and service-role-only
