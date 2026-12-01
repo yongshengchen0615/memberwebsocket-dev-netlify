@@ -22,7 +22,16 @@ const fixtureScript = [
   "    heading.textContent = '預約 ' + status + ' ' + index;",
   "    const details = document.createElement('p');",
   "    details.textContent = '預約明細 ' + index;",
-  "    card.append(heading, details);",
+  "    const totals = document.createElement('div');",
+  "    totals.className = 'member-booking-format-totals';",
+  "    totals.textContent = '總服務時間 60 分鐘／總金額 NT$1,100';",
+  "    const actions = document.createElement('div');",
+  "    actions.className = 'booking-actions';",
+  "    const editButton = document.createElement('button');",
+  "    editButton.type = 'button';",
+  "    editButton.textContent = '修改預約';",
+  "    actions.append(editButton);",
+  "    card.append(heading, details, totals, actions);",
   "    return card;",
   "  }));",
   "  window.BookingMemberUI.organizeBookingHistory();",
@@ -130,4 +139,47 @@ test('selected-scope runner executes every booking history tab and rejects a wro
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('passed');
   await page.locator('#bookingHistoryTab-completed .booking-history-tab-count').evaluate(node => node.textContent='99 筆');
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('failed');
+});
+
+test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignore action buttons', async ({ browser }) => {
+  // Device emulation enables a real Chromium touch input path, not a JS .click() simulation.
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+  });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', (route) => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const cards = page.locator('#bookingHistoryPanel-reserved .booking-item');
+    await expect(cards).toHaveCount(3);
+    const first = cards.first();
+    const second = cards.nth(1);
+    const firstHeader = first.locator(':scope > .booking-item-top > button.booking-history-toggle');
+    const secondHeader = second.locator(':scope > .booking-item-top > button.booking-history-toggle');
+    const secondTotals = second.locator(':scope > .member-booking-format-totals > button.booking-history-toggle');
+
+    await expect(firstHeader).toHaveAttribute('aria-expanded', 'false');
+    await firstHeader.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(firstHeader).toHaveAttribute('aria-expanded', 'true');
+    await expect(first.locator(':scope > p').first()).toBeVisible();
+
+    await secondHeader.tap();
+    await expect(first).not.toHaveClass(/is-expanded/);
+    await expect(second).toHaveClass(/is-expanded/);
+    await expect(secondTotals).toHaveAttribute('aria-expanded', 'true');
+
+    await second.locator('.booking-actions button').tap();
+    await expect(second).toHaveClass(/is-expanded/);
+    await secondTotals.tap();
+    await expect(second).not.toHaveClass(/is-expanded/);
+
+    await secondHeader.focus();
+    await secondHeader.press('Enter');
+    await expect(second).toHaveClass(/is-expanded/);
+    await secondHeader.press('Space');
+    await expect(second).not.toHaveClass(/is-expanded/);
+  } finally {
+    await context.close();
+  }
 });
