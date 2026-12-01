@@ -7,7 +7,8 @@
     calendar: ['calendar', '活動日曆', 'calendar', 'calendarLiffId'],
     booking: ['booking', '預約', 'booking', 'bookingLiffId'],
   };
-  // Login identity belongs to the business; LIFF and notification routes belong to each feature.
+  // The shared admin panel displays the booking admin-notification route.
+  // Auth and notification credentials continue to use separate, protected writes.
   const businessLogin = {
     adminChannelId: '商家管理端 Login Channel ID',
     adminLiffId: '商家管理端 LIFF ID',
@@ -30,7 +31,7 @@
   function discard(view) {
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
-    for(const route of view.routes?.values()||[]){route.pending=null;route.testPending=null;route.dirty=false;}
+    for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.testPending=null;route.dirty=false;}
     view.section.remove();
   }
   function clear() {
@@ -180,6 +181,23 @@
       form.addEventListener('submit',event=>void saveShared(event));
     }
     if(shared.section.parentElement!==container)container.prepend(shared.section);
+    // Keep the existing booking/admin notification route, credentials and API.
+    // Reparent its single form next to the common Login fields; do not duplicate
+    // the sensitive Token input or expose it in the Login request.
+    const adminRoute=views.get('booking')?.routes?.get('admin');
+    if(adminRoute){
+      if(!shared.adminNotice){
+        const panel=node('div','','business-shared-admin-notifications');
+        panel.dataset.sharedAdminNotifications='true';
+        panel.append(node('h3','管理員接收通知'),
+          node('p','管理員通知與共用登入顯示在同一區塊，儲存與驗證分開執行。修改通知 Channel 不會更改登入 Channel；原 Token 已加密保存，未更換 Channel 可留空保留。'));
+        shared.section.append(panel);shared.adminNotice=panel;
+      }
+      if(adminRoute.form.parentElement!==shared.adminNotice)
+        shared.adminNotice.append(adminRoute.form);
+    }else if(shared.adminNotice){
+      shared.adminNotice.remove();shared.adminNotice=null;
+    }
     updateShared();
   }
   function validForm(form) {
@@ -215,7 +233,8 @@
         route.token.value = '';
       }
       route.fields.hidden = false; // Keep the configured Channel visible even when notifications are disabled.
-      route.channel.required = route.token.required = !route.disabled.checked;
+      route.channel.required = !route.disabled.checked;
+      route.token.required = !route.disabled.checked && !(saved?.mode === 'custom' && saved.channelId === route.channel.value);
       route.summary.textContent = saved?.mode === 'disabled' ? '已停用：此用途不發送通知。'
         : saved?.mode === 'custom' ? '已驗證獨立 Channel ' + saved.channelId + '；Token 已加密保存。'
         : (tenant.moduleLine?.[view.feature]?.credentialsConfigured || tenant.credentialsConfigured) ? '原設定沿用本功能官方帳號。要更換通知帳號，請輸入 Channel ID 及完整 Token。' : '尚未設定通知官方帳號，請輸入 Channel ID 及完整 Token。';
@@ -394,7 +413,9 @@
       test.onclick=()=>void testNotification(view,route);
       form.append(summary,save,test,status);form.addEventListener('submit',event=>void saveNotification(view,route,event));
       form.addEventListener('input',()=>{route.dirty=true;
-        channel.required=token.required=!disabled.checked;
+        channel.required=!disabled.checked;
+        const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
+        token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
         if(disabled.checked)token.value='';
         status.textContent='本用途有尚未儲存的設定。';lock();});
       view.routes.set(purpose,route);details.append(form);
