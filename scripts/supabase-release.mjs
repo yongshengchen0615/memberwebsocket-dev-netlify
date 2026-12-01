@@ -142,6 +142,10 @@ ${plan.migrations.map(m => 'DO ' + dollar(`BEGIN
       VALUES (${literal(m.version)},${literal(m.filename)},${literal(m.checksum)},${literal(sha)});
   END IF;
 END`, 'release_apply') + ';').join('\n')}
+-- Always synchronize the Data API signature cache, including releases whose
+-- migrations were already recorded. NOTIFY is delivered only on COMMIT; a
+-- failed migration cannot advertise a schema that was rolled back.
+NOTIFY pgrst, 'reload schema';
 COMMIT;`;
 }
 
