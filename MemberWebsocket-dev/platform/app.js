@@ -697,11 +697,16 @@
   grantForm.addEventListener('change',()=>{grantPending=null;});
   grantForm.addEventListener('submit',async event=>{
     event.preventDefault();if(!grantTenant)return;
-    if(!grantPending)grantPending={
-      tenantId:grantTenant.id,expectedVersion:grantTenant.version,requestId:crypto.randomUUID(),
-      features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)])),
-      entitlements:readGrantEntitlements(),
-    };
+    if(!grantPending){
+      const proposed=readGrantEntitlements();
+      const baseline=grantTenant.entitlements||defaultEntitlements;
+      const entitlementsChanged=JSON.stringify(proposed)!==JSON.stringify(baseline);
+      grantPending={
+        tenantId:grantTenant.id,expectedVersion:grantTenant.version,requestId:crypto.randomUUID(),
+        features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)])),
+        ...(entitlementsChanged?{entitlements:proposed}:{}),
+      };
+    }
     el('saveGrant').disabled=true;el('grantMessage').textContent='正在儲存授權…';
     try{
       const result=await request('platform.tenant.features.save',grantPending);
