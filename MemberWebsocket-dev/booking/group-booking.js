@@ -20,6 +20,7 @@
     participantNotes: [],
     services: [],
     serviceTypeRewards: [],
+    serviceTypeOrder: [],
     primaryItems: [],
     extras: [],
     storeServiceMinutes: DEFAULT_STORE_SERVICE_MINUTES,
@@ -53,6 +54,7 @@
         : DEFAULT_STORE_SERVICE_MINUTES;
       state.services = Array.isArray(base.services) ? base.services.filter((item) => item.serviceId !== STORE_SERVICE_ID) : [];
       state.serviceTypeRewards = Array.isArray(base.settings?.serviceTypeRewards) ? base.settings.serviceTypeRewards : [];
+      state.serviceTypeOrder = Array.isArray(base.settings?.serviceTypes) ? base.settings.serviceTypes : [];
       state.bookingGroups = new Map(Object.entries(group.bookingGroups || {}));
       ensureParticipantCount(true);
       base.settings = {
@@ -497,7 +499,12 @@
       group.entries.push(entry);
     }
 
-    for (const group of groups.values()) {
+    const configuredTypeOrder = typeof state === 'object' ? state.serviceTypeOrder : [];
+    const sortTypes = window.BookingServicePriceSort?.sortGroupsByType;
+    const visibleGroups = typeof sortTypes === 'function'
+      ? sortTypes(Array.from(groups.values()), configuredTypeOrder)
+      : Array.from(groups.values());
+    for (const group of visibleGroups) {
       const section = document.createElement('section');
       const colorSlot = window.BookingServiceTypeColor.slot(group.label);
       section.className = `service-info service-type-group service-type-color-${colorSlot}`;
