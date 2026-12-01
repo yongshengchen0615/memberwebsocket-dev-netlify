@@ -1,7 +1,5 @@
 -- Merchant feature switches stay in features; entitlement limits are separate.
 -- Null limit means unlimited for existing tenants. No historical member data changes.
-BEGIN;
-
 CREATE OR REPLACE FUNCTION platform_private.valid_entitlements(p jsonb)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
 DECLARE k text; tier_count integer; distinct_count integer;
@@ -109,4 +107,3 @@ REVOKE ALL ON FUNCTION public.platform_update_tenant_feature_entitlements(text,u
   FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_update_tenant_feature_entitlements(text,uuid,integer,jsonb,jsonb,uuid,text)
   TO service_role;
-COMMIT;
