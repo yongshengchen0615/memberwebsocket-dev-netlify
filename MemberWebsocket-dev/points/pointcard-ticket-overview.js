@@ -8,6 +8,7 @@
     config: null,
     idToken: '',
     snapshot: null,
+    activeCardId: '',
     selected: new Set(),
     busy: false,
     initialized: false,
@@ -188,7 +189,7 @@
       overview = document.createElement('div');
       overview.className = 'ticket-overview-extension';
       overview.dataset.allTicketOverview = 'true';
-      overview.innerHTML = '<div class="ticket-overview-toolbar"><div class="ticket-overview-selection"><strong data-ticket-selection>尚未選擇票券</strong><small data-ticket-selection-hint>所有集點卡兌換節點都會顯示；點數不足的票券無法勾選。</small></div><button class="ticket-overview-use" type="button" disabled>使用已選票券</button></div><div class="ticket-overview-error" data-ticket-error hidden></div><div class="ticket-overview-groups"></div>';
+      overview.innerHTML = '<div class="ticket-overview-toolbar"><div class="ticket-overview-selection"><strong data-ticket-selection>尚未選擇票券</strong><small data-ticket-selection-hint>本張集點卡的兌換節點會顯示於下方；點數不足的票券無法勾選。</small></div><button class="ticket-overview-use" type="button" disabled>使用已選票券</button></div><div class="ticket-overview-error" data-ticket-error hidden></div><div class="ticket-overview-groups"></div>';
       root.append(overview);
       overview.addEventListener('change', handleSelectionChange);
     }
@@ -416,7 +417,7 @@
     if (!ticketSummary) return;
     ticketSummary.textContent = totalNodes
       ? `共 ${totalNodes} 個票券節點・目前 ${currentlyUsable} 個可使用・單次使用 ${redemptionLimitLabel()}`
-      : '目前所有集點卡都尚未設定票券節點。';
+      : '此集點卡尚未設定票券節點。';
   }
 
   function createLotteryPrizeOpportunities(offer) {
@@ -456,7 +457,11 @@
   function render() {
     if (!state.snapshot || !ensureUi() || !groups) return;
 
-    const grouped = offersByCard(state.snapshot);
+    // The selected card tab owns the ticket page; never display other cards' rewards.
+    // Before the first tab event, match the same initial card chosen by points/app.js.
+    const activeId = String(state.activeCardId || state.snapshot.cards?.[0]?.cardId || '');
+    const grouped = offersByCard(state.snapshot).filter(({ card }) =>
+      String(card.cardId || '') === activeId);
     const selectableIds = new Set(
       grouped.flatMap((entry) => entry.offers.filter((offer) => offer.baseCanUse).map((offer) => offer.ticketId))
     );
@@ -482,7 +487,7 @@
     if (!totalNodes) {
       const empty = document.createElement('div');
       empty.className = 'ticket-empty';
-      empty.innerHTML = '<span aria-hidden="true">○</span><p>目前所有集點卡都尚未設定票券節點。</p>';
+      empty.innerHTML = '<span aria-hidden="true">○</span><p>此集點卡尚未設定票券節點。</p>';
       groups.append(empty);
       updateSelection();
       return;
@@ -648,7 +653,7 @@
     if (selectionHint) {
       selectionHint.textContent = count
         ? `預計扣點：${spendSummaryText(tickets)}`
-        : '所有節點都會顯示；點數不足或目前不可用的票券會鎖定，不能勾選。';
+        : '本張集點卡的票券節點會顯示於下方；點數不足或目前不可用的票券不能勾選。';
     }
     if (useButton) {
       useButton.disabled = state.busy || count === 0;
@@ -974,6 +979,23 @@
       }
     } else if (wasOpen) applyLiveLocationState();
   }
+
+  // Keep this view in sync with the card tab, rather than the full bootstrap list.
+  window.addEventListener('pointcard:active-changed', (event) => {
+    const nextCardId = String(event?.detail?.cardId || '');
+    if (state.activeCardId === nextCardId) return;
+    state.activeCardId = nextCardId;
+    // Do not invalidate the source ticket IDs halfway through a submitted redemption.
+    if (!state.initialized || !state.snapshot || state.busy) return;
+    const modal = document.getElementById('ticketBatchModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      stopLiveLocation();
+      modal.classList.add('hidden');
+    }
+    state.selected.clear();
+    overviewError('');
+    render();
+  });
 
   window.addEventListener('pagehide', stopLiveLocation);
   document.addEventListener('visibilitychange', () => {
