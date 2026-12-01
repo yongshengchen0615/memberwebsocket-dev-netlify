@@ -229,14 +229,23 @@
   function applyBookingCardAccordionState(card, expanded) {
     if (!card) return;
     const top = card.querySelector(':scope > .booking-item-top');
+    const totals = card.querySelector(':scope > .member-booking-format-totals');
     card.classList.add('booking-history-collapsible');
     card.classList.toggle('is-expanded', expanded);
     card.dataset.bookingExpanded = expanded ? '1' : '0';
-    if (top) {
-      top.setAttribute('role', 'button');
-      top.setAttribute('tabindex', '0');
-      top.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      top.setAttribute('aria-label', expanded ? '收合預約詳細資料' : '展開預約詳細資料');
+    // Use native buttons for reliable tap/click activation in mobile LINE WebViews.
+    // Keep these buttons inside the summary surfaces, never over booking actions.
+    for (const surface of [top, totals]) {
+      if (!surface) continue;
+      let toggle = surface.querySelector(':scope > .booking-history-toggle');
+      if (!toggle) {
+        toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'booking-history-toggle';
+        surface.appendChild(toggle);
+      }
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.setAttribute('aria-label', expanded ? '收合預約詳細資料' : '展開預約詳細資料');
     }
   }
 
@@ -266,20 +275,19 @@
 
   function handleBookingHistoryClick(event) {
     if (!(event.target instanceof Element)) return;
+    // Check our own buttons before excluding unrelated actions; one click
+    // must toggle exactly once, including native keyboard activation.
+    const toggle = event.target.closest('button.booking-history-toggle');
+    if (toggle) {
+      const card = toggle.closest('.booking-item[data-booking-id]');
+      if (card) toggleBookingCard(card);
+      return;
+    }
     if (event.target.closest('button, a, input, select, textarea, label')) return;
     const summarySurface = event.target.closest('.booking-item-top, .member-booking-format-totals');
     if (!summarySurface) return;
     const card = summarySurface.closest('.booking-item[data-booking-id]');
     if (!card) return;
-    toggleBookingCard(card);
-  }
-
-  function handleBookingHistoryKeydown(event) {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    if (!(event.target instanceof Element) || !event.target.matches('.booking-item-top[role="button"]')) return;
-    const card = event.target.closest('.booking-item[data-booking-id]');
-    if (!card) return;
-    event.preventDefault();
     toggleBookingCard(card);
   }
 
@@ -319,7 +327,6 @@
     bookingList.addEventListener('click', handleBookingTabClick);
     bookingList.addEventListener('keydown', handleBookingTabKeydown);
     bookingList.addEventListener('click', handleBookingHistoryClick);
-    bookingList.addEventListener('keydown', handleBookingHistoryKeydown);
   }
 
   window.BookingMemberUI = Object.freeze({
@@ -403,7 +410,6 @@
       bookingList.removeEventListener('click', handleBookingTabClick);
       bookingList.removeEventListener('keydown', handleBookingTabKeydown);
       bookingList.removeEventListener('click', handleBookingHistoryClick);
-      bookingList.removeEventListener('keydown', handleBookingHistoryKeydown);
     }
   });
 })();
