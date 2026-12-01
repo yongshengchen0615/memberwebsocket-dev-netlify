@@ -636,6 +636,26 @@
   account.append(identity,node('p','審核狀態：'+(state||'尚未取得使用資格')));
   if(person.status==='pending'){
    showProgress(2);
+   if(person.oaVerified===false){
+    account.append(node('p','櫃檯通知官方帳號已更新，或尚未完成官方帳號驗證。請從目前櫃檯官方帳號的一對一聊天室重新驗證，通過後再請管理員審核。'));
+    const b=node('button','重新驗證櫃檯官方帳號');b.type='button';b.className='frontdesk-primary';
+    b.onclick=async()=>{
+     if(busy)return;
+     lock(true);
+     const finishFeedback=window.AsyncActionFeedback?.begin('正在重新驗證櫃檯官方帳號…');
+     try{
+      const result=await request('frontdesk.apply');
+      const delivery=await sendFrontdeskApplicationFromCurrentChat(result.staff);
+      await load();
+      status.textContent=delivery==='sent'?'已完成官方帳號驗證並送出訊息，請等待管理員重新審核。':
+       '已完成官方帳號驗證，請聯絡管理員確認新的申請狀態。';
+     }catch(error){failure(error);}
+     finally{finishFeedback?.();lock(false);}
+    };
+    account.append(b);
+    status.textContent='請重新驗證櫃檯官方帳號。';
+    return;
+   }
    account.append(node('p','申請已送出。請商家管理員前往「LINE 設定 → 預約 → 櫃檯官方帳號與人員權限」核准資格。核准前無法收通知或操作預約。'));
    account.append(node('p','自動送訊僅支援從商家 LINE 官方帳號一對一聊天室開啟、且已授權 chat_message.write 的 LIFF；從其他聊天或瀏覽器開啟時，無法指定官方帳號為收件者。'));
    status.textContent='資格審核中，可以按「重新整理」查看結果。';return;

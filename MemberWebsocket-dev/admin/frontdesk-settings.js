@@ -304,7 +304,7 @@
       overview.append(node('strong', cfg.enabled === false ? '櫃檯入口已停用' :
         hasSettings ? '櫃檯已設定 LINE 入口' : '尚待完成櫃檯設定'));
       overview.append(node('p', cfg.enabled === false ? '此商家的櫃檯服務目前已停用，請檢查下方通知設定。' :
-        hasSettings ? '登入與通知資料已設定。你可以檢查設定；人員申請與權限請切換至獨立分頁。' :
+        hasSettings ? 'LINE 設定已儲存，可在下方修改。更換登入或通知 Channel 將要求櫃檯人員重新完成相關驗證。' :
         '先完成 LINE 登入與官方帳號設定，再審核櫃檯人員的使用申請。'));
       content.append(overview);
       const form = node('form', '', 'frontdesk-config-form');
@@ -314,10 +314,8 @@
       const entry = node('div', '', 'business-line-fields');
       const liff = field('liffId', '櫃檯 LIFF ID／入口網址', '可貼入 LIFF ID 或網址。取得位置：LINE Developers → LINE Login Channel → LIFF。', cfg.liffId || '');
       const channel = field('loginChannelId', '登入 Channel ID', '在 LINE Developers → LINE Login Channel → Basic settings 查看；貼入 LIFF 網址可自動帶入。', cfg.loginChannelId || '');
-      if (cfg.liffId) {
-        liff.input.readOnly = true;
-        channel.input.readOnly = true;
-      }
+      // A saved LIFF is editable. The server validates ownership, version and
+      // staff access before applying a change to the frontdesk identity.
       const normalizeLiff = () => {
         const raw = liff.input.value.trim();
         const match = /^(?:https:\/\/liff\.line\.me\/)?(\d{5,30}-[A-Za-z0-9_-]+)\/?$/.exec(raw);
@@ -368,7 +366,7 @@
         'LINE Official Account Manager → 設定 → Messaging API；也可在 LINE Developers → Messaging API Channel → Basic settings 查看。',
         cfg.messagingChannelId || '');
       const token = field('channelAccessToken', '通知用 Channel access token',
-        'LINE Developers → Messaging API Channel → Messaging API → Channel access token。安全儲存不回顯；啟用設定時須重新貼入完整 Token。',
+        'LINE Developers → Messaging API Channel → Messaging API → Channel access token。既有有效設定可留空保留；更換任一 Channel 或重新啟用時須提供完整 Token。',
         '', cfg.enabled !== false);
       noticeFields.append(messaging.wrap, token.wrap);
       notifications.append(noticeFields);
@@ -384,11 +382,16 @@
       saveButton.type = 'submit';
       form.append(notifications, saveButton);
       function toggleFields() {
-        token.input.required = !disabled.checked;
+        const channelChanged = channel.input.value.trim() !== (cfg.loginChannelId || '');
+        const messagingChanged = messaging.input.value.trim() !== (cfg.messagingChannelId || '');
+        token.input.required = !disabled.checked &&
+          (cfg.enabled === false || !cfg.messagingChannelId || channelChanged || messagingChanged);
         messaging.input.required = !disabled.checked;
         if (disabled.checked) token.input.value = '';
       }
       disabled.addEventListener('change', toggleFields);
+      channel.input.addEventListener('input', toggleFields);
+      messaging.input.addEventListener('input', toggleFields);
       toggleFields();
       const markDirty = () => {
         if (busy || pending) return;
@@ -404,7 +407,19 @@
           return;
         }
         normalizeLiff();
+        toggleFields();
         if (!form.reportValidity()) return;
+        const loginChanged = Boolean(cfg.loginChannelId && cfg.loginChannelId !== channel.input.value.trim());
+        const liffChanged = Boolean(cfg.liffId && cfg.liffId !== liff.input.value.trim());
+        const messagingChanged = Boolean(cfg.messagingChannelId && cfg.messagingChannelId !== messaging.input.value.trim());
+        if (loginChanged || liffChanged || messagingChanged) {
+          const warning = loginChanged
+            ? '更換櫃檯登入 Channel 後，舊登入憑證與人員授權將失效；所有人員必須從新入口重新申請與審核。確定繼續？'
+            : messagingChanged
+              ? '更換通知 Channel 後，既有櫃檯人員須重新向新官方帳號完成驗證及管理員審核，未送達的舊通知不會自動轉寄。確定繼續？'
+              : '修改櫃檯 LIFF ID 後，請確認 LINE Developers 中的新入口已設定正確的 Endpoint URL。確定繼續？';
+          if (!window.confirm(warning)) return;
+        }
         void save('platform.frontdesk.settings.save', {
           expectedVersion: data.version,
           settings: {

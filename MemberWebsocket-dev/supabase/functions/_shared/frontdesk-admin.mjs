@@ -29,12 +29,18 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
    const line={loginChannelId:raw.loginChannelId,liffId:raw.liffId,messagingChannelId:raw.messagingChannelId,
     enabled:raw.enabled,sharedNotificationOnly:raw.sharedNotificationOnly===true},token=body.channelAccessToken;
    if(!/^\d{5,30}$/.test(line.loginChannelId||'')||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(line.liffId||'')||!line.liffId.startsWith(line.loginChannelId+'-')||typeof line.enabled!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫正確的櫃檯 Login Channel 與 LIFF ID。');
-   const disabling=line.enabled===false&&!token;
-   if(!/^\d{5,30}$/.test(line.messagingChannelId||'')||(!disabling&&(typeof token!=='string'||token.length<20||token.length>4000||/\s/.test(token))))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫完整的櫃檯 Messaging Channel 與 access token。');
+   const emptyToken=typeof token==='string'&&token.length===0;
+   const disabling=line.enabled===false&&emptyToken;
+   // An unchanged, verified notification Channel may reuse its stored encrypted
+   // token. The tenant-owned SQL procedure must validate that binding again.
+   const reusing=line.enabled===true&&emptyToken;
+   if(!/^\d{5,30}$/.test(line.messagingChannelId||'')||(!disabling&&!reusing&&(typeof token!=='string'||token.length<20||token.length>4000||/\s/.test(token))))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫完整的櫃檯 Messaging Channel 與 access token。');
    input.payloadHash=await digest({action,line,token,expectedVersion:body.expectedVersion});
    const replay=await db.rpc('platform_frontdesk_replay',{p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_request_id:body.requestId,p_hash:input.payloadHash,p_action:action});
    if(replay.error)throw frontdeskDatabaseError(replay.error);if(replay.data)return replay.data;
-   if(disabling){
+   if(disabling||reusing){
+    // SQL rejects missing tokens on first setup, Channel changes or re-enable.
+    // Never decrypt or return stored credentials to the browser.
     Object.assign(input,line,{envelope:null});
     const result=await db.rpc('platform_frontdesk_admin',{p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,p_body:input});
     if(result.error)throw frontdeskDatabaseError(result.error);return result.data;
