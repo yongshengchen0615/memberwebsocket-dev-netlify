@@ -1010,8 +1010,8 @@
       moveControls.className = 'booking-admin-type-move';
       const moveUp = actionButton('上移', 'button button-outline', () => reorderType(index, -1));
       const moveDown = actionButton('下移', 'button button-outline', () => reorderType(index, 1));
-      moveUp.disabled = index === 0 || state.busy;
-      moveDown.disabled = index === rows.length - 1 || state.busy;
+      moveUp.disabled = index === 0;
+      moveDown.disabled = index === rows.length - 1;
       moveUp.setAttribute('aria-label', `上移項目類型${type.name}`);
       moveDown.setAttribute('aria-label', `下移項目類型${type.name}`);
       moveControls.append(moveUp, moveDown);
