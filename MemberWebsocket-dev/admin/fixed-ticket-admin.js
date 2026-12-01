@@ -179,6 +179,10 @@
     updateFixedUI();
     if (document.documentElement.dataset.memberAdminReady === 'true') loadTemplates();
     else window.addEventListener('member-admin-ready', loadTemplates, { once: true });
+    window.addEventListener('member-admin:features-updated', () => {
+      if (!fixedTicketsGranted()) clearFixedTemplates();
+      else if (document.documentElement.dataset.memberAdminReady === 'true' && !busy) loadTemplates();
+    });
     window.addEventListener('member-admin-data-refreshed', () => {
       if (document.documentElement.dataset.memberAdminReady === 'true' && !busy) loadTemplates();
     });
@@ -208,30 +212,62 @@
     return String((await adminSession()).idToken || '');
   }
 
+  // The Event Tickets grant is authoritative. Do not make speculative
+  // fixed-ticket calls for a disabled merchant feature.
+  function fixedTicketsGranted() {
+    return window.BusinessWorkspace?.allows?.('events') !== false;
+  }
+
+  function clearFixedTemplates() {
+    templates = [];
+    selectedFixedTicketId = '';
+    selectedUpdatedAt = '';
+    renderFixedList();
+  }
+
   async function request(action, payload = {}) {
+    if (!fixedTicketsGranted()) {
+      const error = new Error('活動票券功能尚未開通，請聯絡總管理員。');
+      error.code = 'FEATURE_DISABLED';
+      throw error;
+    }
     const currentConfig = await loadConfig();
     const idToken = await waitForAdminIdToken();
+    const business = String(window.BusinessContext?.slug || currentConfig.business || '').trim();
     const endpoint = `${String(currentConfig.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/fixed-ticket-automation`;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: String(currentConfig.supabasePublishableKey || '') },
       cache: 'no-store',
-      body: JSON.stringify({ action, idToken, ...payload }),
+      body: JSON.stringify({ action, idToken, ...payload, ...(business ? { business } : {}) }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok !== true) throw new Error(String(data?.error?.message || '固定票券服務暫時無法完成操作。'));
+    if (!response.ok || data?.ok !== true) {
+      const error = new Error(String(data?.error?.message || '固定票券服務暫時無法完成操作。'));
+      error.code = String(data?.error?.code || 'FIXED_TICKET_REQUEST_FAILED');
+      throw error;
+    }
     return data.data || {};
   }
 
   async function loadTemplates() {
+    if (!fixedTicketsGranted()) {
+      clearFixedTemplates();
+      return;
+    }
     if (loadTemplatesPromise) return loadTemplatesPromise;
     loadTemplatesPromise = (async () => {
       try {
         const data = await request('admin.fixed-tickets.list');
+        if (!fixedTicketsGranted()) {
+          clearFixedTemplates();
+          return;
+        }
         templates = Array.isArray(data.templates) ? data.templates : [];
         renderFixedList();
       } catch (error) {
-        showMessage(error?.message || '固定票券設定載入失敗。');
+        if (!fixedTicketsGranted()) clearFixedTemplates();
+        else showMessage(error?.message || '固定票券設定載入失敗。');
       }
     })();
     try {

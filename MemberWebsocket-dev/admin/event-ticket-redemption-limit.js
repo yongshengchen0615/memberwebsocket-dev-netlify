@@ -3,6 +3,13 @@
 
   const state = { config: null, idToken: '', updatedAt: '', savedLimit: null, saving: false, loading: null };
 
+  function featureGranted() { return window.BusinessWorkspace?.allows?.('events') !== false; }
+  function clearDisabledSettings() {
+    state.savedLimit = null;
+    state.updatedAt = '';
+    render();
+  }
+  
   function endpoint() {
     const base = String(state.config && state.config.supabaseUrl || '').replace(/\/$/, '');
     return `${base}/functions/v1/event-ticket-extension-api`;
@@ -20,12 +27,19 @@
   }
 
   async function request(operation, payload = {}) {
+    if (!featureGranted()) {
+      const error = new Error('活動票券功能尚未開通，請聯絡總管理員。');
+      error.code = 'FEATURE_DISABLED';
+      throw error;
+    }
     if (!state.config || !state.idToken) throw new Error('尚未取得管理端登入資訊。');
     const response = await fetch(endpoint(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: String(state.config.supabasePublishableKey || '') },
       cache: 'no-store',
-      body: JSON.stringify({ ...payload, operation, idToken: state.idToken })
+      body: JSON.stringify({ ...payload, operation, idToken: state.idToken,
+        ...(window.BusinessContext?.slug || state.config.business ? { business: String(window.BusinessContext?.slug || state.config.business) } : {}),
+      })
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result || result.ok !== true) {
@@ -157,9 +171,12 @@
   }
 
   async function loadSetting() {
+    if (!featureGranted()) { clearDisabledSettings(); return; }
     if (state.loading) return state.loading;
     state.loading = (async () => {
       const result = await request('admin.settings.get');
+      // A previous request must not repopulate an already-revoked merchant.
+      if (!featureGranted()) { clearDisabledSettings(); return; }
       state.updatedAt = String(result.updatedAt || '');
       state.savedLimit = normalizeLimit(result.maxTicketsPerDay);
       const input = document.getElementById('eventMaxTicketsPerDay');
@@ -174,16 +191,20 @@
     ensurePanel();
     try {
       await waitForLogin();
-      await loadSetting();
-      window.addEventListener('member-admin-data-refreshed', () => {
-        const panel = document.getElementById('eventTicketGlobalUsageSettings');
-        if (!state.saving && panel && panel.dataset.dirty !== 'true') {
-          loadSetting().catch((error) => showMessage(error && error.message || '無法同步票券使用設定。', true));
-        }
-      });
     } catch (error) {
       showMessage(error && error.message || '無法載入票券使用設定。', true);
+      return;
     }
+    const refresh = () => {
+      if (!featureGranted()) { clearDisabledSettings(); return; }
+      const panel = document.getElementById('eventTicketGlobalUsageSettings');
+      if (!state.saving && panel && panel.dataset.dirty !== 'true') {
+        loadSetting().catch((error) => showMessage(error && error.message || '無法同步票券使用設定。', true));
+      }
+    };
+    window.addEventListener('member-admin-data-refreshed', refresh);
+    window.addEventListener('member-admin:features-updated', refresh);
+    await loadSetting().catch((error) => showMessage(error && error.message || '無法載入票券使用設定。', true));
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
