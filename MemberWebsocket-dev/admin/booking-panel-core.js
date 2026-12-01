@@ -1232,7 +1232,21 @@
     }
   }
 
-  window.addEventListener('member-admin:features-updated',()=>syncTypeRewardCards());
+  // A disabled points feature removes point cards from the booking catalog.
+  // Re-enabling access must fetch the newly authorized catalog, not just
+  // rebuild the editor from its old (empty) cache. The existing refresh path
+  // also retains in-progress type names and reward draft inputs.
+  let lastPointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
+  window.addEventListener('member-admin:features-updated', () => {
+    const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
+    const restoredPoints = pointsAllowed && !lastPointsAllowed;
+    lastPointsAllowed = pointsAllowed;
+    if (restoredPoints && window.BusinessWorkspace?.allows('booking') !== false) {
+      void refreshAll(false);
+    } else {
+      syncTypeRewardCards();
+    }
+  });
   function syncTypeRewardCards() {
     const select=els.bookingAdminCrudModalBody?.querySelector('[data-type-reward-card]');
     if(!select||window.BusinessWorkspace?.allows('points')===false)return;
