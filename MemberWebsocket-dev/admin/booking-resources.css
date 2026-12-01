@@ -427,3 +427,12 @@
     width: 100%;
   }
 }
+
+
+/* Service capability selector in technician editor. */
+.booking-admin-technician-services{min-width:0;margin:0;padding:12px;border:1px solid var(--theme-border,rgba(34,45,38,.18));border-radius:12px}
+.booking-admin-technician-services legend{padding:0 6px;font-weight:700}
+.booking-admin-technician-services p{margin:0 0 10px;font-size:.84rem;line-height:1.5}
+.booking-admin-technician-service-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow-y:auto}
+.booking-admin-technician-service-list label{display:flex;align-items:center;gap:8px;margin:0;padding:9px 10px;border:1px solid rgba(34,45,38,.15);border-radius:9px;font-weight:500}
+.booking-admin-technician-service-list input{flex:0 0 auto}

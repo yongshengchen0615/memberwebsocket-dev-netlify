@@ -118,7 +118,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.notifications.read')return {unreadCount:0,latestNotificationId:1};
   if(action==='admin.booking.bootstrap')return {settings:s.settings,bookings:s.bookings};
   if(action==='admin.booking.manage.bootstrap')return {settings:s.settings,services:s.services,serviceTypes:s.serviceTypes,pointCards:s.cards.map(c=>({...c,id:c.cardId}))};
-  if(action==='admin.booking.resources.bootstrap')return {settings:s.settings,technicians:s.technicians};
+  if(action==='admin.booking.resources.bootstrap')return {settings:s.settings,technicians:s.technicians,services:s.services.filter(x=>x.isActive).map(x=>({serviceId:x.serviceId,title:x.title,serviceType:x.serviceType}))};
   if(action==='admin.booking.contacts')return {contacts:s.bookings.filter(b=>p.bookingIds?.includes(b.bookingId) && b.bookingSource==='phone').map(b=>({
     bookingId:b.bookingId,contactSource:'custom',contactSurname:b.contactSurname,
     contactSalutation:b.contactSalutation,contactPhone:b.contactPhone
