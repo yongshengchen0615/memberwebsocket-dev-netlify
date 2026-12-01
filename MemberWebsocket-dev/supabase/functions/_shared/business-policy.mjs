@@ -77,7 +77,7 @@ function visibleOverviewStats(rawStats, features) {
  return visible;
 }
 export function businessBootstrap(data,context){
- const f=context.features||{},out={...data,features:f,business:{slug:context.slug,name:context.name}};
+ const f=context.features||{},out={...data,features:f,entitlements:context.entitlements||null,business:{slug:context.slug,name:context.name}};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
  if(!f.points){out.cards=[];out.tickets=[];}
  if(!f.events)out.eventTickets=[];
