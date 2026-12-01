@@ -146,7 +146,7 @@ BEGIN
         v_definition:=replace(v_definition,v_anchor,v_anchor||E'\n  '||
           format('PERFORM %I.validate_group_booking_eligibility(p_participants);',v_schema));
       END IF;
-      IF position('gender = NULLIF(v_participant' IN v_definition)=0 THEN
+      IF position('gender = nullif(v_participant' IN v_definition)=0 THEN
         v_anchor:='set technician_id = v_technician_id,';
         IF (length(v_definition)-length(replace(v_definition,v_anchor,'')))<>length(v_anchor) THEN
           RAISE EXCEPTION 'BOOKING_GENDER_V2_PARTICIPANT_CONTRACT_CHANGED: %',v_signature;
