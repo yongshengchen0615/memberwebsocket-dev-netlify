@@ -287,6 +287,8 @@ for (const width of [390, 1280]) {
     await page.addStyleTag({content:read('booking/group-booking.css')});
     await page.evaluate(() => {
       window.__friendCode = '';
+      // Inline about:blank fixtures can lack secure-context randomUUID; production LIFF uses HTTPS.
+      if (!window.crypto.randomUUID) window.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
       window.BookingServiceTypeColor = {slot:()=>0};
       window.MemberFriends = {selected:()=>window.__friendCode,syncBookingVisibility:()=>{}};
       window.BookingSystem = {
@@ -319,6 +321,24 @@ for (const width of [390, 1280]) {
     await expect(card.locator('.participant-gender-field select')).toHaveCount(0);
     await expect(card.locator('.participant-technician-field option[value="tech-m"]')).toHaveCount(0);
     await expect(card.locator('.participant-technician-field option[value="tech-f"]')).toHaveCount(1);
+    const onsite=card.locator('.participant-technician-field option[value=""]');
+    await expect(onsite).toHaveText('現場安排女技師');
+    await expect(onsite).toBeEnabled();
+    await expect(card.locator('.participant-technician-field select')).toHaveValue('');
+    expect(await page.evaluate(() => BookingGroupUI.missingItemsHint())).toBe('');
+    await expect(page.locator('#selectionSummary')).toContainText('預約技師：現場安排女技師');
+
+    // The second participant used to be blocked with 「請選擇可服務的女性技師」.
+    await page.locator('.participant-add-button').click();
+    const second=page.locator('.participant-card[data-participant-index="1"]');
+    await second.locator('.participant-gender-field select').selectOption('female');
+    await second.locator('.service-add-button').first().click();
+    await expect(second.locator('.selected-service-item')).toHaveCount(1);
+    await expect(second.locator('.participant-technician-field option[value=""]')).toHaveText('現場安排女技師');
+    await expect(second.locator('.participant-technician-field option[value=""]')).toBeEnabled();
+    await expect(second.locator('.participant-technician-field select')).toHaveValue('');
+    expect(await page.evaluate(() => BookingGroupUI.missingItemsHint())).toBe('');
+
     await page.evaluate(() => {
       window.__friendCode='FRIEND001';
       const select=document.getElementById('friendBookingRecipient');
@@ -328,6 +348,9 @@ for (const width of [390, 1280]) {
     await expect(card.locator('.participant-gender-profile-notice')).toHaveCount(0);
     const friendGender=card.locator('.participant-gender-field select');
     await expect(friendGender).toHaveValue('');
+    // Adding the second person collapsed the first card. Reopen it before interacting.
+    await card.locator('summary').click();
+    await expect(card).toHaveAttribute('open', '');
     await friendGender.selectOption('female');
     await expect(friendGender).toHaveValue('female');
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('booking:member-loaded',{detail:{profile:{salutation:'mr'}}})));

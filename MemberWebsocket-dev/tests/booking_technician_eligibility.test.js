@@ -22,9 +22,11 @@ test('explicit service-type flag, not item name, drives female-technician restri
   assert.equal(restricted(restrictedType), true, 'type flag must enforce even if name does not mention oil massage');
   assert.equal(check({gender:'female',technicianId:'m'},man,[oilNameOnly]),null);
   assert.equal(check({gender:'female',technicianId:'m'},man,[restrictedType]).code,'BOOKING_FEMALE_TECHNICIAN_REQUIRED');
-  assert.equal(check({gender:'female',technicianId:null},null,[restrictedType]).code,'BOOKING_FEMALE_TECHNICIAN_REQUIRED');
+  assert.equal(check({gender:'female',technicianId:null},null,[restrictedType]),null,'onsite assignment must preserve the female-service constraint without fixing a technician');
   assert.equal(check({gender:'',technicianId:'w'},woman,[restrictedType]).code,'BOOKING_PARTICIPANT_GENDER_REQUIRED');
   assert.equal(check({gender:'female',technicianId:'w'},woman,[restrictedType]),null);
+  assert.equal(check({gender:'male',technicianId:null},null,[restrictedType]),null);
+  assert.equal(check({gender:'female',technicianId:'missing'},null,[restrictedType]).code,'BOOKING_TECHNICIAN_DISABLED');
   assert.equal(check({gender:'male',technicianId:'m'},man,[restrictedType]),null);
   assert.equal(check({gender:'female',technicianId:'m'},man,[unrestricted]),null);
   assert.equal(check({gender:'female',technicianId:'w'},{gender:'female',allowed_service_ids:[]},[unrestricted]).code,'BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED');
@@ -95,4 +97,16 @@ test('AC-003: server derives signed-in member gender and rejects forged mismatch
   assert.match(groupApi, /friendCode \? c\.salutation/);
   assert.match(groupApi, /existing\.data\.service_recipient_member_id/);
   assert.match(member, /serviceRecipientMemberCode: window\.MemberFriends\?\.selected/);
+});
+
+
+test('AC-ONSITE-FEMALE: selection UI, SQL guard, and frontend contract allow female onsite while rejecting assigned male technicians', () => {
+  const patch = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261201141000_booking_onsite_female_technician.sql', 'utf8');
+  assert.match(member,/現場安排女技師/);
+  assert.doesNotMatch(member,/onsite\.disabled = hasFemaleGenderRule/);
+  assert.doesNotMatch(member,/請選擇可服務的女性技師。/);
+  assert.match(patch,/v_tech_id IS NOT NULL AND v_tech\.gender/);
+  assert.match(patch,/validate_group_booking_eligibility/);
+  assert.match(patch,/business_templates/);
+  assert.match(patch,/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
 });

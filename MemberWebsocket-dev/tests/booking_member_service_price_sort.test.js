@@ -135,7 +135,7 @@ test('AC-005: shared sorter loads before both booking renderers with cache-buste
   const groupIndex = html.indexOf('group-booking.js?v=');
   const appIndex = html.indexOf('app.js?v=');
   assert.ok(sorterIndex >= 0 && sorterIndex < groupIndex && sorterIndex < appIndex);
-  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&type-order=20261201-1&profile-salutation=20261201-1"/);
+  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1"/);
   assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1"/);
 });
 

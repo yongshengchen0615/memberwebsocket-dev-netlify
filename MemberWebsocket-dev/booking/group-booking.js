@@ -467,6 +467,10 @@
     return participantServices(index).some((svc) => state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(svc))) === true);
   }
 
+  function onsiteFemaleForParticipant(index) {
+    return state.participantGenders[index] === 'female' && hasFemaleGenderRule(index);
+  }
+
   function technicianEligibleForParticipant(index, technician) {
     if (!technician?.isActive) return false;
     const services = participantServices(index);
@@ -509,8 +513,7 @@
 
     const onsite = document.createElement('option');
     onsite.value = '';
-    onsite.textContent = '現場安排';
-    onsite.disabled = hasFemaleGenderRule(index) && state.participantGenders[index] === 'female';
+    onsite.textContent = onsiteFemaleForParticipant(index) ? '現場安排女技師' : '現場安排';
     select.appendChild(onsite);
 
     const selectedElsewhere = new Set(state.participantTechnicians.filter((id, i) => i !== index && id));
@@ -523,10 +526,10 @@
     });
     select.value = state.participantTechnicians[index] || '';
     if (!select.value) state.participantTechnicians[index] = '';
-    if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female') {
+    if (onsiteFemaleForParticipant(index)) {
       const note = document.createElement('small');
-      note.textContent = '此類型女性顧客僅能預約女性技師；已排除不符合的技師。';
-      if (!state.technicians.some((technician) => technicianEligibleForParticipant(index, technician))) note.textContent = '目前沒有可服務此項目的女性技師，請更換項目或聯絡店家。';
+      note.textContent = '可指定符合資格的女技師，或選擇「現場安排女技師」由店家於現場確認服務人員。';
+      if (!state.technicians.some((technician) => technicianEligibleForParticipant(index, technician))) note.textContent = '目前沒有可指定的女性技師，如需現場安排請先向店家確認。';
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
@@ -823,7 +826,7 @@
       || state.extras.some((selections) => Array.isArray(selections) && selections.length > 0);
     document.querySelectorAll('[data-participant-summary]').forEach((node) => {
       const index = Number(node.dataset.participantSummary || 0);
-      const tech = technicianLabel(state.participantTechnicians[index]);
+      const tech = technicianLabel(state.participantTechnicians[index], index);
       const count = index === 0 ? countItems(state.primaryItems) : (state.extras[index - 1]?.length || 0);
       const amount = participantMetrics(index).amount;
       node.textContent = `${count ? `已選 ${count} 項` : '尚未選項目'} · 金額 ${formatMoney(amount)} · ${tech}`;
@@ -856,7 +859,6 @@
     for (let index = 0; index < state.partySize; index += 1) {
       if (!hasFemaleGenderRule(index)) continue;
       if (!state.participantGenders[index]) return `${participantLabel(index)}的項目類型有性別限制，請選擇性別。`;
-      if (state.participantGenders[index] === 'female' && !state.participantTechnicians[index]) return `${participantLabel(index)}的此項目僅能選擇女性技師，不能由現場安排。`;
     }
     return '';
   }
@@ -870,7 +872,6 @@
     }
     for (let index = 0; index < state.partySize; index += 1) {
       if (hasFemaleGenderRule(index) && !state.participantGenders[index]) return `${participantLabel(index)}有性別服務限制，請先選擇性別。`;
-      if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && !state.participantTechnicians[index]) return `${participantLabel(index)}請選擇可服務的女性技師。`;
     }
     if (state.requirePrimaryTechnician) {
       if (!state.primaryTechnicianId || !technicianById(state.primaryTechnicianId)) {
@@ -1029,7 +1030,7 @@
       const amount = document.createElement('p');
       amount.textContent = `金額：${formatMoney(metric.amount)}`;
       const technician = document.createElement('p');
-      technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index])}`;
+      technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index], index)}`;
       const gender = document.createElement('p');
       gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
       block.append(heading, gender, services, duration, amount, technician);
@@ -1129,7 +1130,7 @@
       const items = document.createElement('p');
       items.textContent = `預約項目：${metric.labels.join('、')}`;
       const technician = document.createElement('p');
-      technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index])}`;
+      technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index], index)}`;
       const gender = document.createElement('p');
       gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
       const duration = document.createElement('p');
@@ -1212,7 +1213,7 @@
       const amount = document.createElement('p');
       amount.textContent = `金額：${formatMoney(storedParticipantAmount(participant))}`;
       const tech = document.createElement('p');
-      tech.textContent = `技師：${participant.technicianName || '現場安排'}`;
+      tech.textContent = `技師：${participant.technicianName || (onsiteFemaleForItems(participant.gender, items) ? '現場安排女技師' : '現場安排')}`;
       const note = document.createElement('p');
       note.textContent = `個別備註：${String(participant.memberNote || '').trim() || '未填寫'}`;
       card.append(title, itemLine, duration, amount, tech, note);
@@ -1308,8 +1309,15 @@
     return names[value - 1] || `第 ${value} `;
   }
 
-  function technicianLabel(id) {
-    if (!id) return '現場安排';
+  function onsiteFemaleForItems(gender, items) {
+    return gender === 'female' && (Array.isArray(items) ? items : []).some((item) => {
+      const service = state.services.find((entry) => entry.serviceId === item.serviceId);
+      return service && state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(service))) === true;
+    });
+  }
+
+  function technicianLabel(id, participantIndex = -1) {
+    if (!id) return participantIndex >= 0 && onsiteFemaleForParticipant(participantIndex) ? '現場安排女技師' : '現場安排';
     const tech = technicianById(id);
     if (!tech) return '現場安排';
     return id === state.primaryTechnicianId ? `${tech.name}（主要技師）` : tech.name;
