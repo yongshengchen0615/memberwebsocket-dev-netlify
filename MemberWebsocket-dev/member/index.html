@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
  <link rel="stylesheet" href="./styles.css?v=member-code-copy-20261007-1">
   <link rel="stylesheet" href="./terms.css?v=membership-terms-20260928-1">
-  <link rel="stylesheet" href="./profile-extension.css?v=member-phone-country-code-20261003-1">
+  <link rel="stylesheet" href="./profile-extension.css?v=member-profile-14day-20261201">
   <link rel="stylesheet" href="./membership-progress.css?v=member-tier-style-20260908">
   <link rel="stylesheet" href="./monthly-tier-benefits.css?v=20261129-current-tier-heading-1">
   <link rel="stylesheet" href="./member-growth.css?v=member-growth-20261001-5-friends-qr-20261006-1">
@@ -25,6 +25,7 @@
   <script src="./member-phone.js?v=otp-cooldown-20261130-1" defer></script>
   <script src="./profile-extension.js?v=member-phone-otp-change-20261104-1&loading=20261123-1&otp-cooldown=20261130-1" defer></script>
   <script src="./profile-birthday-edit.js?v=async-architecture-20260921-1" defer></script>
+  <script src="./profile-unified-edit.js?v=member-profile-14day-20261201" defer></script>
   <script src="./membership-progress.js?v=member-tier-style-20260908" defer></script>
   <script src="./monthly-tier-benefits.js?v=20261129-current-tier-heading-1" defer></script>
   <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1" defer></script>
@@ -232,7 +233,11 @@
         <div>
           <p class="kicker">Personal profile</p>
           <h2 id="profileDetailsTitle">個人資料</h2>
-          <p>基本聯絡資料集中管理，需要時可直接修改。</p>
+          <p>姓氏、性別、生日、電話可一次修改。每次確認後須間隔 14 天，再次修改需填寫原因。</p>
+          <div class="profile-confirmation-actions">
+            <button id="editAllProfileButton" class="button button-dark" type="button" aria-haspopup="dialog" aria-controls="allProfileEditModal" disabled>一次修改會員資料</button>
+            <small id="profileEditLockStatus" class="profile-confirmation-status" role="status" aria-live="polite">正在確認可修改時間…</small>
+          </div>
         </div>
 
         <dl class="profile-detail-list">
@@ -241,21 +246,21 @@
             <dt>稱呼</dt>
             <dd class="profile-value-line">
               <span id="memberHonorificName">未填寫</span>
-              <button id="editHonorificButton" class="profile-inline-edit-button" type="button" aria-haspopup="dialog" aria-controls="honorificEditModal">修改</button>
+              <button id="editHonorificButton" class="profile-inline-edit-button hidden" aria-hidden="true" tabindex="-1" type="button" aria-haspopup="dialog" aria-controls="honorificEditModal">修改</button>
             </dd>
           </div>
           <div class="profile-editable-row">
             <dt>生日</dt>
             <dd class="profile-value-line">
               <span id="memberBirthday">—</span>
-              <button id="editBirthdayButton" class="profile-inline-edit-button" type="button" aria-haspopup="dialog" aria-controls="birthdayEditModal">修改</button>
+              <button id="editBirthdayButton" class="profile-inline-edit-button hidden" aria-hidden="true" tabindex="-1" type="button" aria-haspopup="dialog" aria-controls="birthdayEditModal">修改</button>
             </dd>
           </div>
           <div class="profile-editable-row">
             <dt>電話</dt>
             <dd class="profile-value-line">
               <span id="memberPhone">未填寫</span>
-              <button id="editPhoneButton" class="profile-inline-edit-button" type="button" aria-haspopup="dialog" aria-controls="phoneEditModal">修改</button>
+              <button id="editPhoneButton" class="profile-inline-edit-button hidden" aria-hidden="true" tabindex="-1" type="button" aria-haspopup="dialog" aria-controls="phoneEditModal">修改</button>
             </dd>
           </div>
         </dl>
@@ -369,6 +374,60 @@
             <button id="cancelPhoneEditButton" class="button button-refresh" type="button">取消</button>
             <button id="savePhoneEditButton" class="button button-dark" type="button">儲存</button>
           </div>
+        </section>
+      </div>
+      <div id="allProfileEditModal" class="profile-edit-modal hidden" role="dialog" aria-modal="true" aria-labelledby="allProfileEditTitle" aria-describedby="allProfileEditHelp">
+        <section class="profile-edit-modal-card profile-unified-card" tabindex="-1">
+          <div class="profile-edit-modal-heading">
+            <div>
+              <p class="kicker">Member profile</p>
+              <h2 id="allProfileEditTitle">確認修改會員資料</h2>
+              <p id="allProfileEditHelp">四項資料可一次修改；確認儲存後 14 天內都不能再次修改。</p>
+            </div>
+            <button id="closeAllProfileEditButton" class="profile-edit-modal-close" type="button" aria-label="關閉會員資料修改">×</button>
+          </div>
+          <form id="allProfileEditForm">
+            <div class="profile-edit-modal-fields profile-unified-grid">
+              <label for="allProfileSurname">姓氏
+                <input id="allProfileSurname" name="surname" type="text" maxlength="40" autocomplete="family-name" required>
+              </label>
+              <label for="allProfileSalutation">性別（稱謂）
+                <select id="allProfileSalutation" name="salutation" required>
+                  <option value="">請選擇</option><option value="mr">先生</option><option value="ms">小姐</option>
+                </select>
+              </label>
+              <label for="allProfileBirthday">生日
+                <input id="allProfileBirthday" name="birthday" type="date" min="1900-01-01" required>
+              </label>
+              <div class="profile-unified-phone">
+                <label for="allProfileCountryCode">國碼
+                  <select id="allProfileCountryCode" name="countryCode" required></select>
+                </label>
+                <label for="allProfilePhone">電話
+                  <input id="allProfilePhone" name="phone" type="tel" autocomplete="tel-national" maxlength="24" inputmode="tel" required>
+                </label>
+              </div>
+            </div>
+            <div id="allProfileVerification" class="profile-phone-verification hidden" aria-label="新電話簡訊驗證">
+              <p class="profile-field-help">更換電話必須完成新號碼的簡訊認證，其他資料會在同一次確認後更新。</p>
+              <button id="allProfileSendCodeButton" class="button button-refresh" type="button">發送新電話驗證碼</button>
+              <label for="allProfileOtpCode">簡訊驗證碼
+                <input id="allProfileOtpCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="6 位數驗證碼">
+              </label>
+              <small id="allProfileOtpMessage" class="profile-field-help" role="status" aria-live="polite"></small>
+            </div>
+            <div class="profile-unified-reason">
+              <label for="allProfileReason">再次修改原因（必填，至少 5 個字）
+                <textarea id="allProfileReason" name="reason" rows="3" minlength="5" maxlength="500" placeholder="請簡述需要修改資料的原因，例如：電話已更換、姓氏資料需要更正" required></textarea>
+              </label>
+              <small class="profile-field-help">修改原因將保留於操作紀錄，不會公開在會員卡或預約資訊中。</small>
+            </div>
+            <p id="allProfileEditMessage" class="profile-modal-message hidden" role="alert"></p>
+            <div class="profile-edit-modal-actions">
+              <button id="cancelAllProfileEditButton" class="button button-refresh" type="button">取消</button>
+              <button id="saveAllProfileEditButton" class="button button-dark" type="submit">確認全部修改</button>
+            </div>
+          </form>
         </section>
       </div>
     </main>
