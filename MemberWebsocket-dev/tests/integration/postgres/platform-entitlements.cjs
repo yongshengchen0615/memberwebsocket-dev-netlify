@@ -68,6 +68,23 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
    const amount=await value(h.db,`select count(*)::int n from ${a}.point_cards where status='active'`);
    assert.equal(amount.n,1);
   });
+  await t.test('two physical PostgreSQL sessions cannot concurrently exceed the same merchant card quota',async()=>{
+   const limit={...conf,pointCardLimit:2};
+   await h.db.query('update platform_private.tenants set entitlements=$2::jsonb where id=$1',
+     [tenantA.id,JSON.stringify(limit)]);
+   const one=await h.db.connect(),two=await h.db.connect();
+   const sql=`insert into ${a}.point_cards(card_id,title,status,expiry_mode,created_by,updated_by)
+     values($1,'concurrent','active','unlimited',$2,$2) returning id`;
+   const outcomes=await Promise.allSettled([
+     one.query(sql,['ENT-RACE-'+id(),root]),
+     two.query(sql,['ENT-RACE-'+id(),root]),
+   ]);
+   assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,1,
+     'only the one remaining active-card slot is available');
+   assert.equal(outcomes.filter(o=>o.status==='rejected' && /PLATFORM_QUOTA_EXCEEDED/.test(String(o.reason?.message))).length,1,
+     'the racing request is explicitly denied, not silently lost');
+   assert.equal((await value(h.db,`select count(*)::int n from ${a}.point_cards where status='active'`)).n,2);
+  });
   await t.test('monthly event cap spans all touched calendar months, not fixed-ticket mirror records',async()=>{
    const approved=await value(h.db,`select id from ${a}.event_tickets where status='active' limit 1`);
    await insertCalendar('ONE','2027-01-31','2027-02-01');
