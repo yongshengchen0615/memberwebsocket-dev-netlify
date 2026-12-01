@@ -123,13 +123,17 @@ Deno.test('#97 runtime: only provider-issued freshness passes resume and combine
  assert((await handle(request())).status===401,'tenant cutoff must also remain authoritative');assert(invoked===1);
 }));
 
-Deno.test('#97 runtime: trusted custom admin channel verifies the original token before any credential read',()=>transport(async f=>{
+Deno.test('#97 runtime: Owner verification uses approved account Channel despite tenant Provider change',()=>transport(async f=>{
  f.context={...tenant,line_config:{adminChannelId:'2010999999',adminLiffId:'2010999999-admin'}};
  let invoked=0;const handle=businessHandler('api',()=>{invoked++;return new Response('{}');});
  const original=token();assert((await handle(request({idToken:original,channel:'2012000000'}))).status===200);assert(invoked===1);
  const verify=f.calls.find(c=>c.path==='/oauth2/v2.1/verify');
- assert(verify?.body.client_id==='2010999999','trusted business channel not used');assert(verify?.body.id_token===original,'verifier did not receive original token');
+ assert(verify?.body.client_id==='2010791619','account Owner must verify against approved Channel');assert(verify?.body.id_token===original,'verifier did not receive original token');
  assert(f.calls[0].path.endsWith('/platform_business_context_v2'),'qualification metadata must come from mandatory v2 RPC');
+ f.verifiedAudience='2010999999';
+ const forbidden=await handle(request({idToken:original}));
+ assert(forbidden.status===401,'tenant Provider token must not act as Owner');
+ assert(invoked===1,'wrong-audience token must not reach admin handler');
 }));
 
 Deno.test('#97 runtime: missing or invalid qualification metadata and unavailable v2 RPC fail closed',()=>transport(async f=>{

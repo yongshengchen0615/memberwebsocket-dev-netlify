@@ -10,7 +10,7 @@ const messagingChannel = '2012685235';
 const accessToken = 'synthetic-' + 'x'.repeat(44);
 const encryptionKey = Buffer.alloc(32, 9).toString('base64');
 
-async function save(id, sharedNotificationOnly = true, verifiedChannelId = messagingChannel) {
+async function save(id, sharedNotificationOnly = undefined, verifiedChannelId = messagingChannel) {
  const { frontdeskAdmin } = await import('../supabase/functions/_shared/frontdesk-admin.mjs');
  const calls = [];
  const db = { rpc: async (name, args) => {
@@ -45,7 +45,7 @@ async function save(id, sharedNotificationOnly = true, verifiedChannelId = messa
 test('AC-FD-SHARE-001: two authorized tenants encrypt their notification credentials independently', async () => {
  const firstId = '10000000-0000-4000-8000-000000000001';
  const secondId = '20000000-0000-4000-8000-000000000002';
- const both = await Promise.all([save(firstId), save(secondId)]);
+ const both = await Promise.all([save(firstId, true), save(secondId, true)]);
  const encrypted = [];
  for (const [i, tenantId] of [firstId, secondId].entries()) {
   assert.equal(both[i].data.tenantId, tenantId);
