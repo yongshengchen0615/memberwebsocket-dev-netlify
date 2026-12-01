@@ -77,6 +77,23 @@
         <h2 id="grantDialogTitle">調整已核准功能</h2>
         <p id="grantDescription"></p>
         <fieldset><legend>可開放的功能</legend><div id="grantFeatures" class="features"></div></fieldset>
+        <fieldset id="grantEntitlements"><legend>功能細項與數量限制</legend>
+          <p class="hint">額度留空代表不限量，0 代表不可新增／啟用。停用功能時保留原設定與歷史紀錄。</p>
+          <fieldset><legend>會員卡 — 開放階級</legend><div class="features">
+            <label><input type="checkbox" data-grant-tier="general" checked disabled>銅級會員（基本階級）</label>
+            <label><input type="checkbox" data-grant-tier="silver">銀級會員</label>
+            <label><input type="checkbox" data-grant-tier="gold">金級會員</label>
+            <label><input type="checkbox" data-grant-tier="platinum">白金會員</label>
+          </div></fieldset>
+          <div class="grid">
+            <label>集點卡 — 可啟用張數<input type="number" data-grant-limit="pointCardLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
+            <label>活動票券 — 可啟用張數<input type="number" data-grant-limit="eventTicketLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
+            <label>會員活動 — 每月可啟用數（固定票券不計）<input type="number" data-grant-limit="monthlyActivityLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
+            <label>預約 — 可啟用技師人數<input type="number" data-grant-limit="technicianLimit" min="0" max="99999" step="1" placeholder="不限量"></label>
+          </div>
+          <label><input type="checkbox" data-grant-lottery>集點卡允許抽獎券</label>
+          <p class="hint">集點卡優惠券固定可用，不提供關閉選項。</p>
+        </fieldset>
         <p class="hint">此處只修改功能授權，不接收或顯示任何商家 LINE 憑證。異動不會繞過商家資料隔離驗證。</p>
         <p id="grantMessage" role="status" aria-live="polite"></p>
         <div class="form-actions"><button id="closeGrant" class="secondary" type="button">取消</button><button id="saveGrant" type="submit">儲存功能授權</button></div>
