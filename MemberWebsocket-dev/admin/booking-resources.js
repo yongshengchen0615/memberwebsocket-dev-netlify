@@ -150,44 +150,60 @@
       modal.innerHTML = `
         <div class="booking-admin-modal-card booking-admin-technician-modal-card">
           <div class="booking-admin-modal-heading">
-            <div><p class="kicker">Technician editor</p><h2 id="${ids.technicianTitle}">新增技師</h2></div>
+            <div class="booking-admin-technician-heading-copy"><p class="kicker">Technician editor</p><h2 id="${ids.technicianTitle}">新增技師</h2><p>設定基本資料、可服務項目與公開狀態。</p></div>
             <button id="${ids.technicianModalClose}" class="booking-admin-modal-close" type="button" aria-label="關閉">×</button>
           </div>
 
           <form id="${ids.technicianForm}" class="booking-admin-form booking-admin-technician-modal-form" novalidate>
             <input id="${ids.technicianId}" type="hidden">
             <input id="${ids.technicianExpectedUpdatedAt}" type="hidden">
-            <div class="booking-admin-form-grid">
-              <label>技師名稱
-                <input id="${ids.technicianName}" type="text" maxlength="80" placeholder="例如：小林" required>
+            <section class="booking-admin-technician-section" aria-labelledby="bookingAdminTechnicianIdentityHeading">
+              <div class="booking-admin-technician-section-heading">
+                <h3 id="bookingAdminTechnicianIdentityHeading">基本資料</h3>
+                <span>01</span>
+              </div>
+              <div class="booking-admin-form-grid booking-admin-technician-identity-fields">
+                <label>技師名稱
+                  <input id="${ids.technicianName}" type="text" maxlength="80" placeholder="例如：小林" required>
+                </label>
+                <label>顯示排序
+                  <input id="${ids.technicianSortOrder}" type="number" min="0" max="9999" step="1" value="0" required>
+                  <small>數字越小，顯示越前面。</small>
+                </label>
+              </div>
+              <label class="booking-admin-technician-gender-field">技師性別
+                <select id="${ids.technicianGender}" required>
+                  <option value="unspecified">未設定（舊技師）</option>
+                  <option value="male">男性技師</option>
+                  <option value="female">女性技師</option>
+                </select>
+                <small>部分項目類型限制女性顧客只能預約女性技師，請依實際資料設定。</small>
               </label>
-              <label>顯示排序
-                <input id="${ids.technicianSortOrder}" type="number" min="0" max="9999" step="1" value="0" required>
-              </label>
-            </div>
-            <label>技師性別
-              <select id="${ids.technicianGender}" required>
-                <option value="unspecified">未設定（舊技師）</option>
-                <option value="male">男性技師</option>
-                <option value="female">女性技師</option>
-              </select>
-              <small>以管理端「項目類型」的性別限制為準。女性顧客選擇受限制類型時，僅可由可提供該服務的女性技師承接。</small>
-            </label>
-            <fieldset class="booking-admin-technician-services"><legend>這位技師可預約的項目</legend>
-              <p>僅勾選技師實際能服務的項目。舊技師未設定時會預設全選，可自行調整。</p>
+            </section>
+            <fieldset class="booking-admin-technician-services">
+              <legend>可提供的預約服務</legend>
+              <p>依項目類型分類，勾選這位技師實際能承接的服務。</p>
+              <div class="booking-admin-technician-service-toolbar">
+                <output id="bookingAdminTechnicianServicesCount" aria-live="polite">已選 0 / 共 0 項</output>
+                <div class="booking-admin-technician-service-quick-actions" role="group" aria-label="服務快速勾選">
+                  <button type="button" data-technician-select="all">全選</button>
+                  <button type="button" data-technician-select="none">清除</button>
+                </div>
+              </div>
               <div id="${ids.technicianServices}" class="booking-admin-technician-service-list"></div>
             </fieldset>
-            <label class="booking-admin-toggle">
-              <input id="${ids.technicianActive}" type="checkbox" checked>
-              <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；主要技師不可直接停用，請先變更主要技師。</small></span>
-            </label>
+            <section class="booking-admin-technician-section booking-admin-technician-publication" aria-label="公開狀態">
+              <label class="booking-admin-toggle">
+                <input id="${ids.technicianActive}" type="checkbox" checked>
+                <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；主要技師不可直接停用，請先變更主要技師。</small></span>
+              </label>
+            </section>
+            <div id="${ids.technicianModalMessage}" class="form-message hidden" role="status" aria-live="polite"></div>
             <div class="booking-admin-modal-actions booking-admin-technician-modal-actions">
               <button id="${ids.technicianModalCancel}" class="button button-outline" type="button">取消</button>
               <button id="${ids.technicianSave}" class="button button-dark" type="submit">儲存技師</button>
             </div>
           </form>
-
-          <div id="${ids.technicianModalMessage}" class="form-message hidden" role="status" aria-live="polite"></div>
         </div>`;
       document.body.appendChild(modal);
     }
@@ -198,6 +214,13 @@
     document.getElementById(ids.settingsForm)?.addEventListener('submit', saveSettings);
     document.getElementById(ids.requirePrimaryTechnician)?.addEventListener('change', renderRequirementHint);
     document.getElementById(ids.technicianForm)?.addEventListener('submit', saveTechnician);
+    document.getElementById(ids.technicianServices)?.addEventListener('change', updateTechnicianServiceCount);
+    document.getElementById(ids.technicianForm)?.addEventListener('click', (event) => {
+      const action = event.target?.closest?.('[data-technician-select]')?.dataset.technicianSelect;
+      if (action !== 'all' && action !== 'none') return;
+      for (const checkbox of document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]') || []) checkbox.checked = action === 'all';
+      updateTechnicianServiceCount();
+    });
     document.getElementById(ids.technicianNew)?.addEventListener('click', openNewTechnicianModal);
     document.getElementById(ids.technicianModalClose)?.addEventListener('click', closeTechnicianModal);
     document.getElementById(ids.technicianModalCancel)?.addEventListener('click', closeTechnicianModal);
@@ -634,20 +657,53 @@
       const note = document.createElement('small');
       note.textContent = '目前沒有開放的預約項目，請先到「預約項目」設定。';
       root.appendChild(note);
+      updateTechnicianServiceCount();
       return;
     }
     const allowed = selectedIds === null || selectedIds === undefined ? null : new Set(selectedIds.map(String));
+    const groups = new Map();
     for (const service of services) {
-      const label = document.createElement('label');
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = String(service.serviceId);
-      checkbox.checked = allowed === null || allowed.has(String(service.serviceId));
-      const title = document.createElement('span');
-      title.textContent = [service.serviceType, service.title].filter(Boolean).join(' · ');
-      label.append(checkbox, title);
-      root.appendChild(label);
+      const type = String(service.serviceType || '').trim() || '其他項目';
+      if (!groups.has(type)) groups.set(type, []);
+      groups.get(type).push(service);
     }
+    for (const [type, items] of groups) {
+      const group = document.createElement('section');
+      group.className = 'booking-admin-technician-service-group';
+      group.setAttribute('aria-label', type + '（' + items.length + ' 項）');
+      const heading = document.createElement('div');
+      heading.className = 'booking-admin-technician-service-group-heading';
+      const title = document.createElement('strong');
+      title.textContent = type;
+      const count = document.createElement('small');
+      count.textContent = items.length + ' 項';
+      heading.append(title, count);
+      const options = document.createElement('div');
+      options.className = 'booking-admin-technician-service-options';
+      for (const service of items) {
+        const label = document.createElement('label');
+        label.className = 'booking-admin-technician-service-option';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = String(service.serviceId);
+        checkbox.checked = allowed === null || allowed.has(String(service.serviceId));
+        const name = document.createElement('span');
+        name.textContent = String(service.title || '未命名服務');
+        label.append(checkbox, name);
+        options.appendChild(label);
+      }
+      group.append(heading, options);
+      root.appendChild(group);
+    }
+    updateTechnicianServiceCount();
+  }
+
+  function updateTechnicianServiceCount() {
+    const options = document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]') || [];
+    const checked = [...options].filter((input) => input.checked).length;
+    const count = document.getElementById('bookingAdminTechnicianServicesCount');
+    if (count) count.textContent = '已選 ' + checked + ' / 共 ' + options.length + ' 項';
+    document.getElementById(ids.technicianForm)?.querySelectorAll('[data-technician-select]').forEach((button) => { button.disabled = options.length === 0; });
   }
 
   function showTechnicianModal() {

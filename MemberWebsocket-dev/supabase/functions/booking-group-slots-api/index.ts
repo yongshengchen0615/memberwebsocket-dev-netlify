@@ -115,7 +115,7 @@ async function consumeRateLimit(supabase: ReturnType<typeof db>, lineUserId: str
 }
 
 async function activeMember(supabase: ReturnType<typeof db>, lineUserId: string) {
-  const result = await supabase.from("members").select("id,membership_status,status").eq("line_user_id", lineUserId).maybeSingle();
+  const result = await supabase.from("members").select("id,membership_status,status,salutation").eq("line_user_id", lineUserId).maybeSingle();
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認會員資料。");
   if (!result.data || result.data.membership_status !== "active") throw new ApiError(403, "MEMBERSHIP_REQUIRED", "請先加入會員。");
   if (result.data.status !== "active") throw new ApiError(403, "MEMBER_DISABLED", "會員目前已停用。");
@@ -136,7 +136,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
   );
 }
 
-async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
+async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "") {
   const settingsResult = await supabase.from("booking_settings").select("*").eq("id", 1).single();
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
   const settings = settingsResult.data;
@@ -180,7 +180,11 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
       serviceIds.add(serviceId);
       items.push({ serviceId, quantity });
     }
-    normalized.push({ technicianId: technicianId || null, gender: participant.gender ?? "", items });
+    const requestedGender = String(participant.gender ?? "");
+    const persistedSalutation = String(salutation || "").toLowerCase();
+    const persistedGender = normalized.length === 0 ? (persistedSalutation === "mr" ? "male" : persistedSalutation === "ms" ? "female" : "") : "";
+    if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409, "BOOKING_PROFILE_GENDER_MISMATCH", "預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
+    normalized.push({ technicianId: technicianId || null, gender: persistedGender || requestedGender, items });
   }
   if (settings.require_primary_technician !== false && !primarySelected) throw new ApiError(400, "BOOKING_PRIMARY_TECHNICIAN_REQUIRED", "每筆預約至少要有一位選擇主要技師。");
 
@@ -226,7 +230,8 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json) {
 }
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
-  const group = await normalizeGroup(supabase, body);
+  // Delegated recipients are validated from their stored profile during the write.
+  const group = await normalizeGroup(supabase, body, String(body.serviceRecipientMemberCode || "").trim() ? "" : member.salutation || "");
   const tierResult = await supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id});
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
   const tier = tierResult.data || {};

@@ -406,33 +406,213 @@
   }
 }
 
+/* Technician editor only: preserve shared modal behavior and identity fields. */
 .booking-admin-technician-modal-card {
-  width: min(100%, 560px);
+  width: min(100%, 700px);
+  max-height: min(90dvh, 850px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
 }
 
-.booking-admin-technician-modal-form {
+.booking-admin-technician-modal-card > .booking-admin-modal-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  align-items: center;
+  margin: 0;
+  padding: 18px 24px 15px;
+  border-bottom: 1px solid var(--theme-border, #e0e6e1);
+  background: var(--theme-surface-raised, #fffdf8);
+}
+
+.booking-admin-technician-heading-copy { min-width: 0; }
+.booking-admin-technician-heading-copy h2 { font-size: clamp(22px, 3vw, 27px); }
+.booking-admin-technician-heading-copy > p:last-child {
+  margin: 6px 0 0;
+  color: var(--theme-text-muted, #68776d);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.booking-admin-modal .booking-admin-technician-modal-form {
+  display: grid;
+  gap: 18px;
+  padding: 18px 24px 24px;
+}
+
+.booking-admin-technician-section {
+  display: grid;
   gap: 14px;
+  min-width: 0;
+  padding: 17px 18px;
+  border: 1px solid var(--theme-border, #e0e6e1);
+  border-radius: 15px;
+  background: var(--theme-surface-raised, #fff);
 }
 
-.booking-admin-technician-modal-actions {
-  justify-content: flex-end;
+.booking-admin-technician-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
+.booking-admin-technician-section-heading h3 { margin: 0; color: var(--theme-text, #243129); font-size: 15px; }
+.booking-admin-technician-section-heading > span { color: var(--theme-text-muted, #68776d); font-size: 12px; font-weight: 700; }
+
+.booking-admin-modal .booking-admin-technician-identity-fields {
+  grid-template-columns: minmax(0, 1.6fr) minmax(116px, .8fr);
+}
+.booking-admin-technician-modal-card .booking-admin-technician-identity-fields > label,
+.booking-admin-technician-modal-card .booking-admin-technician-gender-field {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  color: var(--theme-text, #31483f);
+  font-size: 13px;
+  font-weight: 800;
+}
+.booking-admin-technician-modal-card .booking-admin-technician-identity-fields small,
+.booking-admin-technician-modal-card .booking-admin-technician-gender-field small {
+  color: var(--theme-text-muted, #68776d);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.booking-admin-technician-services {
+  min-width: 0;
+  margin: 0;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--theme-border, #e0e6e1);
+  border-radius: 15px;
+  background: var(--theme-surface-raised, #fff);
+}
+.booking-admin-technician-services legend { padding: 0 7px; color: var(--theme-text, #243129); font-size: 15px; font-weight: 800; }
+.booking-admin-technician-services > p { margin: 0 0 13px; color: var(--theme-text-muted, #68776d); font-size: 12px; line-height: 1.6; }
+.booking-admin-technician-service-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.booking-admin-technician-service-toolbar output { color: var(--theme-text, #243129); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.booking-admin-technician-service-quick-actions { display: flex; gap: 7px; }
+.booking-admin-technician-service-quick-actions button {
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid var(--theme-border-strong, #c8d6cc);
+  border-radius: 9px;
+  background: var(--theme-surface-muted, #f4f7f3);
+  color: var(--theme-text, #243129);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.booking-admin-technician-service-quick-actions button:hover,
+.booking-admin-technician-service-quick-actions button:focus-visible { border-color: var(--theme-positive, #246848); outline-offset: 2px; }
+.booking-admin-technician-service-quick-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.booking-admin-technician-service-list {
+  display: grid;
+  gap: 16px;
+  max-height: min(38dvh, 350px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 2px 0;
+}
+.booking-admin-technician-service-group { min-width: 0; }
+.booking-admin-technician-service-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.booking-admin-technician-service-group-heading strong { font-size: 13px; color: var(--theme-text, #243129); }
+.booking-admin-technician-service-group-heading small { color: var(--theme-text-muted, #68776d); font-size: 12px; }
+.booking-admin-technician-service-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.booking-admin-technician-service-list .booking-admin-technician-service-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 47px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-border, #dce5df);
+  border-radius: 11px;
+  background: var(--theme-surface-muted, #f7faf7);
+  color: var(--theme-text, #243129);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.booking-admin-technician-service-list .booking-admin-technician-service-option:has(input:checked) {
+  border-color: var(--theme-positive, #246848);
+  background: var(--theme-positive-soft, #eaf6ed);
+}
+.booking-admin-technician-service-list .booking-admin-technician-service-option:focus-within {
+  outline: 2px solid var(--theme-positive, #246848);
+  outline-offset: 2px;
+}
+.booking-admin-technician-modal-card .booking-admin-technician-service-option input[type="checkbox"],
+.booking-admin-technician-modal-card .booking-admin-technician-publication input[type="checkbox"] {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  max-height: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--theme-positive, #246848);
+}
+.booking-admin-technician-publication { padding: 0; overflow: hidden; }
+.booking-admin-modal .booking-admin-technician-publication .booking-admin-toggle {
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 0;
+  align-items: center;
+  cursor: pointer;
+}
+.booking-admin-technician-modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  justify-content: flex-end;
+  gap: 10px;
+  margin: 0 -24px -24px;
+  padding: 14px 24px max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--theme-border, #e0e6e1);
+  background: var(--theme-surface-raised, #fffdf8);
+}
+.booking-admin-technician-modal-actions .button { min-height: 44px; }
 
 @media (max-width: 640px) {
+  .booking-admin-technician-modal-card { width: 100%; max-height: 94dvh; border-radius: 19px 19px 12px 12px; }
+  .booking-admin-technician-modal-card > .booking-admin-modal-heading { padding: 16px 16px 13px; }
+  .booking-admin-modal .booking-admin-technician-modal-form { gap: 14px; padding: 14px 16px 16px; }
+  .booking-admin-technician-section { padding: 14px; }
+  .booking-admin-modal .booking-admin-technician-identity-fields { grid-template-columns: minmax(0, 1fr); }
+  .booking-admin-technician-services { padding: 14px; }
+  .booking-admin-technician-service-options { grid-template-columns: minmax(0, 1fr); }
+  .booking-admin-technician-service-list { max-height: none; overflow: visible; padding-right: 0; }
   .booking-admin-technician-modal-actions {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin: 0 -16px -16px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
   }
-
-  .booking-admin-technician-modal-actions .button {
-    width: 100%;
-  }
+  .booking-admin-technician-modal-actions .button { width: 100%; min-width: 0; }
+}
+@media (max-width: 375px) {
+  .booking-admin-technician-modal-actions { grid-template-columns: minmax(0, 1fr); }
 }
 
-
-/* Service capability selector in technician editor. */
-.booking-admin-technician-services{min-width:0;margin:0;padding:12px;border:1px solid var(--theme-border,rgba(34,45,38,.18));border-radius:12px}
-.booking-admin-technician-services legend{padding:0 6px;font-weight:700}
-.booking-admin-technician-services p{margin:0 0 10px;font-size:.84rem;line-height:1.5}
-.booking-admin-technician-service-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow-y:auto}
-.booking-admin-technician-service-list label{display:flex;align-items:center;gap:8px;margin:0;padding:9px 10px;border:1px solid rgba(34,45,38,.15);border-radius:9px;font-weight:500}
-.booking-admin-technician-service-list input{flex:0 0 auto}

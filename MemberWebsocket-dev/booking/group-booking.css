@@ -70,3 +70,15 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
 #bookingView .participant-gender-field select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid rgb(var(--participant-rgb) / .36);border-radius:12px;background:transparent;color:inherit;font:inherit}
 #bookingView .participant-card .participant-technician-field{margin-top:0}
 #bookingView .participant-card .participant-technician-field small{display:block;font-size:.82rem;line-height:1.5;color:var(--theme-text-muted,#506458)}
+
+/* Known member salutation replaces the first person's redundant gender picker. */
+#bookingView .participant-gender-profile-notice {
+  margin: 12px 0 4px;
+  padding: 11px 13px;
+  border: 1px solid rgb(var(--participant-rgb) / .22);
+  border-radius: 11px;
+  background: rgb(var(--participant-rgb) / .08);
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}

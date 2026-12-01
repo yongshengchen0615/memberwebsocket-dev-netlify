@@ -503,7 +503,26 @@ test('BOOKING_SERVICE_BATCH — add/remove rows, persist batch, select, edit and
   const selected=p.locator('#bookingAdminServiceList .booking-admin-service-row').filter({hasText:'QA batch service'});for(let i=0;i<2;i++)await selected.nth(i).locator('input[type="checkbox"]').check();await click(p,'bookingAdminBatchEditButton');await p.locator('[data-batch-row] [data-field="priceAmount"]').first().fill('450');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();for(let i=0;i<2;i++)await selected.nth(i).locator('input[type="checkbox"]').check();await click(p,'bookingAdminBatchDeleteButton');await expect.poll(()=>info.fixture.services.length).toBe(2);expect(calls(info.fixture,'admin.booking.services.batch')).toHaveLength(3);
 });
 test('BOOKING_TECHNICIAN — create, edit, disable, restore and primary protection',async({page:p},info)=>{
-  await booking(p,'bookingAdminTechniciansSubtab');await expect(p.locator('.booking-admin-technician-row').filter({hasText:'QA primary'}).locator('[data-booking-admin-action="disable-technician"]')).toBeDisabled();await click(p,'bookingAdminNewTechnicianButton');await fill(p,'bookingAdminTechnicianName','QA added technician');await fill(p,'bookingAdminTechnicianSortOrder','10');await p.locator('#bookingAdminTechnicianGender').selectOption('female');await p.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
+  await booking(p,'bookingAdminTechniciansSubtab');await expect(p.locator('.booking-admin-technician-row').filter({hasText:'QA primary'}).locator('[data-booking-admin-action="disable-technician"]')).toBeDisabled();await click(p,'bookingAdminNewTechnicianButton');
+  await expect(p.locator('#bookingAdminTechnicianIdentityHeading')).toHaveText('基本資料');
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('共 2 項');
+  await p.locator('[data-technician-select="all"]').click();
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('已選 2 / 共 2 項');
+  await p.locator('[data-technician-select="none"]').click();
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('已選 0 / 共 2 項');
+  // Only real Chromium offers viewport and pixel geometry; the shared DOM
+  // integration journey still asserts every control and persistence result.
+  if (typeof p.setViewportSize === 'function') {
+    for (const width of [390, 1280]) {
+      await p.setViewportSize({width,height:850});
+      const modal=await p.locator('#bookingAdminTechnicianModal .booking-admin-technician-modal-card').boundingBox();
+      expect(modal.x).toBeGreaterThanOrEqual(-1);
+      expect(modal.x + modal.width).toBeLessThanOrEqual(width+1);
+      await expect(p.locator('#bookingAdminSaveTechnicianButton')).toBeVisible();
+      await expect(p.locator('#bookingAdminTechnicianGender')).toBeVisible();
+    }
+  }
+  await fill(p,'bookingAdminTechnicianName','QA added technician');await fill(p,'bookingAdminTechnicianSortOrder','10');await p.locator('#bookingAdminTechnicianGender').selectOption('female');await p.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
   expect(info.fixture.technicians.find(t=>t.name==='QA added technician')).toMatchObject({gender:'female',allowedServiceIds:['service-1']});const row=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA added technician'});await row.locator('[data-booking-admin-action="edit-technician"]').click();await fill(p,'bookingAdminTechnicianName','QA edited technician');await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
   await p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA edited technician'}).getByRole('button',{name:'停用'}).click();await click(p,'bookingAdminTechnicianDisabledTab');await p.locator('#bookingAdminTechnicianList').getByRole('button',{name:'恢復公開'}).click();await click(p,'bookingAdminTechnicianActiveTab');await expect(p.locator('#bookingAdminTechnicianList')).toContainText('QA edited technician');expect(info.fixture.technicians.find(t=>t.name==='QA edited technician')?.isActive).toBe(true);
 });
