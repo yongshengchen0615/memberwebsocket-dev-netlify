@@ -1723,22 +1723,25 @@
   }
 
   async function memberModalCase() {
-    const honorific = await clickModalPair('editHonorificButton', 'honorificEditModal', 'closeHonorificEditButton');
-    const birthday = await clickModalPair('editBirthdayButton', 'birthdayEditModal', 'closeBirthdayEditButton');
-    const phone = await clickModalPair('editPhoneButton', 'phoneEditModal', 'closePhoneEditButton');
-    const expectedModal = Object.freeze({ ok: true, initiallyHidden: true, opened: true, closed: true });
-    const expected = {
-      honorific: { ...expectedModal },
-      birthday: { ...expectedModal },
-      phone: { ...expectedModal }
-    };
-    const ok = honorific.ok && birthday.ok && phone.ok;
-    const actual = { honorific, birthday, phone };
-    return ok
-      ? pass('三個會員資料編輯視窗都可開啟並安全關閉。', expected, actual)
-      : fail('至少一個會員資料編輯視窗互動異常。', expected, actual);
+    const result = await requestCore('user.member.bootstrap', {});
+    const profile = result?.profile || {};
+    window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } }));
+    const button = document.getElementById('editAllProfileButton');
+    const hint = document.getElementById('profileEditLockStatus');
+    const locked = Number.isFinite(Date.parse(profile.profileNextEditableAt))
+      && Date.parse(profile.profileNextEditableAt) > Date.now();
+    if (locked) {
+      const actual = { locked: Boolean(button?.disabled), deadlineVisible: Boolean(hint?.textContent?.includes('14 天')) };
+      return actual.locked && actual.deadlineVisible
+        ? pass('會員個人資料處於共用 14 天鎖定狀態，編輯不可操作。', { locked: true, deadlineVisible: true }, actual)
+        : fail('會員資料鎖定期內的 UI 沒有正確阻擋修改。', { locked: true, deadlineVisible: true }, actual);
+    }
+    const editor = await clickModalPair('editAllProfileButton','allProfileEditModal','closeAllProfileEditButton');
+    const expected = { ok: true, initiallyHidden: true, opened: true, closed: true };
+    return editor.ok
+      ? pass('會員資料四項共同修改視窗可正常開啟、關閉。', expected, editor)
+      : fail('共用編輯視窗互動異常。', expected, editor);
   }
-
 
   async function waitFor(predicate, timeoutMs = 5000, intervalMs = 40) {
     if (state.pendingTimedOutNode) throw Object.assign(new Error('逾時案例已停止等待。'), { code: 'E2E_NODE_CANCELLED' });
@@ -2115,121 +2118,57 @@
   }
 
   async function memberHumanProfileEditCase() {
+    // A real profile cannot be modified and restored in the same QA run:
+    // the first confirmation starts an authoritative 14-day lock.
+    // Exercise the real browser without destructively updating live profiles;
+    // PostgreSQL integration independently verifies the successful write.
     const original = await requestCore('user.member.bootstrap', {});
-    const profile = original && original.profile || {};
-    const originalSurname = String(profile.surname || '');
-    const originalSalutation = String(profile.salutation || '').toLowerCase();
-    const originalBirthday = String(profile.birthday || '');
-    const originalPhone = String(profile.phone || '');
-    const nextSurname = originalSurname === '測' ? '驗' : '測';
-    const nextSalutation = originalSalutation === 'mr' ? 'ms' : 'mr';
-    const nextBirthday = originalBirthday === '1990-01-15' ? '1991-02-16' : '1990-01-15';
-    const nextPhone = window.MemberPhone.normalizeStored(originalPhone) === '+886912345671' ? '0912345672' : '0912345671';
-    const actual = {
-      honorificCancelled: false, honorificSaved: false, honorificRestored: false,
-      birthdayClosed: false, birthdaySaved: false, birthdayRestored: false,
-      phoneCancelled: false, phoneSaved: false, phoneRestored: false
-    };
+    const profile = original?.profile || {};
+    window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } }));
+    const button = document.getElementById('editAllProfileButton');
+    const nextSurname = String(profile.surname || '') === '測' ? '驗' : '測';
+    const lockDate = Date.parse(profile.profileNextEditableAt);
+    const locked = Number.isFinite(lockDate) && lockDate > Date.now();
+    const actual = { locked, buttonDisabled: Boolean(button?.disabled), editorOpened: false,
+      fieldsPresent: false, reasonRequired: false, cancelled: false, apiGuarded: false, unchanged: false };
 
-    async function open(id, modalId) {
-      document.getElementById(id)?.click();
-      return Boolean(await waitFor(() => {
-        const modal = document.getElementById(modalId);
+    if (locked) {
+      try {
+        await requestCore('user.member.profile.save', { surname: nextSurname, reason: '測試鎖定期間拒絕修改' });
+      } catch (error) {
+        actual.apiGuarded = error?.code === 'MEMBER_PROFILE_COOLDOWN';
+      }
+    } else {
+      button?.click();
+      actual.editorOpened = Boolean(await waitFor(() => {
+        const modal = document.getElementById('allProfileEditModal');
         return modal && !modal.classList.contains('hidden') ? modal : null;
-      }, 2500));
-    }
-    async function waitClosed(modalId) {
-      return Boolean(await waitFor(() => document.getElementById(modalId)?.classList.contains('hidden'), 3000));
-    }
-    async function setBirthday(value) {
-      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-      const year = document.getElementById('birthdayEditYear');
-      const month = document.getElementById('birthdayEditMonth');
-      const day = document.getElementById('birthdayEditDay');
-      if (match && year && month && day) {
-        setFieldValue(year, match[1]);
-        setFieldValue(month, match[2]);
-        await wait(20);
-        setFieldValue(day, match[3]);
-        return true;
+      }, 3000));
+      actual.fieldsPresent = ['allProfileSurname','allProfileSalutation','allProfileBirthday','allProfilePhone']
+        .every(id => Boolean(document.getElementById(id)));
+      actual.reasonRequired = document.getElementById('allProfileReason')?.required === true;
+      if (actual.editorOpened) {
+        document.getElementById('cancelAllProfileEditButton')?.click();
+        actual.cancelled = Boolean(await waitFor(
+          () => document.getElementById('allProfileEditModal')?.classList.contains('hidden'), 2000));
       }
-      return setFieldValue(document.getElementById('birthdayEditInput'), value);
-    }
-
-    try {
-      if (!await open('editHonorificButton', 'honorificEditModal')) throw new Error('稱呼編輯視窗未開啟。');
-      document.getElementById('cancelHonorificEditButton')?.click();
-      actual.honorificCancelled = await waitClosed('honorificEditModal');
-
-      if (!await open('editHonorificButton', 'honorificEditModal')) throw new Error('稱呼編輯視窗第二次未開啟。');
-      setFieldValue(document.getElementById('honorificSurnameInput'), nextSurname);
-      setFieldValue(document.getElementById('honorificSalutationSelect'), nextSalutation);
-      document.getElementById('saveHonorificEditButton')?.click();
-      await waitClosed('honorificEditModal');
-      let fresh = await requestCore('user.member.bootstrap', {});
-      actual.honorificSaved = String(fresh?.profile?.surname || '') === nextSurname && String(fresh?.profile?.salutation || '').toLowerCase() === nextSalutation;
-
-      await open('editHonorificButton', 'honorificEditModal');
-      setFieldValue(document.getElementById('honorificSurnameInput'), originalSurname);
-      setFieldValue(document.getElementById('honorificSalutationSelect'), originalSalutation);
-      document.getElementById('saveHonorificEditButton')?.click();
-      await waitClosed('honorificEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.honorificRestored = String(fresh?.profile?.surname || '') === originalSurname && String(fresh?.profile?.salutation || '').toLowerCase() === originalSalutation;
-
-      if (!await open('editBirthdayButton', 'birthdayEditModal')) throw new Error('生日編輯視窗未開啟。');
-      document.getElementById('closeBirthdayEditButton')?.click();
-      actual.birthdayClosed = await waitClosed('birthdayEditModal');
-
-      await open('editBirthdayButton', 'birthdayEditModal');
-      await setBirthday(nextBirthday);
-      document.getElementById('saveBirthdayEditButton')?.click();
-      await waitClosed('birthdayEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.birthdaySaved = String(fresh?.profile?.birthday || '') === nextBirthday;
-
-      await open('editBirthdayButton', 'birthdayEditModal');
-      await setBirthday(originalBirthday);
-      document.getElementById('saveBirthdayEditButton')?.click();
-      await waitClosed('birthdayEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.birthdayRestored = String(fresh?.profile?.birthday || '') === originalBirthday;
-
-      if (!await open('editPhoneButton', 'phoneEditModal')) throw new Error('電話編輯視窗未開啟。');
-      document.getElementById('cancelPhoneEditButton')?.click();
-      actual.phoneCancelled = await waitClosed('phoneEditModal');
-
-      await open('editPhoneButton', 'phoneEditModal');
-      setFieldValue(document.getElementById('phoneEditCountryCode'), '+886');
-      setFieldValue(document.getElementById('phoneEditInput'), nextPhone);
-      document.getElementById('savePhoneEditButton')?.click();
-      await waitClosed('phoneEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.phoneSaved = window.MemberPhone.normalizeStored(fresh?.profile?.phone) === window.MemberPhone.normalizeStored(nextPhone);
-
-      await open('editPhoneButton', 'phoneEditModal');
-      setFieldValue(document.getElementById('phoneEditInput'), originalPhone);
-      document.getElementById('savePhoneEditButton')?.click();
-      await waitClosed('phoneEditModal');
-      fresh = await requestCore('user.member.bootstrap', {});
-      actual.phoneRestored = String(fresh?.profile?.phone || '').replace(/\D/g, '') === originalPhone.replace(/\D/g, '');
-    } finally {
-      const fresh = await requestCore('user.member.bootstrap', {}).catch(() => null);
-      const p = fresh && fresh.profile || {};
-      if (String(p.surname || '') !== originalSurname || String(p.salutation || '').toLowerCase() !== originalSalutation || String(p.birthday || '') !== originalBirthday || String(p.phone || '').replace(/\D/g, '') !== originalPhone.replace(/\D/g, '')) {
-        await requestCore('user.member.profile.save', {
-          surname: originalSurname,
-          salutation: originalSalutation,
-          birthday: originalBirthday,
-          phone: originalPhone
-        }).catch(() => {});
+      try {
+        await requestCore('user.member.profile.save', { surname: nextSurname });
+      } catch (error) {
+        actual.apiGuarded = error?.code === 'PROFILE_REASON_REQUIRED';
       }
     }
 
-    const ok = Object.values(actual).every(Boolean);
+    const fresh = (await requestCore('user.member.bootstrap', {}))?.profile || {};
+    actual.unchanged = String(fresh.surname || '') === String(profile.surname || '')
+      && String(fresh.salutation || '') === String(profile.salutation || '')
+      && String(fresh.birthday || '') === String(profile.birthday || '')
+      && String(fresh.phone || '') === String(profile.phone || '');
+    const ok = actual.apiGuarded && actual.unchanged
+      && (locked ? actual.buttonDisabled : actual.editorOpened && actual.fieldsPresent && actual.reasonRequired && actual.cancelled);
     return ok
-      ? pass('已用真人點擊方式完成稱呼、生日、電話的開啟／取消或關閉／儲存／還原。', { allSteps: true, restored: true }, actual)
-      : fail('會員資料真人操作流程至少一個步驟異常。', { allSteps: true, restored: true }, actual);
+      ? pass('會員個資共用編輯及 14 天／修改原因防護完成非破壞式實測。', { guarded: true, unchanged: true }, actual)
+      : fail('會員共用編輯流程或 API 防護失敗。', { guarded: true, unchanged: true }, actual);
   }
 
   async function pointsHumanRedeemCase() {
