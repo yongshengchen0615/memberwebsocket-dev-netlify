@@ -27,7 +27,9 @@ export function bookingTechnicianViolation(participant, technician, services) {
       return { code: 'BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED', message: '所選技師無法提供其中一項服務，請更換技師或預約項目。' };
     }
   }
-  if (gender === 'female' && hasGenderRule && (!technician || technician.gender !== 'female')) {
+  // An unassigned technician is an onsite female-service request. A specifically
+  // selected technician must still be female (checked again by the DB guard).
+  if (gender === 'female' && hasGenderRule && technician && technician.gender !== 'female') {
     return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此類型的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
   }
   return null;
