@@ -14,6 +14,7 @@ module.exports=async(options={})=>{
   if(!file)throw Error('MISSING_COORDINATED_MERCHANT_MIGRATION');
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  }
+ await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261201233000_merchant_shared_login_edit.sql'),'utf8'));
  // Existing business tests still provision an approved synthetic shop through
  // this helper. Use the real coordinated qualification + merchant transaction.
  h.approve=async(actor,slug,features=Object.fromEntries(['membership','points','events','calendar','integrations','booking','testing','usage'].map(k=>[k,true])))=>{
@@ -40,7 +41,7 @@ module.exports=async(options={})=>{
  const handler=createPlatformHandler({db:{rpc},allowedOrigins,encryptionKey:()=>key,fetchImpl:async url=>{
   if(url!=='https://api.line.me/v2/oauth/verify')throw Error('UNEXPECTED_LINE_PROVIDER_CALL');
   return new Response(JSON.stringify({client_id:'2010123456',expires_in:3600}));
- },verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:provider('2012065297')}),verifyApplicantIdentity:idToken=>verifyMerchantAdminIdToken({idToken,fetchImpl:provider('2010791619')})});
+ },verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:provider('2012065297')}),verifyApplicantIdentity:idToken=>verifyMerchantAdminIdToken({idToken,fetchImpl:provider('2010791619')}),trustedAdminChannelId:async()=> '2010791619'});
  const call=async(body,token='root')=>{const res=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));return{status:res.status,body:await res.json()};};
  return{...h,rpc,allowedOrigins,handler,call};
 };
