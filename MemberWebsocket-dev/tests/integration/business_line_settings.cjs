@@ -443,3 +443,34 @@ test('AC-005: merchant shared Login plus dirty admin notice emits one atomic sav
   await until(()=>shared.elements.adminLiffId.value==='2010791619-new');
  }finally{dom.window.close();}
 });
+test('AC-LINE-401: multi-merchant manager atomically saves selected merchant Login and admin notice without touching another shop',async()=>{
+ const h=await fixture();try{
+  const bookingGrants={...features,booking:true};
+  const first=await h.approve(owner,'atomic-multi-first',bookingGrants);
+  const initial=await h.call({action:'platform.line.save',business:first.slug,feature:'membership',
+    expectedVersion:1,requestId:crypto.randomUUID(),line,
+    credentials:{channelAccessToken:'',channelSecret:''}},'manager');
+  assert.equal(initial.status,200,JSON.stringify(initial.body.error));
+  const one=async(name,args)=>(await h.db.query('select public.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') result',args)).rows[0].result;
+  const secondApplication=await one('platform_submit_merchant_application',[owner,'第二間商家','atomic-multi-second',crypto.randomUUID(),null,null]);
+  const second=(await one('platform_review_merchant_application',[h.root,secondApplication.id,secondApplication.version,
+    'approved','',bookingGrants,crypto.randomUUID()])).tenant;
+  const before=(await h.db.query('select version,line_config,module_line from platform_private.tenants where id=$1',[second.id])).rows[0];
+  const payload={action:'platform.shared-login-notification.save',business:first.slug,
+    expectedVersion:initial.body.data.tenant.version,requestId:crypto.randomUUID(),
+    line:{adminChannelId:'2010791619',adminLiffId:'2010791619-multi-saved'},
+    notification:{mode:'disabled',messagingChannelId:'',channelAccessToken:''}};
+  const saved=await h.call(payload,'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error)+' SQL: '+String(h.rpc.lastError?.message||'none'));
+  assert.equal(saved.body.data.tenant.line.adminLiffId,'2010791619-multi-saved');
+  assert.equal(saved.body.data.tenant.moduleLine.booking.notifications.admin.mode,'disabled');
+  const replay=await h.call(payload,'manager');
+  assert.equal(replay.status,200,JSON.stringify(replay.body.error));
+  assert.equal(replay.body.data.tenant.version,saved.body.data.tenant.version);
+  const latest=await h.call({action:'platform.application.bootstrap',business:first.slug},'manager');
+  assert.equal(latest.body.data.tenant.line.adminLiffId,'2010791619-multi-saved');
+  assert.equal(latest.body.data.tenant.moduleLine.booking.notifications.admin.mode,'disabled');
+  const untouched=(await h.db.query('select version,line_config,module_line from platform_private.tenants where id=$1',[second.id])).rows[0];
+  assert.deepEqual(untouched,before,'a shared setting save must never alter a different approved merchant');
+ }finally{await h.db.close();}
+});

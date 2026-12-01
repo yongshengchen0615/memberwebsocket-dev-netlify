@@ -30,7 +30,7 @@ test('AC-TIER-006: PG17 disables saved rank privileges without erasing them and 
    '20261201225000_platform_tenant_quota_enforcement.sql',
    '20261202000500_membership_tier_feature_toggle.sql',
    '20261202001000_membership_tier_server_eligibility.sql',
-   '20261202002000_membership_tier_privilege_toggle.sql',
+   '20261202020000_membership_tier_privilege_toggle.sql',
   ])await release(h.db,file);
   const member=(await h.db.query(
     `insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)

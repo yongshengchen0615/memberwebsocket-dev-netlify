@@ -345,7 +345,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const accepted=remote.ok||(remote.status===409&&Boolean(remote.headers.get('x-line-accepted-request-id')));
         const result={state:accepted?'accepted':'failed',status:remote.status,requestId:remote.headers.get('x-line-request-id')||''};
         const finish=await merchantWrite('platform_notification_test',{...args,p_result:result},workspace);if(finish.error)throw databaseError(finish.error);
-        if(!accepted)throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED','LINE 未接收測試通知。請確認已加入該官方帳號好友、Channel 位於相同 Provider，並檢查訊息額度。');
+        if(!accepted){
+          const unreachable=remote.status===400||remote.status===403;
+          // LINE Login user IDs are scoped to their Provider. A different OA
+          // Provider needs an independently verified recipient binding; never
+          // guess or rewrite the user ID, and never leak LINE response secrets.
+          const explanation=unreachable
+            ? 'LINE 未接收測試通知（HTTP '+remote.status+'）。目前收件人使用管理端登入 LINE User ID；若通知官方帳號位於不同 LINE Provider，此 ID 不能直接推播。請確認兩個 Channel 同 Provider，且管理員已加入通知官方帳號好友；跨 Provider 須先建立該官方帳號的收件人綁定。'
+            : 'LINE 未接收測試通知。請檢查官方帳號訊息額度、權杖有效性與 LINE 服務狀態。';
+          throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED',explanation);
+        }
         return json({ok:true,data:result});
       }
       if (body.action === 'platform.notifications.save') {
