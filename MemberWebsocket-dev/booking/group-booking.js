@@ -18,6 +18,8 @@
     technicians: [],
     participantTechnicians: [],
     participantGenders: [],
+    memberProfileGender: '',
+    profileGenderApplied: false,
     participantNotes: [],
     serviceTypeRules: new Map(),
     services: [],
@@ -89,6 +91,7 @@
         bookingId: payload.bookingId,
         bookingDate: payload.bookingDate,
         participants,
+        serviceRecipientMemberCode: window.MemberFriends?.selected?.() || '',
       });
       updateSelectionSummary();
       return result;
@@ -145,6 +148,15 @@
     updateSelectionSummary();
   });
 
+  window.addEventListener('booking:member-loaded', (event) => {
+    const salutation = String(event?.detail?.profile?.salutation || '').toLowerCase();
+    state.memberProfileGender = salutation === 'mr' ? 'male' : salutation === 'ms' ? 'female' : '';
+    syncSelfParticipantGender();
+    reconcileParticipantTechnicians();
+    renderParticipantCards();
+    updateSelectionSummary();
+  });
+
   window.addEventListener('booking:date-selected', () => {
     if (!state.editingBookingId) return;
     state.editingBookingId = '';
@@ -153,6 +165,15 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     injectGroupControls();
+    // Delegated friends are separate people. Never reuse the signed-in member's salutation.
+    document.addEventListener('change', (event) => {
+      if (event.target?.id !== 'friendBookingRecipient') return;
+      syncSelfParticipantGender(true);
+      reconcileParticipantTechnicians();
+      renderParticipantCards();
+      updateSelectionSummary();
+      reloadSlots();
+    });
     document.addEventListener('click', (event) => {
       const button = event.target instanceof Element ? event.target.closest('button') : null;
       if (!button) return;
@@ -386,7 +407,32 @@
     return label;
   }
 
+  function syncSelfParticipantGender(recipientChanged = false) {
+    if (recipientChanged) state.participantGenders[0] = '';
+    // An existing delegated booking retains its recorded recipient gender.
+    // The signed-in member's salutation can never overwrite a friend's choice.
+    if (window.MemberFriends?.selected?.()) {
+      state.profileGenderApplied = false;
+      return;
+    }
+    if (state.memberProfileGender) {
+      state.participantGenders[0] = state.memberProfileGender;
+      state.profileGenderApplied = true;
+    } else {
+      if (state.profileGenderApplied) state.participantGenders[0] = '';
+      state.profileGenderApplied = false;
+    }
+  }
+
   function createParticipantGenderField(index) {
+    if (index === 0 && state.memberProfileGender && !window.MemberFriends?.selected?.()) {
+      const notice = document.createElement('p');
+      notice.className = 'participant-gender-profile-notice';
+      notice.setAttribute('role', 'note');
+      notice.textContent = '預約人性別：依會員資料「' +
+        (state.memberProfileGender === 'female' ? '小姐' : '先生') + '」自動帶入，無須再次選擇。';
+      return notice;
+    }
     const wrap = document.createElement('label');
     wrap.className = 'participant-gender-field';
     const title = document.createElement('span');
@@ -851,6 +897,7 @@
       return null;
     }
     ensureParticipantCount(false);
+    syncSelfParticipantGender();
     const primaryCount = state.participantTechnicians.filter((id) => id && id === state.primaryTechnicianId).length;
     if (state.requirePrimaryTechnician && (!state.primaryTechnicianId || primaryCount < 1)) {
       if (strict) throw clientError('BOOKING_PRIMARY_TECHNICIAN_REQUIRED', '每筆預約至少一位服務對象須預約主要技師，才能成立預約。');
@@ -906,6 +953,7 @@
       : [];
     state.extras = participants.slice(1).map((participant) => participantSelections(participant));
     ensureParticipantCount(false);
+    syncSelfParticipantGender();
     state.openCardIndex = 0;
     renderGroupControls();
   }
@@ -918,6 +966,7 @@
     state.participantTechnicians = [state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : ''];
     state.participantNotes = [''];
     state.participantGenders = [''];
+    syncSelfParticipantGender();
     state.openCardIndex = 0;
     renderGroupControls();
   }

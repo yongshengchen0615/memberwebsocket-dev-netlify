@@ -25,6 +25,15 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  }
  const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,items:[{serviceId:service,quantity:1}]}]});
  test(slug+' reads required rule from server, ignores a forged override and validates all selected technicians',async()=>{
+  const verifiedFemale = [{technicianId:other,gender:'',items:[{serviceId:service,quantity:1}]}];
+  const forgedFemale = [{technicianId:other,gender:'male',items:[{serviceId:service,quantity:1}]}];
+  const authenticatedFemale = slug === 'booking-group-api'
+    ? actual(db(false),{id:'member-verified',salutation:'ms'},{participants:verifiedFemale},'ms')
+    : actual(db(false),{participants:verifiedFemale},'ms');
+  assert.equal((await authenticatedFemale).participants[0].gender,'female');
+  await assert.rejects(slug === 'booking-group-api'
+    ? actual(db(false),{id:'member-verified',salutation:'ms'},{participants:forgedFemale},'ms')
+    : actual(db(false),{participants:forgedFemale},'ms'),{code:'BOOKING_PROFILE_GENDER_MISMATCH'});
   await assert.rejects(normalize(db(true),body(other)),{code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED'});
   await normalize(db(true),body(primary));
   await normalize(db(false),body(other));

@@ -245,7 +245,7 @@ async function fullBooking(s: SupabaseClient, id: string) {
   return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
 }
 
-async function normalizeGroup(s: SupabaseClient, m: any, body: Json) {
+async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSalutation = "") {
   const cfg = await memberBookingConfig(s,m), raw = Array.isArray(body.participants) ? body.participants : [];
   if (raw.length < 1 || raw.length > Number(cfg.max_party_size || 1)) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。");
   const primaryId = optionalUuid(cfg.primary_technician_id,"主要技師");
@@ -275,7 +275,11 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json) {
     if (hasNote && (typeof p.memberNote !== "string" || Array.from(p.memberNote).length > 500)) {
       throw new ApiError(400,"INVALID_BOOKING_NOTE","個別備註最多 500 字。");
     }
-    normalized.push({ technicianId:techId || null, gender:p.gender ?? "", items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}) });
+    const requestedGender = String(p.gender ?? "");
+    const salutation = String(recipientSalutation || "").toLowerCase();
+    const persistedGender = normalized.length === 0 ? (salutation === "mr" ? "male" : salutation === "ms" ? "female" : "") : "";
+    if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409,"BOOKING_PROFILE_GENDER_MISMATCH","預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
+    normalized.push({ technicianId:techId || null, gender:persistedGender || requestedGender, items, ...(hasNote ? {memberNote:p.memberNote.trim()} : {}) });
   }
   if (cfg.require_primary_technician !== false && !primarySelected) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。");
 
@@ -336,7 +340,9 @@ async function memberBootstrap(s: SupabaseClient, m: any) {
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
-  const g=await normalizeGroup(s,m,body), date=dateValue(body.bookingDate), cfg=g.cfg, today=currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const recipientCode=String(body.serviceRecipientMemberCode || "").trim().slice(0,40);
+  const recipient=recipientCode ? await friendBookingContact(s,m,recipientCode) : null;
+  const g=await normalizeGroup(s,m,body,recipient ? recipient.salutation || "" : m.salutation || ""), date=dateValue(body.bookingDate), cfg=g.cfg, today=currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
   if (date < earliest || (latest && date > latest)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:[] };
   if (await isActiveBookingHoliday(s,date)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, holidayBlocked:true, slots:[] };
   let excluded="";
@@ -460,20 +466,20 @@ function reminderInput(body: Json) {
   return {p_reminder_enabled:enabled,p_reminder_time:`${time}:00`};
 }
 async function createBooking(s: SupabaseClient, i: Identity, m: any, body: Json) {
-  const g=await normalizeGroup(s,m,body), requestId=asText(body.requestId,100), bookingDate=dateValue(body.bookingDate);
-  assertBookingDateWindow(g.cfg,bookingDate);
+  const requestId=asText(body.requestId,100), bookingDate=dateValue(body.bookingDate);
   if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) throw new ApiError(400,"INVALID_REQUEST_ID","操作識別碼格式不正確。");
-  const benefits=await validateBookingBenefitSelectionLimit(s,body.benefits);
   const friendCode=asText(body.serviceRecipientMemberCode,40);
   const c=friendCode ? await priorFriendContact(s,m,requestId,friendCode) : contact({contactSource:"member"});
+  const g=await normalizeGroup(s,m,body,friendCode ? c.salutation || "" : m.salutation || "");
+  assertBookingDateWindow(g.cfg,bookingDate);
+  const benefits=await validateBookingBenefitSelectionLimit(s,body.benefits);
   const r=await s.rpc(friendCode ? "create_friend_booking_with_reminder" : "create_group_booking_with_benefits_reminder_v2", { ...(friendCode?{p_actor:i.lineUserId,p_friend_code:friendCode}:{p_member_id:m.id}), p_request_id:requestId, p_booking_date:bookingDate, p_start_time:`${timeValue(body.startTime)}:00`, p_participants:g.participants, p_member_note:asText(body.memberNote,500), p_contact_source:c.source, p_contact_surname:c.surname, p_contact_salutation:c.salutation, p_contact_phone:c.phone, p_benefits:benefits, ...reminderInput(body) });
   if (r.error) throw mapDbError(r.error); const row=Array.isArray(r.data)?r.data[0]:r.data, booking=await fullBooking(s,row.id);
   await audit(s,i,"member","BOOKING_GROUP_REQUESTED","booking",row.id,{partySize:g.participants.length,requirePrimaryTechnician:g.cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,participantTechnicians:g.participants.map((p:any)=>p.technicianId||null)});
   return {booking};
 }
 async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json) {
-  const g=await normalizeGroup(s,m,body), bookingId=uuid(body.bookingId,"預約"), expected=asText(body.expectedUpdatedAt,80), bookingDate=dateValue(body.bookingDate);
-  assertBookingDateWindow(g.cfg,bookingDate);
+  const bookingId=uuid(body.bookingId,"預約"), expected=asText(body.expectedUpdatedAt,80), bookingDate=dateValue(body.bookingDate);
   if (!expected || !Number.isFinite(Date.parse(expected))) throw new ApiError(400,"INVALID_INPUT","缺少預約版本，請重新整理。");
   const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
   if(existing.error)throw mapDbError(existing.error);
@@ -485,6 +491,8 @@ async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
     : existing.data.contact_source === "custom"
       ? {source:"custom",surname:existing.data.contact_surname,salutation:existing.data.contact_salutation,phone:existing.data.contact_phone}
       : contact({contactSource:"member"});
+  const g=await normalizeGroup(s,m,body,existing.data.service_recipient_member_id || existing.data.contact_source === "custom" ? c.salutation || "" : m.salutation || "");
+  assertBookingDateWindow(g.cfg,bookingDate);
   assertOriginalBookingOnlineEditable(existing.data,g.cfg);
   if(existing.data?.service_recipient_member_id && g.participants.length!==1)throw new ApiError(400,"FRIEND_SINGLE_RECIPIENT_REQUIRED","代好友預約只支援單人服務。");
   const benefits=await validateBookingBenefitSelectionLimit(s,body.benefits);

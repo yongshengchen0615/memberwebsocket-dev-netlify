@@ -39,3 +39,12 @@ assert.match(styles, /booking-admin-technician-status-action/);
 assert.doesNotMatch(styles, /booking-admin-technician-delete-confirm/);
 
 console.log('booking admin technician publish/disable lifecycle wiring OK');
+
+assert.match(resources, /bookingAdminTechnicianIdentityHeading/);
+assert.match(resources, /bookingAdminTechnicianServicesCount/);
+assert.match(resources, /data-technician-select="all"/);
+assert.match(resources, /data-technician-select="none"/);
+assert.match(resources, /booking-admin-technician-service-group/);
+assert.match(resources, /function updateTechnicianServiceCount\(/);
+assert.match(styles, /booking-admin-technician-service-options/);
+assert.match(styles, /grid-template-columns: minmax\(0, 1fr\);/);
