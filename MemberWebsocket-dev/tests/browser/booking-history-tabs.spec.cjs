@@ -1,4 +1,4 @@
-const { test, expect } = require('playwright/test');
+const { test, expect, devices } = require('playwright/test');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -181,5 +181,55 @@ test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignor
     await expect(second).not.toHaveClass(/is-expanded/);
   } finally {
     await context.close();
+  }
+});
+
+test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the visible summary', async ({ browser }) => {
+  const pixel = devices['Pixel 7'];
+  for (const lineLike of [false, true]) {
+    const context = await browser.newContext({
+      ...pixel,
+      // Simulated LINE user agent, not a substitute for testing the LINE app on a real Android device.
+      userAgent: lineLike ? pixel.userAgent + ' Line/15.0.0' : pixel.userAgent,
+    });
+    try {
+      const page = await context.newPage();
+      await page.route('https://**', (route) => route.abort());
+      await page.goto(baseUrl + '/booking/');
+      const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
+      const header = first.locator(':scope > .booking-item-top');
+      const total = first.locator(':scope > .member-booking-format-totals');
+      const headerButton = header.locator(':scope > button.booking-history-toggle');
+      await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
+
+      // Tap actual on-screen coordinates, as a finger would, rather than invoke .click().
+      for (const surface of [header, total]) {
+        const target = surface.locator(':scope > button.booking-history-toggle');
+        const rect = await target.boundingBox();
+        expect(rect).toBeTruthy();
+        const x = rect.x + Math.min(rect.width / 2, 70);
+        const y = rect.y + rect.height / 2;
+        const hit = await page.evaluate(([left, top]) => {
+          const element = document.elementFromPoint(left, top);
+          return { toggler: Boolean(element?.closest('button.booking-history-toggle')),
+            touchAction: getComputedStyle(element).touchAction };
+        }, [x, y]);
+        expect(hit.toggler).toBe(true);
+        expect(hit.touchAction).toBe('manipulation');
+        await page.touchscreen.tap(x, y);
+      }
+      await expect(first).not.toHaveClass(/is-expanded/);
+      await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
+
+      // Scrolling must not open the card; a subsequent finger tap must still work.
+      await page.evaluate(() => window.scrollTo(0, 220));
+      await expect(first).not.toHaveClass(/is-expanded/);
+      await headerButton.tap();
+      await expect(first).toHaveClass(/is-expanded/);
+      await headerButton.tap();
+      await expect(first).not.toHaveClass(/is-expanded/);
+    } finally {
+      await context.close();
+    }
   }
 });
