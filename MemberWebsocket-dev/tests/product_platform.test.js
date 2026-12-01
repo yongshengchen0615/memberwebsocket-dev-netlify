@@ -160,3 +160,101 @@ test('AC-075: root cards resolve names by immutable LINE ID and render untrusted
   assert.match(src,/LINE User ID：/);
   assert.doesNotMatch(src,/info\.innerHTML=/);
 });
+
+test('AC-ENT-001: per-tenant limits are validated, normalized, and never merge unknown fields',async()=>{
+ const {DEFAULT_ENTITLEMENTS,normalizeEntitlements}=await shared('platform-entitlements.mjs');
+ const defaults=structuredClone(DEFAULT_ENTITLEMENTS);
+ assert.deepEqual(normalizeEntitlements(defaults),defaults);
+ const custom={...defaults,membershipTiers:['gold','general'],pointCardLimit:0,pointLotteryEnabled:false,eventTicketLimit:4,monthlyActivityLimit:12,technicianLimit:20};
+ const approved=normalizeEntitlements(custom);
+ assert.deepEqual(approved.membershipTiers,['general','gold']);
+ assert.equal(approved.pointCardLimit,0,'zero is a hard quota, not unlimited');
+ assert.equal(approved.eventTicketLimit,4);
+ assert.equal(approved.monthlyActivityLimit,12);
+ assert.equal(approved.technicianLimit,20);
+ for(const value of [-1,1.5,'3',100000,NaN,Infinity,undefined])
+  assert.throws(()=>normalizeEntitlements({...custom,pointCardLimit:value}),e=>e.code==='INVALID_ENTITLEMENTS');
+ for(const tiers of [[],['silver'],['general','general'],['general','unknown'],'general',null])
+  assert.throws(()=>normalizeEntitlements({...custom,membershipTiers:tiers}),e=>e.code==='INVALID_ENTITLEMENTS');
+ for(const corrupt of [null,[],{}, {...custom,pointLotteryEnabled:'true'},
+     {...custom,role:'root'}, {...custom,eventTicketLimit:'unlimited'}])
+  assert.throws(()=>normalizeEntitlements(corrupt),e=>e.code==='INVALID_ENTITLEMENTS');
+});
+
+test('AC-ENT-002: merchant context keeps restricted quotas and redacts private fields',async()=>{
+ const {publicTenant}=await shared('platform-policy.mjs');
+ const {DEFAULT_ENTITLEMENTS}=await shared('platform-entitlements.mjs');
+ const assigned={...structuredClone(DEFAULT_ENTITLEMENTS),technicianLimit:3,pointLotteryEnabled:false,membershipTiers:['general','silver']};
+ const row={id:tenantId,entitlements:assigned,features:{membership:true,points:true},envelope:'secret-test-value'};
+ const output=publicTenant(row);
+ assert.deepEqual(output.entitlements,assigned);
+ assert.equal(output.features.membership,true);
+ assert.doesNotMatch(JSON.stringify(output),/secret-test-value/);
+ assert.deepEqual(publicTenant({...row,entitlements:undefined}).entitlements,DEFAULT_ENTITLEMENTS);
+ assert.throws(()=>publicTenant({...row,entitlements:{...assigned,technicianLimit:-1}}),e=>e.code==='INVALID_ENTITLEMENTS');
+});
+
+test('AC-ENT-003: root saves both grants and entitlements via authenticated one-request CAS endpoint',async()=>{
+ const {createPlatformHandler}=await shared('platform-handler.mjs');
+ const {FEATURES}=await shared('platform-policy.mjs');
+ const {DEFAULT_ENTITLEMENTS}=await shared('platform-entitlements.mjs');
+ const grants=Object.fromEntries(Object.keys(FEATURES).map(key=>[key,true]));
+ const entitlements={...structuredClone(DEFAULT_ENTITLEMENTS),pointCardLimit:2,pointLotteryEnabled:false,technicianLimit:4};
+ const calls=[];
+ const db={rpc:async(name,params)=>{
+   calls.push({name,params});
+   if(name==='consume_api_rate_limit'||name==='platform_is_super_admin')return {data:true,error:null};
+   if(name==='platform_update_tenant_feature_entitlements')
+    return {data:{id:tenantId,features:grants,entitlements,version:2},error:null};
+   assert.fail('unexpected DB RPC: '+name);
+ }};
+ const api=createPlatformHandler({db,allowedOrigins:new Set(['https://allowed.test']),
+   verifyIdentity:async()=>({lineUserId:root,displayName:'測試總管理員',issuedAtMs:1795000000000}),
+   encryptionKey:()=>encryptionKey});
+ const requestBody={action:'platform.tenant.features.save',idToken:'fake-test-id',
+    tenantId,requestId:'20000000-0000-4000-8000-000000000002',expectedVersion:1,
+    features:grants,entitlements};
+ const call=async body=>api(new Request('https://backend.test',{method:'POST',
+    headers:{Origin:'https://allowed.test'},body:JSON.stringify(body)}));
+ const response=await call(requestBody);
+ assert.equal(response.status,200,await response.clone().text());
+ const result=await response.json();
+ assert.equal(result.data.tenant.entitlements.pointCardLimit,2);
+ assert.equal(result.data.tenant.entitlements.pointLotteryEnabled,false);
+ assert.deepEqual(calls.filter(x=>x.name==='platform_update_tenant_feature_entitlements')
+   .map(x=>x.params.p_entitlements),[entitlements]);
+ assert.match(calls.find(x=>x.name==='platform_update_tenant_feature_entitlements').params.p_payload_hash,/^[0-9a-f]{64}$/);
+ assert.equal((await call({...requestBody,entitlements:{...entitlements,technicianLimit:-1}})).status,400);
+ assert.equal(calls.filter(x=>x.name==='platform_update_tenant_feature_entitlements').length,1);
+});
+
+test('AC-ENT-004: original frontdesk revocation and independent login remain intact',()=>{
+ const fs=require('node:fs');
+ const code=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261201224000_platform_tenant_feature_entitlements.sql'),'utf8');
+ const server=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/business-runtime.ts'),'utf8');
+ assert.match(code,/v_revoked/);
+ assert.match(code,/access_revoked_before=clock_timestamp\(\)/);
+ assert.match(code,/FRONTDESK_FEATURE_DISABLED/);
+ assert.match(code,/pg_advisory_xact_lock/);
+ assert.match(code,/PLATFORM_ADMIN_REQUIRED/);
+ assert.match(code,/p_expected_version/);
+ assert.match(server,/adminIdentityOnly/);
+ assert.match(server,/if\(key==='businessEntitlements'\)return c.entitlements/);
+});
+
+test('AC-ENT-005: SQL uses serialized quota checks for each merchant and immutable historical items',()=>{
+ const fs=require('node:fs');
+ const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261201225000_platform_tenant_quota_enforcement.sql'),'utf8');
+ for(const table of ['point_cards','event_tickets','calendar_items','booking_technicians','ticket_templates','point_tickets'])
+   assert.match(sql,new RegExp('\\b'+table+'\\b'));
+ for(const field of ['pointCardLimit','eventTicketLimit','monthlyActivityLimit','technicianLimit','pointLotteryEnabled'])
+   assert.match(sql,new RegExp('\\b'+field+'\\b'));
+ assert.match(sql,/BEFORE INSERT OR UPDATE/);
+ assert.match(sql,/pg_advisory_xact_lock/);
+ assert.match(sql,/FOR SHARE/);
+ assert.match(sql,/source_event_ticket_id IS NULL/);
+ assert.match(sql,/PLATFORM_QUOTA_EXCEEDED/);
+ assert.match(sql,/current_tier_key/);
+ assert.match(sql,/platform_private.tier_entitled/);
+ assert.match(sql,/platform_private.install_tenant_entitlements\(s\)/);
+});
