@@ -80,7 +80,12 @@ for(const width of [390,1280])test(`AC-SYNC-001..005_${width}: root SQL grant ch
   // Reopening while points is off must also recover a catalog that was withheld.
   await syncAfterGrant({...all,points:false});await expect(page.locator('#cardsTab')).toBeHidden();
   await page.locator('#bookingAdminNewTypeButton').click();await page.locator('[data-type-name]').fill('初次開通保留');
+  const catalogBeforeRestore=calls.filter(action=>action==='admin.booking.manage.bootstrap').length;
   await syncAfterGrant(all);await expect(reward).toBeVisible();
+  // The source of truth is the newly authorized server catalog, not the
+  // empty cache retained while point-card access was disabled.
+  await expect.poll(()=>calls.filter(action=>action==='admin.booking.manage.bootstrap').length)
+    .toBeGreaterThan(catalogBeforeRestore);
   await expect(page.locator('[data-type-reward-card] option[value="card-1"]')).toHaveCount(1);
   await reward.check();await expect(reward).toBeChecked();await expect(page.locator('[data-type-name]')).toHaveValue('初次開通保留');
   await page.locator('#bookingAdminCrudModalClose').click();
