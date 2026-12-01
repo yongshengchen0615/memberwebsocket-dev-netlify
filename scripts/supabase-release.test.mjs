@@ -210,3 +210,25 @@ test('AC-CALENDAR-RELEASE-001: visibility migrations follow the already-publishe
   assert.ok(calendarVersions.every(version => version > '20261124233000'), 'avoid live migration ledger OUT_OF_ORDER_MIGRATION');
   assert.ok(calendarVersions[0] < calendarVersions[1], 'public columns/RPC must precede tenant rollout');
 });
+
+// If the API cache is not refreshed, PostgreSQL can have the RPC while
+// PostgREST returns PGRST202. No new migration is required to refresh it.
+test('AC-SORT-RELEASE-002: existing-ledger release still sends one committed schema cache reload', async t => {
+  const f = fixture(t); const sqlCalls = [];
+  const fetchImpl = async (url, options) => {
+    if (options.method === 'GET') {
+      return url.endsWith('/functions')
+        ? Response.json([{ slug: 'api', version: 2, status: 'ACTIVE', verify_jwt: false }])
+        : Response.json({ id: 'dbuquirnaskrwcamdxki', status: 'ACTIVE_HEALTHY' });
+    }
+    const { query } = JSON.parse(options.body);
+    sqlCalls.push(query);
+    return Response.json([]);
+  };
+  const result = await deployBackend({ root: f.root, branch: 'master', sha, token: 'private', fetchImpl, deployFunction: async () => {} });
+  assert.equal(result.status, 'backend-ready');
+  const migrations = sqlCalls.filter(query => query.includes('deployment_private.schema_releases') && query.startsWith('BEGIN;'));
+  assert.equal(migrations.length, 1);
+  assert.equal((migrations[0].match(/NOTIFY pgrst, 'reload schema';/g) || []).length, 1);
+  assert.ok(migrations[0].indexOf('NOTIFY pgrst') < migrations[0].lastIndexOf('COMMIT;'));
+});
