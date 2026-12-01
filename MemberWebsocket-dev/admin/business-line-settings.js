@@ -107,7 +107,7 @@
         for (const input of route.form.querySelectorAll('input,select,button')) input.disabled = blocked;
         if (!saving && route.pending && route.save) route.save.disabled = false;
         const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose];
-        route.test.disabled = blocked || route.dirty || !saved || saved.mode === 'disabled';
+        route.test.disabled = blocked || route.dirty || saved?.mode === 'disabled';
         route.test.title = route.dirty ? (route.purpose === 'admin' ? '請先按「一起儲存登入與管理員通知設定」，確認儲存成功後再傳送測試。' : '請先儲存本用途通知設定後再傳送測試。') : '';
         if (!saving && route.testPending) route.test.disabled = false;
         route.test.textContent = route.testPending ? '重試相同測試操作' : '傳送測試給我';
@@ -317,7 +317,7 @@
       }
       const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
       if(changed && configuredChannel && line.adminChannelId!==configuredChannel){
-        shared.status.textContent='登入設定未儲存：目前登入驗證使用 Channel '+configuredChannel+'，但你輸入的是 '+line.adminChannelId+'。這次未向後端送出寫入，請改用本站管理端 Channel 及同屬該 Channel 的 LIFF ID；僅修改通知時則不需要更換登入設定。';
+        shared.status.textContent='登入設定未儲存：目前環境的管理端登入 Channel 為 '+configuredChannel+'，但你輸入的是 '+line.adminChannelId+'。這次未向後端送出寫入，請改用本站管理端 Channel 及同屬該 Channel 的 LIFF ID；僅修改通知時則不需要更換登入設定。';
         return;
       }
       if(changed && !window.confirm('確定修改商家共用登入資料？這只會更新商家設定，不會切換全站管理端 LINE 登入。請先確認新 LIFF 所屬 Channel 與 LINE Developers Endpoint URL。'))return;
@@ -504,7 +504,7 @@
             ? '管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。'
             : '本用途有尚未儲存的設定，請先儲存後傳送測試。'
           : saved?.mode==='disabled' || !saved
-            ? '目前通知欄位與已儲存設定相同；此用途尚未啟用通知，必須先啟用並儲存才能測試。'
+            ? '目前欄位與已儲存設定相同；此用途尚未設定通知，測試時仍由後端驗證權限與通知設定。'
             : '目前通知欄位與伺服器已儲存的設定一致，可直接傳送測試。';
         lock();
       });
