@@ -93,6 +93,7 @@ test('AC-PROFILE-001 through 006: one shared edit, explanation, deadline and ato
   const html = read('member/index.html');
   const frontend = read('member/profile-unified-edit.js');
   const api = read('supabase/functions/member-profile-api/index.ts');
+  const legacy = read('supabase/functions/api/index.ts');
   const sql = read('supabase/migrations/20261201180500_member_profile_14_day_confirmation.sql');
 
   for (const id of ['editAllProfileButton','allProfileSurname','allProfileSalutation','allProfileBirthday',
@@ -110,6 +111,7 @@ test('AC-PROFILE-001 through 006: one shared edit, explanation, deadline and ato
   assert.match(api, /supabase\.rpc\("member_save_confirmed_profile"/);
   assert.match(api, /if \(changed\) ensureProfileEditable\(member\)/);
   assert.doesNotMatch(api, /PHONE_CHANGE_SEPARATE/);
+  assert.match(legacy, /MEMBER_PROFILE_CONFIRMATION_REQUIRED/);
   assert.match(sql, /INTERVAL '14 days'/);
   assert.match(sql, /FOR UPDATE/);
   assert.match(sql, /PROFILE_REASON_REQUIRED/);
