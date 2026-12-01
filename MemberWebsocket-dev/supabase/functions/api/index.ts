@@ -300,7 +300,9 @@ async function channelIdFor(clientType: ClientType): Promise<string> {
     admin: "2010791619",
   };
   let value: string;
-  if (clientType === "admin" && !businessContext()?.adminCustomLineReady) {
+  // Administrator authorization always uses the server-pinned account Channel.
+   // Tenant LINE settings must not change the verified Owner subject.
+   if (clientType === "admin") {
     try { value = await deploymentAdminChannelId(); }
     catch { throw new ApiError(503,"LINE_CONFIG_UNAVAILABLE","無法確認本環境一般管理員 LINE 設定。"); }
   } else {
