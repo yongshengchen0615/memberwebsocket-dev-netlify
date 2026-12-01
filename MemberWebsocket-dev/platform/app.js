@@ -656,6 +656,31 @@
   // Root feature-only editor: no merchant LINE fields or secrets are read.
   const grantDialog=el('grantDialog'),grantForm=el('grantForm');
   let grantPending=null,grantTenant=null;
+  const defaultEntitlements={
+    membershipTiers:['general','silver','gold','platinum'],
+    pointCardLimit:null,pointLotteryEnabled:true,eventTicketLimit:null,
+    monthlyActivityLimit:null,technicianLimit:null,
+  };
+  function loadGrantEntitlements(tenant) {
+    const settings=tenant?.entitlements||defaultEntitlements;
+    for(const input of grantForm.querySelectorAll('[data-grant-tier]')) {
+      input.checked=String(input.dataset.grantTier)==='general'||settings.membershipTiers.includes(input.dataset.grantTier);
+    }
+    for(const input of grantForm.querySelectorAll('[data-grant-limit]')) {
+      const value=settings[input.dataset.grantLimit];
+      input.value=value===null||value===undefined?'':String(value);
+    }
+    grantForm.querySelector('[data-grant-lottery]').checked=settings.pointLotteryEnabled===true;
+  }
+  function readGrantEntitlements() {
+    const membershipTiers=Array.from(grantForm.querySelectorAll('[data-grant-tier]'))
+      .filter(input=>input.checked).map(input=>input.dataset.grantTier);
+    const entitlements={membershipTiers,
+      pointLotteryEnabled:grantForm.querySelector('[data-grant-lottery]').checked};
+    for(const input of grantForm.querySelectorAll('[data-grant-limit]'))
+      entitlements[input.dataset.grantLimit]=input.value.trim()===''?null:Number(input.value);
+    return entitlements;
+  }
   function openGrantDialog(tenant) {
     grantTenant=tenant;grantPending=null;
     el('grantDescription').textContent=tenant.name+' · '+tenant.slug;
@@ -665,6 +690,7 @@
       input.type='checkbox';input.dataset.grantFeature=key;input.checked=tenant.features?.[key]===true;
       wrap.append(input,document.createTextNode(label));list.append(wrap);
     }
+    loadGrantEntitlements(tenant);
     el('grantMessage').textContent='';el('saveGrant').disabled=false;
     grantDialog.showModal();
   }
@@ -673,7 +699,8 @@
     event.preventDefault();if(!grantTenant)return;
     if(!grantPending)grantPending={
       tenantId:grantTenant.id,expectedVersion:grantTenant.version,requestId:crypto.randomUUID(),
-      features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)]))
+      features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)])),
+      entitlements:readGrantEntitlements(),
     };
     el('saveGrant').disabled=true;el('grantMessage').textContent='正在儲存授權…';
     try{
