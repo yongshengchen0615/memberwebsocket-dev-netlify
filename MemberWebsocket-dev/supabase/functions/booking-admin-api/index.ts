@@ -170,6 +170,7 @@ function typeClient(row: any, reward?: any, card?: any): Json {
     id: row.id,
     name: row.name,
     sortOrder: Number(row.sort_order || 0),
+    femaleRequiresFemaleTechnician: row.female_requires_female_technician === true,
     rewardMinutesPerPoint: reward ? Number(reward.minutes_per_point || 0) : null,
     rewardPointCardId: reward?.point_card_id || null,
     rewardPointCardTitle: card?.title || "",
@@ -434,24 +435,27 @@ function normalizeRewardRule(body: Json): { provided: boolean; minutes: number |
 
 async function typeCreate(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
   const name = asText(body.name, 80);
+  if (typeof body.femaleRequiresFemaleTechnician !== 'boolean') throw new ApiError(400,'INVALID_SERVICE_TYPE_GENDER_RULE','請確認項目類型性別設定。');
   if (!name) throw new ApiError(400, "INVALID_SERVICE_TYPE_NAME", "項目類型名稱必須是 1–80 字。" );
   const reward = normalizeRewardRule(body);
-  const result = await supabase.rpc("save_booking_service_type", {
+  const result = await supabase.rpc("save_booking_service_type_with_gender", {
     p_type_id: null,
     p_name: name,
+    p_female_requires_female_technician: body.femaleRequiresFemaleTechnician,
     p_reward_minutes_per_point: reward.minutes,
     p_reward_point_card_id: reward.pointCardId,
     p_actor: identity.lineUserId,
   });
   if (result.error) throw mapDatabaseError(result.error);
   await audit(supabase, identity, "BOOKING_SERVICE_TYPE_CREATED", "booking_service_type", String(result.data?.id || ""), {
-    name, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
+    name, femaleRequiresFemaleTechnician: body.femaleRequiresFemaleTechnician, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
   });
   return await bootstrap(supabase);
 }
 
 async function typeUpdate(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
   const typeId = requireUuid(body.typeId, "項目類型");
+  if (typeof body.femaleRequiresFemaleTechnician !== 'boolean') throw new ApiError(400,'INVALID_SERVICE_TYPE_GENDER_RULE','請確認項目類型性別設定。');
   const name = asText(body.name, 80);
   if (!name) throw new ApiError(400, "INVALID_SERVICE_TYPE_NAME", "項目類型名稱必須是 1–80 字。" );
 
@@ -469,16 +473,17 @@ async function typeUpdate(supabase: SupabaseClient, identity: Identity, body: Js
     };
   }
 
-  const result = await supabase.rpc("save_booking_service_type", {
+  const result = await supabase.rpc("save_booking_service_type_with_gender", {
     p_type_id: typeId,
     p_name: name,
+    p_female_requires_female_technician: body.femaleRequiresFemaleTechnician,
     p_reward_minutes_per_point: reward.minutes,
     p_reward_point_card_id: reward.pointCardId,
     p_actor: identity.lineUserId,
   });
   if (result.error) throw mapDatabaseError(result.error);
   await audit(supabase, identity, "BOOKING_SERVICE_TYPE_UPDATED", "booking_service_type", typeId, {
-    name, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
+    name, femaleRequiresFemaleTechnician: body.femaleRequiresFemaleTechnician, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
   });
   return await bootstrap(supabase);
 }
