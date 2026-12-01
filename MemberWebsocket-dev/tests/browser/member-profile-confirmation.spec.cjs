@@ -1,11 +1,11 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('playwright/test');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '../..');
 let server, base;
-const fixtureScript = String.raw\`
+const fixtureScript = String.raw`
 (() => {
   const locked = new URL(location.href).searchParams.has('locked');
   const profile = {
@@ -36,7 +36,7 @@ const fixtureScript = String.raw\`
     window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile: { ...profile } } }));
   });
 })();
-\`;
+`;
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
