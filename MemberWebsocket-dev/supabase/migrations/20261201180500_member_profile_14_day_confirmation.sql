@@ -148,9 +148,14 @@ BEGIN
   WHERE version='business-v1-20261019' FOR UPDATE;
   IF jsonb_typeof(v_snapshot->'functions') IS DISTINCT FROM 'array'
      OR jsonb_typeof(v_snapshot->'tables') IS DISTINCT FROM 'array'
-     OR EXISTS(SELECT 1 FROM jsonb_array_elements(v_snapshot->'functions') f
-       WHERE f->>'name'='member_save_confirmed_profile')
   THEN RAISE EXCEPTION 'MEMBER_PROFILE_TEMPLATE_DRIFT'; END IF;
+
+  -- Reapplying to a development DB that received a SQL trial must be safe;
+  -- a changed existing definition, however, is a real contract drift.
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(v_snapshot->'functions') f
+       WHERE f->>'name'='member_save_confirmed_profile'
+         AND f->>'definition' IS DISTINCT FROM v_function_definition)
+  THEN RAISE EXCEPTION 'MEMBER_PROFILE_TEMPLATE_FUNCTION_DRIFT'; END IF;
 
   IF (SELECT count(*) FROM jsonb_array_elements(v_snapshot->'tables') t
       WHERE t->>'name'='members')<>1
@@ -178,11 +183,15 @@ BEGIN
   ) INTO v_tables
   FROM jsonb_array_elements(v_snapshot->'tables') WITH ORDINALITY a(t,ordinal);
 
-  v_functions := v_snapshot->'functions'||jsonb_build_array(jsonb_build_object(
+  v_functions := CASE WHEN EXISTS(
+    SELECT 1 FROM jsonb_array_elements(v_snapshot->'functions') f
+    WHERE f->>'name'='member_save_confirmed_profile'
+  ) THEN v_snapshot->'functions'
+  ELSE v_snapshot->'functions'||jsonb_build_array(jsonb_build_object(
     'name','member_save_confirmed_profile',
     'identityArgs',v_identity_args,
     'definition',v_function_definition
-  ));
+  )) END;
 
   UPDATE platform_private.business_templates
   SET snapshot=jsonb_set(jsonb_set(v_snapshot,'{tables}',v_tables),'{functions}',v_functions)
