@@ -72,6 +72,7 @@ export function buildMemberPendingCards(parsed, accent) {
       color: accent,
       wrap: true,
     });
+    if (person.gender) contents.push(line('性別', person.gender));
     contents.push(line('預約項目', Array.isArray(person.items) && person.items.length
       ? person.items.join('、') : '—'));
     contents.push(line('個別時間', person.duration || '—'));

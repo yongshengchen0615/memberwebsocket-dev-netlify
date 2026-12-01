@@ -2,6 +2,7 @@ import { businessEnv, businessContext, serveBusiness } from '../_shared/business
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
 import { loadAdminCopyText } from "./booking-actions.ts";
 import { loadMemberPendingBookingDetails } from './pending-details.mjs';
+import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
@@ -47,7 +48,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
       }
 
       const benefits = await loadBookingConfirmationBenefits(db, job);
-      const flex = buildBookingFlexMessage({ ...job, benefits });
+      const displayText = await enrichBookingLineNotice(db, job.booking_id, job.message_text);
+      const flex = buildBookingFlexMessage({ ...job, message_text: displayText, benefits });
       const bodyContents = Array.isArray((flex.contents?.body as any)?.contents)
         ? (flex.contents.body as any).contents
         : [];
@@ -105,8 +107,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         };
       }
 
-      const realFlex = buildBookingFlexMessage({ ...job, benefits });
-      const emptyFlex = buildBookingFlexMessage({ ...job, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
+      const previewJob = productionMember
+        ? { ...job, message_text: await enrichBookingLineNotice(db, job.booking_id, job.message_text) }
+        : job;
+      const realFlex = buildBookingFlexMessage({ ...previewJob, benefits });
+      const emptyFlex = buildBookingFlexMessage({ ...previewJob, benefits: { pointTickets: [], eventTickets: [], tierActivities: [], tierLabel: benefits.tierLabel } });
       const emptySerialized = JSON.stringify(emptyFlex);
       const emptyStateMatches = emptySerialized.match(/目前無可用項目/g)?.length || 0;
       const today = taipeiDate();
@@ -126,8 +131,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           : new Response('', { status: 200, headers: { 'x-line-request-id': 'self-test-ok' } });
       }) as typeof fetch;
 
-      const failed = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
-      const retried = await deliver({ ...job, benefits }, 'self-test-token', fakeSend);
+      const failed = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
+      const retried = await deliver({ ...previewJob, benefits }, 'self-test-token', fakeSend);
       const retryKeyStable = retryKeys.length === 2 && retryKeys[0] === job.id && retryKeys[1] === job.id;
 
       return json({
@@ -164,6 +169,9 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     let accepted = 0;
     let failed = 0;
     let skipped = 0;
+    // Deduplicate trusted booking reads across member/admin/frontdesk outbox jobs.
+    // This cache lives only for the bounded claim batch, never across requests.
+    const participantDisplayCache = new Map<string, Promise<any[]>>();
     // Bounded parallel work finishes comfortably inside the two-minute claim lease.
     for (let offset = 0; offset < jobs.length; offset += 5) {
       await Promise.all(jobs.slice(offset, offset + 5).map(async (job: any) => {
@@ -302,6 +310,27 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             .eq('id',job.booking_id).maybeSingle();
           if (recipientBooking.error || !recipientBooking.data) { failed++; return; }
           deliveryJob = { ...deliveryJob, redactFriendPhone: Boolean(recipientBooking.data.service_recipient_member_id) };
+        }
+        // Read persisted participant genders and service-type restrictions after
+        // the existing recipient/booking authorization guards. The outbox can
+        // be queued before participant rows exist; never infer gender from
+        // notification prose or the signed-in person's profile.
+        if (job.booking_id) {
+          try {
+            const bookingId = String(job.booking_id);
+            if (!participantDisplayCache.has(bookingId)) {
+              participantDisplayCache.set(bookingId, loadBookingLineParticipantDisplay(db, bookingId));
+            }
+            const people = await participantDisplayCache.get(bookingId)!;
+            deliveryJob = { ...deliveryJob,
+              message_text: renderBookingLineParticipantDisplay(deliveryJob.message_text, people),
+            };
+          } catch {
+            // Retry the same outbox ID rather than silently drop sex / female
+            // assignment data when an authoritative tenant read is unavailable.
+            failed++;
+            return;
+          }
         }
         const result = await deliver(deliveryJob, token || '');
         const finish = await db.rpc('finish_booking_notification', {
