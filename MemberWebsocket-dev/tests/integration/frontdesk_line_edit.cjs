@@ -24,8 +24,19 @@ test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token
  try{
   const owner='U'+'2'.repeat(32),staff='U'+'4'.repeat(32);
   const tenant=await h.approve(owner,'desk-line-edit');
-  for(const file of migrations)
+  // The full production admin function references real configurable rejection
+  // helpers. Install their canonical definitions without unrelated booking DDL
+  // that this focused PGlite fixture intentionally does not provision.
+  const rejection=fs.readFileSync(path.resolve(__dirname,
+    '../../supabase/migrations/20261124120000_frontdesk_configurable_rejection.sql'),'utf8');
+  const start=rejection.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()');
+  const end=rejection.indexOf('-- Add nullable snapshots');
+  assert.ok(start>=0&&end>start,'canonical rejection helpers found');
+  for(const file of migrations) {
+   if(file==='20261201203000_frontdesk_shared_outbound_oa.sql')
+    await h.db.exec(rejection.slice(start,end));
    await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',file),'utf8'));
+  }
   await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[tenant.id]);
   let channel='2010888888',providerCalls=0;
   const fetchImpl=async url=>{
