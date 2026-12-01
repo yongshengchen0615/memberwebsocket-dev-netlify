@@ -94,8 +94,12 @@ BEGIN
    (v_grants->>'frontdesk' IS DISTINCT FROM 'true' OR v_grants->>'booking' IS DISTINCT FROM 'true')
  THEN
   EXECUTE format('update %I.notice_outbox set status=''skipped'',last_error=''FRONTDESK_FEATURE_DISABLED'' where channel=''frontdesk'' and status in (''pending'',''sending'')',current_tenant.runtime_schema);
-  EXECUTE format('delete from %I.frontdesk_notice_recipients where line_user_id is not null',current_tenant.runtime_schema);
- ELSIF current_tenant.runtime_schema IS NOT NULL AND current_tenant.module_line->'booking'->'frontdesk'->>'enabled'='true' THEN
+  IF to_regclass(format('%I.frontdesk_notice_recipients',current_tenant.runtime_schema)) IS NOT NULL THEN
+   EXECUTE format('delete from %I.frontdesk_notice_recipients where line_user_id is not null',current_tenant.runtime_schema);
+  END IF;
+ ELSIF current_tenant.runtime_schema IS NOT NULL
+   AND to_regclass(format('%I.frontdesk_notice_recipients',current_tenant.runtime_schema)) IS NOT NULL
+   AND current_tenant.module_line->'booking'->'frontdesk'->>'enabled'='true' THEN
   EXECUTE format('insert into %I.frontdesk_notice_recipients(line_user_id) select distinct line_user_id from platform_private.frontdesk_staff where tenant_id=$1 and login_channel_id=$2 and status=''approved'' and oa_verified_at is not null on conflict (line_user_id) do nothing',current_tenant.runtime_schema)
    USING p_tenant_id,current_tenant.module_line->'booking'->'frontdesk'->>'loginChannelId';
  END IF;
