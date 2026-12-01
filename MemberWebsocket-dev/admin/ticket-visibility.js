@@ -5,6 +5,7 @@
   let version = '';
   let savedPolicy = null;
   let busy = false;
+  let tierEnabled = null;
   const labels = {
     eligible_only: '只顯示符合資格的內容',
     higher_preview: '符合資格＋較高階級鎖定預覽'
@@ -51,18 +52,24 @@
       <footer class="usage-policy-footer"><span id="ticketVisibilityChangeStatus">設定載入中</span><div class="usage-policy-buttons"><button id="refreshTicketVisibility" type="button" class="button button-outline">重新載入</button><button id="saveTicketVisibility" type="button" class="button button-dark" disabled>儲存顯示規則</button></div></footer>
     `;
     panel.prepend(section);
+    section.hidden = true;
+    section.classList.add('hidden');
     const select = section.querySelector('#ticketVisibilityPolicy');
     const status = section.querySelector('#ticketVisibilityStatus');
     const button = section.querySelector('#saveTicketVisibility');
     const refresh = section.querySelector('#refreshTicketVisibility');
 
     function render() {
+      const enabled = tierEnabled === true;
+      section.hidden = !enabled;
+      section.classList.toggle('hidden', !enabled);
+      section.setAttribute('aria-hidden', String(!enabled));
       const policy = select.value;
       const loaded = savedPolicy !== null;
       const dirty = loaded && policy !== savedPolicy;
-      select.disabled = !loaded || busy;
-      button.disabled = !loaded || !dirty || busy;
-      refresh.disabled = busy;
+      select.disabled = !enabled || !loaded || busy;
+      button.disabled = !enabled || !loaded || !dirty || busy;
+      refresh.disabled = !enabled || busy;
       section.dataset.dirty = String(dirty);
       section.querySelector('#ticketVisibilityCurrent').textContent = loaded ? labels[savedPolicy] : '載入中…';
       section.querySelector('#ticketVisibilityPreviewTitle').textContent = labels[policy] || '尚未設定';
@@ -80,6 +87,8 @@
       status.textContent = '正在同步最新顯示規則…';
       try {
         session = await window.MemberAdminSession.wait();
+        if (tierEnabled === null) tierEnabled = session.config?.membershipTierEnabled !== false;
+        if (!tierEnabled) { status.textContent = ''; return; }
         const features=session.config.grantedFeatures;
         if(features&&(features.points!==true||features.events!==true)){status.textContent='';return;}
         const result = await request('admin.ticket-visibility.get');
@@ -98,7 +107,7 @@
 
     select.addEventListener('change', () => { status.textContent = ''; render(); });
     button.addEventListener('click', async () => {
-      if (busy || savedPolicy === null || select.value === savedPolicy) return;
+      if (busy || tierEnabled !== true || savedPolicy === null || select.value === savedPolicy) return;
       busy = true;
       button.textContent = '儲存中…';
       status.textContent = '';
@@ -121,6 +130,12 @@
       }
     });
     refresh.addEventListener('click', () => { void load(); });
+    window.addEventListener('admin:membership-tier-feature-changed', (event) => {
+      const wasEnabled = tierEnabled === true;
+      tierEnabled = event.detail?.enabled === true;
+      render();
+      if (tierEnabled && !wasEnabled && !busy) void load();
+    });
     render();
     void load();
   }
