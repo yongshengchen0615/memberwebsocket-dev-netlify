@@ -466,12 +466,29 @@ test('BOOKING_PHONE_SERVICE_DURATION — member-style multi-service, exact store
 test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({page:p},info)=>{
   await booking(p);await click(p,'bookingAdminNewTypeButton');await p.locator('[data-type-name]').fill('QA type');await p.locator('[data-type-female-tech-required]').check();await p.locator('[data-type-reward-enabled]').check();await p.locator('[data-type-reward-minutes]').fill('30');await p.locator('[data-type-reward-card]').selectOption('card-1');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   const orderRow=p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type'});
+  const saveSort=p.locator('#bookingAdminSaveTypeOrderButton');
+  const discardSort=p.locator('#bookingAdminDiscardTypeOrderButton');
   await orderRow.getByRole('button',{name:'上移'}).click();
-  await expect.poll(()=>info.fixture.serviceTypes[0].name).toBe('QA type');
   await expect(p.locator('#bookingAdminTypeList .booking-admin-service-row').first()).toContainText('QA type');
+  await expect(saveSort).toBeEnabled();
+  await expect(p.locator('#bookingAdminTypeOrderStatus')).toContainText('未儲存');
+  expect(info.fixture.serviceTypes[0].name).toBe('Body');
+  expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(0);
   await orderRow.getByRole('button',{name:'下移'}).click();
-  await expect.poll(()=>info.fixture.serviceTypes[0].name).toBe('Body');
-  expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(2);
+  await expect(p.locator('#bookingAdminTypeList .booking-admin-service-row').first()).toContainText('Body');
+  await expect(saveSort).toBeDisabled();
+  expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(0);
+  await orderRow.getByRole('button',{name:'上移'}).click();
+  await saveSort.click();
+  await expect.poll(()=>info.fixture.serviceTypes[0].name).toBe('QA type');
+  expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(1);
+  await expect(saveSort).toBeDisabled();
+  await orderRow.getByRole('button',{name:'下移'}).click();
+  expect(info.fixture.serviceTypes[0].name).toBe('QA type');
+  await expect(discardSort).toBeEnabled();
+  await discardSort.click();
+  await expect(p.locator('#bookingAdminTypeList .booking-admin-service-row').first()).toContainText('QA type');
+  expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(1);
   const row=p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type'});await row.getByRole('button',{name:'修改'}).click();await p.locator('[data-type-name]').fill('QA type edited');await p.locator('[data-type-reward-minutes]').fill('60');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.serviceTypes.find(t=>t.name==='QA type edited')).toMatchObject({femaleRequiresFemaleTechnician:true,rewardMinutesPerPoint:60,rewardPointCardId:'card-1'});await p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type edited'}).getByRole('button',{name:'刪除'}).click();await expect.poll(()=>info.fixture.serviceTypes.length).toBe(1);
 });
 async function fillService(row,title){await row.locator('[data-field="title"]').fill(title);await row.locator('[data-field="serviceType"]').selectOption('Body');await row.locator('[data-field="durationMinutes"]').fill('45');await row.locator('[data-field="priceAmount"]').fill('350');await row.locator('[data-field="requiresCompanionService"]').check();}

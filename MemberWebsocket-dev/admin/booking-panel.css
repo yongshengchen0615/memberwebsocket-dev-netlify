@@ -724,3 +724,15 @@
   #bookingPanel #bookingAdminTypeList .booking-admin-service-row{flex-wrap:wrap}
   #bookingPanel #bookingAdminTypeList .booking-admin-service-row>span:first-child{flex:1 0 100%}
 }
+
+/* Stage service-type order locally; persist only with explicit save. */
+#bookingPanel .booking-admin-type-order-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding:14px 12px;border:1px solid rgba(23,53,46,.12);border-radius:12px;background:var(--theme-surface-muted,#f3f6f2)}
+#bookingPanel .booking-admin-type-order-footer p{margin:0;flex:1 1 220px;line-height:1.55;font-size:13px;color:var(--theme-text-muted,#53665d)}
+#bookingPanel .booking-admin-type-order-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#bookingPanel .booking-admin-type-order-buttons .button{min-height:42px}
+#bookingPanel .booking-admin-type-order-buttons .button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:640px){
+ #bookingPanel .booking-admin-type-order-footer{display:grid;grid-template-columns:minmax(0,1fr)}
+ #bookingPanel .booking-admin-type-order-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #bookingPanel .booking-admin-type-order-buttons .button{width:100%;min-width:0}
+}
