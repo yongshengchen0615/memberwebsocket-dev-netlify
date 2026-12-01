@@ -15,6 +15,7 @@ const migrations=[
   '20261119230000_frontdesk_staff_delete.sql',
   '20261126210000_frontdesk_notification_preferences.sql',
   '20261126224000_frontdesk_staff_batch_permissions.sql',
+  '20261201203000_frontdesk_shared_outbound_oa.sql',
   '20261201215000_frontdesk_line_settings_edit.sql',
 ];
 
