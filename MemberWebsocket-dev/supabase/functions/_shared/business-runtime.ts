@@ -333,7 +333,15 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    // This read-only catalogue never sends messages or verifies a channel
    // secret. Keep LINE audience selection and all tenant/auth checks, while
    // avoiding unused Messaging/notification credential reads and decryption.
-   const identityOnly=sessionSurface.test(action)||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
+   // Management sign-in and read-only landing must never depend on optional
+    // merchant Messaging/notification credentials. Identity, Owner qualification,
+    // tenant state and action authorization were already verified above.
+    const adminIdentityOnly=name==='api'&&[
+     'admin.bootstrap','admin.summary','admin.sync.status',
+     'admin.session.claim','admin.session.logout',
+    ].includes(action);
+    const identityOnly=sessionSurface.test(action)||adminIdentityOnly
+     ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));
    const edgeRuntime=(globalThis as {EdgeRuntime?:{waitUntil:(task:Promise<unknown>)=>void}}).EdgeRuntime;

@@ -206,3 +206,27 @@ Deno.test('AC-LOGIN-001: tenant LINE configuration cannot replace the approved O
   }
  }finally{Deno.env.get=originalEnv;}
 });
+
+Deno.test('AC-LOGIN-002: approved management landing stays accessible when LINE notification credentials are unreadable',()=>transport(async f=>{
+ f.context={...tenant,credentials_configured:true,line_config:{
+  adminChannelId:'2099887766',adminLiffId:'2099887766-OtherProvider',
+  messagingChannelId:'2099887799',memberChannelId:'2099887700',memberLiffId:'2099887700-Member',
+ }};
+ let loaded=0;
+ const handler=businessHandler('api',()=>{
+  loaded++;
+  assert(businessContext()?.verifiedAdmin?.actor===owner,'must retain provider-verified Owner identity');
+  assert(!businessContext()?.credentials,'login must not load optional Messaging secrets');
+  return Response.json({ok:true});
+ });
+ for(const action of ['admin.bootstrap','admin.summary','admin.sync.status']){
+  const result=await handler(request({action}));
+  assert(result.status===200,'unreadable merchant notification credentials cannot block '+action);
+ }
+ assert(loaded===3,'all protected landing actions should reach the verified handler');
+ assert(f.calls.every(c=>!c.path.includes('credentials')),'sign-in unexpectedly loaded configured Messaging credentials');
+ f.context={...f.context,owner_qualification_status:'suspended'};
+ assert((await handler(request({action:'admin.bootstrap'}))).status===403,
+  'skipping optional Messaging credentials must never skip Owner suspension');
+ assert(loaded===3,'suspended admin reached the protected handler');
+}));
