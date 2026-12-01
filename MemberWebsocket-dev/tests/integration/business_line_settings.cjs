@@ -541,3 +541,36 @@ test('AC-LINE-403: the shared save button persists changed admin notice without 
   assert.equal(admin.elements.messagingChannelId.value,'2012905117','reload reads back the newly saved notification Channel');
  }finally{dom.window.close();}
 });
+test('AC-LINE-404: a scoped notice-only SQL update commits without changing a legacy merchant Login Channel',async()=>{
+ const h=await fixture();try{
+  const t=await h.approve(owner,'legacy-notice-db',{...features,booking:true});
+  const original={...line,adminChannelId:'2012890611',adminLiffId:'2012890611-legacy'};
+  const created=await h.call({action:'platform.line.save',business:t.slug,feature:'membership',
+    expectedVersion:1,requestId:crypto.randomUUID(),line:original,
+    credentials:{channelAccessToken:'',channelSecret:''}},'manager');
+  assert.equal(created.status,200,JSON.stringify(created.body.error));
+  const start=created.body.data.tenant.version;
+  const payload={action:'platform.notifications.save',business:t.slug,feature:'booking',purpose:'admin',
+    mode:'custom',messagingChannelId:'2010123456',
+    channelAccessToken:'synthetic-notice-only-token-12345678',
+    requestId:crypto.randomUUID(),expectedVersion:start};
+  const saved=await h.call(payload,'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+  const reload=await h.call({action:'platform.application.bootstrap',business:t.slug},'manager');
+  assert.equal(reload.status,200);
+  assert.equal(reload.body.data.tenant.version,start+1);
+  assert.equal(reload.body.data.tenant.line.adminChannelId,original.adminChannelId);
+  assert.equal(reload.body.data.tenant.line.adminLiffId,original.adminLiffId);
+  assert.equal(reload.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  const persisted=(await h.db.query(
+    'select version,line_config,module_line from platform_private.tenants where id=$1',[t.id])).rows[0];
+  assert.equal(persisted.line_config.adminChannelId,original.adminChannelId);
+  assert.equal(persisted.module_line.booking.notifications.admin.channelId,'2010123456');
+  const repeated=await h.call(payload,'manager');
+  assert.equal(repeated.status,200,JSON.stringify(repeated.body.error));
+  assert.equal(repeated.body.data.tenant.version,start+1);
+  assert.equal((await h.db.query(
+    "select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='NOTIFICATION_ROUTE_UPDATED'",[t.id]
+  )).rows[0].n,1,'the repeated notice-only request cannot duplicate the save');
+ }finally{await h.db.close();}
+});
