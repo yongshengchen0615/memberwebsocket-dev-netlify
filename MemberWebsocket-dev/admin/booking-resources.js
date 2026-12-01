@@ -14,6 +14,8 @@
     initialized: false,
   };
 
+  function bookingGranted() { return window.BusinessWorkspace?.allows?.('booking') !== false; }
+
   const ids = {
     section: 'bookingAdminResourceSettings',
     message: 'bookingAdminResourceMessage',
@@ -66,6 +68,10 @@
     state.initialized = true;
     bind();
     observeBookingPanel();
+    window.addEventListener('member-admin:features-updated', () => {
+      if (!bookingGranted()) { state.data = null; return; }
+      if (state.idToken && !state.loading) void refresh(false);
+    });
     boot();
     return true;
   }
@@ -250,7 +256,7 @@
   async function boot() {
     try {
       state.idToken = await waitForToken();
-      await refresh(false);
+      if (bookingGranted()) await refresh(false);
     } catch (error) {
       showMessage(error?.message || '無法載入預約人數與技師設定。', 'error');
     }
@@ -266,6 +272,7 @@
   }
 
   async function request(action, payload = {}, write = false) {
+    if (!bookingGranted()) throw clientError('FEATURE_DISABLED', '預約功能尚未開通，請聯絡總管理員。');
     if (!state.config || !state.idToken) state.idToken = await waitForToken();
     const endpoint = `${String(state.config?.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/booking-group-api`;
     if (!state.config?.supabaseUrl || !state.config?.supabasePublishableKey) throw clientError('CONFIG_ERROR', '預約服務設定不完整，請重新整理後再試。');
@@ -276,7 +283,9 @@
       const response = await fetch(endpoint, {
         method: 'POST', cache: 'no-store', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', apikey: String(state.config.supabasePublishableKey) },
-        body: JSON.stringify({ ...payload, action, clientType: 'admin', idToken: state.idToken }),
+        body: JSON.stringify({ ...payload, action, clientType: 'admin', idToken: state.idToken,
+           ...(window.BusinessContext?.slug || state.config.business ? { business: String(window.BusinessContext?.slug || state.config.business) } : {}),
+         }),
       });
       const text = await response.text();
       let data = null;
@@ -293,12 +302,14 @@
   }
 
   async function refresh(showFeedback) {
+    if (!bookingGranted()) { state.data = null; return; }
     if (state.loading) return;
     state.loading = true;
     const button = document.getElementById('bookingAdminResourceRefreshButton');
     if (button) { button.disabled = true; button.textContent = '更新中…'; }
     try {
       const data = await request('admin.booking.resources.bootstrap');
+      if (!bookingGranted()) { state.data = null; return; }
       state.data = {
         settings: data.settings || {},
         technicians: Array.isArray(data.technicians) ? data.technicians : [],
