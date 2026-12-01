@@ -52,12 +52,26 @@ function harness(options = {}) {
         member.updated_at = '2026-11-04T00:00:00Z';
         return Promise.resolve({ data: { ...member }, error: null });
       }
-      if (name === 'save_member_profile_audited') {
+      if (name === 'member_save_confirmed_profile') {
         const fields = args.p_fields || {};
         if (args.p_expected_updated_at !== member.updated_at) return Promise.resolve({ data: null, error: { message: 'PROFILE_CONFLICT' } });
+        const changes = Object.entries(fields).filter(([field, value]) => String(member[field] || '') !== String(value || ''));
+        if (!changes.length) return Promise.resolve({ data: { ...member }, error: null });
+        const previous = member.profile_confirmed_at || member.joined_at || member.created_at;
+        if (Date.now() < Date.parse(previous) + 14 * 86400000) {
+          return Promise.resolve({ data: null, error: { message: 'MEMBER_PROFILE_COOLDOWN' } });
+        }
+        if (String(args.p_reason || '').trim().length < 5) {
+          return Promise.resolve({ data: null, error: { message: 'PROFILE_REASON_REQUIRED' } });
+        }
+        if (conflictOnCommit) return Promise.resolve({ data: null, error: { code: '23505', message: 'members_verified_phone_unique' } });
         Object.assign(member, fields);
-        if ('phone' in fields) { member.phone_verified_e164 = null; member.phone_verified_at = null; }
-        member.updated_at = '2026-11-05T00:00:00Z';
+        if ('phone' in fields) {
+          member.phone_verified_e164 = args.p_phone_verified ? fields.phone : null;
+          member.phone_verified_at = args.p_phone_verified ? new Date().toISOString() : null;
+        }
+        member.profile_confirmed_at = new Date().toISOString();
+        member.updated_at = new Date().toISOString();
         return Promise.resolve({ data: { ...member }, error: null });
       }
       if (name === 'consume_api_rate_limit') return Promise.resolve({ data: limitAllowed, error: null });
@@ -313,16 +327,16 @@ test('AC-013: a changed phone requires fresh OTP and keeps the previous phone on
   await h.call('user.member.profile.save', { ...join, otpCode: '123456' });
   const old = h.member.phone;
   const updatedPhone = '+886923456789';
-  const noOtp = await h.call('user.member.profile.save', { phone: updatedPhone });
+  const noOtp = await h.call('user.member.profile.save', { phone: updatedPhone, reason: '更換電話資料原因' });
   assert.equal(noOtp.status, 400);
   assert.equal(noOtp.body.error.code, 'PHONE_OTP_REQUIRED');
   assert.equal(h.member.phone, old);
-  const bad = await h.call('user.member.profile.save', { phone: updatedPhone, otpCode: '987654' });
+  const bad = await h.call('user.member.profile.save', { phone: updatedPhone, otpCode: '987654', reason: '更換電話資料原因' });
   assert.equal(bad.status, 400);
   assert.equal(h.member.phone, old);
   const send = await h.call('user.member.phone.send', { phone: updatedPhone });
   assert.equal(send.status, 200);
-  const saved = await h.call('user.member.profile.save', { phone: updatedPhone, otpCode: '123456' });
+  const saved = await h.call('user.member.profile.save', { phone: updatedPhone, otpCode: '123456', reason: '更換電話資料原因' });
   assert.equal(saved.status, 200);
   assert.equal(saved.body.data.profile.phoneVerified, true);
   assert.equal(h.member.phone, updatedPhone);
@@ -347,7 +361,7 @@ test('AC-014: a phone already verified for another member is refused before SMS'
   assert.equal(h.member.phone_verified_at, before.phone_verified_at);
 });
 
-test('AC-015: unchanged active phone skips OTP, but the changed phone cannot mix profile fields', async () => {
+test('AC-015: unchanged phone skips OTP and changed phone can be confirmed with other fields', async () => {
   const h = harness();
   await h.call('user.member.profile.save', { ...join, otpCode: '123456' });
   const count = h.requests.length;
@@ -355,17 +369,17 @@ test('AC-015: unchanged active phone skips OTP, but the changed phone cannot mix
   assert.equal(same.status, 200);
   assert.equal(h.requests.length, count);
   const mixed = await h.call('user.member.profile.save', {
-    phone: '+886923456789', surname: '許', otpCode: '123456',
+    phone: '+886923456789', surname: '許', otpCode: '123456', reason: '一次更正多筆資料',
   });
-  assert.equal(mixed.status, 400);
-  assert.equal(mixed.body.error.code, 'PHONE_CHANGE_SEPARATE');
-  assert.equal(h.member.phone, join.phone);
+  assert.equal(mixed.status, 200);
+  assert.equal(h.member.phone, '+886923456789');
+  assert.equal(h.member.surname, '許');
 });
 
 test('AC-016: disabled gate preserves existing profile-edit rollback without SMS', async () => {
   const h = harness({ required: false });
   await h.call('user.member.profile.save', join);
-  const updated = await h.call('user.member.profile.save', { phone: '+886923456789' });
+  const updated = await h.call('user.member.profile.save', { phone: '+886923456789', reason: '變更聯絡電話原因' });
   assert.equal(updated.status, 200);
   assert.equal(h.member.phone, '+886923456789');
   assert.equal(h.requests.length, 0);
@@ -427,7 +441,7 @@ for (const scenario of [
   test(`Bird AC-002: ${scenario.name} leaves existing phone and verification unchanged`, async () => {
     const h = harness({ provider: 'bird', ...scenario });
     Object.assign(h.member, { membership_status: 'active', phone: join.phone, phone_verified_e164: join.phone, phone_verified_at: '2026-11-01T00:00:00Z' });
-    const result = await h.call('user.member.profile.save', { phone: '+886923456789', otpCode: '123456' });
+    const result = await h.call('user.member.profile.save', { phone: '+886923456789', otpCode: '123456', reason: '再次更換電話原因' });
     assert.equal(result.status, scenario.status);
     assert.equal(result.body.error.code, scenario.code);
     assert.equal(h.member.phone, join.phone);

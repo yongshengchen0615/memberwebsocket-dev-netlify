@@ -20,9 +20,13 @@ function harness() {
     rpc(name, args) {
       if (name === 'consume_api_rate_limit') return Promise.resolve({ data:true, error:null });
       if (name === 'member_service_minute_totals') return Promise.resolve({ data:[{ member_id:member.id,total_minutes:0 }],error:null });
-      if (name === 'save_member_profile_audited') {
+      if (name === 'member_save_confirmed_profile') {
         assert.equal(member.membership_status,'active','profile edit is only allowed after membership activation');
+        if (!args.p_reason || args.p_reason.trim().length < 5) {
+          return Promise.resolve({ data:null, error:{ message:'PROFILE_REASON_REQUIRED' } });
+        }
         Object.assign(member,args.p_fields);
+        member.profile_confirmed_at = new Date().toISOString();
         return Promise.resolve({data:member,error:null});
       }
       assert.equal(name, 'accept_membership_terms_api');
@@ -182,12 +186,12 @@ test('rollback: terms consent is still required before activation',async()=>{
  assert.equal(h.member.membership_status,'pending');
  assert.equal(h.consents.size,0);
 });
-test('rollback: an existing member can still edit profile without LINE OA configuration',async()=>{
+test('rollback: after 14 days an existing member can edit with a reason without LINE OA configuration',async()=>{
  const h=harness();
  const profile={birthday:'1990-01-01',phone:'0912345678',surname:'林',salutation:'mr',termsId:'terms-1',termsVersion:'v1',accepted:true};
  assert.equal((await h.call('user.member.profile.save',profile)).status,200);
  h.forceGateError({status:503,code:'MEMBER_OA_CONFIG_INCOMPLETE',message:'unconfigured OA'});
- const result=await h.call('user.member.profile.save',{surname:'陳'});
+ const result=await h.call('user.member.profile.save',{surname:'陳',reason:'修正原先填寫的姓氏'});
  assert.equal(result.status,200);
  assert.equal(h.gateCalls(),0);
  assert.equal(h.member.membership_status,'active');

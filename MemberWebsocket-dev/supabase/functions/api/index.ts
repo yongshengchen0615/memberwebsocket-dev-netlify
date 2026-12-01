@@ -2548,6 +2548,13 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
         && (member.membership_status !== "active" || incomingPhone !== existingPhone)) {
       throw new ApiError(403, "PHONE_VERIFICATION_REQUIRED", "請至會員卡完成手機簡訊驗證後再儲存電話。");
     }
+    // All edits of an already-joined member must pass the canonical
+    // 14-day confirmation RPC, including birthday-only and unchanged-phone
+    // payloads. The legacy join path remains for pending members only.
+    if (member.membership_status === "active") {
+      throw new ApiError(403, "MEMBER_PROFILE_CONFIRMATION_REQUIRED",
+        "請由會員卡使用「一次修改會員資料」，再次修改需間隔 14 天並填寫原因。");
+    }
     const birthday = asText(body.birthday,20);
     const phone = asText(body.phone,30).replace(/[()\s-]/g,"");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) throw new ApiError(400,"INVALID_BIRTHDAY","請填寫正確的生日。");
