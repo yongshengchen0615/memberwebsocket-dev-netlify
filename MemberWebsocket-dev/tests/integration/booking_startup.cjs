@@ -123,11 +123,21 @@ async function fixture(mode) {
     assert.equal(bookingCard.querySelector('details.member-booking-details'), null, 'Booking history should not contain a second details toggle');
     assert.match(bookingCard.querySelector('.booking-service-items, .group-history-summary')?.textContent || '', /腳底40/, 'Service details remain in individual or group booking cards');
     const bookingHeader = bookingCard.querySelector(':scope > .booking-item-top');
-    assert.equal(bookingHeader?.getAttribute('aria-expanded'), 'false');
-    bookingHeader.click();
-    assert.equal(bookingHeader.getAttribute('aria-expanded'), 'true', 'Card header expands booking details directly');
-    bookingHeader.click();
-    assert.equal(bookingHeader.getAttribute('aria-expanded'), 'false', 'Card header collapses booking details');
+    const headerToggle = bookingHeader?.querySelector(':scope > button.booking-history-toggle');
+    const totalsToggle = bookingCard.querySelector(':scope > .member-booking-format-totals > button.booking-history-toggle');
+    assert.ok(headerToggle && totalsToggle, 'Both summary surfaces provide native mobile tap targets');
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'false');
+    headerToggle.click();
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'true', 'Header button expands booking details');
+    assert.equal(totalsToggle.getAttribute('aria-expanded'), 'true', 'Both button states stay synchronized');
+    totalsToggle.click();
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'false', 'Totals button collapses details');
+    // Actions inside the card must never change the accordion state.
+    const action = w.document.createElement('button');
+    bookingCard.appendChild(action);
+    action.click();
+    assert.equal(headerToggle.getAttribute('aria-expanded'), 'false');
+    action.remove();
     assert.equal(w.document.querySelectorAll('[data-group-history]').length, 1);
     const date = w.document.querySelector('.calendar-day.today');
     assert.ok(date);

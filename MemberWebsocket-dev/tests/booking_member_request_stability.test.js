@@ -91,7 +91,12 @@ test('member booking history cards collapse to the four-field summary and keep o
   assert.ok(memberUi.includes("let expandedBookingId = ''"));
   assert.ok(memberUi.includes('function applyBookingCardAccordionState(card, expanded)'));
   assert.ok(memberUi.includes("bookingList.addEventListener('click', handleBookingHistoryClick)"));
-  assert.ok(memberUi.includes("bookingList.addEventListener('keydown', handleBookingHistoryKeydown)"));
+  assert.ok(memberUi.includes("toggle = document.createElement('button')"));
+  assert.ok(memberUi.includes("toggle.type = 'button'"));
+  assert.ok(memberUi.includes("toggle.setAttribute('aria-expanded', String(expanded))"));
+  assert.ok(!memberUi.includes("handleBookingHistoryKeydown"), 'native button keyboard activation must not double toggle');
+  assert.ok(css.includes('touch-action:manipulation'));
+  assert.ok(read('booking/index.html').includes('mobile-toggle=20261201-1'));
   assert.ok(css.includes('booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals)'));
 });
 
