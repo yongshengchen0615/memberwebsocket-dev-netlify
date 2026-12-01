@@ -625,3 +625,40 @@ test('PLATFORM_ADMIN_TOP_GRANTS — Lumen header exposes only server-approved mo
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+
+test('PLATFORM_ENTITLEMENT_CARDS — desktop and mobile use grouped limits with one membership-tier switch',async({page},info)=>{
+ const h=await setup(page);try{
+  const submitted=await h.call({action:'platform.application.submit',businessName:'功能排版測試商家',slug:'entitlement-layout'},'manager');
+  expect(submitted.status).toBe(200);
+  const application=(await h.call({action:'platform.bootstrap'})).body.data.applications[0];
+  expect((await h.call({action:'platform.application.approve',applicationId:application.id,features:h.tenant.features,requestId:crypto.randomUUID()})).status).toBe(200);
+  await page.reload();
+  await page.getByRole('button',{name:'調整開放功能'}).click();
+  await expect(page.locator('[data-grant-tier-enabled]')).toHaveCount(1);
+  await expect(page.locator('[data-grant-tier]')).toHaveCount(0);
+  await expect(page.locator('.grant-entitlement-card')).toHaveCount(5);
+  await expect(page.locator('[data-grant-limit]')).toHaveCount(4);
+  const grid=page.locator('.grant-entitlement-grid');
+  await page.setViewportSize({width:1280,height:900});
+  const desktop=await grid.locator('.grant-entitlement-card').evaluateAll(nodes=>nodes.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+  expect(desktop[0].y).toBe(desktop[1].y);
+  expect(desktop[0].x).toBeLessThan(desktop[1].x);
+  await page.locator('[data-grant-feature="booking"]').uncheck();
+  await expect(page.locator('[data-grant-limit="technicianLimit"]')).toBeDisabled();
+  await page.locator('[data-grant-feature="booking"]').check();
+  await expect(page.locator('[data-grant-limit="technicianLimit"]')).toBeEnabled();
+  await page.locator('[data-grant-tier-enabled]').uncheck();
+  expect(await page.locator('[data-grant-tier-enabled]').isChecked()).toBe(false);
+  for(const width of [390,320]){
+   await page.setViewportSize({width,height:812});
+   const mobile=await grid.locator('.grant-entitlement-card').evaluateAll(nodes=>nodes.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y,w:n.getBoundingClientRect().width})));
+   expect(Math.abs(mobile[0].x-mobile[1].x)).toBeLessThan(2);
+   expect(mobile[0].y).toBeLessThan(mobile[1].y);
+   const geometry=await page.evaluate(()=>({dialogWidth:document.querySelector('#grantDialog').getBoundingClientRect().width,scrollWidth:document.querySelector('#grantDialog').scrollWidth,innerWidth}));
+   expect(geometry.dialogWidth).toBeLessThanOrEqual(width);
+   expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.dialogWidth+2);
+  }
+  await info.attach('platform-entitlement-mobile',{body:await page.screenshot(),contentType:'image/png'});
+  expect(h.errors).toEqual([]);
+ }finally{await h.db.close();}
+});
