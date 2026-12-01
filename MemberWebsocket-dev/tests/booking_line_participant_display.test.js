@@ -17,13 +17,19 @@ function mockDb(rows, failure = '') {
     from(table) {
       const trace = {table};
       reads.push(trace);
-      const result = {data: rows[table] || [], error: table === failure ? new Error('offline') : null};
+      const result = () => ({
+        data: (rows[table] || []).filter(row => Object.entries(trace).every(([field,value]) => {
+          if (field === 'table' || field === 'fields' || !(field in row)) return true;
+          return Array.isArray(value) ? value.includes(row[field]) : row[field] === value;
+        })),
+        error: table === failure ? new Error('offline') : null,
+      });
       const chain = {
         select(fields) {trace.fields=fields;return this;},
         eq(column,value) {trace[column]=value;return this;},
         in(column,value) {trace[column]=value;return this;},
-        order() {return Promise.resolve(result);},
-        then(resolve,reject) {return Promise.resolve(result).then(resolve,reject);},
+        order() {return Promise.resolve(result());},
+        then(resolve,reject) {return Promise.resolve(result()).then(resolve,reject);},
       };
       return chain;
     },
