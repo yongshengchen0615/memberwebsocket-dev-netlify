@@ -478,7 +478,8 @@
       renderParticipantCards();
       reloadSlots();
     });
-    wrap.append(text, select);
+    wrap.prepend(text);
+    if (select.parentElement !== wrap) wrap.insertBefore(select, wrap.children[1] || null);
     return wrap;
   }
 
@@ -787,6 +788,15 @@
     return true;
   }
 
+  function missingGenderEligibilityHint() {
+    for (let index = 0; index < state.partySize; index += 1) {
+      if (!hasFemaleGenderRule(index)) continue;
+      if (!state.participantGenders[index]) return `${participantLabel(index)}的項目類型有性別限制，請選擇性別。`;
+      if (state.participantGenders[index] === 'female' && !state.participantTechnicians[index]) return `${participantLabel(index)}的此項目僅能選擇女性技師，不能由現場安排。`;
+    }
+    return '';
+  }
+
   function missingItemsHint() {
     if (state.partySize === 1 && !state.primaryItems.length) return '請先選擇至少一個預約項目。';
     const missingExtra = state.extras.slice(0, state.partySize - 1)
@@ -953,7 +963,9 @@
       amount.textContent = `金額：${formatMoney(metric.amount)}`;
       const technician = document.createElement('p');
       technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index])}`;
-      block.append(heading, services, duration, amount, technician);
+      const gender = document.createElement('p');
+      gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
+      block.append(heading, gender, services, duration, amount, technician);
       root.appendChild(block);
     });
 
@@ -1051,6 +1063,8 @@
       items.textContent = `預約項目：${metric.labels.join('、')}`;
       const technician = document.createElement('p');
       technician.textContent = `預約技師：${technicianLabel(state.participantTechnicians[index])}`;
+      const gender = document.createElement('p');
+      gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
       const duration = document.createElement('p');
       duration.textContent = `個別總時間：${metric.totalMinutes} 分鐘${state.storeServiceMinutes > 0 ? `（含店內服務 ${state.storeServiceMinutes} 分鐘）` : ''}`;
       const amount = document.createElement('p');
@@ -1058,7 +1072,7 @@
 
       const note = document.createElement('p');
       note.textContent = `個別備註：${String(state.participantNotes[index] || '').trim() || '未填寫'}`;
-      card.append(title, items, technician, duration, amount, note);
+      card.append(title, items, gender, technician, duration, amount, note);
       box.appendChild(card);
     });
 
@@ -1184,6 +1198,8 @@
   }
 
   function serviceTypeOf(service) {
+    const configuredType = String(service?.serviceType || service?.service_type || '').trim();
+    if (configuredType) return configuredType;
     const description = String(service?.description || '');
     return description.startsWith(TYPE_PREFIX) ? description.slice(TYPE_PREFIX.length).trim() : '';
   }
