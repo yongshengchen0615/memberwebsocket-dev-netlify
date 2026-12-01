@@ -58,9 +58,11 @@ BEGIN
  IF NOT active_now OR cap IS NULL THEN RETURN NEW; END IF;
 
  IF TG_TABLE_NAME<>'calendar_items' AND was_active THEN RETURN NEW; END IF;
- IF TG_TABLE_NAME='calendar_items' AND was_active
-    AND NEW.starts_on IS NOT DISTINCT FROM OLD.starts_on
-    AND NEW.ends_on IS NOT DISTINCT FROM OLD.ends_on THEN RETURN NEW; END IF;
+ IF TG_TABLE_NAME='calendar_items' THEN
+  -- Dynamic trigger records do not expose starts_on on other tables.
+  IF was_active AND NEW.starts_on IS NOT DISTINCT FROM OLD.starts_on
+     AND NEW.ends_on IS NOT DISTINCT FROM OLD.ends_on THEN RETURN NEW; END IF;
+ END IF;
 
  -- Same tenant and same table: a concurrent writer must re-count after commit.
  PERFORM pg_advisory_xact_lock(hashtextextended(
