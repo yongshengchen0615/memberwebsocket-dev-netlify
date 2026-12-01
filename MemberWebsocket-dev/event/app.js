@@ -116,11 +116,15 @@
     const eligibleOffers = state.offers.filter((offer) => !eventTicketOfferLocked(offer));
     const lockedOffers = state.offers.filter(eventTicketOfferLocked);
     const ineligibleOfferCount = lockedOffers.length;
-    els.eventList.replaceChildren(...(hasOffers ? [
+    const tiersEnabled=state.config?.membershipTierEnabled!==false;
+    els.eventList.replaceChildren(...(hasOffers ? tiersEnabled ? [
       createOfferGroup('可以使用', 'available', eligibleOffers,
         '符合目前會員階級；實際使用仍須符合活動期限、預約及票券條件。', '目前沒有符合會員階級的票券'),
       createOfferGroup('未解鎖', 'locked', lockedOffers,
         '尚未符合會員階級；查看票券詳情可了解解鎖門檻。', '目前沒有未解鎖的票券')
+    ] : [
+      createOfferGroup('活動票券', 'available', eligibleOffers,
+        '活動票券仍須符合有效期限、預約與使用條件。', '目前沒有可使用的票券')
     ] : []));
     els.usedTicketList.replaceChildren(...state.usedTickets.map(createHistoryItem));
     els.emptyView.classList.toggle('hidden', hasOffers);
@@ -194,7 +198,7 @@
     const ticket = ticketForOffer(offer); const history = Boolean(offer.history); const fixed = isFixedOffer(offer); const used = history || String(offer?.claim?.status || '') === 'used'; const reserved = !used && Boolean(offer.reservedForBooking); const snapshotPending = !used && Boolean(offer.pendingSnapshot);
     const eligible = !history && !eventTicketOfferLocked(offer);
     const stateLabel = used ? '已使用' : offer.availability === 'expired' ? '已到期' : reserved ? '已預約使用' : snapshotPending ? '快照待審核' : !eligible ? '未解鎖' : offer.claim ? '已發放' : '尚未發放';
-    const item = window.EventTicketUI.create(ticket, { history, fixed, stateLabel: offer.transferredOut ? '已轉贈' : stateLabel, stateClass: used ? 'used' : reserved ? 'reserved' : eligible ? offer.availability : 'tier-locked', usedAt: eventTicketTimestamp(offer.claim && offer.claim.usedAt), expiresAt: offer.claim?.expiresAt || null,
+    const item = window.EventTicketUI.create(ticket, { history, fixed, tierFeatureEnabled: state.config?.membershipTierEnabled !== false, stateLabel: offer.transferredOut ? '已轉贈' : stateLabel, stateClass: used ? 'used' : reserved ? 'reserved' : eligible ? offer.availability : 'tier-locked', usedAt: eventTicketTimestamp(offer.claim && offer.claim.usedAt), expiresAt: offer.claim?.expiresAt || null,
       giftFromName: offer.receivedAsGift ? String(offer.giftFromDisplayName || '好友') : '',
       giftTransferredAt: offer.receivedAsGift && offer.giftTransferredAt ? eventTicketTimestamp(offer.giftTransferredAt) : '',
       showServiceRequirement: true, showAmountRequirement: true });

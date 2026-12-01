@@ -43,8 +43,10 @@
       const quota = Number(ticket.quota || 0);
       const used = Math.max(0, Number(ticket.usedCount || 0));
       row(options.fixed ? '發放方式' : '使用數量上限', options.fixed ? '系統自動發放' : quota > 0 ? `${quota} 次（已使用 ${used} 次，剩餘 ${Math.max(0, quota - used)} 次）` : `不限量（已使用 ${used} 次）`);
-      const labels = ticket.allowedTierLabels || (ticket.allowedTierKeys || []).map(key => tiers[key]).filter(Boolean);
-      row('適用等級', labels.length ? labels.join('、') : '全部會員等級');
+      if (options.tierFeatureEnabled !== false) {
+        const labels = ticket.allowedTierLabels || (ticket.allowedTierKeys || []).map(key => tiers[key]).filter(Boolean);
+        row('適用等級', labels.length ? labels.join('、') : '全部會員等級');
+      }
       if (options.showServiceRequirement && String(ticket.requiredServiceRequirementLabel || '').trim()) {
         row('預約項目條件', String(ticket.requiredServiceRequirementLabel).trim());
       }

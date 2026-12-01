@@ -130,6 +130,8 @@ function normalizedTierKeys(item: CalendarItem): string[] {
 
 function decorateTierEligibility(item: CalendarItem, profile: Json): CalendarItem {
   if (String(item.itemType || "") !== "event") return item;
+  if (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)
+    return {...item,allowedTierLabels:[],tierEligible:true};
   const allowedTierKeys = normalizedTierKeys(item);
   const memberTierKey = asText(profile.tierKey || "general", 30);
   return {
