@@ -171,7 +171,7 @@
                 <option value="male">男性技師</option>
                 <option value="female">女性技師</option>
               </select>
-              <small>女性客人的油壓只能安排女性技師；未設定性別的技師不可承接該類服務。</small>
+              <small>以管理端「項目類型」的性別限制為準。女性顧客選擇受限制類型時，僅可由可提供該服務的女性技師承接。</small>
             </label>
             <fieldset class="booking-admin-technician-services"><legend>這位技師可預約的項目</legend>
               <p>僅勾選技師實際能服務的項目。舊技師未設定時會預設全選，可自行調整。</p>
