@@ -1,18 +1,19 @@
 .booking-service-group{display:grid;gap:12px;padding:16px 0;border-top:1px solid rgba(23,53,46,.1)}.booking-service-group:first-child{padding-top:0;border-top:0}.booking-service-group-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.booking-service-group-heading h3{margin:0;color:#17352e;font-size:18px;letter-spacing:-.02em}.booking-service-group-heading p{margin:4px 0 0;color:#718078;font-size:12px;line-height:1.5}.booking-service-group-count{display:inline-flex;align-items:center;justify-content:center;min-width:44px;padding:5px 9px;border-radius:999px;background:#eef4ef;color:#496158;font-size:11px;font-weight:850;white-space:nowrap}.booking-service-group-list{display:grid;gap:11px}.booking-service-group-empty{padding:16px;border:1px dashed rgba(23,53,46,.14);border-radius:13px;background:#faf9f5;color:#7b867f;text-align:center;font-size:13px}.booking-service-group-completed .booking-service-group-count{background:#e7f3eb;color:#225741}.booking-service-group-cancelled .booking-service-group-count{background:#f1f0ec;color:#77766f}.status-cancel_requested{background:#fff0e6!important;color:#9b4d23!important}.booking-item.status-cancel_requested{border-color:rgba(194,100,48,.24);background:#fffaf5}@media(max-width:420px){.booking-service-group-heading{align-items:center}.booking-service-group-heading p{font-size:11px}}
 .booking-item.booking-history-collapsible{position:relative;overflow:hidden;transition:border-color .18s ease,box-shadow .18s ease,background-color .18s ease}
-.booking-item.booking-history-collapsible>.booking-item-top{position:relative;min-height:44px;padding-right:34px;cursor:pointer}
-.booking-item.booking-history-collapsible>.member-booking-format-totals{position:relative;min-height:44px}
-.booking-item.booking-history-collapsible .booking-history-toggle{position:absolute;inset:0;z-index:1;display:block;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:10px;background:transparent;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.booking-item.booking-history-collapsible>.booking-item-top{position:relative;display:flex;flex-wrap:wrap;min-height:44px;padding-right:0;cursor:pointer;touch-action:manipulation}
+.booking-item.booking-history-collapsible>.member-booking-format-totals{position:relative;min-height:44px;touch-action:manipulation}
+.booking-item.booking-history-collapsible .booking-history-toggle{position:static;flex:1 0 100%;display:block;width:100%;min-height:44px;height:auto;margin:6px 0 0;padding:10px 12px;border:1px solid rgba(23,53,46,.19);border-radius:10px;background:#eef4ef;color:#254b3d;font:inherit;font-size:13px;font-weight:800;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.booking-item.booking-history-collapsible .booking-history-toggle:active{background:#dce9df}
 .booking-item.booking-history-collapsible .booking-history-toggle:focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:-3px}
-.booking-item.booking-history-collapsible>.booking-item-top::after{pointer-events:none;content:"⌄";position:absolute;right:2px;top:50%;display:grid;place-items:center;width:24px;height:24px;border-radius:999px;background:rgba(23,53,46,.06);color:#496158;font-size:17px;font-weight:900;line-height:1;transform:translateY(-50%);transition:transform .18s ease,background-color .18s ease}
+.booking-item.booking-history-collapsible>.booking-item-top::after{display:none}
 .booking-item.booking-history-collapsible>.member-booking-format-totals{cursor:pointer}
 
 .booking-item.booking-history-collapsible:not(.is-expanded)>.booking-item-top>.status-badge{display:none!important}
 .booking-item.booking-history-collapsible:not(.is-expanded)>:not(.booking-item-top):not(.member-booking-format-totals){display:none!important}
 .booking-item.booking-history-collapsible.is-expanded{border-color:rgba(23,53,46,.22);box-shadow:0 12px 30px rgba(50,64,54,.09)}
-.booking-item.booking-history-collapsible.is-expanded>.booking-item-top::after{background:rgba(23,53,46,.10);transform:translateY(-50%) rotate(180deg)}
+
 .booking-item.booking-history-collapsible.is-expanded>.member-booking-format-totals{margin-top:12px}
-@media(max-width:420px){.booking-item.booking-history-collapsible>.booking-item-top{padding-right:30px}.booking-item.booking-history-collapsible>.booking-item-top::after{right:0}}
+@media(max-width:420px){.booking-item.booking-history-collapsible>.booking-item-top{padding-right:0}}
 @media(prefers-reduced-motion:reduce){.booking-item.booking-history-collapsible,.booking-item.booking-history-collapsible>.booking-item-top::after{transition:none}}
 
 .booking-service-group-no_show .booking-service-group-count{background:#fff0eb;color:#a34832}

@@ -156,7 +156,7 @@ test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignor
     const second = cards.nth(1);
     const firstHeader = first.locator(':scope > .booking-item-top > button.booking-history-toggle');
     const secondHeader = second.locator(':scope > .booking-item-top > button.booking-history-toggle');
-    const secondTotals = second.locator(':scope > .member-booking-format-totals > button.booking-history-toggle');
+    const secondTotals = second.locator(':scope > .member-booking-format-totals');
 
     await expect(firstHeader).toHaveAttribute('aria-expanded', 'false');
     await firstHeader.tap();
@@ -167,7 +167,7 @@ test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignor
     await secondHeader.tap();
     await expect(first).not.toHaveClass(/is-expanded/);
     await expect(second).toHaveClass(/is-expanded/);
-    await expect(secondTotals).toHaveAttribute('aria-expanded', 'true');
+    await expect(secondHeader).toHaveAttribute('aria-expanded', 'true');
 
     await second.locator('.booking-actions button').tap();
     await expect(second).toHaveClass(/is-expanded/);
@@ -203,8 +203,8 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
       await expect(headerButton).toHaveAttribute('aria-expanded', 'false');
 
       // Tap actual on-screen coordinates, as a finger would, rather than invoke .click().
-      for (const surface of [header, total]) {
-        const target = surface.locator(':scope > button.booking-history-toggle');
+      for (const surface of [headerButton, total]) {
+        const target = surface;
         await target.scrollIntoViewIfNeeded();
         const rect = await target.boundingBox();
         expect(rect).toBeTruthy();
@@ -212,11 +212,10 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
         const y = rect.y + rect.height / 2;
         const hit = await page.evaluate(([left, top]) => {
           const element = document.elementFromPoint(left, top);
-          return { toggler: Boolean(element?.closest('button.booking-history-toggle')),
-            touchAction: getComputedStyle(element).touchAction };
+          return { summary: Boolean(element?.closest('button.booking-history-toggle, .member-booking-format-totals')) };
         }, [x, y]);
-        expect(hit.toggler).toBe(true);
-        expect(hit.touchAction).toBe('manipulation');
+        expect(hit.summary).toBe(true);
+        expect(await target.evaluate((element) => getComputedStyle(element).touchAction)).toBe('manipulation');
         await page.touchscreen.tap(x, y);
       }
       await expect(first).not.toHaveClass(/is-expanded/);
@@ -232,5 +231,48 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
     } finally {
       await context.close();
     }
+  }
+});
+
+test('AC-BOOK-SAMSUNG-002: Samsung Android 16 visible button works even when ancestor stops click bubbling', async ({ browser }) => {
+  // Emulation only: Samsung/One UI 8 real-device LINE acceptance remains separate.
+  const pixel = devices['Pixel 7'];
+  const context = await browser.newContext({
+    ...pixel, viewport: { width: 412, height: 915 }, deviceScaleFactor: 3,
+    userAgent: pixel.userAgent.replace(/Android [^;)]*/, 'Android 16')
+      .replace(/Pixel 7/g, 'SAMSUNG SM-S938B') + ' SamsungBrowser',
+  });
+  try {
+    const page = await context.newPage();
+    await page.route('https://**', (route) => route.abort());
+    await page.goto(baseUrl + '/booking/');
+    const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
+    const second = page.locator('#bookingHistoryPanel-reserved .booking-item').nth(1);
+    const top = first.locator(':scope > .booking-item-top');
+    const totals = first.locator(':scope > .member-booking-format-totals');
+    const toggle = top.locator(':scope > button.booking-history-toggle');
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toContainText('展開預約詳細資料');
+    await expect(first.locator('.booking-history-toggle')).toHaveCount(1);
+    expect(await toggle.evaluate((node) => getComputedStyle(node).position)).toBe('static');
+    expect((await toggle.boundingBox()).height).toBeGreaterThanOrEqual(44);
+
+    // Reproduces old delegated-handler failure: #bookingList never receives click.
+    await top.evaluate((node) => node.addEventListener('click', (event) => event.stopPropagation()));
+    await totals.evaluate((node) => node.addEventListener('click', (event) => event.stopPropagation()));
+    await toggle.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(toggle).toContainText('收合預約詳細資料');
+    await totals.tap();
+    await expect(first).not.toHaveClass(/is-expanded/);
+
+    // A second card, rendered and rebound independently, remains functional.
+    await second.locator(':scope > .booking-item-top > button.booking-history-toggle').tap();
+    await expect(second).toHaveClass(/is-expanded/);
+    await toggle.tap();
+    await expect(first).toHaveClass(/is-expanded/);
+    await expect(second).not.toHaveClass(/is-expanded/);
+  } finally {
+    await context.close();
   }
 });

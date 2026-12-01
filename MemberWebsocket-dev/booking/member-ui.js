@@ -15,6 +15,8 @@
   ];
   let lastProfile = null;
   let expandedBookingId = '';
+  // Each rendered summary gets its own listener; detached cards are garbage-collectable.
+  const boundBookingHistorySummaries = new WeakSet();
   let activeBookingGroup = 'reserved';
   let bookingGroupManuallySelected = false;
   let cancellationMode = 'unavailable';
@@ -226,6 +228,19 @@
     return String(card?.dataset?.bookingId || '');
   }
 
+  function bindBookingHistorySummary(surface, card) {
+    if (!surface || boundBookingHistorySummaries.has(surface)) return;
+    // Handle taps on the card itself, rather than relying on events bubbling
+    // all the way through other Android/LINE WebView interaction layers.
+    surface.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target && typeof target.closest === 'function' &&
+          target.closest('button, a, input, select, textarea, label')) return;
+      toggleBookingCard(card);
+    });
+    boundBookingHistorySummaries.add(surface);
+  }
+
   function applyBookingCardAccordionState(card, expanded) {
     if (!card) return;
     const top = card.querySelector(':scope > .booking-item-top');
@@ -233,20 +248,28 @@
     card.classList.add('booking-history-collapsible');
     card.classList.toggle('is-expanded', expanded);
     card.dataset.bookingExpanded = expanded ? '1' : '0';
-    // Use native buttons for reliable tap/click activation in mobile LINE WebViews.
-    // Keep these buttons inside the summary surfaces, never over booking actions.
-    for (const surface of [top, totals]) {
-      if (!surface) continue;
-      let toggle = surface.querySelector(':scope > .booking-history-toggle');
+
+    if (top) {
+      let toggle = top.querySelector(':scope > button.booking-history-toggle');
       if (!toggle) {
+        // A visible native button avoids the transparent hit-area overlay used
+        // by the previous implementation, which is unreliable on some phones.
         toggle = document.createElement('button');
         toggle.type = 'button';
         toggle.className = 'booking-history-toggle';
-        surface.appendChild(toggle);
+        top.appendChild(toggle);
+        toggle.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggleBookingCard(card);
+        });
       }
+      toggle.textContent = expanded ? '收合預約詳細資料 ▲' : '展開預約詳細資料 ▼';
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.setAttribute('aria-label', expanded ? '收合預約詳細資料' : '展開預約詳細資料');
+      bindBookingHistorySummary(top, card);
     }
+    // Totals stay tappable without a second overlaid, invisible button.
+    bindBookingHistorySummary(totals, card);
   }
 
   function syncBookingAccordionState(bookingList) {
@@ -271,24 +294,6 @@
     bookingList.querySelectorAll('.booking-item[data-booking-id]').forEach((item) => {
       applyBookingCardAccordionState(item, shouldExpand && item === card);
     });
-  }
-
-  function handleBookingHistoryClick(event) {
-    if (!(event.target instanceof Element)) return;
-    // Check our own buttons before excluding unrelated actions; one click
-    // must toggle exactly once, including native keyboard activation.
-    const toggle = event.target.closest('button.booking-history-toggle');
-    if (toggle) {
-      const card = toggle.closest('.booking-item[data-booking-id]');
-      if (card) toggleBookingCard(card);
-      return;
-    }
-    if (event.target.closest('button, a, input, select, textarea, label')) return;
-    const summarySurface = event.target.closest('.booking-item-top, .member-booking-format-totals');
-    if (!summarySurface) return;
-    const card = summarySurface.closest('.booking-item[data-booking-id]');
-    if (!card) return;
-    toggleBookingCard(card);
   }
 
   function organizeBookingHistory() {
@@ -326,7 +331,6 @@
     if (!bookingList) return;
     bookingList.addEventListener('click', handleBookingTabClick);
     bookingList.addEventListener('keydown', handleBookingTabKeydown);
-    bookingList.addEventListener('click', handleBookingHistoryClick);
   }
 
   window.BookingMemberUI = Object.freeze({
@@ -409,7 +413,6 @@
     if (bookingList) {
       bookingList.removeEventListener('click', handleBookingTabClick);
       bookingList.removeEventListener('keydown', handleBookingTabKeydown);
-      bookingList.removeEventListener('click', handleBookingHistoryClick);
     }
   });
 })();
