@@ -54,7 +54,7 @@
     "admin/pointcard-redemption-limit.js": "fbba580c9babdac950b2f619c3f3b949fe89ae0c1365e2555f758d1a8818035c",
     "admin/event-ticket-redemption-limit.js": "263a564d64845c5abb4ed5167305b0bffefb064130a0268ab533b481d320b688",
     "admin/booking-panel.js": "af558bdecc26900fa0d86ff4bc13e3e8ac4829ba93bc108ffcc95bf6cd024a21",
-    "admin/booking-panel-core.js": "3189f11aaf5e5aa33f0b27dab6fd395400a3f838369c7417a432c23c2c3f59da",
+    "admin/booking-panel-core.js": "b13021c816284aa28fe09dbca1f9cbb9994e019ee90dad10b1dc75d4069a6a95",
     "admin/booking-resources.js": "6a9c9d9ab1530869d13191668c251e02258a8b5830cb80abafbda3bf556e6319",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "810d09beb8650d5a88237172a95d6bdbc19c83888e1ab17ef92ec3c5b2de9674",
