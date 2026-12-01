@@ -15,3 +15,23 @@ test('monitoring covers the business runtime schedule without exposing cron comm
   assert.match(migration, /'platform-business-runtime',\s*interval\s*'5 minutes'/);
   assert.doesNotMatch(migration, /'command',\s*command/);
 });
+
+const grantSecretRecovery = fs.readFileSync(
+  path.resolve(__dirname, '../supabase/migrations/20261201095500_restore_tenant_grant_dispatch_secret.sql'),
+  'utf8',
+);
+
+test('AC-001: missing tenant grant-dispatch credentials are restored only in Vault using random bytes', () => {
+  assert.match(grantSecretRecovery, /vault\.create_secret\s*\(/);
+  assert.match(grantSecretRecovery, /extensions\.gen_random_bytes\s*\(\s*32\s*\)/);
+  assert.match(grantSecretRecovery, /GRANT_MESSAGE_DISPATCH_SECRET/);
+  assert.doesNotMatch(grantSecretRecovery, /(?:insert\s+into\s+public\.scheduled_grant_messages|update\s+public\.scheduled_grant_messages)/i);
+  assert.doesNotMatch(grantSecretRecovery, /cron\.(?:schedule|alter_job|unschedule)\s*\(/i);
+});
+
+test('AC-002/003: restoration preserves usable secrets and fails closed for invalid ones', () => {
+  assert.match(grantSecretRecovery, /if\s+exists\s*\([\s\S]*?from\s+vault\.secrets/i);
+  assert.match(grantSecretRecovery, /from\s+vault\.decrypted_secrets/i);
+  assert.match(grantSecretRecovery, /raise\s+exception\s+'GRANT_DISPATCH_SECRET_INVALID'/i);
+  assert.match(grantSecretRecovery, /raise\s+exception\s+'GRANT_DISPATCH_SECRET_RESTORE_FAILED'/i);
+});
