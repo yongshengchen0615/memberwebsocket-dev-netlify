@@ -213,7 +213,7 @@ test('AC-SHARED-LOGIN-001..006: approved merchant can independently update store
   const save=()=>h.call({action:'platform.shared-login.save',business:merchant.slug,
     expectedVersion:current.version,requestId,line:changed},'manager');
   const good=await save();
-  assert.equal(good.status,200,JSON.stringify(good.body.error));
+  assert.equal(good.status,200,JSON.stringify(good.body.error)+' SQL: '+String(h.rpc.lastError?.message||'none'));
   assert.equal(good.body.data.tenant.line.adminLiffId,changed.adminLiffId);
   const modules=good.body.data.tenant.moduleLine;
   assert.equal(modules.membership.line.memberLiffId,'2010787602-member');
