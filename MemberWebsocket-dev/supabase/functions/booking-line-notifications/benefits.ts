@@ -62,13 +62,13 @@ export function isUsablePointCard(card: any, today: string): boolean {
     || String(card.expires_on) >= today;
 }
 
-export function isUsableEventClaim(claim: any, currentTier: string, today: string): boolean {
+export function isUsableEventClaim(claim: any, currentTier: string, today: string, tierEnabled = true): boolean {
   if (!claim || claim.status !== 'claimed') return false;
   const event = claim.event_tickets || {};
   if (event.status !== 'active' || event.deleted_at) return false;
   if (event.starts_on && today < String(event.starts_on)) return false;
   if (event.ends_on && today > String(event.ends_on)) return false;
-  return allowedTierKeys(event.allowed_tier_keys).includes(currentTier);
+  return !tierEnabled || allowedTierKeys(event.allowed_tier_keys).includes(currentTier);
 }
 
 function ensureNoError(result: any): any {
@@ -78,6 +78,7 @@ function ensureNoError(result: any): any {
 
 export async function loadBookingConfirmationBenefits(db: any, job: any): Promise<Benefits> {
   const allowed=(feature:string)=>!db.businessFeatures||db.businessFeatures[feature]===true;
+  const tierEnabled=db.businessEntitlements?.membershipTierEnabled!==false;
   const bookingId = text(job?.booking_id, 80);
   if (!bookingId) throw new Error('BOOKING_ID_REQUIRED');
 
@@ -153,7 +154,7 @@ export async function loadBookingConfirmationBenefits(db: any, job: any): Promis
   const eventClaims = ensureNoError(eventClaimsResult) || [];
   const eventTicketLines = eventClaims.flatMap((claim: any) => {
     const event = claim.event_tickets || {};
-    if (!isUsableEventClaim(claim, currentTier, today)) return [];
+    if (!isUsableEventClaim(claim, currentTier, today, tierEnabled)) return [];
     return [line([
       claim.ticket_title || event.title,
       dateRange(event.starts_on, event.ends_on),
@@ -188,7 +189,7 @@ export async function loadBookingConfirmationBenefits(db: any, job: any): Promis
   }
 
   const tierActivityLines = calendarItems.flatMap((item: any) => {
-    if (!isEligibleTierActivity(item, currentTier, today, member.birthday, sourceEventById, claimCounts)) return [];
+    if (!isEligibleTierActivity(item, currentTier, today, member.birthday, sourceEventById, claimCounts, false, tierEnabled)) return [];
 
     return [line([item.title, dateRange(item.starts_on, item.ends_on), item.description])];
   }).filter(Boolean);
