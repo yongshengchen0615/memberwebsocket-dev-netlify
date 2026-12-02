@@ -38,6 +38,7 @@
     generation++;
     for(const view of views.values())discard(view);views.clear();
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
+    document.querySelector('[data-merchant-shared-shortcut]')?.remove();
     navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
   }
   function revoke(error) {
@@ -168,9 +169,28 @@
     lock();
   }
   function renderShared() {
-    const container=contentNode();
+    const container=adapter?.sharedRoot||contentNode();
     if(!container)return;
-    if(!views.size){shared?.section.remove();shared=null;return;}
+    if(!views.size){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
+    // Business operation pages link to the merchant's single settings entrance.
+    // The same protected write stays tenant-scoped and cannot be duplicated.
+    if(!adapter && document.getElementById('adminView')){
+      const featureContent=contentNode();
+      if(!featureContent)return;
+      let shortcut=featureContent.querySelector('[data-merchant-shared-shortcut]');
+      if(!shortcut){
+        shortcut=node('p','','business-line-summary');
+        shortcut.dataset.merchantSharedShortcut='true';
+        const anchor=node('a','前往「我的商家」統一設定共用登入與管理員通知');
+        anchor.className='business-shared-entry-link';
+        shortcut.append(anchor);
+        featureContent.prepend(shortcut);
+      }
+      shortcut.querySelector('a').href='/admin/workspace.html?business='+encodeURIComponent(tenant.slug)+'&settings=shared';
+      const notice=views.get('booking')?.routes?.get('admin');
+      if(notice)notice.form.hidden=true;
+      return;
+    }
     if(!shared){
       const section=node('section','','business-line-settings business-line-shared');
       section.id=domId('businessLineSharedSection');
@@ -213,6 +233,7 @@
           node('p','管理員通知由下方輸入的 LINE 官方帳號 Messaging API Channel 發送，與商家管理端 LIFF／登入 Channel 獨立。可指定與櫃檯或其他商家相同的官方帳號作為「僅推播」通道，不接管對方 Webhook。管理員須已加入該官方帳號，且其 LINE User ID 必須可被此通道識別；跨 Provider 需要另外完成收件人綁定。已儲存 Token 不回填，同一通知 Channel 可留空保留。'));
         shared.section.append(panel);shared.adminNotice=panel;
       }
+      adminRoute.form.hidden=false;
       if(adminRoute.form.parentElement!==shared.adminNotice)
         shared.adminNotice.append(adminRoute.form);
     }else if(shared.adminNotice){
@@ -396,6 +417,12 @@
     const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
+      // First-time merchant Login is now configured only in My Merchants.
+      // Never send a module save with blank shared identity and show a useful route.
+      if(firstTimeShared && !shared){
+        view.status.textContent='請先到「我的商家 → 共用登入與通知」完成商家共用登入設定，再儲存本功能 LINE 入口。';
+        return;
+      }
       normalizeEntry(view);normalizeShared();
       if(firstTimeShared && shared && !validForm(shared.form))return;
       if(!validForm(view.form)){
