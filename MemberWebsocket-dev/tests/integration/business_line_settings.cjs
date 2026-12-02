@@ -677,7 +677,11 @@ test('AC-SHARED-UI-001: approved merchant can edit shared Login without feature 
   form.elements.adminLiffId.value='2010791619-new';
   form.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   assert.match(group.querySelector('[role=status]').textContent,/尚未儲存/);
-  w.BusinessLineSettings.mount({root:d.querySelector('#merchantSimpleLine'),sharedRoot:d.querySelector('#sharedDestination'),data:{tenant:saved},request:async()=>({tenant:saved})});
+  w.BusinessLineSettings.mount({root:d.querySelector('#merchantSimpleLine'),sharedRoot:d.querySelector('#sharedDestination'),data:{tenant:saved},request:async(action,payload)=>{
+    actions.push(action);
+    if(action==='platform.shared-login.save')saved={...saved,line:{...saved.line,...payload.line},version:saved.version+1};
+    return {tenant:saved,application:{status:'approved'}};
+   }});
   assert.equal(form.elements.adminLiffId.value,'2010791619-new','remount does not discard a draft');
   assert.match(group.querySelector('[role=status]').textContent,/尚未儲存/,'remount does not falsely announce a saved draft');
   form.dispatchEvent(new w.Event('submit',{cancelable:true}));
