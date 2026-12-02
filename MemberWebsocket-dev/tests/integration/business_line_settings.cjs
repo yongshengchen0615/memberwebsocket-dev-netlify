@@ -232,11 +232,18 @@ test('AC-SHARED-LOGIN-001..006: approved merchant can independently update store
   assert.equal(replay.body.data.tenant.version,good.body.data.tenant.version);
   assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_SHARED_LOGIN_UPDATED'")).rows[0].n,1);
   current=good.body.data.tenant;
-  const reject=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+  const switched=await h.call({action:'platform.shared-login.save',business:merchant.slug,
     expectedVersion:current.version,requestId:crypto.randomUUID(),
     line:{adminChannelId:'2099999999',adminLiffId:'2099999999-foreign'}},'manager');
-  assert.equal(reject.status,409);
-  assert.equal(reject.body.error.code,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL','merchant must never override global LINE verifier');
+  assert.equal(switched.status,200,'approved merchant must be able to switch to a paired Login Channel');
+  assert.equal(switched.body.data.tenant.line.adminChannelId,'2099999999');
+  assert.equal(switched.body.data.tenant.line.adminLiffId,'2099999999-foreign');
+  assert.equal(switched.body.data.tenant.moduleLine.membership.line.adminChannelId,'2099999999');
+  const mismatched=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:switched.body.data.tenant.version,requestId:crypto.randomUUID(),
+    line:{adminChannelId:'2099999999',adminLiffId:'2010791619-other'}},'manager');
+  assert.equal(mismatched.status,400);
+  assert.equal(mismatched.body.error.code,'PLATFORM_INVALID_INPUT');
   const stale=await h.call({action:'platform.shared-login.save',business:merchant.slug,
     expectedVersion:1,requestId:crypto.randomUUID(),line:changed},'manager');
   assert.equal(stale.body.error.code,'PLATFORM_CONFLICT');
@@ -245,7 +252,43 @@ test('AC-SHARED-LOGIN-001..006: approved merchant can independently update store
   assert.equal(reused.body.error.code,'PLATFORM_REQUEST_CONFLICT');
   const session=await h.call({action:'platform.application.bootstrap',business:merchant.slug},'manager');
   assert.equal(session.status,200,'shared LIFF update must not invalidate original admin sign-in');
-  assert.equal(session.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+  assert.equal(session.body.data.tenant.line.adminLiffId,'2099999999-foreign');
+ }finally{await h.db.close();}
+});
+
+test('AC-MERCHANT-LIFF-002/003: selected DB Channel is LINE-verified; forged caller Channel cannot change token audience',async()=>{
+ const h=await fixture();
+ try {
+  const merchant=await h.approve(owner,'owner-liff-verify',{...features,booking:false});
+  const saved=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+   expectedVersion:1,requestId:crypto.randomUUID(),
+   line:{adminChannelId:'2012905119',adminLiffId:'2012905119-NewAdmin'}},'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  const {verifyMerchantAdminIdToken}=await import('../../supabase/functions/_shared/platform-auth.mjs');
+  const audiences=[];
+  const handler=createPlatformHandler({
+   db:{rpc:h.rpc},allowedOrigins:new Set(),
+   trustedAdminChannelId:async()=> '2010791619',
+   verifyIdentity:()=>assert.fail('merchant login cannot use root audience'),
+   verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({
+    idToken,fetchImpl:async(_url,req)=>{
+     const aud=req.body.get('client_id');audiences.push(aud);
+     return Response.json({sub:owner,aud,iss:'https://access.line.me',
+      iat:Math.floor(Date.now()/1000)-10,exp:Math.floor(Date.now()/1000)+300});
+    }
+   },channel||'2010791619')
+  });
+  const jwt=aud=>'header.'+Buffer.from(JSON.stringify({aud})).toString('base64url')+'.signature';
+  const call=async(aud)=>handler(new Request('https://backend.test',{method:'POST',
+   body:JSON.stringify({action:'platform.application.bootstrap',business:merchant.slug,
+    idToken:jwt(aud),adminChannelId:'2999999999'})}));
+  const next=await call('2012905119');
+  assert.equal(next.status,200,await next.text());
+  assert.equal(audiences.at(-1),'2012905119','new merchant Channel was verified at LINE');
+  const attacker=await call('2999999999');
+  assert.equal(attacker.status,200,'old account owner can recover using pinned audience');
+  assert.equal(audiences.at(-1),'2010791619','forged Channel from body or JWT is never accepted');
  }finally{await h.db.close();}
 });
 
@@ -293,24 +336,86 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   assert.deepEqual(calls[0].line,calls[1].line);
   assert.equal(shared.elements.adminLiffId.value,'2010791619-new');
   assert.equal(shared.elements.adminLiffId.readOnly,false);
+  // Invalid Channel/LIFF pairing is still rejected before network writes.
   shared.elements.adminChannelId.value='2099999999';
-  shared.elements.adminLiffId.value='2099999999-wrong';
+  shared.elements.adminLiffId.value='2010791619-mismatch';
   shared.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'untrusted replacement Channel must be blocked before network');
-  assert.match(section.textContent,/目前環境的管理端登入 Channel/);
-  // Unlike the old combined save, a separate member LIFF write does not read
-  // the unsaved admin-channel edits from the shared form.
+  assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'invalid pairing cannot write');
+  assert.match(section.textContent,/登入欄位未通過/);
+  // A valid cross-Channel write receives an authoritative committed response,
+  // then requires re-login rather than attempting bootstrap with a stale token.
+  shared.elements.adminLiffId.value='2099999999-new';
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  const bootstrapBefore=calls.filter(call=>call.action==='platform.application.bootstrap').length;
+  shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>current.line.adminChannelId==='2099999999'
+    && section.textContent.includes('請使用新 LIFF 重新登入'));
+  assert.equal(calls.filter(call=>call.action==='platform.application.bootstrap').length,bootstrapBefore,
+    'cross-Channel save must not reuse a revoked audience for bootstrap');
+  assert.equal(section.querySelector('a[href^="https://liff.line.me/"]').href,
+    'https://liff.line.me/2099999999-new/?business=shared-ui');
+  assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,3);
+  const crossChannelSave=calls.filter(call=>call.action==='platform.shared-login.save').at(-1);
+  assert.deepEqual(crossChannelSave.line,{adminChannelId:'2099999999',adminLiffId:'2099999999-new'});
+  // Drafts must not leak into independent member feature saves.
+  shared.elements.adminChannelId.value='2088888888';
+  shared.elements.adminLiffId.value='2088888888-draft';
+  shared.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   const member=d.querySelector('#merchant-businessLine-membership');
   member.dispatchEvent(new w.Event('submit',{cancelable:true}));
   await until(()=>calls.some(c=>c.action==='platform.line.save'));
   const lastSave=calls.find(c=>c.action==='platform.line.save');
-  assert.equal(lastSave.line.adminChannelId,'2010791619');
-  assert.equal(lastSave.line.adminLiffId,'2010791619-new');
+  assert.equal(lastSave.line.adminChannelId,'2099999999','only saved admin Channel may propagate');
+  assert.equal(lastSave.line.adminLiffId,'2099999999-new');
  }finally{dom.window.close();}
 });
 
+
+test('AC-MERCHANT-LIFF-008: changing a custom admin Channel returns committed status and re-login links without old-token readback',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',
+   {url:'https://allowed.test/admin/workspace.html?business=custom-channel',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2012905119-CurrentAdmin'}})};
+  w.confirm=()=>true;
+  let saved={id:'11111111-1111-4111-8111-111111111111',slug:'custom-channel',
+    status:'active',version:7,features:{...features},
+    line:{adminChannelId:'2012905119',adminLiffId:'2012905119-CurrentAdmin'},
+    moduleLine:{membership:{line:{memberChannelId:'2010787602',memberLiffId:'2010787602-member'}}}};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:saved},request:async(action,payload)=>{
+   calls.push({action,payload});
+   if(action==='platform.shared-login.save'){
+    saved={...saved,version:saved.version+1,line:{...saved.line,...payload.line}};
+    return {tenant:saved};
+   }
+   if(action==='platform.application.bootstrap')
+    throw Object.assign(Error('old Channel A no longer matches the tenant'),{code:'AUTH_INVALID'});
+   throw Error('unexpected operation: '+action);
+  }});
+  const form=d.querySelector('#merchant-businessLineSharedForm'),section=d.querySelector('[data-business-line-shared]');
+  form.elements.adminChannelId.value='2099999999';
+  form.elements.adminLiffId.value='2099999999-NewAdmin';
+  form.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>section.textContent.includes('本次未使用舊登入憑證再次讀回'));
+  assert.deepEqual(calls.map(x=>x.action),['platform.shared-login.save'],'old audience must not be used for readback');
+  assert.equal(saved.line.adminChannelId,'2099999999');
+  assert.equal(saved.version,8);
+  assert.equal(form.elements.adminLiffId.value,'2099999999-NewAdmin');
+  assert.ok(section.querySelector('[data-shared-actions] button[type=submit]').textContent.includes('一起儲存'),
+   'successful transaction must not remain stuck in replay-pending state');
+  const links=[...section.querySelectorAll('[role=status] a')];
+  assert.equal(links.length,2,'new Login and pinned recovery must both be actionable');
+  assert.equal(links[0].href,'https://liff.line.me/2099999999-NewAdmin/?business=custom-channel');
+  assert.equal(new URL(links[1].href).searchParams.get('legacyAdminLogin'),'1');
+  assert.match(section.textContent,/請使用新 LIFF 重新登入/);
+ }finally{dom.window.close();}
+});
 
 test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, masked secret and booking-grant boundary',async()=>{
  const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notify-shared',runScripts:'outside-only'});
@@ -648,3 +753,4 @@ test('AC-MERCHANT-ENTRY-001..003: merchant overview owns the single shared Login
   assert.equal(destination.querySelectorAll('[data-business-line-shared]').length,0,'switching merchant clears private settings');
  }finally{dom.window.close();}
 });
+
