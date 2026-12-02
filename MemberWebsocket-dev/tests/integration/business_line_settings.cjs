@@ -585,7 +585,7 @@ test('AC-LINE-404: a scoped notice-only SQL update commits without changing a le
  }finally{await h.db.close();}
 });
 
-test('AC-LINE-405: cross-merchant admin Channel conflict remains fail-closed with actionable guidance',async()=>{
+test('AC-LINE-405: an unexpected owner conflict reports precise scoped guidance without changing Login',async()=>{
  const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notice-conflict',runScripts:'outside-only'});
  try{
   const w=dom.window,d=w.document,calls=[];
@@ -608,7 +608,7 @@ test('AC-LINE-405: cross-merchant admin Channel conflict remains fail-closed wit
   admin.elements.channelAccessToken.dispatchEvent(new w.Event('input',{bubbles:true}));
   assert.equal(form.elements.adminLiffId.value,original.line.adminLiffId);
   form.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>d.querySelector('[data-business-line-shared] [role=status]').textContent.includes('本商家獨立的通知 Channel'));
+  await until(()=>d.querySelector('[data-business-line-shared] [role=status]').textContent.includes('管理員通知的純推播通道允許共用'));
   assert.deepEqual(calls.map(call=>call.action),['platform.notifications.save']);
   assert.equal(calls[0].payload.messagingChannelId,'2012685235');
   assert.equal(calls[0].payload.feature,'booking');
