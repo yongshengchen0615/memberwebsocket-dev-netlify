@@ -23,7 +23,7 @@ function panelFor({root,tenant,request}){
  panel.dataset.merchantRecipientBinding='true';
  const heading=create('div','','business-shared-section-heading');
  heading.append(create('span','03','business-shared-step'),create('div','管理員身分授權與通知收件者綁定','business-shared-section-title'));
- const intro=create('p','每個商家使用自己的登入 Channel 與通知官方帳號；每位管理員須自行驗證通知收件者。不同 LINE Provider 必須使用通知官方帳號同 Provider 的 LINE Login／LIFF 完成綁定。','business-shared-description');
+ const intro=create('p','每位管理員只需完成一次通知 LINE 驗證。按「開始綁定」，驗證後回到管理端即自動完成；首次設定或更換通知官方帳號時，才需展開進階設定。','business-shared-description');
  const channel=create('strong',route.channelId);
  const accountInfo=create('p','目前通知 Messaging API Channel：','business-line-summary');accountInfo.append(channel);
  const configForm=create('form');configForm.noValidate=true;configForm.dataset.recipientLoginConfig='true';
@@ -39,6 +39,9 @@ function panelFor({root,tenant,request}){
  const save=create('button','儲存通知身分驗證入口','button button-outline');save.type='submit';
  const configStatus=create('p','','business-shared-feedback');configStatus.setAttribute('role','status');
  configForm.append(configLabel,labelA,labelB,endpoint,save,configStatus);
+ const advanced=create('details');advanced.dataset.recipientAdvanced='true';advanced.open=true;
+ const advancedSummary=create('summary','通知 LINE 通道與 LIFF（首次設定／進階操作）');
+ advanced.append(advancedSummary,configForm);
  const status=create('p','正在查詢目前登入管理員的收件者綁定狀態…','business-shared-feedback');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const actions=create('div','','business-shared-actions');actions.dataset.recipientActions='true';
  const start=create('button','開始綁定通知 LINE','button button-dark');start.type='button';
@@ -47,7 +50,8 @@ function panelFor({root,tenant,request}){
  const reload=create('button','重新載入綁定狀態','button button-outline');reload.type='button';
  const link=create('a','前往通知官方帳號完成 LINE 驗證','button button-outline');link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
  const countdown=create('p','','business-shared-feedback');countdown.hidden=true;countdown.dataset.recipientCountdown='true';
- actions.append(start,link,finish,revoke,reload);
+ actions.append(start,link,finish);
+ advanced.append(reload,revoke);
  const inviteSection=create('section','','business-line-recipient-invites');
  inviteSection.dataset.merchantAdmins='true';
  inviteSection.append(create('h3','商家通知管理員授權'));
@@ -58,10 +62,10 @@ function panelFor({root,tenant,request}){
  const adminList=create('div');adminList.dataset.merchantAdminList='true';
  const grantStatus=create('p','','business-shared-feedback');grantStatus.setAttribute('role','status');
  inviteSection.append(adminDescription,requestLink,adminList,grantStatus);
- panel.append(heading,intro,accountInfo,configForm,status,countdown,actions,inviteSection);
+ panel.append(heading,intro,accountInfo,status,countdown,actions,advanced,inviteSection);
  const footer=root.querySelector('[data-shared-actions]');root.insertBefore(panel,footer||null);
  current={root,tenant,tenantId:tenant.id,channelId:route.channelId,request,panel,channel,loginCh,loginId,save,configStatus,
-  status,start,finish,revoke,reload,link,countdown,grantStatus,adminList,loaded:false,config:null,busy:false,
+  status,start,finish,revoke,reload,link,countdown,advanced,advancedAutoSet:false,grantStatus,adminList,loaded:false,config:null,busy:false,
   watchTimer:null,countdownTimer:null,pollFailures:0,epoch:0,detach:null};
  const epoch=++generation;current.epoch=epoch;
  const onReturn=()=>{if(!document.hidden)void finishBinding(epoch,true);};
@@ -130,6 +134,7 @@ async function refresh(force=false,epoch=generation){
   const result=await s.request('platform.notification-recipient.status',{business:s.tenant.slug});
   if(!active(epoch))return;
   s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
+  if(!s.advancedAutoSet){s.advanced.open=!result.configured;s.advancedAutoSet=true;}
   if(result.bound){storeChallenge(s,'');s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
   else if(readChallenge(s)){s.status.textContent='LINE 驗證進行中。完成 LINE 頁面驗證後，回到管理端會自動完成綁定。';}
   else{s.status.textContent='尚未綁定通知 LINE。按「開始綁定通知 LINE」，完成驗證後會自動綁定。';}
@@ -159,7 +164,8 @@ async function saveConfig(epoch){
    throw Error('伺服器未回報更新後的商家版本，請重新載入設定。');
   s.tenant.version=result.version;
   if(!active(epoch))return;
-  storeChallenge(s,'');s.configStatus.textContent='通知身分驗證 LIFF 設定已儲存；更換 Provider 將撤銷原有綁定。';
+  storeChallenge(s,'');s.configStatus.textContent='通知用 LINE LIFF 設定已儲存；更換 Provider 將撤銷舊綁定。';
+  s.status.textContent='通知入口設定完成。現在按「開始綁定通知 LINE」即可完成身分驗證。';s.advanced.open=false;
   s.loaded=false;
  }catch(e){if(active(epoch))s.configStatus.textContent=errorText(e);}
  finally{if(active(epoch)){locked(s,false);void refresh(true,epoch);}}
