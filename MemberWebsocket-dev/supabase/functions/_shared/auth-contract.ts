@@ -167,12 +167,15 @@ export async function requireActiveAdminContract(args: {
     throw createError(403, "ADMIN_PENDING", "管理端帳號尚未授權。");
   }
 
-  if (identity.displayName && admin.display_name !== identity.displayName) {
-    await supabase.from("admins").update({
+  // A token without a real LINE name must not erase a previously known name.
+  // Cosmetic write failures must not falsely claim that persistence succeeded.
+  if (identity.displayName && !["LINE 使用者", "LINE 管理員"].includes(identity.displayName)
+    && admin.display_name !== identity.displayName) {
+    const updated = await supabase.from("admins").update({
       display_name: identity.displayName,
       updated_at: new Date().toISOString(),
     }).eq("id", admin.id);
-    admin.display_name = identity.displayName;
+    if (!updated.error) admin.display_name = identity.displayName;
   }
   return admin;
 }
