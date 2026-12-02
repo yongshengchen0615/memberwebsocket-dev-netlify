@@ -88,7 +88,7 @@ test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, indepe
   await lineForm.locator('[name=pointsLiffId]').fill('2010123456-points-a');await lineForm.getByRole('button',{name:/儲存.*入口設定/}).click();await expect(lineStatus).toContainText('已儲存');
   const tenants=(await h.db.query('select slug,line_config,module_line,features from platform_private.tenants order by slug')).rows;expect(tenants).toHaveLength(2);expect(tenants.find(t=>t.slug===a.slug).module_line.points.line.pointsLiffId).toBe('2010123456-points-a');expect(tenants.find(t=>t.slug===a.slug).features.points).toBe(true);expect(tenants.find(t=>t.slug===b.slug).line_config).toEqual({});expect(tenants.find(t=>t.slug===b.slug).module_line).toEqual({});expect(tenants.find(t=>t.slug===b.slug).features.booking).toBe(true);
   const publicEntry=await h.platformCall({action:'platform.business.public',business:a.slug,feature:'points'});expect(publicEntry.status).toBe(200);expect(publicEntry.body.data.line.pointsLiffId).toBe('2010123456-points-a');
-  await page.locator('[data-business-switch="true"]').click();await expect(page).toHaveURL(base+'/admin/');await expect(page.locator('#myMerchantList article')).toHaveCount(2);expect(account.errors).toEqual([]);expect(reviewer.errors).toEqual([]);await info.attach('v2-my-merchants-mobile',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await page.locator('#backToMyMerchants').click();await expect(page).toHaveURL(base+'/admin/');await expect(page.locator('#myMerchantList article')).toHaveCount(2);expect(account.errors).toEqual([]);expect(reviewer.errors).toEqual([]);await info.attach('v2-my-merchants-mobile',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
  }finally{await rootPage.close();await page.close();await h.db.close();}
 });
 test('V2_REVOCATION — reads clear account cards and selected LINE secrets after qualification suspension',async({page,context})=>{
@@ -113,8 +113,9 @@ for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual a
   await page.locator('#merchantCentralSharedLineSettings [data-shared-actions] button[type=submit]').click();
   await expect(page.locator('#merchantCentralSharedLineSettings [data-business-line-shared]')).toContainText('已儲存並從伺服器核對');
   expect(observed.calls.some(call=>call.action==='platform.shared-login.save' && call.business===slug)).toBe(true);
-  await page.locator('#myMerchantList [data-manage-merchant]').click();
-  await expect(page).toHaveURL(base+'/admin/?business='+slug);
+  // Merchant operations have a dedicated route; the account dashboard is the
+  // single shared-credential editor and must not rely on the legacy data-plane boot.
+  await page.goto(base+'/admin/workspace.html?business='+slug);
   await expect(page.locator('#merchantOverviewPanel')).toBeVisible();
   await expect(page.locator('#merchantSharedLineSettings [data-business-line-shared]')).toHaveCount(0);
   await expect(page.locator('#merchantSharedLineSettings [href*="settings=shared"]')).toBeVisible();
