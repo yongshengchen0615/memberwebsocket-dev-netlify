@@ -27,7 +27,11 @@ async function apply(){
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok)throw Error(data?.error?.message||'申請未成功。');
   const state=data.data?.status;
-  message(state==='active'?'你已取得此商家的通知管理員授權。':'申請已送出，請商家擁有者在管理端審核。');
+  if(state==='active'){
+   message('你已取得此商家的通知管理員授權。請前往個人收件者綁定。');
+   const a=document.createElement('a');a.textContent='前往個人通知綁定';a.href='./merchant-notification-self.html?business='+encodeURIComponent(business)+'&liffId='+encodeURIComponent(liffId);
+   a.setAttribute('rel','noopener noreferrer');status.append(document.createTextNode(' '),a);
+  }else message('申請已送出，請商家擁有者在管理端審核。');
  }catch(e){message(e.message||'申請失敗。');button.disabled=false;}
 }
 button.addEventListener('click',()=>void apply());
