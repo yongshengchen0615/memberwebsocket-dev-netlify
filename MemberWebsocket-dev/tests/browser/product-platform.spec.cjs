@@ -228,6 +228,18 @@ test('AC-403-001 — selected productized merchant uses the scoped platform work
   const approved=await h.call({action:'platform.application.approve',applicationId:application.id,
    features:h.tenant.features,requestId:crypto.randomUUID()});
   expect(approved.status).toBe(200);
+  // Prove recovery from the exact denied legacy business operation path.
+  // The server-side productized tenant bootstrap remains the real fixture,
+  // and this route never grants a permission or fakes a successful response.
+  const legacyDenied=[];
+  await page.route('https://fixture.supabase.co/functions/v1/api',route=>{
+    const input=route.request().postDataJSON();
+    if(input.action!=='admin.bootstrap')return route.fallback();
+    legacyDenied.push(input.action);
+    return route.fulfill({status:403,json:{ok:false,error:{
+      code:'BUSINESS_FORBIDDEN',message:'你沒有此商家的管理權限。'
+    }}});
+  });
   const before=h.requestActions.length;
   await page.goto(base+'/admin/?business=scoped-admin-merchant');
   await expect(page.locator('#productizedAdmin')).toBeVisible();
@@ -236,8 +248,9 @@ test('AC-403-001 — selected productized merchant uses the scoped platform work
   await expect(page.locator('#merchantAdminNoticeTest')).toBeVisible();
   await expect(page.locator('#merchantAdminNoticeTest [data-admin-notification-test-send]')).toHaveCount(1);
   await expect(page.locator('#merchantSimpleLine [data-business-line-shared]')).toHaveCount(0);
+  expect(legacyDenied).toEqual(['admin.bootstrap']);
   expect(h.requestActions.slice(before)).toContain('platform.application.bootstrap');
-  expect(h.requestActions.slice(before)).not.toContain('admin.bootstrap');
+  expect(h.requestActions.slice(before)).not.toContain('platform.bootstrap');
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
