@@ -1,4 +1,5 @@
 import { PlatformError } from './platform-policy.mjs';
+import { isVerifiedLineIdClaim } from './line-id-claims.mjs';
 
 // Legacy/local verifier defaults. Hosted entrypoints resolve their deployment
 // channels from a server-pinned config URL, never from request bodies or Origin.
@@ -39,6 +40,9 @@ const deploymentOrigins = Object.freeze({
 });
 export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now }) {
   let cached = null, loadedAt = 0, pending = null;
+  // Share only overlapping provider checks in this deployment verifier. Never
+  // retain a settled identity or share authorization decisions between requests.
+  const pendingVerifications = new Map();
   const unavailable = () => new PlatformError(503, 'LINE_CONFIG_UNAVAILABLE', '無法確認本環境 LINE 設定，請稍後重新登入。');
   async function channels() {
     const age = now() - loadedAt;
@@ -71,35 +75,46 @@ export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalTh
     async adminChannelId() { return (await channels()).admin; },
     async verifyIdentity(idToken) {
       requireIdToken(idToken);
-      return verifyChannelToken({ idToken, fetchImpl, now }, (await channels()).platform, '總管理員');
+      return verifyChannelToken({ idToken, fetchImpl, now, pendingVerifications }, (await channels()).platform, '總管理員');
     },
     async verifyApplicantIdentity(idToken, trustedChannel) {
       requireIdToken(idToken);
-      return verifyChannelToken({ idToken, fetchImpl, now }, trustedChannel ?? (await channels()).admin, '一般管理員');
+      return verifyChannelToken({ idToken, fetchImpl, now, pendingVerifications }, trustedChannel ?? (await channels()).admin, '一般管理員');
     },
   });
 }
 
-async function verifyChannelToken({ idToken, fetchImpl = globalThis.fetch, now = Date.now }, channelId, label) {
+async function verifyChannelToken({ idToken, fetchImpl = globalThis.fetch, now = Date.now, pendingVerifications }, channelId, label) {
   requireIdToken(idToken);
   const unavailable = () => new PlatformError(503, 'LINE_AUTH_UNAVAILABLE', 'LINE 身分驗證服務暫時無法使用。');
-  let response, payload;
-  try {
-    response = await fetchImpl('https://api.line.me/oauth2/v2.1/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.status === 429 || response.status >= 500) throw unavailable();
-    payload = await response.json();
-  } catch { throw unavailable(); }
-  const time = now() / 1000;
-  if (!response.ok || !payload || typeof payload !== 'object' || Array.isArray(payload)
-    || payload.aud !== channelId || payload.iss !== 'https://access.line.me'
-    || typeof payload.sub !== 'string' || !/^U[0-9a-f]{32}$/.test(payload.sub)
-    || !Number.isFinite(payload.exp) || payload.exp <= time
-    || !Number.isFinite(payload.iat) || payload.iat <= 0 || payload.iat > time + 60 || payload.exp <= payload.iat) {
+  const key = JSON.stringify([channelId, idToken]);
+  let verification = pendingVerifications?.get(key);
+  if (!verification) {
+    verification = (async () => {
+      try {
+        const response = await fetchImpl('https://api.line.me/oauth2/v2.1/verify', {
+          method: 'POST', redirect: 'error',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (response.status === 429 || response.status >= 500) throw unavailable();
+        return { ok: response.ok, payload: await response.json() };
+      } catch { throw unavailable(); }
+    })();
+    // Unique-token bursts must not grow the sharing registry without a bound.
+    // Beyond the bound, verification still runs with the same provider checks.
+    if (pendingVerifications && pendingVerifications.size < 128) {
+      verification = verification.finally(() => {
+        if (pendingVerifications.get(key) === verification) pendingVerifications.delete(key);
+      });
+      pendingVerifications.set(key, verification);
+    }
+  }
+  const { ok, payload } = await verification;
+  // Validate claims and expiry independently for every waiter after the provider
+  // has completed; callers also receive separate identity objects.
+  if (!ok || !isVerifiedLineIdClaim(payload, channelId, now())) {
     throw new PlatformError(401, 'AUTH_INVALID', `${label} LINE 登入已失效，請重新登入。`);
   }
   // Authorization is checked separately against the singleton platform owner on
