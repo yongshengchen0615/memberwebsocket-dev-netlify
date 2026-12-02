@@ -47,13 +47,22 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
   assert.equal(begin.status,200,JSON.stringify(begin.body.error));
   const code=begin.body.data.challenge;
+  const beforeState=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.equal(beforeState.status,200,JSON.stringify(beforeState.body.error));
+  assert.deepEqual(beforeState.body.data,{state:'pending'},'unverified LINE recipient must never auto-bind');
   const beforeProof=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
   assert.equal(beforeProof.status,409);
   const proof=await x.call('owner',{action:'platform.notification-recipient.prove',challenge:code,
    recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
   assert.equal(proof.status,200,JSON.stringify(proof.body.error));
+  const verified=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.deepEqual(verified.body.data,{state:'verified'},'verification does not itself grant recipient binding');
+  const beforeBinding=await x.call('owner',{action:'platform.notification-recipient.status'});
+  assert.equal(beforeBinding.body.data.bound,false,'verified but unconfirmed proof must remain unbound');
   const finish=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
   assert.equal(finish.status,200);
+  const consumed=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.deepEqual(consumed.body.data,{state:'expired'},'completed proof is single-use');
   const status=await x.call('owner',{action:'platform.notification-recipient.status'});
   assert.equal(status.body.data.bound,true);
   assert.equal(status.body.data.loginChannelId,'2099999999');
