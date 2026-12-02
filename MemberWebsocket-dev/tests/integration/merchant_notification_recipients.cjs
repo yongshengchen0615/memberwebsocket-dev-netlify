@@ -66,6 +66,11 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   const targets=(await x.h.db.query("select login_line_user_id,notification_line_user_id,messaging_channel_id from platform_private.merchant_notification_recipients")).rows;
   assert.deepEqual(targets.map(r=>r.notification_line_user_id),[recipient]);
   assert.deepEqual(targets.map(r=>r.login_line_user_id),[owner]);
+  const delivery=(await x.h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',
+   [x.t.id,owner,'2010123456'])).rows[0].result;
+  assert.deepEqual(delivery,{recipientId:recipient},'actual booking worker must resolve the independent OA recipient');
+  assert.equal((await x.h.db.query('select public.platform_notification_admin_fanout($1) count',[x.t.id])).rows[0].count,0,
+   'no existing event creates no extra notification job');
   assert.equal(x.urls.filter(u=>u.endsWith('/message/push')).length,1);
  }finally{await x.h.db.close();}
 });
