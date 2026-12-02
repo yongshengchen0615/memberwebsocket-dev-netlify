@@ -43,7 +43,7 @@ async function fixture(adminCount=1,manualGrant=true,rateLimit=()=>({data:true,e
  const providerCalls=[];
  // Only the LINE HTTP provider is synthetic. The production verifier, handler,
  // encrypted writes, authorization RPCs and SQL are exercised together.
- const handler=createPlatformHandler({db:{rpc},encryptionKey:()=>key,allowedOrigins,
+ const handler=createPlatformHandler({db:{rpc},encryptionKey:()=>key,allowedOrigins,publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',
  verifyApplicantIdentity:idToken=>verifyMerchantAdminIdToken({idToken,fetchImpl:async(url,options)=>{
    providerCalls.push({url,channel:options.body.get('client_id')});
    const token=options.body.get('id_token');
