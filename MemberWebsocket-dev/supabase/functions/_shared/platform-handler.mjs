@@ -1,5 +1,5 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
-import { lineTokenAudienceHint } from './platform-auth.mjs';
+import { lineTokenAudienceHint, verifyMerchantAdminIdToken } from './platform-auth.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
 import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
@@ -35,6 +35,11 @@ const SQL_ERRORS = {
   PLATFORM_INVALID_ENTITLEMENTS:[400,'功能配額設定不完整或格式不正確。'],
   PLATFORM_SHARED_LOGIN_PINNED_CHANNEL:[409,'無法確認商家登入設定，請重新整理後再試。'],
   PLATFORM_SHARED_LOGIN_INVALID_CHANNEL:[400,'商家管理端 Login Channel 或 LIFF ID 格式不正確。'],
+  NOTIFICATION_BINDING_EXPIRED:[410,'通知收件者驗證已過期，請重新開始。'],
+  NOTIFICATION_BINDING_CONFLICT:[409,'此驗證已經由另一個 LINE 身分使用。'],
+  NOTIFICATION_BINDING_NOT_VERIFIED:[409,'通知 LINE 身分尚未驗證，或驗證已過期。'],
+  NOTIFICATION_BINDING_STALE:[409,'通知 Channel 已變更，請重新綁定。'],
+  NOTIFICATION_NOT_CONFIGURED:[409,'請先儲存通知 Channel 及收件者驗證入口。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
@@ -96,12 +101,57 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
+      // Anonymous recipient proof carries a five-minute, server-hashed
+      // challenge created by an authenticated merchant admin. It can ONLY
+      // mark a candidate; the original admin must confirm to activate it.
+      if(body.action==='platform.notification-recipient.prove'){
+        if(!uuid.test(body.challenge||'')||typeof body.recipientIdToken!=='string'
+          || body.recipientIdToken.length<30||body.recipientIdToken.length>10_000)
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','通知驗證資料格式不正確。');
+        const hash=await payloadHash(body.challenge);
+        const limit=await db.rpc('consume_api_rate_limit',{
+          p_principal_hash:await payloadHash('recipient-proof:'+hash),
+          p_is_write:true,p_cost:1,p_read_limit:5,p_write_limit:10});
+        if(limit.error||!limit.data)throw new PlatformError(429,'RATE_LIMITED','通知驗證操作過於頻繁。');
+        const challenge=await db.rpc('platform_notification_recipient_proof_read',{p_code_hash:hash});
+        if(challenge.error)throw databaseError(challenge.error);
+        if(!challenge.data)throw new PlatformError(410,'NOTIFICATION_BINDING_EXPIRED','通知綁定已過期，請重新開始。');
+        const recipient=await verifyMerchantAdminIdToken({idToken:body.recipientIdToken,fetchImpl},
+          challenge.data.loginChannelId);
+        const secret=await db.rpc('platform_notification_credentials',{
+          p_tenant_id:challenge.data.tenantId,p_feature:'booking'});
+        if(secret.error)throw databaseError(secret.error);
+        const envelope=secret.data?.admin?.envelope;
+        if(!envelope)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','找不到通知官方帳號的授權憑證。');
+        const creds=await openCredentials(
+          challenge.data.tenantId+':booking:notify:admin',envelope,await encryptionKey());
+        await verifyNotificationToken(creds.channelAccessToken,challenge.data.messagingChannelId,fetchImpl);
+        let profile;
+        try{
+          profile=await fetchImpl('https://api.line.me/v2/bot/profile/'+recipient.lineUserId,{
+            headers:{Authorization:'Bearer '+creds.channelAccessToken},signal:AbortSignal.timeout(8000)});
+        }catch{throw new PlatformError(503,'LINE_NOTIFICATION_UNAVAILABLE','目前無法驗證通知官方帳號好友狀態。');}
+        if(!profile.ok)throw new PlatformError(403,'NOTIFICATION_RECIPIENT_UNREACHABLE',
+          '請先加入此商家的通知官方帳號好友，並確認未封鎖。');
+        const profileData=await profile.json().catch(()=>null);
+        if(profileData?.userId!==recipient.lineUserId)
+          throw new PlatformError(403,'NOTIFICATION_RECIPIENT_UNREACHABLE','通知收件人身分驗證不一致。');
+        const result=await db.rpc('platform_notification_recipient_proof_store',{
+          p_code_hash:hash,p_recipient_id:recipient.lineUserId,
+          p_messaging_channel_id:challenge.data.messagingChannelId,
+          p_login_channel_id:challenge.data.loginChannelId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{proved:true,message:'通知帳號已驗證，請回管理端完成確認。'}});
+      }
       if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 10_000) throw new PlatformError(401,'AUTH_REQUIRED','請使用 LINE 帳號登入。');
       const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.review'].includes(body.action);
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
+      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+        'platform.notification-recipient.begin','platform.notification-recipient.finish','platform.notification-recipient.revoke',
+        'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
+        'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
       let merchantAdminChannel=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
@@ -129,7 +179,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list'].includes(body.action);
+      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status',
+        'platform.merchant-admin.list'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
