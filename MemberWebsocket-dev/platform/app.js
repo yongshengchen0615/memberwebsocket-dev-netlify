@@ -1466,7 +1466,7 @@
         // A verified LINE visit is not consent to apply; only the form submits a review request.
         let data;
         if(isAccount()){data={accountLoaded:await refreshAccount()};}
-        else{data=await request('platform.application.bootstrap');renderMine(data);void syncAssignedAdminLine();}
+        else{data=await request('platform.application.bootstrap');renderMine(data);if(typeof syncAssignedAdminLine==='function')void syncAssignedAdminLine();}
         clearLoginGate();
         if(isV2()&&selectedBusiness&&el('backToMyMerchants'))el('backToMyMerchants').hidden=false;
         // Clear only after LINE and server verification have both succeeded.
