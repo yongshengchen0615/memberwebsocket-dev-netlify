@@ -80,7 +80,8 @@ async function ensureMember(supabase: SupabaseClient, identity: Identity): Promi
     } else member = inserted.data;
   } else {
     const patch: Json = { last_login_at: new Date().toISOString() };
-    if (identity.displayName && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
+    if (identity.displayName && identity.displayName !== "LINE 使用者"
+      && identity.displayName !== member.display_name) patch.display_name = identity.displayName;
     if (identity.pictureUrl && identity.pictureUrl !== member.line_picture_url) patch.line_picture_url = identity.pictureUrl;
     const updated = await supabase.from("members").update(patch).eq("id", member.id).select("*").single();
     if (!updated.error) member = updated.data;

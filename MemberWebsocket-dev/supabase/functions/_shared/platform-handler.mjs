@@ -186,6 +186,20 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
       if (!rate.data) throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+      // Cosmetic LINE profile sync uses only LINE-verified identity. Never let
+      // a database/profile outage lock an otherwise valid admin out.
+      if (['platform.qualification.bootstrap','platform.application.bootstrap',
+           'platform.application.ensure','platform.bootstrap'].includes(body.action)) {
+        const verifiedLineName = String(identity.displayName || '').trim();
+        if (verifiedLineName && !['LINE 使用者','LINE 管理員'].includes(verifiedLineName)) {
+          try {
+            const sync = await db.rpc('platform_sync_verified_admin_name',{
+              p_actor:actor,p_display_name:verifiedLineName,
+            });
+            if (sync.error) console.warn('PLATFORM_LINE_NAME_SYNC_UNAVAILABLE');
+          } catch { console.warn('PLATFORM_LINE_NAME_SYNC_UNAVAILABLE'); }
+        }
+      }
       if (body.action === 'platform.qualification.bootstrap') {
         const result = await db.rpc('platform_my_admin_qualification',{p_actor:actor});
         if (result.error) throw databaseError(result.error);
