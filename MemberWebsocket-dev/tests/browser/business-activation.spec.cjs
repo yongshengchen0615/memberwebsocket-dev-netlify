@@ -94,7 +94,7 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   const sharedEntry=manager.locator('[data-merchant-shared-shortcut] a');
   await expect(sharedEntry).toBeVisible();
   await expect(sharedEntry).toHaveAttribute('href','/admin/?settings=shared&merchant='+row.slug);
-  await expect(sharedEntry).toHaveAttribute('data-business-switch','true','central account link must not inherit the current business query');
+  await expect(sharedEntry).toHaveAttribute('data-business-switch','true');
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();
   await expect(memberSection.locator(':scope > [role=status]')).toContainText('請先在「管理端｜會員系統');
