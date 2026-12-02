@@ -28,7 +28,7 @@
     nav.setAttribute('aria-label','總管理員已核准功能的 LINE 設定');
     document.documentElement.dataset.workspace='merchant';
     const link=document.createElement('link');
-    link.rel='stylesheet';link.href='../platform/platform.css?v=merchant-expiry-readonly-20261101-1';
+    link.rel='stylesheet';link.href='../platform/platform.css?v=merchant-expiry-readonly-20261101-1-central-ui-20261202-1';
     document.head.append(link);
     try {
       // /admin/ mounts only workspace body nodes; deferred scripts from workspace.html
@@ -40,7 +40,7 @@
         document.head.append(script);
       });
       if(!window.PlatformExpiryTerm)await loadScript('../platform/expiry-term.js?v=expiry-term-20261101-1');
-      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1');
+      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1');
       legacy.hidden=true;
       host.hidden=false;
       document.documentElement.dataset.productizedAdmin='true';

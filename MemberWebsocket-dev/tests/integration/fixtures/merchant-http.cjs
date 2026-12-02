@@ -13,6 +13,13 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    const capability=fs.readdirSync(dir).filter(n=>n.endsWith('_line_capabilities.sql'));
    if(capability.length!==1)throw Error('ONE_LINE_CAPABILITY_MIGRATION_REQUIRED');
    await h.db.exec(fs.readFileSync(path.join(dir,capability[0]),'utf8'));
+   // This fixture now exercises central shared Login writes and must install
+   // the same three SQL revisions as the real platform and integration harness.
+   for(const file of [
+    '20261201233000_merchant_shared_login_edit.sql',
+    '20261202013000_atomic_shared_login_admin_notification.sql',
+    '20261202044500_scoped_atomic_shared_login_admin_notification.sql'
+   ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');
   const {verifyMerchantAdminIdToken,verifyPlatformIdToken}=await shared('platform-auth.mjs');
@@ -47,7 +54,9 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
   h.rpc=rpc;h.features=features;h.root=root;h.owner=owner;h.other=other;
   h.handler=createPlatformHandler({db:{rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,fetchImpl:transport,
    verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:transport},channel),
-   verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport})});
+   verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport}),
+   // Mirror the deployment-pinned Login verifier: never infer trust from editable tenant data.
+   trustedAdminChannelId:async()=> '2010791619'});
   h.platformCall=async(body,token='manager')=>{
    const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));
    return{status:response.status,body:await response.json()};

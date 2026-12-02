@@ -648,3 +648,41 @@ test('AC-MERCHANT-ENTRY-001..003: merchant overview owns the single shared Login
   assert.equal(destination.querySelectorAll('[data-business-line-shared]').length,0,'switching merchant clears private settings');
  }finally{dom.window.close();}
 });
+
+test('AC-SHARED-UI-001: approved merchant can edit shared Login without feature grants',async()=>{
+ const dom=new JSDOM('<section id="merchantOverviewPanel"><div id="sharedDestination"></div></section><section id="merchantLineSettingsPanel"><div id="merchantSimpleLine"><nav data-line-feature-nav></nav><div data-line-feature-content></div></div></section>',{
+  url:'https://allowed.test/admin/workspace.html?business=common-only&settings=shared',runScripts:'outside-only'
+ });
+ try{
+  const w=dom.window,d=w.document,actions=[];
+  let saved={id:'11111111-1111-4111-8111-111111111111',slug:'common-only',status:'active',version:8,
+   features:{membership:false,points:false,events:false,calendar:false,booking:false},
+   line:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},moduleLine:{}};
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-live'}})};
+  w.confirm=()=>true;
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.querySelector('#merchantSimpleLine'),sharedRoot:d.querySelector('#sharedDestination'),data:{tenant:saved},
+   request:async(action,payload)=>{
+    actions.push(action);
+    if(action==='platform.shared-login.save')saved={...saved,line:{...saved.line,...payload.line},version:saved.version+1};
+    return {tenant:saved,application:{status:'approved'}};
+   }});
+  const group=d.querySelector('#sharedDestination [data-business-line-shared]');
+  assert.ok(group,'shared Login form must render independently of module grant');
+  assert.equal(d.querySelectorAll('[data-business-line-feature]').length,0);
+  assert.match(group.textContent,/尚未開放管理員通知/,'unapproved booking notification should be explained, not silently omitted');
+  const form=group.querySelector('form');
+  assert.ok(form);
+  assert.match(group.querySelector('[data-shared-actions] button[type=submit]').textContent,/儲存商家共用登入設定/);
+  form.elements.adminLiffId.value='2010791619-new';
+  form.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.match(group.querySelector('[role=status]').textContent,/尚未儲存/);
+  w.BusinessLineSettings.mount({root:d.querySelector('#merchantSimpleLine'),sharedRoot:d.querySelector('#sharedDestination'),data:{tenant:saved},request:async(action,payload)=>{actions.push(action);if(action==='platform.shared-login.save')saved={...saved,line:{...saved.line,...payload.line},version:saved.version+1};return {tenant:saved,application:{status:'approved'}};}});
+  assert.equal(form.elements.adminLiffId.value,'2010791619-new','remount does not discard a draft');
+  assert.match(group.querySelector('[role=status]').textContent,/尚未儲存/,'remount does not falsely announce a saved draft');
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>group.textContent.includes('已儲存並從伺服器核對'));
+  assert.deepEqual(actions,['platform.shared-login.save','platform.application.bootstrap']);
+  assert.equal(saved.line.adminLiffId,'2010791619-new');
+ }finally{dom.window.close();}
+});
