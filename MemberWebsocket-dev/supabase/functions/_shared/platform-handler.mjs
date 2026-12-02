@@ -351,6 +351,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const url=new URL('https://liff.line.me/'+output.data.loginLiffId+'/');
           url.searchParams.set('business',body.business);
           url.searchParams.set('challenge',challenge);
+          url.searchParams.set('liffId',output.data.loginLiffId);
           return json({ok:true,data:{challenge,loginUrl:url.href,expiresInSeconds:output.data.expiresInSeconds}});
         }
         if(body.action==='platform.notification-recipient.finish'){
