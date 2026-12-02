@@ -101,11 +101,13 @@ test('AC-RECIPIENT-004/005: separate manager request remains pending until owner
   assert.equal((await x.call('manager',{action:'platform.notification-recipient.status'})).status,403);
   const rows=(await x.h.db.query("select status from platform_private.merchant_notification_recipients where login_line_user_id=$1",[manager])).rows;
   assert.deepEqual(rows.map(r=>r.status),['revoked']);
-  // Platform's documented BUSINESS_FORBIDDEN contract is HTTP 403; 404
-  // previously tested the wrong transport status despite correct denial.
+  // Owner-only review first checks merchant qualification in mine().
+  // A notification-only manager must fail that server gate with HTTP 403
+  // PLATFORM_QUALIFICATION_REQUIRED, not be granted general admin rights.
   const forgedReview=await x.call('manager',{action:'platform.merchant-admin.review',targetLineUserId:owner,decision:'active'});
   assert.equal(forgedReview.status,403,'manager cannot promote other users or impersonate owner');
-  assert.equal(forgedReview.body.error.code,'BUSINESS_FORBIDDEN','denial must come from server authorization, not a missing route');
+  assert.equal(forgedReview.body.error.code,'PLATFORM_QUALIFICATION_REQUIRED',
+   'platform review requires an approved merchant qualification; notification-only manager cannot obtain it');
  }finally{await x.h.db.close();}
 });
 test('AC-RECIPIENT-006/007: cross-tenant and credential-version controls reject foreign challenges without exposing secrets',async()=>{
