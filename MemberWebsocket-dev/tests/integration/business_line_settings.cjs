@@ -275,15 +275,19 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   const shared=d.querySelector('#merchant-businessLineSharedForm');
   assert.ok(shared,'mounted merchant scope must show independent shared form');
   assert.equal(shared.elements.adminLiffId.readOnly,false);
-  assert.equal(shared.querySelector('button[type=submit]').disabled,false);
+  const section=d.querySelector('[data-business-line-shared]');
+  const submit=section.querySelector('[data-shared-actions] button[type=submit]');
+  assert.ok(submit,'external footer submit remains attached to shared form');
+  assert.equal(submit.getAttribute('form'),shared.id);
+  assert.equal(submit.disabled,false);
   shared.elements.adminLiffId.value='2010791619-new';
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>shared.textContent.includes('無法確認儲存結果'));
-  assert.equal(shared.querySelector('button[type=submit]').disabled,false,'uncertain result keeps replay accessible');
+  await until(()=>section.textContent.includes('無法確認儲存結果'));
+  assert.equal(submit.disabled,false,'uncertain result keeps external footer replay accessible');
   assert.equal(shared.elements.adminLiffId.disabled,true,'unknown outcome freezes the request snapshot');
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>shared.textContent.includes('已儲存並從伺服器核對'));
+  await until(()=>section.textContent.includes('已儲存並從伺服器核對'));
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2);
   assert.equal(calls[0].requestId,calls[1].requestId);
   assert.deepEqual(calls[0].line,calls[1].line);
@@ -295,7 +299,7 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'untrusted replacement Channel must be blocked before network');
-  assert.match(shared.textContent,/目前環境的管理端登入 Channel/);
+  assert.match(section.textContent,/目前環境的管理端登入 Channel/);
   // Unlike the old combined save, a separate member LIFF write does not read
   // the unsaved admin-channel edits from the shared form.
   const member=d.querySelector('#merchant-businessLine-membership');
