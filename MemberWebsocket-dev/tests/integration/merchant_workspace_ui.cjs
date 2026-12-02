@@ -249,7 +249,12 @@ test('v2 account entry reads qualification without creating an application; expl
 test('v2 approved qualification keeps all merchants visible and only ready active cards link to independent workspaces',async()=>{
  const apps=[application('a'),application('b','pending'),application('c','rejected'),application('d'),application('e'),application('f')];
  apps[3].tenant.status='suspended';apps[4].tenant.expired=true;apps[5].tenant.onboarding.adminReady=false;
- const h=await mount({q:qualification(),applications:apps});try{
+ const h=await mount({q:qualification(),applications:apps,handler(input){
+  if(input.action==='platform.application.bootstrap'){
+   const merchant=apps.find(item=>item.slug===input.business);
+   return {tenant:merchant?.tenant,application:{status:'approved'}};
+  }
+ }});try{
   assert.deepEqual(h.calls.map(x=>x.action),['platform.qualification.bootstrap','platform.merchant.list']);
   assert.equal(h.d.querySelectorAll('#myMerchantList article').length,5);assert.equal(h.d.querySelectorAll('#pendingMerchantList article').length,1);
   const manage=h.d.querySelector('[data-application-id="a"] [data-manage-merchant]');
@@ -257,16 +262,23 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
   assert.equal(manage.textContent,'管理商家');
   assert.equal(manage.classList.contains('tenant-action-primary'),true);
   assert.equal(h.d.querySelectorAll('[data-merchant-line]').length,0,'LINE 設定捷徑不得出現在商家列表');
-  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a,#myMerchantList .tenant-card footer button[data-merchant-shared-settings]').length,2,'only approved and ready merchant offers manage + unified settings');
+  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a,#myMerchantList .tenant-card footer button[data-merchant-shared-settings]').length,3,'ready merchant offers manage + settings; approved active unready offers settings only');
   const common=h.d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]');
   assert.ok(common,'the second action enters the merchant-scoped shared settings page');
   assert.equal(common.tagName,'BUTTON','centralized settings open in the general-admin page');
   assert.equal(common.textContent,'設定共用登入與通知');
-  for(const slug of ['b','c','d','e','f'])assert.equal(
+  for(const slug of ['b','c','d','e'])assert.equal(
     h.d.querySelector('[data-application-id="'+slug+'"] [data-merchant-shared-settings]'),null,
-    'pending, rejected, suspended, expired and unready merchants cannot enter shared settings'
+    'pending, rejected, suspended and expired merchants cannot enter shared settings'
   );
   assert.equal(h.d.querySelectorAll('[data-manage-merchant]').length,1);
+  const unready=h.d.querySelector('[data-application-id="f"] [data-merchant-shared-settings]');
+  assert.ok(unready,'approved active merchant retains shared settings before admin runtime readiness');
+  assert.equal(h.d.querySelector('[data-application-id="f"] [data-manage-merchant]'),null);
+  unready.click();await settle();
+  assert.equal(h.d.getElementById('merchantSharedBusinessSelect').value,'merchant-f');
+  assert.ok(h.d.querySelector('#merchantCentralSharedLineSettings [data-business-line-shared]'));
+  assert.match(h.d.querySelector('#merchantCentralSharedLineSettings').textContent,/共用登入/);
   assert.match(h.d.querySelector('[data-application-id="c"]').textContent,/資料不足/);
   assert.equal(h.w.location.search,'');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
  }finally{h.close();}
@@ -565,6 +577,10 @@ test('AC-CENTRAL-001..004: general admin configures A and B from one page withou
   shared().elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   let approval=false;w.confirm=()=>approval;
   const selector=d.querySelector('#merchantSharedBusinessSelect');
+  selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(selector.value,'merchant-a','placeholder does not silently discard unsaved settings');
+  assert.equal(shared().elements.adminLiffId.value,'2010791619-new-a');
   selector.value='merchant-b';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
   await settle();
   assert.equal(selector.value,'merchant-a','draft cannot be discarded without confirmation');
@@ -595,5 +611,12 @@ test('AC-CENTRAL-001..004: general admin configures A and B from one page withou
   assert.equal(tenants['merchant-a'].line.adminLiffId,'2010791619-changed-a');
   assert.equal(tenants['merchant-b'].line.adminLiffId,'2010791619-original-1');
   assert.ok(h.calls.some(call=>call.action==='platform.shared-login.save'&&call.business==='merchant-a'));
+  shared().elements.adminLiffId.value='2010791619-draft-after-save';
+  shared().elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(selector.value,'','confirmed deselection clears central selection');
+  assert.equal(d.querySelector('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm'),null,'no private settings remain after clear');
+  assert.equal(tenants['merchant-a'].line.adminLiffId,'2010791619-changed-a','unsaved placeholder selection never writes');
  }finally{h.close();}
 });
