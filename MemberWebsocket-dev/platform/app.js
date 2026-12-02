@@ -1114,6 +1114,8 @@
       link.href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
       link.textContent='在「管理端｜會員系統」集中設定共用登入與通知';
       link.className='business-shared-entry-link';
+      // /admin/?settings=shared is an account-level route, not a tenant route.
+      link.dataset.businessSwitch='true';
       centralLink.replaceChildren(link);
     }
     const deepLink=new URLSearchParams(location.search).get('feature');
