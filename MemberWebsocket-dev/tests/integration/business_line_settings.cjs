@@ -232,11 +232,18 @@ test('AC-SHARED-LOGIN-001..006: approved merchant can independently update store
   assert.equal(replay.body.data.tenant.version,good.body.data.tenant.version);
   assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_SHARED_LOGIN_UPDATED'")).rows[0].n,1);
   current=good.body.data.tenant;
-  const reject=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+  const switched=await h.call({action:'platform.shared-login.save',business:merchant.slug,
     expectedVersion:current.version,requestId:crypto.randomUUID(),
     line:{adminChannelId:'2099999999',adminLiffId:'2099999999-foreign'}},'manager');
-  assert.equal(reject.status,409);
-  assert.equal(reject.body.error.code,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL','merchant must never override global LINE verifier');
+  assert.equal(switched.status,200,'approved merchant must be able to switch to a paired Login Channel');
+  assert.equal(switched.body.data.tenant.line.adminChannelId,'2099999999');
+  assert.equal(switched.body.data.tenant.line.adminLiffId,'2099999999-foreign');
+  assert.equal(switched.body.data.tenant.moduleLine.membership.line.adminChannelId,'2099999999');
+  const mismatched=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+    expectedVersion:switched.body.data.tenant.version,requestId:crypto.randomUUID(),
+    line:{adminChannelId:'2099999999',adminLiffId:'2010791619-other'}},'manager');
+  assert.equal(mismatched.status,400);
+  assert.equal(mismatched.body.error.code,'PLATFORM_INVALID_INPUT');
   const stale=await h.call({action:'platform.shared-login.save',business:merchant.slug,
     expectedVersion:1,requestId:crypto.randomUUID(),line:changed},'manager');
   assert.equal(stale.body.error.code,'PLATFORM_CONFLICT');
@@ -245,7 +252,43 @@ test('AC-SHARED-LOGIN-001..006: approved merchant can independently update store
   assert.equal(reused.body.error.code,'PLATFORM_REQUEST_CONFLICT');
   const session=await h.call({action:'platform.application.bootstrap',business:merchant.slug},'manager');
   assert.equal(session.status,200,'shared LIFF update must not invalidate original admin sign-in');
-  assert.equal(session.body.data.tenant.line.adminLiffId,changed.adminLiffId);
+  assert.equal(session.body.data.tenant.line.adminLiffId,'2099999999-foreign');
+ }finally{await h.db.close();}
+});
+
+test('AC-MERCHANT-LIFF-002/003: selected DB Channel is LINE-verified; forged caller Channel cannot change token audience',async()=>{
+ const h=await fixture();
+ try {
+  const merchant=await h.approve(owner,'owner-liff-verify',{...features,booking:false});
+  const saved=await h.call({action:'platform.shared-login.save',business:merchant.slug,
+   expectedVersion:1,requestId:crypto.randomUUID(),
+   line:{adminChannelId:'2012905119',adminLiffId:'2012905119-NewAdmin'}},'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  const {verifyMerchantAdminIdToken}=await import('../../supabase/functions/_shared/platform-auth.mjs');
+  const audiences=[];
+  const handler=createPlatformHandler({
+   db:{rpc:h.rpc},allowedOrigins:new Set(),
+   trustedAdminChannelId:async()=> '2010791619',
+   verifyIdentity:()=>assert.fail('merchant login cannot use root audience'),
+   verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({
+    idToken,fetchImpl:async(_url,req)=>{
+     const aud=req.body.get('client_id');audiences.push(aud);
+     return Response.json({sub:owner,aud,iss:'https://access.line.me',
+      iat:Math.floor(Date.now()/1000)-10,exp:Math.floor(Date.now()/1000)+300});
+    }
+   },channel||'2010791619')
+  });
+  const jwt=aud=>'header.'+Buffer.from(JSON.stringify({aud})).toString('base64url')+'.signature';
+  const call=async(aud)=>handler(new Request('https://backend.test',{method:'POST',
+   body:JSON.stringify({action:'platform.application.bootstrap',business:merchant.slug,
+    idToken:jwt(aud),adminChannelId:'2999999999'})}));
+  const next=await call('2012905119');
+  assert.equal(next.status,200,await next.text());
+  assert.equal(audiences.at(-1),'2012905119','new merchant Channel was verified at LINE');
+  const attacker=await call('2999999999');
+  assert.equal(attacker.status,200,'old account owner can recover using pinned audience');
+  assert.equal(audiences.at(-1),'2010791619','forged Channel from body or JWT is never accepted');
  }finally{await h.db.close();}
 });
 
