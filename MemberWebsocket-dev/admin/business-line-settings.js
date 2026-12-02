@@ -59,11 +59,18 @@
     const result = document.createElement(tag); if (text) result.textContent = text;
     if (className) result.className = className; return result;
   }
+  function preserveRecoveryForAuthFailure(action,error){
+    const switching=shared?.pending && !shared.pending.noticeOnly
+      && tenant?.line?.adminChannelId
+      && shared.pending.line?.adminChannelId!==tenant.line.adminChannelId;
+    return switching && error?.code==='AUTH_INVALID'
+      && ['platform.shared-login.save','platform.shared-login-notification.save'].includes(action);
+  }
   async function request(action, payload = {}) {
     const epoch=generation,currentAdapter=adapter;
     if(currentAdapter){
       try{const result=await currentAdapter.request(action,payload);if(epoch!==generation)throw {stale:true};return result;}
-      catch(error){if(epoch!==generation)throw {stale:true};revoke(error);throw error;}
+      catch(error){if(epoch!==generation)throw {stale:true};if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
     }
     const session = window.MemberAdminSession?.get();
     if (!session) {const error=Object.assign(Error('登入狀態已失效，請重新登入。'),{code:'AUTH_REQUIRED'});revoke(error);throw error;}
@@ -79,7 +86,7 @@
     try { body = await response.json(); }
     catch { throw Object.assign(Error('無法確認伺服器回應，請重試相同操作。'), {uncertain:true}); }
     if(epoch!==generation)throw {stale:true};
-    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});revoke(error);throw error;}
+    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
     if(epoch!==generation)throw {stale:true};return body.data;
   }
   function noticeDraftChanged(view, route) {
@@ -162,7 +169,7 @@
       : tenant.line?.adminChannelId && tenant.line?.adminLiffId
       ? '目前顯示伺服器已儲存的商家登入設定（資料版本 '+tenant.version+'）。修改後須按「一起儲存」並看到伺服器核對成功；本訊息不表示本次修改已送出。'
         +(configuredChannel && savedChannel!==configuredChannel
-          ? ' 注意：商家原有 Login Channel '+savedChannel+' 與目前全站登入 Channel '+configuredChannel+' 不同；修改登入 LIFF 須使用全站 Channel，但單獨修改管理員通知不必變更原登入資料。':'')
+          ? ' 此商家 Login Channel '+savedChannel+' 與目前登入 Channel '+configuredChannel+' 不同；可修改商家 LIFF，但更換後須使用新入口重新登入。':'')
       : '尚未設定商家共用登入資料；請輸入目前環境的管理端 Login Channel 及相符 LIFF。';
     lock();
   }
@@ -375,12 +382,7 @@
           shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
         return;
       }
-      const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
-      if(changed && configuredChannel && line.adminChannelId!==configuredChannel){
-        shared.status.textContent='登入設定未儲存：目前環境的管理端登入 Channel 為 '+configuredChannel+'，但你輸入的是 '+line.adminChannelId+'。這次未向後端送出寫入，請改用本站管理端 Channel 及同屬該 Channel 的 LIFF ID；僅修改通知時則不需要更換登入設定。';
-        return;
-      }
-      if(changed && !window.confirm('確定修改商家共用登入資料？這只會更新商家設定，不會切換全站管理端 LINE 登入。請先確認新 LIFF 所屬 Channel 與 LINE Developers Endpoint URL。'))return;
+      if(changed && !window.confirm('確定修改此商家的管理端 LINE Login Channel／LIFF？儲存後請使用新 LIFF 重新登入驗證。若新 LINE Login Channel 位於不同 Provider，LINE User ID 可能不同，原帳號將無法直接通過管理員驗證；請先確認 Provider 與 Endpoint URL。原管理端入口保留作為回復設定的途徑。'))return;
       const notice=adminRoute?.dirty?{
         mode:adminRoute.disabled.checked?'disabled':'custom',
         messagingChannelId:adminRoute.disabled.checked?'':adminRoute.channel.value.trim(),
@@ -401,11 +403,14 @@
         channelAccessToken:saved.notification.channelAccessToken,
         expectedVersion:saved.expectedVersion,requestId:saved.requestId
       }:saved;
-      await request(action,payload);
-      // Always read the real server snapshot before reporting success; the
-      // previous reload path mistakenly kept locally dirty shared inputs.
-      const readback=await request('platform.application.bootstrap');
-      const latest=readback.tenant;
+      const writeResult=await request(action,payload);
+      // When an owner authenticated through merchant Channel A switches to B,
+      // A can no longer authenticate the mandatory bootstrap readback. The
+      // atomic write response is authoritative for persistence, but it is not
+      // an independent re-login verification. Require a new LIFF session next.
+      const channelSwitched=!noticeOnly&&Boolean(tenant.line?.adminChannelId)&&saved.line.adminChannelId!==tenant.line.adminChannelId;
+      const result=channelSwitched?writeResult:await request('platform.application.bootstrap');
+      const latest=result?.tenant;
       const route=latest?.moduleLine?.booking?.notifications?.admin;
       if(!latest || latest.slug!==tenant.slug
         || latest.line?.adminChannelId!==saved.line.adminChannelId
@@ -423,7 +428,19 @@
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
-      shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變，管理員通知依所選 Messaging API Channel 推播。';
+      if(channelSwitched){
+        shared.status.textContent='伺服器已回報管理端 Login Channel／LIFF 設定寫入成功。本次未使用舊登入憑證再次讀回；請使用新 LIFF 重新登入並確認設定。若新 Channel 無法識別原管理員，請用原管理端入口回復。';
+        const newLiff=new URL('https://liff.line.me/'+saved.line.adminLiffId+'/');
+        newLiff.searchParams.set('business',tenant.slug);
+        const next=node('a','以新 LIFF 重新登入');next.href=newLiff.href;next.target='_blank';next.rel='noopener noreferrer';
+        const recovery=new URL(window.location.href);
+        recovery.searchParams.set('business',tenant.slug);recovery.searchParams.set('legacyAdminLogin','1');
+        for(const key of ['code','state','liff.state','liffClientId'])recovery.searchParams.delete(key);
+        const old=node('a','使用原 Channel 回復設定');old.href=recovery.href;
+        shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
+      }else{
+        shared.status.textContent='設定已儲存並從伺服器核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
+      }
     }catch(error){
       if(epoch!==generation)return;
       const explanation=error.uncertain
@@ -436,8 +453,28 @@
         : '';
       shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
-      if(!error.uncertain)shared.pending=null;
-      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();
+      const attemptedSwitch=shared.pending && !shared.pending.noticeOnly
+        && tenant.line?.adminChannelId && shared.pending.line?.adminChannelId!==tenant.line.adminChannelId;
+      // An A -> B write can commit while its response is lost. Once the
+      // database selects B, A's token may fail before replay reaches SQL.
+      // Preserve BOTH recovery routes without claiming the write succeeded.
+      const needsRecovery=attemptedSwitch && (error.uncertain || error.code==='AUTH_INVALID');
+      if(needsRecovery){
+        const candidate=shared.pending.line.adminLiffId;
+        shared.status.textContent+=' 此次變更可能已寫入，但尚未確認。請先透過新 LIFF 驗證；若無法登入，使用原 Channel 回復設定。';
+        const next=node('a','用新 LIFF 驗證設定');
+        const nextUrl=new URL('https://liff.line.me/'+candidate+'/');
+        nextUrl.searchParams.set('business',tenant.slug);
+        next.href=nextUrl.href;next.target='_blank';next.rel='noopener noreferrer';
+        const old=node('a','使用原 Channel 回復設定');
+        const recovery=new URL(window.location.href);recovery.searchParams.set('business',tenant.slug);
+        recovery.searchParams.set('legacyAdminLogin','1');
+        for(const key of ['code','state','liff.state','liffClientId'])recovery.searchParams.delete(key);
+        old.href=recovery.href;
+        shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
+      }
+      if(!error.uncertain&&!needsRecovery)shared.pending=null;
+      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)&&!needsRecovery)clear();
       if(error.code==='PLATFORM_CONFLICT' && shared)
         shared.status.textContent+=' 請載入最新共用設定再重試。';
     }finally{if(epoch===generation){saving=false;lock();}}

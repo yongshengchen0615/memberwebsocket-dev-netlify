@@ -304,11 +304,18 @@ async function channelIdFor(clientType: ClientType): Promise<string> {
     admin: "2010791619",
   };
   let value: string;
-  // Administrator authorization always uses the server-pinned account Channel.
-   // Tenant LINE settings must not change the verified Owner subject.
-   if (clientType === "admin") {
-    try { value = await deploymentAdminChannelId(); }
-    catch { throw new ApiError(503,"LINE_CONFIG_UNAVAILABLE","無法確認本環境一般管理員 LINE 設定。"); }
+  // The outer business router has already verified the selected tenant's
+  // LINE ID token and owner before entering this scoped API handler. Reuse
+  // ONLY that server-verified audience for the API contract's second check.
+  // Unscoped/account-level admin sign-in retains the deployment-pinned channel.
+  if (clientType === "admin") {
+    const context = businessContext();
+    const verified = context?.verifiedAdmin?.actor && context?.verifiedAdminChannelId;
+    if (verified) value = verified;
+    else {
+      try { value = await deploymentAdminChannelId(); }
+      catch { throw new ApiError(503,"LINE_CONFIG_UNAVAILABLE","無法確認本環境一般管理員 LINE 設定。"); }
+    }
   } else {
     value = env(keys[clientType]) || defaults[clientType];
   }
