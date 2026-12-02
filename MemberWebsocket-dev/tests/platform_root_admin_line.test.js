@@ -8,6 +8,7 @@ async function makeFixture({root=false,applicant=false}={}){
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_is_super_admin')return {data:root};
    if(name==='platform_root_admin_line_assignments')return {data:[]};
+   if(name==='platform_list_tenants')return {data:[]};
    return {error:{message:'unexpected RPC: '+name}};
  }};
  const identity={lineUserId:'U'+'1'.repeat(32),displayName:'fixture',issuedAtMs:Date.now()-1000};
@@ -151,4 +152,17 @@ test('AC-003 negative: LINE token for another Messaging Channel never reaches a 
  assert.equal(response.status,400);
  assert.equal((await response.json()).error.code,'LINE_NOTIFICATION_INVALID');
  assert.ok(!calls.includes('platform_root_configure_admin_line'));
+});
+
+test('AC-002: canonical LIFF Endpoints use only pinned test/production deployment origins',async()=>{
+ const {canonicalMerchantAdminEndpoint}=await import('../supabase/functions/_shared/platform-auth.mjs');
+ const testUrl=new URL(canonicalMerchantAdminEndpoint('https://bmwhojszsnxliekkhrka.supabase.co','shop-1'));
+ assert.equal(testUrl.origin,'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app');
+ assert.equal(testUrl.pathname,'/admin/');
+ assert.equal(testUrl.searchParams.get('business'),'shop-1');
+ const productionUrl=new URL(canonicalMerchantAdminEndpoint('https://dbuquirnaskrwcamdxki.supabase.co','shop-1'));
+ assert.equal(productionUrl.origin,'https://memberwebsocket-dev-netlify.netlify.app');
+ assert.notEqual(productionUrl.origin,testUrl.origin);
+ assert.throws(()=>canonicalMerchantAdminEndpoint('https://untrusted.example','shop-1'),{code:'CANONICAL_ENDPOINT_UNAVAILABLE'});
+ assert.throws(()=>canonicalMerchantAdminEndpoint('https://bmwhojszsnxliekkhrka.supabase.co','../other?business=x'),{code:'CANONICAL_ENDPOINT_UNAVAILABLE'});
 });
