@@ -421,6 +421,7 @@
           || (saved.notification.mode==='custom' && route?.channelId!==saved.notification.messagingChannelId))))
         throw Object.assign(Error('伺服器回讀與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。'),{uncertain:true});
       tenant=latest;shared.pending=null;shared.dirty.clear();shared.derived.clear();
+      window.MerchantNotificationRecipients?.mount?.({root:shared.section,tenant,request});
       window.MerchantNotificationRecipients?.refresh?.();
       if(combined && adminRoute){
         adminRoute.dirty=false;adminRoute.token.value='';
