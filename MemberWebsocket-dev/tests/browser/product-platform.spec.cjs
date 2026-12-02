@@ -217,6 +217,30 @@ test('PLATFORM_APPLY — admin entry reads status without applying; explicit sub
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+test('AC-403-001 — selected productized merchant uses the scoped platform workspace, not legacy admin.bootstrap',async({page})=>{
+ const h=await setup(page,'manager',{entry:'admin'});try{
+  await expect(page.locator('#applicationForm')).toBeVisible();
+  const submit=await h.call({action:'platform.application.submit',businessName:'選擇商家入口',slug:'scoped-admin-merchant'},'manager');
+  expect(submit.status).toBe(200);
+  const data=(await h.call({action:'platform.bootstrap'})).body.data;
+  const application=data.applications.find(a=>a.slug==='scoped-admin-merchant');
+  expect(application).toBeTruthy();
+  const approved=await h.call({action:'platform.application.approve',applicationId:application.id,
+   features:h.tenant.features,requestId:crypto.randomUUID()});
+  expect(approved.status).toBe(200);
+  const before=h.requestActions.length;
+  await page.goto(base+'/admin/?business=scoped-admin-merchant');
+  await expect(page.locator('#productizedAdmin')).toBeVisible();
+  await expect(page.locator('#app')).toBeHidden();
+  await expect(page.locator('#merchantWorkspace')).toBeVisible();
+  await expect(page.locator('#merchantAdminNoticeTest')).toBeVisible();
+  await expect(page.locator('#merchantAdminNoticeTest [data-admin-notification-test-send]')).toHaveCount(1);
+  await expect(page.locator('#merchantSimpleLine [data-business-line-shared]')).toHaveCount(0);
+  expect(h.requestActions.slice(before)).toContain('platform.application.bootstrap');
+  expect(h.requestActions.slice(before)).not.toContain('admin.bootstrap');
+  expect(h.errors).toEqual([]);
+ }finally{await h.db.close();}
+});
 test('ADMIN_STALE_BUSINESS — missing merchant entry returns to unscoped LINE admin without cross-tenant access',async({page})=>{
  const h=await setup(page,'manager',{entry:'admin'});try{
   await expect(page.locator('#applicationForm')).toBeVisible();
