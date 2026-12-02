@@ -38,6 +38,8 @@ PR #618 的候選 `c51cdce7f3e1b54612c327580621f0f9e780b267` 全部既定 CI 通
 
 第一次擴充後的全量 DOM/SQL 為 911 pass / 1 fail / 0 skip。唯一失敗在既有收據 lifecycle 測試：原測試捕捉照片後固定 tick 20ms，真實 JSDOM FileReader 在併行負載中尚未讀取完成。依 production `reader.onload` 會同步啟用提交的契約，harness 保留原生 FileReader，只監聽 loadend 作完成事件，再執行原先全部「已可提交／鎖定重拍／完成立即關閉／只上傳一次」斷言；不提高時限、不重試、不改 runtime 或 mock 圖片讀取結果。最終完整基線仍重新執行。
 
+發布前唯讀比對真實 TEST template，發現 `notice_enqueue` 已使用 `left(admin_message,8000)`，舊 fixture 為2200。遷移因此只取代 coalesced branch 的 admins 來源查詢，先確認原 deadline 上下文，再以位置只替換第一次匹配；保留整個 SELECT、訊息長度與後續非合併通知來源。AC-DELIVERY-004 同時以線上8000版本及原櫃檯guard升級，確認既有與未來商家的8000設定不變。無法識別的來源仍以 SOURCE_DRIFT 拒絕，不能靜默覆寫。
+
 ## 發布與回復
 
 全量基線與新驗收通過後才處理兩個 review thread、合併及發布。SQL 使用原 checksummed ledger、移轉交易與 explicit Edge 發布，不直接更新正式資料。回復以新相容 migration 前進修復並保留佇列／綁定資料；不能靠刪除授權表或擴大 notification_admin 成為 admin 處理。

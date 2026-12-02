@@ -33,7 +33,7 @@ do $views$ declare t record;begin
 end $views$;
 
 do $install$
-declare tpl jsonb;f jsonb;items jsonb:='[]';def text;t record;changed integer:=0;
+declare tpl jsonb;f jsonb;items jsonb:='[]';def text;t record;changed integer:=0;source_pos integer;
  old_guard text:=$old$        and a.role = 'admin'
     );$old$;
  new_guard text:=$new$        and a.role = 'admin'
@@ -41,11 +41,9 @@ declare tpl jsonb;f jsonb;items jsonb:='[]';def text;t record;changed integer:=0
     and not exists (
       select 1 from public.notification_manager_recipients m where m.line_user_id=q.recipient
     );$new$;
- old_modification text:=$old$        select NEW.id,event_id,'admin',line_user_id,left(admin_message,2200),notification_coalesce_key,now()+interval '15 seconds'
-        from public.admins
+ old_modification text:=$old$from public.admins
         where status='active' and role='admin' and line_user_id ~ '^U[0-9a-f]{32}$'$old$;
- new_modification text:=$new$        select NEW.id,event_id,'admin',r.line_user_id,left(admin_message,2200),notification_coalesce_key,now()+interval '15 seconds'
-        from (
+ new_modification text:=$new$from (
           select line_user_id from public.admins
           where status='active' and role='admin' and line_user_id ~ '^U[0-9a-f]{32}$'
           union
@@ -62,11 +60,15 @@ begin
      if position(old_guard in def)=0 then raise exception 'NOTIFICATION_CLAIM_GUARD_SOURCE_DRIFT';end if;
      def:=replace(def,old_guard,new_guard);
     else
-     if position(old_modification in def)=0 then raise exception 'NOTIFICATION_COALESCING_SOURCE_DRIFT';end if;
+     source_pos:=position(old_modification in def);
+     if source_pos=0 or position($context$notification_coalesce_key,now()+interval '15 seconds'$context$ in right(left(def,source_pos-1),180))=0
+     then raise exception 'NOTIFICATION_COALESCING_SOURCE_DRIFT';end if;
      -- Enqueue member edits in the booking transaction itself. Keep the
      -- existing partial unique index, 15-second delay, lifecycle suppression
      -- and retry behavior instead of copying mutable owner rows later.
-     def:=replace(def,old_modification,new_modification);
+     -- Replace only the coalesced branch's source. In particular, preserve
+     -- the deployed message-size setting (older 2200 / current 8000).
+     def:=overlay(def placing new_modification from source_pos for length(old_modification));
     end if;
    end if;
    f:=jsonb_set(f,'{definition}',to_jsonb(def));changed:=changed+1;

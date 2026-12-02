@@ -62,17 +62,26 @@ module.exports=function register(test,database=async()=>({})){
   const h=await setup(t,{...await database(),beforeRecipientDelivery:true}),id=await h.make();await h.fanout();
   const before=(await h.q('select id from S.notice_outbox order by id')).map(r=>r.id);
   await h.db.exec(fs.readFileSync(path.join(__dirname,'../../../supabase/migrations/20261118122150_frontdesk_booking_access.sql'),'utf8'));
+  // The current deployed template has an expanded message limit. Exercise
+  // that real upgrade variant instead of only the older 2200 fixture.
+  const functions=(await h.db.query("select snapshot->'functions' items from platform_private.business_templates where version='business-v1-20261019'")).rows[0].items;
+  const enqueue=functions.find(f=>f.name==='notice_enqueue');
+  enqueue.definition=enqueue.definition.replaceAll('left(admin_message,2200)','left(admin_message,8000)');
+  await h.db.query("update platform_private.business_templates set snapshot=jsonb_set(snapshot,'{functions}',$1::jsonb) where version='business-v1-20261019'",[JSON.stringify(functions)]);
+  await h.db.exec((await h.db.query('select platform_private.business_sql($1,$2) definition',[enqueue.definition,h.s])).rows[0].definition);
   const signature=h.s+'.claim_booking_notifications(integer)';
   const resultType=(await h.db.query('select prorettype::oid result from pg_proc where oid=$1::regprocedure',[signature])).rows[0].result;
   await h.db.exec(fs.readFileSync(migrationPath,'utf8'));await h.db.exec(fs.readFileSync(migrationPath,'utf8'));
   assert.deepEqual((await h.q('select id from S.notice_outbox order by id')).map(r=>r.id),before);
   const fn=(await h.db.query('select pg_get_functiondef($1::regprocedure) definition',[signature])).rows[0].definition;
   assert.match(fn,/Frontdesk access revoked/);assert.match(fn,/notification_manager_recipients/);
+  assert.match((await h.db.query('select pg_get_functiondef($1::regprocedure) definition',[h.s+'.notice_enqueue()'])).rows[0].definition,/left\(admin_message,8000\)/);
   assert.equal((await h.db.query('select prorettype::oid result from pg_proc where oid=$1::regprocedure',[signature])).rows[0].result,resultType);
   assert.ok((await h.claim()).some(r=>r.recipient===manager));
   const future=await h.approve(owner,'future-notifications');
   const futureFn=(await h.db.query('select pg_get_functiondef($1::regprocedure) definition',[future.runtime_schema+'.claim_booking_notifications(integer)'])).rows[0].definition;
   assert.match(futureFn,/notification_manager_recipients/);assert.match(futureFn,/Frontdesk access revoked/);
+  assert.match((await h.db.query('select pg_get_functiondef($1::regprocedure) definition',[future.runtime_schema+'.notice_enqueue()'])).rows[0].definition,/left\(admin_message,8000\)/);
   assert.equal((await h.db.query('select * from '+future.runtime_schema+'.notification_manager_recipients')).rows.length,0,
    'a new tenant cannot inherit another merchant\'s notification manager');
   for(const role of ['anon','authenticated']){
