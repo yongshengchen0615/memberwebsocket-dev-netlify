@@ -1,4 +1,5 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
+import { lineTokenAudienceHint } from './platform-auth.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
 import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
@@ -32,7 +33,8 @@ const SQL_ERRORS = {
   PLATFORM_INVALID_ACCESS_REVIEW:[400,'權限核准資料不正確。'],
   PLATFORM_INVALID_ACCESS_IDENTITY:[400,'LINE 身分資料格式不正確。'],
   PLATFORM_INVALID_ENTITLEMENTS:[400,'功能配額設定不完整或格式不正確。'],
-  PLATFORM_SHARED_LOGIN_PINNED_CHANNEL:[409,'管理端登入 Channel 由系統統一設定。請使用目前管理端登入 Channel 與相符 LIFF；跨 Channel 更換需先完成平台登入設定與重新驗證。'],
+  PLATFORM_SHARED_LOGIN_PINNED_CHANNEL:[409,'無法確認商家登入設定，請重新整理後再試。'],
+  PLATFORM_SHARED_LOGIN_INVALID_CHANNEL:[400,'商家管理端 Login Channel 或 LIFF ID 格式不正確。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
@@ -100,6 +102,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
       const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
+      let merchantAdminChannel=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -108,10 +111,22 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
-        // A tenant's LINE Provider is not an account Owner credential.
-        // Application auth uses the trusted deployment-pinned administrator Channel.
+        // Trusted tenant record chooses the merchant Login audience.
+        // A forged request body cannot select a Channel or grant an owner ID.
+        const candidate=business.line?.adminChannelId;
+        if (/^\d{5,30}$/.test(candidate||'')
+          && business.line?.adminLiffId?.startsWith(candidate+'-'))
+          merchantAdminChannel=candidate;
       }
-      const identity = await (applicantAction ? verifyApplicantIdentity : verifyIdentity)(body.idToken);
+      // JWT aud is untrusted routing data, only selecting an already approved
+      // tenant Channel. The LINE verification endpoint authorizes identity.
+      // The original deployment Channel remains usable for recovery.
+      const hinted=lineTokenAudienceHint(body.idToken);
+      const channel=merchantAdminChannel && hinted===merchantAdminChannel
+        ? merchantAdminChannel : undefined;
+      const identity=applicantAction
+        ? await verifyApplicantIdentity(body.idToken,channel)
+        : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
       const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list'].includes(body.action);
@@ -416,14 +431,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.line.adminLiffId || '')
           || !body.line.adminLiffId.startsWith(body.line.adminChannelId + '-'))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用登入 Channel 與 LIFF ID 必須相互對應。');
-        // A tenant setting must not change the deployment-pinned identity
-        // verifier. Never derive the effective audience from caller data.
+        // The deployment audience remains available for account login and
+        // recovery; it no longer restricts the merchant's stored Login Channel.
         const pinned=typeof trustedAdminChannelId==='function'
           ? await trustedAdminChannelId() : null;
-        if (!/^\d{5,30}$/.test(pinned || '')
-          || body.line.adminChannelId !== pinned)
-          throw new PlatformError(409,'PLATFORM_SHARED_LOGIN_PINNED_CHANNEL',
-            '管理端登入 Channel 由系統統一設定；請使用目前管理端的 Channel。跨 Channel 更換需先完成平台登入設定。');
+        if (!/^\d{5,30}$/.test(pinned || ''))
+          throw new PlatformError(503,'LINE_CONFIG_UNAVAILABLE',
+            '無法確認登入環境，請稍後再試。');
         const workspace=await mine(),current=workspace.tenant;
         if (!current || workspace.application?.status!=='approved'
           || current.status!=='active' || current.expired
