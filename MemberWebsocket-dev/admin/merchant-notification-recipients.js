@@ -131,7 +131,7 @@ function scheduleCheck(epoch,delay=8000){
   else scheduleCheck(epoch,12000);
  },delay);
 }
-function locked(s,on){s.busy=on;for(const el of [s.start,s.finish,s.revoke,s.reload,s.save])el.disabled=on;}
+function locked(s,on){s.busy=on;for(const el of [s.start,s.finish,s.revoke,s.reload,s.save])el.disabled=on;if(!on)s.start.disabled=!s.config?.configured;}
 function errorText(e){return (e&&e.message)||'無法完成操作，請重新確認 LINE 設定。';}
 async function refresh(force=false,epoch=generation){
  const s=active(epoch);if(!s||s.busy||s.loaded&&!force)return;
@@ -143,6 +143,7 @@ async function refresh(force=false,epoch=generation){
   if(!s.advancedAutoSet){s.advanced.open=!result.configured;s.advancedAutoSet=true;}
   if(result.bound){storeChallenge(s,'');s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
   else if(readChallenge(s)){s.status.textContent='LINE 驗證進行中。完成 LINE 頁面驗證後，回到管理端會自動完成綁定。';}
+  else if(!result.configured){s.status.textContent='首次使用請先完成下方的通知 LINE 登入與 LIFF 設定，儲存後即可一鍵綁定。';}
   else{s.status.textContent='尚未綁定通知 LINE。按「開始綁定通知 LINE」，完成驗證後會自動綁定。';}
   s.configStatus.textContent=result.configured?'通知用 LIFF 已儲存在商家獨立設定。':'尚未設定此商家的通知專用 LIFF。';
    s.finish.hidden=!readChallenge(s);
