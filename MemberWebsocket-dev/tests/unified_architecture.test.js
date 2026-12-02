@@ -94,6 +94,8 @@ test('admin authentication has one LIFF owner and one shared session broker', ()
     assert.match(source,/liff\.init\(\{liffId\}\)/,name);
     assert.match(source,/getIDToken\(\)/,name);
     assert.match(source,/\/platform-api/,name);
+    assert.match(source,/\/config\.json/,name+' must read public build config, not a private path');
+    assert.doesNotMatch(source,/\/config\/config\.json/,name);
     assert.doesNotMatch(source,/MemberSystem\.signIn|MemberAdminSession\.establish|service_role/i,name);
   }
   for (const name of adminJsFiles) {
