@@ -78,6 +78,7 @@ function panelFor({root,tenant,request}){
  window.addEventListener('focus',onReturn);
  document.addEventListener('visibilitychange',onReturn);
  current.detach=()=>{window.removeEventListener('focus',onReturn);document.removeEventListener('visibilitychange',onReturn);};
+ // timer-policy: animation; reason=show local five-minute challenge countdown without server polling; cleanup=stopWatch on tenant change or panel teardown; test=merchant-recipient-simple-binding.spec.cjs
  current.countdownTimer=setInterval(()=>updateCountdown(active(epoch)),1000);
  configForm.addEventListener('submit',e=>{e.preventDefault();void saveConfig(epoch);});
  start.addEventListener('click',()=>{
@@ -125,10 +126,12 @@ function updateCountdown(s){
 function scheduleCheck(epoch,delay=8000){
  const s=active(epoch);
  if(!s||!readChallenge(s)||s.watchTimer)return;
+ // timer-policy: heartbeat; reason=bounded server-side proof status check after user opens LINE; cleanup=stopWatch on tenant change and cleared before rechecks; test=merchant-recipient-simple-binding.spec.cjs
  s.watchTimer=setTimeout(()=>{
   s.watchTimer=null;
+  // When hidden, wait for the focus/visibilitychange handler rather than
+  // repeatedly scheduling background timers or contacting the backend.
   if(!document.hidden)void finishBinding(epoch,true);
-  else scheduleCheck(epoch,12000);
  },delay);
 }
 function locked(s,on){s.busy=on;for(const el of [s.start,s.finish,s.revoke,s.reload,s.save])el.disabled=on;if(!on)s.start.disabled=!s.config?.configured;}
