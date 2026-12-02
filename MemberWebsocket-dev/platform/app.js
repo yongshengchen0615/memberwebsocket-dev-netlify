@@ -1111,7 +1111,7 @@
     const centralLink=el('merchantSharedLineSettings');
     if(centralLink){
       const link=document.createElement('a');
-      link.href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      link.href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);link.dataset.businessSwitch='true';
       link.textContent='在「管理端｜會員系統」集中設定共用登入與通知';
       link.className='business-shared-entry-link';
       centralLink.replaceChildren(link);
