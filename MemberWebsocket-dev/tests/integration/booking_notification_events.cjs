@@ -29,7 +29,13 @@ test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound
   const check=(await h.db.query("select count(*)::int n from pg_proc where proname='platform_notification_admin_fanout'")).rows[0].n;
   assert.equal(check,1,'full real migration must install the tenant-aware notification fanout');
   const manager='U'+'4'.repeat(32),notificationId='U'+'9'.repeat(32),channel='2010123456';
-  await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id) values($1,'booking','admin','custom',$2) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id",[h.t.id,channel]);
+  // Use the actual production AES-GCM seal and a verified synthetic route:
+  // custom notification routes require verified_at + a valid envelope.
+  const {key}=require('./platform-fixture.cjs');
+  const {sealCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const envelope=await sealCredentials(h.t.id+':booking:notify:admin',
+    {channelAccessToken:'synthetic-booking-notify-token-123456'},key);
+  await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,verified_at,envelope) values($1,'booking','admin','custom',$2,clock_timestamp(),$3) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id,verified_at=excluded.verified_at,envelope=excluded.envelope",[h.t.id,channel,envelope]);
   await h.db.query("insert into platform_private.merchant_notification_login(tenant_id,messaging_channel_id,login_channel_id,login_liff_id,configured_by)values($1,$2,'2099999999','2099999999-test',$3)",[h.t.id,channel,owner]);
   await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at)values($1,$2,'通知管理員','notification_admin','active',clock_timestamp()-interval '1 minute')",[h.t.id,manager]);
   await h.db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id)values($1,$2,$3,$4)",[h.t.id,manager,channel,notificationId]);
