@@ -3,7 +3,7 @@ import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,
 import { openCredentials } from './platform-crypto.mjs';
 import { resolvePlatformEncryptionKey } from './platform-key.mjs';
 import { tenantExpired, assertTenantIdentity } from './tenant-access.mjs';
-import { verifyMerchantAdminIdToken, createDeploymentLineVerifiers } from './platform-auth.mjs';
+import { verifyMerchantAdminIdToken, createDeploymentLineVerifiers, lineTokenAudienceHint } from './platform-auth.mjs';
 import { merchantOnboarding, featureLineReady } from './merchant-onboarding.mjs';
 import { scheduleBookingNotificationWake } from './booking-notification-wake.mjs';
 import { notificationToken } from './notification-routes.mjs';
@@ -97,6 +97,20 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
     ADMIN_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.admin?.mode==='disabled',
     MEMBER_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.member?.mode==='disabled',
     LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN:notificationToken(current,'frontdesk'),FRONTDESK_NOTIFICATIONS_DISABLED:current.module_line?.booking?.frontdesk?.enabled!==true}}));
+
+   // These are server-owned notification worker actions. Bind tenant and OA
+   // exclusively to the verified business runtime, never caller JSON.
+   if(name==='platform_notification_admin_fanout')
+     return control().rpc(name,{p_tenant_id:current.id});
+   if(name==='platform_notification_delivery_recipient'){
+     const adminRoute=current.module_line?.booking?.notifications?.admin;
+     if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
+       return Promise.resolve({data:null,error:null});
+     return control().rpc(name,{
+       p_tenant_id:current.id,p_actor:params.p_actor,
+       p_messaging_channel_id:adminRoute.channelId
+     });
+   }
    if(name==='platform_frontdesk_delivery')return control().rpc(name,{p_tenant_id:current.id,p_actor:params?.p_actor});
    // The tenant is always the verified routing scope, never request JSON.
    if(name==='platform_member_direct_cancel_booking')return control().rpc(name,{
@@ -168,14 +182,18 @@ async function assertBusinessAdmin(c:Context,body:any){
  // Resolve the trusted admin channel without loading any merchant credentials.
  // This is the same readiness rule credentials() uses for downstream handlers.
  c.adminCustomLineReady=Boolean(c.line_config?.adminLiffId?.startsWith(c.line_config?.adminChannelId+'-'));
- // Merchant ownership was approved under the account-level administrator Channel.
- // Tenant LINE settings control business integrations, never owner identity.
- const adminChannel=await deploymentAdminChannelId();
- // Tenant audiences come from trusted DB scope; default audiences from this environment's pinned LIFF.
- if (!/^\d{5,30}$/.test(adminChannel || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
+ // Account-level login remains pinned. Merchant login accepts its configured
+ // LINE audience only if matched by an untrusted JWT hint AND verified by LINE.
+ // The merchant Channel comes from the trusted DB scope, never request JSON.
+ const pinned=await deploymentAdminChannelId();
+ if (!/^\d{5,30}$/.test(pinned || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
+ const merchantChannel=c.adminCustomLineReady ? c.line_config.adminChannelId : null;
+ const hinted=lineTokenAudienceHint(body.idToken);
+ const adminChannel=merchantChannel && hinted===merchantChannel ? merchantChannel : pinned;
  const identity=await scope.run(c,()=>verifyMerchantAdminIdToken({idToken:body.idToken},adminChannel));
  if(identity.lineUserId!==c.owner_line_user_id)throw Object.assign(Error('你沒有此商家的管理權限。'),{code:'BUSINESS_ADMIN_REQUIRED',status:403});
  assertTenantIdentity(c,identity);
+ c.verifiedAdminChannelId=adminChannel;
  c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
  // External services cannot share a Postgres transaction. Recheck immediately
  // before dispatch; already-dispatched provider/storage requests may finish.
