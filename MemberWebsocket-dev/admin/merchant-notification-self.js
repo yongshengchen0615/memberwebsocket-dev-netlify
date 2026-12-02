@@ -27,7 +27,7 @@ async function init(){
  await liff.init({liffId});
  if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return false;}
  token=liff.getIDToken();if(!token)throw Error('管理端 LIFF 必須啟用 openid scope。');
- const config=await fetch('/config/config.json',{cache:'no-store'});
+ const config=await fetch('/config.json',{cache:'no-store'});
  if(!config.ok)throw Error('無法取得系統環境設定。');
  cfg=await config.json();return true;
 }
