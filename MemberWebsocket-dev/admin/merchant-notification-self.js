@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const by=id=>document.getElementById(id),status=by('bindingStatus'),link=by('bindingLink'),start=by('startBinding'),finish=by('finishBinding'),revoke=by('revokeBinding');
+const by=id=>document.getElementById(id),status=by('bindingStatus'),countdown=by('bindingCountdown'),link=by('bindingLink'),start=by('startBinding'),finish=by('finishBinding'),revoke=by('revokeBinding');
 const params=new URLSearchParams(location.search),nested=params.get('liff.state');
 if(nested){const i=nested.indexOf('?'),values=new URLSearchParams(i>=0?nested.slice(i+1):nested.replace(/^\/?/,''));for(const [k,v]of values)if(!params.has(k))params.set(k,v);}
 const business=params.get('business')||'',liffId=params.get('liffId')||params.get('liffClientId')||'';
@@ -21,6 +21,13 @@ function scheduleCheck(delay=8000){
  },delay);
 }
 const update=(text)=>{status.textContent=text;finish.hidden=!getCode();};
+function tick(){
+ if(!getCode()){countdown.hidden=true;return;}
+ const end=expiry(),left=end?Math.max(0,Math.ceil((end-Date.now())/1000)):null;
+ countdown.hidden=false;
+ countdown.textContent=left===null?'驗證連結有效 5 分鐘':left===0?'驗證可能已過期，請重新開始'
+  :'驗證剩餘時間 '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+}
 const locked=v=>{busy=v;for(const b of[start,finish,revoke])b.disabled=v;};
 async function request(action,extra={}){
  if(!token||!cfg)throw Error('請先完成 LINE 身分驗證。');
@@ -47,7 +54,7 @@ async function refresh(){
  if(busy)return;locked(true);
  try{
   const v=await request('platform.notification-recipient.status');
-  if(v.bound){setCode('');link.hidden=true;update('通知收件者已驗證並生效。');}
+  if(v.bound){setCode('');link.hidden=true;update('通知收件者已驗證並生效。');tick();}
   else if(getCode()){update('等待通知 LINE 頁面完成驗證，返回這裡會自動綁定。');scheduleCheck(1000);}
   else update('尚未綁定。點「開始綁定通知 LINE」即可驗證。');
  }
@@ -59,7 +66,7 @@ async function begin(tab=null){
  locked(true);
  try{
   const v=await request('platform.notification-recipient.begin');
-  setCode(v.challenge,v.expiresInSeconds||300);errors=0;
+  setCode(v.challenge,v.expiresInSeconds||300);errors=0;tick();
   link.href=v.loginUrl;link.hidden=false;
   link.textContent=tab?'重新開啟 LINE 驗證':'開啟 LINE 驗證';
   update('請在 LINE 驗證頁完成通知收件者驗證；返回管理端即可自動綁定。');
@@ -80,13 +87,13 @@ async function confirm(automatic=false){
    return;
   }
   if(progress?.state==='expired'||progress?.state==='stale'){
-   setCode('');link.hidden=true;
+   setCode('');link.hidden=true;tick();
    update(progress.state==='expired'?'驗證已過期或已使用，請重新開始。':'通知設定已變更，請重新開始驗證。');
    return;
   }
   if(progress?.state!=='verified')throw Error('無法確認 LINE 驗證狀態，請重試。');
   const v=await request('platform.notification-recipient.finish',{challenge});
-  if(v.bound){setCode('');link.hidden=true;update('通知 LINE 已自動綁定成功，可以開始接收通知。');}
+  if(v.bound){setCode('');link.hidden=true;update('通知 LINE 已自動綁定成功，可以開始接收通知。');tick();}
  }catch(e){
   errors++;update('查詢驗證進度失敗：'+e.message+(errors>=3?' 請按「重新檢查進度」。':''));
  }finally{locked(false);if(getCode())scheduleCheck();}
@@ -94,7 +101,7 @@ async function confirm(automatic=false){
 async function unbind(){
  if(busy||!window.confirm('確定解除你在此商家的通知綁定？'))return;
  locked(true);
- try{await request('platform.notification-recipient.revoke');setCode('');link.hidden=true;update('已解除通知收件者。');}
+ try{await request('platform.notification-recipient.revoke');setCode('');link.hidden=true;update('已解除通知收件者。');tick();}
  catch(e){update(e.message);}
  finally{locked(false);}
 }
@@ -108,5 +115,6 @@ finish.addEventListener('click',()=>void confirm());
 revoke.addEventListener('click',()=>void unbind());
 window.addEventListener('focus',()=>{if(!document.hidden)void confirm(true);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void confirm(true);});
+setInterval(tick,1000);
 (async()=>{try{if(await init())await refresh();}catch(e){update(e.message);}})();
 })();
