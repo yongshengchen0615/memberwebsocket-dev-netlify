@@ -16,7 +16,7 @@ async function apply(){
   if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return;}
   const idToken=liff.getIDToken();
   if(!idToken)throw Error('請確認此商家 LIFF 啟用了 openid scope。');
-  const cfgResponse=await fetch('/config/config.json',{cache:'no-store'});
+  const cfgResponse=await fetch('/config.json',{cache:'no-store'});
   if(!cfgResponse.ok)throw Error('無法載入系統設定。');
   const cfg=await cfgResponse.json(),url=cfg.supabaseFunctionUrl;
   if(typeof url!=='string'||!/^https:\/\/[^/]+\.supabase\.co\/functions\/v1\/api$/.test(url))throw Error('系統驗證環境設定不正確。');
