@@ -190,6 +190,19 @@
       </nav>
       <div id="merchantOverviewPanel" role="tabpanel" aria-labelledby="merchantOverviewTab">
       <p id="merchantInfo"></p>
+      <section id="assignedAdminLiffPanel" class="notice" hidden aria-labelledby="assignedAdminLiffTitle">
+        <h3 id="assignedAdminLiffTitle">已分配管理端 LINE 登入入口</h3>
+        <p>請先在 LINE Developers 對應 Login Channel 建立 LIFF，將下方 Endpoint URL 填入 LINE Developers，再回填 LIFF ID。</p>
+        <label>管理端 LIFF Endpoint URL<input id="assignedAdminEndpoint" readonly></label>
+        <button id="assignedAdminCopy" type="button" class="secondary">複製 Endpoint URL</button>
+        <p id="assignedAdminChannel"></p>
+        <form id="assignedAdminLiffForm">
+          <label>管理端 LIFF ID<input name="adminLiffId" maxlength="100" required></label>
+          <p id="assignedAdminLiffMessage" role="status" aria-live="polite"></p>
+          <button type="submit" id="assignedAdminLiffSave">確認並儲存 LIFF ID</button>
+        </form>
+        <p class="hint">變更 Login Channel 可能改變 LINE Provider 身分，正式切換前應先確認舊管理員身分與登入相容性。</p>
+      </section>
       <div id="merchantSharedLineSettings" data-line-shared-content aria-label="本商家共用登入與管理員通知設定"></div>
       <form id="merchantTitleForm" class="setup-checklist" aria-label="用戶端網頁抬頭設定">
         <h3>用戶端網頁抬頭</h3>
