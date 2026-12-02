@@ -424,6 +424,8 @@
     for(const id of ['merchantInfo','merchantReadiness','merchantFeatures','merchantChecklist','merchantFeatureNav','merchantMessage','merchantSyncStatus'])el(id)?.replaceChildren();
     el('merchantLaunchStatus')?.querySelectorAll('[data-business-launch]').forEach(node=>node.remove());
     if(el('merchantWorkspace'))el('merchantWorkspace').hidden=true;
+    el('merchantAdminNoticeTest')?.replaceChildren();
+    window.MerchantNotificationRecipients?.clear?.();
     const period=el('merchantUsagePeriod');if(period){period.hidden=true;period.replaceChildren();}
     if(el('applicationWorkspace'))el('applicationWorkspace').hidden=true;
     if(el('onboardingJourney'))el('onboardingJourney').hidden=true;
@@ -1191,6 +1193,13 @@
     if(el('merchantSyncStatus'))el('merchantSyncStatus').textContent='';
     if(el('reloadMerchantSettings'))el('reloadMerchantSettings').hidden=true;
     const application=data.application;
+    if(isV2()&&selectedBusiness&&application?.status==='approved'){
+      renderAdminNoticeTest(el('merchantAdminNoticeTest'),data.tenant,
+        (action,payload)=>request(action,{...payload,business:selectedBusiness}));
+    }else{
+      el('merchantAdminNoticeTest')?.replaceChildren();
+      window.MerchantNotificationRecipients?.clear?.();
+    }
     if(!data.tenant||(data.tenant.status==='suspended'||data.tenant.expired))for(const key of ['channelAccessToken','channelSecret'])merchantForm.elements.namedItem(key).value='';
     if(isV2()&&selectedBusiness){el('onboardingJourney').hidden=true;}else renderJourney(application,data.tenant);
     el('applicationWorkspace').hidden=isV2()&&Boolean(selectedBusiness);
