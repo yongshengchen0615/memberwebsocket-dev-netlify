@@ -253,7 +253,7 @@
       const onboarding=tenant.onboarding;
       setup.textContent=tenant.status==='suspended'?'已停用；管理員與用戶均不可使用。':tenant.expired?'使用期限已到；請由總管理員調整期限，延長後須重新登入。':onboarding?.adminReady?'已核准功能已開通，管理員可設定業務內容並分享專屬用戶連結。'
         :onboarding?.configurationComplete?'LINE 設定已完整保存；下一步由平台完成商家專屬服務與 LINE 實測。目前管理業務與用戶端尚未開放。'
-        :'審核已通過；下一步由一般管理員完成共用 LINE 與各項功能設定。目前管理業務與用戶端尚未開放。';
+        :'審核已通過；管理端登入與通知由總管理員設定，一般管理員可完成各項已核准的會員功能設定。';
       card.append(badge,title,info,featureList,expiryInfo,setup,footer);list.append(card);
     }
   }
@@ -1238,7 +1238,7 @@
     if(readiness) {
       readiness.textContent=tenant.onboarding?.adminReady?'審核已通過，已核准功能與用戶端已開放。自有 LINE 入口與通知設定可隨時保存。':tenant.onboarding?.configurationComplete
         ? 'LINE 必填設定已保存，等待平台開通商家專屬服務。尚未驗證實際 LINE 登入與訊息傳送。'
-        : '你已取得 LINE 設定權。請完成共用資料與各項已核准功能的設定，再由平台完成開通與實測。';
+        : '你已取得會員功能 LINE 設定權。管理端登入與管理員通知由總管理員設定；請完成各項已核准功能的設定。';
     }
     const tags=el('merchantFeatures');tags.replaceChildren();
     for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features[key]){
@@ -1258,8 +1258,8 @@
     const centralLink=el('merchantSharedLineSettings');
     if(centralLink){
       const link=document.createElement('a');
-      link.href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
-      link.textContent='在「管理端｜會員系統」集中設定共用登入與通知';
+      link.href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
+      link.textContent='測試管理員接收通知';
       link.className='business-shared-entry-link';
       // /admin/?settings=shared is an account-level route, not a tenant route.
       link.dataset.businessSwitch='true';
