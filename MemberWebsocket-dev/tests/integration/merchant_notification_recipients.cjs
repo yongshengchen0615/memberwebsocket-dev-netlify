@@ -47,13 +47,22 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
   assert.equal(begin.status,200,JSON.stringify(begin.body.error));
   const code=begin.body.data.challenge;
+  const beforeState=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.equal(beforeState.status,200,JSON.stringify(beforeState.body.error));
+  assert.deepEqual(beforeState.body.data,{state:'pending'},'unverified LINE recipient must never auto-bind');
   const beforeProof=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
   assert.equal(beforeProof.status,409);
   const proof=await x.call('owner',{action:'platform.notification-recipient.prove',challenge:code,
    recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
   assert.equal(proof.status,200,JSON.stringify(proof.body.error));
+  const verified=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.deepEqual(verified.body.data,{state:'verified'},'verification does not itself grant recipient binding');
+  const beforeBinding=await x.call('owner',{action:'platform.notification-recipient.status'});
+  assert.equal(beforeBinding.body.data.bound,false,'verified but unconfirmed proof must remain unbound');
   const finish=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
   assert.equal(finish.status,200);
+  const consumed=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+  assert.deepEqual(consumed.body.data,{state:'expired'},'completed proof is single-use');
   const status=await x.call('owner',{action:'platform.notification-recipient.status'});
   assert.equal(status.body.data.bound,true);
   assert.equal(status.body.data.loginChannelId,'2099999999');
@@ -128,5 +137,51 @@ test('AC-RECIPIENT-006/007: cross-tenant and credential-version controls reject 
   await assert.rejects(x.h.db.query('select * from platform_private.merchant_notification_recipients'),/permission denied/);
   await assert.rejects(x.h.db.query("select public.platform_notification_recipient_for_push('"+owner+"','"+x.t.id+"',now(),'2010123456')"),/permission denied/);
   await x.h.db.exec('reset role');
+ }finally{await x.h.db.close();}
+});
+
+
+test('AC-RECIPIENT-SIMPLE-008: repeated proof status polls use read budget and leave finish/write allowance intact',async()=>{
+ const x=await setup();
+ try{
+  const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
+  assert.equal(begin.status,200,JSON.stringify(begin.body.error));
+  const code=begin.body.data.challenge;
+  // Shared platform write allowance is 15/minute; this many status polls must
+  // never consume the write budget needed to commit a verified recipient.
+  for(let i=0;i<20;i++){
+   const progress=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:code});
+   assert.equal(progress.status,200,'status poll '+i+' must not consume 15/min write allowance: '+JSON.stringify(progress.body.error));
+   assert.deepEqual(progress.body.data,{state:'pending'});
+  }
+  const proof=await x.call('owner',{action:'platform.notification-recipient.prove',challenge:code,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
+  assert.equal(proof.status,200,JSON.stringify(proof.body.error));
+  const finish=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
+  assert.equal(finish.status,200,'verified finish must remain available after 20 reads: '+JSON.stringify(finish.body.error));
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.status'})).body.data.bound,true);
+ }finally{await x.h.db.close();}
+});
+test('AC-RECIPIENT-SIMPLE-009: active old recipient stays valid while a second proof is still pending',async()=>{
+ const x=await setup();
+ try{
+  const first=await x.call('owner',{action:'platform.notification-recipient.begin'});
+  assert.equal(first.status,200,JSON.stringify(first.body.error));
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.prove',challenge:first.body.data.challenge,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'})).status,200);
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.finish',challenge:first.body.data.challenge})).status,200);
+  const next=await x.call('owner',{action:'platform.notification-recipient.begin'});
+  assert.equal(next.status,200,JSON.stringify(next.body.error));
+  const existing=await x.call('owner',{action:'platform.notification-recipient.status'});
+  assert.equal(existing.body.data.bound,true,'old recipient remains active until replacement proof is committed');
+  const pending=await x.call('owner',{action:'platform.notification-recipient.progress',challenge:next.body.data.challenge});
+  assert.deepEqual(pending.body.data,{state:'pending'});
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.prove',challenge:next.body.data.challenge,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'})).status,200);
+  assert.deepEqual((await x.call('owner',{action:'platform.notification-recipient.progress',challenge:next.body.data.challenge})).body.data,
+   {state:'verified'});
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.finish',challenge:next.body.data.challenge})).status,200);
+  const audits=(await x.h.db.query("select count(*)::int n from platform_private.audit_events where action='ADMIN_RECIPIENT_BOUND'")).rows;
+  assert.equal(audits[0].n,2,'replacement remains a second authenticated and audited transaction');
  }finally{await x.h.db.close();}
 });

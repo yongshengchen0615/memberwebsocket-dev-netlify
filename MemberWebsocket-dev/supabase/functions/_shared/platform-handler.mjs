@@ -150,7 +150,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
       const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
-        'platform.notification-recipient.begin','platform.notification-recipient.finish','platform.notification-recipient.revoke',
+        'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
       let merchantAdminChannel=null;
@@ -180,7 +180,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status',
+      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -368,6 +368,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           url.searchParams.set('challenge',challenge);
           url.searchParams.set('liffId',output.data.loginLiffId);
           return json({ok:true,data:{challenge,loginUrl:url.href,expiresInSeconds:output.data.expiresInSeconds}});
+        }
+        if(body.action==='platform.notification-recipient.progress'){
+          if(!uuid.test(body.challenge||''))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供本次綁定驗證碼。');
+          const output=await db.rpc('platform_notification_recipient_progress',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_code_hash:await payloadHash(body.challenge)});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
         }
         if(body.action==='platform.notification-recipient.finish'){
           if(!uuid.test(body.challenge||''))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供本次綁定驗證碼。');

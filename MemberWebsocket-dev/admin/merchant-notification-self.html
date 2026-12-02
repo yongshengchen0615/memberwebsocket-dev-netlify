@@ -1,11 +1,12 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>商家通知管理員｜個人收件者綁定</title>
 <style>body{margin:0;background:#f4f7fa;color:#142435;font:16px/1.6 -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:540px;margin:5vh auto;padding:26px;border-radius:14px;background:#fff}h1{font-size:1.35rem}button,a{display:inline-block;margin:5px;padding:9px 13px;border-radius:8px;background:#184d6f;color:#fff;text-decoration:none;border:0;cursor:pointer}</style>
-<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script><script src="./merchant-notification-self.js?v=recipient-self-20261202-1" defer></script>
-</head><body><main><h1>管理員個人通知綁定</h1>
-<p>你的通知管理員權限必須已由商家擁有者核准。通知收件者需要先在獨立的通知官方帳號完成 LINE 身分驗證。</p>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script><script src="./merchant-notification-self.js?v=recipient-self-20261202-simple-3" defer></script>
+</head><body><main><h1>綁定我的通知 LINE</h1>
+<p>已獲商家授權的管理員，點下方按鈕到 LINE 完成驗證，再回本頁即可自動綁定。登入與收件者可以使用不同 Provider，但通知用 LIFF 必須與通知官方帳號屬於同一 Provider。</p>
 <p id="bindingStatus" role="status" aria-live="polite">正在檢查登入狀態…</p>
-<button id="startBinding" type="button">開始 LINE 通知驗證</button>
-<a id="bindingLink" target="_blank" rel="noopener noreferrer" hidden>開啟通知用 LINE LIFF</a>
-<button id="finishBinding" type="button" hidden>完成綁定</button>
+<button id="startBinding" type="button">開始綁定通知 LINE</button>
+<a id="bindingLink" target="_blank" rel="noopener noreferrer" hidden>開啟 LINE 驗證</a>
+<p id="bindingCountdown" role="status" hidden></p>
+<button id="finishBinding" type="button" hidden>重新檢查進度</button>
 <button id="revokeBinding" type="button">解除我的收件者綁定</button></main></body></html>

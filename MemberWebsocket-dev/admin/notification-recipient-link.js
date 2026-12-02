@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const status=document.getElementById('recipientLinkStatus'),retry=document.getElementById('retryRecipientLink');
+const status=document.getElementById('recipientLinkStatus'),retry=document.getElementById('retryRecipientLink'),close=document.getElementById('closeRecipientLink');
 function parameters(){
  const main=new URLSearchParams(location.search);
  const raw=main.get('liff.state')||'';
@@ -12,16 +12,21 @@ function parameters(){
 }
 function text(s){status.textContent=s;}
 async function run(){
- retry.hidden=true;
+ retry.hidden=true;close.hidden=true;
  try{
-  const params=parameters();
-  const challenge=params.get('challenge')||'';
-  const liffId=params.get('liffId')||params.get('liffClientId')||'';
-  if(!/^[a-f0-9-]{36}$/i.test(challenge)||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId))
-   throw Error('通知驗證連結無效或缺少 LIFF ID；請從商家管理端重新開始。');
+  // LINE can restore deep-link parameters only after liff.init redirects
+  // from its primary URL. Read the challenge before and after initialization.
+  const initial=parameters();
+  const liffId=initial.get('liffId')||initial.get('liffClientId')||'';
+  if(!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId))
+   throw Error('通知驗證連結缺少 LIFF ID；請從商家管理端重新開始。');
   if(!window.liff)throw Error('LINE LIFF SDK 尚未載入，請使用支援 LINE 的瀏覽器開啟。');
   text('正在驗證通知 LINE 身分…');
   await window.liff.init({liffId});
+  const restored=parameters();
+  const challenge=restored.get('challenge')||initial.get('challenge')||'';
+  if(!/^[a-f0-9-]{36}$/i.test(challenge))
+   throw Error('驗證碼遺失或格式錯誤，請返回商家管理端重新取得驗證連結。');
   if(!window.liff.isLoggedIn()){window.liff.login({redirectUri:location.href});return;}
   const recipientIdToken=window.liff.getIDToken();
   if(typeof recipientIdToken!=='string'||recipientIdToken.length<30)
@@ -38,12 +43,17 @@ async function run(){
    body:JSON.stringify({action:'platform.notification-recipient.prove',challenge,recipientIdToken})});
   const body=await result.json().catch(()=>null);
   if(!result.ok||!body?.ok)throw Error(body?.error?.message||'通知身份驗證失敗，請重新操作。');
-  text('通知 LINE 身分與官方帳號好友關係已通過驗證。請回原商家管理端，按「完成綁定」；本頁並未自行啟用管理權限。');
+  text('通知 LINE 已通過驗證！請返回原商家管理端，系統會自動完成綁定。此頁不會自行開通管理權限。');
+  close.hidden=false;
  }catch(e){
   text(e?.message||'驗證未完成，請重試。');
   retry.hidden=false;
  }
 }
 retry.addEventListener('click',()=>void run());
+close.addEventListener('click',()=>{
+ window.close();
+ text('通知 LINE 已驗證。若無法自動關閉本頁，請切回原管理端，系統會自動完成綁定。');
+});
 void run();
 })();
