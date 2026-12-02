@@ -180,7 +180,7 @@
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
         const anchor=node('a','在「管理端｜會員系統」集中設定共用登入與管理員通知');
-        anchor.className='business-shared-entry-link';
+        anchor.className='business-shared-entry-link';anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);container.prepend(shortcut);
       }
       shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
@@ -197,7 +197,7 @@
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
         const anchor=node('a','前往「管理端｜會員系統」集中設定共用登入與管理員通知');
-        anchor.className='business-shared-entry-link';
+        anchor.className='business-shared-entry-link';anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);
         featureContent.prepend(shortcut);
       }
