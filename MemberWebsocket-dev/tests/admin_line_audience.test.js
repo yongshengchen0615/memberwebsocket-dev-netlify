@@ -45,6 +45,10 @@ test('AC-401-003: account admin stays pinned; selected merchant admin is verifie
  assert.match(auth,/payload\.aud !== channelId/,'the LINE verifier must reject wrong audiences');
  assert.match(api,/if \(clientType === "admin"\)/);
  assert.match(api,/expectedChannelId: await channelIdFor\(clientType\)/);
+ assert.match(api,/const context = businessContext\(\)/,'a trusted tenant scope supplies the verified admin audience');
+ assert.match(api,/context\?\.verifiedAdmin\?\.actor && context\?\.verifiedAdminChannelId/,'unverified tenant preferences cannot select an audience');
+ assert.match(api,/if \(verified\) value = verified/,'tenant requests must use the verified merchant Channel');
+ assert.match(api,/value = await deploymentAdminChannelId\(\)/,'unscoped account login keeps the pinned Channel');
  assert.match(api,/isAdminLogin: clientType === "admin"/);
  assert.match(contract,/isActiveAdmin && \(/);
  assert.match(contract,/isAdminLogin === undefined \? expectedChannelId === adminChannelId : isAdminLogin === true/);
