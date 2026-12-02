@@ -59,11 +59,18 @@
     const result = document.createElement(tag); if (text) result.textContent = text;
     if (className) result.className = className; return result;
   }
+  function preserveRecoveryForAuthFailure(action,error){
+    const switching=shared?.pending && !shared.pending.noticeOnly
+      && tenant?.line?.adminChannelId
+      && shared.pending.line?.adminChannelId!==tenant.line.adminChannelId;
+    return switching && error?.code==='AUTH_INVALID'
+      && ['platform.shared-login.save','platform.shared-login-notification.save'].includes(action);
+  }
   async function request(action, payload = {}) {
     const epoch=generation,currentAdapter=adapter;
     if(currentAdapter){
       try{const result=await currentAdapter.request(action,payload);if(epoch!==generation)throw {stale:true};return result;}
-      catch(error){if(epoch!==generation)throw {stale:true};revoke(error);throw error;}
+      catch(error){if(epoch!==generation)throw {stale:true};if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
     }
     const session = window.MemberAdminSession?.get();
     if (!session) {const error=Object.assign(Error('登入狀態已失效，請重新登入。'),{code:'AUTH_REQUIRED'});revoke(error);throw error;}
@@ -79,7 +86,7 @@
     try { body = await response.json(); }
     catch { throw Object.assign(Error('無法確認伺服器回應，請重試相同操作。'), {uncertain:true}); }
     if(epoch!==generation)throw {stale:true};
-    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});revoke(error);throw error;}
+    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
     if(epoch!==generation)throw {stale:true};return body.data;
   }
   function noticeDraftChanged(view, route) {
