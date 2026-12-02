@@ -423,7 +423,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if(body.action==='platform.assigned-liff.confirm'){
         if(!uuid.test(body.requestId||'') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion<1 || typeof body.adminLiffId!=='string'
-          || !/^\\d{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId))
+          || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效管理端 LIFF ID。');
         const workspace=await mine();
         if(workspace.application?.status!=='approved'||!workspace.tenant||!workspace.application.qualificationId)
@@ -843,13 +843,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (body.action === 'platform.root.admin-line.save') {
         if(!uuid.test(body.tenantId||'') || !uuid.test(body.requestId||'')
           || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion<1
-          || !/^\\d{5,30}$/.test(body.adminChannelId||'')
+          || !/^\d{5,30}$/.test(body.adminChannelId||'')
           || !['custom','disabled'].includes(body.notificationMode)
-          || (body.notificationMode==='custom'&&!/^\\d{5,30}$/.test(body.notificationChannelId||''))
+          || (body.notificationMode==='custom'&&!/^\d{5,30}$/.test(body.notificationChannelId||''))
           || (body.notificationMode==='disabled'&&Boolean(body.notificationChannelId))
           || (body.channelAccessToken!==undefined &&
             (typeof body.channelAccessToken!=='string' ||
-             (body.channelAccessToken!=='' && (body.channelAccessToken.length<20||body.channelAccessToken.length>4000||/\\s/.test(body.channelAccessToken))))))
+             (body.channelAccessToken!=='' && (body.channelAccessToken.length<20||body.channelAccessToken.length>4000||/\s/.test(body.channelAccessToken))))))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','管理端 LINE 與通知資料格式不正確。');
         const currentResult=await db.rpc('platform_list_tenants',{p_actor:actor});
         if(currentResult.error)throw databaseError(currentResult.error);
