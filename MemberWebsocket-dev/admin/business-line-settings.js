@@ -159,7 +159,7 @@
     shared.status.textContent=tenant.line?.adminChannelId && tenant.line?.adminLiffId
       ? '目前顯示伺服器已儲存的商家登入設定（資料版本 '+tenant.version+'）。修改後須按「一起儲存」並看到伺服器核對成功；本訊息不表示本次修改已送出。'
         +(configuredChannel && savedChannel!==configuredChannel
-          ? ' 注意：商家原有 Login Channel '+savedChannel+' 與目前全站登入 Channel '+configuredChannel+' 不同；修改登入 LIFF 須使用全站 Channel，但單獨修改管理員通知不必變更原登入資料。':'')
+          ? ' 此商家 Login Channel '+savedChannel+' 與目前登入 Channel '+configuredChannel+' 不同；可修改商家 LIFF，但更換後須使用新入口重新登入。':'')
       : '尚未設定商家共用登入資料；請輸入目前環境的管理端 Login Channel 及相符 LIFF。';
     lock();
   }
@@ -335,12 +335,7 @@
           shared.status.textContent='未偵測到設定異動；已重新載入伺服器目前儲存的資料，沒有新增寫入。';
         return;
       }
-      const configuredChannel=window.MemberAdminSession?.get()?.config?.adminLiffId?.split('-')[0];
-      if(changed && configuredChannel && line.adminChannelId!==configuredChannel){
-        shared.status.textContent='登入設定未儲存：目前環境的管理端登入 Channel 為 '+configuredChannel+'，但你輸入的是 '+line.adminChannelId+'。這次未向後端送出寫入，請改用本站管理端 Channel 及同屬該 Channel 的 LIFF ID；僅修改通知時則不需要更換登入設定。';
-        return;
-      }
-      if(changed && !window.confirm('確定修改商家共用登入資料？這只會更新商家設定，不會切換全站管理端 LINE 登入。請先確認新 LIFF 所屬 Channel 與 LINE Developers Endpoint URL。'))return;
+      if(changed && !window.confirm('確定修改此商家的管理端 LINE Login Channel／LIFF？儲存後請使用新 LIFF 重新登入驗證。若新 LINE Login Channel 位於不同 Provider，LINE User ID 可能不同，原帳號將無法直接通過管理員驗證；請先確認 Provider 與 Endpoint URL。原管理端入口保留作為回復設定的途徑。'))return;
       const notice=adminRoute?.dirty?{
         mode:adminRoute.disabled.checked?'disabled':'custom',
         messagingChannelId:adminRoute.disabled.checked?'':adminRoute.channel.value.trim(),
@@ -383,7 +378,7 @@
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
-      shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變，管理員通知依所選 Messaging API Channel 推播。';
+      shared.status.textContent='設定已儲存並從伺服器核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
     }catch(error){
       if(epoch!==generation)return;
       const explanation=error.uncertain
