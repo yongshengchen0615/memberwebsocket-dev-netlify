@@ -100,9 +100,12 @@ async function saveConfig(epoch){
  }
  locked(s,true);
  try{
-  await s.request('platform.notification-recipient.config.save',{
+  const result=await s.request('platform.notification-recipient.config.save',{
    business:s.tenant.slug,expectedVersion:s.tenant.version,
    messagingChannelId:s.channelId,loginChannelId:ch,loginLiffId:id});
+  if(!Number.isSafeInteger(result?.version)||result.version<=s.tenant.version)
+   throw Error('伺服器未回報更新後的商家版本，請重新載入設定。');
+  s.tenant.version=result.version;
   if(!active(epoch))return;
   storeChallenge(s,'');s.configStatus.textContent='通知身分驗證 LIFF 設定已儲存；更換 Provider 將撤銷原有綁定。';
   s.loaded=false;
@@ -158,7 +161,7 @@ async function loadAdmins(epoch){
   for(const row of rows){
    const cell=create('div','','business-line-summary');
    cell.append(create('span',(row.displayName||'LINE 使用者')+' · '+row.status+' · '+row.role+' '));
-   if(row.status==='pending'||row.status==='active'){
+   if(['pending','active','suspended'].includes(row.status)){
     const change=create('button',row.status==='active'?'停用通知授權':'核准通知授權','button button-outline');
     change.type='button';
     change.addEventListener('click',()=>void reviewAdmin(epoch,row,change));
