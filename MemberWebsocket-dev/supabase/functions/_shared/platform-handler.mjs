@@ -719,8 +719,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const assigned=await db.rpc('platform_my_admin_line_assignment',{
             p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
           if(assigned.error)throw databaseError(assigned.error);
-          if(assigned.data)throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
-            '共用登入與管理員通知改由總管理員設定；請只修改已授權功能的 LINE 設定。');
+          if(assigned.data && (String(body.line?.adminChannelId??'')!==String(current.line?.adminChannelId??'')
+          ||String(body.line?.adminLiffId??'')!==String(current.line?.adminLiffId??'')))
+          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
+            '總管理員已管理此商家的管理端登入；一般管理員可維護會員功能，但不得改寫管理端 Login Channel 或 LIFF。');
         }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
