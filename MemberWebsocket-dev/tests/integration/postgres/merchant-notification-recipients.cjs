@@ -75,3 +75,31 @@ test('PostgreSQL 17 AC-COMPAT-006: tenant, expiry, suspension and provider chang
  assert.equal((await h.db.query('select count(*)::int n from platform_private.merchant_notification_challenges where tenant_id=$1',[h.tenant.id])).rows[0].n,0);
  assert.equal((await h.db.query('select count(*)::int n from platform_private.merchant_notification_recipients where tenant_id=$1',[other.id])).rows[0].n,0);
 });
+
+
+test('PostgreSQL 17 AC-RECIPIENT-PROGRESS-001..005: proof progress is private, finite and grants no access',async t=>{
+ const h=await setup(t);
+ const hash=await h.begin();
+ const progress=(actor=owner,key=hash,tenant=h.tenant.id)=>h.one('platform_notification_recipient_progress',[actor,tenant,h.issued,key]);
+ assert.deepEqual(await progress(),{state:'pending'});
+ const recipientsBefore=(await h.db.query('select count(*)::int n from platform_private.merchant_notification_recipients')).rows[0].n;
+ assert.equal(recipientsBefore,0,'progress must not create a recipient');
+ await assert.rejects(progress(manager),/BUSINESS_FORBIDDEN/,'pending/unknown manager has no proof access');
+ const other=await h.approve('U'+'3'.repeat(32),'recipient-proof-foreign');
+ await assert.rejects(progress(owner,hash,other.id),/BUSINESS_FORBIDDEN/,'cross-tenant requests are forbidden');
+ assert.deepEqual(await progress(owner,'b'.repeat(64)),{state:'expired'},'unknown challenge is not disclosed');
+ await h.prove(hash);
+ assert.deepEqual(await progress(),{state:'verified'});
+ assert.equal((await h.db.query('select count(*)::int n from platform_private.merchant_notification_recipients')).rows[0].n,0,
+  'proof status cannot activate notifications');
+ await h.finish(hash);
+ assert.deepEqual(await progress(),{state:'expired'},'single-use proof cannot be replayed');
+ const expiring=await h.begin(owner,'c'.repeat(64));
+ await h.db.query("update platform_private.merchant_notification_challenges set expires_at=clock_timestamp()-interval '1 second' where code_hash=$1",[expiring]);
+ assert.deepEqual(await progress(owner,expiring),{state:'expired'});
+ const stale=await h.begin(owner,'d'.repeat(64));
+ await h.db.query("update platform_private.module_notification_routes set channel_id='2010123499' where tenant_id=$1 and feature='booking' and purpose='admin'",[h.tenant.id]);
+ assert.deepEqual(await progress(owner,stale),{state:'stale'});
+ const roles=(await h.db.query("select has_function_privilege('anon','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') anon,has_function_privilege('authenticated','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') authenticated,has_function_privilege('service_role','public.platform_notification_recipient_progress(text,uuid,timestamptz,text)','EXECUTE') service")).rows[0];
+ assert.deepEqual(roles,{anon:false,authenticated:false,service:true});
+});
