@@ -47,7 +47,8 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
   h.rpc=rpc;h.features=features;h.root=root;h.owner=owner;h.other=other;
   h.handler=createPlatformHandler({db:{rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,fetchImpl:transport,
    verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:transport},channel),
-   verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport})});
+   verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:transport}),
+   trustedAdminChannelId:async()=>'2010791619'});
   h.platformCall=async(body,token='manager')=>{
    const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));
    return{status:response.status,body:await response.json()};
