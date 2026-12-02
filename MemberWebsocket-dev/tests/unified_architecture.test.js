@@ -83,9 +83,23 @@ test('admin authentication has one LIFF owner and one shared session broker', ()
   assert.match(session, /function establish\(/);
   assert.doesNotMatch(session, /liff\.init|getIDToken|window\.liff/);
 
+  // Two restricted, separate-origin-audience LINE verification entrypoints
+  // intentionally own their own LIFF session. They MUST NOT appear in the
+  // normal admin application or use the main MemberSystem.signIn authority.
+  const limitedEntrypoints = ['merchant-admin-request.js','notification-recipient-link.js'];
+  for (const name of limitedEntrypoints) {
+    assert.doesNotMatch(html, new RegExp(name.replaceAll('.', '\\.')+'(?:\\?|["\\'])'),
+      name+' cannot inject a second LIFF owner into the privileged admin hub');
+    const source=read('admin/'+name);
+    assert.match(source,/liff\.init\(\{liffId\}\)/,name);
+    assert.match(source,/getIDToken\(\)/,name);
+    assert.match(source,/\/platform-api/,name);
+    assert.doesNotMatch(source,/MemberSystem\.signIn|MemberAdminSession\.establish|service_role/i,name);
+  }
   for (const name of adminJsFiles) {
     const source = read(`admin/${name}`);
-    assert.doesNotMatch(source, /window\.liff|getIDToken|liff\.init/, name);
+    if (!limitedEntrypoints.includes(name))
+      assert.doesNotMatch(source, /window\.liff|getIDToken|liff\.init/, name);
     if (name !== 'app.js') assert.doesNotMatch(source, /MemberSystem\.signIn/, name);
   }
 });
