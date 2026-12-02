@@ -257,7 +257,15 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
   assert.equal(manage.textContent,'管理商家');
   assert.equal(manage.classList.contains('tenant-action-primary'),true);
   assert.equal(h.d.querySelectorAll('[data-merchant-line]').length,0,'LINE 設定捷徑不得出現在商家列表');
-  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a').length,1);
+  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a').length,2,'only approved and ready merchant offers manage + unified settings');
+  const common=h.d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]');
+  assert.ok(common,'the second action enters the merchant-scoped shared settings page');
+  assert.equal(common.getAttribute('href'),'/admin/workspace.html?business=merchant-a&settings=shared');
+  assert.equal(common.textContent,'共用登入與通知');
+  for(const slug of ['b','c','d','e','f'])assert.equal(
+    h.d.querySelector('[data-application-id="'+slug+'"] [data-merchant-shared-settings]'),null,
+    'pending, rejected, suspended, expired and unready merchants cannot enter shared settings'
+  );
   assert.equal(h.d.querySelectorAll('[data-manage-merchant]').length,1);
   assert.match(h.d.querySelector('[data-application-id="c"]').textContent,/資料不足/);
   assert.equal(h.w.location.search,'');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
