@@ -8,7 +8,17 @@ async function setup(){
  let valid=true;const provider=[];
  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
    verifyApplicantIdentity:async id=>{if(id!=='manager')throw Error('UNVERIFIED');return{lineUserId:owner,issuedAtMs:Date.now()};},verifyIdentity:()=>assert.fail('must use applicant authentication'),
-   fetchImpl:async(url,options)=>{provider.push({url,options});return new Response(JSON.stringify({client_id:valid?'2010123456':'different-channel',expires_in:1000}),{status:200});}});
+   fetchImpl:async(url,options)=>{
+    provider.push({url,options});
+    if(url==='https://api.line.me/oauth2/v2.1/verify'){
+     const channel=options.body.get('client_id'),now=Math.floor(Date.now()/1000);
+     return Response.json({sub:'U'+'9'.repeat(32),aud:channel,iss:'https://access.line.me',iat:now-10,exp:now+300,name:'收件管理員'});
+    }
+    if(url.startsWith('https://api.line.me/v2/bot/profile/'))
+     return Response.json({userId:'U'+'9'.repeat(32),displayName:'收件管理員'});
+    if(url.endsWith('/v2/bot/message/push'))return new Response('',{status:200,headers:{'x-line-request-id':'synthetic-accepted'}});
+    return new Response(JSON.stringify({client_id:valid?'2010123456':'different-channel',expires_in:1000}),{status:200});
+   }});
  const call=async body=>{const r=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({idToken:'manager',business:t.slug,...body})}));return{status:r.status,body:await r.json()};};
  const save=async(body={})=>call({action:'platform.notifications.save',feature:'booking',purpose:'admin',mode:'custom',messagingChannelId:'2010123456',channelAccessToken:token,requestId:crypto.randomUUID(),expectedVersion:(await h.db.query('select version from platform_private.tenants where id=$1',[t.id])).rows[0].version,...body});
  return{...h,t,call,save,provider,setValid:v=>valid=v};
@@ -21,9 +31,25 @@ test('AC-186: real SQL encrypts scoped routes; masked responses, idempotency and
   assert.equal(h.provider[0].url.includes(token),false);
   assert.equal((await h.save({purpose:'member'})).status,200);
   const testId=crypto.randomUUID(),testBody={action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:3,requestId:testId,to:'U'+'f'.repeat(32),message:'FORGED'};
+  const unbound=await h.call(testBody);
+  assert.equal(unbound.status,409,'unverified admin recipient is rejected before LINE push');
+  assert.equal(unbound.body.error.code,'ADMIN_RECIPIENT_NOT_BOUND');
+  const configured=await h.call({action:'platform.notification-recipient.config.save',expectedVersion:3,
+   messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
+  assert.equal(configured.status,200,JSON.stringify(configured.body.error));
+  const start=await h.call({action:'platform.notification-recipient.begin'});
+  assert.equal(start.status,200,JSON.stringify(start.body.error));
+  assert.match(start.body.data.loginUrl,/2099999999-recipient/);
+  const challenge=start.body.data.challenge;
+  const prove=await h.call({action:'platform.notification-recipient.prove',challenge,
+   recipientIdToken:'synthetic-recipient-id-token-123456789'});
+  assert.equal(prove.status,200,JSON.stringify(prove.body.error));
+  const finish=await h.call({action:'platform.notification-recipient.finish',challenge});
+  assert.equal(finish.status,200,JSON.stringify(finish.body.error));
+  assert.equal(finish.body.data.bound,true);
   assert.equal((await h.call(testBody)).status,200);assert.equal((await h.call(testBody)).status,200);
   const pushes=h.provider.filter(c=>c.url.endsWith('/message/push'));assert.equal(pushes.length,1,'accepted test retries must use cached provider result');
-  assert.equal(JSON.parse(pushes[0].options.body).to,owner);assert.equal(pushes[0].options.body.includes('FORGED'),false);assert.equal(pushes[0].options.headers['X-Line-Retry-Key'],testId);
+  assert.equal(JSON.parse(pushes[0].options.body).to,'U'+'9'.repeat(32),'cross-Provider recipient is independently verified');assert.equal(pushes[0].options.body.includes('FORGED'),false);assert.equal(pushes[0].options.headers['X-Line-Retry-Key'],testId);
   assert.equal((await h.save({feature:'points',purpose:'member',mode:'disabled'})).status,200);
   const current=(await h.db.query('select * from platform_private.tenants where id=$1',[h.t.id])).rows[0];
   const line={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',messagingChannelId:'2010123456',bookingLiffId:'2010787602-booking'};
