@@ -419,6 +419,50 @@ test('AC-MERCHANT-LIFF-008: changing a custom admin Channel returns committed st
  }finally{dom.window.close();}
 });
 
+test('AC-MERCHANT-LIFF-009: lost commit response and old-audience rejection retain explicit recovery',async()=> {
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',
+  {url:'https://allowed.test/admin/workspace.html?business=recovery-shop',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2012905119-CurrentAdmin'}})};
+  w.confirm=()=>true;
+  const saved={id:'11111111-1111-4111-8111-111111111111',slug:'recovery-shop',status:'active',
+   version:7,features:{...features},line:{adminChannelId:'2012905119',adminLiffId:'2012905119-CurrentAdmin'},
+   moduleLine:{membership:{line:{memberChannelId:'2010787602',memberLiffId:'2010787602-member'}}}};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:saved},request:async(action,payload)=>{
+   calls.push({action,payload});
+   if(action==='platform.shared-login.save'){
+    if(calls.filter(c=>c.action===action).length===1)
+     throw Object.assign(Error('response lost after database commit'),{uncertain:true});
+    throw Object.assign(Error('old Login channel no longer accepted'),{code:'AUTH_INVALID'});
+   }
+   throw Error('unexpected operation '+action);
+  }});
+  const form=d.querySelector('#merchant-businessLineSharedForm');
+  const section=d.querySelector('[data-business-line-shared]');
+  form.elements.adminChannelId.value='2099999999';
+  form.elements.adminLiffId.value='2099999999-NewAdmin';
+  form.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>section.textContent.includes('此次變更可能已寫入'));
+  let links=[...section.querySelectorAll('[role=status] a')];
+  assert.equal(links.length,2,'uncertain write must offer both recovery options');
+  assert.equal(new URL(links[1].href).searchParams.get('legacyAdminLogin'),'1');
+  assert.match(links[0].href,/2099999999-NewAdmin/);
+  assert.doesNotMatch(section.textContent,/寫入成功/,'uncertain response is not proof of commit');
+  const first=calls.find(c=>c.action==='platform.shared-login.save').payload;
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>section.textContent.includes('old Login channel no longer accepted'));
+  links=[...section.querySelectorAll('[role=status] a')];
+  assert.equal(links.length,2,'AUTH_INVALID after uncertain commit must not wipe recovery links');
+  const writes=calls.filter(c=>c.action==='platform.shared-login.save');
+  assert.equal(writes.length,2);
+  assert.equal(writes[1].payload.requestId,first.requestId,'unknown-result replay keeps the original idempotency key');
+ }finally{dom.window.close();}
+});
+
 test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, masked secret and booking-grant boundary',async()=>{
  const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notify-shared',runScripts:'outside-only'});
  try{
