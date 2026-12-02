@@ -55,7 +55,7 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(shared.elements.adminLiffId.readOnly,false,'saved common LIFF remains editable');
   assert.equal(points.elements.namedItem('adminChannelId'),null,'feature forms must not duplicate shared identity');
   assert.equal(d.querySelector('#businessLine-membership [name=memberChannelId]').value,line.memberChannelId);
-  assert.equal(d.querySelector('[data-line-webhook="membership"]').open,true,'Webhook status should be expanded by default');
+  assert.equal(d.querySelector('[data-line-webhook="membership"]'),null,'Webhook diagnostics must not appear in module settings');
   assert.equal(d.querySelector('[data-business-line-feature="membership"] details').open,true,'notification details should be expanded');
   fill(points,'memberChannelId','2099999999');
   fill(points,'pointsLiffId','2099999999-unsaved');
@@ -161,7 +161,7 @@ test('AC-307: approved feature-specific LINE settings do not require unrelated n
     'booking tab must not repeat the admin Channel/Token form');
   assert.equal(d.querySelector('#notification-booking-member').closest('details').open,true,
     'member notifications remain in booking-specific settings');
-  assert.equal(d.querySelector('[data-line-webhook="booking"]').open,true);
+  assert.equal(d.querySelector('[data-line-webhook="booking"]'),null,'Webhook diagnostics must not appear in booking settings');
  } finally {dom?.window.close();await h.db.close();}
 });
 test('AC-308: utility-only merchants cannot open an empty LINE settings tab',async()=>{

@@ -108,11 +108,11 @@ test('scoped adapter clears all secret drafts/pending state and rejects late res
   w.BusinessLineSettings.mount({root:mount,data:{tenant:tenant('a-shop')},request:async()=>delayed});
   const old=mount.querySelector('form'),secret=mount.querySelector('#merchant-notification-booking-member').elements.channelAccessToken;fill(w,secret.form,'channelAccessToken','synthetic-unsaved-secret-token');
   const route=mount.querySelector('#merchant-notification-booking-admin');assert.ok(route);fill(w,route,'channelAccessToken','unsaved-private-token');
-  const statusButton=[...mount.querySelectorAll('button')].find(b=>b.textContent==='讀取 Webhook 狀態');statusButton.click();
+  const reloadButton=[...mount.querySelectorAll('button')].find(b=>b.textContent==='載入最新 LINE 設定');assert.ok(reloadButton,'authorized merchant reload remains available');reloadButton.click();
   w.BusinessLineSettings.clear();assert.equal(secret.value,'');assert.equal(route.elements.channelAccessToken.value,'');
   w.BusinessLineSettings.mount({root:mount,data:{tenant:tenant('b-shop')},request:async()=>({})});
-  release({endpoint:'https://a-shop.example.test/receiver',apiState:'accepted',configurationState:'configured'});
-  await new Promise(r=>setImmediate(r));assert.equal(mount.textContent.includes('a-shop.example.test'),false);assert.equal(mount.querySelector('[data-line-webhook] input').value,'');assert.equal(mount.querySelector('[data-feature-client]').search,'?business=b-shop');assert.equal(mount.querySelector('#merchant-businessLine-booking button[type=submit]').disabled,false,'feature form remains interactive after switching merchants');
+  release({tenant:tenant('a-shop'),application:{status:'approved'}});
+  await new Promise(r=>setImmediate(r));assert.equal(mount.textContent.includes('a-shop.example.test'),false);assert.equal(mount.querySelector('[data-line-webhook]'),null,'retired diagnostic controls must not reappear after switching merchants');assert.equal(mount.querySelector('[data-feature-client]').search,'?business=b-shop');assert.equal(mount.querySelector('#merchant-businessLine-booking button[type=submit]').disabled,false,'feature form remains interactive after switching merchants');
  }finally{w.close();}
 });
 
