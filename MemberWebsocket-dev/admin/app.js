@@ -445,7 +445,10 @@
         startLoginProgress('已安全沿用原管理端 Session…', 64);
       } else {
         state.config = await window.MemberSystem.loadConfig();
-        if (state.config.productizedAdmin === true && !state.config.business) {
+        if (state.config.productizedAdmin === true && !isBackgroundE2ERunner()) {
+          // A selected ?business=slug is still the productized merchant control
+          // plane. The legacy admin.bootstrap API is for legacy data-plane
+          // sessions only and must never gate merchant LINE setup or test.
           // Productized tenants never use the legacy shared business data plane.
           // Keep the /admin/ route and mount only the grant-scoped control plane.
           startLoginProgress('正在載入已授權的管理功能…', 70);
