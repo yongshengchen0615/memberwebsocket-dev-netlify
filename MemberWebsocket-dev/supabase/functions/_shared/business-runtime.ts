@@ -97,6 +97,20 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
     ADMIN_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.admin?.mode==='disabled',
     MEMBER_NOTIFICATIONS_DISABLED:current.module_line?.booking?.notifications?.member?.mode==='disabled',
     LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN:notificationToken(current,'frontdesk'),FRONTDESK_NOTIFICATIONS_DISABLED:current.module_line?.booking?.frontdesk?.enabled!==true}}));
+
+   // These are server-owned notification worker actions. Bind tenant and OA
+   // exclusively to the verified business runtime, never caller JSON.
+   if(name==='platform_notification_admin_fanout')
+     return control().rpc(name,{p_tenant_id:current.id});
+   if(name==='platform_notification_delivery_recipient'){
+     const adminRoute=current.module_line?.booking?.notifications?.admin;
+     if(adminRoute?.mode!=='custom'||!/^U[0-9a-f]{32}$/.test(params?.p_actor||''))
+       return Promise.resolve({data:null,error:null});
+     return control().rpc(name,{
+       p_tenant_id:current.id,p_actor:params.p_actor,
+       p_messaging_channel_id:adminRoute.channelId
+     });
+   }
    if(name==='platform_frontdesk_delivery')return control().rpc(name,{p_tenant_id:current.id,p_actor:params?.p_actor});
    // The tenant is always the verified routing scope, never request JSON.
    if(name==='platform_member_direct_cancel_booking')return control().rpc(name,{
