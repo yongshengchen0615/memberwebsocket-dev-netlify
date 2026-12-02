@@ -124,7 +124,7 @@ async function startBinding(epoch){
   storeChallenge(s,result.challenge);
   s.link.href=result.loginUrl;
   s.link.hidden=false;s.finish.hidden=false;
-  s.status.textContent='驗證連結有效 5 分鐘。請開啟 LIFF，使用要接收通知的 LINE 帳號登入，加入該通知官方帳號好友，再回此頁點「完成綁定」。';
+  s.status.textContent='驗證連結有效 5 分鐘。① 點「前往通知官方帳號完成 LINE 驗證」；② 用要接收通知的 LINE 帳號登入，直到驗證頁顯示「已通過驗證」；③ 回此頁點「完成綁定」。未顯示成功不可直接完成。';
  }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
  finally{if(active(epoch))locked(s,false);}
 }
@@ -134,6 +134,23 @@ async function finishBinding(epoch){
  if(!code){s.status.textContent='找不到本次驗證資料，請重新開始。';return;}
  locked(s,true);
  try{
+  // Only the independently verified LINE recipient may be bound. Reporting
+  // pending proof is informative; it does not grant any messaging permission.
+  const progress=await s.request('platform.notification-recipient.progress',{
+   business:s.tenant.slug,challenge:code});
+  if(!active(epoch))return;
+  if(progress?.state==='pending'){
+   s.status.textContent='通知 LINE 尚未完成身分驗證。請開啟「前往通知官方帳號完成 LINE 驗證」，直到該頁顯示「已通過驗證」，再回來按「完成綁定」。如果驗證頁發生錯誤，請檢查通知 LIFF Endpoint、openid、Provider 及官方帳號好友狀態。';
+   return;
+  }
+  if(progress?.state==='expired'||progress?.state==='stale'){
+   storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;
+   s.status.textContent=progress.state==='expired'
+    ?'通知驗證已過期或已被使用。請重新按「驗證我的通知 LINE」取得五分鐘驗證連結。'
+    :'通知 Channel 或 LIFF 設定已變更。請重新開始通知 LINE 驗證。';
+   return;
+  }
+  if(progress?.state!=='verified')throw Error('無法確認通知 LINE 身分驗證結果，請重新載入。');
   const result=await s.request('platform.notification-recipient.finish',{business:s.tenant.slug,challenge:code});
   if(!active(epoch))return;
   if(result.bound){storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;s.status.textContent='通知收件者已綁定；可傳送測試通知。';s.loaded=false;}
