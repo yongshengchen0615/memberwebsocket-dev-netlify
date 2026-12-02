@@ -186,7 +186,19 @@
       if(shared){shared.section.remove();shared=null;}
       const adminNotice=views.get('booking')?.routes?.get('admin');
       if(adminNotice)adminNotice.form.hidden=true;
-      container.querySelector('[data-merchant-shared-shortcut]')?.remove();
+      // Keep only a navigation shortcut to the account-level, tenant-scoped
+      // notification TEST. Never expose a Login/Token editing form here.
+      let shortcut=container.querySelector('[data-merchant-shared-shortcut]');
+      if(!shortcut){
+        shortcut=node('p','','business-line-summary');
+        shortcut.dataset.merchantSharedShortcut='true';
+        const anchor=node('a','測試管理員接收通知');
+        anchor.className='business-shared-entry-link';
+        anchor.dataset.businessSwitch='true';
+        shortcut.append(anchor);
+        container.prepend(shortcut);
+      }
+      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
       return;
     }
     if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
