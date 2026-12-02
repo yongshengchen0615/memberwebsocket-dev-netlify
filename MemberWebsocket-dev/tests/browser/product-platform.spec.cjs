@@ -217,7 +217,7 @@ test('PLATFORM_APPLY — admin entry reads status without applying; explicit sub
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
-test('AC-403-001 — approved active merchant recovers from legacy 403 into scoped productized workspace',async({page})=>{
+for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('AC-403-001 — approved merchant handles '+deniedCode+' without granting foreign access',async({page})=>{
  // The legacy platform fixture approves into pending_provisioning (not active).
  // Use the actual merchant-application fixture with a verified isolated tenant
  // so this is a real authorization and LOGIN fallback test, not a bypass.
@@ -253,11 +253,22 @@ test('AC-403-001 — approved active merchant recovers from legacy 403 into scop
    const body=route.request().postDataJSON();
    if(body.action==='admin.bootstrap'){
     legacyDenied.push(body.action);
-    return route.fulfill({status:403,json:{ok:false,error:{code:'BUSINESS_FORBIDDEN',message:'你沒有此商家的管理權限。'}}});
+    return route.fulfill({status:403,json:{ok:false,error:{code:deniedCode,message:'你沒有此商家的管理權限。'}}});
    }
    throw Error('Unexpected legacy admin operation: '+body.action);
   });
   await page.goto(base+'/admin/?business='+slug);
+  if(deniedCode==='BUSINESS_ADMIN_REQUIRED'){
+   await expect(page.locator('#errorView')).toBeVisible();
+   await expect(page.locator('[data-admin-login-recovery]')).toHaveAttribute('href','/admin/?business='+slug+'&legacyAdminLogin=1');
+   await expect(page.locator('[data-admin-settings-recovery]')).toHaveAttribute('href','/admin/?settings=shared&merchant='+slug);
+   expect(await page.evaluate(()=>document.documentElement.dataset.memberAdminReady)).toBeUndefined();
+   await page.locator('[data-admin-settings-recovery]').click();
+   await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
+   await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId]')).toBeVisible();
+   expect(actions).toContain('platform.application.bootstrap');expect(errors).toEqual([]);
+   return;
+  }
   await expect(page.locator('#productizedAdmin')).toBeVisible();
   await expect(page.locator('#app')).toBeHidden();
   await expect(page.locator('#merchantWorkspace')).toBeVisible();

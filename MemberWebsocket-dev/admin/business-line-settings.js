@@ -180,30 +180,30 @@
     // Merchant operations only contain feature LIFF settings; the central account
     // page owns shared Login and administrator notification configuration.
     if(adapter?.centralizedSharedSettings){
-      // Root-managed admin Login and Messaging channels have no merchant editor.
+      // Shared Login and administrator notifications are edited in My Merchants.
       // Keep feature-specific *member* LIFF/notifications; the separate
       // merchant notice panel owns recipient verification and send-test only.
       if(shared){shared.section.remove();shared=null;}
       const adminNotice=views.get('booking')?.routes?.get('admin');
       if(adminNotice)adminNotice.form.hidden=true;
       // Keep only a navigation shortcut to the account-level, tenant-scoped
-      // notification TEST. Never expose a Login/Token editing form here.
+      // settings. Keep sensitive inputs in the single account-level editor.
       let shortcut=container.querySelector('[data-merchant-shared-shortcut]');
       if(!shortcut){
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','測試管理員接收通知');
+        const anchor=node('a','設定登入與管理員通知');
         anchor.className='business-shared-entry-link';
         anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);
         container.prepend(shortcut);
       }
-      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
+      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
       return;
     }
     if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
-    // Operational pages may link to an authorized notification TEST only.
-    // Never navigate to a second merchant-owned Login or Token editor.
+    // Operational pages link to the authorized account-level settings editor.
+    // Do not duplicate the Login or Token editor in operational pages.
     if(!adapter && document.getElementById('adminView')){
       const featureContent=contentNode();
       if(!featureContent)return;
@@ -211,14 +211,14 @@
       if(!shortcut){
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','測試管理員接收通知');
+        const anchor=node('a','設定登入與管理員通知');
         anchor.className='business-shared-entry-link';
         // The legacy selected-merchant page also links to the unscoped account hub.
         anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);
         featureContent.prepend(shortcut);
       }
-      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
+      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
       const notice=views.get('booking')?.routes?.get('admin');
       if(notice)notice.form.hidden=true;
       return;

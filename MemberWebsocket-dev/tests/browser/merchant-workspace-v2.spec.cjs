@@ -89,7 +89,7 @@ test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, indepe
   await expect(page.locator('#pendingMerchantList article')).toHaveCount(1);await expect(page.locator('#myMerchantList article')).toHaveCount(0);expect(await h.count('applications')).toBe(1);const submits=account.calls.filter(x=>x.action==='platform.merchant.submit');expect(submits).toHaveLength(2);expect(submits[0]).toEqual(submits[1]);await expect(page.locator('[data-manage-merchant]')).toHaveCount(0);
   const a=(await h.list()).find(x=>x.businessName==='商家 A');expect(a.slug).toMatch(/^m-[a-f0-9]{32}$/);await reviewMerchant(rootPage,a.slug);
   await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('管理員：商家管理員');
-  await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('LINE User ID：U');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveText('測試管理員接收通知');await expect(page.locator('[data-merchant-line]')).toHaveCount(0);const primaryAction=page.locator('[data-manage-merchant]').first();await expect(primaryAction).toHaveClass(/tenant-action-primary/);const mainColor=await page.evaluate(()=>{const node=document.createElement('div');node.style.backgroundColor='var(--platform-primary)';document.body.append(node);const color=getComputedStyle(node).backgroundColor;node.remove();return color;});await expect(primaryAction).toHaveCSS('background-color',mainColor);await expect(primaryAction).toHaveCSS('min-height','44px');
+  await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('LINE User ID：U');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveText('設定登入與管理員通知');await expect(page.locator('[data-merchant-line]')).toHaveCount(0);const primaryAction=page.locator('[data-manage-merchant]').first();await expect(primaryAction).toHaveClass(/tenant-action-primary/);const mainColor=await page.evaluate(()=>{const node=document.createElement('div');node.style.backgroundColor='var(--platform-primary)';document.body.append(node);const color=getComputedStyle(node).backgroundColor;node.remove();return color;});await expect(primaryAction).toHaveCSS('background-color',mainColor);await expect(primaryAction).toHaveCSS('min-height','44px');
   await page.locator('#newMerchantApplication').click();await sendMerchant(page,'商家 B');await expect(page.locator('#myMerchantList article')).toHaveCount(1);await expect(page.locator('#pendingMerchantList article')).toHaveCount(1);await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);const b=(await h.list()).find(x=>x.businessName==='商家 B');expect(b.slug).not.toBe(a.slug);await reviewMerchant(rootPage,b.slug,'rejected');
   await page.locator('#refreshApplication').click();const bCard=page.locator('#myMerchantList article').filter({hasText:b.slug});await expect(bCard).toContainText('請補上商家證明');await bCard.locator('[data-resubmit-merchant]').click();await page.locator('#merchantApplicationForm [name="businessName"]').fill('商家 B 修正');await page.locator('#submitMerchantApplication').click();await expect(page.locator('#pendingMerchantList article').filter({hasText:b.slug})).toContainText('等待商家審核');await expect(page.locator('#merchantApplicationDialog')).not.toBeVisible();
   await reviewMerchant(rootPage,b.slug,'approved','booking');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(2);await expect(page).toHaveURL(base+'/admin/');
@@ -97,10 +97,10 @@ test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, indepe
   await configureRootAdminForBrowser(h,a.slug);
   await page.locator('#myMerchantList article').filter({hasText:a.slug}).locator('[data-manage-merchant]').click();
   await expect(page).toHaveURL(base+'/admin/?business='+a.slug);
-  await page.goto(base+'/admin/?settings=notice&merchant='+a.slug);
+  await page.goto(base+'/admin/?settings=shared&merchant='+a.slug);
   await expect(page.locator('#merchantSharedBusinessSelect')).toHaveValue(a.slug);
-  await expect(page.locator('#merchantCentralSharedLineSettings [data-admin-notification-test]')).toBeVisible();
-  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toHaveCount(0);
+  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toBeVisible();
+  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toHaveCount(1);
   expect(account.calls.some(c=>c.action==='platform.shared-login.save'||c.action==='platform.notifications.save')).toBe(false);
   await page.goto(base+'/admin/workspace.html?business='+a.slug);/* The approved points panel canonicalizes its selected feature into the deep-link. */await expect(page).toHaveURL(base+'/admin/workspace.html?business='+a.slug+'&feature=points');await expect(page.locator('#merchantWorkspace')).toBeVisible();await expect(page.locator('#applicationWorkspace')).toBeHidden();await expect(page.locator('#merchantSharedLineSettings [data-business-line-shared]')).toHaveCount(0);await page.locator('#merchantLineSettingsTab').click();await expect(page.locator('#merchantSimpleLine [data-business-line-shared]')).toHaveCount(0);
   const lineForm=page.locator('#merchantSimpleLine [data-business-line-feature=points] > form'),lineStatus=page.locator('#merchantSimpleLine [data-business-line-feature=points] > [role=status]');
@@ -132,16 +132,25 @@ for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual a
   await expect(page.locator('#myMerchantList [data-merchant-line]')).toHaveCount(0);
   await page.locator('#myMerchantList [data-merchant-shared-settings]').click();
   await expect(page.locator('#merchantSharedBusinessSelect')).toHaveValue(slug);
-  await expect(page.locator('#merchantCentralSharedLineSettings [data-admin-notification-test]')).toBeVisible();
-  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toHaveCount(0);
-  await expect(page.locator('#merchantCentralSharedLineSettings [name=adminChannelId], #merchantCentralSharedLineSettings [name=channelAccessToken]')).toHaveCount(0);
+  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toBeVisible();
+  await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toHaveCount(1);
+  await expect(page.locator('#merchantCentralSharedLineSettings [name=adminChannelId]')).toBeEditable();
+  await expect(page.locator('#merchantCentralSharedLineSettings [name=channelAccessToken]')).toHaveValue('');
   expect(observed.calls.some(call=>call.action==='platform.shared-login.save' || call.action==='platform.notifications.save')).toBe(false);
+  const shared=page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm');
+  const ownLiff='2010791619-own-'+width;
+  await shared.locator('[name=adminLiffId]').fill(ownLiff);
+  await page.locator('#merchantCentralSharedLineSettings button[form=merchant-businessLineSharedForm]').click();
+  await expect(shared).toContainText('已儲存');
+  await page.reload();
+  await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId]')).toHaveValue(ownLiff);
+  await expect(page.locator('#merchantCentralSharedLineSettings [name=channelAccessToken]')).toHaveValue('');
   // Root assigns and the merchant confirms Login LIFF; the account dashboard
-  // may test reception but cannot reconfigure root-owned Login/notifications.
+  // can now replace its own Login and notification settings from My Merchants.
   await page.goto(base+'/admin/workspace.html?business='+slug);
   await expect(page.locator('#merchantOverviewPanel')).toBeVisible();
   await expect(page.locator('#merchantSharedLineSettings [data-business-line-shared]')).toHaveCount(0);
-  await expect(page.locator('#merchantSharedLineSettings [href*="settings=notice"]')).toBeVisible();
+  await expect(page.locator('#merchantSharedLineSettings [href*="settings=shared"]')).toBeVisible();
   await page.locator('#merchantLineSettingsTab').click();
   const host=page.locator('#merchantSimpleLine');
   await expect(host).toBeVisible();await expect(page.locator('#merchantLineForm')).toBeHidden();
@@ -161,7 +170,7 @@ for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual a
   await host.getByRole('tab',{name:'預約',exact:true}).click();
   await expect(host.locator('#merchant-notification-booking-admin')).toBeHidden();
   await expect(page.locator('#merchantSharedLineSettings #merchant-notification-booking-admin')).toHaveCount(0);
-  await expect(host.locator('[data-merchant-shared-shortcut] a')).toHaveAttribute('href','/admin/?settings=notice&merchant='+slug);
+  await expect(host.locator('[data-merchant-shared-shortcut] a')).toHaveAttribute('href','/admin/?settings=shared&merchant='+slug);
   await expect(host.locator('#merchant-notification-booking-member')).toHaveCount(1);
   await expect(host.locator('[data-line-webhook=booking]')).toHaveCount(0);
   expect((await h.db.query('select count(*)::int n from platform_private.module_secrets')).rows[0].n).toBe(0);expect(h.providerCalls.some(c=>c.url.includes('/message/'))).toBe(false);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(observed.errors).toEqual([]);
