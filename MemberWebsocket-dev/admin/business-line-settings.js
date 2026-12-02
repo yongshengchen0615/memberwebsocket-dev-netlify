@@ -361,7 +361,7 @@
       // A can no longer authenticate the mandatory bootstrap readback. The
       // atomic write response is authoritative for persistence, but it is not
       // an independent re-login verification. Require a new LIFF session next.
-      const channelSwitched=!noticeOnly&&saved.line.adminChannelId!==tenant.line?.adminChannelId;
+      const channelSwitched=!noticeOnly&&Boolean(tenant.line?.adminChannelId)&&saved.line.adminChannelId!==tenant.line.adminChannelId;
       const result=channelSwitched?writeResult:await request('platform.application.bootstrap');
       const latest=result?.tenant;
       const route=latest?.moduleLine?.booking?.notifications?.admin;
