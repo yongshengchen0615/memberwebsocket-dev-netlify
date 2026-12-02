@@ -434,6 +434,25 @@
     return true;
   }
 
+  async function recoverProductizedMerchantEntry(error) {
+    // Operational admins keep the existing grant-scoped CRUD dashboard.
+    // Only an authenticated legacy 403 on the selected tenant may transition
+    // to the independently verified productized owner/LINE control plane.
+    // No permission is inferred from the URL or the original 403.
+    if (isBackgroundE2ERunner()
+      || state.config?.productizedAdmin!==true || !state.config?.business
+      || !window.BusinessContext?.slug || !state.idToken
+      || !['BUSINESS_FORBIDDEN','ADMIN_FORBIDDEN','FORBIDDEN'].includes(error?.code)
+      || (error?.status!==403 && error?.status!==undefined)) return false;
+    try {
+      await window.ProductizedAdminShell.mount();
+      state.idToken=''; // The scoped controller performs its own fresh LINE verification.
+      return true;
+    } catch {
+      return false; // Never mark an unauthorized merchant as successfully logged in.
+    }
+  }
+
   async function boot() {
     setView('loading');
     try {
@@ -445,12 +464,10 @@
         startLoginProgress('已安全沿用原管理端 Session…', 64);
       } else {
         state.config = await window.MemberSystem.loadConfig();
-        if (state.config.productizedAdmin === true && !isBackgroundE2ERunner()) {
-          // A selected ?business=slug is still the productized merchant control
-          // plane. The legacy admin.bootstrap API is for legacy data-plane
-          // sessions only and must never gate merchant LINE setup or test.
-          // Productized tenants never use the legacy shared business data plane.
-          // Keep the /admin/ route and mount only the grant-scoped control plane.
+        if (state.config.productizedAdmin === true && !state.config.business) {
+          // The unscoped general-admin hub is always the productized control plane.
+          // Selected authorized operations retain their existing CRUD data plane;
+          // a verified legacy 403 can instead recover to the scoped LINE control.
           startLoginProgress('正在載入已授權的管理功能…', 70);
           await window.ProductizedAdminShell.mount();
           return;
@@ -473,7 +490,8 @@
       }
     } catch (error) {
       stopLoginProgress();
-      if (!recoverMissingBusinessEntry(error)) handleBootError(error);
+      if (!recoverMissingBusinessEntry(error)
+        && !(await recoverProductizedMerchantEntry(error))) handleBootError(error);
     } finally { stopLoginProgress(); els.app.setAttribute('aria-busy', 'false'); }
   }
 
