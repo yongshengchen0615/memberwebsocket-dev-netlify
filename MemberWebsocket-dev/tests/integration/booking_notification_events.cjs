@@ -50,6 +50,28 @@ test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound
   assert.equal(jobs.find(j=>j.recipient===manager).status,'pending');
   const bound=(await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result;
   assert.deepEqual(bound,{recipientId:notificationId},'real worker routes to independently LINE-verified OA UID');
+
+  // AC-RECIPIENT-010: A member edit is debounced and later superseded. The
+  // approved manager receives exactly the most recent effective notice,
+  // never the stale message or a duplicate work item.
+  const group=bookingId+':modified_by_member',v1=bookingId+':member_edit_v1',v2=bookingId+':member_edit_v2';
+  await h.q("insert into S.notice_outbox(booking_id,event_key,channel,recipient,message_text,coalesce_key,next_attempt_at) values($1,$2,'admin',$3,'member change first',$4,clock_timestamp()+interval '10 minutes')",[bookingId,v1,owner,group]);
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,1);
+  let copies=await h.q("select event_key,message_text,coalesce_key,next_attempt_at from S.notice_outbox where channel='admin' and recipient=$1 and coalesce_key=$2",[manager,group]);
+  assert.equal(copies.length,1);
+  assert.equal(copies[0].event_key,v1);
+  const original=copies[0].next_attempt_at;
+  await h.q("update S.notice_outbox set event_key=$1,message_text='member change latest',next_attempt_at=clock_timestamp()+interval '25 minutes' where channel='admin' and recipient=$2 and coalesce_key=$3",[v2,owner,group]);
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,0,
+    'revised member modification updates pending notice instead of enqueuing another');
+  copies=await h.q("select event_key,message_text,coalesce_key,next_attempt_at from S.notice_outbox where channel='admin' and recipient=$1 and coalesce_key=$2",[manager,group]);
+  assert.equal(copies.length,1,'manager coalesce key remains unique');
+  assert.equal(copies[0].event_key,v2,'stale modification must be superseded');
+  assert.equal(copies[0].message_text,'member change latest');
+  assert.ok(new Date(copies[0].next_attempt_at)>new Date(original),'manager debounce must match the later owner due time');
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,0,
+    'repeated scheduled fanout must stay idempotent');
+
   await h.db.query("update platform_private.merchant_admin_grants set state='suspended',revoked_before=clock_timestamp() where tenant_id=$1 and login_line_user_id=$2",[h.t.id,manager]);
   assert.equal((await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result,null,
    'revoked manager cannot use queued work or previously verified recipient');
