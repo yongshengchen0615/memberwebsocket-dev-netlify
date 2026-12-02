@@ -1,6 +1,8 @@
 (() => {
   'use strict';
-  const el = id => document.getElementById(id);
+  const workspaceDocument=document;
+  const workspaceAlive=()=>workspaceDocument.defaultView?.document===workspaceDocument;
+  const el = id => workspaceAlive()?workspaceDocument.getElementById(id):null;
   const merchantEntry = document.documentElement.dataset.workspace === 'merchant';
   const selectedBusiness=window.BusinessContext?.slug || new URLSearchParams(location.search).get('business') || '';
   // Historic deep links now open a dedicated page; no admin workspace mounts.
@@ -455,7 +457,7 @@
       :'此商家的管理員通知已設定。確認收件者已綁定後，可傳送測試。';
     if(!ready){window.MerchantNotificationRecipients?.clear?.();return;}
     let pending=null,busy=false;
-    const alive=()=>root.isConnected&&root.firstElementChild===section;
+    const alive=()=>workspaceAlive()&&root.isConnected&&root.firstElementChild===section;
     button.onclick=async()=>{
       if(busy||!alive())return;
       pending ||= {feature:'booking',purpose:'admin',expectedVersion:tenant.version,requestId:crypto.randomUUID()};
@@ -521,7 +523,7 @@
     if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
     try {
       const result=await request('platform.application.bootstrap',{business:slug});
-      if(epoch!==centralMerchantEpoch || centralMerchantSlug!==slug)return;
+      if(!workspaceAlive()||epoch!==centralMerchantEpoch || centralMerchantSlug!==slug)return;
       const tenant=result.tenant;
       if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
         throw Object.assign(Error('無法驗證此商家的設定權限。'),{code:'BUSINESS_FORBIDDEN'});
@@ -532,7 +534,7 @@
       el('merchantUnifiedLineStatus').textContent='目前測試：'+option.businessName+'（'+slug+'）。不修改登入或通知 Channel。';
       try {const url=new URL(location.href);url.searchParams.set('settings','notice');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
-      if(epoch!==centralMerchantEpoch)return;
+      if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
       resetCentralMerchant('無法載入商家設定：'+error.message);
     }
   }
@@ -566,13 +568,15 @@
     refreshBusy=true;
     try{
       const {qualification}=await request('platform.qualification.bootstrap');
+      if(!workspaceAlive())return false;
       renderQualification(qualification);
       if(qualification?.status==='approved'){
         const data=await request('platform.merchant.list');
+        if(!workspaceAlive())return false;
         state.ownerApplications=data.applications||[];renderMyMerchants();
       }
       return true;
-    }catch(error){el('platformStatus').textContent=error.message;return false;}
+    }catch(error){if(workspaceAlive())el('platformStatus').textContent=error.message;return false;}
     finally{refreshBusy=false;}
   }
   function renderMyMerchants(){
@@ -1436,6 +1440,7 @@
     refreshBusy=true;
     try {
       const data=await request('platform.application.bootstrap');
+      if(!workspaceAlive())return;
       const signature=JSON.stringify([data.application?.status,data.tenant?.version,data.tenant?.status,data.tenant?.expired]);
       const accessChanged=data.application?.status!=='approved'||(data.tenant?.status==='suspended'||data.tenant?.expired)
         ||JSON.stringify(data.tenant?.features)!==JSON.stringify(state.merchant?.features);
@@ -1447,7 +1452,7 @@
         }else {renderMine(data);if(typeof syncAssignedAdminLine==='function')void syncAssignedAdminLine();}
       }
       el('platformStatus').textContent=data.application?.status==='pending'?'申請已送出，等待總管理員審核。':'已更新目前的功能權限。';
-    }catch(error){el('platformStatus').textContent=error.message;}
+    }catch(error){if(workspaceAlive())el('platformStatus').textContent=error.message;}
     finally{refreshBusy=false;}
   }
   el('refreshApplication')?.addEventListener('click',()=>void refreshMine());
