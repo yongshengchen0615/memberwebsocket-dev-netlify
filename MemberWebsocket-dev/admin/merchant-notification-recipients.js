@@ -144,7 +144,8 @@ async function refresh(force=false,epoch=generation){
   if(!active(epoch))return;
   s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
   if(!s.advancedAutoSet){s.advanced.open=!result.configured;s.advancedAutoSet=true;}
-  if(result.bound){storeChallenge(s,'');s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
+  if(result.bound && !readChallenge(s)){s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
+  else if(result.bound && readChallenge(s)){s.status.textContent='原通知 LINE 仍有效；新通知帳號驗證完成後，返回此頁會自動取代舊綁定。';}
   else if(readChallenge(s)){s.status.textContent='LINE 驗證進行中。完成 LINE 頁面驗證後，回到管理端會自動完成綁定。';}
   else if(!result.configured){s.status.textContent='首次使用請先完成下方的通知 LINE 登入與 LIFF 設定，儲存後即可一鍵綁定。';}
   else{s.status.textContent='尚未綁定通知 LINE。按「開始綁定通知 LINE」，完成驗證後會自動綁定。';}
