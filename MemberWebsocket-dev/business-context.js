@@ -20,6 +20,7 @@
  const memberSurface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[location.pathname.split('/')[1]];
  let grants=null,businessGeneration=0,pageBrand=null;
  const configs=new Set();
+ const originalAdminLiff=new WeakMap();
  const pendingPublic=new Map();
  const publicStates=new Map();
  const allows=feature=>!slug||!memberSurface||grants?.[feature]===true;
@@ -125,7 +126,8 @@
   return pending;
  }
  async function configure(config,refresh=false){
-  if(!slug){updatePageTitle({brandName:'會員系統'});return config;}
+  if(!originalAdminLiff.has(config))originalAdminLiff.set(config,config.adminLiffId);
+  if(!slug){if(!refresh)config.adminLiffId=originalAdminLiff.get(config);updatePageTitle({brandName:'會員系統'});return config;}
   if(!refresh&&!grants)resetPageTitle();
   const {response,body,sequence,requestedSlug,generation,state}=await readPublic(config,refresh);
   if(!response.ok||!body.ok)throw Object.assign(Error(body.error?.message||'無法取得商家設定。'),{code:body.error?.code||'BUSINESS_UNAVAILABLE'});
@@ -137,10 +139,23 @@
   const data=state.latest||body.data;
   configs.add(config);
   config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;config.membershipTierEnabled=data.entitlements?.membershipTierEnabled!==false;
+  // Admin pages for a selected merchant use that merchant's server-provided
+  // Login LIFF; account-level admin and Platform use their pinned identity.
+  let legacy=params.get('legacyAdminLogin')==='1';
+  if(!legacy&&params.get('liff.state')){
+   try{legacy=new URL(params.get('liff.state'),window.location.origin).searchParams.get('legacyAdminLogin')==='1';}catch{}
+  }
+  const selectedChannel=data.line?.adminChannelId,selectedLiff=data.line?.adminLiffId;
+  if(!refresh&&location.pathname.split('/')[1]==='admin'){
+   // Reusing the same config must not retain an earlier merchant's identity.
+   config.adminLiffId=!legacy&&/^\d{5,30}$/.test(selectedChannel||'')
+     && typeof selectedLiff==='string'
+     && /^\d{5,30}-[A-Za-z0-9_-]+$/.test(selectedLiff)
+     && selectedLiff.startsWith(selectedChannel+'-')
+      ? selectedLiff : originalAdminLiff.get(config);
+  }
   if(!refresh)for(const key of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId']){
-   // Member feature LIFFs use merchant settings; the trusted account-admin LIFF
-    // must never be replaced by a tenant-scoped Channel. Missing IDs must
-   // clear stale global defaults, including the former legacy LINE Channel.
+   // Each user-facing feature continues to use its own merchant LIFF.
    // Grants may be newer than this module-specific response. Its LINE identity
    // must still come from the feature-scoped request, never an unscoped refresh.
    if(body.data.line?.[key])config[key]=body.data.line[key];
