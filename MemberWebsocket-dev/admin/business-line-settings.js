@@ -190,8 +190,8 @@
       return;
     }
     if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
-    // Business operation pages link to the merchant's single settings entrance.
-    // The same protected write stays tenant-scoped and cannot be duplicated.
+    // Operational pages may link to an authorized notification TEST only.
+    // Never navigate to a second merchant-owned Login or Token editor.
     if(!adapter && document.getElementById('adminView')){
       const featureContent=contentNode();
       if(!featureContent)return;
@@ -199,14 +199,14 @@
       if(!shortcut){
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','前往「管理端｜會員系統」集中設定共用登入與管理員通知');
+        const anchor=node('a','測試管理員接收通知');
         anchor.className='business-shared-entry-link';
         // The legacy selected-merchant page also links to the unscoped account hub.
         anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);
         featureContent.prepend(shortcut);
       }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
       const notice=views.get('booking')?.routes?.get('admin');
       if(notice)notice.form.hidden=true;
       return;
