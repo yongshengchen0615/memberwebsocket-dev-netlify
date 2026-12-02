@@ -199,6 +199,13 @@ test('AC-LINE-406..409: merchant B may select merchant A official account for ou
    verifyApplicantIdentity:async input=>{if(input!=='merchant-b')throw Error('AUTH_INVALID');return{lineUserId:otherActor,issuedAtMs:Date.now()};},
    verifyIdentity:()=>assert.fail('applicant auth required'),
    fetchImpl:async(url,options)=>{
+    if(url==='https://api.line.me/oauth2/v2.1/verify'){
+     const now=Math.floor(Date.now()/1000);
+     return Response.json({sub:'U'+'8'.repeat(32),aud:options.body.get('client_id'),
+      iss:'https://access.line.me',iat:now-10,exp:now+300,name:'其他商家收件人'});
+    }
+    if(url.startsWith('https://api.line.me/v2/bot/profile/'))
+     return Response.json({userId:'U'+'8'.repeat(32),displayName:'其他商家收件人'});
     if(url.endsWith('/v2/oauth/verify'))return new Response(JSON.stringify({client_id:'2010123456',expires_in:3600}),{status:200});
     if(url.endsWith('/v2/bot/message/push')){sent.push({url,options});return new Response('',{status:200,headers:{'x-line-request-id':'synthetic-accepted'}});}
     throw Error('UNEXPECTED_LINE_PROVIDER_CALL');
@@ -225,11 +232,26 @@ test('AC-LINE-406..409: merchant B may select merchant A official account for ou
   assert.equal(forbidden.body.error.code,'LINE_CHANNEL_IN_USE','member/inbound channel cannot be shared');
   const storedVersion=(await h.db.query('select version from platform_private.tenants where id=$1',[other.id])).rows[0].version;
   assert.equal(storedVersion,currentVersion,'failed ownership claim rolls back the entire write');
+  const unbound=await callB({action:'platform.notifications.test',feature:'booking',purpose:'admin',
+   expectedVersion:currentVersion,requestId:crypto.randomUUID(),to:'U'+'f'.repeat(32)});
+  assert.equal(unbound.status,409,'merchant B cannot push to a guessed login UID');
+  const configB=await callB({action:'platform.notification-recipient.config.save',expectedVersion:currentVersion,
+   messagingChannelId:'2010123456',loginChannelId:'2099999998',loginLiffId:'2099999998-b-recipient'});
+  assert.equal(configB.status,200,JSON.stringify(configB.body.error));
+  const beginB=await callB({action:'platform.notification-recipient.begin'});
+  assert.equal(beginB.status,200,JSON.stringify(beginB.body.error));
+  const challenge=beginB.body.data.challenge;
+  const proofB=await callB({action:'platform.notification-recipient.prove',challenge,
+   recipientIdToken:'synthetic-merchant-b-recipient-token-12345'});
+  assert.equal(proofB.status,200,JSON.stringify(proofB.body.error));
+  const finishB=await callB({action:'platform.notification-recipient.finish',challenge});
+  assert.equal(finishB.status,200,JSON.stringify(finishB.body.error));
   const testResult=await callB({action:'platform.notifications.test',feature:'booking',purpose:'admin',
    expectedVersion:currentVersion,requestId:crypto.randomUUID(),to:'U'+'f'.repeat(32)});
   assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
   assert.equal(sent.length,1);
-  assert.equal(JSON.parse(sent[0].options.body).to,otherActor,'recipient is server-authenticated merchant B, never client-supplied');
+  assert.equal(JSON.parse(sent[0].options.body).to,'U'+'8'.repeat(32),
+   'merchant B uses its own LINE-verified recipient, not actor or client-supplied target');
   assert.equal(sent[0].options.headers.Authorization,'Bearer '+channelBToken,'selected OA Token performs push');
   assert.equal((await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'")).rows[0]?.tenant_id,h.t.id,
    'webhook ownership stays with A even after B configures and tests');
