@@ -37,6 +37,8 @@ test('AC-186: real SQL encrypts scoped routes; masked responses, idempotency and
   const configured=await h.call({action:'platform.notification-recipient.config.save',expectedVersion:3,
    messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
   assert.equal(configured.status,200,JSON.stringify(configured.body.error));
+  assert.equal(configured.body.data.version,4,'notification identity config must advance tenant CAS version');
+  testBody.expectedVersion=configured.body.data.version;
   const start=await h.call({action:'platform.notification-recipient.begin'});
   assert.equal(start.status,200,JSON.stringify(start.body.error));
   assert.match(start.body.data.loginUrl,/2099999999-recipient/);
@@ -238,6 +240,7 @@ test('AC-LINE-406..409: merchant B may select merchant A official account for ou
   const configB=await callB({action:'platform.notification-recipient.config.save',expectedVersion:currentVersion,
    messagingChannelId:'2010123456',loginChannelId:'2099999998',loginLiffId:'2099999998-b-recipient'});
   assert.equal(configB.status,200,JSON.stringify(configB.body.error));
+  assert.equal(configB.body.data.version,currentVersion+1);
   const beginB=await callB({action:'platform.notification-recipient.begin'});
   assert.equal(beginB.status,200,JSON.stringify(beginB.body.error));
   const challenge=beginB.body.data.challenge;
@@ -247,7 +250,7 @@ test('AC-LINE-406..409: merchant B may select merchant A official account for ou
   const finishB=await callB({action:'platform.notification-recipient.finish',challenge});
   assert.equal(finishB.status,200,JSON.stringify(finishB.body.error));
   const testResult=await callB({action:'platform.notifications.test',feature:'booking',purpose:'admin',
-   expectedVersion:currentVersion,requestId:crypto.randomUUID(),to:'U'+'f'.repeat(32)});
+   expectedVersion:configB.body.data.version,requestId:crypto.randomUUID(),to:'U'+'f'.repeat(32)});
   assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
   assert.equal(sent.length,1);
   assert.equal(JSON.parse(sent[0].options.body).to,'U'+'8'.repeat(32),
