@@ -417,6 +417,12 @@
     const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
+      // First-time merchant Login is now configured only in My Merchants.
+      // Never send a module save with blank shared identity and show a useful route.
+      if(firstTimeShared && !shared){
+        view.status.textContent='請先到「我的商家 → 共用登入與通知」完成商家共用登入設定，再儲存本功能 LINE 入口。';
+        return;
+      }
       normalizeEntry(view);normalizeShared();
       if(firstTimeShared && shared && !validForm(shared.form))return;
       if(!validForm(view.form)){
