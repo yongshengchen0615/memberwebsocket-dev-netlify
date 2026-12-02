@@ -137,7 +137,7 @@ begin
  select * into c from platform_private.merchant_notification_login where tenant_id=p_tenant_id;
  select * into r from platform_private.merchant_notification_recipients
   where tenant_id=p_tenant_id and login_line_user_id=p_actor;
- return jsonb_build_object('configured',found and c.tenant_id is not null,
+ return jsonb_build_object('configured',c.tenant_id is not null,
   'messagingChannelId',c.messaging_channel_id,'loginChannelId',c.login_channel_id,
   'loginLiffId',c.login_liff_id,
   'bound',coalesce(r.status='active' and r.messaging_channel_id=c.messaging_channel_id,false),
