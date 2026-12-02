@@ -257,11 +257,11 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
   assert.equal(manage.textContent,'管理商家');
   assert.equal(manage.classList.contains('tenant-action-primary'),true);
   assert.equal(h.d.querySelectorAll('[data-merchant-line]').length,0,'LINE 設定捷徑不得出現在商家列表');
-  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a').length,2,'only approved and ready merchant offers manage + unified settings');
+  assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-card footer a,#myMerchantList .tenant-card footer button[data-merchant-shared-settings]').length,2,'only approved and ready merchant offers manage + unified settings');
   const common=h.d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]');
   assert.ok(common,'the second action enters the merchant-scoped shared settings page');
-  assert.equal(common.getAttribute('href'),'/admin/workspace.html?business=merchant-a&settings=shared');
-  assert.equal(common.textContent,'共用登入與通知');
+  assert.equal(common.tagName,'BUTTON','centralized settings open in the general-admin page');
+  assert.equal(common.textContent,'設定共用登入與通知');
   for(const slug of ['b','c','d','e','f'])assert.equal(
     h.d.querySelector('[data-application-id="'+slug+'"] [data-merchant-shared-settings]'),null,
     'pending, rejected, suspended, expired and unready merchants cannot enter shared settings'
@@ -517,4 +517,72 @@ test('AC-MEXP-003: productized /admin/ loads expiry helper before app after impo
  assert.ok(shell.includes(helper));assert.ok(shell.includes(app));
  assert.ok(shell.indexOf(helper)<shell.indexOf(app),'period calculator must be loaded before app rendering');
  assert.ok(entry.includes('productized-workspace.js?v=merchant-expiry-readonly-20261101-1'),'new mounting code must bust the previous cached loader');
+});
+
+
+test('AC-CENTRAL-001..004: general admin configures A and B from one page without cross-merchant writes',async()=>{
+ const shops=[application('a'),application('b')];
+ const tenants=Object.fromEntries(shops.map((item,index)=>{
+  const value={...item.tenant,version:4,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-original-'+index},
+   features:{booking:true,membership:false,points:false,events:false,calendar:false},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}};
+  item.tenant=value;return [item.slug,value];
+ }));
+ const h=await mount({q:qualification(),applications:shops,handler(input){
+  if(input.action==='platform.application.bootstrap')return {tenant:tenants[input.business],application:{status:'approved'}};
+  if(input.action==='platform.shared-login.save'){
+   const prior=tenants[input.business];tenants[input.business]={...prior,version:prior.version+1,line:{...prior.line,...input.line}};
+   return {tenant:tenants[input.business]};
+  }
+  if(input.action==='platform.notifications.save'){
+   const prior=tenants[input.business];tenants[input.business]={...prior,version:prior.version+1,moduleLine:{...prior.moduleLine,
+    booking:{notifications:{admin:{mode:input.mode,channelId:input.messagingChannelId}}}}};
+   return {tenant:tenants[input.business]};
+  }
+ }});try{
+  const d=h.d,w=h.w;
+  assert.equal(d.querySelectorAll('[data-merchant-shared-settings]').length,2);
+  assert.equal(d.querySelector('#merchantSharedBusinessSelect').options.length,3);
+  d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]').click();
+  await settle();
+  assert.equal(d.querySelector('#merchantSharedBusinessSelect').value,'merchant-a');
+  const shared=()=>d.querySelector('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm');
+  assert.ok(shared(),'shared merchant settings appear directly within admin account page');
+  assert.ok(d.querySelector('#merchantCentralSharedLineSettings [data-shared-admin-notifications]'));
+  assert.equal(shared().elements.adminLiffId.value,'2010791619-original-0');
+  shared().elements.adminLiffId.value='2010791619-new-a';
+  shared().elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  let approval=false;w.confirm=()=>approval;
+  const selector=d.querySelector('#merchantSharedBusinessSelect');
+  selector.value='merchant-b';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(selector.value,'merchant-a','draft cannot be discarded without confirmation');
+  assert.equal(shared().elements.adminLiffId.value,'2010791619-new-a');
+  approval=true;
+  selector.value='merchant-b';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(shared().elements.adminLiffId.value,'2010791619-original-1','B never receives A draft');
+  assert.equal(d.querySelectorAll('#merchantCentralSharedLineSettings [data-business-line-shared]').length,1);
+  const admin=d.querySelector('#merchantCentralSharedLineSettings #merchant-notification-booking-admin');
+  admin.elements.messagingChannelId.value='2010123457';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  admin.elements.channelAccessToken.value='synthetic-channel-token-for-b-12345';
+  admin.elements.channelAccessToken.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared().dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await settle();
+  assert.ok(h.calls.some(call=>call.action==='platform.notifications.save'&&call.business==='merchant-b'));
+  assert.equal(tenants['merchant-a'].moduleLine.booking.notifications.admin.channelId,'2010123456');
+  assert.equal(tenants['merchant-b'].moduleLine.booking.notifications.admin.channelId,'2010123457');
+  assert.equal(h.calls.some(call=>call.action==='platform.shared-login.save'&&call.business==='merchant-a'),false);
+  selector.value='merchant-a';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(shared().elements.adminLiffId.value,'2010791619-original-0','unsaved A draft was correctly discarded');
+  shared().elements.adminLiffId.value='2010791619-changed-a';
+  shared().elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  shared().dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await settle();
+  assert.equal(tenants['merchant-a'].line.adminLiffId,'2010791619-changed-a');
+  assert.equal(tenants['merchant-b'].line.adminLiffId,'2010791619-original-1');
+  assert.ok(h.calls.some(call=>call.action==='platform.shared-login.save'&&call.business==='merchant-a'));
+ }finally{h.close();}
 });
