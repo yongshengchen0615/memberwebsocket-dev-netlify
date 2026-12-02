@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const status=document.getElementById('recipientLinkStatus'),retry=document.getElementById('retryRecipientLink');
+const status=document.getElementById('recipientLinkStatus'),retry=document.getElementById('retryRecipientLink'),close=document.getElementById('closeRecipientLink');
 function parameters(){
  const main=new URLSearchParams(location.search);
  const raw=main.get('liff.state')||'';
@@ -12,7 +12,7 @@ function parameters(){
 }
 function text(s){status.textContent=s;}
 async function run(){
- retry.hidden=true;
+ retry.hidden=true;close.hidden=true;
  try{
   // LINE can restore deep-link parameters only after liff.init redirects
   // from its primary URL. Read the challenge before and after initialization.
@@ -43,12 +43,17 @@ async function run(){
    body:JSON.stringify({action:'platform.notification-recipient.prove',challenge,recipientIdToken})});
   const body=await result.json().catch(()=>null);
   if(!result.ok||!body?.ok)throw Error(body?.error?.message||'通知身份驗證失敗，請重新操作。');
-  text('通知 LINE 身分與官方帳號好友關係已通過驗證。請回原商家管理端，按「完成綁定」；本頁並未自行啟用管理權限。');
+  text('通知 LINE 已通過驗證！請返回原商家管理端，系統會自動完成綁定。此頁不會自行開通管理權限。');
+  close.hidden=false;
  }catch(e){
   text(e?.message||'驗證未完成，請重試。');
   retry.hidden=false;
  }
 }
 retry.addEventListener('click',()=>void run());
+close.addEventListener('click',()=>{
+ window.close();
+ text('通知 LINE 已驗證。若無法自動關閉本頁，請切回原管理端，系統會自動完成綁定。');
+});
 void run();
 })();
