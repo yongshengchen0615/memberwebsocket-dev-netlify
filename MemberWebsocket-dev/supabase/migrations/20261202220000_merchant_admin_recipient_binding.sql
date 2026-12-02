@@ -98,6 +98,7 @@ begin
  select * into t from platform_private.tenants where id=p_tenant_id and owner_line_user_id=p_actor for update;
  if not found or t.status<>'active' then raise exception 'BUSINESS_FORBIDDEN'; end if;
  if p_expected_version<>t.version then raise exception 'PLATFORM_CONFLICT'; end if;
+ if t.version=2147483647 then raise exception 'PLATFORM_VERSION_EXHAUSTED';end if;
  if p_messaging_channel_id !~ '^[0-9]{5,30}$'
   or p_login_channel_id !~ '^[0-9]{5,30}$'
   or p_login_liff_id !~ '^[0-9]{5,30}-[A-Za-z0-9_-]+$'
@@ -124,7 +125,8 @@ begin
  insert into platform_private.audit_events(actor,tenant_id,action,detail)
  values(p_actor,t.id,'ADMIN_RECIPIENT_LOGIN_CONFIG_UPDATED',
   jsonb_build_object('messagingChannel',p_messaging_channel_id,'loginChannel',p_login_channel_id,'resetBindings',changed));
- return jsonb_build_object('messagingChannelId',p_messaging_channel_id,'loginChannelId',p_login_channel_id,'loginLiffId',p_login_liff_id);
+ update platform_private.tenants set version=t.version+1 where id=t.id;
+ return jsonb_build_object('messagingChannelId',p_messaging_channel_id,'loginChannelId',p_login_channel_id,'loginLiffId',p_login_liff_id,'version',t.version+1);
 end $$;
 revoke all on function public.platform_notification_recipient_config_save(text,uuid,timestamptz,integer,text,text,text) from public,anon,authenticated;
 grant execute on function public.platform_notification_recipient_config_save(text,uuid,timestamptz,integer,text,text,text) to service_role;
