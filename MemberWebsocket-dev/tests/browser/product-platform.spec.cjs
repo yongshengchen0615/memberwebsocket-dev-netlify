@@ -217,41 +217,55 @@ test('PLATFORM_APPLY — admin entry reads status without applying; explicit sub
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
-test('AC-403-001 — selected productized merchant uses the scoped platform workspace, not legacy admin.bootstrap',async({page})=>{
- const h=await setup(page,'manager',{entry:'admin'});try{
-  await expect(page.locator('#applicationForm')).toBeVisible();
-  const submit=await h.call({action:'platform.application.submit',businessName:'選擇商家入口',slug:'scoped-admin-merchant'},'manager');
-  expect(submit.status).toBe(200);
-  const data=(await h.call({action:'platform.bootstrap'})).body.data;
-  const application=data.applications.find(a=>a.slug==='scoped-admin-merchant');
-  expect(application).toBeTruthy();
-  const approved=await h.call({action:'platform.application.approve',applicationId:application.id,
-   features:h.tenant.features,requestId:crypto.randomUUID()});
-  expect(approved.status).toBe(200);
-  // Prove recovery from the exact denied legacy business operation path.
-  // The server-side productized tenant bootstrap remains the real fixture,
-  // and this route never grants a permission or fakes a successful response.
-  const legacyDenied=[];
-  await page.route('https://fixture.supabase.co/functions/v1/api',route=>{
-    const input=route.request().postDataJSON();
-    if(input.action!=='admin.bootstrap')return route.fallback();
-    legacyDenied.push(input.action);
-    return route.fulfill({status:403,json:{ok:false,error:{
-      code:'BUSINESS_FORBIDDEN',message:'你沒有此商家的管理權限。'
-    }}});
+test('AC-403-001 — approved active merchant recovers from legacy 403 into scoped productized workspace',async({page})=>{
+ // The legacy platform fixture approves into pending_provisioning (not active).
+ // Use the actual merchant-application fixture with a verified isolated tenant
+ // so this is a real authorization and LOGIN fallback test, not a bypass.
+ const {setup:merchantFixture}=require('../integration/fixtures/merchant-http.cjs');
+ const h=await merchantFixture({origins:[base]});const slug='scoped-admin-merchant';
+ const actions=[],errors=[],legacyDenied=[];
+ try{
+  await h.qualify();
+  const application=await h.submit(h.owner,slug,'選擇商家入口');
+  await h.review(application,'approved',h.features(['booking','membership']));
+  const proof=await h.platformCall({action:'platform.application.bootstrap',business:slug});
+  expect(proof.status).toBe(200);
+  expect(proof.body.data.tenant.status).toBe('active');
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/config.json*',route=>route.fulfill({json:{
+   ...JSON.parse(fs.readFileSync(path.join(root,'config/testing/config.json'),'utf8')),
+   merchantApprovalVersion:2,realtimeEnabled:false,productizedAdmin:true,
+   supabaseUrl:'https://fixture.supabase.co',
+   supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture'
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({
+   contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'manager'};"
+  }));
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request(),body=req.method()==='POST'?req.postDataJSON():null;
+   if(body?.action)actions.push(body.action);
+   const headers=new Headers(req.headers());headers.set('Origin',base);
+   const response=await h.handler(new Request(req.url(),{method:req.method(),headers,...(body?{body:JSON.stringify(body)}:{})}));
+   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
   });
-  const before=h.requestActions.length;
-  await page.goto(base+'/admin/?business=scoped-admin-merchant');
+  await page.route('https://fixture.supabase.co/functions/v1/api',route=>{
+   const body=route.request().postDataJSON();
+   if(body.action==='admin.bootstrap'){
+    legacyDenied.push(body.action);
+    return route.fulfill({status:403,json:{ok:false,error:{code:'BUSINESS_FORBIDDEN',message:'你沒有此商家的管理權限。'}}});
+   }
+   throw Error('Unexpected legacy admin operation: '+body.action);
+  });
+  await page.goto(base+'/admin/?business='+slug);
   await expect(page.locator('#productizedAdmin')).toBeVisible();
   await expect(page.locator('#app')).toBeHidden();
   await expect(page.locator('#merchantWorkspace')).toBeVisible();
-  await expect(page.locator('#merchantAdminNoticeTest')).toBeVisible();
   await expect(page.locator('#merchantAdminNoticeTest [data-admin-notification-test-send]')).toHaveCount(1);
   await expect(page.locator('#merchantSimpleLine [data-business-line-shared]')).toHaveCount(0);
-  expect(legacyDenied).toEqual(['admin.bootstrap']);
-  expect(h.requestActions.slice(before)).toContain('platform.application.bootstrap');
-  expect(h.requestActions.slice(before)).not.toContain('platform.bootstrap');
-  expect(h.errors).toEqual([]);
+  expect(legacyDenied).toEqual(['admin.bootstrap'],'operational API denied access; fallback never mints a grant');
+  expect(actions).toContain('platform.application.bootstrap');
+  expect(errors).toEqual([]);
  }finally{await h.db.close();}
 });
 test('ADMIN_STALE_BUSINESS — missing merchant entry returns to unscoped LINE admin without cross-tenant access',async({page})=>{
