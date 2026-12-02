@@ -91,7 +91,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "6664a839a4e78a05f274f515e22ddfd1ca2327a852ce40bc0881c51fd4cf9149",
+    "supabase/functions/api/index.ts": "1d44a57af160804e54917127bbdd91eaae64b6c9720103524080bf973f765624",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
@@ -887,5 +887,5 @@
   "merchantTierFeatureToggleReview": "2026-12-02 PR #600：逐項覆核現有62個管理端真人操作旅程，沒有刪除或跳過 member、points、event、calendar、integration、booking 的原始案例。功能細項改卡片排版，依原 feature grants 停用隸屬輸入；總管理員僅可控制是否使用階級功能，不再選個別階級；關閉時不顯示會員階級與本月優惠，後端資格判定對每租戶跳過階級門檻但保留票券發放、期限、預約與核銷限制。Root CAS、LINE 登入和櫃檯權限仍依原後端檢查；新增 Node 與 PG17 驗收，完整 Chromium、E2E、Edge/TEST/Netlify 需另以最終 SHA CI 證據驗證。本次僅更新確實變動的來源 sha256，未弱化原有核對。 已再次核對最後的會員票卷名稱與活動日曆階級門檻來源，維持原『活動票卷』會員端字樣；原有管理端『活動票券』標籤不改。",
   "merchantTierVisibilityOffReview": "2026-12-02：逐項覆核原有 62 組管理端 Chromium 人工旅程；商家 Root 關閉會員階級時，活動票券與會員活動的階級顯示 fieldset、會員階級設定及獨立可見性政策介面皆需隱藏且不可儲存，既有設定保留供再次啟用。前端增補 CSS hidden class 防止顯示 grid 覆蓋 HTML hidden 屬性；Edge 拒絕已停用時設定可見性政策；預約優惠與 LINE 通知依核准商家 entitlement 停用階級過濾，但保留已領券、日期、額度、其他規則及跨租戶分隔；未刪除或弱化既有測試。同版 CI/真實 LINE 驗收尚需個別證據。 2026-12-02 補充：關閉會員階級時連「等級、卡面與特權」分頁及其表單一起隱藏；UI submit 與 API 寫入雙重禁止，既有設定不刪除；booking API 不沿用舊階級票券使用張數／預約天數特權，改用共用預約規則。新增 AC-TIER-005 原瀏覽器真人旅程之隔離 DOM 模擬（原有旅程不刪除），登入、角色、交易、RLS 與其他模組保持不變，完整 CI 與真人測試尚須驗收。",
   "merchantSharedEntryReview": "2026-12-02 PR #607：逐項覆核管理端既有 62 組 admin-human 六工作區操作，會員卡、集點卡、活動票券、日曆、預約的儲存/權限與 LINE 會員通知流程均不變。本輪將每商家的「商家共用登入設定／管理員接收通知」單一表單實體移至一般管理員『我的商家 → 共用登入與通知 → 商家總覽』，營運工作台 LINE 分頁只提供商家專屬導向連結。新增 AC-MERCHANT-ENTRY-001..003 DOM 與 merchant-workspace-v2、business-activation Chromium E2E 檢查表單唯一性、管理員通知與共享儲存共址、撤權清除、商家 A/B 隔離及功能 LIFF 保持。原 admin-human cases 不刪減；修改的六個 reviewedSources 以此候選檔案實際 SHA256 更新。完整 CI、開發發布、真人 LINE Provider 收件需個別查證，尚不宣稱已完成。 首次尚無商家共用登入資料的營運頁功能儲存現在安全拒絕、提示先至我的商家設定，避免將空白 adminChannelId 傳入平台；Chromium BUSINESS_APPROVAL_ACTIVATES 以真實隔離 SQL 依序驗證拒絕、共用登入儲存/資料庫回讀，再儲存功能 LIFF。",
-  "merchantAdminLiffChannelReview": "2026-12-02 PR #609：覆核現有管理員 62 項人工作業旅程、商家總覽共用登入與管理員通知同區塊、功能 LIFF 入口、會員資料與票券工作流。本次允許核准商家 Owner 修改成對的管理端 Login Channel／LIFF，其他會員 Login、通知 Channel Token、總管理員登入與商家權限不變。跨 Provider 的 LINE User ID 不保證相同，保留原管理入口 legacyAdminLogin=1 以回復。新增 AC-MERCHANT-LIFF-001～005 API/SQL/DOM 邊界測試；現有瀏覽器旅程不刪除或降低斷言，正式 LINE 真人登入和 Supabase Edge 更新仍須獨立驗收。記錄來源 SHA256 對應本版提交；此覆核不代表完整測試通過。"
+  "merchantAdminLiffChannelReview": "2026-12-02 PR #609：覆核現有管理員 62 項人工作業旅程、商家總覽共用登入與管理員通知同區塊、功能 LIFF 入口、會員資料與票券工作流。本次允許核准商家 Owner 修改成對的管理端 Login Channel／LIFF，其他會員 Login、通知 Channel Token、總管理員登入與商家權限不變。跨 Provider 的 LINE User ID 不保證相同，保留原管理入口 legacyAdminLogin=1 以回復。新增 AC-MERCHANT-LIFF-001～005 API/SQL/DOM 邊界測試；現有瀏覽器旅程不刪除或降低斷言，正式 LINE 真人登入和 Supabase Edge 更新仍須獨立驗收。記錄來源 SHA256 對應本版提交；此覆核不代表完整測試通過。 已檢查管理端一般 API 第二次 Token 校驗必須沿用後端確認過的商家 Channel，而非仍使用全站 Channel；未選定商家登入時仍用既有登入 Channel。"
 }
