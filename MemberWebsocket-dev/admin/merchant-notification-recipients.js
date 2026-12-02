@@ -130,12 +130,16 @@ async function refresh(force=false,epoch=generation){
   const result=await s.request('platform.notification-recipient.status',{business:s.tenant.slug});
   if(!active(epoch))return;
   s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
-  s.status.textContent=result.bound?'此管理員的通知收件者已完成 LINE 驗證。':'此管理員尚未綁定通知收件者。先儲存通知用 LIFF，再進行身分驗證。';
+  if(result.bound){storeChallenge(s,'');s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
+  else if(readChallenge(s)){s.status.textContent='LINE 驗證進行中。完成 LINE 頁面驗證後，回到管理端會自動完成綁定。';}
+  else{s.status.textContent='尚未綁定通知 LINE。按「開始綁定通知 LINE」，完成驗證後會自動綁定。';}
   s.configStatus.textContent=result.configured?'通知用 LIFF 已儲存在商家獨立設定。':'尚未設定此商家的通知專用 LIFF。';
-  s.finish.hidden=!readChallenge(s);s.link.hidden=true;
+   s.finish.hidden=!readChallenge(s);
+  if(!readChallenge(s))s.link.hidden=true;
+  updateCountdown(s);
   void loadAdmins(epoch);
  }catch(e){if(active(epoch))s.status.textContent='無法查詢收件者狀態：'+errorText(e);}
- finally{if(active(epoch))locked(s,false);}
+ finally{if(active(epoch)){locked(s,false);if(readChallenge(s))scheduleCheck(epoch,1200);}}
 }
 async function saveConfig(epoch){
  const s=active(epoch);if(!s||s.busy)return;
@@ -160,50 +164,71 @@ async function saveConfig(epoch){
  }catch(e){if(active(epoch))s.configStatus.textContent=errorText(e);}
  finally{if(active(epoch)){locked(s,false);void refresh(true,epoch);}}
 }
-async function startBinding(epoch){
- const s=active(epoch);if(!s||s.busy)return;
- if(window.BusinessLineSettings?.hasUnsaved?.()){
-  s.status.textContent='請先儲存目前商家的通知 Channel，再開始綁定。';return;
- }
+async function startBinding(epoch,tab=null){
+ const s=active(epoch);if(!s||s.busy){try{tab?.close();}catch{}return;}
  locked(s,true);
  try{
   const result=await s.request('platform.notification-recipient.begin',{business:s.tenant.slug});
-  if(!active(epoch))return;
-  storeChallenge(s,result.challenge);
+  if(!active(epoch)){try{tab?.close();}catch{}return;}
+  storeChallenge(s,result.challenge,result.expiresInSeconds);
+  s.pollFailures=0;
   s.link.href=result.loginUrl;
+  s.link.textContent=tab?'再次開啟 LINE 驗證':'開啟 LINE 驗證';
   s.link.hidden=false;s.finish.hidden=false;
-  s.status.textContent='驗證連結有效 5 分鐘。① 點「前往通知官方帳號完成 LINE 驗證」；② 用要接收通知的 LINE 帳號登入，直到驗證頁顯示「已通過驗證」；③ 回此頁點「完成綁定」。未顯示成功不可直接完成。';
- }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
- finally{if(active(epoch))locked(s,false);}
+  s.status.textContent='請在 LINE 頁面完成收件者身分驗證。驗證成功後，返回管理端即可自動綁定，不需要再按「完成綁定」。';
+  updateCountdown(s);
+  if(tab){try{tab.location.replace(result.loginUrl);}catch{s.status.textContent+=' 如無法開啟，請點「開啟 LINE 驗證」。';}}
+ }catch(e){
+  try{tab?.close();}catch{}
+  if(active(epoch))s.status.textContent=errorText(e);
+ }finally{
+  if(active(epoch)){locked(s,false);if(readChallenge(s))scheduleCheck(epoch);}
+ }
 }
-async function finishBinding(epoch){
+async function finishBinding(epoch,automatic=false){
  const s=active(epoch);if(!s||s.busy)return;
  const code=readChallenge(s);
- if(!code){s.status.textContent='找不到本次驗證資料，請重新開始。';return;}
+ if(!code)return;
+ if(automatic&&s.pollFailures>=3)return;
+ if(s.watchTimer){clearTimeout(s.watchTimer);s.watchTimer=null;}
  locked(s,true);
  try{
-  // Only the independently verified LINE recipient may be bound. Reporting
-  // pending proof is informative; it does not grant any messaging permission.
   const progress=await s.request('platform.notification-recipient.progress',{
    business:s.tenant.slug,challenge:code});
   if(!active(epoch))return;
+  s.pollFailures=0;
   if(progress?.state==='pending'){
-   s.status.textContent='通知 LINE 尚未完成身分驗證。請開啟「前往通知官方帳號完成 LINE 驗證」，直到該頁顯示「已通過驗證」，再回來按「完成綁定」。如果驗證頁發生錯誤，請檢查通知 LIFF Endpoint、openid、Provider 及官方帳號好友狀態。';
+   s.status.textContent='正在等待 LINE 完成驗證。請在已開啟的 LINE 頁面登入並驗證通知官方帳號；返回管理端後會自動完成。';
    return;
   }
   if(progress?.state==='expired'||progress?.state==='stale'){
    storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;
    s.status.textContent=progress.state==='expired'
-    ?'通知驗證已過期或已被使用。請重新按「驗證我的通知 LINE」取得五分鐘驗證連結。'
-    :'通知 Channel 或 LIFF 設定已變更。請重新開始通知 LINE 驗證。';
+    ?'驗證已過期或已使用，請重新按「開始綁定通知 LINE」取得連結。'
+    :'通知 Channel 或 LIFF 設定已變更，請重新開始驗證。';
    return;
   }
-  if(progress?.state!=='verified')throw Error('無法確認通知 LINE 身分驗證結果，請重新載入。');
-  const result=await s.request('platform.notification-recipient.finish',{business:s.tenant.slug,challenge:code});
+  if(progress?.state!=='verified')throw Error('通知 LINE 驗證狀態無法確認，請稍後重新檢查。');
+  const result=await s.request('platform.notification-recipient.finish',{
+   business:s.tenant.slug,challenge:code});
   if(!active(epoch))return;
-  if(result.bound){storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;s.status.textContent='通知收件者已綁定；可傳送測試通知。';s.loaded=false;}
- }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
- finally{if(active(epoch)){locked(s,false);if(!s.loaded)void refresh(true,epoch);}}
+  if(result.bound){
+   storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;
+   s.status.textContent='通知 LINE 已自動綁定成功，現在可以傳送測試通知。';
+   s.loaded=false;
+  }
+ }catch(e){
+  if(active(epoch)){
+   s.pollFailures++;
+   s.status.textContent='驗證進度查詢暫時失敗：'+errorText(e)+(s.pollFailures>=3?' 請按「重新檢查驗證進度」重試。':'');
+  }
+ }finally{
+  if(active(epoch)){
+   locked(s,false);updateCountdown(s);
+   if(!readChallenge(s)&&!s.loaded)void refresh(true,epoch);
+   else if(readChallenge(s)&&s.pollFailures<3)scheduleCheck(epoch);
+  }
+ }
 }
 async function revokeBinding(epoch){
  const s=active(epoch);if(!s||s.busy||!window.confirm('確定解除目前管理員的通知收件者綁定？解除後不會再對此收件者發送測試通知。'))return;
