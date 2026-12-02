@@ -78,6 +78,16 @@ test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound
  }finally{await h.db.close();}
 });
 
+test('AC-RECIPIENT-011: global cron dispatch skips merchant-only fanout while scoped workers enforce verified recipients',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'../../supabase/functions/booking-line-notifications/index.ts'),'utf8');
+ assert.match(src,/const scopedTenant=businessContext\(\);/);
+ assert.match(src,/if\(scopedTenant\?\.id\)\{\s*const fanout=await db\.rpc\('platform_notification_admin_fanout'\)/,
+   'global dispatch must not call tenant RPC without verified scope');
+ assert.match(src,/job\.channel === 'admin' && scopedTenant\?\.module_line\?\.booking\?\.notifications\?\.admin\?\.mode === 'custom'/,
+   'custom OA routing must use verified tenant binding without breaking legacy unscoped notifications');
+});
+
 test('AC-188: rollback and unauthorized changes leave booking and notification data unchanged',async()=>{
  const h=await setup();try{
   const b=await h.make(),version=(await h.state(b)).updated_at;
