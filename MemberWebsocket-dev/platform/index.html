@@ -108,6 +108,37 @@
         <div class="form-actions"><button id="closeGrant" class="secondary" type="button">取消</button><button id="saveGrant" type="submit">儲存功能授權</button></div>
       </form>
     </dialog>
+    <dialog id="rootLineDialog" aria-labelledby="rootLineTitle">
+      <form id="rootLineForm">
+        <h2 id="rootLineTitle">設定管理員 LINE 登入與通知</h2>
+        <p id="rootLineMerchant"></p>
+        <label>管理端 LIFF Endpoint URL
+          <input id="rootLineEndpoint" readonly aria-describedby="rootLineEndpointHelp">
+        </label>
+        <p id="rootLineEndpointHelp" class="hint">商家審核通過後分配。請將此完整 HTTPS 網址填入 LINE Developers → LIFF → Endpoint URL。</p>
+        <button type="button" id="rootLineCopyEndpoint" class="secondary">複製 Endpoint URL</button>
+        <fieldset><legend>登入配置（分階段切換）</legend>
+          <label>管理端 Login Channel ID
+            <input name="adminChannelId" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30" required>
+          </label>
+          <p class="hint">總管理員先指派 Channel；不會立即改變現有登入。一般管理員建立 LIFF、填入此 Endpoint 並回填 LIFF ID 後，才切換登入配置。</p>
+        </fieldset>
+        <fieldset><legend>預約管理員通知</legend>
+          <label>通知模式
+            <select name="notificationMode"><option value="custom">使用獨立 Messaging API Channel</option><option value="disabled">停用管理員通知</option></select>
+          </label>
+          <label>Messaging API Channel ID
+            <input name="notificationChannelId" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30">
+          </label>
+          <label>Channel access token
+            <input name="channelAccessToken" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false">
+          </label>
+          <p class="hint">新增或更換通知 Channel 時輸入 Token；相同 Channel 更新可留空沿用，伺服器驗證後加密保存，不會回傳。通知收件者仍需完成 LINE 身分綁定。</p>
+        </fieldset>
+        <p id="rootLineMessage" role="status" aria-live="polite"></p>
+        <div class="form-actions"><button type="button" class="secondary" id="rootLineCancel">取消</button><button type="submit" id="rootLineSave">儲存登入與通知配置</button></div>
+      </form>
+    </dialog>
     <dialog id="tenantDialog" aria-labelledby="tenantDialogTitle">
       <form id="tenantForm">
         <div class="dialog-heading"><div><p class="eyebrow">MERCHANT SETUP</p><h2 id="tenantDialogTitle">新增商家管理員</h2></div><button id="closeTenant" class="secondary" type="button">關閉</button></div>
@@ -163,6 +194,20 @@
     <section id="merchantWorkspace" hidden>
       <h2>我的商家管理頁面</h2>
       <p id="merchantInfo"></p>
+      <section id="assignedAdminLiffPanel" class="notice" hidden aria-labelledby="assignedAdminLiffTitle">
+        <h3 id="assignedAdminLiffTitle">已分配管理端 LINE 登入入口</h3>
+        <p>請先在 LINE Developers 對應 Login Channel 建立 LIFF，將下方 Endpoint URL 填入 LINE Developers，再回填 LIFF ID。</p>
+        <label>管理端 LIFF Endpoint URL<input id="assignedAdminEndpoint" readonly></label>
+        <button id="assignedAdminCopy" type="button" class="secondary">複製 Endpoint URL</button>
+        <p id="assignedAdminChannel"></p>
+        <form id="assignedAdminLiffForm">
+          <label>管理端 LIFF ID<input name="adminLiffId" maxlength="100" required></label>
+          <p id="assignedAdminLiffMessage" role="status" aria-live="polite"></p>
+          <button type="submit" id="assignedAdminLiffSave">確認並儲存 LIFF ID</button>
+        </form>
+        <p class="hint">變更 Login Channel 可能改變 LINE Provider 身分，正式切換前應先確認舊管理員身分與登入相容性。</p>
+      </section>
+
       <p class="notice">總管理員只核准可使用的功能。每項 LINE 設定由本商家管理員自行管理；商家資料隔離完成前，所有業務操作仍維持停用。</p>
       <div id="merchantFeatures" class="tenant-features"></div>
       <nav id="merchantFeatureNav" class="merchant-feature-nav" aria-label="已授權功能的 LINE 設定"></nav>
