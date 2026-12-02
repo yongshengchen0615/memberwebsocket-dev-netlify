@@ -8,7 +8,7 @@ const safeLiff=v=>/^\d{5,30}-[A-Za-z0-9_-]+$/.test(v||'');
 const KEY='merchant-admin-recipient-challenge:';
 function clear(){
  generation++;
- if(current){current.panel.remove();current=null;}
+ if(current){stopWatch(current);current.detach?.();current.panel.remove();current=null;}
 }
 function panelFor({root,tenant,request}){
  const route=tenant?.moduleLine?.booking?.notifications?.admin;
@@ -41,12 +41,13 @@ function panelFor({root,tenant,request}){
  configForm.append(configLabel,labelA,labelB,endpoint,save,configStatus);
  const status=create('p','正在查詢目前登入管理員的收件者綁定狀態…','business-shared-feedback');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const actions=create('div','','business-shared-actions');actions.dataset.recipientActions='true';
- const start=create('button','驗證我的通知 LINE','button button-outline');start.type='button';
- const finish=create('button','完成綁定','button button-dark');finish.type='button';
+ const start=create('button','開始綁定通知 LINE','button button-dark');start.type='button';
+ const finish=create('button','重新檢查驗證進度','button button-outline');finish.type='button';finish.hidden=true;
  const revoke=create('button','解除我的通知綁定','button button-outline');revoke.type='button';
  const reload=create('button','重新載入綁定狀態','button button-outline');reload.type='button';
  const link=create('a','前往通知官方帳號完成 LINE 驗證','button button-outline');link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
- actions.append(start,finish,revoke,reload,link);
+ const countdown=create('p','','business-shared-feedback');countdown.hidden=true;countdown.dataset.recipientCountdown='true';
+ actions.append(start,link,finish,revoke,reload);
  const inviteSection=create('section','','business-line-recipient-invites');
  inviteSection.dataset.merchantAdmins='true';
  inviteSection.append(create('h3','商家通知管理員授權'));
@@ -57,13 +58,29 @@ function panelFor({root,tenant,request}){
  const adminList=create('div');adminList.dataset.merchantAdminList='true';
  const grantStatus=create('p','','business-shared-feedback');grantStatus.setAttribute('role','status');
  inviteSection.append(adminDescription,requestLink,adminList,grantStatus);
- panel.append(heading,intro,accountInfo,configForm,status,actions,inviteSection);
+ panel.append(heading,intro,accountInfo,configForm,status,countdown,actions,inviteSection);
  const footer=root.querySelector('[data-shared-actions]');root.insertBefore(panel,footer||null);
  current={root,tenant,tenantId:tenant.id,channelId:route.channelId,request,panel,channel,loginCh,loginId,save,configStatus,
-  status,start,finish,revoke,reload,link,grantStatus,adminList,loaded:false,config:null,busy:false};
- const epoch=++generation;
+  status,start,finish,revoke,reload,link,countdown,grantStatus,adminList,loaded:false,config:null,busy:false,
+  watchTimer:null,countdownTimer:null,pollFailures:0,epoch:0,detach:null};
+ const epoch=++generation;current.epoch=epoch;
+ const onReturn=()=>{if(!document.hidden)void finishBinding(epoch,true);};
+ window.addEventListener('focus',onReturn);
+ document.addEventListener('visibilitychange',onReturn);
+ current.detach=()=>{window.removeEventListener('focus',onReturn);document.removeEventListener('visibilitychange',onReturn);};
+ current.countdownTimer=setInterval(()=>updateCountdown(active(epoch)),1000);
  configForm.addEventListener('submit',e=>{e.preventDefault();void saveConfig(epoch);});
- start.addEventListener('click',()=>void startBinding(epoch));
+ start.addEventListener('click',()=>{
+  const s=active(epoch);if(!s||s.busy)return;
+  if(window.BusinessLineSettings?.hasUnsaved?.()){
+   s.status.textContent='請先儲存目前商家的通知 Channel，再開始綁定。';return;
+  }
+  // Reserve the tab in the click gesture to avoid popup blocking after
+  // the async challenge request; clear opener before navigating to LINE.
+  let tab=null;
+  try{tab=window.open('about:blank','_blank');if(tab)tab.opener=null;}catch{}
+  void startBinding(epoch,tab);
+ });
  finish.addEventListener('click',()=>void finishBinding(epoch));
  revoke.addEventListener('click',()=>void revokeBinding(epoch));
  reload.addEventListener('click',()=>void refresh(true,epoch));
@@ -72,7 +89,38 @@ function panelFor({root,tenant,request}){
 function active(epoch){return current&&generation===epoch?current:null;}
 function challengeKey(s){return KEY+s.tenantId;}
 function readChallenge(s){try{return sessionStorage.getItem(challengeKey(s))||'';}catch{return '';}}
-function storeChallenge(s,v){try{if(v)sessionStorage.setItem(challengeKey(s),v);else sessionStorage.removeItem(challengeKey(s));}catch{}}
+function deadlineKey(s){return challengeKey(s)+':expiresAt';}
+function deadline(s){try{return Number(sessionStorage.getItem(deadlineKey(s)))||0;}catch{return 0;}}
+function storeChallenge(s,v,expiresInSeconds){
+ try{
+  if(v){
+   sessionStorage.setItem(challengeKey(s),v);
+   sessionStorage.setItem(deadlineKey(s),String(Date.now()+(expiresInSeconds||300)*1000));
+  }else{
+   sessionStorage.removeItem(challengeKey(s));sessionStorage.removeItem(deadlineKey(s));
+  }
+ }catch{}
+}
+function stopWatch(s){
+ if(s.watchTimer){clearTimeout(s.watchTimer);s.watchTimer=null;}
+ if(s.countdownTimer){clearInterval(s.countdownTimer);s.countdownTimer=null;}
+}
+function updateCountdown(s){
+ if(!s||!readChallenge(s)){if(s)s.countdown.hidden=true;return;}
+ const end=deadline(s),left=end?Math.max(0,Math.ceil((end-Date.now())/1000)):null;
+ s.countdown.hidden=false;
+ s.countdown.textContent=left===null?'驗證連結有效 5 分鐘':left===0?'驗證可能已過期，請重新開始'
+  :'驗證剩餘時間 '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+}
+function scheduleCheck(epoch,delay=8000){
+ const s=active(epoch);
+ if(!s||!readChallenge(s)||s.watchTimer)return;
+ s.watchTimer=setTimeout(()=>{
+  s.watchTimer=null;
+  if(!document.hidden)void finishBinding(epoch,true);
+  else scheduleCheck(epoch,12000);
+ },delay);
+}
 function locked(s,on){s.busy=on;for(const el of [s.start,s.finish,s.revoke,s.reload,s.save])el.disabled=on;}
 function errorText(e){return (e&&e.message)||'無法完成操作，請重新確認 LINE 設定。';}
 async function refresh(force=false,epoch=generation){
