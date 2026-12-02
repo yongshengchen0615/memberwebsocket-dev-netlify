@@ -285,7 +285,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if(body.action==='platform.merchant-admin.request'
         || body.action==='platform.merchant-admin.list'
         || body.action==='platform.merchant-admin.review'
-        || body.action.startsWith('platform.notification-recipient.')){
+        || (typeof body.action==='string' && body.action.startsWith('platform.notification-recipient.'))){
         if(typeof body.business!=='string'||!/^[-a-z0-9]{3,40}$/.test(body.business))
           throw new PlatformError(400,'INVALID_BUSINESS','請先選擇要管理的商家。');
         const scoped=await db.rpc('platform_business_context',{p_actor:null,p_slug:body.business});
