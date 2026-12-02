@@ -39,6 +39,8 @@
 
 同候選本機一次全量 DOM/SQL 為 906 pass / 2 fail / 0 skip（其中一項為父測試失敗統計）：唯一失敗旅程 BOOKING_TYPE。在排序寫入後，測試只等合成伺服器順序改變及 save disabled，就再按下移；disabled 同時也表示 `saveTypeOrder` 尚在 `await refreshAll(false)`，`reorderType` 在 busy 時依原契約拒絕。真實 Chromium 會等待遮罩 actionability，JSDOM 沒有幾何遮罩而可過早點擊；原 save disabled 斷言無法證明刷新完成。隔離重現為 2 pass（含父測試），沒有改 runtime 或斷言。本輪只在保留全部原斷言後增加等待既有可見「排序已儲存」訊息，再建立下一份草稿；不加固定 sleep、timeout 或重試。這是測試的完成事件契約修正，仍須在最後 SHA 重新跑完整 DOM 及 Chromium。
 
+下一版 `808e06b1` 的指定 BOOKING_TYPE Chromium 1 pass、PG17 162 pass，完整 DOM/SQL 又發現 BOOKING_RESOURCE_SETTINGS 過早在讀回中的表單輸入（906 pass / 2 fail，含父測試）。此旅程手動按更新後，只等待原先就可能相同的欄位值，沒有等待 `refresh()` 的 finally；較慢的讀回會依既有流程重填技師選項。保留全部權限、hold/release、防重入與最後資料斷言，只在每次手動更新後明確等待既有 refresh 按鈕重新啟用，再修改下一個設定。沒有變更 runtime、提高時限、移除案例或重試；最終全量仍須實際重跑。
+
 驗證器 SHA256 仍為 `2043bfc3b998cdfbe0a19223adf06076c54f934e5db11c4d3e01054aad8415eb`，與先前量測候選逐字相同。既有 `live-baseline-benchmark.json` 的 30 批、2/20 個重疊驗證，呼叫減少 50%／95% 的適用範圍保持；本次同步收件者功能不額外宣稱變快。`runtime-quality` 相對 `4ffc1c67` 為 0 新增／修改 timer。
 
 ## 發布與限制
