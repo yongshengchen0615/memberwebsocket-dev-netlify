@@ -14,14 +14,19 @@ function text(s){status.textContent=s;}
 async function run(){
  retry.hidden=true;
  try{
-  const params=parameters();
-  const challenge=params.get('challenge')||'';
-  const liffId=params.get('liffId')||params.get('liffClientId')||'';
-  if(!/^[a-f0-9-]{36}$/i.test(challenge)||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId))
-   throw Error('通知驗證連結無效或缺少 LIFF ID；請從商家管理端重新開始。');
+  // LINE can restore deep-link parameters only after liff.init redirects
+  // from its primary URL. Read the challenge before and after initialization.
+  const initial=parameters();
+  const liffId=initial.get('liffId')||initial.get('liffClientId')||'';
+  if(!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId))
+   throw Error('通知驗證連結缺少 LIFF ID；請從商家管理端重新開始。');
   if(!window.liff)throw Error('LINE LIFF SDK 尚未載入，請使用支援 LINE 的瀏覽器開啟。');
   text('正在驗證通知 LINE 身分…');
   await window.liff.init({liffId});
+  const restored=parameters();
+  const challenge=restored.get('challenge')||initial.get('challenge')||'';
+  if(!/^[a-f0-9-]{36}$/i.test(challenge))
+   throw Error('驗證碼遺失或格式錯誤，請返回商家管理端重新取得驗證連結。');
   if(!window.liff.isLoggedIn()){window.liff.login({redirectUri:location.href});return;}
   const recipientIdToken=window.liff.getIDToken();
   if(typeof recipientIdToken!=='string'||recipientIdToken.length<30)
