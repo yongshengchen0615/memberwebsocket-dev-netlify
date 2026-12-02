@@ -87,6 +87,7 @@ test('AC-003/006: real AES-GCM envelope is sent only to root RPC, while staged C
  const db={rpc:async(name,args)=>{
   calls.push({name,args});
   if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_is_super_admin')return {data:true};
   if(name==='platform_list_tenants')return {data:[existing]};
   if(name==='platform_root_configure_admin_line'){
     sealed=args.p_envelope;
@@ -131,6 +132,7 @@ test('AC-003 negative: LINE token for another Messaging Channel never reaches a 
  const handler=createPlatformHandler({
   db:{rpc:async(name,args)=>{calls.push(name);
    if(name==='consume_api_rate_limit')return {data:true};
+   if(name==='platform_is_super_admin')return {data:true};
    if(name==='platform_list_tenants')return {data:[{id,version:1,features:{booking:true},
     line_config:{adminChannelId:'2010791619'},module_line:{}}]};
    assert.fail('unexpected privileged write '+name);
