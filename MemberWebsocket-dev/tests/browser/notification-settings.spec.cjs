@@ -12,7 +12,19 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  const provider=[];let lose=true,valid=true,pushStatus=200;
  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,verifyIdentity:()=>{throw Error('ROOT_NOT_ALLOWED');},verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),trustedAdminChannelId:async()=> '2010791619',
- fetchImpl:async(url,options)=>{provider.push({url,options});const push=String(url).endsWith('/push');return new Response(push?'':JSON.stringify({client_id:valid?'2010123456':'wrong',expires_in:3600}),{status:push?pushStatus:200,headers:{'x-line-request-id':'synthetic-request-id'}});}});
+ fetchImpl:async(url,options)=>{
+  provider.push({url,options});
+  if(url==='https://api.line.me/oauth2/v2.1/verify'){
+   const now=Math.floor(Date.now()/1000);
+   return Response.json({sub:'U'+'9'.repeat(32),aud:options.body.get('client_id'),
+    iss:'https://access.line.me',iat:now-10,exp:now+300,name:'驗證收件者'});
+  }
+  if(url.startsWith('https://api.line.me/v2/bot/profile/'))
+   return Response.json({userId:'U'+'9'.repeat(32),displayName:'驗證收件者'});
+  const push=String(url).endsWith('/push');
+  return new Response(push?'':JSON.stringify({client_id:valid?'2010123456':'wrong',expires_in:3600}),
+   {status:push?pushStatus:200,headers:{'x-line-request-id':'synthetic-request-id'}});
+ }});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.setViewportSize({width,height:900});
@@ -71,14 +83,36 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await sharedSection.getByRole('button',{name:'載入最新共用登入設定'}).click();
   await expect(admin.locator('[name=messagingChannelId]')).toHaveValue('2010123456');
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
-  await admin.getByRole('button',{name:'傳送測試給我'}).click();await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');
+  // An admin login UID must never be used as an unverified cross-Provider
+  // Messaging API recipient. Bind the separately verified OA identity first.
+  await admin.getByRole('button',{name:'傳送測試給我'}).click();
+  await expect(admin.locator('[role=status]')).toContainText('尚未完成通知收件者');
+  expect(provider.filter(c=>c.url.endsWith('/message/push'))).toHaveLength(0);
+  const authenticatedRpc=async payload=>{
+   const response=await handler(new Request('https://backend.test',{method:'POST',
+    headers:{Origin:base},body:JSON.stringify({idToken:'synthetic-provider-verified',business:tenant.slug,...payload})}));
+   return{status:response.status,body:await response.json()};
+  };
+  const config=await authenticatedRpc({action:'platform.notification-recipient.config.save',
+   expectedVersion:3,messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-browser-recipient'});
+  expect(config.status).toBe(200);expect(config.body.data.version).toBe(4);
+  const begin=await authenticatedRpc({action:'platform.notification-recipient.begin'});
+  expect(begin.status).toBe(200);
+  const proof=await authenticatedRpc({action:'platform.notification-recipient.prove',
+   challenge:begin.body.data.challenge,recipientIdToken:'synthetic-verifiable-recipient-token-123456789'});
+  expect(proof.status).toBe(200);
+  const finish=await authenticatedRpc({action:'platform.notification-recipient.finish',challenge:begin.body.data.challenge});
+  expect(finish.status).toBe(200);expect(finish.body.data.bound).toBe(true);
+  await sharedSection.getByRole('button',{name:'載入最新共用登入設定'}).click();
+  await admin.getByRole('button',{name:'傳送測試給我'}).click();
+  await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');
   pushStatus=400;
   await admin.getByRole('button',{name:'傳送測試給我'}).click();
   await expect(admin.locator('[role=status]')).toContainText('HTTP 400');
-  await expect(admin.locator('[role=status]')).toContainText('LINE Provider');
+  await expect(admin.locator('[role=status]')).toContainText('已綁定的通知收件者');
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
   pushStatus=200;
-  const push=provider.find(c=>c.url.endsWith('/push'));expect(JSON.parse(push.options.body).to).toBe(owner);expect(push.options.headers['X-Line-Retry-Key']).toMatch(/^[a-f0-9-]{36}$/);
+  const push=provider.find(c=>c.url.endsWith('/push'));expect(JSON.parse(push.options.body).to).toBe('U'+'9'.repeat(32));expect(push.options.headers['X-Line-Retry-Key']).toMatch(/^[a-f0-9-]{36}$/);
   valid=false;await expect(member.locator('select')).toHaveCount(0);await member.locator('[name=messagingChannelId]').fill('2010123456');await member.locator('[name=channelAccessToken]').fill('synthetic-invalid-channel-token-123456');await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(member.locator('[role=status]')).toContainText('不屬於');
   await member.locator('[name=notificationDisabled]').check();await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(member.locator('[role=status]')).toContainText('已儲存');await expect(member.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
   saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.module_line.booking.notifications.admin.mode).toBe('custom');expect(saved.module_line.booking.notifications.member.mode).toBe('disabled');
