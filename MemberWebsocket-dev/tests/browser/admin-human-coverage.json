@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "lineDisplayNameReview": "2026-12-02 PR #619：已檢查原有 admin-human-coverage.json 之 62 組管理員工作旅程及 admin-human.spec.cjs 對應案例，名稱變更不新增、刪除或改名任何管理操作。僅在已經 LINE 驗證的會員、一般管理員資格和櫃檯登入時，更新 cosmetic display_name。Admin 原登入、功能授權、會員名冊、預約、活動、櫃檯確認／拒絕／通知的主要動線保留；LINE User ID、權限角色、商家 tenant 與登入 Channel 均維持原核驗。API 檔案 SHA256 是因防止 LINE 佔位名稱覆寫既有姓名而變更，已重算並記錄；新增 AC-LINE-NAME-001～006 針對名稱同步、Fallback、DB 故障及櫃檯權限。完整 CI 和真人 LINE 改名沙盒需另外驗證，不能以此文字宣稱通過。",
   "webhookDiagnosticsRemovalReview": "2026-12-02 PR #608：整合最新總管理員「我的商家」共用登入／通知入口變更後，保留共享根節點、商家設定捷徑與入口網址；僅移除商家 LINE 功能分頁的 Webhook 連線診斷區塊、讀取狀態、檢查連線、複製 URL 操作。原管理員／會員通知、LINE 登入、正式 Webhook 驗簽及後端 Channel 綁定不變。全部原 62 組 admin-human journey 保留；新 AC-601～603 覆蓋無診斷控件、無診斷 API 呼叫、390／1280px、商家資料隔離與通知設定顯示，既有 Webhook API/SQL/簽章測試維持。最終基於合併後 SHA 重新驗證；本敘述不宣稱測試已通過。",
   "merchantEntitlementsReview": "2026-12-01 PR #595：已逐項覆核原有六區域管理端真人操作旅程，會員名冊／集點卡、優惠券／抽獎券、活動票券／會員活動／預約、LINE 登入及櫃檯撤權均維持原流程。此次只在總管理員新增商家功能額度與階級勾選，管理端依核准階級關閉額外編輯控制、隱藏未授權抽獎券選項；業務寫入由商家資料庫交易鎖與授權檢查負責，前端禁用不取代權限；沒有刪除、改名或跳過任何既有 browser journey。新增 AC-ENT-001～005 契約案例，原 Chromium 全量、POSTGRES 真實併發、LINE 及測試站 E2E 仍須同 SHA 執行取證；本段不代表測試通過。 已覆核 API 新增配額錯誤代碼與使用者提示，既有工作流程、權限及敏感欄位不變；新增平台配額超限與抽獎券停用訊息，不修改活動票券核銷/預約 API 的其餘狀態。 已覆核原功能開關儲存仍使用舊 RPC；僅變更配額才送新 CAS，維持既有商家及舊測試環境相容。",
   "frontdeskEditableLineReview": "2026-12-01 PR #593：逐項覆核管理端櫃檯 LINE 入口設定、通知 Token、共用 outbound-only 通知設定與 62 組既有管理端人工旅程。原櫃檯獨立設定頁的 LINE 欄位在儲存後唯讀，本輪開放授權商家 Owner 修改；更換登入 Channel 撤銷舊人員授權，通知 OA 變更時舊人員需重新驗證後審核，保留管理端固定登入 Channel 與其他管理功能。新增 frontdesk_line_edit.cjs 隔離 DB/Handler/JSDOM 及 CI，原有 admin-human Chromium 旅程不減少；此來源 SHA256 配合 PR 新版檔案更新。完整同 SHA CI 與真人 LINE 登入／通知須分別核實，尚未宣稱完成。",
@@ -91,7 +92,7 @@
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "1d44a57af160804e54917127bbdd91eaae64b6c9720103524080bf973f765624",
+    "supabase/functions/api/index.ts": "aff7d3dd3f3bb4396bb80295e3e5a3b3e0a8abe30bdc30441ce2e739521e6ebb",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
