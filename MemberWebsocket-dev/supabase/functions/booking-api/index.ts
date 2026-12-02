@@ -1394,6 +1394,18 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     const member = await requireJoinedMember(supabase, identity);
     if (action === "user.booking.risk.status") return await bookingRisk(supabase, identity, action, body);
     if (action === "user.booking.bootstrap") {
+      // Booking can be the member's first entry after changing their LINE name.
+      // Only a LINE-verified name can update the cosmetic member label.
+      const latestName = String(identity.displayName || "").trim();
+      if (latestName && latestName !== "LINE 使用者"
+        && latestName !== member.display_name) {
+        try {
+          const synced = await supabase.from("members")
+            .update({ display_name: latestName }).eq("id", member.id)
+            .select("*").single();
+          if (!synced.error && synced.data) Object.assign(member, synced.data);
+        } catch { /* Profile sync is optional; never break a valid booking login. */ }
+      }
       const data=await userBootstrap(supabase,member,body);
       if(businessContext()) data.bookingRestriction=await bookingRisk(supabase,identity,"user.booking.risk.status",{});
       return data;
