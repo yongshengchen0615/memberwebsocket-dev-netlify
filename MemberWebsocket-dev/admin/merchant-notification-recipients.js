@@ -27,7 +27,7 @@ function panelFor({root,tenant,request}){
  const channel=create('strong',route.channelId);
  const accountInfo=create('p','目前通知 Messaging API Channel：','business-line-summary');accountInfo.append(channel);
  const configForm=create('form');configForm.noValidate=true;configForm.dataset.recipientLoginConfig='true';
- const configLabel=create('p','通知收件者專用 LINE Login Channel 與 LIFF（和通知 Messaging API 屬於同一 Provider）','business-shared-description');
+ const configLabel=create('p','首次設定：在 LINE Developers 建立與通知官方帳號相同 Provider 的 LINE Login／LIFF，啟用 openid，並把下方網址填入 LIFF Endpoint URL。設定一次後，每位管理員可自行綁定。','business-shared-description');
  const loginCh=create('input');loginCh.type='text';loginCh.name='recipientLoginChannelId';loginCh.placeholder='通知 Provider 的 Login Channel ID';loginCh.pattern='[0-9]{5,30}';loginCh.maxLength=30;loginCh.required=true;
  const loginId=create('input');loginId.type='text';loginId.name='recipientLoginLiffId';loginId.placeholder='相同 Channel 的 LIFF ID';loginId.maxLength=100;loginId.required=true;
  loginId.pattern='[0-9]{5,30}-[A-Za-z0-9_-]+';
@@ -36,9 +36,15 @@ function panelFor({root,tenant,request}){
  const endpoint=create('p','LIFF Endpoint URL：','business-line-summary');
  const endpointCode=create('code',new URL('./notification-recipient-link.html',location.href).href);
  endpoint.append(endpointCode);
+ const copyEndpoint=create('button','複製 Endpoint URL','button button-outline');copyEndpoint.type='button';
+ copyEndpoint.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(endpointCode.textContent);
+   configStatus.textContent='Endpoint URL 已複製，請貼到 LINE Developers 的 LIFF Endpoint URL。';
+  }catch{configStatus.textContent='請長按上方 Endpoint URL 選取並複製。';}
+ });
  const save=create('button','儲存通知身分驗證入口','button button-outline');save.type='submit';
  const configStatus=create('p','','business-shared-feedback');configStatus.setAttribute('role','status');
- configForm.append(configLabel,labelA,labelB,endpoint,save,configStatus);
+ configForm.append(configLabel,labelA,labelB,endpoint,copyEndpoint,save,configStatus);
  const advanced=create('details');advanced.dataset.recipientAdvanced='true';advanced.open=true;
  const advancedSummary=create('summary','通知 LINE 通道與 LIFF（首次設定／進階操作）');
  advanced.append(advancedSummary,configForm);
