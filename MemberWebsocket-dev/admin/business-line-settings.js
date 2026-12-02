@@ -356,11 +356,14 @@
         channelAccessToken:saved.notification.channelAccessToken,
         expectedVersion:saved.expectedVersion,requestId:saved.requestId
       }:saved;
-      await request(action,payload);
-      // Always read the real server snapshot before reporting success; the
-      // previous reload path mistakenly kept locally dirty shared inputs.
-      const readback=await request('platform.application.bootstrap');
-      const latest=readback.tenant;
+      const writeResult=await request(action,payload);
+      // When an owner authenticated through merchant Channel A switches to B,
+      // A can no longer authenticate the mandatory bootstrap readback. The
+      // atomic write response is authoritative for persistence, but it is not
+      // an independent re-login verification. Require a new LIFF session next.
+      const channelSwitched=!noticeOnly&&saved.line.adminChannelId!==tenant.line?.adminChannelId;
+      const result=channelSwitched?writeResult:await request('platform.application.bootstrap');
+      const latest=result?.tenant;
       const route=latest?.moduleLine?.booking?.notifications?.admin;
       if(!latest || latest.slug!==tenant.slug
         || latest.line?.adminChannelId!==saved.line.adminChannelId
@@ -378,7 +381,19 @@
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
-      shared.status.textContent='設定已儲存並從伺服器核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
+      if(channelSwitched){
+        shared.status.textContent='伺服器已回報管理端 Login Channel／LIFF 設定寫入成功。本次未使用舊登入憑證再次讀回；請使用新 LIFF 重新登入並確認設定。若新 Channel 無法識別原管理員，請用原管理端入口回復。';
+        const newLiff=new URL('https://liff.line.me/'+saved.line.adminLiffId+'/');
+        newLiff.searchParams.set('business',tenant.slug);
+        const next=node('a','以新 LIFF 重新登入');next.href=newLiff.href;next.target='_blank';next.rel='noopener noreferrer';
+        const recovery=new URL(window.location.href);
+        recovery.searchParams.set('business',tenant.slug);recovery.searchParams.set('legacyAdminLogin','1');
+        for(const key of ['code','state','liff.state','liffClientId'])recovery.searchParams.delete(key);
+        const old=node('a','使用原 Channel 回復設定');old.href=recovery.href;
+        shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
+      }else{
+        shared.status.textContent='設定已儲存並從伺服器核對最新設定。'+(saved.line.adminLiffId!==window.MemberAdminSession?.get()?.config?.adminLiffId ? ' 請透過新的商家管理端 LIFF 重新登入；若登入失敗，請在原管理端入口網址加上 legacyAdminLogin=1，以原 Channel 登入後回復設定。' : '')+' 管理員通知仍依所選 Messaging API Channel 發送。';
+      }
     }catch(error){
       if(epoch!==generation)return;
       const explanation=error.uncertain
