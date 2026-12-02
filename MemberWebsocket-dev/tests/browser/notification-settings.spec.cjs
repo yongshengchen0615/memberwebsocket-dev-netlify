@@ -41,6 +41,11 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(page.locator('[data-business-line-feature="booking"]').filter({has:admin})).toHaveCount(0);
   await page.locator('[data-business-line-feature="booking"] > details').filter({has:member}).evaluate(d=>d.open=true);
   const shared=page.locator('#businessLineSharedForm');
+  const sharedSection=page.locator('[data-business-line-shared]');
+  const footer=sharedSection.locator('[data-shared-actions]');
+  await expect(footer).toBeVisible();
+  expect(await footer.evaluate(element=>element.parentElement.lastElementChild===element)).toBe(true);
+  expect(await footer.locator('button[type=submit]').getAttribute('form')).toBe('businessLineSharedForm');
   await expect(admin.locator('button[type=submit]')).toHaveCount(0);
   await admin.locator('[name=messagingChannelId]').fill('2010123456');
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
@@ -49,10 +54,10 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await shared.locator('[name=adminChannelId]').fill('2010791619');
   await expect(admin.locator('select')).toHaveCount(0);await admin.locator('[name=messagingChannelId]').fill('2010123456');await admin.locator('[name=channelAccessToken]').fill('synthetic-browser-notification-token-123456');
   page.once('dialog',dialog=>dialog.accept());
-  await shared.getByRole('button',{name:'一起儲存登入與管理員通知設定'}).click();
+  await sharedSection.getByRole('button',{name:'一起儲存登入與管理員通知設定'}).click();
   await expect(admin.locator('[role=status]')).toContainText('無法確認');
   await expect(member.getByRole('button',{name:'驗證並儲存通知設定'})).toBeDisabled();
-  await shared.getByRole('button',{name:'重試相同設定儲存'}).click();
+  await sharedSection.getByRole('button',{name:'重試相同設定儲存'}).click();
   await expect(admin.locator('[role=status]')).toContainText('一起儲存');
   await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
   let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(3);expect(saved.module_line.booking.notifications.member).toBeUndefined();
@@ -63,7 +68,7 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
   await admin.locator('[name=messagingChannelId]').fill('2010123456');
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
-  await shared.getByRole('button',{name:'載入最新共用登入設定'}).click();
+  await sharedSection.getByRole('button',{name:'載入最新共用登入設定'}).click();
   await expect(admin.locator('[name=messagingChannelId]')).toHaveValue('2010123456');
   await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
   await admin.getByRole('button',{name:'傳送測試給我'}).click();await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');

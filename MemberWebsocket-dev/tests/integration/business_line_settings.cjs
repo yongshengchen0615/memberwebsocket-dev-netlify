@@ -275,15 +275,19 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   const shared=d.querySelector('#merchant-businessLineSharedForm');
   assert.ok(shared,'mounted merchant scope must show independent shared form');
   assert.equal(shared.elements.adminLiffId.readOnly,false);
-  assert.equal(shared.querySelector('button[type=submit]').disabled,false);
+  const section=d.querySelector('[data-business-line-shared]');
+  const submit=section.querySelector('[data-shared-actions] button[type=submit]');
+  assert.ok(submit,'external footer submit remains attached to shared form');
+  assert.equal(submit.getAttribute('form'),shared.id);
+  assert.equal(submit.disabled,false);
   shared.elements.adminLiffId.value='2010791619-new';
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>shared.textContent.includes('無法確認儲存結果'));
-  assert.equal(shared.querySelector('button[type=submit]').disabled,false,'uncertain result keeps replay accessible');
+  await until(()=>section.textContent.includes('無法確認儲存結果'));
+  assert.equal(submit.disabled,false,'uncertain result keeps external footer replay accessible');
   assert.equal(shared.elements.adminLiffId.disabled,true,'unknown outcome freezes the request snapshot');
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
-  await until(()=>shared.textContent.includes('已儲存並從伺服器核對'));
+  await until(()=>section.textContent.includes('已儲存並從伺服器核對'));
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2);
   assert.equal(calls[0].requestId,calls[1].requestId);
   assert.deepEqual(calls[0].line,calls[1].line);
@@ -295,7 +299,7 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'untrusted replacement Channel must be blocked before network');
-  assert.match(shared.textContent,/目前環境的管理端登入 Channel/);
+  assert.match(section.textContent,/目前環境的管理端登入 Channel/);
   // Unlike the old combined save, a separate member LIFF write does not read
   // the unsaved admin-channel edits from the shared form.
   const member=d.querySelector('#merchant-businessLine-membership');
@@ -330,13 +334,19 @@ test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, ma
   assert.equal(admin.elements.channelAccessToken.value,'','secret must never be returned to DOM');
   assert.equal(admin.elements.channelAccessToken.required,false,'unchanged saved Channel keeps encrypted Token');
   assert.equal(group.querySelectorAll('button[type=submit]').length,0,'admin notice must not have a separate save button');
-  assert.equal(d.querySelectorAll('#merchant-businessLineSharedForm button[type=submit]').length,1,'one shared settings submit');
+  const footer=d.querySelector('[data-business-line-shared] [data-shared-actions]');
+  const submit=footer.querySelector('button[type=submit]');
+  assert.equal(footer.parentElement.lastElementChild,footer,'shared save must follow all notification settings');
+  assert.equal(d.querySelectorAll('[data-business-line-shared] button[type=submit]').length,1,'one shared settings submit');
+  assert.equal(submit.getAttribute('form'),'merchant-businessLineSharedForm','footer save stays bound to Login form');
+  assert.equal(footer.previousElementSibling,group,'save footer follows admin notification fields');
   admin.elements.messagingChannelId.value='2010123457';
   admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
   assert.equal(admin.elements.channelAccessToken.required,true,'changing Channel requires fresh Token');
   assert.ok(d.querySelector('[data-business-line-feature="booking"] #merchant-notification-booking-member'),'member notices remain scoped to booking');
   w.BusinessLineSettings.mount({root:d.body,data:{tenant:current},request:async()=>({tenant:current})});
   assert.equal(d.querySelectorAll('[data-shared-admin-notifications]').length,1,'no repeated admin notice panel on rerender');
+  assert.equal(d.querySelectorAll('[data-shared-actions]').length,1,'no duplicate action bar on rerender');
   w.BusinessLineSettings.mount({root:d.body,data:{tenant:{...current,features:{membership:true,booking:false}}},request:async()=>({tenant:current})});
   assert.equal(d.querySelector('[data-shared-admin-notifications]'),null,'revoked booking grant hides its admin notice controls');
  }finally{dom.window.close();}
@@ -439,7 +449,7 @@ test('AC-005: merchant shared Login plus dirty admin notice emits one atomic sav
   // Explicit reload discards stale local draft, replacing it with server values.
   shared.elements.adminLiffId.value='2010791619-local-old';
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
-  d.querySelector('#merchant-businessLineSharedForm button[type=button]').click();
+  d.querySelector('[data-business-line-shared] [data-shared-actions] button[type=button]').click();
   await until(()=>shared.elements.adminLiffId.value==='2010791619-new');
  }finally{dom.window.close();}
 });
@@ -536,7 +546,7 @@ test('AC-LINE-403: the shared save button persists changed admin notice without 
   assert.equal(stored.moduleLine.booking.notifications.admin.channelId,'2012905117');
   assert.equal(admin.elements.channelAccessToken.value,'','token must be cleared after success');
   assert.equal(admin.querySelector('button[type=button]').disabled,false,'test immediately enabled after persistent save');
-  d.querySelector('#merchant-businessLineSharedForm button[type=button]').click();
+  d.querySelector('[data-business-line-shared] [data-shared-actions] button[type=button]').click();
   // The Login LIFF was intentionally unchanged, so its value alone is not
   // evidence that the asynchronous authoritative reload has finished.
   await until(()=>calls.filter(c=>c.action==='platform.application.bootstrap').length===2
@@ -577,4 +587,38 @@ test('AC-LINE-404: a scoped notice-only SQL update commits without changing a le
     "select count(*)::int n from platform_private.audit_events where tenant_id=$1 and action='NOTIFICATION_ROUTE_UPDATED'",[t.id]
   )).rows[0].n,1,'the repeated notice-only request cannot duplicate the save');
  }finally{await h.db.close();}
+});
+
+test('AC-LINE-405: an unexpected owner conflict reports precise scoped guidance without changing Login',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notice-conflict',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  const original={id:'11111111-1111-4111-8111-111111111111',slug:'notice-conflict',status:'active',version:4,
+   features:{...features,booking:true},line:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2012905116'}}}}};
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2010791619-live'}})};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:original},request:async(action,payload)=>{
+   calls.push({action,payload});
+   if(action==='platform.notifications.save')
+    throw Object.assign(Error('此 Messaging API Channel 已綁定其他商家。'),{code:'LINE_CHANNEL_IN_USE'});
+   return {tenant:original};
+  }});
+  const form=d.querySelector('#merchant-businessLineSharedForm');
+  const admin=d.querySelector('#merchant-notification-booking-admin');
+  admin.elements.messagingChannelId.value='2012685235';
+  admin.elements.messagingChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  admin.elements.channelAccessToken.value='synthetic-shared-channel-token-123456789';
+  admin.elements.channelAccessToken.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(form.elements.adminLiffId.value,original.line.adminLiffId);
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>d.querySelector('[data-business-line-shared] [role=status]').textContent.includes('管理員通知的純推播通道允許共用'));
+  assert.deepEqual(calls.map(call=>call.action),['platform.notifications.save']);
+  assert.equal(calls[0].payload.messagingChannelId,'2012685235');
+  assert.equal(calls[0].payload.feature,'booking');
+  assert.equal(calls[0].payload.purpose,'admin');
+  assert.equal(calls[0].payload.expectedVersion,original.version);
+  assert.equal(form.elements.adminLiffId.value,original.line.adminLiffId);
+  assert.equal(d.querySelectorAll('[data-shared-actions] button[type=submit]').length,1);
+ }finally{dom.window.close();}
 });

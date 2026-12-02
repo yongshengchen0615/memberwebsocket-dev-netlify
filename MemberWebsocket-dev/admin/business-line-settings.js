@@ -183,10 +183,15 @@
       addField(form,'adminChannelId',businessLogin.adminChannelId);
       const status=node('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const save=node('button','一起儲存登入與管理員通知設定','button button-dark');
-      save.type='submit';
+      save.type='submit';save.setAttribute('form',form.id);
       const reload=node('button','載入最新共用登入設定','button button-outline');reload.type='button';
-      form.append(save,reload,status);section.append(form);
-      shared={section,form,status,save,reload,pending:null,dirty:new Set(),derived:new Set()};
+      const actions=node('div','','business-shared-actions');
+      actions.dataset.sharedActions='true';
+      actions.setAttribute('role','group');
+      actions.setAttribute('aria-label','商家共用登入與管理員通知操作');
+      actions.append(save,reload);
+      form.append(status);section.append(form,actions);
+      shared={section,form,status,save,reload,actions,pending:null,dirty:new Set(),derived:new Set()};
       reload.onclick=()=>{if(saving || pendingOperation())return;
         shared.dirty.clear();shared.derived.clear();void load(true);};
       form.addEventListener('input',event=>{
@@ -205,7 +210,7 @@
         const panel=node('div','','business-shared-admin-notifications');
         panel.dataset.sharedAdminNotifications='true';
         panel.append(node('h3','管理員接收通知'),
-          node('p','管理員通知與共用登入顯示在同一區塊，儲存與驗證分開執行。修改通知 Channel 不會更改登入 Channel；原 Token 已加密保存，未更換 Channel 可留空保留。'));
+          node('p','管理員通知由下方輸入的 LINE 官方帳號 Messaging API Channel 發送，與商家管理端 LIFF／登入 Channel 獨立。可指定與櫃檯或其他商家相同的官方帳號作為「僅推播」通道，不接管對方 Webhook。管理員須已加入該官方帳號，且其 LINE User ID 必須可被此通道識別；跨 Provider 需要另外完成收件人綁定。已儲存 Token 不回填，同一通知 Channel 可留空保留。'));
         shared.section.append(panel);shared.adminNotice=panel;
       }
       if(adminRoute.form.parentElement!==shared.adminNotice)
@@ -213,6 +218,9 @@
     }else if(shared.adminNotice){
       shared.adminNotice.remove();shared.adminNotice=null;
     }
+    // Keep the shared form valid: its single submit belongs to the footer
+    // via form=, rather than nesting it inside the admin notification form.
+    if(shared.section.lastElementChild!==shared.actions)shared.section.append(shared.actions);
     updateShared();
   }
   function validForm(form) {
@@ -363,7 +371,7 @@
       adapter?.onUpdate?.(tenant);
       for(const view of views.values())update(view);
       updateShared();
-      shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變。';
+      shared.status.textContent='已儲存並從伺服器核對最新設定；管理端原 LINE 登入身分維持不變，管理員通知依所選 Messaging API Channel 推播。';
     }catch(error){
       if(epoch!==generation)return;
       const explanation=error.uncertain
@@ -371,7 +379,10 @@
         : shared?.pending?.noticeOnly
           ? '管理員通知儲存被拒絕；既有登入資料未變更。'
           : '儲存被拒絕，登入與管理員通知設定均未更新。';
-      shared.status.textContent=explanation+' '+error.message;
+      const channelAdvice=error.code==='LINE_CHANNEL_IN_USE'
+        ? ' 目前資料與其他商家的 Channel 所有權衝突。管理員通知的純推播通道允許共用，但登入、會員通知或其他接收 Webhook 的設定仍須使用本商家授權的 Channel；請確認本次提交的欄位與後端版本。'
+        : '';
+      shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
       if(!error.uncertain)shared.pending=null;
       if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();

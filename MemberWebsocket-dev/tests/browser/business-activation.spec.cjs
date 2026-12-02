@@ -99,7 +99,9 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await expect(sharedLogin.locator('[name=adminLiffId]')).toHaveValue(fields.adminLiffId);
   await expect(sharedLogin.locator('[name=adminLiffId]')).not.toHaveAttribute('readonly','');
   await expect(sharedLogin.locator('[name=adminChannelId]')).not.toHaveAttribute('readonly','');
-  await expect(sharedLogin.getByRole('button',{name:'一起儲存登入與管理員通知設定'})).toBeEnabled();
+  const sharedSubmit=manager.locator('[data-business-line-shared] [data-shared-actions]').getByRole('button',{name:'一起儲存登入與管理員通知設定'});
+  await expect(sharedSubmit).toBeEnabled();
+  await expect(sharedSubmit).toHaveAttribute('form',await sharedLogin.getAttribute('id'));
   await expect(memberLine.locator('[name=channelAccessToken]')).toHaveCount(0);
   await expect(memberSection.locator('#notification-membership-member [name=channelAccessToken]')).toHaveCount(1);
   expect((await h.db.query('select module_line from platform_private.tenants')).rows[0].module_line.points).toBeUndefined();
