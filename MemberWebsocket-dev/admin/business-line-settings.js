@@ -183,10 +183,15 @@
       addField(form,'adminChannelId',businessLogin.adminChannelId);
       const status=node('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const save=node('button','一起儲存登入與管理員通知設定','button button-dark');
-      save.type='submit';
+      save.type='submit';save.setAttribute('form',form.id);
       const reload=node('button','載入最新共用登入設定','button button-outline');reload.type='button';
-      form.append(save,reload,status);section.append(form);
-      shared={section,form,status,save,reload,pending:null,dirty:new Set(),derived:new Set()};
+      const actions=node('div','','business-shared-actions');
+      actions.dataset.sharedActions='true';
+      actions.setAttribute('role','group');
+      actions.setAttribute('aria-label','商家共用登入與管理員通知操作');
+      actions.append(save,reload);
+      form.append(status);section.append(form,actions);
+      shared={section,form,status,save,reload,actions,pending:null,dirty:new Set(),derived:new Set()};
       reload.onclick=()=>{if(saving || pendingOperation())return;
         shared.dirty.clear();shared.derived.clear();void load(true);};
       form.addEventListener('input',event=>{
@@ -213,6 +218,9 @@
     }else if(shared.adminNotice){
       shared.adminNotice.remove();shared.adminNotice=null;
     }
+    // Keep the shared form valid: its single submit belongs to the footer
+    // via form=, rather than nesting it inside the admin notification form.
+    if(shared.section.lastElementChild!==shared.actions)shared.section.append(shared.actions);
     updateShared();
   }
   function validForm(form) {
@@ -371,7 +379,10 @@
         : shared?.pending?.noticeOnly
           ? '管理員通知儲存被拒絕；既有登入資料未變更。'
           : '儲存被拒絕，登入與管理員通知設定均未更新。';
-      shared.status.textContent=explanation+' '+error.message;
+      const channelAdvice=error.code==='LINE_CHANNEL_IN_USE'
+        ? ' 此 Channel 已由其他商家使用。管理員通知目前不能直接共用其他商家或櫃檯的 Messaging API Channel；請使用本商家獨立的通知 Channel。跨商家共用須另外建立僅發送的授權與收件人驗證。'
+        : '';
+      shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
       if(!error.uncertain)shared.pending=null;
       if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();
