@@ -127,7 +127,7 @@ test('merchant encryption key is resolved before writing encrypted LINE secrets'
  const h=await fixture();try{
   const tenant=await approve(h),{createPlatformHandler}=await shared('platform-handler.mjs');
   let resolved=false;
-  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,verifyIdentity:async()=>({lineUserId:manager,displayName:'manager'}),encryptionKey:async()=>{await Promise.resolve();resolved=true;return key;}});
+  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,verifyIdentity:async()=>({lineUserId:manager,displayName:'manager',issuedAtMs:Date.now()-1000}),encryptionKey:async()=>{await Promise.resolve();resolved=true;return key;}});
   const res=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({action:'platform.line.save',expectedVersion:1,requestId:crypto.randomUUID(),line:approvedLine(h),credentials:h.tenant.credentials,idToken:'token'})}));
   assert.equal(res.status,200);assert.equal(resolved,true);
   const cipher=(await h.db.query('select envelope from platform_private.tenant_secrets')).rows[0].envelope;
