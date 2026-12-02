@@ -17,9 +17,9 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <link rel="stylesheet" href="./business-line-settings.css?v=line-visible-20261117-1-shared-footer-20261202-1">
-  <script src="./business-line-settings.js?v=line-visible-20261117-1-tenant-liff-20261119-1-frontdesk-20261119-1&sync=20261119-2-shared-login-edit-20261201-1-admin-notice-1-atomic-20261202-1-scoped-20261202-2-notice-reconcile-20261202-3-shared-footer-20261202-1" defer></script>
+  <script src="./business-line-settings.js?v=line-visible-20261117-1-tenant-liff-20261119-1-frontdesk-20261119-1&sync=20261119-2-shared-login-edit-20261201-1-admin-notice-1-atomic-20261202-1-scoped-20261202-2-notice-reconcile-20261202-3-shared-footer-20261202-1-merchant-entry-20261202-1" defer></script>
   <script src="../platform/expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <script src="../platform/app.js?v=merchant-expiry-readonly-20261101-1-frontdesk-20261119-1&sync=20261119-2&loading=20261124-1" defer></script>
+  <script src="../platform/app.js?v=merchant-expiry-readonly-20261101-1-frontdesk-20261119-1&sync=20261119-2&loading=20261124-1-merchant-entry-20261202-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -178,6 +178,7 @@
       </nav>
       <div id="merchantOverviewPanel" role="tabpanel" aria-labelledby="merchantOverviewTab">
       <p id="merchantInfo"></p>
+      <div id="merchantSharedLineSettings" data-line-shared-content aria-label="本商家共用登入與管理員通知設定"></div>
       <form id="merchantTitleForm" class="setup-checklist" aria-label="用戶端網頁抬頭設定">
         <h3>用戶端網頁抬頭</h3>
         <p class="hint">所有已核准的用戶端共用這個名稱；只修改瀏覽器分頁標題，不影響商家名稱、LINE 設定或會員資料。</p>
@@ -217,7 +218,7 @@
       <div id="merchantFeatures" class="tenant-features"></div>
       </div>
       <section id="merchantLineSettingsPanel" role="tabpanel" aria-labelledby="merchantLineSettingsTab" hidden>
-      <h3>LINE 設定</h3><p class="hint">選擇功能，先設定 LINE 入口；需要通知時，在各接收用途直接輸入官方帳號的 Messaging API Channel ID 與 Access Token。已儲存的設定會繼續沿用。</p>
+      <h3>LINE 設定</h3><p class="hint">本頁只設定各功能的 LIFF 入口與會員通知；共用管理端登入及管理員接收通知請返回「商家總覽」統一設定。已儲存的設定會繼續沿用。</p>
       <section id="merchantSimpleLine" hidden aria-label="逐功能 LINE 簡易設定">
         <nav data-line-feature-nav class="business-line-feature-nav" role="tablist" aria-label="已核准功能的 LINE 設定"></nav>
         <div data-line-feature-content></div>
