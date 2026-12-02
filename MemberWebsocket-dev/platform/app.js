@@ -1371,7 +1371,7 @@
           latestMine=data;
           if(el('merchantSyncStatus'))el('merchantSyncStatus').textContent='偵測到較新的已儲存設定。你的草稿已保留；儲存前請載入最新設定，避免覆蓋。';
           if(el('reloadMerchantSettings'))el('reloadMerchantSettings').hidden=false;
-        }else renderMine(data);
+        }else {renderMine(data);if(typeof syncAssignedAdminLine==='function')void syncAssignedAdminLine();}
       }
       el('platformStatus').textContent=data.application?.status==='pending'?'申請已送出，等待總管理員審核。':'已更新目前的功能權限。';
     }catch(error){el('platformStatus').textContent=error.message;}
@@ -1379,7 +1379,7 @@
   }
   el('refreshApplication')?.addEventListener('click',()=>void refreshMine());
   el('reloadMerchantSettings')?.addEventListener('click',()=>{
-    if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？'))renderMine(latestMine);
+    if(latestMine&&window.confirm('捨棄尚未儲存的設定，載入最新版本？')){renderMine(latestMine);void syncAssignedAdminLine();}
   });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
   window.addEventListener('online',()=>{if(!document.hidden){if(merchantEntry)void refreshMine();else void refreshRoot();}});
