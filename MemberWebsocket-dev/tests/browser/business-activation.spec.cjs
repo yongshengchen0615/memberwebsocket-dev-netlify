@@ -98,7 +98,7 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   // something the merchant admin can edit from a shared account form.
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();
-  await expect(memberSection.locator(':scope > [role=status]')).toContainText('請先在「管理端｜會員系統');
+  await expect(memberSection.locator(':scope > [role=status]')).toContainText('管理端登入由總管理員設定');
   const rootSave=await h.call({action:'platform.root.admin-line.save',
     tenantId:row.id,expectedVersion:row.version,requestId:crypto.randomUUID(),
     adminChannelId:'2010791619',notificationMode:'disabled',notificationChannelId:''},'root');
