@@ -7,6 +7,7 @@ create table if not exists platform_private.root_admin_line_assignments (
   assigned_at timestamptz not null default clock_timestamp(),
   confirmed_at timestamptz
 );
+create unique index if not exists root_admin_line_login_channel_unique on platform_private.root_admin_line_assignments(login_channel_id);
 alter table platform_private.root_admin_line_assignments enable row level security;
 revoke all on platform_private.root_admin_line_assignments from public, anon, authenticated;
 
@@ -25,7 +26,7 @@ begin
  if p_tenant_id is null or p_request_id is null or p_expected_version is null or p_expected_version < 1
    or p_payload_hash is null or p_payload_hash !~ '^[a-f0-9]{64}$'
    or p_login_channel_id is null or p_login_channel_id !~ '^[0-9]{5,30}$'
-   or p_notification_mode not in ('custom','disabled')
+   or p_notification_mode is null or p_notification_mode not in ('custom','disabled')
    or (p_notification_mode = 'custom' and
       (p_notification_channel_id is null or p_notification_channel_id !~ '^[0-9]{5,30}$'))
    or (p_notification_mode = 'disabled' and
@@ -55,6 +56,16 @@ begin
       or existing_route.envelope is null
    then raise exception 'PLATFORM_CREDENTIALS_REQUIRED'; end if;
    p_envelope:=existing_route.envelope;
+ end if;
+ if exists(select 1 from platform_private.root_admin_line_assignments a
+   where a.login_channel_id=p_login_channel_id and a.tenant_id<>t.id)
+ then raise exception 'LINE_CHANNEL_IN_USE'; end if;
+ if p_notification_mode='custom' then
+   insert into platform_private.line_channel_owners(channel_id,tenant_id)
+   values(p_notification_channel_id,t.id)
+   on conflict(channel_id) do update set tenant_id=excluded.tenant_id
+     where platform_private.line_channel_owners.tenant_id=excluded.tenant_id;
+   if not found then raise exception 'LINE_CHANNEL_IN_USE'; end if;
  end if;
  insert into platform_private.root_admin_line_assignments
    (tenant_id, login_channel_id, assigned_by, assigned_at, confirmed_at)
