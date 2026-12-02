@@ -56,3 +56,49 @@ test('AC-RECIPIENT-SIMPLE-STANDALONE: verified delegated admin returns and auto-
  expect(await page.evaluate(()=>window.__done)).toBe(1);
  expect(errors).toEqual([]);
 });
+
+
+test('AC-RECIPIENT-SIMPLE-011: standalone admin reload retains unfinished recipient replacement proof',async({page})=>{
+ await page.addInitScript(()=>{
+  window.liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'synthetic-id-token'};
+  window.__opened='';
+  window.open=()=>({opener:null,location:{replace(url){window.__opened=url;}},close(){}});
+  window.__done=Number(sessionStorage.getItem('replacement-completed')||'0');
+  window.__proof=sessionStorage.getItem('replacement-proof')||'pending';
+  window.fetch=async(url,opt)=>{
+   if(url==='/config.json')return Response.json({
+    supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'
+   });
+   const body=JSON.parse(opt.body||'{}');
+   switch(body.action){
+    case 'platform.notification-recipient.status':return Response.json({ok:true,data:{bound:true}});
+    case 'platform.notification-recipient.begin':return Response.json({ok:true,data:{
+     challenge:'12345678-1234-4234-8234-123456789abc',expiresInSeconds:300,
+     loginUrl:'https://liff.line.me/2099999999-test/?challenge=12345678-1234-4234-8234-123456789abc'
+    }});
+    case 'platform.notification-recipient.progress':return Response.json({ok:true,data:{state:window.__proof}});
+    case 'platform.notification-recipient.finish':{
+     window.__done++;sessionStorage.setItem('replacement-completed',String(window.__done));
+     return Response.json({ok:true,data:{bound:true}});
+    }
+    default:throw Error('Unexpected '+body.action);
+   }
+  };
+ });
+ await page.goto(base+'/?business=demo-merchant&liffId=2010791619-test');
+ await page.addScriptTag({url:base+'/self.js'});
+ await expect(page.locator('#bindingStatus')).toContainText('已驗證並生效');
+ await page.getByRole('button',{name:'開始綁定通知 LINE'}).click();
+ await expect(page.locator('#bindingCountdown')).toBeVisible();
+ await page.reload();
+ await page.addScriptTag({url:base+'/self.js'});
+ await expect(page.locator('#bindingStatus')).toContainText('舊通知 LINE 仍有效');
+ expect(await page.evaluate(()=>sessionStorage.getItem('merchant-admin-recipient-challenge:self:demo-merchant'))).toMatch(/^[a-f0-9-]{36}$/);
+ await page.evaluate(()=>{
+  window.__proof='verified';
+  sessionStorage.setItem('replacement-proof','verified');
+  window.dispatchEvent(new Event('focus'));
+ });
+ await expect(page.locator('#bindingStatus')).toContainText('自動綁定成功');
+ expect(await page.evaluate(()=>window.__done)).toBe(1);
+});
