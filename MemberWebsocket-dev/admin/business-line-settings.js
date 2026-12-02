@@ -180,20 +180,13 @@
     // Merchant operations only contain feature LIFF settings; the central account
     // page owns shared Login and administrator notification configuration.
     if(adapter?.centralizedSharedSettings){
+      // Root-managed admin Login and Messaging channels have no merchant editor.
+      // Keep feature-specific *member* LIFF/notifications; the separate
+      // merchant notice panel owns recipient verification and send-test only.
       if(shared){shared.section.remove();shared=null;}
       const adminNotice=views.get('booking')?.routes?.get('admin');
       if(adminNotice)adminNotice.form.hidden=true;
-      let shortcut=container.querySelector('[data-merchant-shared-shortcut]');
-      if(!shortcut){
-        shortcut=node('p','','business-line-summary');
-        shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','在「管理端｜會員系統」集中設定共用登入與管理員通知');
-        anchor.className='business-shared-entry-link';
-        // The account-level /admin/ hub must not inherit the active business query.
-        anchor.dataset.businessSwitch='true';
-        shortcut.append(anchor);container.prepend(shortcut);
-      }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      container.querySelector('[data-merchant-shared-shortcut]')?.remove();
       return;
     }
     if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
