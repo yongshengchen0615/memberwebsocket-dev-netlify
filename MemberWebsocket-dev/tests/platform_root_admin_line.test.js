@@ -70,3 +70,83 @@ test('AC-006: root management does not require or change merchant LINE identity 
  assert.equal(res.status,403);
  assert.ok(f.calls.every(c=>!['platform_save_my_line','platform_save_shared_login_for_merchant'].includes(c.name)));
 });
+
+test('AC-003/006: real AES-GCM envelope is sent only to root RPC, while staged Channel leaves the live Login unchanged',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const calls=[];
+ const id='00000000-0000-4000-8000-000000000111';
+ const existing={
+  id,name:'測試商家',slug:'test-merchant',owner_line_user_id:'U'+'2'.repeat(32),
+  status:'active',version:7,expires_at:null,credentials_configured:false,
+  line_config:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},
+  module_line:{},features:{booking:true,membership:true,points:false,events:false,
+   calendar:false,integrations:false,testing:false,usage:false,frontdesk:false}
+ };
+ const key=Buffer.alloc(32,42).toString('base64');
+ let sealed=null;
+ const db={rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_list_tenants')return {data:[existing]};
+  if(name==='platform_root_configure_admin_line'){
+    sealed=args.p_envelope;
+    assert.equal(args.p_tenant_id,id);
+    assert.equal(args.p_login_channel_id,'2012905119');
+    assert.equal(args.p_notification_channel_id,'2999999999');
+    assert.ok(sealed?.iv&&sealed?.data);
+    assert.ok(!JSON.stringify(sealed).includes('secret-token'));
+    return {data:{...existing,version:8}};
+  }
+  assert.fail('unexpected rpc: '+name);
+ }};
+ const handler=createPlatformHandler({
+  db,verifyIdentity:async()=>({lineUserId:'U'+'1'.repeat(32),
+   displayName:'root',issuedAtMs:Date.now()-1000}),
+  allowedOrigins:new Set(),encryptionKey:async()=>key,
+  fetchImpl:async(url)=>{assert.equal(url,'https://api.line.me/v2/oauth/verify');
+   return Response.json({client_id:'2999999999',expires_in:3600});}
+ });
+ const credential='secret-token-that-is-long-enough';
+ const response=await handler(new Request('https://local.test',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'platform.root.admin-line.save',idToken:'test',
+   tenantId:id,requestId:'00000000-0000-4000-8000-000000000112',
+   expectedVersion:7,adminChannelId:'2012905119',
+   notificationMode:'custom',notificationChannelId:'2999999999',channelAccessToken:credential})
+ }));
+ const data=await response.json();
+ assert.equal(response.status,200,JSON.stringify(data));
+ assert.equal(data.data.tenant.line.adminChannelId,'2010791619','staging must not switch live Login');
+ assert.ok(!JSON.stringify(data).includes(credential));
+ assert.ok(!JSON.stringify(data).includes(sealed.data));
+ assert.equal(calls.filter(c=>c.name==='platform_root_configure_admin_line').length,1);
+ const {openCredentials}=await import('../supabase/functions/_shared/platform-crypto.mjs');
+ assert.deepEqual(await openCredentials(id+':booking:notify:admin',sealed,key),{channelAccessToken:credential});
+});
+
+test('AC-003 negative: LINE token for another Messaging Channel never reaches a privileged write',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const id='00000000-0000-4000-8000-000000000111';
+ const calls=[];
+ const handler=createPlatformHandler({
+  db:{rpc:async(name,args)=>{calls.push(name);
+   if(name==='consume_api_rate_limit')return {data:true};
+   if(name==='platform_list_tenants')return {data:[{id,version:1,features:{booking:true},
+    line_config:{adminChannelId:'2010791619'},module_line:{}}]};
+   assert.fail('unexpected privileged write '+name);
+  }},
+  verifyIdentity:async()=>({lineUserId:'U'+'1'.repeat(32),issuedAtMs:Date.now()-1000}),
+  allowedOrigins:new Set(),encryptionKey:async()=>Buffer.alloc(32,42).toString('base64'),
+  fetchImpl:async()=>Response.json({client_id:'different-channel',expires_in:3600})
+ });
+ const response=await handler(new Request('https://local.test',{method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'platform.root.admin-line.save',idToken:'test',tenantId:id,
+   requestId:'00000000-0000-4000-8000-000000000112',expectedVersion:1,
+   adminChannelId:'2012905119',notificationMode:'custom',notificationChannelId:'2999999999',
+   channelAccessToken:'secret-token-that-is-long-enough'})
+ }));
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error.code,'LINE_NOTIFICATION_INVALID');
+ assert.ok(!calls.includes('platform_root_configure_admin_line'));
+});
