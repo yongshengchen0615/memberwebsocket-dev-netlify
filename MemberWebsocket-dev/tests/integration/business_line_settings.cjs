@@ -344,12 +344,18 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,2,'invalid pairing cannot write');
   assert.match(section.textContent,/登入欄位未通過/);
-  // A matched merchant Channel is permitted and confirmed by server readback.
+  // A valid cross-Channel write receives an authoritative committed response,
+  // then requires re-login rather than attempting bootstrap with a stale token.
   shared.elements.adminLiffId.value='2099999999-new';
   shared.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  const bootstrapBefore=calls.filter(call=>call.action==='platform.application.bootstrap').length;
   shared.dispatchEvent(new w.Event('submit',{cancelable:true}));
   await until(()=>current.line.adminChannelId==='2099999999'
-    && section.textContent.includes('伺服器核對最新設定'));
+    && section.textContent.includes('請使用新 LIFF 重新登入'));
+  assert.equal(calls.filter(call=>call.action==='platform.application.bootstrap').length,bootstrapBefore,
+    'cross-Channel save must not reuse a revoked audience for bootstrap');
+  assert.equal(section.querySelector('a[href^="https://liff.line.me/"]').href,
+    'https://liff.line.me/2099999999-new/?business=shared-ui');
   assert.equal(calls.filter(call=>call.action==='platform.shared-login.save').length,3);
   const crossChannelSave=calls.filter(call=>call.action==='platform.shared-login.save').at(-1);
   assert.deepEqual(crossChannelSave.line,{adminChannelId:'2099999999',adminLiffId:'2099999999-new'});
