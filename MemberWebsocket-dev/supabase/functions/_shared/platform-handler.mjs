@@ -149,7 +149,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
@@ -408,15 +408,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
       if (body.action === 'platform.application.bootstrap') {
+        return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...await mine()}});
+      }
+      if(body.action==='platform.assigned-liff.get'){
         const workspace=await mine();
-        if(!workspace.tenant)return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
+        if(workspace.application?.status!=='approved'||!workspace.tenant)
+          throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','商家尚未核准。');
         const assigned=await db.rpc('platform_my_admin_line_assignment',{
-          p_actor:actor,p_tenant_id:workspace.tenant.id,
-          p_issued_at:new Date(identity.issuedAtMs).toISOString()
+          p_actor:actor,p_tenant_id:workspace.tenant.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()
         });
         if(assigned.error)throw databaseError(assigned.error);
-        return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace,
-          adminLineAssignment:assigned.data??null}});
+        return json({ok:true,data:{assignment:assigned.data||null}});
       }
       if(body.action==='platform.assigned-liff.confirm'){
         if(!uuid.test(body.requestId||'') || !Number.isSafeInteger(body.expectedVersion)
@@ -808,19 +810,21 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{qualification:result.data}});
       }
       if (body.action === 'platform.bootstrap') {
-        const [tenants,applications,assignments] = await Promise.all([
+        const [tenants,applications] = await Promise.all([
           db.rpc('platform_list_tenants',{p_actor:actor}),
           db.rpc('platform_list_applications',{p_actor:actor}),
-          db.rpc('platform_root_admin_line_assignments',{p_actor:actor}),
         ]);
         if (tenants.error) throw databaseError(tenants.error);
         if (applications.error) throw databaseError(applications.error);
-        if (assignments.error) throw databaseError(assignments.error);
         return json({ok:true,data:{profile:{displayName:identity.displayName},
-          adminLineAssignments:assignments.data||[],
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),
           applications:(applications.data || []).map(application => ({...merchantResponse(application),
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
+      }
+      if(body.action==='platform.root.admin-line.assignments'){
+        const result=await db.rpc('platform_root_admin_line_assignments',{p_actor:actor});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{assignments:result.data||[]}});
       }
       if (body.action === 'platform.root.admin-line.save') {
         if(!uuid.test(body.tenantId||'') || !uuid.test(body.requestId||'')
