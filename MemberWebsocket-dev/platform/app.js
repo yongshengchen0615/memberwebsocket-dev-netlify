@@ -290,13 +290,13 @@
     el('rootLineSave').disabled=false;el('rootLineSave').textContent='儲存登入與通知配置';
     rootLineDialog.showModal();
   }
-  rootLineForm.addEventListener('input',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
-  rootLineForm.addEventListener('change',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
-  el('rootLineCopyEndpoint').addEventListener('click',async()=>{
+  rootLineForm?.addEventListener('input',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
+  rootLineForm?.addEventListener('change',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
+  el('rootLineCopyEndpoint')?.addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(el('rootLineEndpoint').value);el('rootLineMessage').textContent='Endpoint URL 已複製。';}
     catch{el('rootLineMessage').textContent='無法自動複製，請手動複製上方網址。';}
   });
-  rootLineForm.addEventListener('submit',async event=>{
+  rootLineForm?.addEventListener('submit',async event=>{
     event.preventDefault();
     if(rootLineBusy||!rootLineTenant)return;
     if(!rootLinePending&&!rootLineForm.reportValidity())return;
@@ -326,8 +326,8 @@
       el('rootLineSave').textContent=rootLinePending?'重試相同儲存操作':'儲存登入與通知配置';
     }
   });
-  el('rootLineCancel').addEventListener('click',()=>{if(!rootLineBusy&&!rootLinePending)rootLineDialog.close();});
-  rootLineDialog.addEventListener('cancel',event=>{if(rootLineBusy||rootLinePending)event.preventDefault();});
+  el('rootLineCancel')?.addEventListener('click',()=>{if(!rootLineBusy&&!rootLinePending)rootLineDialog.close();});
+  rootLineDialog?.addEventListener('cancel',event=>{if(rootLineBusy||rootLinePending)event.preventDefault();});
   const expiryDialog=el('expiryDialog'),expiryForm=el('expiryForm');
   const expiryTerm=window.PlatformExpiryTerm;
   let expiryTenant=null,expiryPending=null,expiryBusy=false;
