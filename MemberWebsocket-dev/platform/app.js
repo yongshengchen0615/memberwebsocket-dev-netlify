@@ -882,7 +882,7 @@
     const tenant=state.merchant;
     const granted=Object.keys(featureLiffNames).some(key=>tenant?.features?.[key]===true);
     merchantWorkspaceTab=requested==='line'&&granted?'line':'overview';
-    if(requested==='line'&&new URLSearchParams(location.search).get('settings')==='shared'){
+    if(requested==='line' && typeof location!=='undefined' && typeof URLSearchParams!=='undefined' && new URLSearchParams(location.search).get('settings')==='shared'){
       const url=new URL(location.href);url.searchParams.delete('settings');
       history.replaceState(history.state,'',url.href);
     }
