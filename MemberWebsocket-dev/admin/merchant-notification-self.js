@@ -54,7 +54,8 @@ async function refresh(){
  if(busy)return;locked(true);
  try{
   const v=await request('platform.notification-recipient.status');
-  if(v.bound){setCode('');link.hidden=true;update('通知收件者已驗證並生效。');tick();}
+  if(v.bound && !getCode()){link.hidden=true;update('通知收件者已驗證並生效。');tick();}
+  else if(v.bound && getCode()){update('舊通知 LINE 仍有效。新通知帳號驗證完成後會自動取代，請繼續完成驗證。');scheduleCheck(1000);}
   else if(getCode()){update('等待通知 LINE 頁面完成驗證，返回這裡會自動綁定。');scheduleCheck(1000);}
   else update('尚未綁定。點「開始綁定通知 LINE」即可驗證。');
  }
