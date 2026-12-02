@@ -163,6 +163,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     }
 
     // Never accept caller-provided recipient, message, channel or token for actual delivery.
+    // Replicate new owner-admin notices to approved, independently bound
+    // notification-only managers before claiming the durable outbox.
+    // Repeating a wake is idempotent due to the existing unique event/recipient key.
+    const fanout=await db.rpc('platform_notification_admin_fanout');
+    if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
     const claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
     const jobs = claim.data || [];
@@ -251,6 +256,23 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           }
         }
 
+
+        let verifiedAdminRecipient: string | null = null;
+        if (job.channel === 'admin') {
+          // Private queue stores the management identity, not the OA recipient.
+          // Never send to that identity unless its current merchant-specific
+          // LINE notification binding is independently authenticated.
+          const bound = await db.rpc('platform_notification_delivery_recipient', {p_actor:job.recipient});
+          if (bound.error) { failed++; return; }
+          if (!/^U[0-9a-f]{32}$/.test(bound.data?.recipientId || '')) {
+            const dropped = await db.from('notice_outbox')
+              .update({status:'skipped',last_error:'ADMIN_RECIPIENT_UNBOUND_OR_REVOKED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if(dropped.error||dropped.data?.length!==1)failed++;else skipped++;
+            return;
+          }
+          verifiedAdminRecipient=bound.data.recipientId;
+        }
         const token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : job.channel === 'frontdesk' ? config.data.LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
         let deliveryJob = {
           ...(memberPendingDetails ? { ...job, message_text: `${job.message_text}\n\n${memberPendingDetails}` } : job),
@@ -332,7 +354,9 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
         }
-        const result = await deliver(deliveryJob, token || '');
+        const result = await deliver(verifiedAdminRecipient
+          ? {...deliveryJob,recipient:verifiedAdminRecipient}
+          : deliveryJob, token || '');
         const finish = await db.rpc('finish_booking_notification', {
           p_id: job.id, p_attempt: job.attempt_count, p_accepted: result.accepted,
           p_retryable: result.retryable, p_status: result.status, p_line_request_id: result.lineRequestId,
