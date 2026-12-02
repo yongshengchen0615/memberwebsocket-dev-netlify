@@ -29,6 +29,10 @@ JWT audience hint 只選擇伺服器已核准的候選 Channel；LINE 官方 ver
 
 完整執行原三條 CI：MemberWebsocket Dev、Netlify build、Ticket Policy UI。整合後必須重跑 PostgreSQL 17、全部 DOM/SQL、643 個瀏覽器案例、Edge typecheck／邏輯、依賴稽核、建置與部署後唯讀驗證；實際案例數與最終 SHA 以 CI 為準，不預填通過。
 
+整合候選 `c87d614961ce717c3ee77766a19fcaebab6d40f9` 的送審前實際檢查：應用與 scripts 2,611 pass / 0 fail / 0 skip；重點安全／商家路由 174 pass / 0 fail / 0 skip；商家 LINE DOM 23 pass / 0 fail / 0 skip；notification-settings 與 booking-connection-transport Chromium 共 8 pass / 0 fail。原始瀏覽器執行首次因重啟環境缺少 Chromium 執行檔而受阻，重新安裝相同 Playwright 1.56.1 的 Chromium 後重跑成功，沒有改測試、重試或 timeout。正式測試模式 build exit 0，timer gate 0 新增 timer。最終提交仍以完整 CI 為準。
+
+效能重跑以實際線上來源 #612 `76c7cdf8ce830d9efc29eac27453691254a999cb` 作 baseline，整合候選作 candidate：相同 claims、同一 Node、交替順序各 30 批；concurrency 2 的 provider calls 60→30，concurrency 20 為 600→30。仍只代表重疊驗證的呼叫減少 50%／95%，不代表整站延遲或真實 LINE 速度。原始樣本、時間、候選 verifier SHA256 與限制見 [live-baseline-benchmark.json](live-baseline-benchmark.json)。
+
 #612 的既有 migration `20261202130000_merchant_admin_liff_channel_switch.sql` 為 CREATE OR REPLACE 同名 RPC 與 service-role-only GRANT，沒有批次變更會員或商家資料。沿用發布 ledger / checksum 去重，實際套用項目於發布證據查核；不自行重播整個 SQL 目錄。
 
 真實 LINE 正向登入仍需授權測試帳號；未執行不計為通過。使用者本輪已授權測試部署，將分開交付「已部署」與「真人登入驗收」狀態。
