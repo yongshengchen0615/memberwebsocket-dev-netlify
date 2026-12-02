@@ -21,7 +21,8 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     '20261202044500_scoped_atomic_shared_login_admin_notification.sql',
     '20261202234001_platform_root_admin_line_assignment.sql',
     '20261202234002_platform_root_login_channel_ownership.sql',
-    '20261202234003_platform_root_admin_assignment_service_grants.sql'
+    '20261202234003_platform_root_admin_assignment_service_grants.sql',
+    '20261202235251_merchant_owned_admin_line_settings.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');

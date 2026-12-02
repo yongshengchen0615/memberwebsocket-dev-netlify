@@ -52,7 +52,7 @@ test('AC-CONFIG-002: unrelated public config transport errors stay fail-closed',
 
 // Run in a separate process: an observer loop starves even in-process test timers.
 if (!process.argv.includes('--fixture')) {
-  for (const mode of ['early', 'late', 'forbidden', 'stale-business', 'stale-background-business', 'grant-drafts']) {
+  for (const mode of ['early', 'late', 'forbidden', 'merchant-identity', 'stale-business', 'stale-background-business', 'grant-drafts']) {
     test(`admin startup and fixed-ticket observers settle (${mode})`, () => {
       const result = spawnSync(process.execPath, [__filename, '--fixture', mode], {
         encoding: 'utf8', timeout: 5000,
@@ -77,7 +77,7 @@ async function runFixture(mode) {
     else throw error;
   });
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'admin/index.html'), 'utf8'), {
-    runScripts: 'outside-only', url: mode.startsWith('stale-')
+    runScripts: 'outside-only', url: mode === 'merchant-identity' ? 'https://example.test/admin/?business=own-merchant' : mode.startsWith('stale-')
       ? 'https://example.test/admin/?business=missing-merchant&feature=membership' +
         (mode === 'stale-background-business' ? '&e2eBackgroundRunner=1&e2eRunId=BG-missing' : '')
       : 'https://example.test/MemberWebsocket-dev/admin/', virtualConsole,
@@ -100,6 +100,7 @@ async function runFixture(mode) {
     return new Response(JSON.stringify({ ok: true, data: { templates: [] } }));
   };
   if (mode.startsWith('stale-')) w.BusinessContext = { slug: 'missing-merchant' };
+  if (mode === 'merchant-identity') w.BusinessContext = { slug: 'own-merchant' };
   if (mode === 'stale-background-business') {
     w.opener = { closed: false, MemberAdminE2EControl: {
       provideBackgroundSession: (runId) => ({ runId, idToken: 'fixture-token',
@@ -111,7 +112,7 @@ async function runFixture(mode) {
     bindDialogKeyboard() {},
     loadConfig: async () => {
       if (mode === 'stale-business') throw Object.assign(new Error('找不到商家入口。'), { code: 'BUSINESS_NOT_FOUND' });
-      return { supabaseUrl: 'https://fixture.supabase.co' };
+      return { supabaseUrl: 'https://fixture.supabase.co', ...(mode==='merchant-identity'?{productizedAdmin:true,business:'own-merchant'}:{}) };
     },
     signIn: async () => 'fixture-token',
     request: async () => {
@@ -120,6 +121,7 @@ async function runFixture(mode) {
         throw Object.assign(new Error('找不到商家入口。'), { code: 'BUSINESS_NOT_FOUND' });
       }
       if (mode === 'forbidden') throw Object.assign(new Error('Access denied'), { code: 'ADMIN_FORBIDDEN' });
+      if (mode === 'merchant-identity') throw Object.assign(new Error('你沒有此商家的管理權限。'), { code:'BUSINESS_ADMIN_REQUIRED',status:403 });
       return {
         profile: { displayName: 'Fixture Admin' }, role: 'Admin',
         ...(mode==='grant-drafts'?{features,business:{name:'Fixture',slug:'fixture'}}:{}),
@@ -166,6 +168,15 @@ async function runFixture(mode) {
     }
     assert.equal(el('loadingView').classList.contains('hidden'), true);
     assert.equal(el('app').getAttribute('aria-busy'), 'false');
+    if (mode === 'merchant-identity') {
+      assert.equal(subscriptions,0);assert.equal(w.document.documentElement.dataset.memberAdminReady,undefined);
+      assert.equal(el('adminView').classList.contains('hidden'),true);
+      const recovery=el('errorView').querySelector('[data-admin-login-recovery]');
+      assert.ok(recovery,'identity mismatch must expose the original login recovery entry');
+      assert.equal(recovery.getAttribute('href'),'/admin/?business=own-merchant&legacyAdminLogin=1');
+      assert.equal(el('errorView').querySelector('[data-admin-settings-recovery]').getAttribute('href'),'/admin/?settings=shared&merchant=own-merchant');
+      return;
+    }
     if (mode === 'forbidden') {
       assert.equal(el('adminView').classList.contains('hidden'), true);
       assert.equal(el('errorView').classList.contains('hidden'), false);

@@ -92,8 +92,8 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   const fields={memberChannelId:'2010787602',memberLiffId:'2010787602-member'};
   await expect(manager.locator('[data-business-line-shared]')).toHaveCount(0);
   const noticeEntry=manager.locator('[data-merchant-shared-shortcut] a');
-  await expect(noticeEntry).toHaveText('測試管理員接收通知');
-  await expect(noticeEntry).toHaveAttribute('href','/admin/?settings=notice&merchant='+row.slug);
+  await expect(noticeEntry).toHaveText('設定登入與管理員通知');
+  await expect(noticeEntry).toHaveAttribute('href','/admin/?settings=shared&merchant='+row.slug);
   // Common login and administrator notification are now root-owned, not
   // something the merchant admin can edit from a shared account form.
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);

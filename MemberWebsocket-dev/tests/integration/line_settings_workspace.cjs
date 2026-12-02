@@ -19,6 +19,46 @@ async function mount(h,tenant){
 }
 const fill=(h,form,name,value)=>{const input=form.elements.namedItem(name);assert.ok(input,name+' must exist in its feature form');input.value=value;input.dispatchEvent(new h.w.Event('input',{bubbles:true}));};
 
+test('AC-OWN-LINE-002: approved owner can change root-assigned LIFF and administrator notifications without changing ownership',async()=>{
+ const h=await fixture();try{
+  const a=await h.approve(owner,'own-line-edit',features);
+  const b=await h.approve(owner,'own-line-other',features);
+  const assigned=await h.call({action:'platform.root.admin-line.save',tenantId:a.id,expectedVersion:a.version,
+   requestId:crypto.randomUUID(),adminChannelId:'2012345678',notificationMode:'disabled'},'root');
+  assert.equal(assigned.status,200,JSON.stringify(assigned.body));
+  const saved=await h.call({action:'platform.shared-login-notification.save',business:a.slug,
+   expectedVersion:assigned.body.data.tenant.version,requestId:crypto.randomUUID(),
+   line:{adminChannelId:'2013456789',adminLiffId:'2013456789-own-admin'},
+   notification:{mode:'custom',messagingChannelId:'2010123456',channelAccessToken:'synthetic-notification-token-for-owner'}},'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  assert.equal(saved.body.data.tenant.line.adminLiffId,'2013456789-own-admin');
+  assert.equal(saved.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  assert.ok(!JSON.stringify(saved.body).includes('synthetic-notification-token-for-owner'));
+  const reloaded=await h.call({action:'platform.application.bootstrap',business:a.slug},'manager');
+  assert.equal(reloaded.body.data.tenant.line.adminLiffId,'2013456789-own-admin');
+  const notification=await h.call({action:'platform.notifications.save',business:a.slug,
+   expectedVersion:reloaded.body.data.tenant.version,requestId:crypto.randomUUID(),feature:'booking',purpose:'admin',mode:'disabled'},'manager');
+  assert.equal(notification.status,200,JSON.stringify(notification.body));
+  const untouched=(await h.db.query('select owner_line_user_id,line_config,version from platform_private.tenants where id=$1',[b.id])).rows[0];
+  assert.equal(untouched.owner_line_user_id,owner);assert.deepEqual(untouched.line_config,b.line_config);assert.equal(untouched.version,b.version);
+  assert.equal((await h.db.query('select owner_line_user_id from platform_private.tenants where id=$1',[a.id])).rows[0].owner_line_user_id,owner);
+  const assignment=(await h.db.query('select login_channel_id,confirmed_at from platform_private.root_admin_line_assignments where tenant_id=$1',[a.id])).rows[0];
+  assert.equal(assignment.login_channel_id,'2013456789');assert.ok(assignment.confirmed_at);
+  const reserved=await h.call({action:'platform.root.admin-line.save',tenantId:b.id,expectedVersion:b.version,
+   requestId:crypto.randomUUID(),adminChannelId:'2014567890',notificationMode:'disabled'},'root');
+  assert.equal(reserved.status,200);
+  const before=(await h.db.query('select line_config,module_line,version from platform_private.tenants where id=$1',[a.id])).rows[0];
+  const collision=await h.call({action:'platform.shared-login-notification.save',business:a.slug,
+   expectedVersion:before.version,requestId:crypto.randomUUID(),
+   line:{adminChannelId:'2014567890',adminLiffId:'2014567890-conflict'},notification:{mode:'disabled'}},'manager');
+  assert.equal(collision.status,409,JSON.stringify(collision.body));
+  assert.deepEqual((await h.db.query('select line_config,module_line,version from platform_private.tenants where id=$1',[a.id])).rows[0],before,'Channel collision rolls back Login and notification together');
+  const foreign=await h.call({action:'platform.shared-login.save',business:a.slug,expectedVersion:before.version,
+   requestId:crypto.randomUUID(),line:{adminChannelId:'2013456789',adminLiffId:'2013456789-stolen'}},'root');
+  assert.equal(foreign.status,403,'root identity does not inherit merchant owner editing rights');
+ }finally{await h.db.close();}
+});
+
 test('actual selected-merchant workspace saves LIFF-only feature without requiring shared Messaging or showing Webhook diagnostics',async()=>{
  const h=await fixture();let ui;try{
   const tenant=await h.approve(owner,'simple-workspace',features);
@@ -32,7 +72,7 @@ test('actual selected-merchant workspace saves LIFF-only feature without requiri
   fill(ui,form,'memberLiffId','https://liff.line.me/2010787602-member');
   assert.equal(ui.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login is not duplicated in merchant feature settings');
    assert.equal(ui.d.querySelector('[data-merchant-shared-shortcut] a')?.getAttribute('href'),
-     '/admin/?settings=notice&merchant='+tenant.slug,
+     '/admin/?settings=shared&merchant='+tenant.slug,
      'operation dashboard exposes only the scoped notification TEST shortcut, not shared Login settings');
    assert.ok(ui.d.querySelector('#merchantAdminNoticeTest [data-admin-notification-test]'),'merchant may inspect own notice test status');
    assert.equal(ui.d.querySelector('#merchantAdminNoticeTest [name=channelAccessToken]'),null,'test never renders notification secrets');

@@ -587,13 +587,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.application?.status !== 'approved' || !current) throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (!current.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家已停用或使用期限已到。');
         if (current.features?.[body.feature] !== true) throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
-        if(body.feature==='booking'&&body.purpose==='admin'){
-          const assigned=await db.rpc('platform_my_admin_line_assignment',{
-            p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
-          if(assigned.error)throw databaseError(assigned.error);
-          if(assigned.data)throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
-            '管理員通知由總管理員設定，一般管理員只能驗證收件者。');
-        }
         const hash = await payloadHash({feature:body.feature,purpose:body.purpose,mode:body.mode,expectedVersion:body.expectedVersion,
           channel:body.mode==='custom'?body.messagingChannelId:null,token:body.mode==='custom'?body.channelAccessToken:null});
         if(body.mode!=='disabled'){
@@ -657,12 +650,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || current.status!=='active' || current.expired
           || !workspace.application?.qualificationId)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放共用登入設定。');
-        const assigned=await db.rpc('platform_my_admin_line_assignment',{
-          p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
-        if(assigned.error)throw databaseError(assigned.error);
-        if(assigned.data)
-          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
-            '管理端登入與管理員通知由總管理員設定；請使用分配的 Endpoint 回填 LIFF ID。');
         const combined=body.action==='platform.shared-login-notification.save';
         let mode=null, channelId=null, envelope=null;
         if(combined){
@@ -717,15 +704,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
-        if(body.feature === undefined){
-          const assigned=await db.rpc('platform_my_admin_line_assignment',{
-            p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
-          if(assigned.error)throw databaseError(assigned.error);
-          if(assigned.data && (String(body.line?.adminChannelId??'')!==String(current.line?.adminChannelId??'')
-          ||String(body.line?.adminLiffId??'')!==String(current.line?.adminLiffId??'')))
-          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
-            '總管理員已管理此商家的管理端登入；一般管理員可維護會員功能，但不得改寫管理端 Login Channel 或 LIFF。');
-        }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
           if(!key || current.features[body.feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');

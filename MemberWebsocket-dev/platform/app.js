@@ -482,7 +482,7 @@
   function resetCentralMerchant(message='') {
     centralMerchantEpoch++;
     centralMerchantSlug='';centralMerchantTenant=null;
-    window.MerchantNotificationRecipients?.clear?.();
+    window.BusinessLineSettings?.clear();
     el('merchantCentralSharedLineSettings')?.replaceChildren();
     if(el('merchantUnifiedLineStatus'))el('merchantUnifiedLineStatus').textContent=message;
     if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value='';
@@ -510,9 +510,13 @@
       if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
       return;
     }
-    // Account-wide controls contain no editable Channel or Token fields.
+    if(centralMerchantSlug && window.BusinessLineSettings?.hasUnsaved?.()
+      && !window.confirm('目前商家有尚未儲存的 LINE 設定。確定放棄草稿並切換商家？')){
+      if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value=centralMerchantSlug;
+      return;
+    }
     if(!slug){
-      resetCentralMerchant('已取消選擇；此頁不會修改商家的 LINE 設定。');
+      resetCentralMerchant('已取消選擇商家；未儲存的草稿不會寫入任何商家。');
       try{const url=new URL(location.href);url.searchParams.delete('merchant');url.searchParams.delete('settings');history.replaceState(history.state,'',url.href);}catch{}
       return;
     }
@@ -528,11 +532,18 @@
       if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
         throw Object.assign(Error('無法驗證此商家的設定權限。'),{code:'BUSINESS_FORBIDDEN'});
       centralMerchantTenant=tenant;
-      const testRoot=el('merchantCentralSharedLineSettings');
-      if(!testRoot)throw Error('管理員通知測試元件尚未載入，請重新整理。');
-      renderAdminNoticeTest(testRoot,tenant,(action,payload)=>request(action,{...payload,business:slug}));
-      el('merchantUnifiedLineStatus').textContent='目前測試：'+option.businessName+'（'+slug+'）。不修改登入或通知 Channel。';
-      try {const url=new URL(location.href);url.searchParams.set('settings','notice');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
+      const hiddenRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
+      if(!hiddenRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('共用登入設定元件尚未載入，請重新整理。');
+      window.BusinessLineSettings.mount({root:hiddenRoot,sharedRoot,data:{tenant},
+        request:(action,payload)=>request(action,{...payload,business:slug}),
+        onUpdate:updated=>{
+          if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
+          centralMerchantTenant=updated;
+          state.ownerApplications=state.ownerApplications.map(item=>item.slug===slug
+            ? {...item,tenant:{...item.tenant,...updated}}:item);
+        }});
+      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。此處只變更這間商家的設定。';
+      try {const url=new URL(location.href);url.searchParams.set('settings','shared');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
       if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
       resetCentralMerchant('無法載入商家設定：'+error.message);
@@ -614,12 +625,12 @@
         }
       }else{
         const unavailable=document.createElement('p');unavailable.textContent=application.status==='pending'?'審核通過並開通後，即可管理此商家。':application.status==='rejected'?'請依審核理由修正此申請。'
-          : configurableMerchant(application)?'管理功能尚未開放；登入與管理員通知請由總管理員設定。':'請聯絡總管理員確認開通、停用或使用期限。';
+          : configurableMerchant(application)?'管理功能尚未開放；可先設定自己的登入與管理員通知。':'請聯絡總管理員確認開通、停用或使用期限。';
         actions.append(unavailable);
       }
       if(configurableMerchant(application)){
         const common=document.createElement('button');
-        common.type='button';common.textContent='測試管理員接收通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
+        common.type='button';common.textContent='設定登入與管理員通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
         common.addEventListener('click',()=>void selectCentralMerchant(application.slug,{focus:true}));
         actions.append(common);
       }
@@ -1238,7 +1249,7 @@
     if(readiness) {
       readiness.textContent=tenant.onboarding?.adminReady?'審核已通過，已核准功能與用戶端已開放。自有 LINE 入口與通知設定可隨時保存。':tenant.onboarding?.configurationComplete
         ? 'LINE 必填設定已保存，等待平台開通商家專屬服務。尚未驗證實際 LINE 登入與訊息傳送。'
-        : '你已取得會員功能 LINE 設定權。管理端登入與管理員通知由總管理員設定；請完成各項已核准功能的設定。';
+        : '你已取得商家 LINE 設定權，可在「我的商家」設定自己的登入入口與管理員通知。';
     }
     const tags=el('merchantFeatures');tags.replaceChildren();
     for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features[key]){
@@ -1258,8 +1269,8 @@
     const centralLink=el('merchantSharedLineSettings');
     if(centralLink){
       const link=document.createElement('a');
-      link.href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
-      link.textContent='測試管理員接收通知';
+      link.href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      link.textContent='設定登入與管理員通知';
       link.className='business-shared-entry-link';
       // /admin/?settings=shared is an account-level route, not a tenant route.
       link.dataset.businessSwitch='true';
@@ -1302,8 +1313,7 @@
       el('assignedAdminLiffMessage').textContent=!endpoint
         ?'伺服器未核發正式 Endpoint，暫時無法回填 LIFF ID。'
         :assignment.confirmed?'已儲存 LIFF ID。請使用新入口實際驗證登入。':'請使用這個 Channel 建立 LIFF，再回填 LIFF ID。';
-      // The parent tab's old shared-login form cannot override root-owned settings.
-      if(el('merchantSharedLineSettings'))el('merchantSharedLineSettings').textContent='管理端登入與管理員通知由總管理員設定；請使用上方分配的 LIFF Endpoint。';
+
     }catch(error){
       if(!isCurrent())return;
       panel.hidden=true;
