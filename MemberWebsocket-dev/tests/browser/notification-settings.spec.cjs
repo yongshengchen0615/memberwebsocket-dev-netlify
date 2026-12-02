@@ -3,6 +3,7 @@ const fixture=require('../integration/business-platform-fixture.cjs'),{key}=requ
 let server,base;
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{
  if(req.url==='/settings.js'){res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(fs.readFileSync(path.resolve(__dirname,'../../admin/business-line-settings.js')));}
+ if(req.url==='/recipient.js'){res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(fs.readFileSync(path.resolve(__dirname,'../../admin/merchant-notification-recipients.js')));}
  res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>input,select{max-width:100%;box-sizing:border-box}form{display:grid;gap:8px}label{display:grid}code{overflow-wrap:anywhere}body{margin:16px}</style></head><body><section id="businessWorkspaceStatus"></section><nav id="businessLineFeatureNav" role="tablist"></nav><div id="businessLineFeatureContent"></div><section id="membersPanel"></section><section id="bookingPanel"></section><section id="cardsPanel"></section></body></html>');
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;});
 test.afterAll(async()=>new Promise(r=>server.close(r)));
@@ -35,6 +36,7 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   });
   await page.goto(base+'/');expect(await page.evaluate(()=>document.characterSet)).toBe('UTF-8');
   await page.evaluate(({tenant,features})=>{window.MemberAdminSession={get:()=>({idToken:'synthetic-provider-verified',config:{business:tenant.slug,supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'}})};window.qaFeatures=features;},{tenant,features});
+  await page.addScriptTag({url:base+'/recipient.js'});
   await page.addScriptTag({url:base+'/settings.js'});await page.evaluate(()=>window.BusinessLineSettings.apply({features:window.qaFeatures}));
   await expect(page.locator('[data-business-line-feature]')).toHaveCount(2);
   await expect(page.locator('#notification-points-member')).toHaveCount(0);
@@ -73,6 +75,15 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independ
   await expect(admin.locator('[role=status]')).toContainText('一起儲存');
   await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
   let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(3);expect(saved.module_line.booking.notifications.member).toBeUndefined();
+  // The error ADMIN_RECIPIENT_NOT_BOUND is actionable only if this panel is
+  // present on the same merchant admin page that offers Send Test to Me.
+  const bindPanel=page.locator('[data-merchant-recipient-binding]');
+  await expect(bindPanel).toBeVisible();
+  await expect(bindPanel.getByText('管理員身分授權與通知收件者綁定')).toBeVisible();
+  await expect(bindPanel.getByRole('button',{name:'驗證我的通知 LINE'})).toBeVisible();
+  await expect(bindPanel.locator('[name=recipientLoginChannelId]')).toBeVisible();
+  await expect(bindPanel.locator('[name=recipientLoginLiffId]')).toBeVisible();
+
   await expect(shared.locator('[name=adminLiffId]')).toHaveValue('2010791619-notice-browser');
   // A no-op edit may fire input events (including mobile/autofill).
   // Restoring the persisted Channel must re-enable the test without another write.
