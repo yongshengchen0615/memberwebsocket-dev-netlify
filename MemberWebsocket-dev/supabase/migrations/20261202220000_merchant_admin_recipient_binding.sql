@@ -331,3 +331,63 @@ begin
 end $$;
 revoke all on function public.platform_merchant_admin_grants_review(text,uuid,timestamptz,text,text) from public,anon,authenticated;
 grant execute on function public.platform_merchant_admin_grants_review(text,uuid,timestamptz,text,text) to service_role;
+
+-- AC-RECIPIENT-008: each newly configured merchant has its own outbound OA.
+create unique index if not exists merchant_notification_login_unique_oa
+ on platform_private.merchant_notification_login(messaging_channel_id);
+
+-- Workers run under verified tenant context and never accept caller-selected tenant.
+-- Return only an independently verified and currently authorized recipient ID.
+create or replace function public.platform_notification_delivery_recipient(
+ p_tenant_id uuid,p_actor text,p_messaging_channel_id text
+) returns jsonb language sql stable set search_path='' as $fn$
+ select jsonb_build_object('recipientId',r.notification_line_user_id)
+ from platform_private.merchant_notification_recipients r
+ join platform_private.merchant_notification_login n on n.tenant_id=r.tenant_id
+ join platform_private.module_notification_routes route on route.tenant_id=r.tenant_id
+   and route.feature='booking' and route.purpose='admin'
+ where r.tenant_id=p_tenant_id and r.login_line_user_id=p_actor and r.status='active'
+  and r.messaging_channel_id=p_messaging_channel_id
+  and n.messaging_channel_id=p_messaging_channel_id
+  and route.mode='custom' and route.channel_id=p_messaging_channel_id
+  and platform_private.notification_admin_allowed(p_actor,p_tenant_id,clock_timestamp() + interval '1 second')
+$fn$;
+revoke all on function public.platform_notification_delivery_recipient(uuid,text,text) from public,anon,authenticated;
+grant execute on function public.platform_notification_delivery_recipient(uuid,text,text) to service_role;
+
+-- Expand new booking/admin outbox notices to every independently verified and
+-- approved notification-only manager. Do not backfill history before approval.
+-- Existing owner notices are preserved, and the per-recipient unique index
+-- makes repeated workers idempotent.
+create or replace function public.platform_notification_admin_fanout(p_tenant_id uuid)
+returns integer language plpgsql set search_path='' as $fn$
+declare t platform_private.tenants; c platform_private.merchant_notification_login; added integer:=0;
+begin
+ select * into t from platform_private.tenants where id=p_tenant_id;
+ if not found or t.status<>'active'
+  or (t.expires_at is not null and t.expires_at<=clock_timestamp()) then return 0;end if;
+ select * into c from platform_private.merchant_notification_login where tenant_id=t.id;
+ if not found then return 0;end if;
+ if not exists(select 1 from platform_private.module_notification_routes route
+  where route.tenant_id=t.id and route.feature='booking' and route.purpose='admin'
+   and route.mode='custom' and route.channel_id=c.messaging_channel_id) then return 0;end if;
+ execute format($statement$
+ insert into %I.notice_outbox(booking_id,event_key,channel,recipient,message_text)
+ select x.booking_id,x.event_key,'admin',g.login_line_user_id,x.message_text
+ from %I.notice_outbox x
+ join platform_private.merchant_admin_grants g
+   on g.tenant_id=$1 and g.state='active' and g.role='notification_admin'
+ join platform_private.merchant_notification_recipients r
+   on r.tenant_id=$1 and r.login_line_user_id=g.login_line_user_id and r.status='active'
+   and r.messaging_channel_id=$3
+ where x.channel='admin' and x.recipient=$2
+  and x.coalesce_key is null and x.created_at>=g.approved_at
+  and x.created_at>clock_timestamp()-interval '6 hours'
+ on conflict (event_key,channel,recipient) do nothing
+ $statement$,t.runtime_schema,t.runtime_schema)
+ using t.id,t.owner_line_user_id,c.messaging_channel_id;
+ get diagnostics added=row_count;
+ return added;
+end $fn$;
+revoke all on function public.platform_notification_admin_fanout(uuid) from public,anon,authenticated;
+grant execute on function public.platform_notification_admin_fanout(uuid) to service_role;
