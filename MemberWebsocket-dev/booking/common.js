@@ -435,7 +435,7 @@
     const project = String(config.supabaseUrl || '').replace(/\/$/, '');
     if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(project)
       || !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[A-Za-z0-9_-]+$/i.test(endpoint)
-      || !endpoint.startsWith(project + '/functions/v1/')) {
+      || !endpoint.toLowerCase().startsWith(project.toLowerCase() + '/functions/v1/')) {
       return Promise.reject(clientError('CONFIG_INVALID', '預約服務必須使用同一 Supabase 專案。'));
     }
     // Unknown actions are mutations until explicitly established as safe reads.

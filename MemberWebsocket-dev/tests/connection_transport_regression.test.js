@@ -35,6 +35,18 @@ function harness(kind = 'booking', network) {
 const succeed = call => call.resolve({ ok: true, data: { marker: call.body.idToken } });
 
 for (const kind of ['member', 'booking']) {
+  test(`OPT AC-005 ${kind}: equivalent URL host casing preserves the valid project`, async () => {
+    const h = harness(kind);
+    const same = { ...config, supabaseFunctionUrl: 'https://FIXTURE.supabase.co/functions/v1/api' };
+    const pending = kind === 'member'
+      ? h.system.request(same, 'member', 'identity-A', 'user.member.bootstrap')
+      : h.system.memberProfile(same, 'identity-A');
+    h.calls.forEach(succeed);
+    await pending;
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.timers.size, 0);
+  });
+
   test(`OPT AC-005 ${kind}: credentials cannot be dispatched to a different project`, async () => {
     const h = harness(kind, async () => ({ ok: true, status: 200, text: async () => '{"ok":true,"data":{}}', json: async () => ({ ok: true, data: {} }) }));
     const wrong = { ...config, supabaseFunctionUrl: 'https://other.supabase.co/functions/v1/api' };
