@@ -25,10 +25,13 @@ test('return-to-my-merchants link drops selected business; ordinary module navig
  assert.equal(h.links[2].href,'https://app.test/admin/workspace.html?business=merchant-b');
 });
 
-function publicFixture(surface,line){
- const location=new URL('https://app.test/'+surface+'/?business=merchant-a');
+function publicFixture(surface,line,query=''){
+ const location=new URL('https://app.test/'+surface+'/?business=merchant-a'+(query?'&'+query:''));
  const document={documentElement:{},querySelectorAll:()=>[],addEventListener(){}};
- const window={location,setTimeout,clearTimeout,fetch:async()=>Response.json({ok:true,data:{business:'merchant-a',name:'Merchant',features:{membership:true,points:true,events:true,calendar:true,booking:true},line}})};
+ const window={location,setTimeout,clearTimeout,fetch:async(_url,init)=>{
+  const requested=JSON.parse(init?.body||'{}').business||'merchant-a';
+  return Response.json({ok:true,data:{business:requested,name:'Merchant',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:typeof line==='function'?line(requested):line}});
+ }};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../business-context.js'),'utf8'),{window,location,document,URL,URLSearchParams,Response,AbortController});
  return window.BusinessContext;
 }
@@ -51,6 +54,29 @@ test('AC-002: merchant LIFF settings never override account administrator identi
   assert.equal(config.adminLiffId,'2010791619-Account','merchant admin channel cannot replace approved owner login');
   assert.equal(config.platformLiffId,'2012065297-Root');
  }
+});
+
+test('AC-MERCHANT-LIFF-001: selected merchant admin uses its own paired LIFF without changing account or Platform entry',async()=>{
+ const line={adminChannelId:'2012905119',adminLiffId:'2012905119-NewAdmin'};
+ const selected=globalConfig();
+ await publicFixture('admin',line).configure(selected);
+ assert.equal(selected.adminLiffId,line.adminLiffId);
+ assert.equal(selected.platformLiffId,'2012065297-Root');
+ const account=globalConfig();
+ await publicFixture('admin',{},'legacyAdminLogin=1').configure(account);
+ assert.equal(account.adminLiffId,'2010791619-Account','recovery URL keeps deployment admin Login');
+ const mismatch=globalConfig();
+ await publicFixture('admin',{adminChannelId:'2012905119',adminLiffId:'2010791619-Wrong'}).configure(mismatch);
+ assert.equal(mismatch.adminLiffId,'2010791619-Account','mismatched trusted Channel/LIFF pair never activates');
+});
+
+test('AC-MERCHANT-LIFF-002: switching to a merchant without a matching LIFF restores pinned admin identity',async()=>{
+ const config=globalConfig(),context=publicFixture('admin',slug=>slug==='merchant-a'
+  ? {adminChannelId:'2012905119',adminLiffId:'2012905119-NewAdmin'}:{});
+ await context.configure(config);assert.equal(config.adminLiffId,'2012905119-NewAdmin');
+ context.set('merchant-b');
+ await context.configure(config);
+ assert.equal(config.adminLiffId,'2010791619-Account','a prior merchant LIFF must never leak to another tenant');
 });
 
 test('AC-004: missing feature LIFF fails before SDK initialization and explains merchant setup',async()=>{
