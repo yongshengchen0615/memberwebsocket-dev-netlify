@@ -82,6 +82,7 @@ test('AC-RECIPIENT-004/005: separate manager request remains pending until owner
   assert.equal(pending.body.data.status,'pending');
   const blocked=await x.call('manager',{action:'platform.notification-recipient.begin'});
   assert.equal(blocked.status,403,'pending manager cannot claim OA identity');
+  assert.equal(blocked.body.error.code,'BUSINESS_FORBIDDEN','authorization rejection must not masquerade as 503 service downtime');
   const list=await x.call('owner',{action:'platform.merchant-admin.list'});
   assert.equal(list.status,200,JSON.stringify(list.body.error));
   assert.equal(list.body.data.admins.length,1);
