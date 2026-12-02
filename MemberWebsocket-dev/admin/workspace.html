@@ -131,15 +131,14 @@
         <div id="pendingMerchantList" class="tenant-list" aria-live="polite"></div>
       </section>
       <section id="merchantUnifiedLineSettings" class="merchant-unified-line-settings" aria-labelledby="merchantUnifiedLineTitle">
-        <div class="workspace-heading"><div><p class="eyebrow">LINE / CENTRAL SETTINGS</p><h3 id="merchantUnifiedLineTitle">所有商家｜共用登入與通知</h3>
-          <p>在這裡集中設定您管理的商家。先選擇商家，再編輯該商家的登入與通知；不同商家的資料與登入權限不互相覆蓋。</p></div></div>
+        <div class="workspace-heading"><div><p class="eyebrow">LINE / ADMIN NOTIFICATIONS</p><h3 id="merchantUnifiedLineTitle">所有商家｜管理員接收通知測試</h3>
+          <p>管理端登入與通知 Channel 由總管理員設定。這裡只檢查所選商家的管理員通知狀態並傳送測試，不提供 Channel 或 Token 編輯。</p></div></div>
         <label for="merchantSharedBusinessSelect">目前設定的商家
           <select id="merchantSharedBusinessSelect" aria-describedby="merchantSharedBusinessHint"><option value="">請先選擇商家</option></select>
         </label>
-        <p id="merchantSharedBusinessHint" class="hint">只有已核准且可使用的商家可以儲存設定；變更商家前請確認草稿已儲存。</p>
+        <p id="merchantSharedBusinessHint" class="hint">請先選擇已核准且可使用的商家；通知僅發送到此商家已驗證的管理員收件者。</p>
         <p id="merchantUnifiedLineStatus" role="status" aria-live="polite"></p>
-        <div id="merchantCentralSharedLineSettings" aria-label="所選商家的登入與通知設定"></div>
-        <div id="merchantCentralLineMount" hidden><nav data-line-feature-nav></nav><div data-line-feature-content></div></div>
+        <div id="merchantCentralSharedLineSettings" aria-label="所選商家的管理員接收通知測試"></div>
       </section>
       <div id="myMerchantList" class="tenant-list" aria-label="其他商家"></div>
     </section>
@@ -182,6 +181,7 @@
       <p id="applicationNextStep" role="status" aria-live="polite"></p>
     </section>
     <section id="merchantWorkspace" hidden>
+      <section id="merchantAdminNoticeTest" aria-label="管理員接收通知測試"></section>
       <h2>我的商家管理頁面</h2>
       <nav id="merchantWorkspaceNav" class="merchant-workspace-tabs" role="tablist" aria-label="商家管理分頁">
         <button type="button" id="merchantOverviewTab" role="tab" aria-controls="merchantOverviewPanel" aria-selected="true">商家總覽</button>
@@ -243,7 +243,7 @@
       <div id="merchantFeatures" class="tenant-features"></div>
       </div>
       <section id="merchantLineSettingsPanel" role="tabpanel" aria-labelledby="merchantLineSettingsTab" hidden>
-      <h3>LINE 設定</h3><p class="hint">本頁只設定各功能的 LIFF 入口與會員通知；共用管理端登入及管理員接收通知請返回「商家總覽」統一設定。已儲存的設定會繼續沿用。</p>
+      <h3>LINE 設定</h3><p class="hint">本頁只設定已核准功能的會員端 LIFF 與會員通知。管理端登入及管理員通知 Channel 已由總管理員設定，請使用「管理員接收通知測試」確認收件者。</p>
       <section id="merchantSimpleLine" hidden aria-label="逐功能 LINE 簡易設定">
         <nav data-line-feature-nav class="business-line-feature-nav" role="tablist" aria-label="已核准功能的 LINE 設定"></nav>
         <div data-line-feature-content></div>
