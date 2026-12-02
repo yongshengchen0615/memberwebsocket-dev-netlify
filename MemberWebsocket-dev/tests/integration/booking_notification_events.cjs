@@ -22,11 +22,12 @@ test('AC-188: commit routes create to admin, confirm/edit to member and suppress
  }finally{await h.db.close();}
 });
 test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound tenant managers and revocation blocks delivery',async()=>{
- const fs=require('node:fs'),path=require('node:path');
- const h=await setup();
+ // Use the full coordinated merchant/qualification schema, not the
+ // deliberately older event-only fixture used by legacy booking tests.
+ const h=await setup({fullPlatform:true});
  try{
-  const migration=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261202220000_merchant_admin_recipient_binding.sql'),'utf8');
-  await h.db.exec(migration);
+  const check=(await h.db.query("select count(*)::int n from pg_proc where proname='platform_notification_admin_fanout'")).rows[0].n;
+  assert.equal(check,1,'full real migration must install the tenant-aware notification fanout');
   const manager='U'+'4'.repeat(32),notificationId='U'+'9'.repeat(32),channel='2010123456';
   await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id) values($1,'booking','admin','custom',$2) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id",[h.t.id,channel]);
   await h.db.query("insert into platform_private.merchant_notification_login(tenant_id,messaging_channel_id,login_channel_id,login_liff_id,configured_by)values($1,$2,'2099999999','2099999999-test',$3)",[h.t.id,channel,owner]);
