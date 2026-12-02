@@ -298,7 +298,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const tenantId=selected.id;
         if(body.action==='platform.merchant-admin.request'){
           const output=await db.rpc('platform_merchant_admin_access_request',{
-            p_actor:actor,p_tenant_id:tenantId});
+            p_actor:actor,p_tenant_id:tenantId,p_name:identity.displayName||'LINE 使用者'});
           if(output.error)throw databaseError(output.error);
           return json({ok:true,data:output.data});
         }
