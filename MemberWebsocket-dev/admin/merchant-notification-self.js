@@ -4,7 +4,7 @@ const by=id=>document.getElementById(id),status=by('bindingStatus'),countdown=by
 const params=new URLSearchParams(location.search),nested=params.get('liff.state');
 if(nested){const i=nested.indexOf('?'),values=new URLSearchParams(i>=0?nested.slice(i+1):nested.replace(/^\/?/,''));for(const [k,v]of values)if(!params.has(k))params.set(k,v);}
 const business=params.get('business')||'',liffId=params.get('liffId')||params.get('liffClientId')||'';
-let cfg,token,busy=false,watchTimer=null,errors=0;
+let cfg,token,busy=false,watchTimer=null,tickTimer=null,errors=0;
 const challengeKey='merchant-admin-recipient-challenge:self:'+business,deadlineKey=challengeKey+':expiresAt';
 const getCode=()=>{try{return sessionStorage.getItem(challengeKey)||'';}catch{return'';}};
 const setCode=(v,seconds=300)=>{try{
@@ -14,10 +14,10 @@ const setCode=(v,seconds=300)=>{try{
 const expiry=()=>{try{return Number(sessionStorage.getItem(deadlineKey))||0;}catch{return 0;}};
 function scheduleCheck(delay=8000){
  if(!getCode()||watchTimer||errors>=3)return;
+ // timer-policy: heartbeat; reason=periodically check verified LINE proof without requiring extra clicks; cleanup=pagehide and stop on completion or expiry; test=merchant-notification-self-simple.spec.cjs
  watchTimer=setTimeout(()=>{
   watchTimer=null;
   if(!document.hidden)void confirm(true);
-  else scheduleCheck(12000);
  },delay);
 }
 const update=(text)=>{status.textContent=text;finish.hidden=!getCode();};
@@ -115,6 +115,18 @@ finish.addEventListener('click',()=>void confirm());
 revoke.addEventListener('click',()=>void unbind());
 window.addEventListener('focus',()=>{if(!document.hidden)void confirm(true);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void confirm(true);});
-setInterval(tick,1000);
+// timer-policy: animation; reason=local countdown for the five-minute LINE verification proof; cleanup=pagehide clears interval and BFCache pageshow re-arms; test=merchant-notification-self-simple.spec.cjs
+tickTimer=setInterval(tick,1000);
+window.addEventListener('pagehide',()=>{
+ if(watchTimer){clearTimeout(watchTimer);watchTimer=null;}
+ if(tickTimer){clearInterval(tickTimer);tickTimer=null;}
+});
+window.addEventListener('pageshow',()=>{
+ if(!tickTimer){
+  // timer-policy: animation; reason=resume local expiration countdown when page returns from BFCache; cleanup=pagehide clears active interval; test=merchant-notification-self-simple.spec.cjs
+  tickTimer=setInterval(tick,1000);
+  if(getCode())scheduleCheck(1000);
+ }
+});
 (async()=>{try{if(await init())await refresh();}catch(e){update(e.message);}})();
 })();
