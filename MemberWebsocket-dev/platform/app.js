@@ -1226,10 +1226,16 @@
   async function syncAssignedAdminLine(){
     if(!merchantEntry||!state.merchant||!state.idToken)return;
     const panel=el('assignedAdminLiffPanel');if(!panel)return;
+    const tenant=state.merchant,verifiedToken=state.idToken;
+    const isCurrent=()=>Boolean(panel.ownerDocument?.defaultView)
+      &&state.merchant===tenant&&state.idToken===verifiedToken
+      &&tenant.status==='active'&&!tenant.expired;
     try{
-      const tenant=state.merchant;
       const result=await request('platform.assigned-liff.get',{business:selectedBusiness||tenant.slug});
-      if(state.merchant?.id!==tenant.id)return;
+      // An in-flight read may finish after logout, revocation, a new tenant
+      // selection, or page disposal. Never restore a stale panel or touch a
+      // closed DOM, even when the prior request was authorized.
+      if(!isCurrent())return;
       const assignment=result.assignment;
       state.adminLineAssignment=assignment||null;
       panel.hidden=!assignment;
@@ -1249,6 +1255,7 @@
       // The parent tab's old shared-login form cannot override root-owned settings.
       if(el('merchantSharedLineSettings'))el('merchantSharedLineSettings').textContent='管理端登入與管理員通知由總管理員設定；請使用上方分配的 LIFF Endpoint。';
     }catch(error){
+      if(!isCurrent())return;
       panel.hidden=true;
       el('merchantMessage').textContent='無法讀取管理端 LIFF 指派：'+error.message;
     }
