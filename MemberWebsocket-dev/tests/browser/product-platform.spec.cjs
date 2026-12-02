@@ -678,7 +678,7 @@ test('ROOT_LINE_ENDPOINT_ASSIGNED — approved merchant receives canonical LIFF 
   const url=new URL(endpoint);
   expect(url.pathname).toBe('/admin/');
   expect(url.searchParams.get('business')).toBe('merchant-liff');
-  expect(url.origin).toBe(base);
+  expect(url.origin).toBe('https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app');
   expect(endpoint).not.toContain('access_token');
   expect(endpoint).not.toContain('Channel');
   await page.locator('#rootLineCancel').click();
