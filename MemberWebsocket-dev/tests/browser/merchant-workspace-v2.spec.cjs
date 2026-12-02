@@ -103,19 +103,43 @@ test('V2_REVOCATION — reads clear account cards and selected LINE secrets afte
 for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual account-to-merchant setup, LIFF-only save, advanced validation and preserved links',async({page},info)=>{
  test.setTimeout(45000);await page.setViewportSize({width,height:900});const h=await setup({origins:[base]});try{
   await h.qualify();const slug='simple-line-'+width,a=await h.submit(h.owner,slug,'簡易 LINE 商家');await h.review(a,'approved',h.features(['membership','booking']));
-  const observed=await wire(page,h);await page.goto(base+'/admin/');await expect(page.locator('#myMerchantList [data-merchant-line]')).toHaveCount(0);await page.locator('#myMerchantList [data-merchant-shared-settings]').click();await expect(page.locator('#merchantOverviewPanel')).toBeVisible();await expect(page.locator('#merchantSharedLineSettings [data-business-line-shared]')).toBeVisible();await expect(page.locator('#merchantSharedLineSettings [data-shared-actions] button[type=submit]')).toBeVisible();await expect(page.locator('#merchantLineSettingsPanel [data-business-line-shared]')).toHaveCount(0);const shared=page.locator('#merchantSharedLineSettings #merchant-businessLineSharedForm');await expect(shared).toBeVisible();await shared.locator('[name=adminLiffId]').fill('2010791619-admin');
-  await page.locator('#merchantLineSettingsTab').click();const host=page.locator('#merchantSimpleLine');await expect(host).toBeVisible();await expect(page.locator('#merchantLineForm')).toBeHidden();await expect(host.getByRole('tab')).toHaveCount(2);
+  const observed=await wire(page,h);await page.goto(base+'/admin/');
+  await expect(page.locator('#myMerchantList [data-merchant-line]')).toHaveCount(0);
+  await page.locator('#myMerchantList [data-merchant-shared-settings]').click();
+  await expect(page.locator('#merchantSharedBusinessSelect')).toHaveValue(slug);
+  const shared=page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm');
+  await expect(shared).toBeVisible();await expect(page.locator('#merchantCentralSharedLineSettings [data-shared-admin-notifications]')).toBeVisible();
+  await shared.locator('[name=adminLiffId]').fill('2010791619-admin');
+  await page.locator('#merchantCentralSharedLineSettings [data-shared-actions] button[type=submit]').click();
+  await expect(page.locator('#merchantCentralSharedLineSettings [data-business-line-shared]')).toContainText('已儲存並從伺服器核對');
+  expect(observed.calls.some(call=>call.action==='platform.shared-login.save' && call.business===slug)).toBe(true);
+  await page.locator('#myMerchantList [data-manage-merchant]').click();
+  await expect(page).toHaveURL(base+'/admin/?business='+slug);
+  await expect(page.locator('#merchantOverviewPanel')).toBeVisible();
+  await expect(page.locator('#merchantSharedLineSettings [data-business-line-shared]')).toHaveCount(0);
+  await expect(page.locator('#merchantSharedLineSettings [href*="settings=shared"]')).toBeVisible();
+  await page.locator('#merchantLineSettingsTab').click();
+  const host=page.locator('#merchantSimpleLine');
+  await expect(host).toBeVisible();await expect(page.locator('#merchantLineForm')).toBeHidden();
+  await expect(host.getByRole('tab')).toHaveCount(2);
   const form=host.locator('[data-business-line-feature=membership] > form'),status=host.locator('[data-business-line-feature=membership] > [role=status]');
-  await expect(shared).toBeHidden();await expect(form.locator('input:visible')).toHaveCount(2);
+  await expect(form.locator('input:visible')).toHaveCount(2);
   await form.locator('[name=memberLiffId]').fill('https://liff.line.me/2010787602-member');
-  await expect(form.locator('[name=memberChannelId]')).toHaveValue('2010787602');await form.getByRole('button',{name:/儲存.*入口設定/}).click();await expect(status).toContainText('已儲存');await expect(form.locator('input:visible')).toHaveCount(2);await expect(shared.locator('[name=adminLiffId]')).not.toHaveAttribute('readonly','');const sharedSubmit=page.locator('#merchantSharedLineSettings [data-business-line-shared] [data-shared-actions] button[type=submit]');await expect(sharedSubmit).toBeEnabled();await expect(sharedSubmit).toHaveAttribute('form',await shared.getAttribute('id'));
+  await expect(form.locator('[name=memberChannelId]')).toHaveValue('2010787602');
+  await form.getByRole('button',{name:/儲存.*入口設定/}).click();
+  await expect(status).toContainText('已儲存');await expect(form.locator('input:visible')).toHaveCount(2);
   let saves=observed.calls.filter(c=>c.action==='platform.line.save');expect(saves).toHaveLength(1);expect(saves[0].business).toBe(slug);expect(saves[0].feature).toBe('membership');expect(saves[0].credentials).toEqual({channelAccessToken:'',channelSecret:''});
   await expect(form.locator('[name=memberChannelId]')).toBeVisible();
   await form.locator('[name=memberChannelId]').fill('2099999999');await form.getByRole('button',{name:/儲存.*入口設定/}).click();await expect(form.locator('[name=memberChannelId]')).toBeFocused();expect(observed.calls.filter(c=>c.action==='platform.line.save')).toHaveLength(1);
   await form.locator('[name=memberLiffId]').press('Enter');await expect(form.locator('[name=memberChannelId]')).toBeFocused();expect(observed.calls.filter(c=>c.action==='platform.line.save')).toHaveLength(1);
   await form.locator('[name=memberChannelId]').fill('2010787602');await form.getByRole('button',{name:/儲存.*入口設定/}).click();await expect(status).toContainText('已儲存');
   await expect(host.locator('[data-feature-client=membership]')).toHaveAttribute('href',base+'/member/?business='+slug);await expect(host.getByRole('link',{name:'開啟已儲存的 LINE 入口'})).toHaveAttribute('href','https://liff.line.me/2010787602-member/?business='+slug);
-  await host.getByRole('tab',{name:'預約',exact:true}).click();await expect(host.locator('#merchant-notification-booking-admin')).toHaveCount(0);await expect(page.locator('#merchantSharedLineSettings #merchant-notification-booking-admin')).toHaveCount(1);await expect(host.locator('#merchant-notification-booking-member')).toHaveCount(1);await expect(host.locator('[data-line-webhook=booking]')).toHaveCount(0);
+  await host.getByRole('tab',{name:'預約',exact:true}).click();
+  await expect(host.locator('#merchant-notification-booking-admin')).toBeHidden();
+  await expect(page.locator('#merchantSharedLineSettings #merchant-notification-booking-admin')).toHaveCount(0);
+  await expect(host.locator('[data-merchant-shared-shortcut] a')).toHaveAttribute('href','/admin/?settings=shared&merchant='+slug);
+  await expect(host.locator('#merchant-notification-booking-member')).toHaveCount(1);
+  await expect(host.locator('[data-line-webhook=booking]')).toHaveCount(0);
   expect((await h.db.query('select count(*)::int n from platform_private.module_secrets')).rows[0].n).toBe(0);expect(h.providerCalls.some(c=>c.url.includes('/message/'))).toBe(false);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(observed.errors).toEqual([]);
   await info.attach('line-simple-workspace-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
  }finally{await page.close();await h.db.close();}
