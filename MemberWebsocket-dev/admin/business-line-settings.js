@@ -174,7 +174,7 @@
     if(!views.size){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
     // Business operation pages link to the merchant's single settings entrance.
     // The same protected write stays tenant-scoped and cannot be duplicated.
-    if(!adapter){
+    if(!adapter && document.getElementById('adminView')){
       const featureContent=contentNode();
       if(!featureContent)return;
       let shortcut=featureContent.querySelector('[data-merchant-shared-shortcut]');
