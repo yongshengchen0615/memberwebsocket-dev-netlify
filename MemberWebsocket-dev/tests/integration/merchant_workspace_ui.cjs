@@ -453,8 +453,11 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
   const form=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] form'),status=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] > [role=status]');
   assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login must be configured at account level, not in merchant feature forms');
   const sharedLink=settings.d.querySelector('#merchantSharedLineSettings a');
-  assert.equal(sharedLink?.getAttribute('href'),'/admin/?settings=shared&merchant=real-line-a');
+  assert.equal(sharedLink?.getAttribute('href'),'/admin/?settings=notice&merchant=real-line-a',
+    'merchant operations link only to tenant-scoped notification testing, not the removed shared Login editor');
+  assert.equal(sharedLink?.textContent,'測試管理員接收通知');
   assert.equal(sharedLink?.dataset.businessSwitch,'true','account entry cannot inherit merchant business query');
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'root-owned admin Login form is never editable');
   const fill=(key,value)=>{const input=form.elements.namedItem(key);assert.ok(input,'expected '+key+' in feature form');input.value=value;input.dispatchEvent(new settings.w.Event('input',{bubbles:true}));};
   for(const [key,value]of Object.entries({memberChannelId:'2010123456',pointsLiffId:'2010123456-points-first'}))fill(key,value);
   assert.equal(form.elements.namedItem('channelAccessToken'),null,'no duplicate notification credentials in LIFF entry form');
