@@ -1,0 +1,184 @@
+(()=>{
+'use strict';
+// AC-RECIPIENT-001..009: each merchant, management login and OA recipient
+// have independently verified LINE identities. No client-provided recipient ID.
+let current=null,generation=0;
+const create=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
+const safeLiff=v=>/^\d{5,30}-[A-Za-z0-9_-]+$/.test(v||'');
+const KEY='merchant-admin-recipient-challenge:';
+function clear(){
+ generation++;
+ if(current){current.panel.remove();current=null;}
+}
+function panelFor({root,tenant,request}){
+ const route=tenant?.moduleLine?.booking?.notifications?.admin;
+ if(!root||!tenant?.id||tenant.features?.booking!==true||route?.mode!=='custom'){clear();return;}
+ if(current&&(current.tenantId!==tenant.id||current.root!==root))clear();
+ if(current){
+  current.tenant=tenant;current.request=request;
+  if(current.channelId!==route.channelId){current.channelId=route.channelId;current.loaded=false;current.channel.textContent=route.channelId;void refresh();}
+  return;
+ }
+ const panel=create('section','','business-line-recipient-settings');
+ panel.dataset.merchantRecipientBinding='true';
+ const heading=create('div','','business-shared-section-heading');
+ heading.append(create('span','03','business-shared-step'),create('div','管理員身分授權與通知收件者綁定','business-shared-section-title'));
+ const intro=create('p','每個商家使用自己的登入 Channel 與通知官方帳號；每位管理員須自行驗證通知收件者。不同 LINE Provider 必須使用通知官方帳號同 Provider 的 LINE Login／LIFF 完成綁定。','business-shared-description');
+ const channel=create('strong',route.channelId);
+ const accountInfo=create('p','目前通知 Messaging API Channel：','business-line-summary');accountInfo.append(channel);
+ const configForm=create('form');configForm.noValidate=true;configForm.dataset.recipientLoginConfig='true';
+ const configLabel=create('p','通知收件者專用 LINE Login Channel 與 LIFF（和通知 Messaging API 屬於同一 Provider）','business-shared-description');
+ const loginCh=create('input');loginCh.type='text';loginCh.name='recipientLoginChannelId';loginCh.placeholder='通知 Provider 的 Login Channel ID';loginCh.pattern='[0-9]{5,30}';loginCh.maxLength=30;loginCh.required=true;
+ const loginId=create('input');loginId.type='text';loginId.name='recipientLoginLiffId';loginId.placeholder='相同 Channel 的 LIFF ID';loginId.maxLength=100;loginId.required=true;
+ loginId.pattern='[0-9]{5,30}-[A-Za-z0-9_-]+';
+ const labelA=create('label','通知專用 Login Channel ID');labelA.append(loginCh);
+ const labelB=create('label','通知專用 LIFF ID');labelB.append(loginId);
+ const endpoint=create('p','LIFF Endpoint URL：','business-line-summary');
+ const endpointCode=create('code',new URL('./notification-recipient-link.html',location.href).href);
+ endpoint.append(endpointCode);
+ const save=create('button','儲存通知身分驗證入口','button button-outline');save.type='submit';
+ const configStatus=create('p','','business-shared-feedback');configStatus.setAttribute('role','status');
+ configForm.append(configLabel,labelA,labelB,endpoint,save,configStatus);
+ const status=create('p','正在查詢目前登入管理員的收件者綁定狀態…','business-shared-feedback');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+ const actions=create('div','','business-shared-actions');actions.dataset.recipientActions='true';
+ const start=create('button','驗證我的通知 LINE','button button-outline');start.type='button';
+ const finish=create('button','完成綁定','button button-dark');finish.type='button';
+ const revoke=create('button','解除我的通知綁定','button button-outline');revoke.type='button';
+ const reload=create('button','重新載入綁定狀態','button button-outline');reload.type='button';
+ const link=create('a','前往通知官方帳號完成 LINE 驗證','button button-outline');link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
+ actions.append(start,finish,revoke,reload,link);
+ const inviteSection=create('section','','business-line-recipient-invites');
+ inviteSection.dataset.merchantAdmins='true';
+ inviteSection.append(create('h3','商家通知管理員授權'));
+ const adminDescription=create('p','商家擁有者核准後，受邀管理員只能管理自己的通知收件者；其他預約、會員與票券操作仍依原後端權限判斷。','business-shared-description');
+ const requestLink=create('a','取得管理員權限申請入口');
+ requestLink.target='_blank';requestLink.rel='noopener noreferrer';
+ requestLink.href=new URL('./merchant-admin-request.html?business='+encodeURIComponent(tenant.slug)+'&liffId='+encodeURIComponent(tenant.line?.adminLiffId||''),location.href).href;
+ const adminList=create('div');adminList.dataset.merchantAdminList='true';
+ const grantStatus=create('p','','business-shared-feedback');grantStatus.setAttribute('role','status');
+ inviteSection.append(adminDescription,requestLink,adminList,grantStatus);
+ panel.append(heading,intro,accountInfo,configForm,status,actions,inviteSection);
+ const footer=root.querySelector('[data-shared-actions]');root.insertBefore(panel,footer||null);
+ current={root,tenant,tenantId:tenant.id,channelId:route.channelId,request,panel,channel,loginCh,loginId,save,configStatus,
+  status,start,finish,revoke,reload,link,grantStatus,adminList,loaded:false,config:null,busy:false};
+ const epoch=++generation;
+ configForm.addEventListener('submit',e=>{e.preventDefault();void saveConfig(epoch);});
+ start.addEventListener('click',()=>void startBinding(epoch));
+ finish.addEventListener('click',()=>void finishBinding(epoch));
+ revoke.addEventListener('click',()=>void revokeBinding(epoch));
+ reload.addEventListener('click',()=>void refresh(true,epoch));
+ void refresh(false,epoch);
+}
+function active(epoch){return current&&generation===epoch?current:null;}
+function challengeKey(s){return KEY+s.tenantId;}
+function readChallenge(s){try{return sessionStorage.getItem(challengeKey(s))||'';}catch{return '';}}
+function storeChallenge(s,v){try{if(v)sessionStorage.setItem(challengeKey(s),v);else sessionStorage.removeItem(challengeKey(s));}catch{}}
+function locked(s,on){s.busy=on;for(const el of [s.start,s.finish,s.revoke,s.reload,s.save])el.disabled=on;}
+function errorText(e){return (e&&e.message)||'無法完成操作，請重新確認 LINE 設定。';}
+async function refresh(force=false,epoch=generation){
+ const s=active(epoch);if(!s||s.busy||s.loaded&&!force)return;
+ locked(s,true);
+ try{
+  const result=await s.request('platform.notification-recipient.status',{business:s.tenant.slug});
+  if(!active(epoch))return;
+  s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
+  s.status.textContent=result.bound?'此管理員的通知收件者已完成 LINE 驗證。':'此管理員尚未綁定通知收件者。先儲存通知用 LIFF，再進行身分驗證。';
+  s.configStatus.textContent=result.configured?'通知用 LIFF 已儲存在商家獨立設定。':'尚未設定此商家的通知專用 LIFF。';
+  s.finish.hidden=!readChallenge(s);s.link.hidden=true;
+  void loadAdmins(epoch);
+ }catch(e){if(active(epoch))s.status.textContent='無法查詢收件者狀態：'+errorText(e);}
+ finally{if(active(epoch))locked(s,false);}
+}
+async function saveConfig(epoch){
+ const s=active(epoch);if(!s||s.busy)return;
+ const ch=s.loginCh.value.trim(),id=s.loginId.value.trim();
+ if(!/^\d{5,30}$/.test(ch)||!safeLiff(id)||!id.startsWith(ch+'-')){
+  s.configStatus.textContent='通知驗證 LIFF ID 必須與 Login Channel ID 相符。';return;
+ }
+ if(window.BusinessLineSettings?.hasUnsaved?.()){
+  s.configStatus.textContent='請先儲存管理端登入與通知 Channel 設定，再設定通知驗證入口。';return;
+ }
+ locked(s,true);
+ try{
+  await s.request('platform.notification-recipient.config.save',{
+   business:s.tenant.slug,expectedVersion:s.tenant.version,
+   messagingChannelId:s.channelId,loginChannelId:ch,loginLiffId:id});
+  if(!active(epoch))return;
+  storeChallenge(s,'');s.configStatus.textContent='通知身分驗證 LIFF 設定已儲存；更換 Provider 將撤銷原有綁定。';
+  s.loaded=false;
+ }catch(e){if(active(epoch))s.configStatus.textContent=errorText(e);}
+ finally{if(active(epoch)){locked(s,false);void refresh(true,epoch);}}
+}
+async function startBinding(epoch){
+ const s=active(epoch);if(!s||s.busy)return;
+ if(window.BusinessLineSettings?.hasUnsaved?.()){
+  s.status.textContent='請先儲存目前商家的通知 Channel，再開始綁定。';return;
+ }
+ locked(s,true);
+ try{
+  const result=await s.request('platform.notification-recipient.begin',{business:s.tenant.slug});
+  if(!active(epoch))return;
+  storeChallenge(s,result.challenge);
+  s.link.href=result.loginUrl;
+  s.link.hidden=false;s.finish.hidden=false;
+  s.status.textContent='驗證連結有效 5 分鐘。請開啟 LIFF，使用要接收通知的 LINE 帳號登入，加入該通知官方帳號好友，再回此頁點「完成綁定」。';
+ }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
+ finally{if(active(epoch))locked(s,false);}
+}
+async function finishBinding(epoch){
+ const s=active(epoch);if(!s||s.busy)return;
+ const code=readChallenge(s);
+ if(!code){s.status.textContent='找不到本次驗證資料，請重新開始。';return;}
+ locked(s,true);
+ try{
+  const result=await s.request('platform.notification-recipient.finish',{business:s.tenant.slug,challenge:code});
+  if(!active(epoch))return;
+  if(result.bound){storeChallenge(s,'');s.finish.hidden=true;s.link.hidden=true;s.status.textContent='通知收件者已綁定；可傳送測試通知。';s.loaded=false;}
+ }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
+ finally{if(active(epoch)){locked(s,false);if(!s.loaded)void refresh(true,epoch);}}
+}
+async function revokeBinding(epoch){
+ const s=active(epoch);if(!s||s.busy||!window.confirm('確定解除目前管理員的通知收件者綁定？解除後不會再對此收件者發送測試通知。'))return;
+ locked(s,true);
+ try{
+  await s.request('platform.notification-recipient.revoke',{business:s.tenant.slug});
+  if(!active(epoch))return;
+  storeChallenge(s,'');s.status.textContent='已解除通知收件者綁定。';s.loaded=false;
+ }catch(e){if(active(epoch))s.status.textContent=errorText(e);}
+ finally{if(active(epoch)){locked(s,false);if(!s.loaded)void refresh(true,epoch);}}
+}
+async function loadAdmins(epoch){
+ const s=active(epoch);if(!s)return;
+ try{
+  const result=await s.request('platform.merchant-admin.list',{business:s.tenant.slug});
+  if(!active(epoch))return;
+  s.adminList.replaceChildren();
+  const rows=Array.isArray(result.admins)?result.admins:[];
+  if(!rows.length){s.adminList.append(create('p','目前沒有待審核的通知管理員。'));return;}
+  for(const row of rows){
+   const cell=create('div','','business-line-summary');
+   cell.append(create('span',(row.displayName||'LINE 使用者')+' · '+row.status+' · '+row.role+' '));
+   if(row.status==='pending'||row.status==='active'){
+    const change=create('button',row.status==='active'?'停用通知授權':'核准通知授權','button button-outline');
+    change.type='button';
+    change.addEventListener('click',()=>void reviewAdmin(epoch,row,change));
+    cell.append(change);
+   }
+   s.adminList.append(cell);
+  }
+ }catch(e){if(active(epoch))s.grantStatus.textContent='僅商家擁有者可審核管理員。';}
+}
+async function reviewAdmin(epoch,row,button){
+ const s=active(epoch);if(!s||s.busy)return;
+ if(!window.confirm('確定變更此管理員的通知權限？'))return;
+ locked(s,true);button.disabled=true;
+ try{
+  await s.request('platform.merchant-admin.review',{business:s.tenant.slug,
+   targetLineUserId:row.lineUserId,decision:row.status==='active'?'suspended':'active'});
+  if(!active(epoch))return;
+  s.grantStatus.textContent='管理員授權已更新。';void loadAdmins(epoch);
+ }catch(e){if(active(epoch))s.grantStatus.textContent=errorText(e);}
+ finally{if(active(epoch))locked(s,false);}
+}
+window.MerchantNotificationRecipients=Object.freeze({mount:panelFor,clear,refresh:()=>refresh(true)});
+})();
