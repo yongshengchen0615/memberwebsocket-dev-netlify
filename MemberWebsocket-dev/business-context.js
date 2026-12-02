@@ -137,10 +137,20 @@
   const data=state.latest||body.data;
   configs.add(config);
   config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;config.membershipTierEnabled=data.entitlements?.membershipTierEnabled!==false;
+  // Admin pages for a selected merchant use that merchant's server-provided
+  // Login LIFF; account-level admin and Platform use their pinned identity.
+  let legacy=params.get('legacyAdminLogin')==='1';
+  if(!legacy&&params.get('liff.state')){
+   try{legacy=new URL(params.get('liff.state'),window.location.origin).searchParams.get('legacyAdminLogin')==='1';}catch{}
+  }
+  const selectedChannel=data.line?.adminChannelId,selectedLiff=data.line?.adminLiffId;
+  if(!refresh&&location.pathname.split('/')[1]==='admin'&&!legacy
+    && /^\d{5,30}$/.test(selectedChannel||'')
+    && typeof selectedLiff==='string'
+    && /^\d{5,30}-[A-Za-z0-9_-]+$/.test(selectedLiff)
+    && selectedLiff.startsWith(selectedChannel+'-'))config.adminLiffId=selectedLiff;
   if(!refresh)for(const key of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId']){
-   // Member feature LIFFs use merchant settings; the trusted account-admin LIFF
-    // must never be replaced by a tenant-scoped Channel. Missing IDs must
-   // clear stale global defaults, including the former legacy LINE Channel.
+   // Each user-facing feature continues to use its own merchant LIFF.
    // Grants may be newer than this module-specific response. Its LINE identity
    // must still come from the feature-scoped request, never an unscoped refresh.
    if(body.data.line?.[key])config[key]=body.data.line[key];
