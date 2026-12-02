@@ -38,6 +38,16 @@ const deploymentOrigins = Object.freeze({
   'https://dbuquirnaskrwcamdxki.supabase.co': 'https://memberwebsocket-dev-netlify.netlify.app',
   'https://bmwhojszsnxliekkhrka.supabase.co': 'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app',
 });
+// Only a deployment-pinned project URL can issue the merchant's LIFF Endpoint.
+// Never derive this URL from Host, Origin, request.body or an editable tenant field.
+export function canonicalMerchantAdminEndpoint(projectUrl,slug){
+  const origin=Object.hasOwn(deploymentOrigins,projectUrl)?deploymentOrigins[projectUrl]:null;
+  if(!origin || typeof slug!=='string' || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(slug))
+    throw new PlatformError(503,'CANONICAL_ENDPOINT_UNAVAILABLE','無法確認商家專屬 LINE Endpoint 的部署網域。');
+  const endpoint=new URL('/admin/',origin);
+  endpoint.searchParams.set('business',slug);
+  return endpoint.toString();
+}
 export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now }) {
   let cached = null, loadedAt = 0, pending = null;
   // Share only overlapping provider checks in this deployment verifier. Never
