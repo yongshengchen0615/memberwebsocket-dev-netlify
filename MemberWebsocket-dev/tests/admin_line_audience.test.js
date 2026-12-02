@@ -42,7 +42,7 @@ test('AC-401-003: account admin stays pinned; selected merchant admin is verifie
  assert.match(handler,/verifyApplicantIdentity\(body\.idToken,channel\)/);
  assert.doesNotMatch(handler,/const channel=body\.adminChannelId/);
  assert.match(auth,/async function verifyChannelToken/);
- assert.match(auth,/isVerifiedLineIdClaim\\(payload, channelId, now\\(\\)\\)/,
+ assert.ok(auth.includes('isVerifiedLineIdClaim(payload, channelId, now())'),
   'the LINE verifier must validate provider response claims against the verified channel');
  const {isVerifiedLineIdClaim}=await import('../supabase/functions/_shared/line-id-claims.mjs');
  const now=Date.now(),seconds=now/1000;
