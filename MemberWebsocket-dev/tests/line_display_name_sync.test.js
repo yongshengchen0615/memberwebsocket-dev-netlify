@@ -148,3 +148,16 @@ test('AC-LINE-NAME-006: legacy member endpoints never overwrite real names with 
     assert.match(source,/identity\.displayName\s*!==\s*"LINE 使用者"/);
   }
 });
+
+test('AC-LINE-NAME-007: booking bootstrap can refresh a member nickname without opening the member card', () => {
+  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-api/index.ts'),'utf8');
+  const bootstrap=source.indexOf('if (action === "user.booking.bootstrap")');
+  const update=source.indexOf('.update({ display_name: latestName })',bootstrap);
+  const hydrated=source.indexOf('userBootstrap(supabase,member,body)',bootstrap);
+  assert.ok(bootstrap>0&&update>bootstrap&&hydrated>update,
+    'member name sync must happen only at booking bootstrap and before the response');
+  assert.match(source.slice(bootstrap,hydrated),/latestName\s*!==\s*"LINE 使用者"/,
+    'fallback LINE label must not overwrite a known booking member name');
+  assert.match(source.slice(bootstrap,hydrated),/if\s*\(!synced\.error\s*&&\s*synced\.data\)/,
+    'failed nickname writes must not claim a saved state');
+});
