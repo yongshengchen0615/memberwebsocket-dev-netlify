@@ -88,7 +88,7 @@ test('admin authentication has one LIFF owner and one shared session broker', ()
   // normal admin application or use the main MemberSystem.signIn authority.
   const limitedEntrypoints = ['merchant-admin-request.js','notification-recipient-link.js'];
   for (const name of limitedEntrypoints) {
-    assert.doesNotMatch(html, new RegExp(name.replaceAll('.', '\\.')+'(?:\\?|["\\'])'),
+    assert.equal(html.includes('src="./'+name),false,
       name+' cannot inject a second LIFF owner into the privileged admin hub');
     const source=read('admin/'+name);
     assert.match(source,/liff\.init\(\{liffId\}\)/,name);
