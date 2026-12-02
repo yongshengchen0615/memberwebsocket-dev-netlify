@@ -403,6 +403,12 @@
       if(ready){
         const manage=document.createElement('a');manage.href='/admin/?business='+encodeURIComponent(application.slug);manage.textContent='管理商家';manage.dataset.manageMerchant='true';manage.className='tenant-action-primary';
         actions.append(manage);
+        if(Object.keys(featureLiffNames).some(key=>tenant.features?.[key]===true)){
+          const common=document.createElement('a');
+          common.href='/admin/workspace.html?business='+encodeURIComponent(application.slug)+'&settings=shared';
+          common.textContent='共用登入與通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
+          actions.append(common);
+        }
         if(tenant?.features?.booking===true && tenant?.features?.frontdesk===true){
           const frontdesk=document.createElement('a');frontdesk.href='/admin/frontdesk-settings/?business='+encodeURIComponent(application.slug);frontdesk.textContent='櫃檯設定';frontdesk.dataset.frontdeskSettingsEntry='true';frontdesk.className='tenant-action-secondary';
           actions.append(frontdesk);
@@ -876,6 +882,10 @@
     const tenant=state.merchant;
     const granted=Object.keys(featureLiffNames).some(key=>tenant?.features?.[key]===true);
     merchantWorkspaceTab=requested==='line'&&granted?'line':'overview';
+    if(requested==='line'&&new URLSearchParams(location.search).get('settings')==='shared'){
+      const url=new URL(location.href);url.searchParams.delete('settings');
+      history.replaceState(history.state,'',url.href);
+    }
     const tabs=[
       {key:'overview',tab:el('merchantOverviewTab'),panel:el('merchantOverviewPanel'),allowed:true},
       {key:'line',tab:el('merchantLineSettingsTab'),panel:el('merchantLineSettingsPanel'),allowed:granted}
@@ -944,7 +954,7 @@
       for(const input of merchantForm.querySelectorAll('input'))input.disabled=true;
       if(!simple||!window.BusinessLineSettings?.mount)throw Error('LINE 設定元件尚未載入，請重新整理後再試。');
       const requested=new URLSearchParams(location.search).get('feature');simple.dataset.mounted='true';
-      window.BusinessLineSettings.mount({root:simple,data:{tenant},
+      window.BusinessLineSettings.mount({root:simple,sharedRoot:el('merchantSharedLineSettings'),data:{tenant},
         request:(action,payload)=>request(action,{...payload,business:selectedBusiness||tenant.slug}),
         onUpdate:updated=>{state.merchant=updated;state.mineSignature=JSON.stringify(['approved',updated.version,updated.status,updated.expired]);renderChecklist(updated);},
         onSelect:feature=>{try{const url=new URL(location.href);if(feature)url.searchParams.set('feature',feature);else url.searchParams.delete('feature');history.replaceState(history.state,'',url.href);}catch{}}
@@ -1027,7 +1037,7 @@
     el('merchantMessage').textContent='';state.merchantPending=null;
     const deepLink=new URLSearchParams(location.search).get('feature');
     renderMerchantNav(tenant);
-    selectMerchantWorkspaceTab(deepLink && tenant.features?.[deepLink]===true ? 'line' : merchantWorkspaceTab);
+    selectMerchantWorkspaceTab(new URLSearchParams(location.search).get('settings')==='shared' ? 'overview' : deepLink && tenant.features?.[deepLink]===true ? 'line' : merchantWorkspaceTab);
     renderChecklist(tenant);
   }
   applicationForm.addEventListener('submit',async event=>{
