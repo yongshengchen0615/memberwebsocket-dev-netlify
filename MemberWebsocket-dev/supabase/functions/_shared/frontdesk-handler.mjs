@@ -85,6 +85,22 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
     if(profile?.userId!==identity.lineUserId)throw new PlatformError(409,'FRONTDESK_OA_REQUIRED','請先加入本商家的櫃檯官方帳號好友，再送出申請。');
     Object.assign(input,{displayName:identity.displayName,oaVerified:true,verifiedMessagingChannelId:context.frontdesk.messagingChannelId,verifiedConfigRevision:context.frontdesk.revision});
    }
+   // Sync the current verified LINE nickname without changing permissions or
+   // treating a profile-write outage as a login failure.
+   if(body.action==='frontdesk.bootstrap'){
+    const verifiedLineName=String(identity.displayName||'').trim();
+    if(verifiedLineName&&!['LINE 使用者','LINE 管理員'].includes(verifiedLineName)){
+     try{
+      const sync=await db.rpc('platform_sync_verified_frontdesk_name',{
+       p_tenant_id:context.id,p_actor:identity.lineUserId,
+       p_channel_id:context.frontdesk.loginChannelId,
+       p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+       p_display_name:verifiedLineName
+      });
+      if(sync.error)console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');
+     }catch{console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');}
+    }
+   }
    // Rejections use the tenant-authoritative wrapper, preserving the existing
    // atomic paired-booking transaction and validating the configured reason.
    const rejectionAction=body.action==='frontdesk.booking.reject-phone'||(body.action==='frontdesk.booking.update'&&body.status==='rejected');
