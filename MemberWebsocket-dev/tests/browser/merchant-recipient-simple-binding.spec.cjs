@@ -107,3 +107,50 @@ test('AC-RECIPIENT-SIMPLE-SETUP: first-time configuration remains discoverable a
  await expect(section.locator('[role=status]').first()).toContainText('首次使用');
  await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
 });
+
+
+test('AC-RECIPIENT-SIMPLE-010: reopening a bound merchant keeps the pending replacement challenge',async({page})=>{
+ await page.goto(base+'/');
+ await page.evaluate(()=>{
+  window.BusinessLineSettings={hasUnsaved:()=>false};
+  window.open=()=>null;
+  window.__proof='pending';window.__finishCount=0;window.__activeOld=true;
+  window.__request=async(action)=>{
+   if(action==='platform.notification-recipient.status')return {
+    configured:true,bound:window.__activeOld||window.__finishCount>0,
+    loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'
+   };
+   if(action==='platform.merchant-admin.list')return {admins:[]};
+   if(action==='platform.notification-recipient.begin')return {
+    challenge:'12345678-1234-4234-8234-123456789abc',expiresInSeconds:300,
+    loginUrl:'https://liff.line.me/2099999999-recipient/?challenge=12345678-1234-4234-8234-123456789abc'
+   };
+   if(action==='platform.notification-recipient.progress')return {state:window.__proof};
+   if(action==='platform.notification-recipient.finish'){window.__finishCount++;return {bound:true};}
+   throw Error('Unexpected action '+action);
+  };
+  window.__mount=()=>{
+   window.MerchantNotificationRecipients.mount({
+    root:document.getElementById('root'),
+    tenant:{id:'11111111-1111-4111-8111-111111111113',slug:'rebind-merchant',version:3,
+     features:{booking:true},line:{adminLiffId:'2010791619-management'},
+     moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}},
+    request:window.__request
+   });
+  };
+ });
+ await page.addScriptTag({url:base+'/binding.js'});
+ await page.evaluate(()=>window.__mount());
+ const section=page.locator('[data-merchant-recipient-binding=true]');
+ await expect(section.locator('[role=status]').first()).toContainText('已綁定');
+ await section.getByRole('button',{name:'開始綁定通知 LINE'}).click();
+ await expect(section.locator('[data-recipient-countdown]')).toBeVisible();
+ // Recreating the panel mirrors a page reload: panel timers are torn down,
+ // while the new panel reads the durable challenge from sessionStorage.
+ await page.evaluate(()=>{window.MerchantNotificationRecipients.clear();window.__mount();});
+ await expect(section.locator('[role=status]').first()).toContainText('新通知帳號');
+ expect(await page.evaluate(()=>sessionStorage.getItem('merchant-admin-recipient-challenge:11111111-1111-4111-8111-111111111113'))).toMatch(/^[a-f0-9-]{36}$/);
+ await page.evaluate(()=>{window.__proof='verified';window.dispatchEvent(new Event('focus'));});
+ await expect(section.locator('[role=status]').first()).toContainText('已綁定');
+ expect(await page.evaluate(()=>window.__finishCount)).toBe(1);
+});
