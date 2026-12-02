@@ -31,11 +31,17 @@ test('actual selected-merchant workspace saves LIFF-only feature without requiri
   assert.equal(ui.d.querySelector('#merchantLineForm').hidden,true);assert.equal(ui.d.querySelector('#merchantLineForm [name=channelAccessToken]').disabled,true);
   fill(ui,form,'memberLiffId','https://liff.line.me/2010787602-member');
   assert.equal(ui.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login is not duplicated in merchant feature settings');
-   assert.equal(ui.d.querySelector('[data-merchant-shared-shortcut] a')?.getAttribute('href'),'/admin/?settings=shared&merchant='+tenant.slug);
+   assert.equal(ui.d.querySelector('[data-merchant-shared-shortcut] a')?.getAttribute('href'),
+     '/admin/?settings=notice&merchant='+tenant.slug,
+     'operation dashboard exposes only the scoped notification TEST shortcut, not shared Login settings');
+   assert.ok(ui.d.querySelector('#merchantAdminNoticeTest [data-admin-notification-test]'),'merchant may inspect own notice test status');
+   assert.equal(ui.d.querySelector('#merchantAdminNoticeTest [name=channelAccessToken]'),null,'test never renders notification secrets');
   form.dispatchEvent(new ui.w.Event('submit',{cancelable:true}));await until(()=>ui.d.querySelector('#merchantSimpleLine [data-business-line-feature=membership] > [role=status]').textContent.includes('已儲存'));
   const saves=ui.calls.filter(c=>c.action==='platform.line.save');assert.equal(saves.length,1);assert.equal(saves[0].feature,'membership');assert.equal(saves[0].business,tenant.slug);assert.equal(saves[0].idToken,'manager');assert.equal(saves[0].expectedVersion,tenant.version+1);assert.equal(saves[0].credentials.channelAccessToken,'');
   assert.equal(ui.d.querySelector('#merchantSimpleLine [data-feature-client=membership]').search,'?business=simple-workspace');
-  assert.ok(ui.d.querySelector('#merchant-notification-booking-admin'));assert.ok(ui.d.querySelector('#merchant-notification-booking-member'));assert.equal(ui.d.querySelector('#merchantSimpleLine [data-line-webhook=booking]'),null,'retired diagnostic panel must not render');
+  assert.ok(ui.d.querySelector('#merchant-notification-booking-admin')?.hidden,'root-owned administrator notification form must remain hidden');
+  assert.ok(ui.d.querySelector('#merchant-notification-booking-member'),'member notifications remain independently editable');
+  assert.equal(ui.d.querySelector('#merchantSimpleLine [data-line-webhook=booking]'),null,'retired diagnostic panel must not render');
   const entry=await h.call({action:'platform.business.public',business:tenant.slug,feature:'membership'});assert.equal(entry.status,200);assert.equal(entry.body.data.line.memberLiffId,'2010787602-member');
   const invalid=await h.call({action:'platform.line.save',business:tenant.slug,feature:'points',line:saves[0].line,credentials:saves[0].credentials,expectedVersion:tenant.version+2,requestId:crypto.randomUUID()},'manager');assert.equal(invalid.status,403);
   assert.deepEqual(ui.errors,[]);

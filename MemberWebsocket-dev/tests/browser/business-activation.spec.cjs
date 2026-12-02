@@ -91,27 +91,29 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await memberLine.locator('details').evaluateAll(nodes=>nodes.forEach(x=>x.open=true));
   const fields={memberChannelId:'2010787602',memberLiffId:'2010787602-member'};
   await expect(manager.locator('[data-business-line-shared]')).toHaveCount(0);
-  const sharedEntry=manager.locator('[data-merchant-shared-shortcut] a');
-  await expect(sharedEntry).toBeVisible();
-  await expect(sharedEntry).toHaveAttribute('href','/admin/?settings=shared&merchant='+row.slug);
-  await expect(sharedEntry).toHaveAttribute('data-business-switch','true');
+  const noticeEntry=manager.locator('[data-merchant-shared-shortcut] a');
+  await expect(noticeEntry).toHaveText('測試管理員接收通知');
+  await expect(noticeEntry).toHaveAttribute('href','/admin/?settings=notice&merchant='+row.slug);
+  // Common login and administrator notification are now root-owned, not
+  // something the merchant admin can edit from a shared account form.
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();
-  await expect(memberSection.locator(':scope > [role=status]')).toContainText('請先在「管理端｜會員系統');
-  await sharedEntry.click();
-  await expect(manager).toHaveURL(base+'/admin/?settings=shared&merchant='+row.slug);
-  await expect(manager.locator('#myMerchantsWorkspace')).toBeVisible();
-  await expect(manager.locator('#merchantSharedBusinessSelect')).toHaveValue(row.slug);
-  const loginForm=manager.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm');
-  await expect(loginForm).toBeVisible();
-  await loginForm.locator('[name=adminChannelId]').fill('2010791619');
-  await loginForm.locator('[name=adminLiffId]').fill('2010791619-admin');
-  await manager.locator('#merchantCentralSharedLineSettings [data-shared-actions] button[type=submit]').click();
-  await expect(loginForm.locator('[role=status]')).toContainText('已儲存並從伺服器核對');
+  await expect(memberSection.locator(':scope > [role=status]')).toContainText('管理端登入由總管理員設定');
+  const rootSave=await h.call({action:'platform.root.admin-line.save',
+    tenantId:row.id,expectedVersion:row.version,requestId:crypto.randomUUID(),
+    adminChannelId:'2010791619',notificationMode:'disabled',notificationChannelId:''},'root');
+  expect(rootSave.status,JSON.stringify(rootSave.body.error)).toBe(200);
+  const assigned=await h.call({action:'platform.assigned-liff.get',business:row.slug},'manager');
+  expect(assigned.status,JSON.stringify(assigned.body.error)).toBe(200);
+  expect(assigned.body.data.assignment.loginChannelId).toBe('2010791619');
+  const confirmed=await h.call({action:'platform.assigned-liff.confirm',business:row.slug,
+    expectedVersion:rootSave.body.data.tenant.version,requestId:crypto.randomUUID(),
+    adminLiffId:'2010791619-admin'},'manager');
+  expect(confirmed.status,JSON.stringify(confirmed.body.error)).toBe(200);
   const configured=(await h.db.query('select line_config from platform_private.tenants')).rows[0].line_config;
   expect(configured.adminChannelId).toBe('2010791619');
   expect(configured.adminLiffId).toBe('2010791619-admin');
-  await manager.goto(base+'/admin/?business='+row.slug);
+  await manager.reload();
   await manager.locator('#lineSettingsTab').click();
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();

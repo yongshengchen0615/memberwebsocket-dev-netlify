@@ -180,25 +180,30 @@
     // Merchant operations only contain feature LIFF settings; the central account
     // page owns shared Login and administrator notification configuration.
     if(adapter?.centralizedSharedSettings){
+      // Root-managed admin Login and Messaging channels have no merchant editor.
+      // Keep feature-specific *member* LIFF/notifications; the separate
+      // merchant notice panel owns recipient verification and send-test only.
       if(shared){shared.section.remove();shared=null;}
       const adminNotice=views.get('booking')?.routes?.get('admin');
       if(adminNotice)adminNotice.form.hidden=true;
+      // Keep only a navigation shortcut to the account-level, tenant-scoped
+      // notification TEST. Never expose a Login/Token editing form here.
       let shortcut=container.querySelector('[data-merchant-shared-shortcut]');
       if(!shortcut){
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','在「管理端｜會員系統」集中設定共用登入與管理員通知');
+        const anchor=node('a','測試管理員接收通知');
         anchor.className='business-shared-entry-link';
-        // The account-level /admin/ hub must not inherit the active business query.
         anchor.dataset.businessSwitch='true';
-        shortcut.append(anchor);container.prepend(shortcut);
+        shortcut.append(anchor);
+        container.prepend(shortcut);
       }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
       return;
     }
     if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
-    // Business operation pages link to the merchant's single settings entrance.
-    // The same protected write stays tenant-scoped and cannot be duplicated.
+    // Operational pages may link to an authorized notification TEST only.
+    // Never navigate to a second merchant-owned Login or Token editor.
     if(!adapter && document.getElementById('adminView')){
       const featureContent=contentNode();
       if(!featureContent)return;
@@ -206,14 +211,14 @@
       if(!shortcut){
         shortcut=node('p','','business-line-summary');
         shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','前往「管理端｜會員系統」集中設定共用登入與管理員通知');
+        const anchor=node('a','測試管理員接收通知');
         anchor.className='business-shared-entry-link';
         // The legacy selected-merchant page also links to the unscoped account hub.
         anchor.dataset.businessSwitch='true';
         shortcut.append(anchor);
         featureContent.prepend(shortcut);
       }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
+      shortcut.querySelector('a').href='/admin/?settings=notice&merchant='+encodeURIComponent(tenant.slug);
       const notice=views.get('booking')?.routes?.get('admin');
       if(notice)notice.form.hidden=true;
       return;
@@ -492,7 +497,7 @@
       // First-time merchant Login is now configured only in My Merchants.
       // Never send a module save with blank shared identity and show a useful route.
       if(firstTimeShared && !shared){
-        view.status.textContent='請先在「管理端｜會員系統 → 所有商家｜共用登入與通知」完成所選商家的登入設定，再儲存本功能 LINE 入口。';
+        view.status.textContent='管理端登入由總管理員設定。請先請總管理員完成商家 Login Channel 指派，再回填並確認 LIFF ID，才能儲存本功能入口。';
         return;
       }
       normalizeEntry(view);normalizeShared();
