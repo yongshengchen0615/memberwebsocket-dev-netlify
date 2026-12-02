@@ -8,12 +8,13 @@ test.beforeAll(async()=>{
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;
 });
 test.afterAll(async()=>new Promise(r=>server.close(r)));
-for(const width of [390,1280])test('#144 WEBHOOK_DIAGNOSTICS_'+width+' real handler/SQL, optional LIFF and explicit read-only Provider check',async({page},info)=>{
- const h=await setup();h.allowedOrigins.add(base);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+for(const width of [390,1280])test('AC-603 LINE settings omit Webhook diagnostic UI at '+width+'px while preserving login and notifications',async({page},info)=>{
+ const h=await setup();h.allowedOrigins.add(base);const errors=[],actions=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.setViewportSize({width,height:900});
   await page.route('https://fixture.supabase.co/**',async route=>{
-   const response=await h.handler(new Request('http://fixture.supabase.co/platform-api',{method:'POST',headers:{Origin:base},body:route.request().postData()}));
+   const body=route.request().postData();actions.push(JSON.parse(body).action);
+   const response=await h.handler(new Request('http://fixture.supabase.co/platform-api',{method:'POST',headers:{Origin:base},body}));
    await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
   });
   await page.goto(base);await page.evaluate(tenant=>{
@@ -21,19 +22,22 @@ for(const width of [390,1280])test('#144 WEBHOOK_DIAGNOSTICS_'+width+' real hand
    window.grants={membership:true,points:true,events:true,calendar:true,booking:true};
   },h.tenant);
   await page.addScriptTag({url:base+'/settings.js'});await page.evaluate(()=>window.BusinessLineSettings.apply({features:window.grants}));
-  await page.locator('#businessLineFeatureTab-booking').click();const panel=page.locator('[data-line-webhook=booking]');await expect(panel).toHaveAttribute('open','');
-  await panel.getByRole('button',{name:'讀取 Webhook 狀態'}).click();await expect(panel.getByRole('status')).toContainText('LINE API：尚未確認');expect(h.provider).toEqual([]);
-  await panel.getByRole('button',{name:'檢查 LINE 連線'}).click();await expect(panel.getByRole('status')).toContainText('LINE API：已接受連線檢查');await expect(panel.getByRole('status')).toContainText('真人收件：待驗收');
-  await expect(panel.locator('input')).toHaveValue('https://fixture.supabase.co/functions/v1/line-webhook');
-  await panel.getByRole('button',{name:'複製 Webhook URL'}).click();await expect(panel.getByRole('status')).toContainText('已複製');
-  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('https://fixture.supabase.co/functions/v1/line-webhook');
-  expect(h.provider).toEqual(['https://api.line.me/v2/oauth/verify','https://api.line.me/v2/bot/info']);
-  await expect(page.locator('#businessLine-booking [name=channelSecret]')).toHaveCount(0);
+  await page.locator('#businessLineFeatureTab-booking').click();
+  await expect(page.locator('[data-line-webhook]')).toHaveCount(0);
+  for(const label of ['Webhook 連線診斷','讀取 Webhook 狀態','檢查 LINE 連線','複製 Webhook URL']){
+   await expect(page.getByText(label,{exact:true})).toHaveCount(0);
+  }
+  await expect(page.locator('#businessLine-booking [name=bookingLiffId]')).toBeVisible();
+  await expect(page.locator('#notification-booking-member')).toHaveCount(1);
+  await expect(page.locator('#businessLineSharedForm')).toHaveCount(1);
   await page.locator('#businessLine-booking [name=bookingLiffId]').fill('2010787602-unsaved');
-  await expect(panel.getByRole('button',{name:'檢查 LINE 連線'})).toBeDisabled();
-  await page.locator('#businessLineFeatureTab-points').click();const optional=page.locator('[data-line-webhook=points]');await expect(optional).toHaveAttribute('open','');
-  await optional.getByRole('button',{name:'讀取 Webhook 狀態'}).click();await expect(optional.getByRole('status')).toContainText('LIFF 入口可獨立使用');
+  await expect(page.locator('[data-business-line-feature=booking] > [role=status]')).toContainText('尚未儲存');
+  await page.locator('#businessLineFeatureTab-points').click();
+  await expect(page.locator('#businessLine-points')).toBeVisible();
+  await expect(page.locator('[data-line-webhook]')).toHaveCount(0);
+  expect(actions.filter(action=>action.startsWith('platform.webhook.'))).toEqual([]);
+  expect(h.provider).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
-  await info.attach('webhook-diagnostics-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await info.attach('line-settings-no-webhook-diagnostics-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
  }finally{await h.db.close();}
 });
