@@ -41,7 +41,7 @@ async function setup(){
 test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified receiver; no direct-login-ID fallback',async()=>{
  const x=await setup();
  try{
-  const blocked=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:2,requestId:crypto.randomUUID()});
+  const blocked=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:3,requestId:crypto.randomUUID()});
   assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'ADMIN_RECIPIENT_NOT_BOUND');
   assert.equal(x.urls.some(u=>u.endsWith('/message/push')),false);
   const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
@@ -61,7 +61,7 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   assert.equal((await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code})).status,409,
    'proof is single-use, concurrent replay cannot bind twice');
   const testResult=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',
-   expectedVersion:2,requestId:crypto.randomUUID(),to:manager});
+   expectedVersion:3,requestId:crypto.randomUUID(),to:manager});
   assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
   const targets=(await x.h.db.query("select login_line_user_id,notification_line_user_id,messaging_channel_id from platform_private.merchant_notification_recipients")).rows;
   assert.deepEqual(targets.map(r=>r.notification_line_user_id),[recipient]);
