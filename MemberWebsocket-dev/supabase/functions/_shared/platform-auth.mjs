@@ -8,6 +8,18 @@ export const MERCHANT_ADMIN_CHANNEL_ID = '2010791619';
 export const verifyPlatformIdToken = options => verifyChannelToken(options, PLATFORM_CHANNEL_ID, '總管理員');
 // channelId is resolved from the trusted business record by the handler.
 export const verifyMerchantAdminIdToken = (options, channelId = MERCHANT_ADMIN_CHANNEL_ID) => verifyChannelToken(options, channelId, '一般管理員');
+// This unverified JWT claim is a routing hint only. Its value may select
+// one of the SERVER-approved audiences; verifyChannelToken still verifies
+// token signature, expiry, issuer, audience and subject with LINE.
+export function lineTokenAudienceHint(idToken) {
+  if (typeof idToken !== 'string' || idToken.length > 10_000) return null;
+  try {
+    const segment = idToken.split('.')[1];
+    if (!segment || segment.length > 8_000) return null;
+    const claims = JSON.parse(atob(segment.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof claims?.aud === 'string' && /^\d{5,30}$/.test(claims.aud) ? claims.aud : null;
+  } catch { return null; }
+}
 export const verifyFrontdeskIdToken = (options, channelId) => {
   if (!/^\d{5,30}$/.test(channelId || '')) throw new PlatformError(403,'FRONTDESK_UNAVAILABLE','櫃檯登入入口尚未設定。');
   return verifyChannelToken(options, channelId, '櫃檯');
