@@ -268,10 +268,24 @@
     const prev=rootLineTenant?.moduleLine?.booking?.notifications?.admin;
     token.required=mode==='custom'&&(prev?.mode!=='custom'||prev?.channelId!==channel.value);
   }
-  function openRootLineDialog(tenant){
+  let rootLineOpenSequence=0;
+  async function openRootLineDialog(tenant){
+    const sequence=++rootLineOpenSequence;
+    let endpoint=assignedRootEndpoint(tenant),loadError='';
+    if(!endpoint){
+      try{
+        const assignment=await request('platform.root.admin-line.assignments');
+        if(sequence!==rootLineOpenSequence)return;
+        state.adminLineAssignments=assignment.assignments||[];
+        state.adminLineEndpoints=assignment.endpoints||[];
+        endpoint=assignedRootEndpoint(tenant);
+      }catch(error){
+        loadError='：'+error.message;
+      }
+    }
+    if(sequence!==rootLineOpenSequence)return;
     rootLineTenant=tenant;rootLinePending=null;rootLineBusy=false;
     rootLineForm.reset();el('rootLineMerchant').textContent=tenant.name+' · '+tenant.slug;
-    const endpoint=assignedRootEndpoint(tenant);
     el('rootLineEndpoint').value=endpoint;
     el('rootLineCopyEndpoint').disabled=!endpoint;
     const assigned=state.adminLineAssignments.find(item=>item.tenant_id===tenant.id);
@@ -285,7 +299,7 @@
     if(!allowed)rootLineForm.elements.namedItem('notificationMode').value='disabled';
     rootNoticeFields();
     el('rootLineMessage').textContent=!endpoint
-      ?'無法取得伺服器核發的正式 HTTPS Endpoint，請重新整理或檢查部署環境，暫不允許儲存。'
+      ?'無法取得伺服器核發的正式 HTTPS Endpoint，請重新整理或檢查部署環境，暫不允許儲存'+loadError+'。'
       :allowed?'登入指派與通知設定使用同一筆交易；既有登入在 LIFF 回填前保持不變。':'此商家未核准預約，管理員通知保持停用。';
     el('rootLineSave').disabled=!endpoint;el('rootLineSave').textContent='儲存登入與通知配置';
     rootLineDialog.showModal();
