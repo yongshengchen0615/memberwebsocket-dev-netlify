@@ -31,7 +31,9 @@ test('actual selected-merchant workspace saves LIFF-only feature without requiri
   assert.equal(ui.d.querySelector('#merchantLineForm').hidden,true);assert.equal(ui.d.querySelector('#merchantLineForm [name=channelAccessToken]').disabled,true);
   fill(ui,form,'memberLiffId','https://liff.line.me/2010787602-member');
   assert.equal(ui.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login is not duplicated in merchant feature settings');
-   assert.equal(ui.d.querySelector('[data-merchant-shared-shortcut]'),null,'root-managed shared Login must have no merchant shortcut or secret editor');
+   assert.equal(ui.d.querySelector('[data-merchant-shared-shortcut] a')?.getAttribute('href'),
+     '/admin/?settings=notice&merchant='+tenant.slug,
+     'operation dashboard exposes only the scoped notification TEST shortcut, not shared Login settings');
    assert.ok(ui.d.querySelector('#merchantAdminNoticeTest [data-admin-notification-test]'),'merchant may inspect own notice test status');
    assert.equal(ui.d.querySelector('#merchantAdminNoticeTest [name=channelAccessToken]'),null,'test never renders notification secrets');
   form.dispatchEvent(new ui.w.Event('submit',{cancelable:true}));await until(()=>ui.d.querySelector('#merchantSimpleLine [data-business-line-feature=membership] > [role=status]').textContent.includes('已儲存'));
