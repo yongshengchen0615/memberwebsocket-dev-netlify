@@ -279,6 +279,96 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         return result.data;
       };
+      // Merchant-specific administrator roles and notification identities.
+      // The sole owner may configure the OA provider; invited admins can
+      // request notification permission, then bind only their own recipient.
+      if(body.action==='platform.merchant-admin.request'
+        || body.action==='platform.merchant-admin.list'
+        || body.action==='platform.merchant-admin.review'
+        || body.action.startsWith('platform.notification-recipient.')){
+        if(typeof body.business!=='string'||!/^[-a-z0-9]{3,40}$/.test(body.business))
+          throw new PlatformError(400,'INVALID_BUSINESS','請先選擇要管理的商家。');
+        const scoped=await db.rpc('platform_business_context',{p_actor:null,p_slug:body.business});
+        if(scoped.error)throw databaseError(scoped.error);
+        if(!scoped.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','商家不存在。');
+        const selected=publicTenant(scoped.data);
+        if(selected.status!=='active'||selected.expired)
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','商家已停用或使用期限已到。');
+        const issuedAt=new Date(identity.issuedAtMs).toISOString();
+        const tenantId=selected.id;
+        if(body.action==='platform.merchant-admin.request'){
+          const output=await db.rpc('platform_merchant_admin_access_request',{
+            p_actor:actor,p_tenant_id:tenantId});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
+        }
+        if(body.action==='platform.merchant-admin.list'||body.action==='platform.merchant-admin.review'
+          ||body.action==='platform.notification-recipient.config.save'){
+          const workspace=await mine();
+          if(workspace.tenant?.id!==tenantId||workspace.application?.status!=='approved')
+            throw new PlatformError(403,'BUSINESS_FORBIDDEN','僅商家擁有者可以管理授權與通道設定。');
+          if(body.action==='platform.merchant-admin.list'){
+            const output=await db.rpc('platform_merchant_admin_grants_list',{
+              p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt});
+            if(output.error)throw databaseError(output.error);
+            return json({ok:true,data:{admins:output.data}});
+          }
+          if(body.action==='platform.merchant-admin.review'){
+            if(!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
+              ||!['active','suspended'].includes(body.decision))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','管理員或授權狀態格式錯誤。');
+            const output=await db.rpc('platform_merchant_admin_grants_review',{
+              p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+              p_target:body.targetLineUserId,p_decision:body.decision});
+            if(output.error)throw databaseError(output.error);
+            return json({ok:true,data:output.data});
+          }
+          if(!Number.isSafeInteger(body.expectedVersion)
+            ||!/^\d{5,30}$/.test(body.messagingChannelId||'')
+            ||!/^\d{5,30}$/.test(body.loginChannelId||'')
+            ||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.loginLiffId||'')
+            ||!body.loginLiffId.startsWith(body.loginChannelId+'-'))
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請填寫相符的通知驗證 Login Channel 與 LIFF ID。');
+          const output=await db.rpc('platform_notification_recipient_config_save',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_expected_version:body.expectedVersion,p_messaging_channel_id:body.messagingChannelId,
+            p_login_channel_id:body.loginChannelId,p_login_liff_id:body.loginLiffId});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
+        }
+        if(body.action==='platform.notification-recipient.status'){
+          const output=await db.rpc('platform_notification_recipient_status',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
+        }
+        if(body.action==='platform.notification-recipient.begin'){
+          const challenge=crypto.randomUUID();
+          const codeHash=await payloadHash(challenge);
+          const output=await db.rpc('platform_notification_recipient_begin',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,p_code_hash:codeHash});
+          if(output.error)throw databaseError(output.error);
+          const url=new URL('https://liff.line.me/'+output.data.loginLiffId+'/');
+          url.searchParams.set('business',body.business);
+          url.searchParams.set('challenge',challenge);
+          return json({ok:true,data:{challenge,loginUrl:url.href,expiresInSeconds:output.data.expiresInSeconds}});
+        }
+        if(body.action==='platform.notification-recipient.finish'){
+          if(!uuid.test(body.challenge||''))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請提供本次綁定驗證碼。');
+          const output=await db.rpc('platform_notification_recipient_finish',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_code_hash:await payloadHash(body.challenge)});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
+        }
+        if(body.action==='platform.notification-recipient.revoke'){
+          const output=await db.rpc('platform_notification_recipient_revoke',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt});
+          if(output.error)throw databaseError(output.error);
+          return json({ok:true,data:output.data});
+        }
+        throw new PlatformError(404,'ACTION_NOT_FOUND','不支援的通知管理操作。');
+      }
       if (body.action === 'platform.application.ensure') {
         // Identity and initial name come only from LINE verification. The SQL
         // actor lock and unique constraint make simultaneous first visits safe.
