@@ -26,7 +26,7 @@ async function run(){
   const recipientIdToken=window.liff.getIDToken();
   if(typeof recipientIdToken!=='string'||recipientIdToken.length<30)
    throw Error('LINE 未提供 ID token，請確認通知 LIFF 的 openid scope。');
-  const configResponse=await fetch('/config/config.json',{cache:'no-store'});
+  const configResponse=await fetch('/config.json',{cache:'no-store'});
   if(!configResponse.ok)throw Error('無法載入系統設定。');
   const cfg=await configResponse.json();
   const base=cfg.supabaseFunctionUrl;
