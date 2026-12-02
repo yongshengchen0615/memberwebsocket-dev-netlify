@@ -25,7 +25,7 @@ test('AC-401-002: cross-project and malformed config fail closed before authoriz
  }
 });
 
-test('AC-401-003: account admin stays pinned; selected merchant admin is verified only against its server-approved Channel',()=>{
+test('AC-401-003: account admin stays pinned; selected merchant admin is verified only against its server-approved Channel',async()=>{
  const business=read('supabase/functions/_shared/business-runtime.ts');
  const api=read('supabase/functions/api/index.ts');
  const contract=read('supabase/functions/_shared/auth-contract.ts');
@@ -42,7 +42,17 @@ test('AC-401-003: account admin stays pinned; selected merchant admin is verifie
  assert.match(handler,/verifyApplicantIdentity\(body\.idToken,channel\)/);
  assert.doesNotMatch(handler,/const channel=body\.adminChannelId/);
  assert.match(auth,/async function verifyChannelToken/);
- assert.match(auth,/payload\.aud !== channelId/,'the LINE verifier must reject wrong audiences');
+ assert.match(auth,/isVerifiedLineIdClaim\\(payload, channelId, now\\(\\)\\)/,
+  'the LINE verifier must validate provider response claims against the verified channel');
+ const {isVerifiedLineIdClaim}=await import('../supabase/functions/_shared/line-id-claims.mjs');
+ const now=Date.now(),seconds=now/1000;
+ const valid={sub:'U'+'a'.repeat(32),aud:'2010791619',iss:'https://access.line.me',iat:seconds-15,exp:seconds+200};
+ assert.equal(isVerifiedLineIdClaim(valid,'2010791619',now),true);
+ for(const rejected of [{...valid,aud:'2012905119'},{...valid,iss:'https://example.org'},
+    {...valid,exp:seconds-10},{...valid,sub:'forged-user'},{...valid,iat:seconds+65}]){
+   assert.equal(isVerifiedLineIdClaim(rejected,'2010791619',now),false,
+    'untrusted, expired or wrong-audience LINE claims must not pass');
+ }
  assert.match(api,/if \(clientType === "admin"\)/);
  assert.match(api,/expectedChannelId: await channelIdFor\(clientType\)/);
  assert.match(api,/const context = businessContext\(\)/,'a trusted tenant scope supplies the verified admin audience');
