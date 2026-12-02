@@ -93,7 +93,7 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await expect(manager.locator('[data-business-line-shared]')).toHaveCount(0);
   const sharedEntry=manager.locator('[data-merchant-shared-shortcut] a');
   await expect(sharedEntry).toBeVisible();
-  await expect(sharedEntry).toHaveAttribute('href','/admin/workspace.html?business='+row.slug+'&settings=shared');
+  await expect(sharedEntry).toHaveAttribute('href','/admin/?settings=shared&merchant='+row.slug);
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();
   await expect(memberSection.locator(':scope > [role=status]')).toContainText('請先到「我的商家');
