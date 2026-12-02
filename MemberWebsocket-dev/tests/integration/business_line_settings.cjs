@@ -622,3 +622,29 @@ test('AC-LINE-405: an unexpected owner conflict reports precise scoped guidance 
   assert.equal(d.querySelectorAll('[data-shared-actions] button[type=submit]').length,1);
  }finally{dom.window.close();}
 });
+
+test('AC-MERCHANT-ENTRY-001..003: merchant overview owns the single shared Login and admin notice panel',()=>{
+ const dom=new JSDOM('<section id="merchantOverviewPanel"><div id="sharedDestination" data-line-shared-content></div></section><section id="merchantLineSettingsPanel"><div id="merchantSimpleLine"><nav data-line-feature-nav></nav><div data-line-feature-content></div></div></section>',{
+  url:'https://allowed.test/admin/?business=overview-shop',runScripts:'outside-only'
+ });
+ try{
+  const w=dom.window,d=w.document,root=d.querySelector('#merchantSimpleLine'),destination=d.querySelector('#sharedDestination');
+  const original={id:'11111111-1111-4111-8111-111111111111',slug:'overview-shop',status:'active',version:7,
+   features:{...features,booking:true},
+   line:{adminChannelId:'2010791619',adminLiffId:'2010791619-original'},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2012905116'}}}}};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root,sharedRoot:destination,data:{tenant:original},request:async()=>({tenant:original})});
+  assert.equal(destination.querySelectorAll('[data-business-line-shared]').length,1,'one shared panel belongs to merchant overview');
+  assert.equal(root.querySelectorAll('[data-business-line-shared]').length,0,'feature LINE panel must not duplicate shared settings');
+  assert.equal(destination.querySelectorAll('[data-shared-admin-notifications]').length,1,'admin notification stays in the unified shared panel');
+  const form=destination.querySelector('#merchant-businessLineSharedForm');
+  const save=destination.querySelector('[data-shared-actions] button[type=submit]');
+  assert.equal(save.getAttribute('form'),form.id,'out-of-form save still submits the same atomic request');
+  assert.equal(destination.querySelector('#merchant-notification-booking-admin [name=channelAccessToken]').type,'password');
+  w.BusinessLineSettings.mount({root,sharedRoot:destination,data:{tenant:original},request:async()=>({tenant:original})});
+  assert.equal(destination.querySelectorAll('[data-business-line-shared]').length,1,'refresh must not duplicate the shared panel');
+  w.BusinessLineSettings.clear();
+  assert.equal(destination.querySelectorAll('[data-business-line-shared]').length,0,'switching merchant clears private settings');
+ }finally{dom.window.close();}
+});
