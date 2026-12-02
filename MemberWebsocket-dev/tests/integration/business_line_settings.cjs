@@ -374,6 +374,49 @@ test('AC-SHARED-LOGIN-004/007: unknown-result retry preserves requestId; unsaved
 });
 
 
+test('AC-MERCHANT-LIFF-008: changing a custom admin Channel returns committed status and re-login links without old-token readback',async()=>{
+ const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',
+   {url:'https://allowed.test/admin/workspace.html?business=custom-channel',runScripts:'outside-only'});
+ try{
+  const w=dom.window,d=w.document,calls=[];
+  w.MemberAdminSession={get:()=>({config:{adminLiffId:'2012905119-CurrentAdmin'}})};
+  w.confirm=()=>true;
+  let saved={id:'11111111-1111-4111-8111-111111111111',slug:'custom-channel',
+    status:'active',version:7,features:{...features},
+    line:{adminChannelId:'2012905119',adminLiffId:'2012905119-CurrentAdmin'},
+    moduleLine:{membership:{line:{memberChannelId:'2010787602',memberLiffId:'2010787602-member'}}}};
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  w.BusinessLineSettings.mount({root:d.body,data:{tenant:saved},request:async(action,payload)=>{
+   calls.push({action,payload});
+   if(action==='platform.shared-login.save'){
+    saved={...saved,version:saved.version+1,line:{...saved.line,...payload.line}};
+    return {tenant:saved};
+   }
+   if(action==='platform.application.bootstrap')
+    throw Object.assign(Error('old Channel A no longer matches the tenant'),{code:'AUTH_INVALID'});
+   throw Error('unexpected operation: '+action);
+  }});
+  const form=d.querySelector('#merchant-businessLineSharedForm'),section=d.querySelector('[data-business-line-shared]');
+  form.elements.adminChannelId.value='2099999999';
+  form.elements.adminLiffId.value='2099999999-NewAdmin';
+  form.elements.adminChannelId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.elements.adminLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>section.textContent.includes('本次未使用舊登入憑證再次讀回'));
+  assert.deepEqual(calls.map(x=>x.action),['platform.shared-login.save'],'old audience must not be used for readback');
+  assert.equal(saved.line.adminChannelId,'2099999999');
+  assert.equal(saved.version,8);
+  assert.equal(form.elements.adminLiffId.value,'2099999999-NewAdmin');
+  assert.ok(section.querySelector('[data-shared-actions] button[type=submit]').textContent.includes('一起儲存'),
+   'successful transaction must not remain stuck in replay-pending state');
+  const links=[...section.querySelectorAll('[role=status] a')];
+  assert.equal(links.length,2,'new Login and pinned recovery must both be actionable');
+  assert.equal(links[0].href,'https://liff.line.me/2099999999-NewAdmin/?business=custom-channel');
+  assert.equal(new URL(links[1].href).searchParams.get('legacyAdminLogin'),'1');
+  assert.match(section.textContent,/請使用新 LIFF 重新登入/);
+ }finally{dom.window.close();}
+});
+
 test('AC-SHARED-LOGIN-008: shared admin notification keeps one editable form, masked secret and booking-grant boundary',async()=>{
  const dom=new JSDOM('<nav data-line-feature-nav></nav><div data-line-feature-content></div>',{url:'https://allowed.test/admin/?business=notify-shared',runScripts:'outside-only'});
  try{
