@@ -1227,7 +1227,9 @@
     if(!merchantEntry||!state.merchant||!state.idToken)return;
     const panel=el('assignedAdminLiffPanel');if(!panel)return;
     const tenant=state.merchant,verifiedToken=state.idToken;
-    const isCurrent=()=>Boolean(panel.ownerDocument?.defaultView)
+    // jsdom/window.close() may retain defaultView while window.document is
+    // already gone. Require the *current* document to still own this panel.
+    const isCurrent=()=>panel.ownerDocument?.defaultView?.document===panel.ownerDocument
       &&state.merchant===tenant&&state.idToken===verifiedToken
       &&tenant.status==='active'&&!tenant.expired;
     try{
