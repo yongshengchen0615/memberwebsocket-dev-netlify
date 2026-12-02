@@ -280,7 +280,7 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
   assert.ok(h.d.querySelector('#merchantCentralSharedLineSettings [data-business-line-shared]'));
   assert.match(h.d.querySelector('#merchantCentralSharedLineSettings').textContent,/共用登入/);
   assert.match(h.d.querySelector('[data-application-id="c"]').textContent,/資料不足/);
-  assert.equal(h.w.location.search,'');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
+  assert.equal(h.w.location.search,'?settings=shared&merchant=merchant-f');assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
  }finally{h.close();}
 });
 
