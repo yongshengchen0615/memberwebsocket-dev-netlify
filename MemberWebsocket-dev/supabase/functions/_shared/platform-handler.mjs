@@ -181,7 +181,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
       const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
-        'platform.merchant-admin.list','platform.root.admin-line.assignments'].includes(body.action);
+        'platform.merchant-admin.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
@@ -585,6 +585,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.application?.status !== 'approved' || !current) throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (!current.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家已停用或使用期限已到。');
         if (current.features?.[body.feature] !== true) throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
+        if(body.feature==='booking'&&body.purpose==='admin'){
+          const assigned=await db.rpc('platform_my_admin_line_assignment',{
+            p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
+          if(assigned.error)throw databaseError(assigned.error);
+          if(assigned.data)throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
+            '管理員通知由總管理員設定，一般管理員只能驗證收件者。');
+        }
         const hash = await payloadHash({feature:body.feature,purpose:body.purpose,mode:body.mode,expectedVersion:body.expectedVersion,
           channel:body.mode==='custom'?body.messagingChannelId:null,token:body.mode==='custom'?body.channelAccessToken:null});
         if(body.mode!=='disabled'){
@@ -708,6 +715,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
+        if(body.feature === undefined){
+          const assigned=await db.rpc('platform_my_admin_line_assignment',{
+            p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()});
+          if(assigned.error)throw databaseError(assigned.error);
+          if(assigned.data)throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED',
+            '共用登入與管理員通知改由總管理員設定；請只修改已授權功能的 LINE 設定。');
+        }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
           if(!key || current.features[body.feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
