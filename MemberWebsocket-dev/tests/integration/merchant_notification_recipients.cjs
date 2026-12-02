@@ -1,0 +1,132 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fixture=require('./business-platform-fixture.cjs'),{key}=require('./platform-fixture.cjs');
+const owner='U'+'2'.repeat(32),manager='U'+'4'.repeat(32),recipient='U'+'9'.repeat(32);
+const features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
+async function setup(){
+ const h=await fixture();const t=await h.approve(owner,'recipient-shop',features);
+ const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+ const urls=[],now=()=>Math.floor(Date.now()/1000);
+ const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
+  verifyApplicantIdentity:async id=>{
+   if(!['owner','manager'].includes(id))throw Error('SYNTHETIC_NOT_VERIFIED');
+   return{lineUserId:id==='owner'?owner:manager,issuedAtMs:Date.now(),displayName:id==='owner'?'商家擁有者':'待核准管理員'};
+  },verifyIdentity:()=>assert.fail('not platform root'),
+  fetchImpl:async(url,opt)=>{
+   urls.push(url);
+   if(url==='https://api.line.me/oauth2/v2.1/verify')
+    return Response.json({sub:recipient,aud:opt.body.get('client_id'),iss:'https://access.line.me',name:'通知帳號驗證者',
+     iat:now()-10,exp:now()+300});
+   if(url.startsWith('https://api.line.me/v2/bot/profile/'))
+    return Response.json({userId:recipient,displayName:'通知帳號驗證者'});
+   if(url==='https://api.line.me/v2/oauth/verify')
+    return Response.json({client_id:'2010123456',expires_in:3600});
+   if(url==='https://api.line.me/v2/bot/message/push')
+    return new Response('',{status:200,headers:{'x-line-request-id':'test-recipient-accepted'}});
+   throw Error('Unexpected LINE request: '+url);
+  }});
+ const call=async(actor,body)=>{
+  const response=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+   body:JSON.stringify({idToken:actor,business:t.slug,...body})}));
+  return{status:response.status,body:await response.json()};
+ };
+ const notice=await call('owner',{action:'platform.notifications.save',feature:'booking',purpose:'admin',
+  mode:'custom',messagingChannelId:'2010123456',channelAccessToken:'synthetic-notification-token-123456789',
+  requestId:crypto.randomUUID(),expectedVersion:1});
+ assert.equal(notice.status,200,JSON.stringify(notice.body.error));
+ const config=await call('owner',{action:'platform.notification-recipient.config.save',
+  expectedVersion:2,messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
+ assert.equal(config.status,200,JSON.stringify(config.body.error));
+ return{h,t,call,urls};
+}
+test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified receiver; no direct-login-ID fallback',async()=>{
+ const x=await setup();
+ try{
+  const blocked=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:3,requestId:crypto.randomUUID()});
+  assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'ADMIN_RECIPIENT_NOT_BOUND');
+  assert.equal(x.urls.some(u=>u.endsWith('/message/push')),false);
+  const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
+  assert.equal(begin.status,200,JSON.stringify(begin.body.error));
+  const code=begin.body.data.challenge;
+  const beforeProof=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
+  assert.equal(beforeProof.status,409);
+  const proof=await x.call('owner',{action:'platform.notification-recipient.prove',challenge:code,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
+  assert.equal(proof.status,200,JSON.stringify(proof.body.error));
+  const finish=await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code});
+  assert.equal(finish.status,200);
+  const status=await x.call('owner',{action:'platform.notification-recipient.status'});
+  assert.equal(status.body.data.bound,true);
+  assert.equal(status.body.data.loginChannelId,'2099999999');
+  assert.equal(JSON.stringify(status.body).includes(recipient),false,'recipient ID must not be exposed to browser');
+  assert.equal((await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code})).status,409,
+   'proof is single-use, concurrent replay cannot bind twice');
+  const testResult=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',
+   expectedVersion:3,requestId:crypto.randomUUID(),to:manager});
+  assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
+  const targets=(await x.h.db.query("select login_line_user_id,notification_line_user_id,messaging_channel_id from platform_private.merchant_notification_recipients")).rows;
+  assert.deepEqual(targets.map(r=>r.notification_line_user_id),[recipient]);
+  assert.deepEqual(targets.map(r=>r.login_line_user_id),[owner]);
+  const delivery=(await x.h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',
+   [x.t.id,owner,'2010123456'])).rows[0].result;
+  assert.deepEqual(delivery,{recipientId:recipient},'actual booking worker must resolve the independent OA recipient');
+  assert.equal((await x.h.db.query('select public.platform_notification_admin_fanout($1) count',[x.t.id])).rows[0].count,0,
+   'no existing event creates no extra notification job');
+  assert.equal(x.urls.filter(u=>u.endsWith('/message/push')).length,1);
+ }finally{await x.h.db.close();}
+});
+test('AC-RECIPIENT-004/005: separate manager request remains pending until owner approval; suspension immediately revokes binding',async()=>{
+ const x=await setup();
+ try{
+  const pending=await x.call('manager',{action:'platform.merchant-admin.request'});
+  assert.equal(pending.status,200,JSON.stringify(pending.body.error));
+  assert.equal(pending.body.data.status,'pending');
+  const blocked=await x.call('manager',{action:'platform.notification-recipient.begin'});
+  assert.equal(blocked.status,403,'pending manager cannot claim OA identity');
+  assert.equal(blocked.body.error.code,'BUSINESS_FORBIDDEN','authorization rejection must not masquerade as 503 service downtime');
+  const list=await x.call('owner',{action:'platform.merchant-admin.list'});
+  assert.equal(list.status,200,JSON.stringify(list.body.error));
+  assert.equal(list.body.data.admins.length,1);
+  assert.equal(list.body.data.admins[0].displayName,'待核准管理員');
+  const approve=await x.call('owner',{action:'platform.merchant-admin.review',targetLineUserId:manager,decision:'active'});
+  assert.equal(approve.status,200,JSON.stringify(approve.body.error));
+  const start=await x.call('manager',{action:'platform.notification-recipient.begin'});
+  assert.equal(start.status,200,JSON.stringify(start.body.error));
+  const proof=await x.call('manager',{action:'platform.notification-recipient.prove',challenge:start.body.data.challenge,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
+  assert.equal(proof.status,200);
+  assert.equal((await x.call('manager',{action:'platform.notification-recipient.finish',challenge:start.body.data.challenge})).status,200);
+  assert.equal((await x.call('manager',{action:'platform.notification-recipient.status'})).body.data.bound,true);
+  const revoke=await x.call('owner',{action:'platform.merchant-admin.review',targetLineUserId:manager,decision:'suspended'});
+  assert.equal(revoke.status,200,JSON.stringify(revoke.body.error));
+  assert.equal((await x.call('manager',{action:'platform.notification-recipient.status'})).status,403);
+  const rows=(await x.h.db.query("select status from platform_private.merchant_notification_recipients where login_line_user_id=$1",[manager])).rows;
+  assert.deepEqual(rows.map(r=>r.status),['revoked']);
+  // Owner-only review first checks merchant qualification in mine().
+  // A notification-only manager must fail that server gate with HTTP 403
+  // PLATFORM_QUALIFICATION_REQUIRED, not be granted general admin rights.
+  const forgedReview=await x.call('manager',{action:'platform.merchant-admin.review',targetLineUserId:owner,decision:'active'});
+  assert.equal(forgedReview.status,403,'manager cannot promote other users or impersonate owner');
+  assert.equal(forgedReview.body.error.code,'PLATFORM_QUALIFICATION_REQUIRED',
+   'platform review requires an approved merchant qualification; notification-only manager cannot obtain it');
+ }finally{await x.h.db.close();}
+});
+test('AC-RECIPIENT-006/007: cross-tenant and credential-version controls reject foreign challenges without exposing secrets',async()=>{
+ const x=await setup();
+ try{
+  const other='U'+'3'.repeat(32);const b=await x.h.approve(other,'second-recipient-shop',features);
+  const started=await x.call('owner',{action:'platform.notification-recipient.begin'});
+  assert.equal(started.status,200);
+  const challenge=started.body.data.challenge;
+  const cross=await x.call('owner',{action:'platform.notification-recipient.finish',business:b.slug,challenge});
+  assert.notEqual(cross.status,200);
+  await x.h.db.query("update platform_private.module_notification_routes set channel_id='2010123999' where tenant_id=$1 and feature='booking' and purpose='admin'",[x.t.id]);
+  const proved=await x.call('owner',{action:'platform.notification-recipient.prove',challenge,
+   recipientIdToken:'synthetic-notification-provider-id-token-123456789'});
+  assert.equal(proved.status,410,'changing notification Channel invalidates a pending proof');
+  assert.equal((await x.h.db.query('select count(*)::int n from platform_private.merchant_notification_recipients')).rows[0].n,0);
+  await x.h.db.exec('set role anon');
+  await assert.rejects(x.h.db.query('select * from platform_private.merchant_notification_recipients'),/permission denied/);
+  await assert.rejects(x.h.db.query("select public.platform_notification_recipient_for_push('"+owner+"','"+x.t.id+"',now(),'2010123456')"),/permission denied/);
+  await x.h.db.exec('reset role');
+ }finally{await x.h.db.close();}
+});

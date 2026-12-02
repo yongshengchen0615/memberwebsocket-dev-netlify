@@ -21,6 +21,73 @@ test('AC-188: commit routes create to admin, confirm/edit to member and suppress
   assert.equal((await h.q("select count(*)::int n from S.notice_outbox where booking_id=$1 and channel='member' and message_text like '【預約取消】%'",[b]))[0].n,1);
  }finally{await h.db.close();}
 });
+test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound tenant managers and revocation blocks delivery',async()=>{
+ // Use the full coordinated merchant/qualification schema, not the
+ // deliberately older event-only fixture used by legacy booking tests.
+ const h=await setup({fullPlatform:true});
+ try{
+  const check=(await h.db.query("select count(*)::int n from pg_proc where proname='platform_notification_admin_fanout'")).rows[0].n;
+  assert.equal(check,1,'full real migration must install the tenant-aware notification fanout');
+  const manager='U'+'4'.repeat(32),notificationId='U'+'9'.repeat(32),channel='2010123456';
+  // Use the actual production AES-GCM seal and a verified synthetic route:
+  // custom notification routes require verified_at + a valid envelope.
+  const {key}=require('./platform-fixture.cjs');
+  const {sealCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const envelope=await sealCredentials(h.t.id+':booking:notify:admin',
+    {channelAccessToken:'synthetic-booking-notify-token-123456'},key);
+  await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,verified_at,envelope) values($1,'booking','admin','custom',$2,clock_timestamp(),$3) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id,verified_at=excluded.verified_at,envelope=excluded.envelope",[h.t.id,channel,envelope]);
+  await h.db.query("insert into platform_private.merchant_notification_login(tenant_id,messaging_channel_id,login_channel_id,login_liff_id,configured_by)values($1,$2,'2099999999','2099999999-test',$3)",[h.t.id,channel,owner]);
+  await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at)values($1,$2,'通知管理員','notification_admin','active',clock_timestamp()-interval '1 minute')",[h.t.id,manager]);
+  await h.db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id)values($1,$2,$3,$4)",[h.t.id,manager,channel,notificationId]);
+  const bookingId=await h.make();
+  assert.equal((await h.q("select count(*)::int n from S.notice_outbox where booking_id=$1 and channel='admin'",[bookingId]))[0].n,1);
+  const first=(await h.db.query("select public.platform_notification_admin_fanout($1) n",[h.t.id])).rows[0].n;
+  assert.equal(first,1,'one newly approved independently bound manager must get a unique work item');
+  assert.equal((await h.db.query("select public.platform_notification_admin_fanout($1) n",[h.t.id])).rows[0].n,0,
+   'concurrent or repeated wake never duplicates the manager notice');
+  const jobs=await h.q("select recipient,channel,status from S.notice_outbox where booking_id=$1 and channel='admin' order by recipient",[bookingId]);
+  assert.deepEqual(jobs.map(j=>j.recipient).sort(),[owner,manager].sort());
+  assert.equal(jobs.find(j=>j.recipient===manager).status,'pending');
+  const bound=(await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result;
+  assert.deepEqual(bound,{recipientId:notificationId},'real worker routes to independently LINE-verified OA UID');
+
+  // AC-RECIPIENT-010: A member edit is debounced and later superseded. The
+  // approved manager receives exactly the most recent effective notice,
+  // never the stale message or a duplicate work item.
+  const group=bookingId+':modified_by_member',v1=bookingId+':member_edit_v1',v2=bookingId+':member_edit_v2';
+  await h.q("insert into S.notice_outbox(booking_id,event_key,channel,recipient,message_text,coalesce_key,next_attempt_at) values($1,$2,'admin',$3,'member change first',$4,clock_timestamp()+interval '10 minutes')",[bookingId,v1,owner,group]);
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,1);
+  let copies=await h.q("select event_key,message_text,coalesce_key,next_attempt_at from S.notice_outbox where channel='admin' and recipient=$1 and coalesce_key=$2",[manager,group]);
+  assert.equal(copies.length,1);
+  assert.equal(copies[0].event_key,v1);
+  const original=copies[0].next_attempt_at;
+  await h.q("update S.notice_outbox set event_key=$1,message_text='member change latest',next_attempt_at=clock_timestamp()+interval '25 minutes' where channel='admin' and recipient=$2 and coalesce_key=$3",[v2,owner,group]);
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,0,
+    'revised member modification updates pending notice instead of enqueuing another');
+  copies=await h.q("select event_key,message_text,coalesce_key,next_attempt_at from S.notice_outbox where channel='admin' and recipient=$1 and coalesce_key=$2",[manager,group]);
+  assert.equal(copies.length,1,'manager coalesce key remains unique');
+  assert.equal(copies[0].event_key,v2,'stale modification must be superseded');
+  assert.equal(copies[0].message_text,'member change latest');
+  assert.ok(new Date(copies[0].next_attempt_at)>new Date(original),'manager debounce must match the later owner due time');
+  assert.equal((await h.db.query('select public.platform_notification_admin_fanout($1) n',[h.t.id])).rows[0].n,0,
+    'repeated scheduled fanout must stay idempotent');
+
+  await h.db.query("update platform_private.merchant_admin_grants set state='suspended',revoked_before=clock_timestamp() where tenant_id=$1 and login_line_user_id=$2",[h.t.id,manager]);
+  assert.equal((await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result,null,
+   'revoked manager cannot use queued work or previously verified recipient');
+ }finally{await h.db.close();}
+});
+
+test('AC-RECIPIENT-011: global cron dispatch skips merchant-only fanout while scoped workers enforce verified recipients',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'../../supabase/functions/booking-line-notifications/index.ts'),'utf8');
+ assert.match(src,/const scopedTenant=businessContext\(\);/);
+ assert.match(src,/if\(scopedTenant\?\.id\)\{\s*const fanout=await db\.rpc\('platform_notification_admin_fanout'\)/,
+   'global dispatch must not call tenant RPC without verified scope');
+ assert.match(src,/job\.channel === 'admin' && scopedTenant\?\.module_line\?\.booking\?\.notifications\?\.admin\?\.mode === 'custom'/,
+   'custom OA routing must use verified tenant binding without breaking legacy unscoped notifications');
+});
+
 test('AC-188: rollback and unauthorized changes leave booking and notification data unchanged',async()=>{
  const h=await setup();try{
   const b=await h.make(),version=(await h.state(b)).updated_at;
