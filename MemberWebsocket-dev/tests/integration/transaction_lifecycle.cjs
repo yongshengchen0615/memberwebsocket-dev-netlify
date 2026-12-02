@@ -11,6 +11,16 @@ async function receiptHarness() {
   const dom = new JSDOM('<div id="bookingView"></div><div id="bookingList"><article data-booking-id="booking"></article></div>', { runScripts:'outside-only',url:'https://example.test/',pretendToBeVisual:true });
   const w = dom.window;
   const cameras = [], actions = [], closes = [];
+  const photoReads = [];
+  const NativeFileReader = w.FileReader;
+  w.FileReader = class extends NativeFileReader {
+    readAsDataURL(file) {
+      const done = deferred();
+      photoReads.push(done.promise);
+      this.addEventListener('loadend', () => done.resolve(), { once:true });
+      super.readAsDataURL(file);
+    }
+  };
   const finalize = deferred();
   let uploads = 0;
   Object.defineProperty(w.navigator, 'mediaDevices', { value: { getUserMedia() { const pending = deferred(); cameras.push(pending); return pending.promise; } } });
@@ -40,7 +50,7 @@ async function receiptHarness() {
     Object.defineProperty(el('bookingReceiptCamera'), 'videoHeight', { value:100,configurable:true });
     return stream;
   };
-  return { dom,w,el,open,activate,cameras,actions,finalize,closes,uploads:() => uploads };
+  return { dom,w,el,open,activate,cameras,actions,finalize,closes,photoReads,uploads:() => uploads };
 }
 
 test('late camera permission cannot activate a closed receipt dialog or survive navigation', async () => {
@@ -62,7 +72,7 @@ test('receipt submission locks retake and closes immediately after commit, preve
   const h = await receiptHarness();
   try {
     h.open(); await h.activate(0);
-    h.el('bookingReceiptCapture').click(); await tick();
+    h.el('bookingReceiptCapture').click(); await h.photoReads[0];
     assert.equal(h.el('bookingReceiptSubmit').disabled,false);
     h.el('bookingReceiptSubmit').click(); await tick();
     assert.equal(h.el('bookingReceiptRetake').disabled,true);

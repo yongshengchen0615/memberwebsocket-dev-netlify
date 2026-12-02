@@ -524,6 +524,9 @@ test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({
   await expect.poll(()=>info.fixture.serviceTypes[0].name).toBe('QA type');
   expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(1);
   await expect(saveSort).toBeDisabled();
+  // The button is also disabled while the confirmed write is refreshing its
+  // catalog. Wait for visible completion before starting another draft move.
+  await expect(p.locator('#bookingAdminTypeMessage')).toContainText('排序已儲存');
   await orderRow.getByRole('button',{name:'下移'}).click();
   expect(info.fixture.serviceTypes[0].name).toBe('QA type');
   await expect(discardSort).toBeEnabled();
@@ -568,16 +571,21 @@ test('BOOKING_TECHNICIAN — create, edit, disable, restore and primary protecti
   await p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA edited technician'}).getByRole('button',{name:'停用'}).click();await click(p,'bookingAdminTechnicianDisabledTab');await p.locator('#bookingAdminTechnicianList').getByRole('button',{name:'恢復公開'}).click();await click(p,'bookingAdminTechnicianActiveTab');await expect(p.locator('#bookingAdminTechnicianList')).toContainText('QA edited technician');expect(info.fixture.technicians.find(t=>t.name==='QA edited technician')?.isActive).toBe(true);
 });
 test('BOOKING_RESOURCE_SETTINGS — primary technician and party size save and reload',async({page:p},info)=>{
-  await booking(p,'bookingAdminTechniciansSubtab');await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();await fill(p,'bookingAdminMaxPartySize','3');await select(p,'bookingAdminPrimaryTechnician','tech-2');await expect(p.locator('#bookingAdminPrimaryTechnician')).toHaveValue('tech-2');await click(p,'bookingAdminSavePartySizeButton');await expect.poll(()=>info.fixture.settings.primaryTechnicianId).toBe('tech-2');await click(p,'bookingAdminResourceRefreshButton');await expect(p.locator('#bookingAdminMaxPartySize')).toHaveValue('3');
+  await booking(p,'bookingAdminTechniciansSubtab');await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();await fill(p,'bookingAdminMaxPartySize','3');await select(p,'bookingAdminPrimaryTechnician','tech-2');await expect(p.locator('#bookingAdminPrimaryTechnician')).toHaveValue('tech-2');await click(p,'bookingAdminSavePartySizeButton');await expect.poll(()=>info.fixture.settings.primaryTechnicianId).toBe('tech-2');await click(p,'bookingAdminResourceRefreshButton');
+  // Existing field values can match before the refresh has finished. Its
+  // enabled control is the completion signal before editing another setting.
+  await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();await expect(p.locator('#bookingAdminMaxPartySize')).toHaveValue('3');
   await expect(p.locator('#bookingAdminRequirePrimaryTechnician')).toBeChecked();
   await p.locator('#bookingAdminRequirePrimaryTechnician').uncheck();
   let releaseSettings;info.fixture.hold={action:'admin.booking.resources.settings.save',wait:new Promise(resolve=>{releaseSettings=resolve;})};
   await click(p,'bookingAdminSavePartySizeButton');
   try{await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeDisabled();}finally{releaseSettings();}
   await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();await click(p,'bookingAdminResourceRefreshButton');
+  await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();
   await expect(p.locator('#bookingAdminRequirePrimaryTechnician')).not.toBeChecked();await expect(p.locator('#bookingAdminPrimaryTechnician')).toHaveValue('tech-2');
   await p.locator('#bookingAdminRequirePrimaryTechnician').uncheck();await select(p,'bookingAdminPrimaryTechnician','');await click(p,'bookingAdminSavePartySizeButton');
   await expect.poll(()=>info.fixture.settings.primaryTechnicianId).toBe('');await expect.poll(()=>info.fixture.settings.requirePrimaryTechnician).toBe(false);await click(p,'bookingAdminResourceRefreshButton');
+  await expect(p.locator('#bookingAdminResourceRefreshButton')).toBeEnabled();
   await expect(p.locator('#bookingAdminRequirePrimaryTechnician')).not.toBeChecked();await expect(p.locator('#bookingAdminPrimaryTechnician')).toHaveValue('');
   await p.locator('#bookingAdminRequirePrimaryTechnician').check();await click(p,'bookingAdminSavePartySizeButton');
   await expect(p.locator('#bookingAdminResourceMessage')).toContainText('請選擇主要技師');

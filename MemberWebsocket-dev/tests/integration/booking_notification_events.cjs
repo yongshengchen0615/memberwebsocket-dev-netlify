@@ -21,6 +21,41 @@ test('AC-188: commit routes create to admin, confirm/edit to member and suppress
   assert.equal((await h.q("select count(*)::int n from S.notice_outbox where booking_id=$1 and channel='member' and message_text like '【預約取消】%'",[b]))[0].n,1);
  }finally{await h.db.close();}
 });
+test('AC-RECIPIENT-008/009: owner booking event fans out once to approved, bound tenant managers and revocation blocks delivery',async()=>{
+ // Use the full coordinated merchant/qualification schema, not the
+ // deliberately older event-only fixture used by legacy booking tests.
+ const h=await setup({fullPlatform:true});
+ try{
+  const check=(await h.db.query("select count(*)::int n from pg_proc where proname='platform_notification_admin_fanout'")).rows[0].n;
+  assert.equal(check,1,'full real migration must install the tenant-aware notification fanout');
+  const manager='U'+'4'.repeat(32),notificationId='U'+'9'.repeat(32),channel='2010123456';
+  // Use the actual production AES-GCM seal and a verified synthetic route:
+  // custom notification routes require verified_at + a valid envelope.
+  const {key}=require('./platform-fixture.cjs');
+  const {sealCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const envelope=await sealCredentials(h.t.id+':booking:notify:admin',
+    {channelAccessToken:'synthetic-booking-notify-token-123456'},key);
+  await h.db.query("insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,verified_at,envelope) values($1,'booking','admin','custom',$2,clock_timestamp(),$3) on conflict(tenant_id,feature,purpose) do update set mode='custom',channel_id=excluded.channel_id,verified_at=excluded.verified_at,envelope=excluded.envelope",[h.t.id,channel,envelope]);
+  await h.db.query("insert into platform_private.merchant_notification_login(tenant_id,messaging_channel_id,login_channel_id,login_liff_id,configured_by)values($1,$2,'2099999999','2099999999-test',$3)",[h.t.id,channel,owner]);
+  await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at)values($1,$2,'通知管理員','notification_admin','active',clock_timestamp()-interval '1 minute')",[h.t.id,manager]);
+  await h.db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id)values($1,$2,$3,$4)",[h.t.id,manager,channel,notificationId]);
+  const bookingId=await h.make();
+  assert.equal((await h.q("select count(*)::int n from S.notice_outbox where booking_id=$1 and channel='admin'",[bookingId]))[0].n,1);
+  const first=(await h.db.query("select public.platform_notification_admin_fanout($1) n",[h.t.id])).rows[0].n;
+  assert.equal(first,1,'one newly approved independently bound manager must get a unique work item');
+  assert.equal((await h.db.query("select public.platform_notification_admin_fanout($1) n",[h.t.id])).rows[0].n,0,
+   'concurrent or repeated wake never duplicates the manager notice');
+  const jobs=await h.q("select recipient,channel,status from S.notice_outbox where booking_id=$1 and channel='admin' order by recipient",[bookingId]);
+  assert.deepEqual(jobs.map(j=>j.recipient).sort(),[owner,manager].sort());
+  assert.equal(jobs.find(j=>j.recipient===manager).status,'pending');
+  const bound=(await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result;
+  assert.deepEqual(bound,{recipientId:notificationId},'real worker routes to independently LINE-verified OA UID');
+  await h.db.query("update platform_private.merchant_admin_grants set state='suspended',revoked_before=clock_timestamp() where tenant_id=$1 and login_line_user_id=$2",[h.t.id,manager]);
+  assert.equal((await h.db.query('select public.platform_notification_delivery_recipient($1,$2,$3) result',[h.t.id,manager,channel])).rows[0].result,null,
+   'revoked manager cannot use queued work or previously verified recipient');
+ }finally{await h.db.close();}
+});
+
 test('AC-188: rollback and unauthorized changes leave booking and notification data unchanged',async()=>{
  const h=await setup();try{
   const b=await h.make(),version=(await h.state(b)).updated_at;

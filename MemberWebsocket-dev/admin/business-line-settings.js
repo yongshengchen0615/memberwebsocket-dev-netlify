@@ -37,6 +37,7 @@
   function clear() {
     generation++;
     for(const view of views.values())discard(view);views.clear();
+    window.MerchantNotificationRecipients?.clear?.();
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
     document.querySelector('[data-merchant-shared-shortcut]')?.remove();
     navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
@@ -281,6 +282,7 @@
         shared.section.append(shared.noticeUnavailable);
       }
     }
+    window.MerchantNotificationRecipients?.mount?.({root:shared.section,tenant,request});
     // Keep the shared form valid: its single submit belongs to the footer
     // via form=, rather than nesting it inside the admin notification form.
     if(shared.section.lastElementChild!==shared.actions)shared.section.append(shared.actions);
@@ -419,6 +421,8 @@
           || (saved.notification.mode==='custom' && route?.channelId!==saved.notification.messagingChannelId))))
         throw Object.assign(Error('伺服器回讀與剛才儲存的設定不一致；請重試相同操作，避免覆蓋資料。'),{uncertain:true});
       tenant=latest;shared.pending=null;shared.dirty.clear();shared.derived.clear();
+      window.MerchantNotificationRecipients?.mount?.({root:shared.section,tenant,request});
+      window.MerchantNotificationRecipients?.refresh?.();
       if(combined && adminRoute){
         adminRoute.dirty=false;adminRoute.token.value='';
         adminRoute.status.textContent=noticeOnly
