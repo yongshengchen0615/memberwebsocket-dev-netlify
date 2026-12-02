@@ -86,7 +86,7 @@ test('admin authentication has one LIFF owner and one shared session broker', ()
   // Two restricted, separate-origin-audience LINE verification entrypoints
   // intentionally own their own LIFF session. They MUST NOT appear in the
   // normal admin application or use the main MemberSystem.signIn authority.
-  const limitedEntrypoints = ['merchant-admin-request.js','notification-recipient-link.js'];
+  const limitedEntrypoints = ['merchant-admin-request.js','notification-recipient-link.js','merchant-notification-self.js'];
   for (const name of limitedEntrypoints) {
     assert.equal(html.includes('src="./'+name),false,
       name+' cannot inject a second LIFF owner into the privileged admin hub');
