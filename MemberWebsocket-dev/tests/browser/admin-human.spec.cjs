@@ -524,6 +524,9 @@ test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({
   await expect.poll(()=>info.fixture.serviceTypes[0].name).toBe('QA type');
   expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(1);
   await expect(saveSort).toBeDisabled();
+  // The button is also disabled while the confirmed write is refreshing its
+  // catalog. Wait for visible completion before starting another draft move.
+  await expect(p.locator('#bookingAdminTypeMessage')).toContainText('排序已儲存');
   await orderRow.getByRole('button',{name:'下移'}).click();
   expect(info.fixture.serviceTypes[0].name).toBe('QA type');
   await expect(discardSort).toBeEnabled();

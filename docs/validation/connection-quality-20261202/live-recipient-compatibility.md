@@ -35,6 +35,10 @@
 
 本機沒有 disposable PostgreSQL 服務，新增真實 PG 案例必須由最終 GitHub Actions 實際執行，未執行不計通過。
 
+候選 `a65275918ab9562bbbc7629e60e7d81e75cfe490` 的 push CI PostgreSQL job `143376848906` 已實際通過 162 項（包含上列三項，0 fail / 0 skip），Deno 94 項及依賴 audit 均通過；這不取代更新後最終 SHA 的完整 CI。
+
+同候選本機一次全量 DOM/SQL 為 906 pass / 2 fail / 0 skip（其中一項為父測試失敗統計）：唯一失敗旅程 BOOKING_TYPE。在排序寫入後，測試只等合成伺服器順序改變及 save disabled，就再按下移；disabled 同時也表示 `saveTypeOrder` 尚在 `await refreshAll(false)`，`reorderType` 在 busy 時依原契約拒絕。真實 Chromium 會等待遮罩 actionability，JSDOM 沒有幾何遮罩而可過早點擊；原 save disabled 斷言無法證明刷新完成。隔離重現為 2 pass（含父測試），沒有改 runtime 或斷言。本輪只在保留全部原斷言後增加等待既有可見「排序已儲存」訊息，再建立下一份草稿；不加固定 sleep、timeout 或重試。這是測試的完成事件契約修正，仍須在最後 SHA 重新跑完整 DOM 及 Chromium。
+
 驗證器 SHA256 仍為 `2043bfc3b998cdfbe0a19223adf06076c54f934e5db11c4d3e01054aad8415eb`，與先前量測候選逐字相同。既有 `live-baseline-benchmark.json` 的 30 批、2/20 個重疊驗證，呼叫減少 50%／95% 的適用範圍保持；本次同步收件者功能不額外宣稱變快。`runtime-quality` 相對 `4ffc1c67` 為 0 新增／修改 timer。
 
 ## 發布與限制
