@@ -432,6 +432,12 @@
 
   function postJson(endpoint, config, body, serviceLabel, options = {}) {
     if (isTerminatingAccess) return Promise.reject(clientError('SESSION_REVOKED', '連線已結束，請重新登入。'));
+    const project = String(config.supabaseUrl || '').replace(/\/$/, '');
+    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(project)
+      || !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[A-Za-z0-9_-]+$/i.test(endpoint)
+      || !endpoint.toLowerCase().startsWith(project.toLowerCase() + '/functions/v1/')) {
+      return Promise.reject(clientError('CONFIG_INVALID', '預約服務必須使用同一 Supabase 專案。'));
+    }
     // Unknown actions are mutations until explicitly established as safe reads.
     options = { ...options, write: options.write === true ||
       (!SHARED_READ_ACTIONS.has(body.action) && !UNSHARED_READ_ACTIONS.has(body.action)) };
@@ -462,6 +468,7 @@
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           'apikey': String(config.supabasePublishableKey),

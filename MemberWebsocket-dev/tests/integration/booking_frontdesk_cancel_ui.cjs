@@ -14,7 +14,7 @@ for (const mode of ['direct', 'approval']) {
     });
     const w = dom.window;
     const tick = () => new Promise(resolve => setTimeout(resolve, 30));
-    const cfg = { supabaseUrl: 'https://db.test', supabasePublishableKey: 'publishable-test' };
+    const cfg = { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'publishable-test' };
     const bookingId = '30000000-0000-4000-8000-000000000001';
     const serviceId = '20000000-0000-4000-8000-000000000001';
     const booking = { bookingId, status: 'confirmed', updatedAt: '2026-11-24T09:00:00Z',

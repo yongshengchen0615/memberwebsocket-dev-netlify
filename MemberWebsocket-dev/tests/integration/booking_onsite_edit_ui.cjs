@@ -46,7 +46,7 @@ for (const minAdvanceDays of [0, 1]) {
     };
     w.eval(read('booking/common.js'));
     Object.assign(w.BookingSystem, {
-      loadConfig:async()=>({supabaseUrl:'https://db.test',supabasePublishableKey:'publishable-test'}),
+      loadConfig:async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'publishable-test'}),
       signIn:async()=>'test-token',subscribeRealtime:()=>()=>{},
       memberProfile:async()=>({}),
       addDays:(day,days)=>new Date(Date.parse(day+'T00:00:00Z')+days*86400000).toISOString().slice(0,10),

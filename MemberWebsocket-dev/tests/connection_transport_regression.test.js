@@ -34,6 +34,39 @@ function harness(kind = 'booking', network) {
 }
 const succeed = call => call.resolve({ ok: true, data: { marker: call.body.idToken } });
 
+for (const kind of ['member', 'booking']) {
+  test(`OPT AC-005 ${kind}: equivalent URL host casing preserves the valid project`, async () => {
+    const h = harness(kind);
+    const same = { ...config, supabaseFunctionUrl: 'https://FIXTURE.supabase.co/functions/v1/api' };
+    const pending = kind === 'member'
+      ? h.system.request(same, 'member', 'identity-A', 'user.member.bootstrap')
+      : h.system.memberProfile(same, 'identity-A');
+    h.calls.forEach(succeed);
+    await pending;
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.timers.size, 0);
+  });
+
+  test(`OPT AC-005 ${kind}: credentials cannot be dispatched to a different project`, async () => {
+    const h = harness(kind, async () => ({ ok: true, status: 200, text: async () => '{"ok":true,"data":{}}', json: async () => ({ ok: true, data: {} }) }));
+    const wrong = { ...config, supabaseFunctionUrl: 'https://other.supabase.co/functions/v1/api' };
+    const pending = kind === 'member'
+      ? h.system.request(wrong, 'member', 'identity-A', 'user.member.bootstrap')
+      : h.system.memberProfile(wrong, 'identity-A');
+    await assert.rejects(pending, error => ['CONFIG_ERROR', 'CONFIG_INVALID'].includes(error.code));
+    assert.equal(h.calls.length, 0, 'reject before sending any LINE token or API key');
+    assert.equal(h.timers.size, 0);
+  });
+
+  test(`OPT AC-006 ${kind}: credential-bearing reads and writes refuse redirects`, async () => {
+    const h = harness(kind);
+    const read = h.request(kind === 'member' ? 'user.member.bootstrap' : 'user.booking.bootstrap');
+    const write = h.request(kind === 'member' ? 'user.member.profile.save' : 'user.booking.create');
+    h.calls.forEach(succeed); await Promise.all([read, write]);
+    assert.ok(h.calls.every(call => call.options.redirect === 'error'));
+  });
+}
+
 const crudActions = [
   ['admin', 'admin.service-grants.add'],
   ['admin', 'admin.member.update'],

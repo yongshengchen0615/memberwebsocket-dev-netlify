@@ -108,6 +108,11 @@
     if (!SUPABASE_FUNCTION_PATTERN.test(functionUrl) || functionUrl.includes('REPLACE_')) {
       throw clientError('CONFIG_ERROR', '尚未設定 Supabase Edge Function URL。');
     }
+    // Both formats above exclude credentials, ports, query strings and paths
+    // outside the function prefix; DNS host names remain case-insensitive.
+    if (!functionUrl.toLowerCase().startsWith(supabaseUrl.toLowerCase() + '/functions/v1/')) {
+      throw clientError('CONFIG_ERROR', 'Supabase Edge Function 必須屬於同一專案。');
+    }
     if (!publishableKey || publishableKey.includes('REPLACE_')) {
       throw clientError('CONFIG_ERROR', '尚未設定 Supabase Publishable Key。');
     }
@@ -518,6 +523,7 @@
       try {
         const fetched = await fetchWithTimeout(endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             'apikey': String(config.supabasePublishableKey)
