@@ -1,21 +1,35 @@
 (() => {
  'use strict';
  const params=new URLSearchParams(window.location.search);
- const surface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[window.location.pathname.split('/')[1]];
- const scopeKey=surface?'merchant-liff-scope:'+window.location.pathname.split('/')[1]:null;
+ const entry=window.location.pathname.split('/')[1];
+ const surface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[entry];
+ // Admin OAuth callbacks also lose URL parameters. Scope recovery to this tab
+ // and a real LINE callback; an ordinary unscoped admin visit remains pinned.
+ const scopeKey=surface||entry==='admin'?'merchant-liff-scope:'+entry:null;
  let slug=params.get('business')||'';
- if(!slug&&params.get('liff.state')){try{slug=new URL(params.get('liff.state'),window.location.origin).searchParams.get('business')||'';}catch{}}
- // LINE's secondary OAuth redirect can omit the original query string. Keep
- // only this tab's recently selected merchant, and only for a real callback.
+ let legacyAdminLogin=params.get('legacyAdminLogin')==='1';
+ if(params.get('liff.state')){
+  try{
+   const state=new URL(params.get('liff.state'),window.location.origin);
+   if(!slug)slug=state.searchParams.get('business')||'';
+   if(state.searchParams.get('legacyAdminLogin')==='1')legacyAdminLogin=true;
+  }catch{}
+ }
+ // Only a recent OAuth callback in this tab may restore the merchant and the
+ // explicit pinned-recovery choice. Never turn a normal /admin/ visit into
+ // another merchant's login using stale session storage.
  if(!slug&&scopeKey&&(params.has('liff.state')||(params.has('code')&&params.has('state')))){
   try{
    const saved=JSON.parse(window.sessionStorage?.getItem(scopeKey)||'null');
    const age=Date.now()-saved?.savedAt;
-   if(saved?.surface===window.location.pathname.split('/')[1]&&age>=0&&age<10*60*1000)slug=saved.business||'';
+   if(saved?.surface===entry&&age>=0&&age<10*60*1000){
+    slug=saved.business||'';
+    if(entry==='admin'&&saved.legacyAdminLogin===true)legacyAdminLogin=true;
+   }
   }catch{}
  }
  if(slug&&!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(slug))throw Error('商家入口格式不正確。');
- if(slug&&scopeKey){try{window.sessionStorage?.setItem(scopeKey,JSON.stringify({business:slug,surface:window.location.pathname.split('/')[1],savedAt:Date.now()}));}catch{}}
+ if(slug&&scopeKey){try{window.sessionStorage?.setItem(scopeKey,JSON.stringify({business:slug,surface:entry,savedAt:Date.now(),...(entry==='admin'?{legacyAdminLogin}:{})}));}catch{}}
  const original=window.fetch.bind(window);
  const memberSurface=({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[location.pathname.split('/')[1]];
  let grants=null,businessGeneration=0,pageBrand=null;
@@ -141,10 +155,7 @@
   config.business=data.business;config.brandName=data.siteTitle||data.name;config.grantedFeatures=data.features;config.membershipTierEnabled=data.entitlements?.membershipTierEnabled!==false;
   // Admin pages for a selected merchant use that merchant's server-provided
   // Login LIFF; account-level admin and Platform use their pinned identity.
-  let legacy=params.get('legacyAdminLogin')==='1';
-  if(!legacy&&params.get('liff.state')){
-   try{legacy=new URL(params.get('liff.state'),window.location.origin).searchParams.get('legacyAdminLogin')==='1';}catch{}
-  }
+  const legacy=legacyAdminLogin;
   const selectedChannel=data.line?.adminChannelId,selectedLiff=data.line?.adminLiffId;
   if(!refresh&&location.pathname.split('/')[1]==='admin'){
    // Reusing the same config must not retain an earlier merchant's identity.
