@@ -1,5 +1,5 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
-import { lineTokenAudienceHint, verifyMerchantAdminIdToken } from './platform-auth.mjs';
+import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
 import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
@@ -418,7 +418,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_actor:actor,p_tenant_id:workspace.tenant.id,p_issued_at:new Date(identity.issuedAtMs).toISOString()
         });
         if(assigned.error)throw databaseError(assigned.error);
-        return json({ok:true,data:{assignment:assigned.data||null}});
+        return json({ok:true,data:{assignment:assigned.data
+          ? {...assigned.data,endpointUrl:canonicalMerchantAdminEndpoint(publicSupabaseUrl,workspace.tenant.slug)}
+          : null}});
       }
       if(body.action==='platform.assigned-liff.confirm'){
         if(!uuid.test(body.requestId||'') || !Number.isSafeInteger(body.expectedVersion)
@@ -838,9 +840,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
       }
       if(body.action==='platform.root.admin-line.assignments'){
-        const result=await db.rpc('platform_root_admin_line_assignments',{p_actor:actor});
+        const [result,tenants]=await Promise.all([
+          db.rpc('platform_root_admin_line_assignments',{p_actor:actor}),
+          db.rpc('platform_list_tenants',{p_actor:actor})
+        ]);
         if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:{assignments:result.data||[]}});
+        if(tenants.error)throw databaseError(tenants.error);
+        const endpoints=(tenants.data||[]).map(tenant=>({
+          tenantId:tenant.id,url:canonicalMerchantAdminEndpoint(publicSupabaseUrl,tenant.slug)
+        }));
+        return json({ok:true,data:{assignments:result.data||[],endpoints}});
       }
       if (body.action === 'platform.root.admin-line.save') {
         if(!uuid.test(body.tenantId||'') || !uuid.test(body.requestId||'')
