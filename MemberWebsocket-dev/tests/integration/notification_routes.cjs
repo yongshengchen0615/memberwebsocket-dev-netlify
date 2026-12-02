@@ -142,3 +142,66 @@ test('AC-SHARED-LOGIN-009: admin notification edits reuse encrypted Token only f
   assert.equal(JSON.stringify(fresh.body).includes(newSecret),false);
  }finally{await h.db.close();}
 });
+
+
+// AC-LINE-406..409: the stored admin destination is the sole sending
+// authority. Cross-merchant reuse never grants webhook ownership, while
+// login/member routes remain exclusive. Provider calls are synthetic; SQL,
+// authorization, encryption and the real platform handler are exercised.
+test('AC-LINE-406..409: merchant B may select merchant A official account for outbound admin notices only',async()=>{
+ const h=await setup();
+ try {
+  const member=await h.save({purpose:'member'});
+  assert.equal(member.status,200,JSON.stringify(member.body.error));
+  const owned=await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'");
+  assert.equal(owned.rows[0]?.tenant_id,h.t.id,'member notification still owns inbound channel');
+  const adminA=await h.save({purpose:'admin'});
+  assert.equal(adminA.status,200,JSON.stringify(adminA.body.error));
+  const otherActor='U'+'3'.repeat(32);
+  const other=await h.approve(otherActor,'admin-notice-shared-b',features);
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  const sent=[],channelBToken='synthetic-merchant-b-channel-token-20261202';
+  const handlerB=createPlatformHandler({db:{rpc:h.rpc},encryptionKey:()=>key,allowedOrigins:h.allowedOrigins,
+   trustedAdminChannelId:async()=> '2010791619',
+   verifyApplicantIdentity:async input=>{if(input!=='merchant-b')throw Error('AUTH_INVALID');return{lineUserId:otherActor,issuedAtMs:Date.now()};},
+   verifyIdentity:()=>assert.fail('applicant auth required'),
+   fetchImpl:async(url,options)=>{
+    if(url.endsWith('/v2/oauth/verify'))return new Response(JSON.stringify({client_id:'2010123456',expires_in:3600}),{status:200});
+    if(url.endsWith('/v2/bot/message/push')){sent.push({url,options});return new Response('',{status:200,headers:{'x-line-request-id':'synthetic-accepted'}});}
+    throw Error('UNEXPECTED_LINE_PROVIDER_CALL');
+   }});
+  const callB=async body=>{const response=await handlerB(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({idToken:'merchant-b',business:other.slug,...body})}));return{status:response.status,body:await response.json()};};
+  const originalB=(await h.db.query('select version from platform_private.tenants where id=$1',[other.id])).rows[0].version;
+  const saveB=await callB({action:'platform.notifications.save',feature:'booking',purpose:'admin',mode:'custom',
+   messagingChannelId:'2010123456',channelAccessToken:channelBToken,expectedVersion:originalB,requestId:crypto.randomUUID()});
+  assert.equal(saveB.status,200,JSON.stringify(saveB.body.error));
+  assert.equal(saveB.body.data.tenant.moduleLine.booking.notifications.admin.channelId,'2010123456');
+  assert.equal(JSON.stringify(saveB.body).includes(channelBToken),false);
+  const rows=(await h.db.query("select tenant_id,purpose,outbound_only_shared,envelope from platform_private.module_notification_routes where channel_id='2010123456'")).rows;
+  assert.equal(rows.find(x=>x.tenant_id===h.t.id&&x.purpose==='member')?.outbound_only_shared,false);
+  assert.equal(rows.find(x=>x.tenant_id===h.t.id&&x.purpose==='admin')?.outbound_only_shared,true);
+  assert.equal(rows.find(x=>x.tenant_id===other.id&&x.purpose==='admin')?.outbound_only_shared,true);
+  const {openCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const bEnvelope=rows.find(x=>x.tenant_id===other.id&&x.purpose==='admin').envelope;
+  assert.equal((await openCredentials(other.id+':booking:notify:admin',bEnvelope,key)).channelAccessToken,channelBToken);
+  await assert.rejects(openCredentials(h.t.id+':booking:notify:admin',bEnvelope,key));
+  const currentVersion=saveB.body.data.tenant.version;
+  const forbidden=await callB({action:'platform.notifications.save',feature:'booking',purpose:'member',mode:'custom',
+   messagingChannelId:'2010123456',channelAccessToken:channelBToken,expectedVersion:currentVersion,requestId:crypto.randomUUID()});
+  assert.equal(forbidden.status,409,JSON.stringify(forbidden));
+  assert.equal(forbidden.body.error.code,'LINE_CHANNEL_IN_USE','member/inbound channel cannot be shared');
+  const storedVersion=(await h.db.query('select version from platform_private.tenants where id=$1',[other.id])).rows[0].version;
+  assert.equal(storedVersion,currentVersion,'failed ownership claim rolls back the entire write');
+  const testResult=await callB({action:'platform.notifications.test',feature:'booking',purpose:'admin',
+   expectedVersion:currentVersion,requestId:crypto.randomUUID(),to:'U'+'f'.repeat(32)});
+  assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
+  assert.equal(sent.length,1);
+  assert.equal(JSON.parse(sent[0].options.body).to,otherActor,'recipient is server-authenticated merchant B, never client-supplied');
+  assert.equal(sent[0].options.headers.Authorization,'Bearer '+channelBToken,'selected OA Token performs push');
+  assert.equal((await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'")).rows[0]?.tenant_id,h.t.id,
+   'webhook ownership stays with A even after B configures and tests');
+  await h.db.exec('set role anon');
+  await assert.rejects(h.db.query('select * from platform_private.module_notification_routes'),/permission denied/);
+  await h.db.exec('reset role');
+ }finally{await h.db.close();}
+});
