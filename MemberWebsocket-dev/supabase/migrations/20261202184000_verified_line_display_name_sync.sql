@@ -1,7 +1,6 @@
 -- Update only cosmetic LINE display names from server-verified LINE identity.
 -- The API entrypoints authenticate the ID token before calling either RPC.
 -- Revoke direct client access: neither RPC verifies an ID token itself.
-begin;
 
 create or replace function public.platform_sync_verified_admin_name(
   p_actor text, p_display_name text
@@ -89,4 +88,3 @@ revoke all on function public.platform_sync_verified_frontdesk_name(uuid,text,te
 grant execute on function public.platform_sync_verified_frontdesk_name(uuid,text,text,timestamptz,text)
   to service_role;
 
-commit;
