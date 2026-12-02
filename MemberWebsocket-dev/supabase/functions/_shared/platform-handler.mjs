@@ -481,6 +481,19 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(route?.mode==='disabled')throw new PlatformError(409,'NOTIFICATION_DISABLED','請先啟用此用途通知。');
         if(route?.mode!=='custom' && !(current.moduleLine?.[body.feature] ? current.moduleLine[body.feature].credentialsConfigured : current.credentialsConfigured))
           throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','請先儲存本模組 Messaging API Channel 與完整憑證，並驗證通知通道。');
+        let recipientId=actor;
+        if(body.purpose==='admin'){
+          if(route?.mode!=='custom')throw new PlatformError(409,'ADMIN_RECIPIENT_NOT_BOUND',
+            '請先設定此商家的管理員通知官方帳號，並完成每位管理員的收件者綁定。');
+          const receiver=await db.rpc('platform_notification_recipient_for_push',{
+            p_actor:actor,p_tenant_id:current.id,
+            p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+            p_messaging_channel_id:route.channelId});
+          if(receiver.error)throw databaseError(receiver.error);
+          if(!receiver.data?.recipientId)throw new PlatformError(409,'ADMIN_RECIPIENT_NOT_BOUND',
+            '此管理員尚未完成通知收件者身分綁定；請先驗證通知官方帳號，再傳送測試。');
+          recipientId=receiver.data.recipientId;
+        }
         const hash=await payloadHash({feature:body.feature,purpose:body.purpose,expectedVersion:body.expectedVersion});
         const args={p_actor:actor,p_feature:body.feature,p_purpose:body.purpose,p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash};
         const claim=await merchantWrite('platform_notification_test',args,workspace);if(claim.error)throw databaseError(claim.error);
@@ -496,7 +509,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         let remote;
         try { remote=await fetchImpl('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(8000),
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+credentials.channelAccessToken,'X-Line-Retry-Key':body.requestId},
-          body:JSON.stringify({to:actor,messages:[{type:'text',text:'【通知通道測試】'+FEATURES[body.feature]+'｜'+(body.purpose==='admin'?'管理員':'會員')+'通知連線測試。此訊息僅傳給操作中的管理員。'}]})}); }
+          body:JSON.stringify({to:recipientId,messages:[{type:'text',text:'【通知通道測試】'+FEATURES[body.feature]+'｜'+(body.purpose==='admin'?'管理員':'會員')+'通知連線測試。此訊息僅傳給操作中的管理員。'}]})}); }
         catch {throw new PlatformError(503,'LINE_NOTIFICATION_UNCERTAIN','無法確認 LINE 是否已接收，請重試相同測試操作。');}
         const accepted=remote.ok||(remote.status===409&&Boolean(remote.headers.get('x-line-accepted-request-id')));
         const result={state:accepted?'accepted':'failed',status:remote.status,requestId:remote.headers.get('x-line-request-id')||''};
@@ -507,7 +520,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           // Provider needs an independently verified recipient binding; never
           // guess or rewrite the user ID, and never leak LINE response secrets.
           const explanation=unreachable
-            ? 'LINE 未接收測試通知（HTTP '+remote.status+'）。目前收件人使用管理端登入 LINE User ID；若通知官方帳號位於不同 LINE Provider，此 ID 不能直接推播。請確認兩個 Channel 同 Provider，且管理員已加入通知官方帳號好友；跨 Provider 須先建立該官方帳號的收件人綁定。'
+            ? 'LINE 未接收測試通知（HTTP '+remote.status+'）。本次使用已綁定的通知收件者 ID。請確認已加入此商家通知官方帳號、未封鎖該帳號，或重新進行收件者驗證。'
             : 'LINE 未接收測試通知。請檢查官方帳號訊息額度、權杖有效性與 LINE 服務狀態。';
           throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED',explanation);
         }
