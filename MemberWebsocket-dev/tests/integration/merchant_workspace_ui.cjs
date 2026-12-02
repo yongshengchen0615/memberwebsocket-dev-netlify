@@ -387,13 +387,16 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
  const {setup}=require('./fixtures/merchant-http.cjs'),db=await setup();let settings;
  try{
   await db.qualify();let a=await db.submit(db.owner,'real-line-a','Merchant A');a=await db.review(a);let b=await db.submit(db.owner,'real-line-b','Merchant B');await db.review(b,'approved',db.features(['booking']));
+  const common=await db.platformCall({action:'platform.shared-login.save',business:'real-line-a',expectedVersion:1,requestId:crypto.randomUUID(),line:{adminChannelId:'2010791619',adminLiffId:'2010791619-admin'}});
+  assert.equal(common.status,200,JSON.stringify(common.body.error));
   settings=await mount({business:'real-line-a',businessContext:true,transport:db.handler});
   const wait=async check=>{const end=Date.now()+5000;while(!check()&&Date.now()<end)await new Promise(r=>setTimeout(r,10));assert.ok(check(),settings.d.getElementById('platformStatus').textContent+' / '+settings.d.getElementById('merchantMessage').textContent+' / '+[...settings.d.querySelectorAll('#merchantSimpleLine [role=status]')].map(n=>n.textContent).join(' | '));};
   await wait(()=>!settings.d.getElementById('merchantWorkspace').hidden);settings.d.getElementById('merchantLineSettingsTab').click();
   const form=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] form'),status=settings.d.querySelector('#merchantSimpleLine [data-business-line-feature=points] > [role=status]');
-  const shared=settings.d.querySelector('#merchant-businessLineSharedForm');assert.ok(shared,'shared Login settings remain visible beside selected feature');
-  const fill=(key,value)=>{const target=['adminChannelId','adminLiffId'].includes(key)?shared:form;const input=target.elements.namedItem(key);assert.ok(input,'expected '+key+' in its own form');input.value=value;input.dispatchEvent(new settings.w.Event('input',{bubbles:true}));};
-  for(const [key,value]of Object.entries({adminChannelId:'2010791619',memberChannelId:'2010123456',adminLiffId:'2010791619-admin',pointsLiffId:'2010123456-points-first'}))fill(key,value);
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null,'shared Login is configured in account rather than merchant feature page');
+  assert.ok(settings.d.querySelector('[data-merchant-shared-shortcut] a[href*="settings=shared"]'));
+  const fill=(key,value)=>{const input=form.elements.namedItem(key);assert.ok(input,'expected '+key+' in its own form');input.value=value;input.dispatchEvent(new settings.w.Event('input',{bubbles:true}));};
+  for(const [key,value]of Object.entries({memberChannelId:'2010123456',pointsLiffId:'2010123456-points-first'}))fill(key,value);
   assert.equal(form.elements.namedItem('channelAccessToken'),null,'no duplicate notification credentials in LIFF entry form');
   const notification=settings.d.querySelector('#merchant-notification-points-member');
   assert.ok(notification,'notification purpose remains available');
@@ -402,9 +405,9 @@ test('v2 selected DOM uses actual BusinessContext, handler and SQL to save only 
   assert.ok(notification.elements.namedItem('channelAccessToken'));
   submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
   fill('pointsLiffId','2010123456-points-a');submit(settings,form.id);await wait(()=>status.textContent.includes('已儲存'));
-  assert.equal(shared.elements.adminLiffId.value,'2010791619-admin');assert.equal(shared.elements.adminLiffId.readOnly,false);
+  assert.equal(settings.d.querySelector('#merchant-businessLineSharedForm'),null);
   assert.equal(settings.calls.filter(x=>x.action==='platform.line.save').length,2);assert.ok(settings.calls.filter(x=>x.action==='platform.line.save').every(x=>x.feature==='points'));
-  const rows=(await db.db.query('select slug,line_config,module_line,features from platform_private.tenants order by slug')).rows;assert.equal(rows.length,2);assert.equal(rows[0].module_line.points.line.pointsLiffId,'2010123456-points-a');assert.deepEqual(rows[1].line_config,{});assert.deepEqual(rows[1].module_line,{});assert.equal(rows[1].features.booking,true);
+  const rows=(await db.db.query('select slug,line_config,module_line,features from platform_private.tenants order by slug')).rows;assert.equal(rows.length,2);assert.equal(rows[0].module_line.points.line.pointsLiffId,'2010123456-points-a');assert.equal(rows[0].line_config.adminLiffId,'2010791619-admin','feature save preserves central Login');assert.deepEqual(rows[1].line_config,{});assert.deepEqual(rows[1].module_line,{});assert.equal(rows[1].features.booking,true);
   const entry=await db.platformCall({action:'platform.business.public',business:'real-line-a',feature:'points'});assert.equal(entry.status,200);assert.equal(entry.body.data.line.pointsLiffId,'2010123456-points-a');
   assert.equal(settings.d.querySelector('[data-business-switch="true"]').getAttribute('href'),'/admin/');assert.equal(settings.calls.some(x=>/^platform\.(qualification|merchant)\./.test(x.action)),false);
  }finally{settings?.close();await db.db.close();}
@@ -483,7 +486,7 @@ test('AC-MEXP-001: merchant owner sees only their approved tenants usage period,
   assert.equal(b.querySelector('[data-manage-merchant]'),null,'expired merchant cannot launch management');
   assert.equal(h.d.querySelector('#pendingMerchantList [data-application-id="c"] .tenant-expiry-summary'),null);
   assert.equal(h.d.querySelectorAll('#myMerchantList .tenant-expiry-summary').length,2);
-  assert.equal(h.d.querySelectorAll('#myMerchantList [data-application-id="a"] button').length,0,'general admin has no expiry edit control');
+  assert.equal(h.d.querySelectorAll('#myMerchantList [data-application-id="a"] [data-merchant-shared-settings]').length,1,'general admin can edit shared LINE settings');assert.equal(h.d.querySelectorAll('#myMerchantList [data-application-id="a"] [data-expiry-edit]').length,0,'general admin has no expiry edit control');
  }finally{h.close();}
 });
 
