@@ -151,6 +151,13 @@ test('AC-SHARED-LOGIN-009: admin notification edits reuse encrypted Token only f
 test('AC-LINE-406..409: merchant B may select merchant A official account for outbound admin notices only',async()=>{
  const h=await setup();
  try {
+  // Shared fixture intentionally predates inbound webhook setup. Apply the
+  // historical webhook migration first, then the additive outbound-only rule.
+  // Never install post-webhook functions globally before older frontdesk tests.
+  const fs=require('node:fs'),path=require('node:path');
+  const migrations=path.resolve(__dirname,'../../supabase/migrations');
+  await h.db.exec(fs.readFileSync(path.join(migrations,'20261026050904_line_webhook.sql'),'utf8'));
+  await h.db.exec(fs.readFileSync(path.join(migrations,'20261202110000_admin_notification_outbound_shared.sql'),'utf8'));
   const member=await h.save({purpose:'member'});
   assert.equal(member.status,200,JSON.stringify(member.body.error));
   const owned=await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'");
