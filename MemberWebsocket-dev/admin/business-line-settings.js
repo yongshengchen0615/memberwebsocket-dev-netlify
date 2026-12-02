@@ -446,8 +446,28 @@
         : '';
       shared.status.textContent=explanation+' '+error.message+channelAdvice;
       if(adminRoute)adminRoute.status.textContent=shared.status.textContent;
-      if(!error.uncertain)shared.pending=null;
-      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code))clear();
+      const attemptedSwitch=shared.pending && !shared.pending.noticeOnly
+        && tenant.line?.adminChannelId && shared.pending.line?.adminChannelId!==tenant.line.adminChannelId;
+      // An A -> B write can commit while its response is lost. Once the
+      // database selects B, A's token may fail before replay reaches SQL.
+      // Preserve BOTH recovery routes without claiming the write succeeded.
+      const needsRecovery=attemptedSwitch && (error.uncertain || error.code==='AUTH_INVALID');
+      if(needsRecovery){
+        const candidate=shared.pending.line.adminLiffId;
+        shared.status.textContent+=' 此次變更可能已寫入，但尚未確認。請先透過新 LIFF 驗證；若無法登入，使用原 Channel 回復設定。';
+        const next=node('a','用新 LIFF 驗證設定');
+        const nextUrl=new URL('https://liff.line.me/'+candidate+'/');
+        nextUrl.searchParams.set('business',tenant.slug);
+        next.href=nextUrl.href;next.target='_blank';next.rel='noopener noreferrer';
+        const old=node('a','使用原 Channel 回復設定');
+        const recovery=new URL(window.location.href);recovery.searchParams.set('business',tenant.slug);
+        recovery.searchParams.set('legacyAdminLogin','1');
+        for(const key of ['code','state','liff.state','liffClientId'])recovery.searchParams.delete(key);
+        old.href=recovery.href;
+        shared.status.append(document.createTextNode(' '),next,document.createTextNode('；'),old);
+      }
+      if(!error.uncertain&&!needsRecovery)shared.pending=null;
+      if(['BUSINESS_FORBIDDEN','AUTH_INVALID','TENANT_EXPIRED','TENANT_REAUTH_REQUIRED'].includes(error.code)&&!needsRecovery)clear();
       if(error.code==='PLATFORM_CONFLICT' && shared)
         shared.status.textContent+=' 請載入最新共用設定再重試。';
     }finally{if(epoch===generation){saving=false;lock();}}
