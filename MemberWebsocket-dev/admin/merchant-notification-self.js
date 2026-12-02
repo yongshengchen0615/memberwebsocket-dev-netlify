@@ -42,7 +42,7 @@ async function begin(){
  try{
   const v=await request('platform.notification-recipient.begin');
   setCode(v.challenge);link.href=v.loginUrl;link.hidden=false;
-  update('請使用通知專用 LINE LIFF 驗證，並加入通知官方帳號好友。驗證後回這裡點「完成綁定」。驗證碼五分鐘內有效。');
+  update('請使用通知專用 LINE LIFF 驗證，並加入通知官方帳號好友。驗證後回這裡點「完成綁定」。驗證碼五分鐘內有效。請確認 LIFF 驗證頁顯示「已通過驗證」，再按「完成綁定」。');
  }catch(e){update(e.message);}
  finally{locked(false);}
 }
@@ -50,6 +50,17 @@ async function confirm(){
  if(busy)return;const challenge=getCode();if(!challenge){update('驗證已過期，請重新開始。');return;}
  locked(true);
  try{
+  const progress=await request('platform.notification-recipient.progress',{challenge});
+  if(progress?.state==='pending'){
+   update('通知 LINE 驗證尚未完成。請先點「開啟通知用 LINE LIFF」，等驗證頁顯示「已通過驗證」後，再回來完成綁定。');
+   return;
+  }
+  if(progress?.state==='expired'||progress?.state==='stale'){
+   setCode('');link.hidden=true;
+   update(progress.state==='expired'?'驗證已過期或已使用，請重新開始。':'通知 LINE 設定已變更，請重新開始。');
+   return;
+  }
+  if(progress?.state!=='verified')throw Error('無法確認通知 LINE 驗證結果，請重新載入。');
   const v=await request('platform.notification-recipient.finish',{challenge});
   if(v.bound){setCode('');link.hidden=true;update('通知收件者已完成綁定。');}
  }catch(e){update(e.message);}
