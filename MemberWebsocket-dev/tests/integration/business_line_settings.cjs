@@ -407,8 +407,10 @@ test('AC-MERCHANT-LIFF-008: changing a custom admin Channel returns committed st
   assert.equal(saved.line.adminChannelId,'2099999999');
   assert.equal(saved.version,8);
   assert.equal(form.elements.adminLiffId.value,'2099999999-NewAdmin');
-  assert.ok(section.querySelector('[data-shared-actions] button[type=submit]').textContent.includes('一起儲存'),
-   'successful transaction must not remain stuck in replay-pending state');
+  const submit=section.querySelector('[data-shared-actions] button[type=submit]');
+  assert.equal(submit.disabled,false,'successful transaction must release the shared save action');
+  assert.equal(submit.textContent.trim(),'儲存商家共用登入設定',
+   'membership-only merchants must restore their original label, not remain in retry-pending state');
   const links=[...section.querySelectorAll('[role=status] a')];
   assert.equal(links.length,2,'new Login and pinned recovery must both be actionable');
   assert.equal(links[0].href,'https://liff.line.me/2099999999-NewAdmin/?business=custom-channel');
