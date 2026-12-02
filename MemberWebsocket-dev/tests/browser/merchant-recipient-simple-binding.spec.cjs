@@ -71,7 +71,39 @@ for(const width of [390,1280]){
   await expect(section.locator('[data-recipient-countdown]')).toBeHidden();
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   expect(await page.evaluate(()=>window.__finished)).toBe(1);
+  // A later challenge that expires must not write a second active binding.
+  await section.getByRole('button',{name:'開始綁定通知 LINE'}).click();
+  await page.evaluate(()=>{window.__proof='expired';window.dispatchEvent(new Event('focus'));});
+  await expect(section.locator('[role=status]').first()).toContainText('過期');
+  expect(await page.evaluate(()=>window.__finished)).toBe(1);
   expect(errors).toEqual([]);
  });
  }
 }
+
+test('AC-RECIPIENT-SIMPLE-SETUP: first-time configuration remains discoverable and blocks premature binding',async({page})=>{
+ await page.goto(base+'/');
+ await page.evaluate(()=>{
+  window.BusinessLineSettings={hasUnsaved:()=>false};
+  window.__request=async(action)=>{
+   if(action==='platform.notification-recipient.status')return {configured:false,bound:false,loginChannelId:'',loginLiffId:''};
+   if(action==='platform.merchant-admin.list')return {admins:[]};
+   throw Error('unconfigured admin must not start LINE binding: '+action);
+  };
+ });
+ await page.addScriptTag({url:base+'/binding.js'});
+ await page.evaluate(()=>{
+  window.MerchantNotificationRecipients.mount({
+   root:document.getElementById('root'),
+   tenant:{id:'11111111-1111-4111-8111-111111111112',slug:'new-merchant',version:1,
+    features:{booking:true},line:{adminLiffId:'2010791619-management'},
+    moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}},
+   request:window.__request
+  });
+ });
+ const section=page.locator('[data-merchant-recipient-binding=true]');
+ await expect(section.getByRole('button',{name:'開始綁定通知 LINE'})).toBeDisabled();
+ await expect(section.locator('[data-recipient-advanced]')).toHaveAttribute('open','');
+ await expect(section.locator('[role=status]').first()).toContainText('首次使用');
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
+});
