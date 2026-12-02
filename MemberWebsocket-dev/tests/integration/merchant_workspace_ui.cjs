@@ -340,11 +340,53 @@ test('v2 review conflicts refresh rows and close the stale decision; uncertain r
 test('v2 selected settings only uses selected bootstrap; authorization revocation erases stored LINE fields and secrets',async()=>{
  let denied=false;const tenant={...application('a').tenant,version:1,credentialsConfigured:true,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{points:{configured:false,missing:['pointsLiffId']}}}};
  const h=await mount({business:'merchant-a',handler(input){if(input.action==='platform.application.bootstrap')return denied?{status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}}:{application:application('a'),tenant,features,profile:{displayName:'Owner'}};}});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.application.bootstrap']);assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.application.bootstrap','platform.assigned-liff.get'], 'selected workspace must perform only authorized bootstrap and read-only LIFF assignment lookup');assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
   assert.equal(h.d.querySelector('[data-business-switch="true"]').getAttribute('href'),'/admin/');
   h.d.querySelector('#merchantLineForm [name="channelAccessToken"]').value='Private secret';denied=true;h.d.getElementById('refreshApplication').click();await settle();
   assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);assert.ok([...h.d.querySelectorAll('#merchantLineForm input')].every(x=>x.value===''));
  }finally{h.close();}
+});
+
+test('AC-005: delayed LIFF assignment must not reappear after owner permission revocation',async()=>{
+ let releaseAssignment,denied=false;
+ const tenant={...application('a').tenant,version:1,credentialsConfigured:true,
+  line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},
+  onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const h=await mount({business:'merchant-a',handler(input){
+  if(input.action==='platform.application.bootstrap')return denied
+   ?{status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}}
+   :{application:application('a'),tenant,features,profile:{displayName:'Owner'}};
+  if(input.action==='platform.assigned-liff.get')return new Promise(resolve=>{releaseAssignment=resolve;});
+ }});
+ try{
+  assert.equal(typeof releaseAssignment,'function');
+  denied=true;h.d.getElementById('refreshApplication').click();await settle();
+  assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);
+  releaseAssignment({assignment:{loginChannelId:'2010791619',confirmed:false,
+   endpointUrl:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/admin/?business=merchant-a'}});
+  await settle();
+  assert.equal(h.d.getElementById('assignedAdminLiffPanel').hidden,true,
+   'late successful response cannot reopen a revoked tenant control');
+  assert.ok([...h.d.querySelectorAll('#merchantLineForm input')].every(field=>field.value===''));
+ }finally{h.close();}
+});
+
+test('AC-005: in-flight LIFF lookup cannot touch disposed workspace DOM',async()=>{
+ let releaseAssignment;
+ const tenant={...application('a').tenant,version:1,credentialsConfigured:true,
+  line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},
+  onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{}}};
+ const h=await mount({business:'merchant-a',handler(input){
+  if(input.action==='platform.application.bootstrap')
+   return{application:application('a'),tenant,features,profile:{displayName:'Owner'}};
+  if(input.action==='platform.assigned-liff.get')
+   return new Promise(resolve=>{releaseAssignment=resolve;});
+ }});
+ assert.equal(typeof releaseAssignment,'function');
+ h.close();
+ releaseAssignment({assignment:{loginChannelId:'2010791619',confirmed:false,
+   endpointUrl:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/admin/?business=merchant-a'}});
+ await settle(); // Node's test runner will reject an asynchronous unhandledRejection.
 });
 
 test('v2 selected poll still revokes access while an uncertain LINE save is waiting for retry',async()=>{

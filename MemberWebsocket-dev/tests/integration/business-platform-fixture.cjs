@@ -20,6 +20,8 @@ module.exports=async(options={})=>{
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202044500_scoped_atomic_shared_login_admin_notification.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202220000_merchant_admin_recipient_binding.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202233000_notification_recipient_proof_progress.sql'),'utf8'));
+ for(const file of ['20261202234001_platform_root_admin_line_assignment.sql','20261202234002_platform_root_login_channel_ownership.sql','20261202234003_platform_root_admin_assignment_service_grants.sql'])
+  await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
 
  // Existing business tests still provision an approved synthetic shop through
@@ -45,7 +47,7 @@ module.exports=async(options={})=>{
   const token=options.body.get('id_token'),sub=token==='root'?h.root:token==='manager'?'U'+'2'.repeat(32):'';
   return new Response(JSON.stringify({sub,aud:channel,name:token==='manager'?'商家管理員':'總管理員',iss:'https://access.line.me',iat:Math.floor(Date.now()/1000)-10,exp:Math.floor(Date.now()/1000)+300}),{status:sub?200:400});
  };
- const handler=createPlatformHandler({db:{rpc},allowedOrigins,encryptionKey:()=>key,fetchImpl:async url=>{
+ const handler=createPlatformHandler({db:{rpc},allowedOrigins,encryptionKey:()=>key,publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',fetchImpl:async url=>{
   if(url!=='https://api.line.me/v2/oauth/verify')throw Error('UNEXPECTED_LINE_PROVIDER_CALL');
   return new Response(JSON.stringify({client_id:'2010123456',expires_in:3600}));
  },verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:provider('2012065297')}),verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:provider(channel||'2010791619')},channel||'2010791619'),trustedAdminChannelId:async()=> '2010791619'});

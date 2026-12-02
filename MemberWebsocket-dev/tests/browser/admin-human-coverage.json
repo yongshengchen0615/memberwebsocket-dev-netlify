@@ -67,13 +67,13 @@
     "admin/booking-receipt-admin.js": "b5873c2753c0f2f9c267d0d13583405c2205cc70c0f2103f5899f741a74cf920",
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "a8b9e5f2a49ac640cba8d698bca3053c89ea06061458731932fd7b2c7e7c9347",
-    "admin/workspace.html": "f256829100d685824d0e0392c8dd7c60a82cba1f34bc00e160c701470112f5a8",
-    "platform/app.js": "02ba440648d6c41fb201882f46b2896d8e7c79929827b2144536d2d7cc99523f",
+    "admin/workspace.html": "65e5e609f9d3544ff16f81ed34385cebf9ab9d77638a4274bb5b05c8b928c98a",
+    "platform/app.js": "8a4d8861fe7a9a0963d2d78d98477f3c4a78539ba5e451dc69e3c56f0a0c4ae1",
     "admin/business-workspace.js": "0d49c7a5369a7242581684aa626264a5e8f90e2c391b064e144a4f744071ee31",
     "business-context.js": "d088a133288d4c6dc95dcc04c6881fd3da1f6285e857e4fb006a57f9cc9e3971",
     "admin/business-line-settings.js": "b3874e65e525cacdfb17640dce17d74849500336553c7242460bc807e54ecad4",
     "admin/booking-risk.js": "a18bba899216a17cef819554cb216a6f0430709e30e5a241dcb60ee5d3f77462",
-    "platform/index.html": "45748346df1f3b35ed9701ceec571a8b00ba98d6e523b327f640b0f917840485",
+    "platform/index.html": "dea4e5569a73bd1b741d75a4d0a3f71a09dd3893fb46b2d523d9557e6b532c0c",
     "admin/productized-workspace.js": "7abcda25d5b4990e1b7100ea3b8e22dd64deb1d637a45ebab75ea19a29bf82ab",
     "platform/platform.css": "d0ac50fd7c5fa8a613da354141f4ca389df8ca3ae0c19bc19bfe9c83a427dc8b",
     "admin/business-line-settings.css": "7884fe72fd8fda24af2d039908b39a8a0c9e0617115d31f02957f5ba73860f95",
@@ -894,5 +894,6 @@
   "merchantAdminLiffRecoveryReview": "2026-12-02：修復審查 P2：商家管理 LIFF Channel A 切 B 的 SQL 寫入若完成但 HTTP 回應遺失，舊 A Token 重試可能 AUTH_INVALID，須在不宣稱成功、不洩漏 Token 的情況下顯示新 LIFF 登入與原固定 Channel legacyAdminLogin=1 回復入口。新增 AC-MERCHANT-LIFF-009 測試涵蓋未知結果、同 requestId 重放、AUTH_INVALID 不清空回復連結；原 62 組真人操作保留。完整 CI 以最後 SHA 為準。",
   "qualityLiveLoginCompatibilityReview": "2026-12-02：部署前讀取 MemberWebsocket-test platform-api v240，確認 platform-auth.mjs 與 platform-handler.mjs 等同 PR #612 head 76c7cdf8，但部署來源尚為 #610 + #613，直接發布會回退已在線上的商家 Channel 切換功能。先取消未執行後端寫入的發布，再將已部署登入修復及其全部 API/DOM/安全測試與 #613 去重／同專案／redirect 保護整合；保留雙方全部 reviewedSources 和 142 個 admin-human journey，不修改業務權限或放寬測試。最終整合版的完整 CI 與部署 smoke 須重新取得同 SHA 證據。",
   "merchantNotificationRecipientProviderReview": "2026-12-02 PR #614：管理端每商家各別 LINE Login/LIFF + Messaging API 設定，新增唯一管理員收件者綁定，獨立 LINE Provider 必須有額外 LIFF ID Token 與官方帳號 getProfile 驗證；商家 owner 確認後才生效。新增獨立自助申請和個人綁定 LIFF 頁，不能使用會員/預約管理權限。明列跨商家、pending/active/suspended、5分鐘挑戰、一次性防重播、舊 Channel/憑證撤權，安全負向、真實 PG17 與 Chromium 完整基線均納入，不刪除原有 62 組旅程。簽核未完成不得推送正式環境。",
-  "notificationRecipientBindingReview": "2026-12-02：本輪僅優化已有商家通知收件者綁定流程。原每位 LINE 管理員的獨立身分、同 Provider 通知 LIFF 驗證、OA 好友關係查核、伺服器端原管理員確認與用後失效保留。管理端改為一鍵預開驗證頁並取得 5 分鐘雜湊 challenge、回到管理端後自動讀取僅授權管理員可用的 proof-progress RPC 並核實候選人；只有 verified 時才呼叫原 finish RPC，pending、stale、expired、跨商家與未授權仍拒絕。進階 LINE 設定收合但維持原儲存及撤銷功能；手機瀏覽器彈窗被阻擋時提供手動連結、失敗重試。獨立通知管理員頁同步改為返回後自動完成。檢查原 admin-human 六區操作旅程未刪減，來源 SHA 因新增 JS 快取版本而更新；新增 Chromium 390/1280、PG17/RPC 授權與單次驗證測試。真實 LINE Provider／正式 master 尚待獨立驗收，任何未跑檢查不得宣稱通過。"
+  "notificationRecipientBindingReview": "2026-12-02：本輪僅優化已有商家通知收件者綁定流程。原每位 LINE 管理員的獨立身分、同 Provider 通知 LIFF 驗證、OA 好友關係查核、伺服器端原管理員確認與用後失效保留。管理端改為一鍵預開驗證頁並取得 5 分鐘雜湊 challenge、回到管理端後自動讀取僅授權管理員可用的 proof-progress RPC 並核實候選人；只有 verified 時才呼叫原 finish RPC，pending、stale、expired、跨商家與未授權仍拒絕。進階 LINE 設定收合但維持原儲存及撤銷功能；手機瀏覽器彈窗被阻擋時提供手動連結、失敗重試。獨立通知管理員頁同步改為返回後自動完成。檢查原 admin-human 六區操作旅程未刪減，來源 SHA 因新增 JS 快取版本而更新；新增 Chromium 390/1280、PG17/RPC 授權與單次驗證測試。真實 LINE Provider／正式 master 尚待獨立驗收，任何未跑檢查不得宣稱通過。",
+  "rootAdminLineAssignmentReview": "2026-12-02 PR #622 Issue #621：已審閱原管理端六個模組及既存 admin-human 全部真人操作旅程，保留會員、點數、活動票券、日曆、預約與櫃檯權限操作，不更動原功能測試案例。這次在 Platform/商家 workspace 新增總管理員 LINE 登入 Channel 指派、預約管理員通知 Channel 加密保存與商家回填 LIFF ID；獨立 API 與 SQL transaction 驗證租戶、已核准資格與版本，保護原有登入在新 LIFF 確認前不被切換。新測試 platform_root_admin_line.test.js 另覆蓋非總管理員存取、輸入不合法、秘密不回填；完整瀏覽器、真實 LINE Provider 及跨商家端到端須依本次最終 SHA 證據驗證，不把此說明當成測試通過。修改來源 reviewedSources SHA256 由提交的 UTF-8 內容計算，而非停用測試。 2026-12-02 補驗 Issue #621 canonical endpoint：正式與測試網域由後端依受信任 Supabase 專案固定映射提供；前端只使用 API endpointUrl 且無值時禁用儲存／複製。 2026-12-02 Chromium 快速開啟根管理員設定的 Endpoint 讀取競態修正：缺少 server URL 時點擊再讀一次，按序號防止多次點擊交錯，無 URL 則禁用寫入。 2026-12-02 新增撤權/頁面銷毀後非同步 API 回應保護：每次結果套用前核對目前商家物件、登入 token、啟用狀態、Document defaultView，避免撤權後重新顯示控制元件或關閉頁面時未捕捉異常。負向案例列入 merchant_workspace_ui.cjs。 2026-12-02 補正 JSDOM 關閉後仍保留 defaultView 的情形：判斷 window.document 與 panel.ownerDocument 必須為同一存活文件；維持撤權及生命週期負向案例，不削弱測試。"
 }

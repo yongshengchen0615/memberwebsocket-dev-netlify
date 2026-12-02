@@ -18,6 +18,11 @@ async function fixture(adminCount=1,manualGrant=true,rateLimit=()=>({data:true,e
  if(adminCount===1)await db.query("insert into admins(line_user_id,role,status)values($1,'admin','active')",[manager]);
  const rpc=async(name,p)=>{
   if(name==='consume_api_rate_limit')return rateLimit(p); // Existing shared limiter has its own baseline tests.
+  // This intentionally historical October PGlite fixture has no root-assigned
+  // LINE channels. Model only the absence of that additive setting here;
+  // business-platform-fixture runs the actual newer SQL in a physical DB.
+  if(name==='platform_my_admin_line_assignment')return{data:null,error:null};
+  if(name==='platform_root_admin_line_assignments')return{data:[],error:null};
   const args={platform_is_super_admin:['p_actor'],platform_is_root_super_admin:['p_actor'],
     platform_my_admin_qualification:['p_actor'],
     platform_submit_admin_qualification:['p_actor','p_name','p_request_id'],
@@ -38,7 +43,7 @@ async function fixture(adminCount=1,manualGrant=true,rateLimit=()=>({data:true,e
  const providerCalls=[];
  // Only the LINE HTTP provider is synthetic. The production verifier, handler,
  // encrypted writes, authorization RPCs and SQL are exercised together.
- const handler=createPlatformHandler({db:{rpc},encryptionKey:()=>key,allowedOrigins,
+ const handler=createPlatformHandler({db:{rpc},encryptionKey:()=>key,allowedOrigins,publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',
  verifyApplicantIdentity:idToken=>verifyMerchantAdminIdToken({idToken,fetchImpl:async(url,options)=>{
    providerCalls.push({url,channel:options.body.get('client_id')});
    const token=options.body.get('id_token');

@@ -18,7 +18,10 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    for(const file of [
     '20261201233000_merchant_shared_login_edit.sql',
     '20261202013000_atomic_shared_login_admin_notification.sql',
-    '20261202044500_scoped_atomic_shared_login_admin_notification.sql'
+    '20261202044500_scoped_atomic_shared_login_admin_notification.sql',
+    '20261202234001_platform_root_admin_line_assignment.sql',
+    '20261202234002_platform_root_login_channel_ownership.sql',
+    '20261202234003_platform_root_admin_assignment_service_grants.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');
