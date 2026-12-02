@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const database=require('./database.cjs'),fixture=require('../business-platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),manager='U'+'4'.repeat(32),recipient='U'+'9'.repeat(32);
 const migration=fs.readFileSync(path.join(__dirname,'../../../supabase/migrations/20261202220000_merchant_admin_recipient_binding.sql'),'utf8');
+require('../fixtures/merchant-notification-delivery.cjs')(test,database);
 async function setup(t){
  const physical=await database();t.after(()=>physical.db.close());
  const h=await fixture(physical);

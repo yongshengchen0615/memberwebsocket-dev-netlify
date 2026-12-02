@@ -19,6 +19,7 @@ module.exports=async(options={})=>{
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202013000_atomic_shared_login_admin_notification.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202044500_scoped_atomic_shared_login_admin_notification.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202220000_merchant_admin_recipient_binding.sql'),'utf8'));
+ if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
 
  // Existing business tests still provision an approved synthetic shop through
  // this helper. Use the real coordinated qualification + merchant transaction.
