@@ -166,8 +166,14 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     // Replicate new owner-admin notices to approved, independently bound
     // notification-only managers before claiming the durable outbox.
     // Repeating a wake is idempotent due to the existing unique event/recipient key.
-    const fanout=await db.rpc('platform_notification_admin_fanout');
-    if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
+    // The legacy scheduled dispatcher first authenticates an unscoped request
+    // before serveBusiness iterates active tenants. Private per-tenant RPCs
+    // must never run during that initial global handshake.
+    const scopedTenant=businessContext();
+    if(scopedTenant?.id){
+      const fanout=await db.rpc('platform_notification_admin_fanout');
+      if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
+    }
     const claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
     const jobs = claim.data || [];
@@ -258,7 +264,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
 
 
         let verifiedAdminRecipient: string | null = null;
-        if (job.channel === 'admin') {
+        if (job.channel === 'admin' && scopedTenant?.module_line?.booking?.notifications?.admin?.mode === 'custom') {
           // Private queue stores the management identity, not the OA recipient.
           // Never send to that identity unless its current merchant-specific
           // LINE notification binding is independently authenticated.
