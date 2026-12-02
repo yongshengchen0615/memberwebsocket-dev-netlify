@@ -348,9 +348,10 @@
     if(el('merchantUnifiedLineStatus'))el('merchantUnifiedLineStatus').textContent=message;
     if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value='';
   }
+  // Merchant configuration precedes operational readiness. The backend still
+  // authorizes each selected business and rejects suspended/expired tenants.
   const configurableMerchant = application=>application?.status==='approved'
-    && application.tenant?.status==='active' && !application.tenant.expired
-    && application.tenant.onboarding?.adminReady===true;
+    && application.tenant?.status==='active' && !application.tenant.expired;
   function renderCentralMerchantOptions(){
     const select=el('merchantSharedBusinessSelect');
     if(!select || !isAccount())return;
@@ -360,12 +361,12 @@
     if(centralMerchantSlug && !available) resetCentralMerchant('所選商家的管理權限已變更，已關閉設定；請重新選擇已核准的商家。');
     select.value=available?centralMerchantSlug:'';
     select.disabled=!active.length;
-    if(!active.length && el('merchantUnifiedLineStatus')) el('merchantUnifiedLineStatus').textContent='目前沒有可設定的商家；請先完成商家審核與開通。';
+    if(!active.length && el('merchantUnifiedLineStatus')) el('merchantUnifiedLineStatus').textContent='目前沒有可設定的商家；請先確認商家已核准且未停用。';
   }
   async function selectCentralMerchant(slug,{focus=false}={}) {
     if(!isAccount()||state.qualification?.status!=='approved')return;
-    const option=state.ownerApplications.find(item=>item.slug===slug && configurableMerchant(item));
-    if(!option){resetCentralMerchant('此商家目前沒有設定權限，請重新選擇。');return;}
+    const option=slug ? state.ownerApplications.find(item=>item.slug===slug && configurableMerchant(item)) : null;
+    if(slug && !option){resetCentralMerchant('此商家目前沒有設定權限，請重新選擇。');return;}
     if(centralMerchantSlug===slug && centralMerchantTenant){
       if(focus)el('merchantUnifiedLineSettings')?.scrollIntoView?.({block:'start',behavior:'smooth'});
       return;
@@ -373,6 +374,11 @@
     if(centralMerchantSlug && window.BusinessLineSettings?.hasUnsaved?.()
       && !window.confirm('目前商家有尚未儲存的 LINE 設定。確定放棄草稿並切換商家？')){
       if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value=centralMerchantSlug;
+      return;
+    }
+    if(!slug){
+      resetCentralMerchant('已取消選擇商家；未儲存的草稿不會寫入任何商家。');
+      try{const url=new URL(location.href);url.searchParams.delete('merchant');url.searchParams.delete('settings');history.replaceState(history.state,'',url.href);}catch{}
       return;
     }
     resetCentralMerchant();
@@ -472,16 +478,20 @@
         actions.append(manage);
         // Shared login belongs to the approved merchant, even before any feature is granted.
         // Visibility is not authorization: the platform API still checks the merchant actor.
-        const common=document.createElement('button');
-        common.type='button';common.textContent='設定共用登入與通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
-        common.addEventListener('click',()=>void selectCentralMerchant(application.slug,{focus:true}));
-        actions.append(common);
         if(tenant?.features?.booking===true && tenant?.features?.frontdesk===true){
           const frontdesk=document.createElement('a');frontdesk.href='/admin/frontdesk-settings/?business='+encodeURIComponent(application.slug);frontdesk.textContent='櫃檯設定';frontdesk.dataset.frontdeskSettingsEntry='true';frontdesk.className='tenant-action-secondary';
           actions.append(frontdesk);
         }
       }else{
-        const unavailable=document.createElement('p');unavailable.textContent=application.status==='pending'?'審核通過並開通後，即可管理此商家。':application.status==='rejected'?'請依審核理由修正此申請。':'請聯絡總管理員確認開通、停用或使用期限。';actions.append(unavailable);
+        const unavailable=document.createElement('p');unavailable.textContent=application.status==='pending'?'審核通過並開通後，即可管理此商家。':application.status==='rejected'?'請依審核理由修正此申請。'
+          : configurableMerchant(application)?'管理功能尚未開放；共用 LINE 登入與通知可以先設定。':'請聯絡總管理員確認開通、停用或使用期限。';
+        actions.append(unavailable);
+      }
+      if(configurableMerchant(application)){
+        const common=document.createElement('button');
+        common.type='button';common.textContent='設定共用登入與通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
+        common.addEventListener('click',()=>void selectCentralMerchant(application.slug,{focus:true}));
+        actions.append(common);
       }
       if(application.status==='rejected'){
         const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.dataset.resubmitMerchant='true';retry.textContent='修正並重新申請';retry.disabled=Boolean(merchantApplicationPending)||merchantApplicationBusy;
