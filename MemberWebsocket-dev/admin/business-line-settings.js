@@ -485,7 +485,7 @@
       // First-time merchant Login is now configured only in My Merchants.
       // Never send a module save with blank shared identity and show a useful route.
       if(firstTimeShared && !shared){
-        view.status.textContent='請先在「管理端｜會員系統 → 所有商家｜共用登入與通知」完成所選商家的登入設定，再儲存本功能 LINE 入口。';
+        view.status.textContent='管理端登入由總管理員設定。請先請總管理員完成商家 Login Channel 指派，再回填並確認 LIFF ID，才能儲存本功能入口。';
         return;
       }
       normalizeEntry(view);normalizeShared();
