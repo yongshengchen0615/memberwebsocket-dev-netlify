@@ -662,3 +662,27 @@ test('PLATFORM_ENTITLEMENT_CARDS — desktop and mobile use grouped limits with 
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+
+test('ROOT_LINE_ENDPOINT_ASSIGNED — approved merchant receives canonical LIFF Endpoint without secrets',async({page})=>{
+ const h=await setup(page);try{
+  await expect(page.locator('#platformWorkspace')).toBeVisible();
+  const submission=await h.call({action:'platform.application.submit',businessName:'商家專屬 LINE 入口',slug:'merchant-liff'},'manager');
+  expect(submission.status).toBe(200);
+  await page.reload();
+  await page.getByRole('button',{name:'審核與選擇功能'}).click();
+  await page.locator('[data-approve-feature="membership"]').check();
+  await page.getByRole('button',{name:'審核通過'}).click();
+  await page.getByRole('button',{name:'設定 LINE 登入與通知'}).click();
+  await expect(page.locator('#rootLineDialog')).toBeVisible();
+  const endpoint=await page.locator('#rootLineEndpoint').inputValue();
+  const url=new URL(endpoint);
+  expect(url.pathname).toBe('/admin/');
+  expect(url.searchParams.get('business')).toBe('merchant-liff');
+  expect(url.origin).toBe(base);
+  expect(endpoint).not.toContain('access_token');
+  expect(endpoint).not.toContain('Channel');
+  await page.locator('#rootLineCancel').click();
+  await expect(page.locator('#rootLineDialog')).toBeHidden();
+  expect(h.errors).toEqual([]);
+ }finally{await h.db.close();}
+});
