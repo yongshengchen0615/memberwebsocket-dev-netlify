@@ -113,6 +113,7 @@ jobs:
             MemberWebsocket-dev/tests/integration/line_capabilities_ui.cjs \
             MemberWebsocket-dev/tests/integration/line_settings_keyboard.cjs \
             MemberWebsocket-dev/tests/integration/notification_routes.cjs \
+            MemberWebsocket-dev/tests/integration/merchant_notification_recipients.cjs \
             MemberWebsocket-dev/tests/integration/booking_notification_events.cjs \
             MemberWebsocket-dev/tests/integration/booking_no_show_policy.cjs \
             MemberWebsocket-dev/tests/integration/booking_risk_boundaries.cjs \
