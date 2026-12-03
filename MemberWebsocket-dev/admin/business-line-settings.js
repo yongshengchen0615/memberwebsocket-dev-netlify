@@ -206,7 +206,7 @@
         pending||={feature:'booking',purpose:'admin',expectedVersion:selected.version,requestId:crypto.randomUUID()};
         testing=true;test.disabled=true;status.textContent='正在傳送測試通知給目前登入的管理員…';
         try{
-          await request('platform.notifications.test',pending);
+          await request('platform.notification-recipient.test',pending);
           if(epoch!==generation || tenant?.id!==selected.id)return;
           pending=null;status.textContent='LINE 已接受測試通知；請確認自己已綁定並收到訊息。';
         }catch(error){
@@ -510,7 +510,7 @@
     route.testPending ||= {feature:view.feature,purpose:route.purpose,expectedVersion:tenant.version,requestId:crypto.randomUUID()};
     saving=true;lock();route.status.textContent='正在傳送測試通知給目前登入的管理員…';
     try {
-      await request('platform.notifications.test',route.testPending);route.testPending=null;
+      await request(route.purpose==='admin'?'platform.notification-recipient.test':'platform.notifications.test',route.testPending);route.testPending=null;
       route.status.textContent='LINE 已接受測試通知，請確認目前帳號已加入該官方帳號好友。';
     } catch(error) {if(epoch!==generation)return;route.status.textContent=error.message;if(!error.uncertain)route.testPending=null;}
     finally{if(epoch===generation){saving=false;lock();}}
