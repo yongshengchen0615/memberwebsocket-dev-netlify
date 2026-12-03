@@ -352,6 +352,9 @@ test('AC-ROOT-NOTICE-001: only root may configure admin notification Channel; no
   assert.equal(result.body.data.tenant.moduleLine.booking.notifications.admin.mode,'custom');
   const read=await h.call({action:'platform.root.admin-line.assignments'});
   assert.equal(read.status,200,JSON.stringify(read.body));
+  assert.ok(Array.isArray(read.body.data.assignments),'root assignments must preserve the PostgREST list shape');
+  assert.ok(Array.isArray(read.body.data.recipientLogins),'recipient LIFF assignments must preserve the PostgREST list shape');
+  assert.ok(read.body.data.assignments.some(item=>item.tenant_id===t.id));
   assert.doesNotMatch(JSON.stringify(read.body),/synthetic-root-admin-notice-token/);
   assert.doesNotMatch(JSON.stringify(result.body),/synthetic-root-admin-notice-token/);
   const denied=await h.call({action:'platform.notifications.save',business:t.slug,
