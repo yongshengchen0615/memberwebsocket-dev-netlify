@@ -2,8 +2,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fixture=require('./business-platform-fixture.cjs'),{key}=require('./platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
 const token='synthetic-notification-token-with-no-real-provider-access';
-async function setup(){
- const h=await fixture(),t=await h.approve(owner,'notification-shop',features);
+async function setup(options={}){
+ const h=await fixture(options),t=await h.approve(owner,'notification-shop',features);
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  let valid=true;const provider=[];
  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
@@ -160,11 +160,12 @@ test('AC-ROOT-NOTIFICATION-REUSE: root may reuse encrypted admin token only for 
 });
 
 test('AC-LINE-406..409: root grants outbound-only shared admin Channel without assigning member/webhook ownership',async()=>{
- const h=await setup();try{
+ const h=await setup({beforeWebhookMigration:true});try{
   const fs=require('node:fs'),path=require('node:path');
   const dir=path.resolve(__dirname,'../../supabase/migrations');
   await h.db.exec(fs.readFileSync(path.join(dir,'20261026050904_line_webhook.sql'),'utf8'));
   await h.db.exec(fs.readFileSync(path.join(dir,'20261202110000_admin_notification_outbound_shared.sql'),'utf8'));
+  await h.db.exec(fs.readFileSync(path.join(dir,'20261203134000_root_admin_notification_outbound_only.sql'),'utf8'));
   const member=await h.save({feature:'booking',purpose:'member'});
   assert.equal(member.status,200,JSON.stringify(member.body));
   const ownerRow=(await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'")).rows[0];
