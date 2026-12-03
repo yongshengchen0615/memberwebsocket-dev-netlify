@@ -25,6 +25,9 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   const body=init?.body instanceof URLSearchParams?Object.fromEntries(init.body):typeof init?.body==='string'?JSON.parse(init.body):{};
   f.calls.push({path:url.pathname,body,headers:new Headers(init?.headers)});
   const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+  // Trusted root-config DB RPC is read before every admin LINE verification.
+  // It is server-owned fixture data, never selected from the request.
+  if(url.pathname.endsWith('/platform_default_admin_login_get'))return reply({adminLiffId:'2010791619-TestAdmin',version:1});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(f.operatorScope||null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
   if(url.pathname.endsWith('/platform_my_merchant_context'))return reply(f.current?{tenant}:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
