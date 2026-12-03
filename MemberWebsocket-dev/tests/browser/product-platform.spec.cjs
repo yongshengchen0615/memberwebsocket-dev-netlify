@@ -748,3 +748,48 @@ test('ROOT_LINE_ENDPOINT_ASSIGNED — approved merchant receives canonical LIFF 
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+
+test('AC-635-011/012: root sees Chinese operator review status, confirms removal and keeps its archived history',async({page})=>{
+ const h=await setup(page);
+ const target='U'+'2'.repeat(32),tenantId='00000000-0000-4000-8000-000000000111';
+ let operatorStatus='active',version=3;const decisions=[];
+ try{
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const body=route.request().method()==='POST'?route.request().postDataJSON():{};
+   if(body.action==='platform.root.merchant-operator.list'){
+    return route.fulfill({status:200,json:{ok:true,data:{operators:[{
+     tenantId,lineUserId:target,business:'test-shop',businessName:'測試商家',
+     displayName:'一般管理員甲',role:'operator_admin',status:operatorStatus,version,
+     featureGrants:operatorStatus==='active'?{booking:true}:{},
+     tenantFeatures:{booking:true,membership:true},
+     requestedAt:'2026-12-03T05:00:00Z',approvedAt:'2026-12-03T06:00:00Z'
+    }]}}});
+   }
+   if(body.action==='platform.root.merchant-operator.review'){
+    decisions.push(body);
+    if(body.decision!=='removed'||body.targetLineUserId!==target||body.tenantId!==tenantId
+      ||body.expectedVersion!==version||body.features!==undefined)
+     return route.fulfill({status:400,json:{ok:false,error:{code:'PLATFORM_INVALID_INPUT'}}});
+    operatorStatus='removed';version++;
+    return route.fulfill({status:200,json:{ok:true,data:{review:{status:'removed',version}}}});
+   }
+   return route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator('#merchantOperatorReview')).toBeVisible();
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已核准 1');
+  await expect(page.locator('#merchantOperatorReviewList')).toContainText('一般管理員甲');
+  await expect(page.locator('#merchantOperatorReviewList')).toContainText('已核准');
+  await expect(page.locator('#merchantOperatorReviewList')).toContainText('預約');
+  await expect(page.locator('#merchantOperatorReviewList [data-remove-merchant-operator]')).toHaveCount(1);
+  await page.locator('#merchantOperatorReviewList [data-remove-merchant-operator]').click();
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已移除 1');
+  await expect(page.locator('#merchantOperatorReviewList [data-remove-merchant-operator]')).toHaveCount(0);
+  await page.locator('#merchantOperatorStatusFilter').selectOption('removed');
+  await expect(page.locator('#merchantOperatorReviewList')).toContainText('已移除');
+  await expect(page.locator('#merchantOperatorReviewList')).toContainText('必須重新');
+  expect(decisions).toHaveLength(1);
+  expect(decisions[0].features).toBeUndefined();
+  expect(h.errors).toEqual([]);
+ }finally{await h.db.close();}
+});
