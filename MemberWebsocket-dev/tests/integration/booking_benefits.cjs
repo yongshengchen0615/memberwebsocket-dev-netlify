@@ -376,3 +376,22 @@ test('AC-AMOUNT-FILTER: only amount-qualified offers appear as compact names and
     assert.deepEqual(names().sort(), ['不限金額券', '集點券'].sort(), 'amount changes hide discounts again');
   } finally { h.close(); }
 });
+
+test('AC-ELIGIBLE-ONLY: offers without actionable ticket IDs stay hidden across unchanged refresh', async () => {
+  let calls = 0;
+  const unavailable = [
+    { kind: 'points', title: '沒有實體券', selectionId: '', selectable: true, pointCost: 2, pointBalance: 10, cardId: 'CARD' },
+    { kind: 'event', title: '沒有領取識別的券', id: 'EVENT-NO-CLAIM', selectionId: '', claimRequired: false, selectable: true },
+  ];
+  const h = fixture(async () => { calls++; return { items: unavailable }; });
+  try {
+    h.start(); await tick(10);
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0);
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
+    h.w.BookingBenefits.syncNow(); await tick(10);
+    assert.equal(calls, 2);
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty', 'unchanged data must not report hidden offers as available');
+    assert.match(h.el('bookingBenefitsStatus').textContent, /沒有符合本次預約/);
+  } finally { h.close(); }
+});
