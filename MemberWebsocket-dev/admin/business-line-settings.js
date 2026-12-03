@@ -28,6 +28,16 @@
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
   const contentNode = () => adapter ? adapter.root.querySelector('[data-line-feature-content]') : find('businessLineFeatureContent');
   const domId = id => (adapter ? 'merchant-' : '') + id;
+  // Feature forms deliberately use noValidate because LIFF URLs are normalized
+  // before validation. Validate explicitly and direct focus to the invalid
+  // visible field, including in standalone merchant settings.
+  const validForm = form => {
+    if(form.checkValidity())return true;
+    const invalid=[...form.elements].find(field=>typeof field.checkValidity==='function'
+      && !field.disabled && !field.checkValidity());
+    invalid?.focus?.();
+    return false;
+  };
   function discard(view) {
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
