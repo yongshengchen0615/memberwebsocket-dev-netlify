@@ -87,14 +87,14 @@ async function start(consentRequired, options = {}) {
 }
 
 for (const first of ['LINE 簡介', '會員資料']) {
-  test(`AC-001: member startup overlaps both reads and waits for both, with ${first} arriving first`, async () => {
+  test(`AC-001: member startup overlaps both reads but waits only for membership, with ${first} arriving first`, async () => {
     const lineProfile = Promise.withResolvers();
     const membership = Promise.withResolvers();
     const resolveLineProfile = () => lineProfile.resolve({ displayName: 'LINE 測試會員' });
     const resolveMembership = () => membership.resolve({ profile, terms });
     let lineRequests = 0;
     const { dom, w, calls } = await start(false, {
-      liff: { getProfile: () => { lineRequests++; return lineProfile.promise; } },
+      liff: { getDecodedIDToken: () => ({ name: 'LINE 備援名稱' }), getProfile: () => { lineRequests++; return lineProfile.promise; } },
       bootstrapResult: () => membership.promise,
     });
     const get = (id) => w.document.getElementById(id);
@@ -107,7 +107,16 @@ for (const first of ['LINE 簡介', '會員資料']) {
       if (first === 'LINE 簡介') resolveLineProfile();
       else resolveMembership();
       await new Promise(setImmediate);
-      assert.equal(get('memberView').classList.contains('hidden'), true);
+      if (first === 'LINE 簡介') {
+        assert.equal(get('loadingView').classList.contains('hidden'), false);
+        assert.equal(get('memberView').classList.contains('hidden'), true);
+        assert.equal(calls.filter((call) => call.action === 'user.member.card.open').length, 0);
+      } else {
+        assert.equal(get('loadingView').classList.contains('hidden'), true);
+        assert.equal(get('memberView').classList.contains('hidden'), false);
+        assert.equal(get('memberName').textContent, 'LINE 備援名稱');
+        assert.equal(calls.filter((call) => call.action === 'user.member.card.open').length, 1);
+      }
 
       resolveLineProfile();
       resolveMembership();

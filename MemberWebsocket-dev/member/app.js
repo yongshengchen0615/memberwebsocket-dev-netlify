@@ -51,12 +51,13 @@
       startLoginProgress('正在驗證 LINE 身分…', 48);
       state.idToken = await window.MemberSystem.signIn(state.config, 'member');
       startLoginProgress('正在同步會員資料…', 92);
-      const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
       const lineFallback = decodedLineProfile();
       state.lineProfile = lineFallback;
       // The verified member response controls access. LINE presentation data
       // can arrive later without delaying the card, profile setup, or terms.
       void enrichLineProfile(lineFallback);
+      const result = await membership;
       state.profile = result.profile || {};
       state.phoneVerificationRequired = result.phoneVerificationRequired === true;
       renderPhoneVerificationControls();
