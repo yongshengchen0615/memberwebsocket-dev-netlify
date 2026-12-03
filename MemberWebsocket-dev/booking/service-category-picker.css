@@ -1,0 +1,92 @@
+/* Keep the existing full catalog on desktop. Mobile opens one compact type
+   at a time and scrolls options inside a bounded region instead of the form. */
+.service-category-trigger { display: none; }
+
+@media (max-width: 768px) {
+  #appointmentPanel .service-picker.booking-service-category-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px;
+  }
+
+  #appointmentPanel .booking-service-category-grid > .booking-service-category {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none;
+  }
+
+  #appointmentPanel .booking-service-category-grid > .booking-service-category[data-service-category-open="true"] {
+    grid-column: 1 / -1;
+  }
+
+  #appointmentPanel .booking-service-category > strong,
+  #appointmentPanel .booking-service-category[data-service-category-open="false"] > .service-type-reward {
+    display: none;
+  }
+
+  #appointmentPanel .booking-service-category > .service-category-trigger {
+    display: flex;
+    width: 100%;
+    min-height: 48px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 12px;
+    padding: 9px 12px;
+    background: var(--theme-surface-raised);
+    color: var(--theme-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    text-align: left;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+
+  #appointmentPanel .service-category-trigger > span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #appointmentPanel .service-category-trigger:focus-visible {
+    outline: 3px solid var(--theme-focus-ring);
+    outline-offset: 2px;
+  }
+  #appointmentPanel .service-category-chevron {
+    flex: 0 0 auto;
+    transition: transform .15s ease;
+    font-size: 18px;
+  }
+  #appointmentPanel .booking-service-category[data-service-category-open="true"] > .service-category-trigger {
+    border-color: var(--theme-accent);
+    background: var(--theme-surface-muted);
+  }
+  #appointmentPanel .booking-service-category[data-service-category-open="true"] .service-category-chevron {
+    transform: rotate(180deg);
+  }
+  #appointmentPanel .booking-service-category[data-service-category-open="false"] > .service-picker {
+    display: none;
+  }
+  #appointmentPanel .booking-service-category[data-service-category-open="true"] > .service-picker {
+    display: grid;
+    max-height: min(42dvh, 340px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    margin-top: 8px;
+    padding: 6px 2px 8px;
+  }
+  #appointmentPanel .booking-service-category[data-service-category-open="true"] > .service-type-reward {
+    display: block;
+    margin-top: 8px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #appointmentPanel .service-category-chevron { transition: none; }
+}
