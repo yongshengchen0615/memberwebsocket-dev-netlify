@@ -578,6 +578,8 @@
     // Invalidate in-flight requests and discard the previous member's merchant notice.
     state.occupancyRequestSeq += 1;
     window.BookingSystem?.setBookingNotice?.('');
+    cancelScheduledMonthReload();
+    state.config = null;
     closeDayModal(false);
     closeAppointmentModal(false);
     state.historyDate = '';
@@ -608,6 +610,10 @@
 
   async function loadMonthOccupancy() {
     if (!window.BookingSystem) return;
+    // Showing the page or changing month already satisfies any queued repaint.
+    // A later data change still schedules a fresh request.
+    cancelScheduledMonthReload();
+    const sessionConfig = window.BookingSystem.getSession?.()?.config;
     const testSessionToken = window.TestModeClient && typeof window.TestModeClient.getSessionToken === 'function'
       ? window.TestModeClient.getSessionToken()
       : '';
@@ -618,8 +624,13 @@
     const month = state.month;
     const requestSeq = ++state.occupancyRequestSeq;
     try {
-      state.config = state.config || await window.BookingSystem.loadConfig();
-      const result = await requestCalendar(state.config, idToken, month);
+      const reusableConfig = sessionConfig?.supabaseUrl && sessionConfig?.supabasePublishableKey ? sessionConfig : null;
+      const config = reusableConfig || state.config || await window.BookingSystem.loadConfig();
+      if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
+      state.config = config;
+      const assertScope = window.BookingSystem.requestGuard?.(config);
+      const result = await requestCalendar(config, idToken, month);
+      assertScope?.();
       if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
 
       if (result.settings || result.today) {
@@ -731,8 +742,13 @@
     }
   }
 
+  function cancelScheduledMonthReload() {
+    if (state.reloadTimer) window.clearTimeout(state.reloadTimer);
+    state.reloadTimer = 0;
+  }
+
   function scheduleMonthOccupancyReload() {
-    window.clearTimeout(state.reloadTimer);
+    cancelScheduledMonthReload();
     state.reloadTimer = window.setTimeout(loadMonthOccupancy, 350);
   }
 

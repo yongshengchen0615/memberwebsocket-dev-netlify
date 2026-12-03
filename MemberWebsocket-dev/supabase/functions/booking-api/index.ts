@@ -811,7 +811,7 @@ async function audit(supabase: SupabaseClient, identity: Identity, role: "member
 }
 
 async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}): Promise<Json> {
-  const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult] = await Promise.all([
+  const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult, privileges, target] = await Promise.all([
     bookingSettings(supabase),
     activeServices(supabase),
     bookingServiceTypeRewards(supabase),
@@ -830,15 +830,15 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
       .order("booking_date", { ascending: false })
       .order("start_time", { ascending: false })
       .limit(50),
+    bookingTierPrivileges(supabase, member),
+    linkedBooking(supabase,asText(body.bookingId,60),String(member.id)),
   ]);
   if ((bookingResult as any).error) throw mapDatabaseError((bookingResult as any).error);
   if ((noShowResult as any).error) throw mapDatabaseError((noShowResult as any).error);
   const bookingRows = new Map<string, any>();
   for (const row of [...(bookingResult.data || []), ...(noShowResult.data || [])]) bookingRows.set(row.id, row);
-  const privileges = await bookingTierPrivileges(supabase, member);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
   const memberSettings = {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})};
-  const target=await linkedBooking(supabase,asText(body.bookingId,60),String(member.id));
   if(target) bookingRows.set(target.id, target);
   return {
     serverNow: new Date().toISOString(),
@@ -1406,8 +1406,13 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
           if (!synced.error && synced.data) Object.assign(member, synced.data);
         } catch { /* Profile sync is optional; never break a valid booking login. */ }
       }
-      const data=await userBootstrap(supabase,member,body);
-      if(businessContext()) data.bookingRestriction=await bookingRisk(supabase,identity,"user.booking.risk.status",{});
+      // All reads still use the confirmed member/merchant; none depends on
+      // another read's result. Do not issue a separate chained round trip.
+      const [data, restriction] = await Promise.all([
+        userBootstrap(supabase,member,body),
+        businessContext() ? bookingRisk(supabase,identity,"user.booking.risk.status",{}) : null,
+      ]);
+      if (restriction !== null) data.bookingRestriction = restriction;
       return data;
     }
     if (action === "user.booking.slots") return await generateSlots(supabase, body, member);
