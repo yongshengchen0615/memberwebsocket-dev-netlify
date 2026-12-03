@@ -199,3 +199,14 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   #bookingBenefitModal .booking-benefits-list { gap: 8px; }
   #bookingBenefitModal .booking-benefit-compact .booking-benefit-select { padding: 10px 11px; }
 }
+
+/* The modal keeps the configured membership-tier palette without the tall ticket card. */
+#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] {
+  background: var(--ticket-card-background); color: #fdf7ed;
+  border-color: var(--ticket-card-accent);
+}
+#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-name { color: #fdf7ed; }
+#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select { border: 0; }
+#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select input {
+  accent-color: var(--ticket-card-accent);
+}
