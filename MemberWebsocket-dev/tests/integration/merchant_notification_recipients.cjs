@@ -54,7 +54,7 @@ async function setup(){
   adminLiffId:'2010791619-admin',expectedVersion:2,requestId:crypto.randomUUID()});
  assert.equal(confirmed.status,200,JSON.stringify(confirmed.body.error));
  const config=await h.call({action:'platform.root.notification-recipient.save',tenantId:t.id,
-  expectedVersion:4,requestId:crypto.randomUUID(),
+  expectedVersion:3,requestId:crypto.randomUUID(),
   loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
  assert.equal(config.status,200,JSON.stringify(config.body.error));
  return{h,t,call,urls};
