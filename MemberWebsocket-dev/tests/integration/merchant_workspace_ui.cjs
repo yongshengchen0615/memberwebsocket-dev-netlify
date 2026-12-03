@@ -238,7 +238,7 @@ test('AC-SYNC-005: a delayed pre-approval poll cannot restore pending buttons af
 
 test('v2 account entry reads qualification without creating an application; explicit submit and retry reuse the request ID',async()=>{
  let submissions=0;const h=await mount({handler(input){if(input.action==='platform.qualification.submit'){if(!submissions++)return{throw:true};return{qualification:qualification('pending')};}}});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.qualification.bootstrap']);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.admin-login.public','platform.qualification.bootstrap']);
   assert.equal(h.d.getElementById('qualificationWorkspace').hidden,false);
   h.d.getElementById('submitQualification').click();await settle();
   assert.match(h.d.getElementById('qualificationMessage').textContent,/重試|尚未確認/);
@@ -258,7 +258,7 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
    return {tenant:merchant?.tenant,application:{status:'approved'}};
   }
  }});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.qualification.bootstrap','platform.merchant.list']);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.admin-login.public','platform.qualification.bootstrap','platform.merchant.list']);
   assert.equal(h.d.querySelectorAll('#myMerchantList article').length,5);assert.equal(h.d.querySelectorAll('#pendingMerchantList article').length,1);
   const manage=h.d.querySelector('[data-application-id="a"] [data-manage-merchant]');
   assert.equal(manage.getAttribute('href'),'/admin/?business=merchant-a');
