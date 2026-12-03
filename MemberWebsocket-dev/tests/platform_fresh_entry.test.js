@@ -100,6 +100,7 @@ test('AC-MMA-LOGIN-001: selected LINE workspace initializes the server-selected 
  await e.run();
  assert.ok(names(e).includes('configure-business'));
  assert.deepEqual(e.calls.filter(([name])=>name==='init').map(([,id])=>id),['2099999999-customAdmin']);
+ assert.equal(e.calls.some(([name,action])=>name==='request'&&action==='platform.admin-login.public'),false,'scoped merchant must not depend on the unscoped default');
  assert.ok(names(e).includes('request'));assert.ok(names(e).includes('authorized-ui'));
 });
 

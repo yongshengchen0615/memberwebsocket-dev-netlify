@@ -1888,7 +1888,10 @@
       const response=await fetch('../config/config.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw new Error('無法讀取平台公開設定。');
       state.config=await response.json();
-      if(merchantEntry){
+      if(merchantEntry&&!selectedBusiness){
+        // Only the unscoped /admin/ portal uses the root-owned global LIFF.
+        // Merchants keep their independently assigned LIFF and never depend on
+        // this public singleton being available before their own login.
         // Never initialize the stale, built-in Channel after a root rotation.
         const login=await request('platform.admin-login.public');
         if(!/^\d{10}-[A-Za-z0-9_-]+$/.test(login?.adminLiffId||''))
