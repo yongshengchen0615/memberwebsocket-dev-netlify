@@ -46,6 +46,7 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
     renderMine:()=>calls.push(['render-merchant']),
     clearLoginGate:()=>calls.push(['authorized-ui']),
     refresh:async()=>{calls.push(['refresh-root']);return {profile:{displayName:'測試總管理員'},features:{}};},
+    refreshMerchantOperatorReview:async()=>{calls.push(['refresh-operators']);},
     refreshMine:()=>{},
     setInterval:()=>1,clearInterval:()=>{},
     document:{createElement:()=>({append(){}}),createTextNode:()=>({}),querySelector:()=>null}
@@ -108,6 +109,7 @@ test('AC-PLATFORM-LIFF-001: master uses the new configured root-admin LIFF ID fr
   assert.deepEqual(e.calls.filter(([name])=>name==='fetch-config').map(([,url])=>url),['../config/config.json']);
   assert.deepEqual(e.calls.filter(([name])=>name==='init').map(([,value])=>value),[id]);
   assert.ok(names(e).includes('refresh-root'),'authorization still occurs server-side');
+  assert.ok(names(e).includes('refresh-operators'),'after root verification the operator status list loads');
   assert.ok(!names(e).includes('gate'));
 });
 
