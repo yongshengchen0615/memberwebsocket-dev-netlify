@@ -47,8 +47,16 @@ module.exports=async(options={})=>{
  const rpc=async(name,params={})=>{
   if(!/^(platform_[a-z0-9_]+|consume_api_rate_limit)$/.test(name))throw Error('Unknown RPC '+name);
   try{
-   const entries=Object.entries(params),returnsTable=['platform_root_admin_line_assignments','platform_root_notification_recipient_logins'].includes(name);
-   const args=entries.map(([key],i)=>key+'=>
+   const entries=Object.entries(params);
+   const returnsTable=['platform_root_admin_line_assignments','platform_root_notification_recipient_logins'].includes(name);
+   const args=entries.map(([key],i)=>key+String.fromCharCode(61,62,36)+(i+1)).join(',');
+   const sql=returnsTable ? 'select * from public.'+name+'('+args+')' : 'select public.'+name+'('+args+') result';
+   const rows=await h.db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(sql,entries.map(([,value])=>value))).rows;
+   });
+   const listResults=['platform_list_tenants','platform_list_applications','platform_list_access_requests','platform_list_admin_qualifications','platform_my_merchant_applications','platform_active_businesses'];
+   return {data:returnsTable?rows:listResults.includes(name)?rows.map(row=>row.result):rows[0]?.result,error:null};
   }catch(error){rpc.lastError=error;return{data:null,error};}
  };
  const {createPlatformHandler}=await shared('platform-handler.mjs'),{verifyPlatformIdToken,verifyMerchantAdminIdToken}=await shared('platform-auth.mjs');
