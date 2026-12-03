@@ -359,7 +359,7 @@
         card.classList.add('booking-benefit-compact');
         card.dataset.benefitKind = item.kind;
         // Preserve the highlighted ticket when navigating from a voucher detail page.
-        if (item.kind === 'event' && item.id === guidedTicketId) card.classList.add('is-guided-ticket');
+        if (item.kind === 'event' && item.id === guidedTicketId && item.selectionId && item.selectable === true) card.classList.add('is-guided-ticket');
         if (item.kind === 'calendar' && window.EventTicketUI?.applyTierCardStyle) window.EventTicketUI.applyTierCardStyle(card, item);
         const title = String(item.title || '可用優惠');
         if (item.kind === 'calendar') {
