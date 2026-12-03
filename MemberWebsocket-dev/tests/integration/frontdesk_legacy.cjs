@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),fixture=require('./business-platform-fixture.cjs'),{key}=require('./platform-fixture.cjs');
 test('frontdesk setup preserves a legacy merchant inherited booking Login and notification credentials',async()=>{
- const h=await fixture();try{
+ const h=await fixture({beforeWebhookMigration:true});try{
   const owner='U'+'2'.repeat(32),t=await h.approve(owner,'desk-inherited'),{sealCredentials,openCredentials}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
   const line={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',bookingLiffId:'2010787602-booking',messagingChannelId:'2010123456'},token='synthetic-inherited-booking-token-123456';
   const envelope=await sealCredentials(t.id,{channelAccessToken:token,channelSecret:'a'.repeat(32)},key);
