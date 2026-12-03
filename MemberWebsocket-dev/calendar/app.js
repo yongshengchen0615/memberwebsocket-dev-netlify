@@ -31,12 +31,13 @@
       startLoginProgress('正在取得開啟設定…', 18);
       state.config = await window.MemberSystem.loadConfig();
       startLoginProgress('正在驗證 LINE 身分…', 48);
-      state.idToken = await window.MemberSystem.signIn(state.config, 'calendar');
+      state.idToken = await window.MemberSystem.signIn(state.config, 'calendar', { deferPresence: true });
       startLoginProgress('正在同步月曆資料…', 92);
       await loadCalendar();
       await completeLoginProgress('月曆資料已準備完成');
       setView('calendar');
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'calendar', profile: state.profile } }));
+      window.MemberSystem.startSurfacePresence?.(state.config, 'calendar', state.idToken);
       window.MemberSystem.subscribeRealtime(state.config, 'calendar', loadCalendar);
     } catch (error) {
       stopLoginProgress();

@@ -71,7 +71,7 @@
       state.config = await window.MemberSystem.loadConfig();
 
       startLoginProgress('正在驗證 LINE 身分…', 48);
-      state.idToken = await window.MemberSystem.signIn(state.config, 'points');
+      state.idToken = await window.MemberSystem.signIn(state.config, 'points', { deferPresence: true });
 
       if (!window.PointCardTicketOverview || typeof window.PointCardTicketOverview.initialize !== 'function') {
         const error = new Error('票券總覽模組載入失敗，請重新整理後再試。');
@@ -80,18 +80,19 @@
       }
 
       startLoginProgress('正在準備票券設定…', 72);
-      await window.PointCardTicketOverview.initialize({
+      const ticketSettingsReady = window.PointCardTicketOverview.initialize({
         config: state.config,
         idToken: state.idToken,
         refreshData: () => loadCards(false)
       });
 
       startLoginProgress('正在同步集點卡與票券…', 92);
-      await loadCards(false);
+      await loadCards(false, ticketSettingsReady);
       await completeLoginProgress('集點卡資料已準備完成');
       setView('points');
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'points', profile: state.profile } }));
 
+      window.MemberSystem.startSurfacePresence?.(state.config, 'points', state.idToken);
       window.MemberSystem.subscribeRealtime(state.config, 'points', async () => {
         const results = await Promise.allSettled([
           window.PointCardTicketOverview.refreshSettings(),
@@ -109,7 +110,7 @@
     }
   }
 
-  async function loadCards(showBusy) {
+  async function loadCards(showBusy, ticketSettingsReady) {
     if (showBusy) setInlineStatus('正在更新集點卡…');
     const finishFeedback = showBusy ? window.AsyncActionFeedback?.begin('正在更新集點卡資料…') : null;
 
@@ -117,13 +118,16 @@
     state.loadVersion = requestVersion;
 
     try {
-      const result = await window.MemberSystem.request(
+      // Ticket policy must be ready before mounting redemption controls, but
+      // fetching the authenticated card snapshot does not depend on that policy.
+      const cardsRequest = window.MemberSystem.request(
         state.config,
         'points',
         state.idToken,
         'user.pointcard.bootstrap',
         { compact: false }
       );
+      const [result] = await Promise.all([cardsRequest, ticketSettingsReady]);
       if (requestVersion !== state.loadVersion) return;
 
       applyCardsSnapshot(result);

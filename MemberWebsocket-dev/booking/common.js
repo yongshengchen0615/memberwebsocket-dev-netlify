@@ -50,7 +50,7 @@
     return config;
   }
 
-  async function signIn(config, clientType) {
+  async function signIn(config, clientType, options) {
     const isAdmin = clientType === 'admin';
     const isBooking = clientType === 'booking';
     const liffId = isAdmin ? config.adminLiffId : isBooking ? config.bookingLiffId : config.memberLiffId;
@@ -64,14 +64,14 @@
     }
     const idToken = window.liff.getIDToken();
     if (!idToken) throw clientError('LIFF_ID_TOKEN_MISSING', '無法取得 LINE 登入憑證，請重新登入。');
-    return await completeSignIn(config, clientType, idToken);
+    return await completeSignIn(config, clientType, idToken, options);
   }
 
   // Shared completion for standard signIn() and booking/liff-fresh-login.js.
   // Claim first, then bind the exact granted token for booking receipts,
   // snapshot geofences, and resumed WebViews; never infer authentication
   // from Presence, which intentionally ends when LINE is backgrounded.
-  async function completeSignIn(config, clientType, idToken) {
+  async function completeSignIn(config, clientType, idToken, { deferPresence = false } = {}) {
     if (clientType === 'admin') return idToken;
     if (clientType !== 'booking' && clientType !== 'member') {
       throw clientError('CLIENT_TYPE_MISMATCH', '登入頁面類型不正確。');
@@ -82,8 +82,15 @@
     if (!token && !isTestSession) throw clientError('AUTH_REQUIRED', '無法取得 LINE 登入憑證，請重新登入。');
     if (!isTestSession) await claimBrowserSession(config, clientType, token);
     authenticatedSession = { config, idToken: token };
-    if (clientType === 'booking') await startPresence(config, clientType, token);
+    if (!deferPresence) {
+      if (clientType === 'booking') await startPresence(config, clientType, token);
+    }
     return token;
+  }
+
+  function startBookingPresence(config, idToken) {
+    if (isTerminatingAccess || authenticatedSession?.config !== config || authenticatedSession?.idToken !== idToken) return;
+    void startPresence(config, 'booking', idToken).catch(() => {});
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -945,6 +952,6 @@
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, signIn, completeSignIn, startPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard };
+  window.BookingSystem = { loadConfig, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard };
 })();
 
