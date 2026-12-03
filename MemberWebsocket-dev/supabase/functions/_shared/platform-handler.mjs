@@ -857,9 +857,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           &&Object.entries(features).every(([name,value])=>allowed.has(name)&&value===true);
         if(!uuid.test(body.tenantId||'')||!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
           ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
-          ||!['active','suspended'].includes(body.decision)
+          ||!['active','suspended','removed'].includes(body.decision)
           ||(body.decision==='active'&&!validFeatures)
-          ||(body.decision==='suspended'&&body.features!==undefined))
+          ||(body.decision!=='active'&&body.features!==undefined))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員、授權版本及核准功能。');
         const result=await db.rpc('platform_root_review_merchant_operator',{
           p_actor:actor,p_tenant_id:body.tenantId,p_target:body.targetLineUserId,

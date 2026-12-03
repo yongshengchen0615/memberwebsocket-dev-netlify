@@ -69,8 +69,9 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  const platformHtml=fs.readFileSync(path.join(base,'platform/index.html'),'utf8');
  const runtimeLoader=fs.readFileSync(path.join(base,'admin/productized-workspace.js'),'utf8');
  const applyPage=fs.readFileSync(path.join(base,'admin/merchant-admin-request.html'),'utf8');
- for(const artifact of [adminHtml,platformHtml,runtimeLoader])
-  assert.match(artifact,/operator-review=20261203-634-1/,'must invalidate stale cached management code');
+ assert.match(adminHtml,/operator-review=20261203-635-remove-1/,'admin entry must invalidate cached operator code');
+ assert.match(runtimeLoader,/operator-review=20261203-635-remove-1/,'merchant dynamic loader must invalidate cached operator code');
+ assert.match(platformHtml,/operator-review=20261203-635-multiadmin-2/,'root UI must refresh the multi-manager feature authorization version');
  assert.match(applyPage,/申請商家管理員身分/);
  assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
  assert.match(applyPage,/總管理員必須逐項核准/);
@@ -149,4 +150,72 @@ test('AC-634-010: root approval and suspension pass the actual verified actor an
  }
  assert.deepEqual(writes[0].args.p_features,{booking:true});
  assert.deepEqual(writes[1].args.p_features,{});
+});
+
+test('AC-635-013: only authenticated platform root may remove, and the actor is never frontend-supplied',async()=>{
+ const nonroot=await operatorApiFixture(false);
+ const invalid=await nonroot.call('platform.root.merchant-operator.review',{
+  tenantId:nonroot.tenantId,targetLineUserId:nonroot.target,expectedVersion:1,decision:'removed'
+ });
+ assert.equal(invalid.status,403,JSON.stringify(invalid));
+ assert.equal(nonroot.calls.filter(c=>c.name==='platform_root_review_merchant_operator').length,0);
+ const root=await operatorApiFixture(true);
+ const result=await root.call('platform.root.merchant-operator.review',{
+  tenantId:root.tenantId,targetLineUserId:root.target,expectedVersion:1,
+  decision:'removed',actor:'U'+'9'.repeat(32)
+ });
+ assert.equal(result.status,200,JSON.stringify(result));
+ const command=root.calls.find(c=>c.name==='platform_root_review_merchant_operator');
+ assert.equal(command.args.p_actor,root.actor,'RPC actor must come from verified LINE token');
+ assert.equal(command.args.p_decision,'removed');
+ assert.deepEqual(command.args.p_features,{});
+ assert.equal(command.args.p_expected_version,1);
+});
+test('AC-635-014: removing an operator rejects submitted feature grants and stale versions',async()=>{
+ const root=await operatorApiFixture(true);
+ for(const payload of [
+  {tenantId:root.tenantId,targetLineUserId:root.target,expectedVersion:1,decision:'removed',features:{booking:true}},
+  {tenantId:root.tenantId,targetLineUserId:root.target,expectedVersion:0,decision:'removed'},
+  {tenantId:root.tenantId,targetLineUserId:root.target,expectedVersion:1,decision:'destroy'},
+ ]){
+  const response=await root.call('platform.root.merchant-operator.review',payload);
+  assert.equal(response.status,400,JSON.stringify(response));
+ }
+ assert.equal(root.calls.filter(c=>c.name==='platform_root_review_merchant_operator').length,0);
+});
+test('AC-635-015: archived removal is transactional, retains audit, and reapplication stays pending',()=>{
+ const sql=fs.readFileSync(path.join(base,'supabase/migrations/20261203194500_root_operator_review_remove.sql'),'utf8');
+ assert.match(sql,/state in \('pending','active','suspended','removed'\)/);
+ assert.match(sql,/g\.state='removed' then raise exception 'PLATFORM_APPLICATION_NOT_FOUND'/);
+ assert.match(sql,/MERCHANT_OPERATOR_REMOVED/);
+ assert.match(sql,/state='pending',feature_grants='\{\}'::jsonb/);
+ assert.match(sql,/where platform_private\.merchant_admin_grants\.state='removed'/);
+ assert.match(sql,/where tenant_id=t\.id and login_line_user_id=p_target/);
+ assert.match(sql,/merchant_notification_recipients/);
+ assert.match(sql,/delete from platform_private\.merchant_notification_challenges/);
+ assert.match(sql,/insert into platform_private\.audit_events/);
+ for(const sqlFn of ['platform_root_review_merchant_operator','platform_merchant_admin_access_request'])
+  assert.match(sql,new RegExp('revoke all on function public\\.'+sqlFn));
+ const html=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
+ assert.match(html,/let refreshMerchantOperatorReview=/);
+ assert.match(html,/void refreshMerchantOperatorReview\(\)/);
+ assert.match(html,/el\('rootSyncControls'\)\?\.insertAdjacentElement\('afterend',panel\)/);
+ assert.match(html,/dataset\.removeMerchantOperator='true'/);
+ assert.match(html,/statuses=\{pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'\}/);
+});
+
+test('AC-635-018: multiple managers in the same tenant keep separate feature-grant identities',()=>{
+ const root=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
+ const db=fs.readFileSync(path.join(base,'supabase/migrations/20261203194500_root_operator_review_remove.sql'),'utf8');
+ const original=fs.readFileSync(path.join(base,'supabase/migrations/20261203175500_merchant_operator_admin_access.sql'),'utf8');
+ assert.match(root,/const groups=new Map\(\)/,'root list must group applicants by actual tenant');
+ assert.match(root,/dataset\.operatorLineUserId=item\.lineUserId/,'each manager row must preserve its LINE identity');
+ assert.match(root,/features\.dataset\.operatorGrantOwner=item\.lineUserId/,'grant input belongs to one manager');
+ assert.match(root,/tenantId:item\.tenantId,targetLineUserId:item\.lineUserId/,'approval must target a composite tenant+LINE key');
+ assert.match(root,/item\.featureGrants\?\.\[key\]===true/,'checkboxes must show each manager own grants');
+ assert.match(root,/item\.tenantFeatures\?\.\[key\]!==true/,'business disabled features must not be selectable');
+ assert.match(root,/merchantFilter\.addEventListener\('change',render\)/);
+ assert.match(db,/where tenant_id=t\.id and login_line_user_id=p_target for update/);
+ assert.match(db,/if g\.version<>p_expected_version then raise exception 'PLATFORM_CONFLICT'/);
+ assert.match(original,/grant_record\.tenant_id=t\.id and grant_record\.login_line_user_id=actor/);
 });

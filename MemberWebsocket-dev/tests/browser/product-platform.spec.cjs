@@ -748,3 +748,107 @@ test('ROOT_LINE_ENDPOINT_ASSIGNED — approved merchant receives canonical LIFF 
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+
+test('AC-635-011/012/018: multiple managers in one merchant keep individual approvals and removal',async({page})=>{
+ const h=await setup(page);
+ const shopA='00000000-0000-4000-8000-000000000111';
+ const shopB='00000000-0000-4000-8000-000000000222';
+ const managerA='U'+'2'.repeat(32),managerB='U'+'3'.repeat(32),managerC='U'+'4'.repeat(32);
+ const requests=[
+  {tenantId:shopA,lineUserId:managerA,business:'shop-a',businessName:'同一商家',displayName:'管理員甲',role:'operator_admin',status:'active',version:3,featureGrants:{booking:true},tenantFeatures:{booking:true,membership:true}},
+  {tenantId:shopA,lineUserId:managerB,business:'shop-a',businessName:'同一商家',displayName:'管理員乙',role:'notification_admin',status:'pending',version:1,featureGrants:{},tenantFeatures:{booking:true,membership:true}},
+  {tenantId:shopB,lineUserId:managerC,business:'shop-b',businessName:'另一商家',displayName:'管理員丙',role:'operator_admin',status:'suspended',version:2,featureGrants:{},tenantFeatures:{booking:true,membership:true}}
+ ];
+ let decisions=[];
+ try{
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const body=route.request().method()==='POST'?route.request().postDataJSON():{};
+   if(body.action==='platform.root.merchant-operator.list'){
+    return route.fulfill({status:200,json:{ok:true,data:{operators:requests.map(r=>({
+      ...r,requestedAt:'2026-12-03T05:00:00Z',approvedAt:r.status==='pending'?null:'2026-12-03T06:00:00Z'
+    }))}}});
+   }
+   if(body.action==='platform.root.merchant-operator.review'){
+    decisions.push(body);
+    const record=requests.find(r=>r.tenantId===body.tenantId&&r.lineUserId===body.targetLineUserId);
+    const granted=body.features&&typeof body.features==='object'&&!Array.isArray(body.features)
+      &&Object.keys(body.features).length>0
+      &&Object.entries(body.features).every(([feature,value])=>record?.tenantFeatures?.[feature]===true&&value===true);
+    if(!record||body.expectedVersion!==record.version
+      ||(body.decision==='active'&&!granted)
+      ||(body.decision==='removed'&&body.features!==undefined)
+      ||!['active','removed'].includes(body.decision))
+     return route.fulfill({status:400,json:{ok:false,error:{code:'PLATFORM_INVALID_INPUT'}}});
+    record.status=body.decision;record.version++;
+    record.role=body.decision==='active'?'operator_admin':record.role;
+    record.featureGrants=body.decision==='active'?body.features:{};
+    return route.fulfill({status:200,json:{ok:true,data:{review:{status:record.status,version:record.version}}}});
+   }
+   return route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator('#merchantOperatorReview')).toBeVisible();
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('待審核 1');
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已核准 1');
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已停權 1');
+  await expect(page.locator('[data-merchant-operator-tenant]')).toHaveCount(2);
+  const groupA=page.locator('[data-merchant-operator-tenant="'+shopA+'"]');
+  const groupB=page.locator('[data-merchant-operator-tenant="'+shopB+'"]');
+  await expect(groupA).toContainText('同一商家｜2 位管理員申請');
+  await expect(groupA).toContainText('待審核 1 · 已核准 1');
+  await expect(groupA.locator('[data-operator-line-user-id]')).toHaveCount(2);
+  await expect(groupA.locator('[data-operator-line-user-id="'+managerA+'"]')).toContainText('已核准');
+  await expect(groupA.locator('[data-operator-line-user-id="'+managerB+'"]')).toContainText('待審核');
+  await expect(groupB).toContainText('另一商家｜1 位管理員申請');
+  await expect(groupB).toContainText('已停權');
+  const a=groupA.locator('[data-operator-line-user-id="'+managerA+'"]');
+  const b=groupA.locator('[data-operator-line-user-id="'+managerB+'"]');
+  await expect(a).toContainText('此管理員獨立功能權限');
+  await expect(a.locator('input[value="booking"]')).toBeChecked();
+  await expect(a.locator('input[value="membership"]')).not.toBeChecked();
+  await expect(b.locator('input[value="booking"]')).not.toBeChecked();
+  await expect(b.locator('input[value="membership"]')).not.toBeChecked();
+  // Approve manager B for membership only, keeping manager A's booking rights.
+  await b.locator('input[value="membership"]').check();
+  await b.getByRole('button',{name:'核准所選功能'}).click();
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已核准 2');
+  await expect(b).toContainText('已核准');
+  await expect(b.locator('input[value="membership"]')).toBeChecked();
+  await expect(b.locator('input[value="booking"]')).not.toBeChecked();
+  await expect(a.locator('input[value="booking"]')).toBeChecked();
+  await expect(a.locator('input[value="membership"]')).not.toBeChecked();
+  // Change A's grants independently. B must still have only membership.
+  await a.locator('input[value="membership"]').check();
+  await a.getByRole('button',{name:'更新核准功能'}).click();
+  await expect(a.locator('input[value="booking"]')).toBeChecked();
+  await expect(a.locator('input[value="membership"]')).toBeChecked();
+  await expect(b.locator('input[value="membership"]')).toBeChecked();
+  await expect(b.locator('input[value="booking"]')).not.toBeChecked();
+  // Removing manager A must not remove manager B or manager C in another shop.
+  await a.locator('[data-remove-merchant-operator]').click();
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已移除 1');
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已核准 1');
+  await expect(groupA).toContainText('同一商家｜2 位管理員申請');
+  await expect(b).toContainText('已核准');
+  await expect(b.locator('input[value="membership"]')).toBeChecked();
+  await expect(b.locator('input[value="booking"]')).not.toBeChecked();
+  await expect(a).toHaveCount(0);
+  await expect(groupB.locator('[data-operator-line-user-id="'+managerC+'"]')).toContainText('已停權');
+  // Merchant and status filters preserve all independent approval histories.
+  await page.locator('#merchantOperatorBusinessFilter').selectOption(shopA);
+  await expect(page.locator('[data-merchant-operator-tenant]')).toHaveCount(1);
+  await expect(groupA).toContainText('管理員乙');
+  await page.locator('#merchantOperatorStatusFilter').selectOption('removed');
+  await expect(groupA).toContainText('管理員甲');
+  await expect(groupA).toContainText('必須重新');
+  expect(decisions).toHaveLength(3);
+  expect(decisions[0]).toMatchObject({tenantId:shopA,targetLineUserId:managerB,decision:'active',features:{membership:true}});
+  expect(decisions[1]).toMatchObject({tenantId:shopA,targetLineUserId:managerA,decision:'active',features:{booking:true,membership:true}});
+  expect(decisions[2]).toMatchObject({tenantId:shopA,targetLineUserId:managerA,decision:'removed'});
+  expect(decisions[2].features).toBeUndefined();
+  expect(requests.find(r=>r.lineUserId===managerB).status).toBe('active');
+  expect(requests.find(r=>r.lineUserId===managerB).featureGrants).toEqual({membership:true});
+  expect(requests.find(r=>r.lineUserId===managerC).status).toBe('suspended');
+  expect(h.errors).toEqual([]);
+ }finally{await h.db.close();}
+});
