@@ -97,7 +97,14 @@ for(const width of [390,1280])test('AC-001/002/003 platform theme, cards and dia
  await expect(other.locator('html')).toHaveAttribute('data-theme','light');
  await page.emulateMedia({colorScheme:'dark'});await expect(page.locator('html')).toHaveAttribute('data-theme','light');
  await other.close();
- expect(h.calls.every(action=>['platform.bootstrap','platform.qualification.list','platform.root.admin-line.assignments'].includes(action))).toBe(true);
+ // Loading the per-merchant operator review is read-only. Theme toggling
+ // still must never trigger any approval, suspension or removal mutation.
+ const allowedRootReads=new Set([
+  'platform.bootstrap','platform.qualification.list','platform.root.admin-line.assignments',
+  'platform.root.merchant-operator.list'
+ ]);
+ expect(h.calls).toContain('platform.root.merchant-operator.list');
+ expect(h.calls.every(action=>allowedRootReads.has(action))).toBe(true);
  expect(h.errors).toEqual([]);
 });
 test('AC-001 follows device changes and rejects invalid stored preferences',async({page})=>{
