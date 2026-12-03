@@ -20,7 +20,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => new Promise(resolve => server.close(resolve)));
 
 for (const width of [390, 1280]) {
-  test('AC-SERVICE-GROUP-UI-003 Chromium ' + width + ': A+B or A+C restriction visible and live eligibility changes without reload', async ({ page }) => {
+  test('AC-SERVICE-GROUP-UI-003 Chromium ' + width + ': A+B or A+C only eligible combinations show compact ticket names, with live eligibility changes', async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     await page.goto(base + '/');
     await page.evaluate(() => {
@@ -48,21 +48,24 @@ for (const width of [390, 1280]) {
       window.BookingBenefits.start({}, 'test-token');
     });
     const list = page.locator('#bookingBenefitsList');
-    await expect(list.locator('.booking-benefit')).toHaveCount(2);
-    await expect(list.locator('.booking-benefit-group-status')).toHaveCount(2);
-    await expect(list).toContainText('A 項目＋B 項目 或 A 項目＋C 項目');
-    await expect(list.locator('.booking-benefit-group-status[data-group-requirement-met="false"]')).toHaveCount(2);
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    const checkboxes = list.locator('input[type="checkbox"]');
+    const selected = async () => page.evaluate(() => BookingBenefits.selectionPayload());
+    await expect(list.locator('.booking-benefit')).toHaveCount(0);
+    await expect(checkboxes).toHaveCount(0, 'no complete service group means no ticket may be offered');
     await page.evaluate(() => BookingBenefits.setServiceContext(['B', 'C']));
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(checkboxes).toHaveCount(0, 'B+C is not A+B or A+C');
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'B']));
-    await expect(list.locator('.booking-benefit-group-status[data-group-requirement-met="true"]')).toHaveCount(2);
-    await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2);
+    await expect(checkboxes).toHaveCount(2);
+    await expect(list.locator('.booking-benefit-name')).toHaveText(['集點券', '活動券']);
+    await expect(list.locator('.booking-benefit-group-status')).toHaveCount(0, 'booking uses compact names, not requirement details');
+    await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2, 'both eligible offers are selectable');
     await list.locator('input[data-booking-benefit-id="PT-1"]').check();
+    expect(await selected()).toEqual([{ kind: 'points', id: 'PT-1' }]);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'C']));
-    expect(await page.evaluate(() => BookingBenefits.selectionPayload())).toEqual([{ kind: 'points', id: 'PT-1' }]);
+    await expect(checkboxes).toHaveCount(2);
+    expect(await selected()).toEqual([{ kind: 'points', id: 'PT-1' }], 'switching to another eligible group preserves selection');
     await page.evaluate(() => BookingBenefits.setServiceContext(['A']));
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
-    expect(await page.evaluate(() => BookingBenefits.selectionPayload())).toEqual([]);
+    await expect(checkboxes).toHaveCount(0, 'losing a complete service group hides both tickets');
+    expect(await selected()).toEqual([], 'now-ineligible selection must be revoked');
   });
 }

@@ -4034,7 +4034,17 @@
       for (const item of samples) {
         const id = String(item.selectionId || item.id || '');
         const input = Array.from(document.querySelectorAll('[data-booking-benefit-id]')).find(node => node.dataset.bookingBenefitId === id);
-        if (!input) { checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:false}); continue; }
+        if (!input) {
+          // Compact UI hides service-ineligible offers. The test must still
+          // verify no rejected ticket becomes selected or claimable.
+          const list = document.getElementById('bookingBenefitsList');
+          const state = document.getElementById('bookingBenefits')?.dataset.state;
+          const hiddenAndRejected = Boolean(list && (state === 'empty' || state === 'ready')
+            && !window.BookingBenefits.selectionPayload().some(selection =>
+              selection.kind === item.kind && selection.id === String(item.selectionId || '')));
+          checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:hiddenAndRejected});
+          continue;
+        }
         input.click();
         const rejected = await waitFor(() => window.BookingBenefits.selectionPayload().length === 0 && (input.disabled ? /需先預約|需預約|必須預約/.test(input.closest('.booking-benefit')?.textContent || '') : /需先預約|需預約|必須預約/.test(document.getElementById('bookingBenefitsStatus')?.textContent || '')), 1500);
         checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:Boolean(rejected)});

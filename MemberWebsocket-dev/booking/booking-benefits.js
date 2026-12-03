@@ -304,18 +304,13 @@
 
   function updateReadyMessage(cardCount) {
     if (!cardCount) {
-      state('empty', '目前沒有可用優惠，仍可正常預約。');
+      state('empty', '目前沒有符合本次預約的可用優惠，仍可正常預約。');
       return;
     }
-    const count = selected.size;
-    const rules=[
-      allowed({kind:'calendar'})?'活動僅顯示':'',
-      allowed({kind:'points'})?`集點卡票券單次 ${limitLabel(pointTicketMaxPerRedemption, '0 代表不限')}`:'',
-      allowed({kind:'event'})?`活動票券每日 ${limitLabel(eventTicketMaxPerDay, '0 代表不限')}`:'',
-    ].filter(Boolean).join('；');
+    const count = selectionPayload().length;
     state('ready', count
       ? `已選擇 ${count} 張票券；服務完成時由管理端重新驗證並核銷。`
-      : `${cardCount} 項可用優惠 · ${rules}。`);
+      : `目前有 ${cardCount} 項可用優惠，可直接勾選票券。`);
   }
 
   function render(items = renderedItems) {
@@ -327,7 +322,23 @@
     let cardCount = 0;
 
     for (const kind of kindOrder) {
-      const groupItems = renderedItems.filter((item) => item?.kind === kind);
+      const groupItems = renderedItems.filter((item) => {
+        if (item?.kind !== kind) return false;
+        if (kind === 'calendar') return true; // Activities are display-only.
+        if (item.selectable !== true || !ticketRequirementMet(item)) return false;
+        if (!String(item.selectionId || '') && !(kind === 'event' && item.claimRequired === true && String(item.id || ''))) return false;
+        const selectionId = String(item.selectionId || '');
+        const isSelected = Boolean(selectionId && selected.has(keyFor(kind, selectionId)));
+        if (kind === 'points') {
+          const balance = Math.max(0, Number(item.pointBalance || 0));
+          const cost = Math.max(0, Number(item.pointCost || 0));
+          if (!(cost > 0 && balance >= cost)) return false;
+          if (!isSelected && hasLimit(pointTicketMaxPerRedemption) && selectedPointCount() >= pointTicketMaxPerRedemption) return false;
+          return isSelected || pointBudget(item).affordable;
+        }
+        if (!isSelected && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay) return false;
+        return true;
+      });
       if (!groupItems.length) continue;
 
       const group = document.createElement('section');
@@ -362,132 +373,48 @@
           && (!selectable || pointBudgetBlocked || serviceBlocked);
 
         const eventUnavailable = item.kind === 'event' && !isSelected && (!selectable || serviceBlocked || (hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay));
-        const card = item.kind === 'event' && window.EventTicketUI
-          ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: item.locked ? 'tier-locked' : eventUnavailable ? 'ended' : 'open' })
-          : document.createElement('article');
-        card.classList.add('booking-benefit', 'ui-ticket');
+        // Booking only: eligible offers become a concise, touch-friendly row.
+        // The full reward details remain available on their dedicated pages.
+        const card = document.createElement('article');
+        card.className = 'booking-benefit ui-ticket booking-benefit-compact';
         card.classList.toggle('is-selected', isSelected);
-        card.classList.toggle('is-unavailable', pointUnavailable || eventUnavailable);
         card.dataset.benefitKind = item.kind;
-        if (pointUnavailable || eventUnavailable) card.setAttribute('aria-disabled', 'true');
         if (item.kind === 'points') card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
 
-        const meta = document.createElement('p');
-        meta.className = 'booking-benefit-meta';
-        meta.textContent = String(item.statusLabel || '');
-
-        const title = document.createElement('h4');
+        const title = document.createElement('span');
+        title.className = 'booking-benefit-name';
         title.textContent = String(item.title || '可用權益');
 
-        const copy = document.createElement('p');
-        copy.textContent = String(item.subtitle || '');
-
-        const expires = document.createElement('small');
-        expires.textContent = item.endsOn ? `有效至 ${String(item.endsOn).replaceAll('-', '/')}` : '依使用說明適用';
-
-        const condition = document.createElement('small');
-        condition.className = 'booking-benefit-condition';
-        const amountLabel = item.kind === 'event' && ['total', 'selected_services'].includes(String(item.minBookingAmountMode || ''))
-          ? String(item.minBookingAmountLabel || '').trim()
-          : '';
-        // Separate the amount threshold from the legacy combined description so
-        // it remains visible as its own rule without displaying it twice.
-        const originalCondition = String(item.conditionLabel || '服務限制：目前未設定');
-        condition.textContent = amountLabel
-          ? originalCondition.split(' · ').filter((part) => part.trim() !== amountLabel).join(' · ')
-          : originalCondition;
-        const amountCondition = amountLabel ? document.createElement('small') : null;
-        if (amountCondition) {
-          amountCondition.className = 'booking-benefit-condition booking-benefit-amount-condition';
-          amountCondition.textContent = `金額使用條件：${amountLabel}`;
-        }
-        const hasServiceGroups = selectableKinds.has(item.kind) && Array.isArray(item.requiredServiceGroups) && item.requiredServiceGroups.length > 0;
-        const groupStatus = hasServiceGroups ? document.createElement('small') : null;
-        if (groupStatus) {
-          const met = serviceRequirementMet(item);
-          groupStatus.className = 'booking-benefit-condition booking-benefit-group-status';
-          groupStatus.dataset.groupRequirementMet = String(met);
-          groupStatus.textContent = met
-            ? '組合預約限制：目前選擇的預約項目已符合其中一組。'
-            : '組合預約限制：尚未符合任一完整組合，請同時預約其中一組的所有項目。';
-        }
-
-        if (controlId && selectableKinds.has(item.kind)) {
+        if (kind === 'calendar') {
+          card.appendChild(title);
+          const href = destination(item);
+          if (href) {
+            const link = document.createElement('a');
+            link.className = 'booking-benefit-link';
+            link.href = href;
+            link.textContent = '查看詳情';
+            link.setAttribute('aria-label', `查看${title.textContent}詳情`);
+            card.appendChild(link);
+          }
+        } else {
           const choose = document.createElement('label');
           choose.className = 'booking-benefit-select';
           const input = document.createElement('input');
           input.type = 'checkbox';
           input.checked = isSelected;
           input.disabled = claiming
-            || (item.kind === 'event' && Boolean(claimingEventTicketId) && !isSelected)
-            || ((!selectable
-              || (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && !isSelected && selectedEventCount() >= eventTicketMaxPerDay)
-              || pointLimitBlocked
-              || pointBudgetBlocked || serviceBlocked) && !isSelected);
-          input.dataset.bookingBenefitKind = item.kind;
+            || (kind === 'event' && Boolean(claimingEventTicketId) && !isSelected)
+            || (!isSelected && (pointLimitBlocked || pointBudgetBlocked
+              || (kind === 'event' && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay)));
+          input.dataset.bookingBenefitKind = kind;
           input.dataset.bookingBenefitId = controlId;
-          if (item.kind === 'event' && item.claimRequired === true) input.dataset.bookingBenefitClaimRequired = 'true';
-          input.setAttribute('aria-label', `本次預約使用${String(item.title || '此權益')}`);
-          const label = document.createElement('span');
-          label.textContent = claiming
-            ? '領取中…'
-            : item.kind === 'event' && item.claimRequired === true
-              ? '勾選並領取'
-              : isSelected
-                ? '已選擇（可取消）'
-                : pointBudgetBlocked
-                  ? '點數不足'
-                  : pointLimitBlocked
-                    ? '已達單次上限'
-                    : item.kind === 'event' && (item.reservedInSnapshot || (item.reservedForBooking && !item.reservedForCurrentBooking))
-                      ? '已登記，不能重複登記'
-                    : serviceBlocked
-                      ? (!serviceRequirementMet(item)
-                        ? `需先預約：${Array.isArray(item.requiredServiceGroups) && item.requiredServiceGroups.length ? item.requiredServiceRequirementLabel : requiredServiceTitles(item).join('、')}`
-                        : ticketRequirementMessage(item))
-                      : selectable ? '本次預約使用' : '目前不可勾選';
-          choose.append(input, label);
-          input.addEventListener('change', () => {
-            if (input.checked && !selectable) {
-              input.checked = false;
-              return;
-            }
-            void handleSelectionChange(item, input);
-          });
-          if (card.classList.contains('event-ticket')) card.append(condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []), choose);
-          else card.append(meta, title, copy, expires, condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []), choose);
-        } else {
-          if (card.classList.contains('event-ticket')) card.append(condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []));
-          else card.append(meta, title, copy, expires, condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []));
+          if (kind === 'event' && item.claimRequired === true) input.dataset.bookingBenefitClaimRequired = 'true';
+          input.setAttribute('aria-label', `本次預約使用${title.textContent}`);
+          choose.append(title, input);
+          input.addEventListener('change', () => { void handleSelectionChange(item, input); });
+          card.appendChild(choose);
         }
 
-        if (item.kind === 'points') {
-          card.insertBefore(window.MemberUI.pointTicketDetails(item), card.querySelector('.booking-benefit-select'));
-        }
-
-        if (serviceBlocked) {
-          const reason = document.createElement('small');
-          reason.className = 'booking-benefit-disabled-reason';
-          reason.textContent = ticketRequirementMessage(item);
-          card.appendChild(reason);
-        }
-
-        if (!selectable && item.disabledReason) {
-          const reason = document.createElement('small');
-          reason.className = 'booking-benefit-disabled-reason';
-          reason.textContent = String(item.disabledReason);
-          card.appendChild(reason);
-        }
-
-        const href = destination(item);
-        if (href) {
-          const link = document.createElement('a');
-          link.className = 'booking-benefit-link';
-          link.href = href;
-          link.textContent = '查看詳情';
-          link.setAttribute('aria-label', `查看${String(item.title || '可用權益')}詳情`);
-          card.appendChild(link);
-        }
         grid.appendChild(card);
         cardCount += 1;
       }
@@ -568,7 +495,7 @@
       eventTicketMaxPerDay = nextEventLimit;
       pointTicketMaxPerRedemption = nextPointLimit;
       if (changed || selectionChanged) render(nextItems);
-      else updateReadyMessage(renderedItems.length);
+      else updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);
       if (selectionChanged) emitSelectionChange();
     } catch (_) {
       if (current !== sequence || disposed) return;
