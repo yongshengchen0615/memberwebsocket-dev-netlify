@@ -41,6 +41,9 @@ const SQL_ERRORS = {
   NOTIFICATION_BINDING_NOT_VERIFIED:[409,'通知 LINE 身分尚未驗證，或驗證已過期。'],
   NOTIFICATION_BINDING_STALE:[409,'通知 Channel 已變更，請重新綁定。'],
   NOTIFICATION_NOT_CONFIGURED:[409,'請先儲存通知 Channel 及收件者驗證入口。'],
+  PLATFORM_REMOVAL_CONFIRMATION:[400,'輸入的商家代碼不符，未執行移除。'],
+  PLATFORM_REMOVAL_IN_PROGRESS:[409,'此商家正在移除，請完成移除，不可復權。'],
+  PLATFORM_REMOVAL_SCOPE_INVALID:[409,'資料歸屬無法安全確認，已停止移除。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
 export function databaseError(error) {
@@ -844,6 +847,53 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
       // Root-reviewed merchant operators are independent from notification-only
       // bindings. Every decision is performed transactionally in PostgreSQL.
+      if(body.action==='platform.root.merchant.remove'){
+        if(!validId(body.tenantId)||!validId(body.requestId)||!validVersion(body.expectedVersion)
+          ||typeof body.confirmationSlug!=='string'||body.confirmationSlug.length<3||body.confirmationSlug.length>40
+          ||!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(body.confirmationSlug))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請依畫面輸入完整商家代碼，確認永久移除。');
+        const job={p_actor:actor,p_tenant_id:body.tenantId,p_request_id:body.requestId};
+        const started=await db.rpc('platform_root_merchant_removal_start',{
+          ...job,p_expected_version:body.expectedVersion,p_confirmation_slug:body.confirmationSlug,
+        });
+        if(started.error)throw databaseError(started.error);
+        const status=started.data?.status,files=started.data?.files;
+        if(status==='removed')return json({ok:true,data:{status}});
+        const prefix=body.tenantId.toLowerCase()+'/';
+        const allowedBuckets=new Set(['booking-receipts','e2e-failure-artifacts']);
+        const incomplete=()=>new PlatformError(503,'PLATFORM_MERCHANT_REMOVAL_INCOMPLETE','商家尚未完全移除，請重試同一個操作。');
+        if(status!=='removing'||!Array.isArray(files)||files.length>100
+          ||files.some(file=>!allowedBuckets.has(file?.bucket)||typeof file.path!=='string'
+            ||!file.path.startsWith(prefix)||file.path.includes(String.fromCharCode(92))
+            ||file.path.split('/').some(part=>!part||part==='.'||part==='..')))throw incomplete();
+        const grouped=new Map();
+        for(const {bucket,path} of files){
+          if(!grouped.has(bucket))grouped.set(bucket,new Set());
+          grouped.get(bucket).add(path);
+        }
+        for(const [bucket,paths] of grouped){
+          const removed=await db.storage.from(bucket).remove([...paths]);
+          if(removed.error)throw incomplete();
+        }
+        if(started.data.requestId!==undefined&&!validId(started.data.requestId))throw incomplete();
+        const finished=await db.rpc('platform_root_merchant_removal_finish',{
+          ...job,p_request_id:started.data.requestId??job.p_request_id,
+        });
+        if(finished.error)throw databaseError(finished.error);
+        if(!['removed','removing'].includes(finished.data?.status))throw incomplete();
+        return json({ok:true,data:{status:finished.data.status}});
+      }
+      if(body.action==='platform.root.merchant-operator.purge'){
+        if(!validId(body.tenantId)||!validId(body.requestId)||!validVersion(body.expectedVersion)
+          ||typeof body.targetLineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(body.targetLineUserId))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家、管理員及名單版本。');
+        const result=await db.rpc('platform_root_purge_merchant_operator',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_target:body.targetLineUserId,
+          p_expected_version:body.expectedVersion,p_request_id:body.requestId,
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{status:result.data?.status}});
+      }
       if(body.action==='platform.root.merchant-operator.list'){
         const result=await db.rpc('platform_root_merchant_operators',{p_actor:actor});
         if(result.error)throw databaseError(result.error);

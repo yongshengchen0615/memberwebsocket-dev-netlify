@@ -17,7 +17,7 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -35,6 +35,22 @@
       <div class="form-actions" id="rootSyncControls"><button type="button" class="secondary" id="rootSyncNow">立即同步待審申請</button><p class="hint" id="rootSyncStatus" role="status" aria-live="polite">每 5 秒檢查新申請；回到頁面會立即同步。</p></div>
       <div id="tenantList" class="tenant-list"></div><section id="qualificationReviews" hidden aria-labelledby="qualificationReviewsTitle"><h2 id="qualificationReviewsTitle">管理員資格審核</h2><p>資格與商家分開審核；停用資格會限制該管理員的所有商家存取。</p><div id="qualificationList" class="tenant-list"></div></section><h2 id="applicationListTitle">待審核管理員</h2><p>核准時逐項勾選功能；未核准的申請不得取得商家權限。</p><div id="applicationList" class="tenant-list"></div>
     </section>
+
+    <dialog id="merchantRemovalDialog" aria-labelledby="merchantRemovalTitle">
+      <form id="merchantRemovalForm">
+        <h2 id="merchantRemovalTitle">永久移除商家</h2>
+        <p id="merchantRemovalTarget"></p>
+        <p>此商家的會員、預約、點數、票券、管理員、LINE 綁定及站內檔案將被永久刪除。其他商家不會受影響。此操作無法復原。</p>
+        <label>輸入商家代碼確認 <strong id="merchantRemovalSlug"></strong>
+          <input id="merchantRemovalConfirm" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <p id="merchantRemovalMessage" role="status" aria-live="polite"></p>
+        <div class="form-actions">
+          <button id="merchantRemovalCancel" type="button" class="secondary">關閉</button>
+          <button id="merchantRemovalSubmit" type="submit" class="secondary merchant-operator-danger" disabled>永久移除</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="v2ReviewDialog" aria-labelledby="v2ReviewTitle">
       <form id="v2ReviewForm">
