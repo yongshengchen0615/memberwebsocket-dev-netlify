@@ -9,7 +9,10 @@ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-
 const start=source.indexOf('async function loadCalendar(');
 const finish=source.indexOf('\n}\n',start)+2;
 assert.ok(start>0&&finish>start,'read actual calendar implementation');
-const implementation=stripTypeScriptTypes(source.slice(start,finish));
+const occupiedStart=source.indexOf('async function loadMemberMonthTimes(');
+const occupiedFinish=source.indexOf('\n}\n',occupiedStart)+2;
+assert.ok(occupiedStart>0&&occupiedFinish>occupiedStart,'read actual scoped booking lookup');
+const implementation=stripTypeScriptTypes(source.slice(occupiedStart,occupiedFinish)+'\n'+source.slice(start,finish));
 // Execute the real calendar date helper and derive its pagination limits from
 // the actual endpoint source. Do not replace the production contract with mocks.
 const helperStart=source.indexOf('function nextMonthStart(');

@@ -59,6 +59,7 @@
       renderLocationState({ status: 'checking' });
       // Check the administrator policy before accessing device geolocation.
       void window.BookingReceipts?.beginSnapshotMode?.().catch(() => {});
+      window.BookingBenefits?.syncNow?.(false);
       renderTickets(window.BookingBenefits?.getItems?.() || []);
       void window.BookingReceipts?.refresh?.();
     } else {
