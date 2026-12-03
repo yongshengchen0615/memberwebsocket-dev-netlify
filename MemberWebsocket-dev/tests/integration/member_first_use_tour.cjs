@@ -338,9 +338,10 @@ test('test-account onboarding uses the same server-resolved member identity as r
 });
 
 test('member app announces tour readiness after setup and member views are shown', () => {
-  assert.match(memberApp, /setView\('profileSetup'\);\s*announceTourReady\(state\.profile\);\s*return;/);
-  assert.match(memberApp, /setView\('member'\);\s*announceTourReady\(state\.profile\);/);
+  assert.match(memberApp, /showStartupView\('profileSetup'\);\s*announceTourReady\(state\.profile\);\s*return;/);
+  assert.match(memberApp, /showStartupView\('member'\);\s*announceTourReady\(state\.profile\);/);
   assert.match(memberApp, /renderProfile\(profile\);\s*setView\('member'\);\s*announceTourReady\(profile\);/);
+  assert.match(memberApp, /function showStartupView\(view\) \{\s*setView\(view\);/);
   const renderProfileBody = memberApp.match(/function renderProfile\(profile\) \{([\s\S]*?)\n  \}/)?.[1] || '';
   assert.doesNotMatch(renderProfileBody, /member-profile-ready/);
 });
