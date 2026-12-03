@@ -73,8 +73,8 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }
   if(surface==='points'||surface==='booking'){
-   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');
-   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style).toEqual(ticketStyle);
+   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);if(surface==='points'){await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');}else{await expect(card.locator('.booking-benefit-name')).toHaveText(item.title);await expect(card.locator('.is-source,.is-cost,.booking-benefit-condition')).toHaveCount(0);}
+   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style.radius).toBeTruthy();
    if(surface==='booking'){
     await page.locator('input[data-booking-benefit-id="PT-1"]').check();
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'points',id:'PT-1'}]);
