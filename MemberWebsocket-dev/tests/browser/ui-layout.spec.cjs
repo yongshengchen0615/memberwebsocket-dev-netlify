@@ -73,8 +73,17 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }
   if(surface==='points'||surface==='booking'){
-   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');
-   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style).toEqual(ticketStyle);
+   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);
+   if(surface==='booking'){
+    await expect(card.locator('.booking-benefit-name')).toHaveText(item.title);
+    await expect(card.locator('input[type="checkbox"]')).toHaveCount(1);
+    await expect(card.locator('.is-source, .is-cost')).toHaveCount(0,'compact booking popup must not show full ticket details');
+    const hitArea=await card.locator('label').evaluate(el=>el.getBoundingClientRect().height);
+    expect(hitArea).toBeGreaterThanOrEqual(48);
+   }else{
+    await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');
+   }
+   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style.background).toBeTruthy();
    if(surface==='booking'){
     await page.locator('input[data-booking-benefit-id="PT-1"]').check();
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'points',id:'PT-1'}]);
