@@ -209,10 +209,10 @@ begin
   if g.revoked_before is not null and issued_at<=g.revoked_before
   then raise sqlstate 'PT401' using message='TENANT_REAUTH_REQUIRED';end if;
   if not exists(select 1 from platform_private.applications a
-    join platform_private.admin_qualifications q on q.id=a.qualification_id
+    join platform_private.admin_qualifications owner_q on owner_q.id=a.qualification_id
     where a.tenant_id=t.id and a.applicant_line_user_id=t.owner_line_user_id
-      and a.status='approved' and q.status='approved'
-      and (q.access_revoked_before is null or issued_at>q.access_revoked_before))
+      and a.status='approved' and owner_q.status='approved'
+      and (owner_q.access_revoked_before is null or issued_at>owner_q.access_revoked_before))
   then raise sqlstate 'PT403' using message='PLATFORM_QUALIFICATION_REQUIRED';end if;
  end if;
 end $fn$;
