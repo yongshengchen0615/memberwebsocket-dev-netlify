@@ -29,7 +29,8 @@ for(const width of [390,1280])test('AC-603 LINE settings omit Webhook diagnostic
   }
   await expect(page.locator('#businessLine-booking [name=bookingLiffId]')).toBeVisible();
   await expect(page.locator('#notification-booking-member')).toHaveCount(1);
-  await expect(page.locator('#businessLineSharedForm')).toHaveCount(1);
+  await expect(page.locator('#businessLineSharedForm')).toHaveCount(0);
+  await expect(page.locator('#notification-booking-admin')).toHaveCount(0);
   await page.locator('#businessLine-booking [name=bookingLiffId]').fill('2010787602-unsaved');
   await expect(page.locator('[data-business-line-feature=booking] > [role=status]')).toContainText('尚未儲存');
   await page.locator('#businessLineFeatureTab-points').click();
