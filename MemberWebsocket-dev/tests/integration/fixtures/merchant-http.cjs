@@ -29,6 +29,8 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     '20261203132000_merchant_self_notification_test.sql',
     '20261203133000_preserve_root_admin_identity_in_module_writes.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
+   // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
+   await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');
   const {verifyMerchantAdminIdToken,verifyPlatformIdToken}=await shared('platform-auth.mjs');
