@@ -87,7 +87,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "6be85764b5a158189aa5aabf28706f39efc86942f0e8b3880e7c009ca6c29d8c",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "f9295dfdd008208d7f56a5fd69d01ccd40e2c98a5b75934096d2fbb2a0965ddb",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "718ef841833cfb240ed4687a2dfb5bd97e1d7af4d082333faf5a7ae7546f1aa6",
+    "calendar/index.html": "8de7b061e60ce2a6e47626546104e338d6365fa0b08272f7854a6500421d7bf3",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "51d0ce8d102042b4d1f495020574a1382d4be2d58ae42fd79219322088bf6b96",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
@@ -903,5 +903,6 @@
   "merchantOperatorModalReview": "2026-12-03 AC-637：原總管理員頂部全域一般管理員名單改為每商家卡片的審核與權限按鈕。根據該商家 tenant ID 開啟原生 dialog，依獨立 LINE 使用者分組為可展開人員條目；僅顯示該商家的待審、已核准、停權、已移除歷史。逐人功能勾選、CAS、移除、確認及稽核仍沿用既有後端 RPC 與原有測試，不改資料庫／LINE 身分驗證／一般管理端功能。新增 AC-637 Playwright 檢查商家入口、多管理員隔離、審核、移除、手機 390px、關閉重開與鍵盤退出。已人工核對原管理端 62 組旅程的功能入口與後端契約未變動，實際測試通過與否須以最終 CI 為準。",
   "merchantPermanentRemovalReview": "2026-12-03：額外新增總管理端商家永久移除和該店管理員資料清除，既有核准、停權、一般管理端的 62 個業務旅程不更動。專用桌機與手機 Chromium 案例驗證商家代碼確認、相同操作識別碼續刪、跨店隔離；AC-637 保留獨立功能勾選並驗證移除後不再顯示被刪除人員。",
   "clientStartupCriticalPathReview": "2026-12-03：四個一般用戶端延後啟動上線紀錄，權限初驗、登入工作階段、卡片、活動、日曆與預約資料仍先確認。集點卡的資料及規則可並行抓，但未取得核銷規則前不顯示控制項；不更改原 admin-human 測試或商業規則。新增實際 HTML/LINE stub/API Chromium 驗證四端與拒絕登入。",
-  "bookingLazyStorageSdkReview": "2026-12-03：覆核預約／收據／快照與相容商家訂閱。LINE 登入、日期、時段與 GPS 政策不依賴第三方 Storage SDK；仍使用原本固定版本與 SRI，開啟快照或收據時才開始下載，逾時可重試，不改 signed upload 或正式送出的權限。booking-early-date-preview 還原慢 CDN 場景，receipt-location 保留相機、照片上傳和異常重試，booking_lazy_sdk 驗證共用下載及清理。既有管理端旅程沒有異動。"
+  "bookingLazyStorageSdkReview": "2026-12-03：覆核預約／收據／快照與相容商家訂閱。LINE 登入、日期、時段與 GPS 政策不依賴第三方 Storage SDK；仍使用原本固定版本與 SRI，開啟快照或收據時才開始下載，逾時可重試，不改 signed upload 或正式送出的權限。booking-early-date-preview 還原慢 CDN 場景，receipt-location 保留相機、照片上傳和異常重試，booking_lazy_sdk 驗證共用下載及清理。既有管理端旅程沒有異動。",
+  "surfaceDeferredRealtimeReview": "2026-12-04：集點卡、活動票券及會員日曆的正式商家模式仍由授權修訂號同步，不下載匿名共用 SDK；未指定商家的舊模式保留先輪詢後訂閱與解除訂閱。固定 SDK 版本及 SRI 不變。合成慢 CDN Chromium 覆蓋三個介面，獨立測試覆蓋舊版輪詢保持、下載去重、逾時與登入狀態改變。管理員旅程不變。"
 }

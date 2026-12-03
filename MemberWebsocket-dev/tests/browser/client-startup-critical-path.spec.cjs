@@ -10,8 +10,8 @@ const online={points:'user.pointcard.presence.online',event:'user.event.presence
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
-async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false}={}){
- const calls=[],settings=gate(),presence=gate();
+async function open(page,surface,{pauseSettings=false,pausePresence=true,denyClaim=false,denySettings=false,holdSdk=false}={}){
+ const calls=[],settings=gate(),presence=gate(),sdk=gate(),sdkRequests=[];
  await page.route(base+'/**',route=>{
   const req=new URL(route.request().url());
   if(['/config/config.json','/config.json'].includes(req.pathname))return route.fulfill({json:config});
@@ -22,7 +22,13 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
  });
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
   body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'synthetic-token',getDecodedIDToken:()=>({name:'Synthetic'})}"}));
- await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
+ await page.route('https://cdn.jsdelivr.net/**',async route=>{
+  if(route.request().url().includes('/@supabase/supabase-js@')) {
+   sdkRequests.push(route.request().url());
+   if(holdSdk)await sdk.wait;
+  }
+  return route.abort();
+ });
  await page.route(api+'/**',async route=>{
   if(route.request().method()!=='POST')return route.fulfill({status:204});
   const b=route.request().postDataJSON(),action=b.action||b.operation;
@@ -41,7 +47,7 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   return route.fulfill({json:{ok:true,data}});
  });
  await page.goto(base+'/'+surface+'/?business=synthetic-shop',{waitUntil:'commit'});
- return {calls,settings,presence};
+ return {calls,settings,presence,sdk,sdkRequests};
 }
 for(const surface of ['points','event','calendar','booking'])test(`${surface}: authorized first data and view do not wait on online presence`,async({page})=>{
  const h=await open(page,surface);
@@ -84,4 +90,13 @@ test('points: a rejected ticket policy response never unlocks redemption',async(
   expect(h.calls).toContain('member.settings.get');
   expect(h.calls).not.toContain(online.points);
  }finally{h.presence.open();h.settings.open();}
+});
+
+for(const surface of ['points','event','calendar'])test(`${surface}: a slow shared SDK cannot block a merchant view`,async({page})=>{
+ const h=await open(page,surface,{holdSdk:true});
+ try{
+  await expect(page.locator('#'+surface+'View')).toBeVisible({timeout:4500});
+  await expect.poll(()=>h.calls.some(action=>action?.endsWith('.sync.status'))).toBe(true);
+  expect(h.sdkRequests).toHaveLength(0);
+ }finally{h.presence.open();h.settings.open();h.sdk.open();}
 });
