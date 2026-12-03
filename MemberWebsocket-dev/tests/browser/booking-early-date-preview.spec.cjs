@@ -5,8 +5,8 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix=''}={}){
- const hold=gate(),historyHold=gate(),calls=[],requests=[];
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false}={}){
+ const hold=gate(),historyHold=gate(),sdkHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15';
  await page.route(fixtureSite+'/**',route=>{
@@ -18,7 +18,11 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  });
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',
   body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'fixture-token',getDecodedIDToken:()=>({name:'合成會員'})}"}));
- await page.route('https://cdn.jsdelivr.net/**',r=>r.abort());
+ await page.route('https://cdn.jsdelivr.net/**',async r=>{
+  sdkRequests.push(r.request().url());
+  if(holdBookingSdk)await sdkHold.wait;
+  return r.abort();
+ });
  await page.route(api+'/**',async r=>{
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
@@ -46,6 +50,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
   };
   if(input.action==='member.list')data={requests:[],cancellationMode:'approval'};
+  if(input.action==='user.booking.receipt.list')data={snapshotLocationRequired:false,receipts:[]};
   if(input.action==='user.booking.calendar'){
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
    data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
@@ -55,7 +60,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,calls,requests,closed,open};
+ return {hold,historyHold,sdkHold,sdkRequests,calls,requests,closed,open};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -157,4 +162,21 @@ test('test-site-only opt-in reports first usable dates before details and includ
   expect(Number(/日期日曆可操作 (\d+) ms/.exec(text)[1]))
    .toBeLessThan(Number(/預約資料就緒 (\d+) ms/.exec(text)[1]));
  }finally{h.hold.release();}
+});
+
+test('the third-party Storage SDK cannot delay booking dates and is only requested after snapshot entry',async({page})=>{
+ const h=await fixture(page,{holdBookingSdk:true});
+ try{
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible({timeout:4000});
+  expect(h.sdkRequests).toHaveLength(0);
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await page.locator('#bookingAccessibleToggle').click();
+  await expect.poll(()=>h.sdkRequests.length).toEqual(1);
+  await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
+  await page.locator('#bookingAccessibleToggle').click();
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await page.locator('#bookingAccessibleToggle').click();
+  expect(h.sdkRequests).toHaveLength(1);
+ }finally{h.hold.release();h.sdkHold.release();}
 });
