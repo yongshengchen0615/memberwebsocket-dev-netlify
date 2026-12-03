@@ -845,7 +845,7 @@
     clearConfirmMessage();
     els.bookingConfirmModal.classList.add('hidden');
     els.bookingBenefitModal.classList.remove('hidden');
-    window.BookingBenefits?.syncNow?.();
+    window.BookingBenefits?.syncNow?.(false);
     updateBenefitSubmitButtons();
     els.closeBookingBenefitButton.focus();
   }

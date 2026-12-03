@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 
 if (!process.argv.includes('--fixture')) {
@@ -31,6 +32,7 @@ async function fixture(mode) {
   const el = id => w.document.getElementById(id);
   const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
   let subscriptions = 0;
+  let realtimeBenefitsUpdate;
   let bookingNotice = null;
   const calls = [];
   let returnEmptyGroupSlots = false;
@@ -76,7 +78,11 @@ async function fixture(mode) {
   const transportRequest = w.BookingSystem.request.bind(w.BookingSystem);
   Object.assign(w.BookingSystem, {
     loadConfig: async () => config, signIn: async () => 'fixture-token', completeSignIn: async (_config, _type, idToken) => idToken, memberProfile: async () => ({}),
-    subscribeRealtime: () => { subscriptions++; return () => {}; },
+    subscribeRealtime: (_config, _update, _clientType, benefitsUpdate) => {
+      subscriptions++;
+      realtimeBenefitsUpdate = benefitsUpdate;
+      return () => {};
+    },
     setBookingNotice: value => { bookingNotice = value; },
     addDays: (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10),
     formatDate: date => date, clientError: (code, message) => Object.assign(new Error(message), { code }),
@@ -288,6 +294,23 @@ async function fixture(mode) {
     assert.equal(el('slotHint').textContent, '請先選擇至少一個預約項目。');
     assert.equal(el('slotGrid').children.length, 0);
     assert.equal(slotCalls(), beforeEmptySingle, 'Single-person incomplete selection must not call availability API');
+    // Exercise the entrypoint's real Realtime callback while inventory is pending.
+    // A point change/reconnect requires new data; reopening the modal does not.
+    for (const scope of ['points', 'reconnect']) {
+      const pendingBenefits = [];
+      w.BookingSystem.bookingBenefits = () => new Promise(resolve => pendingBenefits.push(resolve));
+      w.BookingBenefits.syncNow();
+      realtimeBenefitsUpdate({ scope });
+      pendingBenefits[0]({ items: [{ kind: 'points', id: 'old-points', selectionId: 'old-points', selectable: true,
+        title: '原點數已用完', cardId: 'card', pointCost: 5, pointBalance: 5 }] });
+      await nextTurn();
+      assert.equal(el('bookingBenefitsList').querySelector('[data-booking-benefit-id="old-points"]'), null,
+        `${scope} must not render an inventory read started before the signal`);
+      assert.equal(pendingBenefits.length, 2, `${scope} must request the changed balance once`);
+      pendingBenefits[1]({ items: [] });
+      await nextTurn();
+      assert.equal(el('bookingBenefits').dataset.state, 'empty');
+    }
     await tick(100);
     const before = calls.length;
     await tick(500);

@@ -137,7 +137,10 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 }
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "") {
-  const settingsResult = await supabase.from("booking_settings").select("*").eq("id", 1).single();
+  const [settingsResult, techResult] = await Promise.all([
+    supabase.from("booking_settings").select("*").eq("id", 1).single(),
+    supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
+  ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
   const settings = settingsResult.data;
   const rawParticipants = Array.isArray(body.participants) ? body.participants : [];
@@ -147,7 +150,6 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   const primaryId = optionalUuid(settings.primary_technician_id, "主要技師");
   if (settings.require_primary_technician !== false && !primaryId) throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
 
-  const techResult = await supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true);
   if (techResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師設定。");
   const activeTechnicians = new Set((techResult.data || []).map((row: any) => String(row.id)));
   const technicianMap = new Map((techResult.data || []).map((row: any) => [String(row.id), row]));
@@ -231,8 +233,10 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   // Delegated recipients are validated from their stored profile during the write.
-  const group = await normalizeGroup(supabase, body, String(body.serviceRecipientMemberCode || "").trim() ? "" : member.salutation || "");
-  const tierResult = await supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id});
+  const [group, tierResult] = await Promise.all([
+    normalizeGroup(supabase, body, String(body.serviceRecipientMemberCode || "").trim() ? "" : member.salutation || ""),
+    supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id}),
+  ]);
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
   const tier = tierResult.data || {};
   const bookingDate = dateValue(body.bookingDate);

@@ -8,6 +8,7 @@
   let queued = false;
   let disposed = false;
   let renderedItems = [];
+  let inventoryReady = false;
   let eventTicketMaxPerDay = 1;
   let pointTicketMaxPerRedemption = 1;
   let tierTicketLimit = 0;
@@ -414,7 +415,9 @@
       if (Number.isSafeInteger(amount) && amount >= 0)
         currentServiceAmounts.set(id, (currentServiceAmounts.get(id) || 0) + amount);
     }
-    const changed = reconcileSelectedItems(renderedItems);
+    // An empty list during a context transition is not the target inventory.
+    // editBooking restores its selection before services finish rendering.
+    const changed = inventoryReady && reconcileSelectedItems(renderedItems);
     render(renderedItems);
     if (changed) {
       emitSelectionChange();
@@ -450,12 +453,17 @@
     const nextBookingId = String(bookingId || '');
     if (nextBookingId === currentBookingId) return;
     currentBookingId = nextBookingId;
-    if (config && !disposed) syncNow();
+    inventoryReady = false;
+    const hadSelection = selected.size > 0;
+    selected.clear();
+    render([]);
+    if (hadSelection) emitSelectionChange();
+    if (config && !disposed) syncNow(true);
   }
 
   async function load() {
     if (!config || disposed) return;
-    if (inFlight) { queued = true; return; }
+    if (inFlight) return;
     const current = ++sequence;
     inFlight = true;
     setRefreshing(renderedItems.length ? '正在背景同步可用權益…' : '正在確認你的可用權益…');
@@ -466,6 +474,7 @@
       const nextPointLimit = normalizeLimit(result?.pointTicketMaxPerRedemption);
       const nextTierLimit = result?.tierTicketLimit == null ? 0 : Math.max(0, Number(result.tierTicketLimit) || 0);
       const nextItems = (Array.isArray(result?.items) ? result.items : []).filter(allowed);
+      inventoryReady = true;
       const selectionChanged = reconcileSelectedItems(nextItems);
       const changed = nextEventLimit !== eventTicketMaxPerDay
         || nextTierLimit !== tierTicketLimit
@@ -499,8 +508,14 @@
     timer = window.setTimeout(() => { timer = null; void load(); }, 450);
   }
 
-  function syncNow() {
+  function syncNow(invalidatePending = true) {
     if (!config || disposed) return;
+    // Reopening the same inventory can reuse its pending read. Context changes
+    // need a fresh result and must discard the response already in flight.
+    if (invalidatePending && inFlight) {
+      sequence += 1;
+      queued = true;
+    }
     if (timer !== null) {
       window.clearTimeout(timer);
       timer = null;
@@ -526,7 +541,7 @@
     for(const [key,item]of selected)if(!allowed(item))selected.delete(key);
     render(renderedItems.filter(allowed));
     emitSelectionChange();
-    if(!inFlight)syncNow();
+    syncNow(true);
   });
   function scheduleMidnight() {
     const day = 86_400_000;
