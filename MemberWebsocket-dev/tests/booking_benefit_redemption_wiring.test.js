@@ -140,9 +140,9 @@ test('booking activities are display-only while point and event tickets remain s
   assert.match(ui, /selectableKinds = new Set\(\['points', 'event'\]\)/);
   // These independent grants now produce separate conditional phrases. The
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
-  assert.match(ui, /活動僅顯示/);
-  assert.match(ui, /集點卡票券單次/);
-  assert.match(ui, /票卷每日/);
+  assert.match(ui, /if \(item\.kind === 'calendar'\) return item\.statusLabel !== '需升級'/);
+  assert.match(ui, /selectedPointCount\(\) >= pointTicketMaxPerRedemption/);
+  assert.match(ui, /selectedEventCount\(\) < eventTicketMaxPerDay/);
   assert.equal(ui.includes('查看詳情'), false, 'booking must not render a details action');
   assert.equal(ui.includes('booking-benefit-link'), false, 'obsolete details links must be absent');
   assert.equal(ui.includes('function destination('), false, 'obsolete navigation helper must be absent');

@@ -4016,7 +4016,16 @@
       for (const item of samples) {
         const id = String(item.selectionId || item.id || '');
         const input = Array.from(document.querySelectorAll('[data-booking-benefit-id]')).find(node => node.dataset.bookingBenefitId === id);
-        if (!input) { checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:false}); continue; }
+        if (!input) {
+          // The compact booking selector must omit every unusable ticket rather
+          // than display a disabled checkbox. A settled, loaded selector with no
+          // matching input and no selection is a successful negative assertion.
+          const state = document.getElementById('bookingBenefits')?.dataset.state;
+          const rejected = ['ready','empty'].includes(state) &&
+            window.BookingBenefits.selectionPayload().length === 0;
+          checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected});
+          continue;
+        }
         input.click();
         const rejected = await waitFor(() => window.BookingBenefits.selectionPayload().length === 0 && (input.disabled ? /需先預約|需預約|必須預約/.test(input.closest('.booking-benefit')?.textContent || '') : /需先預約|需預約|必須預約/.test(document.getElementById('bookingBenefitsStatus')?.textContent || '')), 1500);
         checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:Boolean(rejected)});

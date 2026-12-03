@@ -62,7 +62,7 @@ test('0/1/N benefit cards render safely in the post-review dialog and expose onl
           null,
           'independent calendar activities are display-only without a details link'
         );
-        assert.match(h.el('bookingBenefitsList').textContent, /活動資訊僅供預約參考/);
+        assert.equal(h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="calendar"] .booking-benefit-name').textContent, '會員活動');
         assert.equal(h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="calendar"] input[type="checkbox"]'), null);
         const checkboxes = h.el('bookingBenefitsList').querySelectorAll('input[type="checkbox"]');
         assert.equal(checkboxes.length, 2, 'activities are display-only; point and event tickets get checkboxes');
@@ -108,7 +108,7 @@ test('regular booking can select GPS-restricted point and event tickets without 
     assert.ok(point && event);
     assert.equal(point.disabled, false);
     assert.equal(event.disabled, false);
-    assert.match(h.el('bookingBenefitsList').textContent, /現場單獨使用需 GPS 定位/);
+    assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /GPS 定位/, 'booking selector shows only the names of redeemable tickets');
     point.click();
     h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EC-GPS"]').click();
     await tick(15);
@@ -138,8 +138,7 @@ test('point ticket selection cannot exceed the current balance on the same card'
     first.click();
     assert.equal(JSON.stringify(h.w.BookingBenefits.selectionPayload()), JSON.stringify([{ kind: 'points', id: 'PT-A' }]));
     const refreshedSecond = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-B"]');
-    assert.equal(refreshedSecond.disabled, true, '6 + 5 points must not exceed a 10 point balance');
-    assert.match(refreshedSecond.parentElement.textContent, /點數不足/);
+    assert.equal(refreshedSecond, null, 'insufficient remaining point balance hides the second ticket');
 
     const selectedFirst = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-A"]');
     assert.ok(selectedFirst);
@@ -200,9 +199,8 @@ test('point realtime sync bypasses debounce and reconciles stale selections', as
     assert.equal(calls, 2, 'point realtime sync refetches immediately');
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), [], 'stale selected ticket is removed when the refreshed balance cannot fund it');
     const refreshed = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-001"]');
-    assert.ok(refreshed);
-    assert.equal(refreshed.disabled, true);
-    assert.match(h.el('bookingBenefitsList').textContent, /點數不足/);
+    assert.equal(refreshed, null, 'stale point ticket disappears when its balance becomes insufficient');
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
   } finally { h.close(); }
 });
 
@@ -264,19 +262,12 @@ test('service-restricted tickets require a matching booked service and are remov
     await tick(10);
 
     let checkbox = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-BODY"]');
-    assert.ok(checkbox);
-    assert.equal(checkbox.disabled, true, 'restricted tickets explain their requirements and cannot be selected');
-    assert.match(checkbox.parentElement.textContent, /需先預約：身體調理 60 分鐘/);
-
-    checkbox.click();
+    assert.equal(checkbox, null, 'a ticket requiring another service must not appear');
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
-    checkbox.checked = true;
-    checkbox.dispatchEvent(new h.w.Event('change'));
-    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
-    assert.match(h.el('bookingBenefitsStatus').textContent, /需預約「身體調理 60 分鐘」項目才能使用這張票券/);
 
     h.w.BookingBenefits.setServiceContext(['service-body-60']);
     checkbox = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-BODY"]');
+    assert.ok(checkbox, 'choosing the required service reveals the ticket');
     checkbox.click();
     assert.deepEqual(
       JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())),
@@ -285,6 +276,7 @@ test('service-restricted tickets require a matching booked service and are remov
 
     h.w.BookingBenefits.setServiceContext(['service-foot-60']);
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
+    assert.equal(h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-BODY"]'), null);
     assert.match(h.el('bookingBenefitsStatus').textContent, /已自動取消那些票券/);
   } finally {
     h.close();
@@ -311,7 +303,7 @@ test('AC-002: the booking page displays one checkbox for a reward and accepts it
   }
 });
 
-test('AC-003: fifth booking displays an unfunded reward once and prevents selection', async () => {
+test('AC-003: unfunded rewards are omitted and cannot be selected', async () => {
   const h = fixture(async () => ({ pointTicketMaxPerRedemption: 0, items: [{
     kind: 'points', id: 'same-reward', selectionId: 'PT-001', selectable: false,
     title: '同一獎勵', cardId: 'CARD', cardTitle: '集點卡',
@@ -321,9 +313,9 @@ test('AC-003: fifth booking displays an unfunded reward once and prevents select
   try {
     h.start(); await tick(10);
     const controls = h.el('bookingBenefitsList').querySelectorAll('input[data-booking-benefit-kind="points"]');
-    assert.equal(controls.length, 1);
-    assert.equal(controls[0].disabled, true);
-    assert.match(h.el('bookingBenefitsList').textContent, /點數不足/);
+    assert.equal(controls.length, 0);
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
   } finally { h.close(); }
 });
 
@@ -340,13 +332,7 @@ test('AC-SERVICE-GROUP-UI-002: member tickets visibly state A+B or A+C and live 
   try {
     h.start(); await tick(10);
     const cards = h.el('bookingBenefitsList');
-    assert.equal(cards.querySelectorAll('.booking-benefit-group-status').length, 2);
-    assert.match(cards.textContent, /A 項目＋B 項目 或 A 項目＋C 項目/);
-    for (const checkbox of cards.querySelectorAll('input[type="checkbox"]')) assert.equal(checkbox.disabled, true);
-    for (const status of cards.querySelectorAll('.booking-benefit-group-status')) {
-      assert.equal(status.dataset.groupRequirementMet, 'false');
-      assert.match(status.textContent, /尚未符合任一完整組合/);
-    }
+    assert.equal(cards.querySelectorAll('input[type="checkbox"]').length, 0, 'unmet combinations stay hidden');
 
     h.w.BookingBenefits.setServiceContext(['A']);
     assert.equal(cards.querySelectorAll('input:not(:disabled)').length, 0, 'A alone cannot unlock');
@@ -354,11 +340,8 @@ test('AC-SERVICE-GROUP-UI-002: member tickets visibly state A+B or A+C and live 
     assert.equal(cards.querySelectorAll('input:not(:disabled)').length, 0, 'B+C cannot unlock');
 
     h.w.BookingBenefits.setServiceContext(['A', 'B']);
+    assert.equal(cards.querySelectorAll('input[type="checkbox"]').length, 2);
     for (const checkbox of cards.querySelectorAll('input[type="checkbox"]')) assert.equal(checkbox.disabled, false);
-    for (const status of cards.querySelectorAll('.booking-benefit-group-status')) {
-      assert.equal(status.dataset.groupRequirementMet, 'true');
-      assert.match(status.textContent, /已符合其中一組/);
-    }
     cards.querySelector('input[data-booking-benefit-id="PT-001"]').click();
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), [{ kind: 'points', id: 'PT-001' }]);
     h.w.BookingBenefits.setServiceContext(['A', 'C']);
@@ -368,12 +351,12 @@ test('AC-SERVICE-GROUP-UI-002: member tickets visibly state A+B or A+C and live 
     h.w.BookingBenefits.setServiceContext(['A']);
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), [],
       'when live booking selection loses a complete group, the ticket must be removed');
-    for (const checkbox of cards.querySelectorAll('input[type="checkbox"]')) assert.equal(checkbox.disabled, true);
+    assert.equal(cards.querySelectorAll('input[type="checkbox"]').length, 0, 'removing a required service hides both tickets');
   } finally { h.close(); }
 });
 
 
-test('AC-AMOUNT-DISPLAY: event ticket shows a distinct amount condition, never on unconfigured or point tickets', async () => {
+test('AC-AMOUNT-DISPLAY: amount-restricted tickets appear only after matching the booking amount', async () => {
   const tickets = [
     { kind: 'event', id: 'total', selectionId: 'TOTAL-1', selectable: true, title: '整筆滿額券', statusLabel: '可使用',
       minBookingAmountMode: 'total', minBookingAmount: 300, minBookingAmountLabel: '一般預約總金額滿 NT$300',
@@ -384,24 +367,22 @@ test('AC-AMOUNT-DISPLAY: event ticket shows a distinct amount condition, never o
       conditionLabel: '預約項目限制：不限 · 一般預約指定項目「美髮」合計滿 NT$500' },
     { kind: 'event', id: 'legacy', selectionId: 'LEGACY-1', selectable: true, title: '舊票券', statusLabel: '可使用',
       minBookingAmountMode: 'none', minBookingAmountLabel: '不限金額', conditionLabel: '預約項目限制：不限 · 不限金額' },
-    { kind: 'points', id: 'points', selectionId: 'POINTS-1', selectable: true, title: '集點券', conditionLabel: '本卡可用 10 點' },
+    { kind: 'points', id: 'points', selectionId: 'POINTS-1', selectable: true, title: '集點券', cardId: 'CARD', pointCost: 5, pointBalance: 10, conditionLabel: '本卡可用 10 點' },
   ];
   const h = fixture(async () => ({ items: tickets, eventTicketMaxPerDay: 0 }));
   try {
     h.start(); await tick(15);
     const list = h.el('bookingBenefitsList');
-    assert.equal(list.querySelectorAll('.booking-benefit').length, 4);
-    // The real component groups calendar / points / event tickets; locate by ID,
-    // not input array order.
     const card = (id) => list.querySelector(`input[data-booking-benefit-id="${id}"]`)?.closest('.booking-benefit');
-    const total = card('TOTAL-1'), selected = card('ITEMS-1');
-    assert.ok(total && selected && card('LEGACY-1') && card('POINTS-1'));
-    assert.equal(total.querySelector('.booking-benefit-amount-condition')?.textContent, '金額使用條件：一般預約總金額滿 NT$300');
-    assert.equal(selected.querySelector('.booking-benefit-amount-condition')?.textContent, '金額使用條件：一般預約指定項目「美髮」合計滿 NT$500');
-    assert.ok(!total.querySelector('.booking-benefit-condition:not(.booking-benefit-amount-condition)')?.textContent.includes('NT$300'), 'do not repeat amount in long description');
-    assert.equal(card('LEGACY-1').querySelector('.booking-benefit-amount-condition'), null);
-    assert.equal(card('POINTS-1').querySelector('.booking-benefit-amount-condition'), null);
-    assert.match(total.textContent, /預約項目限制：不限/);
+    assert.equal(list.querySelectorAll('.booking-benefit').length, 2);
+    assert.ok(!card('TOTAL-1') && !card('ITEMS-1') && card('LEGACY-1') && card('POINTS-1'),
+      'insufficient booking amounts hide both configured coupons');
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'B', amount: 500 }]);
+    assert.equal(list.querySelectorAll('.booking-benefit').length, 4, 'satisfying the amount condition reveals both coupons');
+    assert.ok(card('TOTAL-1') && card('ITEMS-1'));
+    assert.equal(card('TOTAL-1').textContent, '整筆滿額券');
+    assert.equal(card('ITEMS-1').textContent, '指定項目券');
+    assert.equal(card('TOTAL-1').querySelector('.booking-benefit-amount-condition'), null, 'no long description inside compact selector');
   } finally { h.close(); }
 });
 
@@ -416,4 +397,48 @@ test('AC-BOOK-ISSUE-002: stale claim-required data cannot expose a booking claim
     assert.doesNotMatch(h.el('bookingBenefitsList').textContent,/勾選並領取|領取中/);
     assert.equal(calls,0);
   }finally{h.close();}
+});
+
+
+test('AC-001: compact booking benefits omit unavailable offers and locked activities, preserving selectors', async () => {
+  const unavailable = [
+    { ...items[0], selectionId: 'NO-POINTS', pointBalance: 4, selectable: false, title: '點數不足票券' },
+    { ...items[1], selectionId: 'NO-ISSUE', selectable: false, title: '不可使用票卷' },
+    { ...items[1], selectionId: '', selectable: false, title: '未發放票卷' },
+    { ...items[2], id: 'LOCKED', statusLabel: '需升級', locked: true, title: '未解鎖活動' },
+    { ...items[2], id: 'ACTIVE', title: '適用活動' },
+    items[0],
+    items[1],
+  ];
+  const h = fixture(async () => ({ pointTicketMaxPerRedemption: 2, eventTicketMaxPerDay: 2, items: unavailable }));
+  try {
+    h.start(); await tick(15);
+    const list = h.el('bookingBenefitsList');
+    assert.equal(list.querySelectorAll('.booking-benefit').length, 3);
+    assert.deepEqual([...list.querySelectorAll('.booking-benefit-name')].map(n => n.textContent),
+      ['適用活動', '集點券', '<img src=x onerror=alert(1)>']);
+    assert.equal(list.querySelectorAll('input[type="checkbox"]').length, 2);
+    assert.equal(list.querySelectorAll('img, a, .booking-benefit-condition, .booking-benefit-meta, .booking-benefit-disabled-reason').length, 0);
+    assert.doesNotMatch(list.textContent, /點數不足票券|不可使用票卷|未發放票卷|未解鎖活動/);
+    assert.equal(h.el('bookingBenefits').dataset.state, 'ready');
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
+  } finally { h.close(); }
+});
+
+test('AC-004: event ticket and calendar activity eligibility responds to amount and participant count', async () => {
+  const constrained = [
+    { ...items[1], selectionId: 'EVENT-MIN', minBookingAmountMode: 'total', minBookingAmount: 500, minBookingPartySize: 2 },
+    { ...items[2], id: 'CAL-MIN', minBookingAmountMode: 'total', minBookingAmount: 500, minBookingPartySize: 2 },
+  ];
+  const h = fixture(async () => ({ items: constrained }));
+  try {
+    h.start(); await tick(10);
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'BODY', amount: 600 }], 1);
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0);
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'BODY', amount: 600 }], 2);
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 2);
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'BODY', amount: 400 }], 2);
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0);
+  } finally { h.close(); }
 });

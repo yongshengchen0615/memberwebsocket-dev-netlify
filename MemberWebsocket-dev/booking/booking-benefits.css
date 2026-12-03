@@ -170,3 +170,76 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   .booking-benefit-modal .booking-benefits { margin-top: 6px; padding-top: 10px; }
   .booking-benefit-modal .booking-benefit-footer { padding-top: 10px; gap: 7px; }
 }
+
+
+/* Appointment review: compact, name-only eligible choices across phone and desktop. */
+.booking-benefit-modal .booking-benefits-list { gap: 10px; }
+.booking-benefit-modal .booking-benefit-group { gap: 6px; }
+.booking-benefit-modal .booking-benefit-group-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.booking-benefit-modal .booking-benefit.booking-benefit-compact {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 12px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  box-shadow: none;
+  color: var(--theme-text);
+}
+.booking-benefit-modal .booking-benefit.booking-benefit-compact.is-selected {
+  border-color: var(--theme-accent);
+  background: var(--theme-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--theme-accent);
+}
+.booking-benefit-modal .booking-benefit-compact .booking-benefit-select {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 11px 14px;
+  border: 0;
+  font-size: .92rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.booking-benefit-modal .booking-benefit-compact .booking-benefit-name {
+  min-width: 0;
+  font-size: .92rem;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.booking-benefit-modal .booking-benefit-compact .booking-benefit-select input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}
+.booking-benefit-modal .booking-benefit-compact.booking-benefit-activity {
+  padding: 11px 14px;
+  min-height: 44px;
+}
+@media (max-width: 600px) {
+  .booking-benefit-modal .booking-benefits { margin-top: 4px; padding: 6px 0; }
+  .booking-benefit-modal .booking-benefit-group-title { font-size: .81rem; }
+}
+
+/* Preserve membership-tier identification on compact rows, without verbose cards. */
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] {
+  border-left: 4px solid var(--ticket-card-accent);
+  background: var(--ticket-card-background);
+  color: #fdf7ed;
+}
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select,
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] .booking-benefit-name { color: inherit; }
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style].is-selected {
+  border-color: var(--ticket-card-accent);
+  background: var(--ticket-card-background);
+  box-shadow: inset 0 0 0 2px var(--ticket-card-accent);
+}

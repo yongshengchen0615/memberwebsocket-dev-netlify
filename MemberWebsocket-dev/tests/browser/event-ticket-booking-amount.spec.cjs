@@ -99,21 +99,20 @@ for(const width of [390,1280]) {
       window.BookingBenefits.start({},'test-token');
     });
     const rows=page.locator('#bookingBenefitsList .booking-benefit');
-    await expect(rows).toHaveCount(2);
-    const visibleConditions = rows.locator('.booking-benefit-amount-condition');
-    await expect(visibleConditions).toHaveCount(2);
-    await expect(visibleConditions.nth(0)).toHaveText('金額使用條件：一般預約總金額滿 NT$300');
-    await expect(visibleConditions.nth(1)).toHaveText('金額使用條件：一般預約指定項目 B 滿 NT$200');
-    await expect(rows.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(rows).toHaveCount(0, 'ineligible amount-restricted coupons are hidden');
     await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:199}]));
-    await expect(rows.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(rows).toHaveCount(0);
     await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:100},{serviceId:'B',amount:200}]));
+    await expect(rows).toHaveCount(2);
+    await expect(rows.locator('.booking-benefit-name')).toHaveText(['整筆滿300', '指定項目滿200']);
+    await expect(rows.locator('.booking-benefit-amount-condition')).toHaveCount(0, 'compact rows render names only');
     await expect(rows.locator('input[type="checkbox"]:enabled')).toHaveCount(2);
     await rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]').check();
     expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM-SERVICE'}]);
     await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:300},{serviceId:'B',amount:199}]));
     await expect(rows.locator('input[data-booking-benefit-id="CLAIM-TOTAL"]')).toBeEnabled();
-    await expect(rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]')).toBeDisabled();
+    await expect(rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]')).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
     expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
   });
 }

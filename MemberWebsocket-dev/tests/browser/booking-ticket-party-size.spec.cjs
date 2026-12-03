@@ -2,7 +2,7 @@ const { test, expect }=require('playwright/test');
 const path=require('node:path');
 const root=path.resolve(__dirname,'../..');
 
-test('AC-REVIEW-002: booking UI disables ineligible ticket and drops retained selection when party shrinks',async({page})=>{
+test('AC-REVIEW-002: booking UI hides ineligible ticket and drops retained selection when party shrinks',async({page})=>{
   await page.setViewportSize({width:390,height:800});
   await page.setContent(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
     <section id="bookingBenefits">
@@ -33,20 +33,20 @@ test('AC-REVIEW-002: booking UI disables ineligible ticket and drops retained se
     window.BookingBenefits.start({test:true},'synthetic-token');
   });
   const choose=page.locator('input[data-booking-benefit-kind="event"]');
-  await expect(choose).toBeDisabled();
-  await expect(page.locator('.booking-benefit-disabled-reason')).toContainText('預約人數不符合');
+  await expect(choose).toHaveCount(0);
+  await expect(page.locator('#bookingBenefits')).not.toContainText('多人活動票券');
   await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:500}],2));
   await expect(choose).toBeEnabled();
   await choose.check();
   await expect.poll(()=>page.evaluate(()=>window.BookingBenefits.selectionPayload().length)).toBe(1);
   await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:500}],1));
-  await expect(choose).toBeDisabled();
+  await expect(choose).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>window.BookingBenefits.selectionPayload().length)).toBe(0);
   await expect(page.locator('#bookingBenefitsStatus')).toContainText('已自動取消');
   await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:500}],3));
   await expect(choose).toBeEnabled();
   await page.evaluate(()=>window.BookingBenefits.setServiceContext([{serviceId:'A',amount:500}],4));
-  await expect(choose).toBeDisabled();
+  await expect(choose).toHaveCount(0);
   const emissions=await page.evaluate(()=>window.__benefitEvents);
   expect(emissions.some(x=>x.length===1)).toBe(true);
   expect(emissions.at(-1)).toEqual([]);

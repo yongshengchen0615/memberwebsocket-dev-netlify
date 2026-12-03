@@ -114,7 +114,7 @@
   }
 
   function amountRequirementMet(item) {
-    if (item?.kind !== 'event' || !item.minBookingAmountMode || item.minBookingAmountMode === 'none') return true;
+    if (!['event', 'calendar'].includes(item?.kind) || !item.minBookingAmountMode || item.minBookingAmountMode === 'none') return true;
     const minimum = Number(item.minBookingAmount || 0);
     if (!Number.isFinite(minimum) || minimum < 1) return false;
     const ids = item.minBookingAmountMode === 'selected_services'
@@ -130,7 +130,7 @@
   }
 
   function partyRequirementMet(item) {
-    if (item?.kind !== 'event') return true;
+    if (!['event', 'calendar'].includes(item?.kind)) return true;
     const min = Number(item.minBookingPartySize || 0);
     const max = Number(item.maxBookingPartySize || 0);
     if (!Number.isSafeInteger(min) || min < 0 || min > 20 || !Number.isSafeInteger(max) || max < 0 || max > 20 || (max > 0 && max < Math.max(1, min))) return false;
@@ -283,20 +283,34 @@
     emitSelectionChange();
   }
 
+  // The recommendation API may contain unavailable or tier-locked previews.
+  // Keep the full inventory for reconciliation, but show only options usable now.
+  function visibleForBooking(item) {
+    if (!allowed(item) || !ticketRequirementMet(item) || item.locked === true) return false;
+    if (item.kind === 'calendar') return item.statusLabel !== '需升級';
+    const selectionId = String(item.selectionId || '');
+    if (!selectableKinds.has(item.kind) || !selectionId || item.selectable !== true) return false;
+    if (selected.has(keyFor(item.kind, selectionId))) return true;
+    const tierLimitBlocked = hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit;
+    if (tierLimitBlocked) return false;
+    if (item.kind === 'event') return !hasLimit(eventTicketMaxPerDay) || selectedEventCount() < eventTicketMaxPerDay;
+    return (!hasLimit(pointTicketMaxPerRedemption) || selectedPointCount() < pointTicketMaxPerRedemption)
+      && pointBudget(item).affordable;
+  }
+
+  function visibleCount() {
+    return renderedItems.filter(visibleForBooking).length;
+  }
+
   function updateReadyMessage(cardCount) {
     if (!cardCount) {
-      state('empty', '目前沒有可用優惠，仍可正常預約。');
+      state('empty', '目前沒有符合使用條件的優惠，仍可正常預約。');
       return;
     }
     const count = selected.size;
-    const rules=[
-      allowed({kind:'calendar'})?'活動僅顯示':'',
-      allowed({kind:'points'})?`集點卡票券單次 ${limitLabel(pointTicketMaxPerRedemption, '0 代表不限')}`:'',
-      allowed({kind:'event'})?`票卷每日 ${limitLabel(eventTicketMaxPerDay, '0 代表不限')}`:'',
-    ].filter(Boolean).join('；');
     state('ready', count
       ? `已選擇 ${count} 張票券；服務完成時由管理端重新驗證並核銷。`
-      : `${cardCount} 項可用優惠 · ${rules}。`);
+      : `目前有 ${cardCount} 項可用優惠。`);
   }
 
   function render(items = renderedItems) {
@@ -304,20 +318,19 @@
     const guide = el('bookingTicketGuide');
     if (guide && guidedTicketId) {
       guide.classList.remove('hidden');
-      const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
+      const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && visibleForBooking(item));
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
         ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「本次可使用優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
-        : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
+        : '請切換至一般預約模式並確認預約項目。若未顯示票券，請檢查會員資格、活動期限、點數與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));
     const list = el('bookingBenefitsList');
     if (!list) return;
     list.replaceChildren();
-    let cardCount = 0;
-
+    const visibleItems = renderedItems.filter(visibleForBooking);
     for (const kind of kindOrder) {
-      const groupItems = renderedItems.filter((item) => item?.kind === kind);
+      const groupItems = visibleItems.filter(item => item.kind === kind);
       if (!groupItems.length) continue;
 
       const group = document.createElement('section');
@@ -331,152 +344,66 @@
       groupTitle.textContent = kinds[kind];
       const groupCount = document.createElement('span');
       groupCount.className = 'booking-benefit-group-count';
-      groupCount.textContent = String(groupItems.length) + ' 項';
+      groupCount.textContent = groupItems.length + ' 項';
       heading.append(groupTitle, groupCount);
 
       const grid = document.createElement('div');
       grid.className = 'booking-benefit-group-grid';
-
       for (const item of groupItems) {
-        const selectionId = String(item.selectionId || '');
-        const controlId = selectionId;
-        const key = keyFor(item.kind, selectionId);
-        const isSelected = Boolean(selectionId && selected.has(key));
-        const selectable = selectableKinds.has(item.kind) && item.selectable === true && Boolean(controlId);
-        const tierLimitBlocked = !isSelected && hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit;
-        const pointLimitBlocked = item.kind === 'points' && hasLimit(pointTicketMaxPerRedemption) && !isSelected && selectedPointCount() >= pointTicketMaxPerRedemption;
-        const pointBudgetBlocked = item.kind === 'points' && !isSelected && !pointBudget(item).affordable;
-        const serviceBlocked = selectableKinds.has(item.kind) && !ticketRequirementMet(item);
-        const pointUnavailable = item.kind === 'points'
-          && !isSelected
-          && (!selectable || pointBudgetBlocked || serviceBlocked || tierLimitBlocked);
-
-        const eventUnavailable = item.kind === 'event' && !isSelected && (!selectable || serviceBlocked || tierLimitBlocked || (hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay));
+        // Keep the established tier palette while displaying only the name and selection.
         const card = item.kind === 'event' && window.EventTicketUI
-          ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: item.locked ? 'tier-locked' : eventUnavailable ? 'ended' : 'open' })
-          : document.createElement('article');
+          ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: 'open' })
+          : document.createElement('div');
+        card.replaceChildren();
         card.classList.add('booking-benefit');
-        // Only point tickets use the shared neutral ticket shell; event and activity cards
-        // retain their own page palettes instead of being flattened by experience.css.
-        if (item.kind === 'points') card.classList.add('ui-ticket');
-        card.classList.toggle('is-selected', isSelected);
-        card.classList.toggle('is-unavailable', pointUnavailable || eventUnavailable);
+        card.classList.add('booking-benefit-compact');
         card.dataset.benefitKind = item.kind;
-        if (guidedTicketId && item.kind === 'event' && item.id === guidedTicketId && selectionId) {
-          card.classList.add('is-guided-ticket');
-        }
-        if (pointUnavailable || eventUnavailable) card.setAttribute('aria-disabled', 'true');
-        if (item.kind === 'points') card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
+        // Preserve the highlighted ticket when navigating from a voucher detail page.
+        if (item.kind === 'event' && item.id === guidedTicketId && item.selectionId && item.selectable === true) card.classList.add('is-guided-ticket');
         if (item.kind === 'calendar' && window.EventTicketUI?.applyTierCardStyle) window.EventTicketUI.applyTierCardStyle(card, item);
-
-        const meta = document.createElement('p');
-        meta.className = 'booking-benefit-meta';
-        meta.textContent = String(item.statusLabel || '');
-
-        const title = document.createElement('h4');
-        title.textContent = String(item.title || '可用權益');
-
-        const copy = document.createElement('p');
-        copy.textContent = String(item.subtitle || '');
-
-        const expires = document.createElement('small');
-        expires.textContent = item.endsOn ? `有效至 ${String(item.endsOn).replaceAll('-', '/')}` : '依使用說明適用';
-
-        const condition = document.createElement('small');
-        condition.className = 'booking-benefit-condition';
-        const amountLabel = item.kind === 'event' && ['total', 'selected_services'].includes(String(item.minBookingAmountMode || ''))
-          ? String(item.minBookingAmountLabel || '').trim()
-          : '';
-        // Separate the amount threshold from the legacy combined description so
-        // it remains visible as its own rule without displaying it twice.
-        const originalCondition = String(item.conditionLabel || '服務限制：目前未設定');
-        condition.textContent = amountLabel
-          ? originalCondition.split(' · ').filter((part) => part.trim() !== amountLabel).join(' · ')
-          : originalCondition;
-        const amountCondition = amountLabel ? document.createElement('small') : null;
-        if (amountCondition) {
-          amountCondition.className = 'booking-benefit-condition booking-benefit-amount-condition';
-          amountCondition.textContent = `金額使用條件：${amountLabel}`;
-        }
-        const hasServiceGroups = selectableKinds.has(item.kind) && Array.isArray(item.requiredServiceGroups) && item.requiredServiceGroups.length > 0;
-        const groupStatus = hasServiceGroups ? document.createElement('small') : null;
-        if (groupStatus) {
-          const met = serviceRequirementMet(item);
-          groupStatus.className = 'booking-benefit-condition booking-benefit-group-status';
-          groupStatus.dataset.groupRequirementMet = String(met);
-          groupStatus.textContent = met
-            ? '組合預約限制：目前選擇的預約項目已符合其中一組。'
-            : '組合預約限制：尚未符合任一完整組合，請同時預約其中一組的所有項目。';
-        }
-
-        if (controlId && selectableKinds.has(item.kind)) {
+        const title = String(item.title || '可用優惠');
+        if (item.kind === 'calendar') {
+          card.classList.add('booking-benefit-activity');
+          const name = document.createElement('span');
+          name.className = 'booking-benefit-name';
+          name.textContent = title;
+          card.appendChild(name);
+        } else {
+          const key = keyFor(item.kind, item.selectionId);
+          const isSelected = selected.has(key);
+          card.classList.toggle('is-selected', isSelected);
+          if (item.kind === 'points') card.classList.add('ui-ticket');
+          if (item.kind === 'points') card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
           const choose = document.createElement('label');
           choose.className = 'booking-benefit-select';
+          const name = document.createElement('span');
+          name.className = 'booking-benefit-name';
+          name.textContent = title;
           const input = document.createElement('input');
           input.type = 'checkbox';
           input.checked = isSelected;
-          input.disabled = ((!selectable
-              || (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && !isSelected && selectedEventCount() >= eventTicketMaxPerDay)
-              || pointLimitBlocked || tierLimitBlocked
-              || pointBudgetBlocked || serviceBlocked) && !isSelected);
+          // Invalidated options must not be interactive, even before refresh.
+          input.disabled = !visibleForBooking(item);
           input.dataset.bookingBenefitKind = item.kind;
-          input.dataset.bookingBenefitId = controlId;
-          input.setAttribute('aria-label', `本次預約使用${String(item.title || '此權益')}`);
-          const label = document.createElement('span');
-          label.textContent = isSelected
-                ? '已選擇（可取消）'
-                : pointBudgetBlocked
-                  ? '點數不足'
-                  : pointLimitBlocked
-                    ? '已達單次上限'
-                    : item.kind === 'event' && (item.reservedInSnapshot || (item.reservedForBooking && !item.reservedForCurrentBooking))
-                      ? '已登記，不能重複登記'
-                    : serviceBlocked
-                      ? (!serviceRequirementMet(item)
-                        ? `需先預約：${Array.isArray(item.requiredServiceGroups) && item.requiredServiceGroups.length ? item.requiredServiceRequirementLabel : requiredServiceTitles(item).join('、')}`
-                        : ticketRequirementMessage(item))
-                      : selectable ? '本次預約使用' : '目前不可勾選';
-          choose.append(input, label);
+          input.dataset.bookingBenefitId = String(item.selectionId);
+          input.setAttribute('aria-label', `本次預約使用${title}`);
           input.addEventListener('change', () => {
-            if (input.checked && !selectable) {
+            if (input.checked && !visibleForBooking(item)) {
               input.checked = false;
+              render(renderedItems);
               return;
             }
             void handleSelectionChange(item, input);
           });
-          if (card.classList.contains('event-ticket')) card.append(condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []), choose);
-          else card.append(meta, title, copy, expires, condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []), choose);
-        } else {
-          if (card.classList.contains('event-ticket')) card.append(condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []));
-          else card.append(meta, title, copy, expires, condition, ...(amountCondition ? [amountCondition] : []), ...(groupStatus ? [groupStatus] : []));
+          choose.append(name, input);
+          card.appendChild(choose);
         }
-
-        if (item.kind === 'points') {
-          card.insertBefore(window.MemberUI.pointTicketDetails(item), card.querySelector('.booking-benefit-select'));
-        }
-
-        if (serviceBlocked) {
-          const reason = document.createElement('small');
-          reason.className = 'booking-benefit-disabled-reason';
-          reason.textContent = ticketRequirementMessage(item);
-          card.appendChild(reason);
-        }
-
-        if (!selectable && item.disabledReason) {
-          const reason = document.createElement('small');
-          reason.className = 'booking-benefit-disabled-reason';
-          reason.textContent = String(item.disabledReason);
-          card.appendChild(reason);
-        }
-
         grid.appendChild(card);
-        cardCount += 1;
       }
-
       group.append(heading, grid);
       list.appendChild(group);
     }
-    updateReadyMessage(cardCount);
+    updateReadyMessage(visibleItems.length);
   }
 
   function setServiceContext(services, partySize = 1) {
@@ -554,7 +481,7 @@
       pointTicketMaxPerRedemption = nextPointLimit;
       tierTicketLimit = nextTierLimit;
       if (changed || selectionChanged) render(nextItems);
-      else updateReadyMessage(renderedItems.length);
+      else updateReadyMessage(visibleCount());
       if (selectionChanged) emitSelectionChange();
     } catch (_) {
       if (current !== sequence || disposed) return;
