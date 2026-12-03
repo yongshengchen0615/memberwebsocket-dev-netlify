@@ -1,3 +1,4 @@
+import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { linkedBooking } from "../_shared/linked-booking.ts";
@@ -617,16 +618,9 @@ async function activeServices(supabase: SupabaseClient): Promise<any[]> {
 }
 
 async function isActiveBookingHoliday(supabase: SupabaseClient, date: string): Promise<boolean> {
-  const result = await supabase.from("calendar_items")
-    .select("id,starts_on,ends_on")
-    .eq("item_type", "holiday")
-    .eq("status", "active")
-    .lte("starts_on", date);
+  const result = await readActiveBookingHoliday(supabase, date);
   if (result.error) throw mapDatabaseError(result.error);
-  return (result.data || []).some((row: any) =>
-    String(row.starts_on || "") <= date
-    && String(row.ends_on || row.starts_on || "") >= date
-  );
+  return Boolean(result.data?.length);
 }
 
 async function bookingServiceTypeRewards(supabase: SupabaseClient): Promise<Json[]> {

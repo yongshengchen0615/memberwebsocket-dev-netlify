@@ -307,3 +307,58 @@ test('AC-003: each occupancy lookup failure preserves the database error and blo
     await assert.rejects(buildSlots(false, assignedGroup)(db, member, { bookingDate }), { status: 500, code: 'DATABASE_ERROR', message });
   }
 });
+
+test('the holiday database query checks only active overlaps and returns at most one small row', async () => {
+  const first = source.indexOf('async function isActiveBookingHoliday(');
+  const last = source.indexOf('async function normalizeGroup(', first);
+  const helper = fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/booking-holiday.mjs'), 'utf8').replace('export function', 'function');
+  const lookup = vm.runInNewContext(helper + '\n' + stripTypeScriptTypes(source.slice(first,last)) + '\nisActiveBookingHoliday', {
+    ApiError: class ApiError extends Error {
+      constructor(status,code,message){super(message);this.status=status;this.code=code;}
+    },
+  });
+  const date = '2026-10-01';
+  const sample = [
+    ...Array.from({length:1200},()=>({id:'expired',item_type:'holiday',status:'active',starts_on:'2026-01-01',ends_on:'2026-01-01'})),
+    { id:'current',item_type:'holiday',status:'active',starts_on:'2026-09-30',ends_on:'2026-10-02' },
+  ];
+  const makeDb = (rows) => {
+    let filtered = [...rows];
+    const evidence = {};
+    const query = {
+      select(columns) { evidence.columns = columns; return query; },
+      eq(field, value) {filtered = filtered.filter(r=>r[field]===value);return query;},
+      lte(field,value) {filtered = filtered.filter(r=>r[field]<=value);return query;},
+      or(clause) {
+        assert.equal(clause,`ends_on.gte.${date},and(ends_on.is.null,starts_on.eq.${date})`);
+        filtered=filtered.filter(row=>row.ends_on ? row.ends_on>=date : row.starts_on===date);
+        return query;
+      },
+      limit(n) {evidence.limit = n; filtered=filtered.slice(0,n); return query;},
+      async then(ok,fail) {
+        // Simulate PostgREST's maximum row response before the date-side filter.
+        return Promise.resolve({data:filtered.slice(0,1000),error:null}).then(ok,fail);
+      },
+    };
+    return {evidence, from(table){assert.equal(table,'calendar_items');return query;}};
+  };
+  const active = makeDb(sample);
+  assert.equal(await lookup(active,date), true);
+  assert.deepEqual(active.evidence,{columns:'id',limit:1});
+  assert.equal(await lookup(makeDb(sample.slice(0,-1)),date), false);
+  assert.equal(await lookup(makeDb([{...sample.at(-1),starts_on:date,ends_on:null}]),date), true);
+  assert.equal(await lookup(makeDb([{...sample.at(-1),ends_on:null}]),date), false);
+  assert.equal(await lookup(makeDb([{...sample.at(-1),status:'draft'}]),date), false);
+});
+
+
+test('every availability surface reuses the bounded holiday filter', () => {
+  for (const route of ['booking-api','booking-group-api','booking-group-slots-api']) {
+    const text=fs.readFileSync(path.join(__dirname,'../supabase/functions',route,'index.ts'),'utf8');
+    assert.match(text,/readActiveBookingHoliday.+booking-holiday\.mjs/);
+    assert.match(text,/isActiveBookingHoliday[\s\S]{0,180}await readActiveBookingHoliday\(/);
+  }
+  const settings = /from\("booking_settings"\)\.select\("([^"]+)"\)/.exec(source)?.[1]?.split(',');
+  const actualFields = [...new Set(Array.from(source.matchAll(/\bsettings\.([a-z_]+)/g), value=>value[1]))].sort();
+  assert.deepEqual([...settings].sort(),actualFields);
+});
