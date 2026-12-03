@@ -51,7 +51,8 @@ test('AC-PARTY-UI-003: change of participant count updates selector and reconcil
  assert.match(groupSource,/BookingBenefits\?\.setServiceContext\?\.\(context, state\.partySize\)/);
  assert.match(groupSource,/partySize: \(\) => state\.partySize/);
  assert.match(bookingSource,/bookingBenefitServiceContext\(\), window\.BookingGroupUI\?\.partySize\?\.\(\) \|\| 1/);
- assert.match(source,/!item \|\| item\.selectable !== true \|\| !ticketRequirementMet\(item\)/);
+ assert.match(source,/item\.selectable !== true \|\| item\.locked === true \|\| !ticketRequirementMet\(item\)/, 'selection reconciliation rejects locked and ineligible tickets');
+ assert.match(source,/item\.reservedInSnapshot/, 'a competing snapshot reservation cancels an event selection');
  assert.match(source,/if \(changed\) \{\s*emitSelectionChange\(\)/);
  assert.match(source,/!ticketRequirementMet\(item\)\) return false/, 'party/service mismatch must hide the ticket');
  assert.match(source,/const parsedPartySize = Number\(partySize\)/);
