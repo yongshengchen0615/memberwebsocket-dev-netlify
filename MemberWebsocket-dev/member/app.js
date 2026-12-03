@@ -5,6 +5,7 @@
   const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, birthdayPicker: { opener: null } };
   const els = {};
   let cardOpenRecorded = false;
+  let avatarRenderVersion = 0;
   const LOGIN_PROGRESS_TICK_MS = 650;
   let loginProgressTimer = null;
   let loginProgressValue = 8;
@@ -50,11 +51,13 @@
       startLoginProgress('正在驗證 LINE 身分…', 48);
       state.idToken = await window.MemberSystem.signIn(state.config, 'member');
       startLoginProgress('正在同步會員資料…', 92);
-      const [lineProfile, result] = await Promise.all([
-        loadLineProfile(),
-        window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap'),
-      ]);
-      state.lineProfile = lineProfile;
+      const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const lineFallback = decodedLineProfile();
+      state.lineProfile = lineFallback;
+      // The verified member response controls access. LINE presentation data
+      // can arrive later without delaying the card, profile setup, or terms.
+      void enrichLineProfile(lineFallback);
+      const result = await membership;
       state.profile = result.profile || {};
       state.phoneVerificationRequired = result.phoneVerificationRequired === true;
       renderPhoneVerificationControls();
@@ -115,24 +118,29 @@
     }
   }
 
-  async function loadLineProfile() {
-    if (window.TestModeClient && typeof window.TestModeClient.getSessionToken === 'function' && window.TestModeClient.getSessionToken()) {
-      return { displayName: '', pictureUrl: '' };
-    }
-    const decoded = typeof window.liff?.getDecodedIDToken === 'function' ? window.liff.getDecodedIDToken() : null;
-    const fallback = {
-      displayName: String(decoded && decoded.name || ''),
-      pictureUrl: normalizeLinePictureUrl(decoded && decoded.picture),
-    };
-    if (typeof window.liff?.getProfile !== 'function') return fallback;
+  function decodedLineProfile() {
     try {
-      const profile = await window.liff.getProfile();
+      const decoded = window.TestModeClient?.getSessionToken?.() ? null : window.liff?.getDecodedIDToken?.();
       return {
-        displayName: String(profile && profile.displayName || fallback.displayName || ''),
-        pictureUrl: normalizeLinePictureUrl(profile && profile.pictureUrl) || fallback.pictureUrl,
+        displayName: String(decoded?.name || ''),
+        pictureUrl: normalizeLinePictureUrl(decoded?.picture),
       };
     } catch (_) {
-      return fallback;
+      return { displayName: '', pictureUrl: '' };
+    }
+  }
+
+  async function enrichLineProfile(fallback) {
+    try {
+      if (window.TestModeClient?.getSessionToken?.() || typeof window.liff?.getProfile !== 'function') return;
+      const profile = await window.liff.getProfile();
+      const displayName = String(profile?.displayName || fallback.displayName);
+      const pictureUrl = normalizeLinePictureUrl(profile?.pictureUrl) || fallback.pictureUrl;
+      if (displayName === fallback.displayName && pictureUrl === fallback.pictureUrl) return;
+      state.lineProfile = { displayName, pictureUrl };
+      if (state.profile && !els.memberView.classList.contains('hidden')) renderMemberIdentity(state.profile);
+    } catch (_) {
+      // Optional enrichment must never replace an authorized view with an error.
     }
   }
 
@@ -150,13 +158,10 @@
 
   function renderProfile(profile) {
     const brandName = String(state.config.business ? state.config.brandName || '會員系統' : '會員系統');
-    const displayName = String(profile.displayName || state.lineProfile?.displayName || 'LINE 使用者');
     const status = String(profile.status || 'active').toLowerCase();
     const isActive = status === 'active';
     els.brandName.textContent = brandName;
-    els.displayName.textContent = displayName;
-    renderMemberAvatar(state.lineProfile?.pictureUrl, displayName);
-    els.memberName.textContent = displayName;
+    renderMemberIdentity(profile);
     const tierEnabled=state.config?.membershipTierEnabled!==false && profile.membershipTierEnabled!==false;
     els.memberTier.hidden=!tierEnabled;
     els.memberTier.textContent=tierEnabled?String(profile.tier || '銅級會員'):'';
@@ -184,7 +189,15 @@
     try { window.dispatchEvent(new CustomEvent('member-profile-ready', { detail: { profile } })); } catch (_) {}
   }
 
+  function renderMemberIdentity(profile) {
+    const displayName = String(profile.displayName || state.lineProfile?.displayName || 'LINE 使用者');
+    els.displayName.textContent = displayName;
+    els.memberName.textContent = displayName;
+    renderMemberAvatar(state.lineProfile?.pictureUrl, displayName);
+  }
+
   function renderMemberAvatar(pictureUrl, displayName) {
+    const version = ++avatarRenderVersion;
     const initials = window.MemberSystem.initials(displayName);
     els.memberInitial.textContent = initials;
     els.memberInitial.style.backgroundImage = '';
@@ -199,6 +212,7 @@
     const image = new Image();
     image.referrerPolicy = 'no-referrer';
     image.onload = () => {
+      if (version !== avatarRenderVersion) return;
       els.memberInitial.style.backgroundImage = `url("${url.replaceAll('"', '%22')}")`;
       els.memberInitial.style.backgroundSize = 'cover';
       els.memberInitial.style.backgroundPosition = 'center';
@@ -206,6 +220,7 @@
       els.memberInitial.style.color = 'transparent';
     };
     image.onerror = () => {
+      if (version !== avatarRenderVersion) return;
       els.memberInitial.textContent = initials;
       els.memberInitial.style.backgroundImage = '';
       els.memberInitial.style.color = '';
