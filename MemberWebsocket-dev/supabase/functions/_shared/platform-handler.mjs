@@ -181,7 +181,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
       const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
-        'platform.merchant-admin.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
+        'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
@@ -842,6 +842,33 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      // Root-reviewed merchant operators are independent from notification-only
+      // bindings. Every decision is performed transactionally in PostgreSQL.
+      if(body.action==='platform.root.merchant-operator.list'){
+        const result=await db.rpc('platform_root_merchant_operators',{p_actor:actor});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{operators:result.data||[]}});
+      }
+      if(body.action==='platform.root.merchant-operator.review'){
+        const allowed=new Set(['membership','points','events','calendar','booking','frontdesk']);
+        const features=body.features;
+        const validFeatures=features&&typeof features==='object'&&!Array.isArray(features)
+          &&Object.keys(features).length>0
+          &&Object.entries(features).every(([name,value])=>allowed.has(name)&&value===true);
+        if(!uuid.test(body.tenantId||'')||!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
+          ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
+          ||!['active','suspended'].includes(body.decision)
+          ||(body.decision==='active'&&!validFeatures)
+          ||(body.decision==='suspended'&&body.features!==undefined))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員、授權版本及核准功能。');
+        const result=await db.rpc('platform_root_review_merchant_operator',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_target:body.targetLineUserId,
+          p_expected_version:body.expectedVersion,p_decision:body.decision,
+          p_features:body.decision==='active'?features:{},
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{review:result.data}});
+      }
       if (body.action === 'platform.merchant.review') {
         const reason = body.reason === undefined ? '' : body.reason;
         const grants = body.decision === 'approved' ? normalizeGrantInput(body.features) : null;
