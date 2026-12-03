@@ -632,3 +632,54 @@ test('AC-CENTRAL-001..004: merchant owner selects A/B for self-notification bind
   assert.equal(panel().querySelector('[data-merchant-admin-self-notice]'),null,'deselection clears prior merchant recipient context');
  }finally{h.close();}
 });
+
+test('AC-ROOT-WORKFLOW-001: correcting LIFF after staged success retries only the unfinished confirmation',async()=>{
+ const tenant={id:'00000000-0000-4000-8000-000000000333',name:'Root LIFF Fixture',
+  slug:'root-liff-fixture',status:'active',version:4,expired:false,
+  line:{},moduleLine:{},onboarding:{adminReady:false,configurationComplete:false},
+  features:{membership:true,points:false,events:false,calendar:false,booking:false,
+   integrations:false,testing:false,usage:false,frontdesk:false}};
+ let stageCount=0,confirmed=0,version=4;
+ const h=await mount({merchant:false,handler(input){
+  if(input.action==='platform.bootstrap')return {tenants:[{...tenant,version}],applications:[],features,profile:{displayName:'Root'}};
+  if(input.action==='platform.root.admin-line.assignments')return {
+   assignments:[{tenant_id:tenant.id,login_channel_id:'2010791619'}],
+   endpoints:[{tenantId:tenant.id,url:'https://root-liff-fixture.example.test/admin/?business='+tenant.slug}],
+   recipientLogins:[]
+  };
+  if(input.action==='platform.root.admin-line.save'){
+   stageCount++;version++;
+   return {tenant:{...tenant,version}};
+  }
+  if(input.action==='platform.root.admin-line.confirm'){
+   confirmed++;
+   if(input.adminLiffId==='2010791619-invalid')
+    return {status:400,error:{code:'PLATFORM_INVALID_INPUT',message:'INVALID_TEST_LIFF'}};
+   if(input.expectedVersion!==version)
+    return {status:409,error:{code:'PLATFORM_CONFLICT',message:'version changed'}};
+   version++;return {tenant:{...tenant,version,line:{adminChannelId:'2010791619',adminLiffId:input.adminLiffId}}};
+  }
+ }});try{
+  const d=h.d,w=h.w;
+  const button=[...d.querySelectorAll('#tenantList button')].find(b=>b.textContent.includes('設定 LINE 登入與通知'));
+  assert.ok(button,'root administration opens tenant-specific credentials dialog');
+  button.click();await settle();
+  const dialog=d.getElementById('rootLineDialog'),form=d.getElementById('rootLineForm');
+  assert.equal(dialog.open,true);
+  const fill=(name,value)=>{const field=form.elements.namedItem(name);field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  fill('adminChannelId','2010791619');
+  fill('adminLiffId','2010791619-invalid');
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(stageCount,1,'staging commits once');
+  assert.equal(confirmed,1,'first LIFF confirmation reaches backend');
+  assert.match(d.getElementById('rootLineMessage').textContent,/INVALID_TEST_LIFF/);
+  fill('adminLiffId','2010791619-corrected');
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(stageCount,1,'editing the next-stage LIFF must never repeat already committed stage');
+  assert.equal(confirmed,2);
+  assert.equal(dialog.open,false,'corrected confirmation closes dialog on success');
+  assert.equal(version,6,'staging + confirmation are the only two committed tenant revisions');
+ }finally{h.close();}
+});
