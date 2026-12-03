@@ -145,9 +145,19 @@ test('AC-LINE-ACCOUNT-001: account-level merchant LINE settings become visible, 
   assert.equal(saves[0].feature,'membership');
   const read=await h.call({action:'platform.application.bootstrap',business:tenant.slug},'manager');
   assert.equal(read.body.data.tenant.moduleLine.membership.line.memberLiffId,'2010787602-account-visible');
+  fill({w},form,'memberLiffId','2010787602-unsaved-draft');
+  let confirmAttempts=0;
+  w.confirm=()=>{confirmAttempts++;return false;};
+  selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  assert.equal(confirmAttempts,1,'switching away with a modified member LIFF requires confirmation');
+  assert.equal(selector.value,tenant.slug,'rejecting the warning preserves the selected merchant');
+  assert.equal(d.getElementById('merchantCentralLineMount').hidden,false);
+  assert.equal(form.elements.namedItem('memberLiffId').value,'2010787602-unsaved-draft',
+   'rejecting the warning preserves the unsaved module draft');
+  w.confirm=()=>true;
   selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
   await until(()=>d.getElementById('merchantCentralLineMount').hidden);
   assert.equal(d.querySelectorAll('#merchantCentralLineMount form').length,0,
-   'switching away clears merchant-specific forms and secret drafts');
+   'confirmed switch clears merchant-specific forms and secret drafts');
  }finally{w?.close();await h.db.close();}
 });
