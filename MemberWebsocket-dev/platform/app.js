@@ -202,7 +202,8 @@
     const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
     const list=document.createElement('div');list.id='merchantOperatorReviewList';
     panel.append(title,tip,controls,counts,feedback,list);
-    el('platformWorkspace')?.append(panel);
+    // Keep review status at the top of the authenticated workspace, not below long merchant lists.
+    el('rootSyncControls')?.insertAdjacentElement('afterend',panel);
     let busy=false,operators=[];
     function render(){
       list.replaceChildren();
@@ -212,7 +213,7 @@
         +' · 已移除 '+operators.filter(o=>o.status==='removed').length;
       const rows=operators.filter(item=>filter.value==='all'
         ||(filter.value==='current'?item.status!=='removed':item.status===filter.value));
-      if(!rows.length){const empty=document.createElement('p');empty.textContent='此狀態目前沒有管理員紀錄。';list.append(empty);return;}
+      if(!rows.length){const empty=document.createElement('p');empty.textContent=operators.length===0?'目前沒有受邀一般管理員的申請紀錄。商家建立者的申請與資格請查看下方「管理員資格審核」與「商家申請審核」。':'此狀態目前沒有管理員紀錄。';list.append(empty);return;}
       for(const item of rows){
         const card=document.createElement('article');card.className='card';
         const heading=document.createElement('h3');
