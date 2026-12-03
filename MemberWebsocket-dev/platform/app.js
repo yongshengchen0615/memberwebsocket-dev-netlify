@@ -181,7 +181,7 @@
   function installMerchantOperatorReview(){
     if(merchantEntry)return;
     const featureLabels={membership:'會員卡',points:'集點卡',events:'活動票券',
-      calendar:'會員活動',booking:'預約',frontdesk:'櫃檯'};
+      calendar:'會員活動',booking:'預約',frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
     const panel=document.createElement('section');panel.id='merchantOperatorReview';
     panel.className='panel';
     const title=document.createElement('h2');title.textContent='商家管理員獨立授權';
