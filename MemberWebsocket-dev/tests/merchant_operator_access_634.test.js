@@ -71,7 +71,7 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  const applyPage=fs.readFileSync(path.join(base,'admin/merchant-admin-request.html'),'utf8');
  assert.match(adminHtml,/operator-review=20261203-635-remove-1/,'admin entry must invalidate cached operator code');
  assert.match(runtimeLoader,/operator-review=20261203-635-remove-1/,'merchant dynamic loader must invalidate cached operator code');
- assert.match(platformHtml,/operator-review=20261203-635-multiadmin-2/,'root UI must refresh the multi-manager feature authorization version');
+ assert.match(platformHtml,/operator-review=20261203-637-merchant-dialog-1/,'root entry must invalidate cached merchant dialog assets');
  assert.match(applyPage,/申請商家管理員身分/);
  assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
  assert.match(applyPage,/總管理員必須逐項核准/);
@@ -199,7 +199,8 @@ test('AC-635-015: archived removal is transactional, retains audit, and reapplic
  const html=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
  assert.match(html,/let refreshMerchantOperatorReview=/);
  assert.match(html,/void refreshMerchantOperatorReview\(\)/);
- assert.match(html,/el\('rootSyncControls'\)\?\.insertAdjacentElement\('afterend',panel\)/);
+ assert.match(html,/el\('platformWorkspace'\)\?\.append\(panel\)/,'root review modal must remain inside authenticated workspace');
+ assert.match(html,/panel\.showModal\(\)/,'merchant review opens only after the selected tenant button is pressed');
  assert.match(html,/dataset\.removeMerchantOperator='true'/);
  assert.match(html,/statuses=\{pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'\}/);
 });
@@ -208,13 +209,16 @@ test('AC-635-018: multiple managers in the same tenant keep separate feature-gra
  const root=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
  const db=fs.readFileSync(path.join(base,'supabase/migrations/20261203194500_root_operator_review_remove.sql'),'utf8');
  const original=fs.readFileSync(path.join(base,'supabase/migrations/20261203175500_merchant_operator_admin_access.sql'),'utf8');
- assert.match(root,/const groups=new Map\(\)/,'root list must group applicants by actual tenant');
+ assert.match(root,/const mine=operators\.filter\(item=>item\.tenantId===selectedTenantId\)/,'root modal must filter by selected tenant before rendering users');
+ assert.match(root,/section\.dataset\.merchantOperatorTenant=selectedTenantId/,'visible manager list must carry only selected tenant identity');
+ assert.match(root,/managerButton\.dataset\.merchantOperatorOpen=tenant\.id/,'each merchant card owns its review entry');
  assert.match(root,/dataset\.operatorLineUserId=item\.lineUserId/,'each manager row must preserve its LINE identity');
  assert.match(root,/features\.dataset\.operatorGrantOwner=item\.lineUserId/,'grant input belongs to one manager');
  assert.match(root,/tenantId:item\.tenantId,targetLineUserId:item\.lineUserId/,'approval must target a composite tenant+LINE key');
  assert.match(root,/item\.featureGrants\?\.\[key\]===true/,'checkboxes must show each manager own grants');
  assert.match(root,/item\.tenantFeatures\?\.\[key\]!==true/,'business disabled features must not be selectable');
- assert.match(root,/merchantFilter\.addEventListener\('change',render\)/);
+ assert.match(root,/filter\.addEventListener\('change',render\)/,'status filtering must be local to the merchant modal');
+ assert.match(root,/selectedTenantId!==item\.tenantId/,'a stale modal cannot write a different merchant');
  assert.match(db,/where tenant_id=t\.id and login_line_user_id=p_target for update/);
  assert.match(db,/if g\.version<>p_expected_version then raise exception 'PLATFORM_CONFLICT'/);
  assert.match(original,/grant_record\.tenant_id=t\.id and grant_record\.login_line_user_id=actor/);
