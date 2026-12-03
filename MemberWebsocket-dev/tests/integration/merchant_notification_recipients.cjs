@@ -3,7 +3,11 @@ const fixture=require('./business-platform-fixture.cjs'),{key}=require('./platfo
 const owner='U'+'2'.repeat(32),manager='U'+'4'.repeat(32),recipient='U'+'9'.repeat(32);
 const features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
 async function setup(){
- const h=await fixture();const t=await h.approve(owner,'recipient-shop',features);
+ const h=await fixture();
+ const fs=require('node:fs'),path=require('node:path');
+ await h.db.exec(fs.readFileSync(path.join(__dirname,
+  '../../supabase/migrations/20261203130000_root_owned_admin_liff_recipient_login.sql'),'utf8'));
+ const t=await h.approve(owner,'recipient-shop',features);
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  const urls=[],now=()=>Math.floor(Date.now()/1000);
  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
@@ -29,19 +33,38 @@ async function setup(){
    body:JSON.stringify({idToken:actor,business:t.slug,...body})}));
   return{status:response.status,body:await response.json()};
  };
- const notice=await call('owner',{action:'platform.notifications.save',feature:'booking',purpose:'admin',
-  mode:'custom',messagingChannelId:'2010123456',channelAccessToken:'synthetic-notification-token-123456789',
-  requestId:crypto.randomUUID(),expectedVersion:1});
+ // The merchant may test and bind, but is not allowed to establish the
+ // Messaging Channel or notification-recipient LIFF as an administrator.
+ const oldNotice=await call('owner',{action:'platform.notifications.save',
+  feature:'booking',purpose:'admin',mode:'custom',messagingChannelId:'2010123456',
+  channelAccessToken:'synthetic-notification-token-123456789',
+  expectedVersion:1,requestId:crypto.randomUUID()});
+ assert.equal(oldNotice.status,403);
+ assert.equal(oldNotice.body.error.code,'PLATFORM_ROOT_LINE_MANAGED');
+ const oldConfig=await call('owner',{action:'platform.notification-recipient.config.save',
+  expectedVersion:1,messagingChannelId:'2010123456',
+  loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
+ assert.equal(oldConfig.status,403);
+ // Root configures all three shared settings once. Afterward each manager
+ // completes exactly the same self-service recipient proof as before.
+ const notice=await h.call({action:'platform.root.admin-line.save',tenantId:t.id,
+  adminChannelId:'2010791619',notificationMode:'custom',
+  notificationChannelId:'2010123456',channelAccessToken:'synthetic-notification-token-123456789',
+  expectedVersion:1,requestId:crypto.randomUUID()});
  assert.equal(notice.status,200,JSON.stringify(notice.body.error));
- const config=await call('owner',{action:'platform.notification-recipient.config.save',
-  expectedVersion:2,messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
+ const confirmed=await h.call({action:'platform.root.admin-line.confirm',tenantId:t.id,
+  adminLiffId:'2010791619-admin',expectedVersion:2,requestId:crypto.randomUUID()});
+ assert.equal(confirmed.status,200,JSON.stringify(confirmed.body.error));
+ const config=await h.call({action:'platform.root.notification-recipient.save',tenantId:t.id,
+  expectedVersion:4,requestId:crypto.randomUUID(),
+  loginChannelId:'2099999999',loginLiffId:'2099999999-recipient'});
  assert.equal(config.status,200,JSON.stringify(config.body.error));
  return{h,t,call,urls};
 }
 test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified receiver; no direct-login-ID fallback',async()=>{
  const x=await setup();
  try{
-  const blocked=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:3,requestId:crypto.randomUUID()});
+  const blocked=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:4,requestId:crypto.randomUUID()});
   assert.equal(blocked.status,409);assert.equal(blocked.body.error.code,'ADMIN_RECIPIENT_NOT_BOUND');
   assert.equal(x.urls.some(u=>u.endsWith('/message/push')),false);
   const begin=await x.call('owner',{action:'platform.notification-recipient.begin'});
@@ -70,7 +93,7 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   assert.equal((await x.call('owner',{action:'platform.notification-recipient.finish',challenge:code})).status,409,
    'proof is single-use, concurrent replay cannot bind twice');
   const testResult=await x.call('owner',{action:'platform.notifications.test',feature:'booking',purpose:'admin',
-   expectedVersion:3,requestId:crypto.randomUUID(),to:manager});
+   expectedVersion:4,requestId:crypto.randomUUID(),to:manager});
   assert.equal(testResult.status,200,JSON.stringify(testResult.body.error));
   const targets=(await x.h.db.query("select login_line_user_id,notification_line_user_id,messaging_channel_id from platform_private.merchant_notification_recipients")).rows;
   assert.deepEqual(targets.map(r=>r.notification_line_user_id),[recipient]);
