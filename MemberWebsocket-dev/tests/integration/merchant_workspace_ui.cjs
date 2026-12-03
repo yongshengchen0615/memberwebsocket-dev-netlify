@@ -18,6 +18,9 @@ async function mount({merchant=true,business='',version=2,q=null,applications=[]
  w.fetch=async(url,options)=>{
   if(String(url).includes('config.json'))return{ok:true,json:async()=>({merchantApprovalVersion:version,adminLiffId:'2010791619-admin',platformLiffId:'2012065297-platform',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'})};
   const input=JSON.parse(options.body);calls.push(input);
+  // Existing merchant-workspace scenarios use the public, non-secret
+  // global admin LIFF fixture before their original privileged API paths.
+  if(input.action==='platform.admin-login.public')return{ok:true,status:200,json:async()=>({ok:true,data:{adminLiffId:'2010791619-admin',version:1}})};
   if(transport)return transport(new Request(String(url),{...options,headers:{...options.headers,Origin:'https://allowed.test'}}));
   let result=handler?await handler(input,{q:currentQ,applications:currentApps}):undefined;
   if(result?.throw)throw Error('Network connection lost');
@@ -340,7 +343,7 @@ test('v2 review conflicts refresh rows and close the stale decision; uncertain r
 test('v2 selected settings only uses selected bootstrap; authorization revocation erases stored LINE fields and secrets',async()=>{
  let denied=false;const tenant={...application('a').tenant,version:1,credentialsConfigured:true,line:{adminChannelId:'2010791619',adminLiffId:'2010791619-private'},onboarding:{adminReady:true,configurationComplete:false,grantedCount:1,commonMissing:[],features:{points:{configured:false,missing:['pointsLiffId']}}}};
  const h=await mount({business:'merchant-a',handler(input){if(input.action==='platform.application.bootstrap')return denied?{status:403,error:{code:'PLATFORM_QUALIFICATION_REQUIRED',message:'管理員資格已停用'}}:{application:application('a'),tenant,features,profile:{displayName:'Owner'}};}});try{
-  assert.deepEqual(h.calls.map(x=>x.action),['platform.application.bootstrap','platform.assigned-liff.get'], 'selected workspace must perform only authorized bootstrap and read-only LIFF assignment lookup');assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
+  assert.deepEqual(h.calls.map(x=>x.action),['platform.admin-login.public','platform.application.bootstrap','platform.assigned-liff.get'], 'selected workspace reads global LIFF then authorized merchant bootstrap and read-only assignment');assert.equal(h.d.getElementById('applicationWorkspace').hidden,true);
   assert.equal(h.d.querySelector('[data-business-switch="true"]').getAttribute('href'),'/admin/');
   h.d.querySelector('#merchantLineForm [name="channelAccessToken"]').value='Private secret';denied=true;h.d.getElementById('refreshApplication').click();await settle();
   assert.equal(h.d.getElementById('merchantWorkspace').hidden,true);assert.ok([...h.d.querySelectorAll('#merchantLineForm input')].every(x=>x.value===''));
