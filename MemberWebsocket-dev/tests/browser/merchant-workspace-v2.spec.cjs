@@ -162,7 +162,8 @@ for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual a
   await host.getByRole('tab',{name:'預約',exact:true}).click();
   await expect(host.locator('#merchant-notification-booking-admin')).toHaveCount(0);
   await expect(page.locator('#merchantSharedLineSettings #merchant-notification-booking-admin')).toHaveCount(0);
-  await expect(host.locator('[data-merchant-shared-shortcut] a')).toHaveAttribute('href','/admin/?settings=shared&merchant='+slug);
+  await expect(page.locator('#merchantSharedLineSettings [data-merchant-shared-shortcut]')).toHaveCount(0);
+  await expect(page.locator('#merchantSharedLineSettings [data-merchant-admin-self-notice]')).toContainText('總管理員已停用此商家的管理員通知');
   await expect(host.locator('#merchant-notification-booking-member')).toHaveCount(1);
   await expect(host.locator('[data-line-webhook=booking]')).toHaveCount(0);
   expect((await h.db.query('select count(*)::int n from platform_private.module_secrets')).rows[0].n).toBe(0);expect(h.providerCalls.some(c=>c.url.includes('/message/'))).toBe(false);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(observed.errors).toEqual([]);
