@@ -56,7 +56,8 @@ for(const width of [390,1280]){
   });
   const section=page.locator('[data-merchant-recipient-binding=true]');
   await expect(section.getByRole('button',{name:'開始綁定通知 LINE'})).toBeEnabled();
-  await expect(section.locator('[data-recipient-advanced]')).not.toHaveAttribute('open','');
+  await expect(section.locator('[data-recipient-advanced]')).toHaveCount(0);
+   await expect(section.locator('[data-recipient-login-config], [data-merchant-admins]')).toHaveCount(0);
   await section.getByRole('button',{name:'開始綁定通知 LINE'}).click();
   await expect(section.locator('[data-recipient-countdown]')).toContainText('4:');
   await expect(section.getByRole('link',{name:blocked?'開啟 LINE 驗證':'再次開啟 LINE 驗證'})).toBeVisible();
@@ -103,18 +104,19 @@ test('AC-RECIPIENT-SIMPLE-SETUP: first-time configuration remains discoverable a
  });
  const section=page.locator('[data-merchant-recipient-binding=true]');
  await expect(section.getByRole('button',{name:'開始綁定通知 LINE'})).toBeDisabled();
- await expect(section.locator('[data-recipient-advanced]')).toHaveAttribute('open','');
- await expect(section.locator('[role=status]').first()).toContainText('首次使用');
- await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
+ await expect(section.locator('[data-recipient-advanced]')).toHaveCount(0);
+ await expect(section.locator('[role=status]').first()).toContainText('總管理員尚未完成通知驗證 LIFF 設定');
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toHaveCount(0);
 });
 
-test('AC-PROOF-005 reuse of merchant LIFF keeps its management Endpoint; a separate LIFF uses the proof Endpoint',async({page})=>{
+test('AC-PROOF-005: root-only notification LIFF is not editable by merchant',async({page})=>{
  await page.goto(base+'/');
  await page.evaluate(()=>{
+  window.__calls=[];
   window.__request=async action=>{
-   if(action==='platform.notification-recipient.status')return{configured:true,bound:false,loginChannelId:'2010791619',loginLiffId:'2010791619-management'};
-   if(action==='platform.merchant-admin.list')return{admins:[]};
-   throw Error('Unexpected request '+action);
+   window.__calls.push(action);
+   if(action==='platform.notification-recipient.status')return {configured:true,bound:false,loginChannelId:'2010791619',loginLiffId:'2010791619-management'};
+   throw Error('Unexpected action '+action);
   };
  });
  await page.addScriptTag({url:base+'/binding.js'});
@@ -126,18 +128,12 @@ test('AC-PROOF-005 reuse of merchant LIFF keeps its management Endpoint; a separ
  }));
  const section=page.locator('[data-merchant-recipient-binding=true]');
  await expect(section.locator('[role=status]').first()).toContainText('尚未綁定');
- await section.locator('summary').first().click();
- await expect(section.locator('code')).toBeHidden();
- await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeHidden();
- await expect(section.locator('[data-recipient-login-config]')).toContainText('保留 LINE Developers 目前的 Endpoint URL');
- await section.locator('[name=recipientLoginLiffId]').fill('2010791619-separate');
- await expect(section.locator('code')).toHaveText(base+'/admin/notification-recipient-link.html');
- await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
- await section.locator('[name=recipientLoginLiffId]').fill('2010791619-management');
- await expect(section.locator('code')).toBeHidden();
- await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeHidden();
+ await expect(section.getByRole('button',{name:'開始綁定通知 LINE'})).toBeEnabled();
+ await expect(section.locator('[data-recipient-advanced], [data-recipient-login-config], [data-merchant-admins]')).toHaveCount(0);
+ await expect(section.locator('[name=recipientLoginLiffId], [name=recipientLoginChannelId]')).toHaveCount(0);
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.__calls)).toEqual(['platform.notification-recipient.status']);
 });
-
 
 test('AC-RECIPIENT-SIMPLE-010: reopening a bound merchant keeps the pending replacement challenge',async({page})=>{
  await page.goto(base+'/');
