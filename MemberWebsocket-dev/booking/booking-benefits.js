@@ -289,11 +289,16 @@
         if (item?.kind !== kind) return false;
         if (kind === 'calendar') return true; // Activity information is display-only.
         if (item.selectable !== true || !serviceRequirementMet(item)) return false;
+        const selectionId = String(item.selectionId || '');
+        const isSelected = Boolean(selectionId && selected.has(keyFor(kind, selectionId)));
         if (kind === 'points') {
           const balance = Math.max(0, Number(item.pointBalance || 0));
           const cost = Math.max(0, Number(item.pointCost || 0));
-          return cost > 0 && balance >= cost;
+          if (!(cost > 0 && balance >= cost)) return false;
+          if (!isSelected && (hasLimit(pointTicketMaxPerRedemption) && selectedPointCount() >= pointTicketMaxPerRedemption)) return false;
+          return isSelected || pointBudget(item).affordable;
         }
+        if (!isSelected && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay) return false;
         return true;
       });
       if (!groupItems.length) continue;
