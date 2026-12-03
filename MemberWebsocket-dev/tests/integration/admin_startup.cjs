@@ -112,7 +112,7 @@ async function runFixture(mode) {
     bindDialogKeyboard() {},
     loadConfig: async () => {
       if (mode === 'stale-business') throw Object.assign(new Error('找不到商家入口。'), { code: 'BUSINESS_NOT_FOUND' });
-      return { supabaseUrl: 'https://fixture.supabase.co', ...(mode==='merchant-identity'?{productizedAdmin:true,business:'own-merchant'}:{}) };
+      return { supabaseUrl: 'https://fixture.supabase.co', ...(mode==='merchant-identity'?{productizedAdmin:true,business:'own-merchant',adminLiffId:'2010791619-fixtureAdmin'}:{}) };
     },
     signIn: async () => 'fixture-token',
     request: async () => {
@@ -174,7 +174,12 @@ async function runFixture(mode) {
       const recovery=el('errorView').querySelector('[data-admin-login-recovery]');
       assert.ok(recovery,'identity mismatch must expose the original login recovery entry');
       assert.equal(recovery.getAttribute('href'),'/admin/?business=own-merchant&legacyAdminLogin=1');
-      assert.equal(el('errorView').querySelector('[data-admin-settings-recovery]').getAttribute('href'),'/admin/?settings=shared&merchant=own-merchant');
+      const operatorRequest=el('errorView').querySelector('[data-admin-operator-request]');
+      assert.ok(operatorRequest,'identity mismatch must offer a safe operator application');
+      assert.equal(operatorRequest.getAttribute('href'),
+        '/admin/merchant-admin-request.html?business=own-merchant&liffId=2010791619-fixtureAdmin');
+      assert.equal(el('errorView').querySelector('[data-admin-settings-recovery]'),null,
+        'merchant operators cannot edit root-owned LIFF/notification configuration');
       return;
     }
     if (mode === 'forbidden') {
