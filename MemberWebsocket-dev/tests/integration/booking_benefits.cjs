@@ -106,11 +106,43 @@ test('the caller can restore the target booking selection after context clearing
     h.el('bookingBenefitsList').querySelector('input').click();
     h.w.BookingBenefits.setBookingContext('booking-B');
     h.w.BookingBenefits.setSelection([{ kind: 'event', id: 'restored-B' }]);
+    // editBooking restores benefits before renderServices updates this context.
+    // The target inventory is still pending, rather than authoritatively empty.
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'service-B', amount: 800 }], 1);
+    assert.equal(h.w.BookingBenefits.selectionPayload()[0]?.id, 'restored-B', 'service rendering must preserve restored benefits until the target inventory arrives');
     release({ items: [{ ...items[1], id: 'restored-B', selectionId: 'restored-B', reservedForCurrentBooking: true }] });
     await nextTurn();
     assert.equal(h.w.BookingBenefits.selectionPayload().length, 1);
     assert.equal(h.w.BookingBenefits.selectionPayload()[0].id, 'restored-B');
     assert.equal(h.el('bookingBenefitsList').querySelector('input')?.checked, true);
+  } finally { h.close(); }
+});
+
+test('a completed empty inventory still removes invalid restored selections', async () => {
+  const h = fixture(async () => ({ items: [] }));
+  try {
+    h.start();
+    await nextTurn();
+    h.w.BookingBenefits.setSelection([{ kind: 'event', id: 'unavailable' }]);
+    h.w.BookingBenefits.setServiceContext([{ serviceId: 'service-B', amount: 800 }], 1);
+    assert.equal(h.w.BookingBenefits.selectionPayload().length, 0, 'a completed empty catalog is authoritative');
+  } finally { h.close(); }
+});
+
+test('a pending target inventory preserves restored selection until its empty response rejects it', async () => {
+  let release;
+  const h = fixture(() => new Promise(resolve => { release = resolve; }));
+  try {
+    h.start();
+    release({ items });
+    await nextTurn();
+    h.w.BookingBenefits.setBookingContext('booking-B');
+    h.w.BookingBenefits.setSelection([{ kind: 'event', id: 'restored-B' }]);
+    h.w.BookingBenefits.setServiceContext([], 1);
+    assert.equal(h.w.BookingBenefits.selectionPayload()[0]?.id, 'restored-B');
+    release({ items: [] });
+    await nextTurn();
+    assert.equal(h.w.BookingBenefits.selectionPayload().length, 0, 'the current target response must reconcile missing benefits');
   } finally { h.close(); }
 });
 

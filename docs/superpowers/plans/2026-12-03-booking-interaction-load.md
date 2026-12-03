@@ -50,6 +50,7 @@ Files: `MemberWebsocket-dev/booking/booking-benefits.js`, `MemberWebsocket-dev/b
 - [x] Add deferred-provider cases for duplicate same-context modal refresh, context transition and permission change; record expected failures.
 - [x] Coalesce modal refreshes while pending; retain the existing default syncNow invalidation for points changes, reconnection and manual refresh. Context changes clear the prior inventory/selection before loading a replacement; callers can restore the target booking's selection afterward.
 - [x] Verify successful display, provider failure, selection reconciliation, invalidate storms and context transitions with the existing integration suite. Two independent review findings were reproduced and corrected by tests, including the actual Realtime callback and warm-inventory failure path.
+- [x] Distinguish a target inventory that has not loaded from a successful empty inventory. Preserve editBooking's restored selection through renderServices/setServiceContext until the target response arrives; still reconcile absent benefits after a successful empty response. The online review finding was reproduced by two failing cases before this correction.
 
 ## Task 3: Verify and release testing version
 

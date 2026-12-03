@@ -8,6 +8,7 @@
   let queued = false;
   let disposed = false;
   let renderedItems = [];
+  let inventoryReady = false;
   let eventTicketMaxPerDay = 1;
   let pointTicketMaxPerRedemption = 1;
   let tierTicketLimit = 0;
@@ -414,7 +415,9 @@
       if (Number.isSafeInteger(amount) && amount >= 0)
         currentServiceAmounts.set(id, (currentServiceAmounts.get(id) || 0) + amount);
     }
-    const changed = reconcileSelectedItems(renderedItems);
+    // An empty list during a context transition is not the target inventory.
+    // editBooking restores its selection before services finish rendering.
+    const changed = inventoryReady && reconcileSelectedItems(renderedItems);
     render(renderedItems);
     if (changed) {
       emitSelectionChange();
@@ -450,6 +453,7 @@
     const nextBookingId = String(bookingId || '');
     if (nextBookingId === currentBookingId) return;
     currentBookingId = nextBookingId;
+    inventoryReady = false;
     const hadSelection = selected.size > 0;
     selected.clear();
     render([]);
@@ -470,6 +474,7 @@
       const nextPointLimit = normalizeLimit(result?.pointTicketMaxPerRedemption);
       const nextTierLimit = result?.tierTicketLimit == null ? 0 : Math.max(0, Number(result.tierTicketLimit) || 0);
       const nextItems = (Array.isArray(result?.items) ? result.items : []).filter(allowed);
+      inventoryReady = true;
       const selectionChanged = reconcileSelectedItems(nextItems);
       const changed = nextEventLimit !== eventTicketMaxPerDay
         || nextTierLimit !== tierTicketLimit
