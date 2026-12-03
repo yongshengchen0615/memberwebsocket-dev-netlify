@@ -25,7 +25,7 @@ async function fixture({root=false}={}){
   if(name==='platform_is_super_admin')return {data:root};
   if(name==='platform_business_context')return {data:row};
   if(name==='platform_my_application'||name==='platform_my_merchant_context')
-   return {data:{application:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333'},tenant:row}};
+   return {data:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333',slug:merchant,tenant:row}};
   if(name==='platform_save_module_line_for_merchant')return {
    data:{...row,version:8,module_line:{
     ...row.module_line,membership:{line:args.p_line,credentialsConfigured:false}
