@@ -3,7 +3,7 @@ const fixture=require('./business-platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),staff='U'+'4'.repeat(32),other='U'+'5'.repeat(32),channel='2010999999';
 const migration=()=>fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261118122150_frontdesk_booking_access.sql'),'utf8');
 test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transitions, idempotency and RLS',async()=>{
- const h=await fixture();try{
+ const h=await fixture({beforeWebhookMigration:true});try{
   const t=await h.approve(owner,'desk-shop');
   // The historical base fixture predates the per-person notes migration.
   // Production tenants already carry this column; model it in isolated PGlite.
