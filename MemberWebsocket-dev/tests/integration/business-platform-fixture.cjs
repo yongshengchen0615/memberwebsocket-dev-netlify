@@ -18,6 +18,7 @@ module.exports=async(options={})=>{
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202130000_merchant_admin_liff_channel_switch.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202013000_atomic_shared_login_admin_notification.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202044500_scoped_atomic_shared_login_admin_notification.sql'),'utf8'));
+ await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202110000_admin_notification_outbound_shared.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202220000_merchant_admin_recipient_binding.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202233000_notification_recipient_proof_progress.sql'),'utf8'));
  for(const file of ['20261202234001_platform_root_admin_line_assignment.sql','20261202234002_platform_root_login_channel_ownership.sql','20261202234003_platform_root_admin_assignment_service_grants.sql'])
@@ -25,7 +26,8 @@ module.exports=async(options={})=>{
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202235251_merchant_owned_admin_line_settings.sql'),'utf8'));
  for(const file of ['20261203130000_root_owned_admin_liff_recipient_login.sql',
   '20261203132000_merchant_self_notification_test.sql',
-  '20261203133000_preserve_root_admin_identity_in_module_writes.sql'])
+  '20261203133000_preserve_root_admin_identity_in_module_writes.sql',
+  '20261203134000_root_admin_notification_outbound_only.sql'])
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
 
