@@ -827,16 +827,46 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
       }
       if(body.action==='platform.root.admin-line.assignments'){
-        const [result,tenants]=await Promise.all([
+        const [result,tenants,recipientLogins]=await Promise.all([
           db.rpc('platform_root_admin_line_assignments',{p_actor:actor}),
-          db.rpc('platform_list_tenants',{p_actor:actor})
+          db.rpc('platform_list_tenants',{p_actor:actor}),
+          db.rpc('platform_root_notification_recipient_logins',{p_actor:actor})
         ]);
         if(result.error)throw databaseError(result.error);
         if(tenants.error)throw databaseError(tenants.error);
+        if(recipientLogins.error)throw databaseError(recipientLogins.error);
         const endpoints=(tenants.data||[]).map(tenant=>({
           tenantId:tenant.id,url:canonicalMerchantAdminEndpoint(publicSupabaseUrl,tenant.slug)
         }));
-        return json({ok:true,data:{assignments:result.data||[],endpoints}});
+        return json({ok:true,data:{assignments:result.data||[],endpoints,recipientLogins:recipientLogins.data||[]}});
+      }
+      if(body.action==='platform.root.admin-line.confirm'){
+        if(!uuid.test(body.tenantId||'')||!uuid.test(body.requestId||'')
+          ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
+          ||!/^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId||''))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','管理端 LIFF ID 或操作版本不正確。');
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,adminLiffId:body.adminLiffId});
+        const result=await db.rpc('platform_root_confirm_admin_liff',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
+          p_request_id:body.requestId,p_payload_hash:hash,p_liff_id:body.adminLiffId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+      }
+      if(body.action==='platform.root.notification-recipient.save'){
+        if(!uuid.test(body.tenantId||'')||!uuid.test(body.requestId||'')
+          ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
+          ||!/^[0-9]{5,30}$/.test(body.loginChannelId||'')
+          ||!/^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(body.loginLiffId||'')
+          ||!body.loginLiffId.startsWith(body.loginChannelId+'-'))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','通知收件者驗證 Login Channel 與 LIFF 不相符。');
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,
+          loginChannelId:body.loginChannelId,loginLiffId:body.loginLiffId});
+        const result=await db.rpc('platform_root_notification_recipient_login_save',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
+          p_request_id:body.requestId,p_payload_hash:hash,
+          p_login_channel_id:body.loginChannelId,p_login_liff_id:body.loginLiffId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if (body.action === 'platform.root.admin-line.save') {
         if(!uuid.test(body.tenantId||'') || !uuid.test(body.requestId||'')
