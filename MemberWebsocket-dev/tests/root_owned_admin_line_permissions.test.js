@@ -185,3 +185,57 @@ test('AC-009: tenant without root Login setup still allows member-only LIFF conf
  assert.equal(write.args.p_line.adminLiffId,'');
  assert.equal(write.args.p_line.memberLiffId,'2010787602-member');
 });
+
+
+test('AC-LIFF-001: root can replace only the confirmed tenant LIFF without staging or rewriting notification credentials',async()=>{
+ const f=await fixture({root:true});
+ const response=await f.call('platform.root.admin-line.confirm',{
+  tenantId,expectedVersion:7,requestId,adminLiffId:'2010791619-replacement'
+ });
+ assert.equal(response.status,200,JSON.stringify(response));
+ const writes=f.calls.filter(item=>item.name.startsWith('platform_root_')&&!item.name.endsWith('_assignments'));
+ assert.deepEqual(writes.map(item=>item.name),['platform_root_confirm_admin_liff']);
+ assert.equal(writes[0].args.p_tenant_id,tenantId);
+ assert.equal(writes[0].args.p_liff_id,'2010791619-replacement');
+ assert.equal(writes[0].args.p_expected_version,7);
+});
+
+test('AC-LIFF-002: root-only LIFF replacement is refused for delegated merchant managers',async()=>{
+ const f=await fixture();
+ const response=await f.call('platform.root.admin-line.confirm',{
+  tenantId,expectedVersion:7,requestId,adminLiffId:'2010791619-replacement'
+ });
+ assert.equal(response.status,403);
+ assert.equal(response.body.error?.code,'PLATFORM_ADMIN_REQUIRED');
+ assert.equal(f.calls.filter(item=>item.name==='platform_root_confirm_admin_liff').length,0);
+});
+
+test('AC-LIFF-003: Platform offers a LIFF-only update independent of notification form submission',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../platform/index.html'),'utf8');
+ const js=fs.readFileSync(path.join(__dirname,'../platform/app.js'),'utf8');
+ assert.match(html,/id="rootLiffOnlySave"/);
+ assert.match(html,/只更換管理端 LIFF/);
+ assert.match(js,/el\('rootLiffOnlySave'\)\?\.addEventListener\('click'/);
+ assert.match(js,/request\('platform\.root\.admin-line\.confirm'/);
+ assert.match(js,/rootLiffOnlyPending/);
+ assert.match(js,/assigned.*login_channel_id/);
+ assert.match(js,/rootLineTenant\.version/);
+});
+
+test('AC-LIFF-004: scoped admin entry keeps tenant LIFF while unscoped admin retains recovery fallback',()=>{
+ const config=JSON.parse(fs.readFileSync(path.join(__dirname,'../config/testing/config.json'),'utf8'));
+ const business=fs.readFileSync(path.join(__dirname,'../business-context.js'),'utf8');
+ assert.equal(config.adminLiffId,'2010791619-vhevCvvD');
+ assert.match(business,/config\.adminLiffId=!legacy&&/);
+ assert.match(business,/\? selectedLiff : originalAdminLiff\.get\(config\)/);
+});
+
+test('AC-LIFF-005: existing SQL root LIFF update preserves notification routes and binds the merchant',()=>{
+ const sql=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261203130000_root_owned_admin_liff_recipient_login.sql'),'utf8');
+ const section=sql.split('create or replace function public.platform_root_notification_recipient_login_save')[0];
+ assert.match(section,/platform_is_super_admin\(p_actor\)/);
+ assert.match(section,/where tenant_id=t\.id for update/);
+ assert.match(section,/line_config=coalesce\(line_config/);
+ assert.doesNotMatch(section,/delete from platform_private\.module_notification_routes/);
+ assert.doesNotMatch(section,/update platform_private\.module_notification_routes/);
+});
