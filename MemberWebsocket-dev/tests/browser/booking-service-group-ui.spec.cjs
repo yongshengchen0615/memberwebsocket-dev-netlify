@@ -92,7 +92,9 @@ for (const width of [390, 1280]) {
       window.BookingBenefits.start({}, 'synthetic-token');
     });
     const panel = page.locator('#bookingBenefitsList');
-    await expect(panel.locator('.booking-benefit')).toHaveCount(2);
+    await expect(panel.locator('.booking-benefit')).toHaveCount(1, 'only the issued ticket may be shown');
+    await expect(panel.locator('.booking-benefit-name')).toHaveText('已發活動券');
+    await expect(panel).not.toContainText('舊版未發券', 'unissued ticket must not be rendered');
     await expect(panel.locator('input[data-booking-benefit-kind="event"]')).toHaveCount(1);
     await expect(panel.locator('[data-booking-benefit-claim-required]')).toHaveCount(0);
     await expect(panel).not.toContainText('勾選並領取');
