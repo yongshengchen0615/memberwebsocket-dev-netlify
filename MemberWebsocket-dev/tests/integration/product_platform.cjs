@@ -209,7 +209,7 @@ test('AC-012: merchant cannot self-provision admin Login or alter feature grants
   const tenant=approved.body.data.tenant;
   const body={action:'platform.line.save',expectedVersion:tenant.version,
    requestId:crypto.randomUUID(),line:approvedLine(h,['membership']),credentials:h.tenant.credentials,
-   features:Object.fromEntries(Object.keys(features).map(k=>[k,true])};
+   features:Object.fromEntries(Object.keys(features).map(k=>[k,true]))};
   const ownerDenied=await h.call(body,'manager');
   assert.equal(ownerDenied.status,403);
   assert.equal(ownerDenied.body.error.code,'PLATFORM_ROOT_LINE_MANAGED');
