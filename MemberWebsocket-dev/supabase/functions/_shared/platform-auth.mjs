@@ -48,7 +48,7 @@ export function canonicalMerchantAdminEndpoint(projectUrl,slug){
   endpoint.searchParams.set('business',slug);
   return endpoint.toString();
 }
-export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now, resolveAdminLiffId = null }) {
+export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now, resolveAdminLiffId = /** @type {null | (() => Promise<string>)} */ (null) }) {
   let cached = null, loadedAt = 0, pending = null;
   // Share only overlapping provider checks in this deployment verifier. Never
   // retain a settled identity or share authorization decisions between requests.
