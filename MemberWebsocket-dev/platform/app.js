@@ -188,7 +188,7 @@
     panel.setAttribute('aria-labelledby','merchantOperatorReviewTitle');
     const title=document.createElement('h2');title.id='merchantOperatorReviewTitle';title.textContent='一般管理員審核與權限';
     const tip=document.createElement('p');
-    tip.textContent='查看各商家管理員的申請進度，逐項核准功能，或停權、移除管理員。移除後權限與通知立即失效，重新加入必須重新申請；稽核紀錄保留。';
+    tip.textContent='依商家檢視多位管理員的個別申請進度；每位管理員可核准不同功能，例如甲只管理預約、乙只管理會員。停權或移除只影響所選管理員；稽核紀錄保留。';
     const controls=document.createElement('div');controls.className='form-actions';
     const filterLabel=document.createElement('label');filterLabel.textContent='審核狀態：';
     const filter=document.createElement('select');filter.id='merchantOperatorStatusFilter';filter.setAttribute('aria-label','篩選一般管理員審核狀態');
@@ -251,7 +251,10 @@
         const requested=document.createElement('p');requested.className='hint';
         requested.textContent='申請時間：'+(item.requestedAt?new Date(item.requestedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—')
           +'｜審核時間：'+(item.approvedAt?new Date(item.approvedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—');
+        const grantsHint=document.createElement('p');grantsHint.className='hint';
+        grantsHint.textContent='此管理員獨立功能權限（僅影響此 LINE 身分，不影響同商家其他管理員）';
         const features=document.createElement('div');features.className='features';
+        features.dataset.operatorGrantOwner=item.lineUserId;
         for(const [key,label] of Object.entries(featureLabels)){
           if(item.tenantFeatures?.[key]!==true)continue;
           const field=document.createElement('label'),input=document.createElement('input');
@@ -299,7 +302,7 @@
           const removed=document.createElement('p');removed.textContent='管理員已移除；必須重新從商家 LIFF 提出申請，總管理員才可再次核准。';
           actions.append(removed);
         }
-        card.append(heading,info,requested,features,actions,note);section.append(card);
+        card.append(heading,info,requested,grantsHint,features,actions,note);section.append(card);
         }
       }
     }
