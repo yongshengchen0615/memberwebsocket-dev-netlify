@@ -23,6 +23,7 @@ module.exports=async(options={})=>{
  for(const file of ['20261202234001_platform_root_admin_line_assignment.sql','20261202234002_platform_root_login_channel_ownership.sql','20261202234003_platform_root_admin_assignment_service_grants.sql'])
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202235251_merchant_owned_admin_line_settings.sql'),'utf8'));
+ await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261203133000_preserve_root_admin_identity_in_module_writes.sql'),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
 
  // Existing business tests still provision an approved synthetic shop through
