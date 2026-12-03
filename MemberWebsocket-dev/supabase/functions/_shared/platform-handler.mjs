@@ -709,13 +709,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
-        // A feature-scoped LINE update may omit the root-owned login keys;
-        // do not mistake omitted keys for an attempt to clear the admin LIFF.
-        // Explicit attempts to change either key always fail.
-        for(const key of ['adminChannelId','adminLiffId']){
-          if(body.feature!==undefined && !Object.hasOwn(body.line||{},key))continue;
-          if(String(body.line?.[key]??'')!==String(current.line?.[key]??''))
-            throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入由總管理員設定。');
+        // Module-scoped requests may carry stale admin login fields from
+        // legacy clients. Always discard these fields in favour of the
+        // authoritative root-managed tenant values: feature configuration can
+        // never create, clear or rotate the management login.
+        if(body.feature===undefined){
+          for(const key of ['adminChannelId','adminLiffId'])
+            if(String(body.line?.[key]??'')!==String(current.line?.[key]??''))
+              throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入由總管理員設定。');
         }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
@@ -723,9 +724,12 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           for(const other of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId'])if(other!==key && Object.hasOwn(body.line||{},other) && String(body.line[other]??'')!==String(current.line?.[other]??''))throw new PlatformError(400,'LINE_FEATURE_SCOPE','請只修改本功能的 LIFF 設定。');
           for(const name of ['adminChannelId','adminLiffId'])if(current.line?.[name] && body.line?.[name]!==current.line[name])
             throw new PlatformError(400,'LINE_ADMIN_IDENTITY_IMMUTABLE','管理員登入由商家共用；功能頁只能修改該功能的用戶入口與通知設定。');
-          const line=Object.fromEntries(['adminChannelId','memberChannelId','messagingChannelId','adminLiffId',key].map(k=>[k,body.line?.[k]||'']));
+          const line=Object.fromEntries(['adminChannelId','memberChannelId','messagingChannelId','adminLiffId',key].map(k=>[
+            k,['adminChannelId','adminLiffId'].includes(k)
+              ?(current.line?.[k]||''):(body.line?.[k]||'')]));
           const validated=validateTenant({name:current.name,slug:current.slug,ownerLineUserId:current.ownerLineUserId,
-            features:current.features,line,credentials:body.credentials},false,{allowIncompleteFeatureLiffs:true,liffFeature:body.feature});
+            features:current.features,line,credentials:body.credentials},false,
+            {allowIncompleteFeatureLiffs:true,allowIncompleteAdminLogin:true,liffFeature:body.feature});
           const scopedLine=Object.fromEntries(Object.keys(line).map(k=>[k,validated.line[k]]));
           const hash=await payloadHash({feature:body.feature,expectedVersion:body.expectedVersion,line:scopedLine,credentials:validated.credentials});
           if(validated.credentials.channelAccessToken){
