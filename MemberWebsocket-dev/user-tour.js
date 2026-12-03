@@ -39,7 +39,7 @@
     ],
     booking: [
       { selector: '[data-member-monthly-tier-widget] > summary', title: '查看本月階級優惠', description: '預約前可展開查看各階級本月優惠；可使用資格仍在送出預約時確認。' },
-      { selector: '.booking-accessible-switch', title: '選擇操作模式', description: '一般模式可選日期、項目、技師與票券；大字拍收據模式可上傳收據，由管理員登記服務。切換會保留未送出的草稿。' },
+      { selector: '#bookingAccessibleToggle', title: '選擇操作模式', description: '預設先看預約日曆；需要現場協助登記時，可點用戶名稱旁的快照按鈕拍收據。切換會保留未送出的草稿。' },
       { selector: '#bookingNotice', title: '閱讀預約說明', description: '請先確認店家公告與可預約時段規則。' },
       { selector: '#calendarGrid button', title: '選擇預約日期', description: '點選可預約日期後，再選服務與時間；送出前會再次確認。' },
       { selector: '#bookingView .booking-card[aria-labelledby="myBookingsTitle"]', title: '查看我的預約', description: '已預約、已完成與已取消的紀錄都會顯示在這裡。' },
@@ -332,9 +332,9 @@
     ui.memberTourDescription.textContent = step.description;
     ui.memberTourBack.disabled = findStep(stepIndex - 1, -1) < 0;
     ui.memberTourNext.textContent = findStep(stepIndex + 1, 1) < 0 ? '完成' : '下一步';
-    // The booking mode control follows the monthly offers; put the full control
-    // at the viewport top so the tour dialog can occupy the space below on mobile.
-    const scrollAlignment = activeSurface === 'booking' && step.selector === '.booking-accessible-switch'
+    // The assisted snapshot entry now sits beside the member name in the header.
+    // Keep the highlighted header button at the top on mobile so the dialog fits below.
+    const scrollAlignment = activeSurface === 'booking' && step.selector === '#bookingAccessibleToggle'
       ? 'start' : 'center';
     if (options.scroll !== false) target.scrollIntoView?.({ block: scrollAlignment, behavior: 'instant' });
     // Geometry must exist even when the page is backgrounded and rAF is throttled.

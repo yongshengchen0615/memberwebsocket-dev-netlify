@@ -1170,7 +1170,7 @@
         caseDef('預約頁可用活動／票券推薦一致性', 'Booking / Benefits', bookingBenefitsRecommendationsCase, 'BOOKING_BENEFITS_RECOMMENDATIONS'),
         caseDef('真人操作：優惠勾選／預約保存／交接核銷', 'Human E2E', bookingBenefitRedemptionLifecycleCase, 'BOOKING_BENEFIT_REDEMPTION_LIFECYCLE'),
         caseDef('預約收據：相機／圖片／等待管理端審核契約', 'Booking / Receipt', bookingReceiptReviewContractCase, 'BOOKING_RECEIPT_REVIEW_CONTRACT'),
-        caseDef('預約 stepper 狀態同步', 'UI', bookingFlowStepperCase, 'BOOKING_FLOW_STEPPER'),
+        caseDef('預約四步驟列移除與快照入口位置', 'UI', bookingFlowStepperCase, 'BOOKING_FLOW_STEPPER'),
         caseDef('真人操作：日期／視窗／項目／多人控制', 'Human E2E', bookingHumanControlsCase, 'BOOKING_HUMAN_CONTROLS'),
         caseDef('真人操作：新增／修改／取消預約', 'Human E2E', bookingHumanLifecycleCase, 'BOOKING_HUMAN_LIFECYCLE'),
         caseDef('真人操作：多人預約新增並保留資料', 'Human E2E', bookingHumanGroupLifecycleCase, 'BOOKING_HUMAN_GROUP'),
@@ -3158,50 +3158,20 @@
   }
 
   async function bookingFlowStepperCase() {
-    document.getElementById('closeBookingConfirmButton')?.click();
-    document.getElementById('closeAppointmentButton')?.click();
-    const flow = await waitFor(() => document.querySelector('[data-booking-flow]'), 2500);
-    const steps = Array.from(flow?.querySelectorAll('[data-booking-flow-step]') || []);
-    const actual = {
-      stepCount: steps.length,
-      initialStep: String(flow?.dataset.currentStep || ''),
-      openedStep: '',
-      serviceStep: '',
-      slotStep: '',
-      restoredStep: ''
+    const stepper=document.querySelector('[data-booking-flow], .booking-flow-step');
+    const toggle=document.getElementById('bookingAccessibleToggle');
+    const name=document.getElementById('memberName');
+    const calendar=document.getElementById('calendarGrid');
+    const form=document.getElementById('bookingForm');
+    const actual={
+      stepperRemoved:!stepper,
+      headerAction:Boolean(toggle&&name&&toggle.previousElementSibling===name&&toggle.closest('#bookingView .topbar')),
+      calendarPresent:Boolean(calendar),
+      bookingFormPreserved:Boolean(form)
     };
-    if (!flow || steps.length !== 4) {
-      return fail('預約 stepper 未完整載入四個階段。', { stepCount: 4 }, actual);
-    }
-
-    try {
-      const panel = await openBookingForSafeDate();
-      actual.openedStep = String(flow.dataset.currentStep || '');
-      const add = chooseNormalServiceButton(panel);
-      if (!add) return skip('目前沒有可供 stepper E2E 使用的一般預約項目。', { normalService: true }, { normalService: false });
-      add.click();
-      await waitFor(() => flow.dataset.currentStep === '3', 1800);
-      actual.serviceStep = String(flow.dataset.currentStep || '');
-      const slot = await chooseAvailableSlot();
-      if (!slot) return skip('目前沒有可供 stepper E2E 使用的安全時段。', { availableSlot: true }, { availableSlot: false });
-      slot.click();
-      await waitFor(() => flow.dataset.currentStep === '4', 1200);
-      actual.slotStep = String(flow.dataset.currentStep || '');
-    } finally {
-      document.querySelectorAll('#selectedServiceList .selected-service-remove').forEach((button) => button.click());
-      document.getElementById('closeAppointmentButton')?.click();
-      try { await waitFor(() => flow.dataset.currentStep === '1', 1200); } catch {}
-      actual.restoredStep = String(flow.dataset.currentStep || '');
-    }
-
-    const ok = actual.openedStep === '2' && actual.serviceStep === '3' && actual.slotStep === '4' && actual.restoredStep === '1';
-    return ok
-      ? pass('預約 stepper 會依日期、項目、時段與關閉狀態依序更新。', {
-          openedStep: '2', serviceStep: '3', slotStep: '4', restoredStep: '1'
-        }, actual)
-      : fail('預約 stepper 與實際表單狀態不同步。', {
-          openedStep: '2', serviceStep: '3', slotStep: '4', restoredStep: '1'
-        }, actual);
+    return Object.values(actual).every(Boolean)
+      ? pass('四步驟指示列已移除，保留日曆、表單及名稱旁快照入口。',{allChecks:true},actual)
+      : fail('四步驟指示列仍顯示或重要預約入口遺失。',{allChecks:true},actual);
   }
 
   function featureContractCoverageCase() {
@@ -3240,7 +3210,7 @@
         ['appointmentDialog', '#appointmentPanel'],
         ['bookingConfirmDialog', '#bookingConfirmModal'],
         ['bookingHistory', '#bookingList'],
-        ['bookingFlow', '[data-booking-flow]'],
+        ['bookingModeEntry', '#bookingView .topbar #bookingAccessibleToggle'],
         ['bookingBenefits', '#bookingBenefits'],
         ['bookingReceipt', '#bookingReceiptModal']
       ]
@@ -3871,7 +3841,7 @@
     try {
       if (!original) toggle.click();
       actual.enabled = toggle.getAttribute('aria-pressed') === 'true' && !panel.classList.contains('hidden');
-      try { actual.preferenceSaved = Boolean(preferenceKey) && localStorage.getItem(preferenceKey) === 'accessible'; } catch (_) { actual.preferenceSaved = true; }
+      try { actual.preferenceUnchanged = !preferenceKey || localStorage.getItem(preferenceKey) === preference; } catch (_) { actual.preferenceUnchanged = true; }
       await syncBookingBenefitsForE2E();
       await window.BookingReceipts?.refresh?.();
       const items = window.BookingBenefits?.getItems?.() || [];
@@ -3887,7 +3857,7 @@
     } finally {
       if ((toggle.getAttribute('aria-pressed') === 'true') !== original) toggle.click();
       actual.restored = (toggle.getAttribute('aria-pressed') === 'true') === original;
-      try { if (preferenceKey && preference === null) localStorage.removeItem(preferenceKey); else if (preferenceKey && preference !== undefined) localStorage.setItem(preferenceKey, preference); } catch (_) {}
+      // The mode switch is ephemeral and must not change saved legacy preferences.
     }
     return Object.values(actual).every(Boolean)
       ? pass('快照模式可切換、顯示可用票券與真實登記狀態，完成後還原偏好。', { allChecks:true, physicalCamera:'device acceptance' }, actual)

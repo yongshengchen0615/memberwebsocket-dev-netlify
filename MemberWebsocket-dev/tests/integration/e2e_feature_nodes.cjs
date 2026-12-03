@@ -32,7 +32,7 @@ test('phone node executes the production normalizer and catches a backend that a
   }finally{w.close();}
 });
 
-test('accessible node drives production mode UI and restores each member preference',async()=>{
+test('accessible node is opt-in without restoring legacy preferences',async()=>{
   const preferenceKey='booking-mode:v2:test:feature-node';
   for(const preference of [null,'general','accessible']) {
     const d=dom('booking'),w=d.window;
@@ -50,7 +50,7 @@ test('accessible node drives production mode UI and restores each member prefere
       assert.equal(result.status,'passed',JSON.stringify(result));
       assert.equal(w.localStorage.getItem(preferenceKey),preference);
       assert.equal(cameraCalls,0);
-      assert.equal(w.document.getElementById('bookingAccessibleToggle').getAttribute('aria-pressed'),String(preference==='accessible'));
+      assert.equal(w.document.getElementById('bookingAccessibleToggle').getAttribute('aria-pressed'),'false');
     }finally{w.close();}
   }
 });

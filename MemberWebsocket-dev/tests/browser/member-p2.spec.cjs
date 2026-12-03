@@ -26,11 +26,11 @@ test.beforeEach(async({page})=>page.route('https://**',r=>r.abort()));
 for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light'],[1280,'dark']])test('tour '+surface+' '+width+' '+theme+' target stays clear and opt-out survives replay',async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  await page.goto(base+'/'+surface+'/');
- await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'.booking-accessible-switch')).toBeVisible();
+ await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();
  await expect(page.locator('#memberTourDialog')).toBeHidden();
  await page.locator('#openMemberTour').evaluate(button => button.click());
  await expect(page.locator('#memberTourDialog')).toBeVisible();
- const target=surface==='event'?'#eventList .event-ticket button':'.booking-accessible-switch';
+ const target=surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle';
  for(let i=0;i<(surface==='event'?2:1);i++)await page.locator('#memberTourNext').click();
  await expect(page.locator('#memberTourTitle')).toContainText(surface==='event'?'查看並使用':'操作模式');
  await expect.poll(async()=>page.evaluate(target=>{const a=document.querySelector(target).getBoundingClientRect(),b=document.getElementById('memberTourDialog').getBoundingClientRect();return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));},target)).toBe(0);
