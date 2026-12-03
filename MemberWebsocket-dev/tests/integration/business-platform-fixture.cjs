@@ -47,9 +47,26 @@ module.exports=async(options={})=>{
  const rpc=async(name,params={})=>{
   if(!/^(platform_[a-z0-9_]+|consume_api_rate_limit)$/.test(name))throw Error('Unknown RPC '+name);
   try{
-   const entries=Object.entries(params),sql=`select public.${name}(${entries.map(([key],i)=>key+'=>$'+(i+1)).join(',')}) result`;
+   const entries=Object.entries(params),returnsTable=['platform_root_admin_line_assignments','platform_root_notification_recipient_logins'].includes(name);
+   const args=entries.map(([key],i)=>key+'=>
+  }catch(error){rpc.lastError=error;return{data:null,error};}
+ };
+ const {createPlatformHandler}=await shared('platform-handler.mjs'),{verifyPlatformIdToken,verifyMerchantAdminIdToken}=await shared('platform-auth.mjs');
+ const provider=(channel)=>async(_url,options)=>{
+  const token=options.body.get('id_token'),sub=token==='root'?h.root:token==='manager'?'U'+'2'.repeat(32):'';
+  return new Response(JSON.stringify({sub,aud:channel,name:token==='manager'?'商家管理員':'總管理員',iss:'https://access.line.me',iat:Math.floor(Date.now()/1000)-10,exp:Math.floor(Date.now()/1000)+300}),{status:sub?200:400});
+ };
+ const handler=createPlatformHandler({db:{rpc},allowedOrigins,encryptionKey:()=>key,publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',fetchImpl:async url=>{
+  if(url!=='https://api.line.me/v2/oauth/verify')throw Error('UNEXPECTED_LINE_PROVIDER_CALL');
+  return new Response(JSON.stringify({client_id:'2010123456',expires_in:3600}));
+ },verifyIdentity:idToken=>verifyPlatformIdToken({idToken,fetchImpl:provider('2012065297')}),verifyApplicantIdentity:(idToken,channel)=>verifyMerchantAdminIdToken({idToken,fetchImpl:provider(channel||'2010791619')},channel||'2010791619'),trustedAdminChannelId:async()=> '2010791619'});
+ const call=async(body,token='root')=>{const res=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...body,idToken:token})}));return{status:res.status,body:await res.json()};};
+ return{...h,rpc,allowedOrigins,handler,call};
+};
++(i+1)).join(',');
+   const sql=returnsTable?`select * from public.${name}(${args})`:`select public.${name}(${args}) result`;
    const rows=await h.db.transaction(async tx=>{await tx.exec('set local role service_role');return(await tx.query(sql,entries.map(([,value])=>value))).rows;});
-   return{data:['platform_list_tenants','platform_list_applications','platform_list_access_requests','platform_list_admin_qualifications','platform_my_merchant_applications','platform_active_businesses','platform_root_admin_line_assignments','platform_root_notification_recipient_logins'].includes(name)?rows.map(r=>r.result):rows[0]?.result,error:null};
+   return{data:returnsTable?rows:['platform_list_tenants','platform_list_applications','platform_list_access_requests','platform_list_admin_qualifications','platform_my_merchant_applications','platform_active_businesses'].includes(name)?rows.map(r=>r.result):rows[0]?.result,error:null};
   }catch(error){rpc.lastError=error;return{data:null,error};}
  };
  const {createPlatformHandler}=await shared('platform-handler.mjs'),{verifyPlatformIdToken,verifyMerchantAdminIdToken}=await shared('platform-auth.mjs');
