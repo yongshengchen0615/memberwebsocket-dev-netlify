@@ -326,6 +326,7 @@
         if (item?.kind !== kind) return false;
         if (kind === 'calendar') return true; // Activities are display-only.
         if (item.selectable !== true || !ticketRequirementMet(item)) return false;
+        if (!String(item.selectionId || '') && !(kind === 'event' && item.claimRequired === true && String(item.id || ''))) return false;
         const selectionId = String(item.selectionId || '');
         const isSelected = Boolean(selectionId && selected.has(keyFor(kind, selectionId)));
         if (kind === 'points') {
@@ -494,7 +495,7 @@
       eventTicketMaxPerDay = nextEventLimit;
       pointTicketMaxPerRedemption = nextPointLimit;
       if (changed || selectionChanged) render(nextItems);
-      else updateReadyMessage(renderedItems.length);
+      else updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);
       if (selectionChanged) emitSelectionChange();
     } catch (_) {
       if (current !== sequence || disposed) return;
