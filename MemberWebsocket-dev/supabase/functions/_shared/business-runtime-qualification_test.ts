@@ -97,7 +97,7 @@ Deno.test('AC-634-011: root-reviewed operator is admitted only to explicitly gra
  assert(reached===1,'denied membership operation must not reach handler');
  f.operatorScope=null;
  const denied=await handle(booking);
- assert(denied.status===403,'revoked operator must be denied');
+ assert(denied.status===403,'revoked operator must be denied (received '+denied.status+' with '+JSON.stringify(await denied.clone().json())+')');
  assert((await denied.json()).error.code==='BUSINESS_ADMIN_REQUIRED','notification-only request is not operator access');
  assert(reached===1,'revoked operator reached handler');
 }));
