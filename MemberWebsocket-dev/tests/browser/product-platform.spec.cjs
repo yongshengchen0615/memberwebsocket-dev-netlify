@@ -263,7 +263,7 @@ for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('A
    expect(await page.evaluate(()=>document.documentElement.dataset.memberAdminReady)).toBeUndefined();
    await page.locator('[data-admin-settings-recovery]').click();
    await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
-   await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId]')).toBeVisible();
+   await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId], #merchantCentralSharedLineSettings [name=adminChannelId]')).toHaveCount(0);
    expect(actions).toContain('platform.application.bootstrap');expect(errors).toEqual([]);
    return;
   }
@@ -391,7 +391,7 @@ test('ADMIN_EXTERNAL_CALLBACK_FAILED — rejected or missing session stops witho
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
-test('PLATFORM_MANAGER_SETUP — approved admin can configure own LINE but cannot edit feature grants',async({page})=>{
+test('PLATFORM_MANAGER_SETUP — root-owned LINE cannot be edited by merchant, while feature grants remain root-only',async({page})=>{
  const h=await setup(page,'manager',{entry:'admin'});try{
   await submitMerchantApplication(page);
   await expect(page.locator('#applicationProgress')).toContainText('等待總管理員審核');
@@ -411,28 +411,19 @@ test('PLATFORM_MANAGER_SETUP — approved admin can configure own LINE but canno
   await expect(page.locator('#merchantFeatureNav [data-line-feature="events"]')).toHaveCount(0);
   await expect(page.locator('#merchantFeatureNav')).toBeVisible();
   await expect(page.locator('#adminView .surface-nav')).toBeHidden();
-  for(const k of ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId'])
-    await page.locator('#merchantLineForm [name="'+k+'"]').fill(h.tenant.line[k]);
-  for(const [k,v] of Object.entries(h.tenant.credentials))
-    await page.locator('#merchantLineForm [name="'+k+'"]').fill(v);
+  for(const k of ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId'])await page.locator('#merchantLineForm [name="'+k+'"]').fill(h.tenant.line[k]);
+  for(const [k,v] of Object.entries(h.tenant.credentials))await page.locator('#merchantLineForm [name="'+k+'"]').fill(v);
   await page.getByRole('button',{name:'儲存此頁 LINE 設定'}).click();
-  await expect(page.locator('#merchantMessage')).toContainText('已安全儲存');
-  let partial=(await h.db.query("select line_config from platform_private.tenants ")).rows[0];
-  expect(partial.line_config.memberLiffId).toBe('');
-  await page.locator('#merchantFeatureNav [data-line-feature="membership"]').click();
-  await expect(page.locator('[data-merchant-panel="membership"]')).toBeVisible();
-  await page.locator('#merchantLineForm [name="memberLiffId"]').fill(h.tenant.line.memberLiffId);
-  await page.getByRole('button',{name:'儲存此頁 LINE 設定'}).click();
-  await expect(page.locator('#merchantMessage')).toContainText('已安全儲存');
+  await expect(page.locator('#merchantMessage')).toContainText('管理端登入由總管理員設定');
+  const partial=(await h.db.query('select line_config,credentials_configured,version from platform_private.tenants')).rows[0];
+  expect(partial.line_config).toEqual({});expect(partial.credentials_configured).toBe(false);expect(partial.version).toBe(1);
   await page.reload();
   await expect(page.locator('#merchantFeatureNav [data-line-feature="booking"]')).toHaveCount(0);
   const tenant=(await h.db.query('select features,credentials_configured,status,owner_line_user_id from platform_private.tenants where id=$1',[result.body.data.tenant.id])).rows[0];
-  expect(tenant).toBeDefined();
   expect(tenant.owner_line_user_id).toBe(app.applicantLineUserId);
   expect(tenant.features.booking).toBe(false);
-  expect(tenant.credentials_configured).toBe(true);
+  expect(tenant.credentials_configured).toBe(false);
   expect(tenant.status).toBe('pending_provisioning');
-  await expect(page.locator('#merchantLineForm [name="memberLiffId"]')).toHaveValue(h.tenant.line.memberLiffId);
   const current=(await h.call({action:'platform.application.bootstrap'},'manager')).body.data.tenant;
   const reduced=await h.call({action:'platform.tenant.features.save',tenantId:current.id,expectedVersion:current.version,requestId:crypto.randomUUID(),features:{...current.features,membership:false,booking:true}});
   expect(reduced.status).toBe(200);
