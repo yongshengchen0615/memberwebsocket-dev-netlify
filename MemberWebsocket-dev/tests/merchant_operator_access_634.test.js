@@ -53,9 +53,11 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  const root=handler.indexOf('platform_is_super_admin'),review=handler.indexOf("if(body.action==='platform.root.merchant-operator.review')");
  assert.ok(root>=0&&review>root);
  assert.match(handler,/platform_root_review_merchant_operator/);
+ assert.match(handler,/integrations','testing','usage/);
  const ui=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
  assert.match(ui,/tenantFeatures\?\.\[key\]!==true/);
  assert.match(ui,/expectedVersion:item.version/);
+ for(const label of ['整合服務','測試','使用紀錄'])assert.ok(ui.includes(label));
  const request=fs.readFileSync(path.join(base,'admin/merchant-admin-request.js'),'utf8');
  assert.match(request,/\['operator_admin','owner'\]\.includes\(data\.data\?\.role\)/);
  const admin=fs.readFileSync(path.join(base,'admin/app.js'),'utf8');
