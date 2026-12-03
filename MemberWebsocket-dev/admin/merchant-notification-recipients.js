@@ -23,7 +23,7 @@ function panelFor({root,tenant,request}){
  panel.dataset.merchantRecipientBinding='true';
  const heading=create('div','','business-shared-section-heading');
  heading.append(create('span','03','business-shared-step'),create('div','管理員身分授權與通知收件者綁定','business-shared-section-title'));
- const intro=create('p','每位管理員只需完成一次通知 LINE 驗證。按「開始綁定」，驗證後回到管理端即自動完成；首次設定或更換通知官方帳號時，才需展開進階設定。','business-shared-description');
+ const intro=create('p','管理端登入、通知 Channel 與通知驗證 LIFF 都由總管理員設定。每位一般管理員只需綁定自己的 LINE 收件者，完成後即可傳送測試通知。','business-shared-description');
  const channel=create('strong',route.channelId);
  const accountInfo=create('p','目前通知 Messaging API Channel：','business-line-summary');accountInfo.append(channel);
  const configForm=create('form');configForm.noValidate=true;configForm.dataset.recipientLoginConfig='true';
@@ -69,7 +69,10 @@ function panelFor({root,tenant,request}){
  const adminList=create('div');adminList.dataset.merchantAdminList='true';
  const grantStatus=create('p','','business-shared-feedback');grantStatus.setAttribute('role','status');
  inviteSection.append(adminDescription,requestLink,adminList,grantStatus);
- panel.append(heading,intro,accountInfo,status,countdown,actions,advanced,inviteSection);
+ // Administrator configuration and other users' grants are root-owned. Keep
+ // the existing form objects detached for state compatibility, but never expose
+ // their editable controls or invitation actions in the merchant UI.
+ panel.append(heading,intro,accountInfo,status,countdown,actions);
  const footer=root.querySelector('[data-shared-actions]');root.insertBefore(panel,footer||null);
  current={root,tenant,tenantId:tenant.id,channelId:route.channelId,request,panel,channel,loginCh,loginId,save,configStatus,
   status,start,finish,revoke,reload,link,countdown,advanced,advancedAutoSet:false,grantStatus,adminList,endpointLabel,endpointCode,copyEndpoint,loaded:false,config:null,busy:false,
@@ -152,17 +155,17 @@ async function refresh(force=false,epoch=generation){
   if(!active(epoch))return;
   s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
   updateEndpoint(s);
-  if(!s.advancedAutoSet){s.advanced.open=!result.configured;s.advancedAutoSet=true;}
+  if(!s.advancedAutoSet){s.advanced.open=false;s.advancedAutoSet=true;}
   if(result.bound && !readChallenge(s)){s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
   else if(result.bound && readChallenge(s)){s.status.textContent='原通知 LINE 仍有效；新通知帳號驗證完成後，返回此頁會自動取代舊綁定。';}
   else if(readChallenge(s)){s.status.textContent='LINE 驗證進行中。完成 LINE 頁面驗證後，回到管理端會自動完成綁定。';}
-  else if(!result.configured){s.status.textContent='首次使用請先完成下方的通知 LINE 登入與 LIFF 設定，儲存後即可一鍵綁定。';}
+  else if(!result.configured){s.status.textContent='總管理員尚未完成通知驗證 LIFF 設定；請聯絡總管理員。';}
   else{s.status.textContent='尚未綁定通知 LINE。按「開始綁定通知 LINE」，完成驗證後會自動綁定。';}
   s.configStatus.textContent=result.configured?'通知用 LIFF 已儲存在商家獨立設定。':'尚未設定此商家的通知專用 LIFF。';
    s.finish.hidden=!readChallenge(s);
   if(!readChallenge(s))s.link.hidden=true;
   updateCountdown(s);
-  void loadAdmins(epoch);
+  // No merchant-side administrator grant editor or recipient LIFF settings.
  }catch(e){if(active(epoch))s.status.textContent='無法查詢收件者狀態：'+errorText(e);}
  finally{if(active(epoch)){locked(s,false);if(readChallenge(s))scheduleCheck(epoch,1200);}}
 }

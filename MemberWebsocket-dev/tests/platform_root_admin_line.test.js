@@ -8,6 +8,7 @@ async function makeFixture({root=false,applicant=false}={}){
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_is_super_admin')return {data:root};
    if(name==='platform_root_admin_line_assignments')return {data:[]};
+   if(name==='platform_root_notification_recipient_logins')return {data:[]};
    if(name==='platform_list_tenants')return {data:[]};
    return {error:{message:'unexpected RPC: '+name}};
  }};
@@ -54,14 +55,15 @@ test('AC-004: malformed root setup rejected before credential or data access',as
  }
  assert.ok(!f.calls.some(c=>c.name==='platform_list_tenants'));
 });
-test('AC-005: merchant cannot submit invalid LIFF IDs for a staged Login Channel',async()=>{
+test('AC-005: merchant cannot submit any staged admin LIFF configuration, even valid-shaped values',async()=>{
  const f=await makeFixture();
  for(const adminLiffId of ['invalid','https://example.org','2012345678-no valid']) {
   const res=await f.call('platform.assigned-liff.confirm',{
    requestId:'00000000-0000-4000-8000-000000000002',
    expectedVersion:1,adminLiffId
   });
-  assert.equal(res.status,400);
+  assert.equal(res.status,403);
+  assert.equal(res.body.error?.code,'PLATFORM_ROOT_LINE_MANAGED');
  }
  assert.ok(!f.calls.some(c=>c.name==='platform_confirm_assigned_admin_liff'));
 });

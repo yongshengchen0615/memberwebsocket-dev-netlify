@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const database=require('./database.cjs'),fixture=require('../business-platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),staff='U'+'4'.repeat(32),channel='2010999999';
 test('PostgreSQL frontdesk: two physical writers, revoke ordering, idempotency, rollback and backup restore',async()=>{
- const h=await fixture(await database());try{
+ const h=await fixture({...(await database()),beforeWebhookMigration:true});try{
   const t=await h.approve(owner,'desk-pg'),s=t.runtime_schema;
   for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql','20261118190000_frontdesk_safeupdate_projection.sql'])await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../../supabase/migrations',name),'utf8'));
   const query='select public.platform_frontdesk_request($1,$2,$3,$4,$5,$6) result',adminQuery='select public.platform_frontdesk_admin($1,$2,$3,$4,$5) result',issued=new Date(Date.now()+1000).toISOString();
@@ -35,7 +35,7 @@ test('PostgreSQL frontdesk: two physical writers, revoke ordering, idempotency, 
 
 
 test('PostgreSQL frontdesk LINE history: scoped booking is found beyond 30 entries, actor-bound and read only',async()=>{
- const h=await fixture(await database());try{
+ const h=await fixture({...(await database()),beforeWebhookMigration:true});try{
   const t=await h.approve(owner,'desk-history-pg'),s=t.runtime_schema;
   // Provision the independent grant exactly as the forward migrations require.
   // The test-only fixture predates the frontdesk grant; never modify production data.

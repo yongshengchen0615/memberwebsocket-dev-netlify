@@ -69,7 +69,7 @@ test('#144 real receiver commits signed events exactly once; forged destination/
 
 test('#158 real signed shared-channel receiver stores only verified membership observations without business effects',async()=>{
  const h=await setup();try{
-  const saved=await h.call({action:'platform.line.save',business:h.tenant.slug,feature:'membership',line:{...require('./fixtures/line-webhook-cases.cjs').line,bookingLiffId:undefined,memberLiffId:'2010787602-member'},credentials:{channelAccessToken:'synthetic-webhook-api-token-123456789',channelSecret:'a'.repeat(32)},expectedVersion:2,requestId:crypto.randomUUID()},'manager');
+  const saved=await h.call({action:'platform.line.save',business:h.tenant.slug,feature:'membership',line:{...require('./fixtures/line-webhook-cases.cjs').line,adminChannelId:'',adminLiffId:'',bookingLiffId:undefined,memberLiffId:'2010787602-member'},credentials:{channelAccessToken:'synthetic-webhook-api-token-123456789',channelSecret:'a'.repeat(32)},expectedVersion:2,requestId:crypto.randomUUID()},'manager');
   assert.equal(saved.status,200,JSON.stringify(saved));
   for(const feature of ['booking','membership'])assert.equal((await h.request('platform.webhook.check',{feature})).status,200);
   const {createLineWebhookHandler}=await import('../../supabase/functions/_shared/line-webhook.mjs');

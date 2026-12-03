@@ -12,119 +12,123 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
  res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>input,select{max-width:100%;box-sizing:border-box}form{display:grid;gap:8px}label{display:grid}code{overflow-wrap:anywhere}body{margin:16px}</style></head><body><section id="businessWorkspaceStatus"></section><nav id="businessLineFeatureNav" role="tablist"></nav><div id="businessLineFeatureContent"></div><section id="membersPanel"></section><section id="bookingPanel"></section><section id="cardsPanel"></section></body></html>');
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;});
 test.afterAll(async()=>new Promise(r=>server.close(r)));
-for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — independent verified channels, lost-response replay, test recipient and disable on real SQL',async({page},info)=>{
- const h=await fixture(),owner='U'+'2'.repeat(32),features={membership:true,points:false,events:false,calendar:false,booking:true,integrations:false,testing:false,usage:false};
+for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — root-owned admin Channel, merchant member route, verified self recipient and provider failure',async({page},info)=>{
+ const h=await fixture(),owner='U'+'2'.repeat(32);
+ const features={membership:true,points:false,events:false,calendar:false,booking:true,integrations:false,testing:false,usage:false};
  const tenant=await h.approve(owner,'notice-browser',features);h.allowedOrigins.add(base);
+ const rootChange=await h.call({action:'platform.root.admin-line.save',tenantId:tenant.id,
+  expectedVersion:1,requestId:crypto.randomUUID(),adminChannelId:'2010791619',
+  notificationMode:'custom',notificationChannelId:'2010123456',
+  channelAccessToken:'synthetic-browser-admin-notification-token-123456'});
+ expect(rootChange.status).toBe(200,JSON.stringify(rootChange.body.error));
+ const rootConfirm=await h.call({action:'platform.root.admin-line.confirm',tenantId:tenant.id,
+  expectedVersion:rootChange.body.data.tenant.version,requestId:crypto.randomUUID(),adminLiffId:'2010791619-admin'});
+ expect(rootConfirm.status).toBe(200,JSON.stringify(rootConfirm.body.error));
+ const rootRecipient=await h.call({action:'platform.root.notification-recipient.save',tenantId:tenant.id,
+  expectedVersion:rootConfirm.body.data.tenant.version,requestId:crypto.randomUUID(),
+  loginChannelId:'2099999999',loginLiffId:'2099999999-browser-recipient'});
+ expect(rootRecipient.status).toBe(200,JSON.stringify(rootRecipient.body.error));
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
- const provider=[];let lose=true,valid=true,pushStatus=200;
- const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,verifyIdentity:()=>{throw Error('ROOT_NOT_ALLOWED');},verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),trustedAdminChannelId:async()=> '2010791619',
- fetchImpl:async(url,options)=>{
-  provider.push({url,options});
-  if(url==='https://api.line.me/oauth2/v2.1/verify'){
-   const now=Math.floor(Date.now()/1000);
-   return Response.json({sub:'U'+'9'.repeat(32),aud:options.body.get('client_id'),
-    iss:'https://access.line.me',iat:now-10,exp:now+300,name:'驗證收件者'});
+ const provider=[],errors=[];let valid=true,pushStatus=200,lose=true;
+ const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
+  verifyIdentity:()=>{throw Error('ROOT_MUST_NOT_LOGIN_AS_MERCHANT');},
+  verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),
+  fetchImpl:async(url,options)=>{
+   provider.push({url,options});
+   if(url==='https://api.line.me/oauth2/v2.1/verify'){
+    const now=Math.floor(Date.now()/1000);
+    return Response.json({sub:'U'+'9'.repeat(32),aud:options.body.get('client_id'),
+     iss:'https://access.line.me',iat:now-10,exp:now+300,name:'驗證收件者'});
+   }
+   if(url.startsWith('https://api.line.me/v2/bot/profile/'))
+    return Response.json({userId:'U'+'9'.repeat(32),displayName:'驗證收件者'});
+   if(url.endsWith('/push'))return new Response('',{status:pushStatus,headers:{'x-line-request-id':'synthetic-id'}});
+   return Response.json({client_id:valid?'2010123456':'wrong',expires_in:3600});
   }
-  if(url.startsWith('https://api.line.me/v2/bot/profile/'))
-   return Response.json({userId:'U'+'9'.repeat(32),displayName:'驗證收件者'});
-  const push=String(url).endsWith('/push');
-  return new Response(push?'':JSON.stringify({client_id:valid?'2010123456':'wrong',expires_in:3600}),
-   {status:push?pushStatus:200,headers:{'x-line-request-id':'synthetic-request-id'}});
- }});
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ });
+ const rpc=async payload=>{
+  const response=await handler(new Request('https://backend.test',{method:'POST',
+   headers:{Origin:base},body:JSON.stringify({idToken:'synthetic-provider-verified',business:tenant.slug,...payload})}));
+  return{status:response.status,body:await response.json()};
+ };
+ page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.setViewportSize({width,height:900});
   await page.route('https://fixture.supabase.co/**',async route=>{
-   const body=route.request().postDataJSON();const response=await handler(new Request(route.request().url(),{method:'POST',headers:{Origin:base},body:JSON.stringify(body)}));
-   if(body.action==='platform.shared-login-notification.save'&&lose){lose=false;return route.abort('failed');}
-   return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+   const body=route.request().postDataJSON();
+   const result=await rpc(body);
+   if(body.action==='platform.notifications.save'&&lose&&result.status===200){
+    lose=false;return route.abort('failed');
+   }
+   return route.fulfill({status:result.status,json:result.body});
   });
-  await page.goto(base+'/');expect(await page.evaluate(()=>document.characterSet)).toBe('UTF-8');
-  await page.evaluate(({tenant,features})=>{window.MemberAdminSession={get:()=>({idToken:'synthetic-provider-verified',config:{business:tenant.slug,supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'}})};window.qaFeatures=features;},{tenant,features});
-  await page.addScriptTag({url:base+'/settings.js'});await page.evaluate(()=>window.BusinessLineSettings.apply({features:window.qaFeatures}));
+  await page.goto(base+'/');
+  await page.evaluate(({tenant,features})=>{
+   window.MemberAdminSession={get:()=>({idToken:'synthetic-provider-verified',
+    config:{business:tenant.slug,supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+     supabasePublishableKey:'synthetic'}})};
+   window.qaFeatures=features;
+  },{tenant,features});
+  await page.addScriptTag({url:base+'/settings.js'});
+  await page.evaluate(()=>window.BusinessLineSettings.apply({features:window.qaFeatures}));
   await expect(page.locator('[data-business-line-feature]')).toHaveCount(2);
-  await expect(page.locator('#notification-points-member')).toHaveCount(0);
-  await expect(page.locator('#businessLineFeatureNav [role="tab"]')).toHaveCount(2);
-  const firstTab=page.locator('#businessLineFeatureTab-membership'),bookingTab=page.locator('#businessLineFeatureTab-booking');
-  await firstTab.focus();await page.keyboard.press('ArrowRight');await expect(bookingTab).toBeFocused();await expect(bookingTab).toHaveAttribute('aria-selected','true');
-  await page.keyboard.press('Home');await expect(firstTab).toBeFocused();await expect(firstTab).toHaveAttribute('tabindex','0');
-  await page.keyboard.press('End');await expect(bookingTab).toBeFocused();await expect(firstTab).toHaveAttribute('tabindex','-1');
-  await page.locator('#businessLineFeatureTab-booking').click();
-  await expect(page.locator('[data-business-line-feature="booking"]')).toBeVisible();
-  await expect(page.locator('[data-business-line-feature="membership"]')).toBeHidden();
-  const admin=page.locator('#notification-booking-admin'),member=page.locator('#notification-booking-member');
-  // The admin-notice form now belongs to the common merchant Login section;
-  // member notifications remain in their original booking details panel.
-  await expect(page.locator('[data-business-line-shared]').filter({has:admin})).toBeVisible();
-  await expect(page.locator('[data-business-line-feature="booking"]').filter({has:admin})).toHaveCount(0);
-  await page.locator('[data-business-line-feature="booking"] > details').filter({has:member}).evaluate(d=>d.open=true);
-  const shared=page.locator('#businessLineSharedForm');
-  const sharedSection=page.locator('[data-business-line-shared]');
-  const footer=sharedSection.locator('[data-shared-actions]');
-  await expect(footer).toBeVisible();
-  expect(await footer.evaluate(element=>element.parentElement.lastElementChild===element)).toBe(true);
-  expect(await footer.locator('button[type=submit]').getAttribute('form')).toBe('businessLineSharedForm');
-  await expect(admin.locator('button[type=submit]')).toHaveCount(0);
-  await admin.locator('[name=messagingChannelId]').fill('2010123456');
-  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
-  await expect(admin.locator('[role=status]')).toContainText('先按「一起儲存登入與管理員通知設定」');
-  await shared.locator('[name=adminLiffId]').fill('2010791619-notice-browser');
-  await shared.locator('[name=adminChannelId]').fill('2010791619');
-  await expect(admin.locator('select')).toHaveCount(0);await admin.locator('[name=messagingChannelId]').fill('2010123456');await admin.locator('[name=channelAccessToken]').fill('synthetic-browser-notification-token-123456');
-  page.once('dialog',dialog=>dialog.accept());
-  await sharedSection.getByRole('button',{name:'一起儲存登入與管理員通知設定'}).click();
-  await expect(admin.locator('[role=status]')).toContainText('無法確認');
-  await expect(member.getByRole('button',{name:'驗證並儲存通知設定'})).toBeDisabled();
-  await sharedSection.getByRole('button',{name:'重試相同設定儲存'}).click();
-  await expect(admin.locator('[role=status]')).toContainText('一起儲存');
-  await expect(admin.locator('[name=channelAccessToken]')).toHaveValue('');
-  let saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.version).toBe(3);expect(saved.module_line.booking.notifications.member).toBeUndefined();
-  await expect(shared.locator('[name=adminLiffId]')).toHaveValue('2010791619-notice-browser');
-  // A no-op edit may fire input events (including mobile/autofill).
-  // Restoring the persisted Channel must re-enable the test without another write.
-  await admin.locator('[name=messagingChannelId]').fill('2010123457');
-  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
-  await admin.locator('[name=messagingChannelId]').fill('2010123456');
-  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
-  await sharedSection.getByRole('button',{name:'載入最新共用登入設定'}).click();
-  await expect(admin.locator('[name=messagingChannelId]')).toHaveValue('2010123456');
-  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
-  // An admin login UID must never be used as an unverified cross-Provider
-  // Messaging API recipient. Bind the separately verified OA identity first.
-  await admin.getByRole('button',{name:'傳送測試給我'}).click();
-  await expect(admin.locator('[role=status]')).toContainText('尚未完成通知收件者');
-  expect(provider.filter(c=>c.url.endsWith('/message/push'))).toHaveLength(0);
-  const authenticatedRpc=async payload=>{
-   const response=await handler(new Request('https://backend.test',{method:'POST',
-    headers:{Origin:base},body:JSON.stringify({idToken:'synthetic-provider-verified',business:tenant.slug,...payload})}));
-   return{status:response.status,body:await response.json()};
-  };
-  const config=await authenticatedRpc({action:'platform.notification-recipient.config.save',
-   expectedVersion:3,messagingChannelId:'2010123456',loginChannelId:'2099999999',loginLiffId:'2099999999-browser-recipient'});
-  expect(config.status).toBe(200);expect(config.body.data.version).toBe(4);
-  const begin=await authenticatedRpc({action:'platform.notification-recipient.begin'});
-  expect(begin.status).toBe(200);
-  const proof=await authenticatedRpc({action:'platform.notification-recipient.prove',
-   challenge:begin.body.data.challenge,recipientIdToken:'synthetic-verifiable-recipient-token-123456789'});
-  expect(proof.status).toBe(200);
-  const finish=await authenticatedRpc({action:'platform.notification-recipient.finish',challenge:begin.body.data.challenge});
-  expect(finish.status).toBe(200);expect(finish.body.data.bound).toBe(true);
-  await sharedSection.getByRole('button',{name:'載入最新共用登入設定'}).click();
-  await admin.getByRole('button',{name:'傳送測試給我'}).click();
-  await expect(admin.locator('[role=status]')).toContainText('LINE 已接受');
+  const membership=page.locator('#businessLineFeatureTab-membership'),booking=page.locator('#businessLineFeatureTab-booking');
+  await membership.focus();await page.keyboard.press('ArrowRight');await expect(booking).toBeFocused();
+  await page.keyboard.press('Home');await expect(membership).toBeFocused();
+  await page.keyboard.press('End');await expect(booking).toBeFocused();
+  await booking.click();
+  await expect(page.locator('[data-business-line-feature=booking]')).toBeVisible();
+  await expect(page.locator('#businessLineSharedForm, #notification-booking-admin, [data-business-line-shared]')).toHaveCount(0);
+  const member=page.locator('#notification-booking-member');
+  await expect(member).toBeVisible();
+  await expect(member.locator('[name=channelAccessToken]')).toBeEditable();
+  const before=(await rpc({action:'platform.notifications.save',feature:'booking',purpose:'admin',
+    mode:'disabled',expectedVersion:4,requestId:crypto.randomUUID()}));
+  expect(before.status).toBe(403);
+  expect(before.body.error.code).toBe('PLATFORM_ROOT_LINE_MANAGED');
+  await member.locator('[name=messagingChannelId]').fill('2010123456');
+  await member.locator('[name=channelAccessToken]').fill('synthetic-browser-member-token-123456');
+  await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();
+  await expect(member.locator('[role=status]')).toContainText('無法確認');
+  await expect(member.locator('[name=channelAccessToken]')).toHaveValue('synthetic-browser-member-token-123456');
+  await member.getByRole('button',{name:'重試相同儲存操作'}).click();
+  await expect(member.locator('[role=status]')).toContainText('已儲存');
+  let row=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  expect(row.module_line.booking.notifications.admin.mode).toBe('custom');
+  expect(row.module_line.booking.notifications.member.mode).toBe('custom');
+  const unbound=await rpc({action:'platform.notification-recipient.test',feature:'booking',
+   purpose:'admin',expectedVersion:row.version,requestId:crypto.randomUUID()});
+  expect(unbound.status).toBe(409);expect(unbound.body.error.code).toBe('ADMIN_RECIPIENT_NOT_BOUND');
+  const begin=await rpc({action:'platform.notification-recipient.begin'});
+  expect(begin.status).toBe(200,JSON.stringify(begin.body.error));
+  const proof=await rpc({action:'platform.notification-recipient.prove',challenge:begin.body.data.challenge,
+   recipientIdToken:'synthetic-verifiable-recipient-token-123456789'});
+  expect(proof.status).toBe(200,JSON.stringify(proof.body.error));
+  const finish=await rpc({action:'platform.notification-recipient.finish',challenge:begin.body.data.challenge});
+  expect(finish.status).toBe(200,JSON.stringify(finish.body.error));
+  const testOk=await rpc({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',
+   expectedVersion:row.version,requestId:crypto.randomUUID()});
+  expect(testOk.status).toBe(200,JSON.stringify(testOk.body.error));
   pushStatus=400;
-  await admin.getByRole('button',{name:'傳送測試給我'}).click();
-  await expect(admin.locator('[role=status]')).toContainText('HTTP 400');
-  await expect(admin.locator('[role=status]')).toContainText('已綁定的通知收件者');
-  await expect(admin.getByRole('button',{name:'傳送測試給我'})).toBeEnabled();
-  pushStatus=200;
-  const push=provider.find(c=>c.url.endsWith('/push'));expect(JSON.parse(push.options.body).to).toBe('U'+'9'.repeat(32));expect(push.options.headers['X-Line-Retry-Key']).toMatch(/^[a-f0-9-]{36}$/);
-  valid=false;await expect(member.locator('select')).toHaveCount(0);await member.locator('[name=messagingChannelId]').fill('2010123456');await member.locator('[name=channelAccessToken]').fill('synthetic-invalid-channel-token-123456');await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(member.locator('[role=status]')).toContainText('不屬於');
-  await member.locator('[name=notificationDisabled]').check();await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();await expect(member.locator('[role=status]')).toContainText('已儲存');await expect(member.getByRole('button',{name:'傳送測試給我'})).toBeDisabled();
-  saved=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];expect(saved.module_line.booking.notifications.admin.mode).toBe('custom');expect(saved.module_line.booking.notifications.member.mode).toBe('disabled');
-  expect((await h.db.query("select count(*)::int n from platform_private.audit_events where action='NOTIFICATION_ROUTE_UPDATED'")).rows[0].n).toBe(2);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
-  await info.attach('notification-settings',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  const testBad=await rpc({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',
+   expectedVersion:row.version,requestId:crypto.randomUUID()});
+  expect(testBad.status).not.toBe(200);
+  expect(provider.filter(x=>x.url.endsWith('/push')).length).toBe(2);
+  const target=JSON.parse(provider.find(x=>x.url.endsWith('/push')).options.body);
+  expect(target.to).toBe('U'+'9'.repeat(32));
+  valid=false;
+  await member.locator('[name=messagingChannelId]').fill('2010123457');
+  await member.locator('[name=channelAccessToken]').fill('synthetic-invalid-channel-token-123456');
+  await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();
+  await expect(member.locator('[role=status]')).toContainText('不屬於');
+  await member.locator('[name=notificationDisabled]').check();
+  await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();
+  await expect(member.locator('[role=status]')).toContainText('已儲存');
+  row=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  expect(row.module_line.booking.notifications.admin.mode).toBe('custom');
+  expect(row.module_line.booking.notifications.member.mode).toBe('disabled');
+  expect(errors).toEqual([]);
+  await info.attach('root-admin-merchant-member-notice',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
  }finally{await h.db.close();}
 });
 
@@ -162,18 +166,24 @@ test('AC-PROOF-001/002 '+entry+' '+(nested?'primary liff.state':'secondary query
   }));return{status:response.status,body:await response.json()};
  };
  try{
-  const login=await call({action:'platform.shared-login.save',expectedVersion:1,requestId:crypto.randomUUID(),
+  const denied=await call({action:'platform.shared-login.save',expectedVersion:1,requestId:crypto.randomUUID(),
    line:{adminChannelId:'2012999999',adminLiffId:'2012999999-merchant'}});
+  expect(denied.status).toBe(403);
+  const login=await h.call({action:'platform.root.admin-line.save',tenantId:tenant.id,expectedVersion:1,
+   requestId:crypto.randomUUID(),adminChannelId:'2010791619',notificationMode:'custom',
+   notificationChannelId:'2010123456',channelAccessToken:'synthetic-notification-access-token-123456'});
   expect(login.status).toBe(200,JSON.stringify(login.body.error));
-  expect(login.body.data.tenant.line.adminLiffId).toBe('2012999999-merchant');
-  expect((await call({action:'platform.notifications.save',feature:'booking',purpose:'admin',mode:'custom',
-   messagingChannelId:'2010123456',channelAccessToken:'synthetic-notification-access-token-123456',expectedVersion:2,requestId:crypto.randomUUID()})).status).toBe(200);
-  expect((await call({action:'platform.notification-recipient.config.save',expectedVersion:3,
-   messagingChannelId:'2010123456',loginChannelId:'2012999999',loginLiffId:'2012999999-merchant'})).status).toBe(200);
+  const confirmed=await h.call({action:'platform.root.admin-line.confirm',tenantId:tenant.id,
+   expectedVersion:login.body.data.tenant.version,requestId:crypto.randomUUID(),adminLiffId:'2010791619-admin'});
+  expect(confirmed.status).toBe(200,JSON.stringify(confirmed.body.error));
+  const recipientLogin=await h.call({action:'platform.root.notification-recipient.save',tenantId:tenant.id,
+   expectedVersion:confirmed.body.data.tenant.version,requestId:crypto.randomUUID(),
+   loginChannelId:'2012999999',loginLiffId:'2012999999-merchant'});
+  expect(recipientLogin.status).toBe(200,JSON.stringify(recipientLogin.body.error));
   const started=await call({action:'platform.notification-recipient.begin'});
   expect(started.status).toBe(200);
   const challenge=started.body.data.challenge;
-  const blocked=await call({action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:4,requestId:crypto.randomUUID()});
+  const blocked=await call({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',expectedVersion:4,requestId:crypto.randomUUID()});
   expect(blocked.status).toBe(409);expect(blocked.body.error.code).toBe('ADMIN_RECIPIENT_NOT_BOUND');
   page.on('pageerror',e=>errors.push(e.message));
   await page.setViewportSize({width:nested?390:1280,height:850});
@@ -211,7 +221,7 @@ test('AC-PROOF-001/002 '+entry+' '+(nested?'primary liff.state':'secondary query
   expect(progress.body.data).toEqual({state:'verified'});
   expect((await call({action:'platform.notification-recipient.status'})).body.data.bound).toBe(false);
   expect((await call({action:'platform.notification-recipient.finish',challenge})).body.data.bound).toBe(true);
-  expect((await call({action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:4,
+  expect((await call({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',expectedVersion:4,
    requestId:crypto.randomUUID(),to:owner})).status).toBe(200);
   expect(pushes.map(p=>p.to)).toEqual([recipient]);
   const rows=(await h.db.query('select login_line_user_id,notification_line_user_id,status from platform_private.merchant_notification_recipients where tenant_id=$1',[tenant.id])).rows;

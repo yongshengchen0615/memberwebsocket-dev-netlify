@@ -14,7 +14,7 @@ const text = (value, name, max, required = true) => {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim())) invalid(`${name}格式不正確。`);
   return value.trim();
 };
-export function validateTenant(input, creating = true, { allowIncompleteFeatureLiffs = false, liffFeature = null } = {}) {
+export function validateTenant(input, creating = true, { allowIncompleteFeatureLiffs = false, allowIncompleteAdminLogin = false, liffFeature = null } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('商家資料格式不正確。');
   const allowed = ['name', 'slug', 'ownerLineUserId', 'features', 'line', 'credentials'];
   if (Object.keys(input).some(k => !allowed.includes(k))) invalid('含有不允許修改的欄位。');
@@ -34,10 +34,11 @@ export function validateTenant(input, creating = true, { allowIncompleteFeatureL
   if (!line || typeof line !== 'object' || Array.isArray(line) || Object.keys(line).some(k => !lineKeys.includes(k))) invalid('LINE 設定格式不正確。');
   const normalized = {};
   for (const k of ['adminChannelId','memberChannelId','messagingChannelId']) {
-    normalized[k] = text(line[k] ?? '', k, 30, k !== 'messagingChannelId' || liffFeature === null);
+    normalized[k] = text(line[k] ?? '', k, 30, k === 'adminChannelId'
+      ? !allowIncompleteAdminLogin : (k !== 'messagingChannelId' || liffFeature === null));
     if (normalized[k] && !/^\d{5,30}$/.test(normalized[k])) invalid(`${k} 必須是有效 Channel ID。`);
   }
-  const required = { admin: true, member: !allowIncompleteFeatureLiffs && features.membership, points: !allowIncompleteFeatureLiffs && features.points, event: !allowIncompleteFeatureLiffs && features.events, calendar: !allowIncompleteFeatureLiffs && features.calendar, booking: !allowIncompleteFeatureLiffs && features.booking };
+  const required = { admin: !allowIncompleteAdminLogin, member: !allowIncompleteFeatureLiffs && features.membership, points: !allowIncompleteFeatureLiffs && features.points, event: !allowIncompleteFeatureLiffs && features.events, calendar: !allowIncompleteFeatureLiffs && features.calendar, booking: !allowIncompleteFeatureLiffs && features.booking };
   for (const [surface, needed] of Object.entries(required)) {
     const k = `${surface}LiffId`;
     normalized[k] = text(line[k] ?? '', k, 100, needed || ({membership:'member',points:'points',events:'event',calendar:'calendar',booking:'booking'}[liffFeature] === surface));

@@ -91,24 +91,32 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await memberLine.locator('details').evaluateAll(nodes=>nodes.forEach(x=>x.open=true));
   const fields={memberChannelId:'2010787602',memberLiffId:'2010787602-member'};
   await expect(manager.locator('[data-business-line-shared]')).toHaveCount(0);
-  const noticeEntry=manager.locator('[data-merchant-shared-shortcut] a');
-  await expect(noticeEntry).toHaveText('設定登入與管理員通知');
-  await expect(noticeEntry).toHaveAttribute('href','/admin/?settings=shared&merchant='+row.slug);
+  await expect(manager.locator('[data-merchant-shared-shortcut]')).toHaveCount(0);
+  await expect(manager.locator('[data-merchant-admin-self-notice]')).toHaveCount(1);
+  await expect(manager.locator('[name=adminChannelId], [name=adminLiffId]')).toHaveCount(0);
   // Common login and administrator notification are now root-owned, not
   // something the merchant admin can edit from a shared account form.
   for(const [key,value]of Object.entries(fields))await memberLine.locator('[name="'+key+'"]').fill(value);
   await memberLine.getByRole('button',{name:'儲存會員卡入口設定',exact:true}).click();
-  await expect(memberSection.locator(':scope > [role=status]')).toContainText('管理端登入由總管理員設定');
+  await expect(memberSection.locator(':scope > [role=status]')).toContainText('已儲存');
+  let state=(await h.db.query('select version,line_config,module_line from platform_private.tenants')).rows[0];
+  expect(state.version).toBe(row.version+1);
+  expect(state.line_config.adminChannelId||'').toBe('');
+  expect(state.module_line.membership.line.memberLiffId).toBe(fields.memberLiffId);
   const rootSave=await h.call({action:'platform.root.admin-line.save',
-    tenantId:row.id,expectedVersion:row.version,requestId:crypto.randomUUID(),
+    tenantId:row.id,expectedVersion:state.version,requestId:crypto.randomUUID(),
     adminChannelId:'2010791619',notificationMode:'disabled',notificationChannelId:''},'root');
   expect(rootSave.status,JSON.stringify(rootSave.body.error)).toBe(200);
   const assigned=await h.call({action:'platform.assigned-liff.get',business:row.slug},'manager');
   expect(assigned.status,JSON.stringify(assigned.body.error)).toBe(200);
   expect(assigned.body.data.assignment.loginChannelId).toBe('2010791619');
-  const confirmed=await h.call({action:'platform.assigned-liff.confirm',business:row.slug,
+  const merchantDenied=await h.call({action:'platform.assigned-liff.confirm',business:row.slug,
     expectedVersion:rootSave.body.data.tenant.version,requestId:crypto.randomUUID(),
-    adminLiffId:'2010791619-admin'},'manager');
+    adminLiffId:'2010791619-forged'},'manager');
+  expect(merchantDenied.status).toBe(403);
+  const confirmed=await h.call({action:'platform.root.admin-line.confirm',tenantId:row.id,
+    expectedVersion:rootSave.body.data.tenant.version,requestId:crypto.randomUUID(),
+    adminLiffId:'2010791619-admin'},'root');
   expect(confirmed.status,JSON.stringify(confirmed.body.error)).toBe(200);
   const configured=(await h.db.query('select line_config from platform_private.tenants')).rows[0].line_config;
   expect(configured.adminChannelId).toBe('2010791619');

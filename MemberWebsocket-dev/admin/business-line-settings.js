@@ -28,6 +28,16 @@
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
   const contentNode = () => adapter ? adapter.root.querySelector('[data-line-feature-content]') : find('businessLineFeatureContent');
   const domId = id => (adapter ? 'merchant-' : '') + id;
+  // Feature forms deliberately use noValidate because LIFF URLs are normalized
+  // before validation. Validate explicitly and direct focus to the invalid
+  // visible field, including in standalone merchant settings.
+  const validForm = form => {
+    if(form.checkValidity())return true;
+    const invalid=[...form.elements].find(field=>typeof field.checkValidity==='function'
+      && !field.disabled && !field.checkValidity());
+    invalid?.focus?.();
+    return false;
+  };
   function discard(view) {
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
@@ -39,7 +49,7 @@
     for(const view of views.values())discard(view);views.clear();
     window.MerchantNotificationRecipients?.clear?.();
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
-    document.querySelector('[data-merchant-shared-shortcut]')?.remove();
+    document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
     navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
   }
   function revoke(error) {
@@ -177,126 +187,65 @@
   function renderShared() {
     const container=adapter?.sharedRoot||contentNode();
     if(!container)return;
-    // Merchant operations only contain feature LIFF settings; the central account
-    // page owns shared Login and administrator notification configuration.
-    if(adapter?.centralizedSharedSettings){
-      // Shared Login and administrator notifications are edited in My Merchants.
-      // Keep feature-specific *member* LIFF/notifications; the separate
-      // merchant notice panel owns recipient verification and send-test only.
-      if(shared){shared.section.remove();shared=null;}
-      const adminNotice=views.get('booking')?.routes?.get('admin');
-      if(adminNotice)adminNotice.form.hidden=true;
-      // Keep only a navigation shortcut to the account-level, tenant-scoped
-      // settings. Keep sensitive inputs in the single account-level editor.
-      let shortcut=container.querySelector('[data-merchant-shared-shortcut]');
-      if(!shortcut){
-        shortcut=node('p','','business-line-summary');
-        shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','設定登入與管理員通知');
-        anchor.className='business-shared-entry-link';
-        anchor.dataset.businessSwitch='true';
-        shortcut.append(anchor);
-        container.prepend(shortcut);
-      }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
-      return;
-    }
-    if(!views.size && !adapter?.sharedRoot){shared?.section.remove();shared=null;container.querySelector('[data-merchant-shared-shortcut]')?.remove();return;}
-    // Operational pages link to the authorized account-level settings editor.
-    // Do not duplicate the Login or Token editor in operational pages.
-    if(!adapter && document.getElementById('adminView')){
-      const featureContent=contentNode();
-      if(!featureContent)return;
-      let shortcut=featureContent.querySelector('[data-merchant-shared-shortcut]');
-      if(!shortcut){
-        shortcut=node('p','','business-line-summary');
-        shortcut.dataset.merchantSharedShortcut='true';
-        const anchor=node('a','設定登入與管理員通知');
-        anchor.className='business-shared-entry-link';
-        // The legacy selected-merchant page also links to the unscoped account hub.
-        anchor.dataset.businessSwitch='true';
-        shortcut.append(anchor);
-        featureContent.prepend(shortcut);
-      }
-      shortcut.querySelector('a').href='/admin/?settings=shared&merchant='+encodeURIComponent(tenant.slug);
-      const notice=views.get('booking')?.routes?.get('admin');
-      if(notice)notice.form.hidden=true;
-      return;
-    }
-    if(!shared){
-      const section=node('section','','business-line-settings business-line-shared');
-      section.id=domId('businessLineSharedSection');
-      section.dataset.businessLineShared='true';
-      const introduction=node('header','','business-shared-intro');
-      introduction.append(node('p','商家設定 / LINE','business-shared-eyebrow'),
-        node('h2','共用登入與管理員通知'),
-        node('p','同一商家的登入入口集中管理；已開放預約的商家，也可在下方設定管理員接收通知。修改登入不會切換目前的管理端登入身分。','business-shared-description'));
-      section.append(introduction);
-      const form=node('form');
-      form.id=domId('businessLineSharedForm');form.noValidate=true;
-      const loginHeader=node('div','','business-shared-section-heading');
-      loginHeader.append(node('span','01','business-shared-step'),node('div','登入入口設定','business-shared-section-title'));
-      form.append(loginHeader);
-      const loginFields=node('div','','business-shared-login-fields');loginFields.id=form.id+'-fields';
-      addField(loginFields,'adminLiffId','商家管理端 LIFF ID 或 LINE 入口網址');
-      addField(loginFields,'adminChannelId',businessLogin.adminChannelId);
-      form.append(loginFields);
-      const status=node('p','','business-shared-feedback');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-      const save=node('button','一起儲存登入與管理員通知設定','button button-dark');
-      save.type='submit';save.setAttribute('form',form.id);
-      const reload=node('button','載入最新共用登入設定','button button-outline');reload.type='button';
-      const actions=node('div','','business-shared-actions');
-      actions.dataset.sharedActions='true';
-      actions.setAttribute('role','group');
-      actions.setAttribute('aria-label','商家共用登入與管理員通知操作');
-      actions.append(save,reload);
-      form.append(status);section.append(form,actions);
-      shared={section,form,status,save,reload,actions,pending:null,dirty:new Set(),derived:new Set()};
-      reload.onclick=()=>{if(saving || pendingOperation())return;
-        shared.dirty.clear();shared.derived.clear();void load(true);};
-      form.addEventListener('input',event=>{
-        shared.dirty.add(event.target.name);shared.derived.delete(event.target.name);
-        normalizeShared(event.target);status.textContent='共用登入設定尚未儲存。';lock();
-      });
-      form.addEventListener('submit',event=>void saveShared(event));
-    }
-    if(shared.section.parentElement!==container)container.prepend(shared.section);
-    // Keep the existing booking/admin notification route, credentials and API.
-    // Reparent its single form next to the common Login fields; do not duplicate
-    // the sensitive Token input or expose it in the Login request.
+    // Root manages the Login LIFF, admin Messaging Channel and recipient-login LIFF.
+    // This merchant-facing view is strictly for the signed-in user's binding/test.
+    if(shared){shared.section.remove();shared=null;}
     const adminRoute=views.get('booking')?.routes?.get('admin');
-    if(adminRoute){
-      if(!shared.adminNotice){
-        const panel=node('div','','business-shared-admin-notifications');
-        panel.dataset.sharedAdminNotifications='true';
-        const noticeHeader=node('div','','business-shared-section-heading');
-        noticeHeader.append(node('span','02','business-shared-step'),node('div','管理員接收通知','business-shared-section-title'));
-        panel.append(noticeHeader,
-          node('p','通知使用此處指定的 LINE 官方帳號 Messaging API Channel，與管理端登入 Channel 獨立。可以共用僅推播的官方帳號，不接管 Webhook。管理員須加入該帳號，且 LINE User ID 必須可被此通道識別；跨 Provider 須先完成收件人綁定。已儲存 Token 不回填。','business-shared-description'));
-        shared.section.append(panel);shared.adminNotice=panel;
-      }
-      adminRoute.form.hidden=false;
-      if(adminRoute.form.parentElement!==shared.adminNotice)
-        shared.adminNotice.append(adminRoute.form);
-      shared.noticeUnavailable?.remove();shared.noticeUnavailable=null;
-    }else{
-      if(shared.adminNotice){shared.adminNotice.remove();shared.adminNotice=null;}
-      if(!shared.noticeUnavailable){
-        shared.noticeUnavailable=node('p','尚未開放管理員通知：需由總管理員先授權「預約」功能。共用登入仍可獨立設定並儲存。','business-shared-unavailable');
-        shared.noticeUnavailable.dataset.sharedNoticeUnavailable='true';
-        shared.section.append(shared.noticeUnavailable);
-      }
+    if(adminRoute)adminRoute.form.hidden=true;
+    container.querySelector('[data-merchant-shared-shortcut]')?.remove();
+    if(adapter?.centralizedSharedSettings){
+      // The selected-business account page already renders recipient binding/test
+      // with renderAdminNoticeTest; don't duplicate it inside feature settings.
+      container.querySelector('[data-merchant-admin-self-notice]')?.remove();
+      return;
     }
-    window.MerchantNotificationRecipients?.mount?.({root:shared.section,tenant,request});
-    // Keep the shared form valid: its single submit belongs to the footer
-    // via form=, rather than nesting it inside the admin notification form.
-    if(shared.section.lastElementChild!==shared.actions)shared.section.append(shared.actions);
-    updateShared();
-  }
-  function validForm(form) {
-    const invalid=[...form.querySelectorAll('input,select')].find(input=>!input.disabled&&!input.validity.valid);
-    if(invalid){for(let p=invalid.parentElement;p&&p!==form;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;invalid.focus();form.reportValidity();return false;}
-    return true;
+    let panel=container.querySelector('[data-merchant-admin-self-notice]');
+    if(!panel){
+      panel=node('section','','business-line-settings');
+      panel.dataset.merchantAdminSelfNotice='true';
+      const heading=node('h2','管理員通知｜綁定與測試');
+      const intro=node('p','管理端 LIFF 登入、通知 Channel 及驗證入口均由總管理員設定。本頁只提供自己的通知 LINE 綁定與傳送測試。');
+      const status=node('p');status.dataset.selfNoticeStatus='true';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+      const test=node('button','傳送測試給我','button button-dark');test.type='button';test.dataset.selfNoticeTest='true';
+      panel.append(heading,intro,status,test);
+      container.prepend(panel);
+      let pending=null,testing=false;
+      test.onclick=async()=>{
+        if(testing||!tenant||!panel.isConnected)return;
+        const selected=tenant,epoch=generation;
+        pending||={feature:'booking',purpose:'admin',expectedVersion:selected.version,requestId:crypto.randomUUID()};
+        testing=true;test.disabled=true;status.textContent='正在傳送測試通知給目前登入的管理員…';
+        try{
+          await request('platform.notification-recipient.test',pending);
+          if(epoch!==generation || tenant?.id!==selected.id)return;
+          pending=null;status.textContent='LINE 已接受測試通知；請確認自己已綁定並收到訊息。';
+        }catch(error){
+          if(epoch!==generation || tenant?.id!==selected.id)return;
+          if(!error.uncertain)pending=null;
+          status.textContent=error.message||'測試通知失敗。';
+        }finally{
+          testing=false;
+          if(epoch===generation&&panel.isConnected){
+            const route=tenant?.moduleLine?.booking?.notifications?.admin;
+            test.disabled=tenant?.features?.booking!==true||route?.mode!=='custom';
+            test.textContent=pending?'重試相同測試操作':'傳送測試給我';
+          }
+        }
+      };
+    }
+    const route=tenant?.moduleLine?.booking?.notifications?.admin;
+    const ready=tenant?.features?.booking===true&&route?.mode==='custom'&&/^[0-9]{5,30}$/.test(route.channelId||'');
+    panel.querySelector('[data-self-notice-test]').disabled=!ready;
+    const status=panel.querySelector('[data-self-notice-status]');
+    if(!ready){
+      status.textContent=tenant?.features?.booking!==true?'此商家尚未核准預約通知。'
+        :route?.mode==='disabled'?'總管理員已停用此商家的管理員通知。'
+        :'總管理員尚未完成此商家的通知 Channel 設定。';
+      window.MerchantNotificationRecipients?.clear?.();
+      return;
+    }
+    status.textContent='管理員通知 Channel 已由總管理員設定。請先綁定自己的通知 LINE，再傳送測試。';
+    window.MerchantNotificationRecipients?.mount?.({root:panel,tenant,request});
   }
   function addField(form, key, labelText, secret = false) {
     const label = node('label', labelText), input = node('input');
@@ -491,30 +440,18 @@
   async function saveEntry(view, event) {
     event.preventDefault();
     const epoch=generation;
-    const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
-      // First-time merchant Login is now configured only in My Merchants.
-      // Never send a module save with blank shared identity and show a useful route.
-      if(firstTimeShared && !shared){
-        view.status.textContent='管理端登入由總管理員設定。請先請總管理員完成商家 Login Channel 指派，再回填並確認 LIFF ID，才能儲存本功能入口。';
-        return;
-      }
-      normalizeEntry(view);normalizeShared();
-      if(firstTimeShared && shared && !validForm(shared.form))return;
-      if(!validForm(view.form)){
-        if(shared)shared.status.textContent='請先填寫目前功能的 LIFF ID 與會員 Login Channel，才能完成首次共用登入設定。';
-        return;
-      }
+      // Root admin Login and notification credentials are assigned separately.
+      // A granted member feature LIFF is valid before that configuration exists.
+      normalizeEntry(view);
+      if(!validForm(view.form))return;
       const line = {...tenant.line,...tenant.moduleLine?.[view.feature]?.line};
       // Merge only this form's edited fields into the last server snapshot.
       // Other modules' unsaved drafts never enter this request.
       for (const input of view.form.querySelectorAll('input'))
         if (view.dirty.has(input.name) || view.derived.has(input.name) || !line[input.name]) line[input.name] = input.value.trim();
-      // An unsaved shared form is never smuggled into a module save.
-      // Only the legacy first-time setup path carries those fields.
-      if(firstTimeShared)for (const input of shared?.form.querySelectorAll('input') || [])
-        if(shared.dirty.has(input.name) || shared.derived.has(input.name) || !line[input.name])line[input.name]=input.value.trim();
+      // Never carry any root-controlled admin Login/LIFF edits from a merchant form.
       // Preserve stored legacy module secrets; LINE entry only edits identity and LIFF.
       view.pending = {feature:view.feature, expectedVersion:tenant.version, requestId:crypto.randomUUID(), line,
         credentials:{channelAccessToken:'',channelSecret:''}};
@@ -523,7 +460,6 @@
     try {
       const result = await request('platform.line.save', view.pending);
       tenant = result.tenant; view.pending = null; view.dirty.clear();view.derived.clear();
-      if(shared && firstTimeShared){shared.dirty.clear();shared.derived.clear();}
       adapter?.onUpdate?.(tenant);
       for (const v of views.values()) update(v, v === view);
       updateShared();
@@ -571,7 +507,7 @@
     route.testPending ||= {feature:view.feature,purpose:route.purpose,expectedVersion:tenant.version,requestId:crypto.randomUUID()};
     saving=true;lock();route.status.textContent='正在傳送測試通知給目前登入的管理員…';
     try {
-      await request('platform.notifications.test',route.testPending);route.testPending=null;
+      await request(route.purpose==='admin'?'platform.notification-recipient.test':'platform.notifications.test',route.testPending);route.testPending=null;
       route.status.textContent='LINE 已接受測試通知，請確認目前帳號已加入該官方帳號好友。';
     } catch(error) {if(epoch!==generation)return;route.status.textContent=error.message;if(!error.uncertain)route.testPending=null;}
     finally{if(epoch===generation){saving=false;lock();}}
@@ -583,7 +519,9 @@
     const details = node('details'); details.open=true;details.append(node('summary','本功能通知接收用途（需要時設定）'));
     const purposeHelp = {membership:'會員加入與權益',points:'集點與兌換',events:'活動與票券',booking:'預約狀態'}[view.feature];
     details.append(node('p',purposeHelp + '通知請直接輸入 LINE 官方帳號 Messaging API Channel ID 與完整 Channel access token。官方帳號與登入 Channel 須屬於相同 LINE Provider；預約管理通知僅送給商家已授權管理員。'));
-    for (const purpose of view.feature === 'booking' ? ['admin','member'] : ['member']) {
+    // Booking admin notification Channel/Token are owned by platform root;
+    // never instantiate a hidden editable credential form in a merchant DOM.
+    for (const purpose of ['member']) {
       const form = node('form'); form.noValidate=true;form.id = domId('notification-' + view.feature + '-' + purpose);
       form.append(node('h3',purpose === 'admin' ? '管理員接收通知' : '會員接收通知'));
       const disabledLabel=node('label');disabledLabel.className='business-notification-toggle';const disabled=node('input');disabled.type='checkbox';disabled.name='notificationDisabled';

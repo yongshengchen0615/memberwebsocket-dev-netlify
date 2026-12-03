@@ -43,20 +43,21 @@ const approvedLine=(h,enabled=['membership'])=>Object.fromEntries(Object.entries
  const mapping={memberLiffId:'membership',pointsLiffId:'points',eventLiffId:'events',calendarLiffId:'calendar',bookingLiffId:'booking'};
  return [key,mapping[key]&&!enabled.includes(mapping[key])?'':value];
 }));
-test('AC-001/004/016: old root merchant create is denied; approved owner encrypts own LINE credentials',async()=>{
+test('AC-001/004/016: approved owner cannot assign root-admin Login through deprecated full LINE write',async()=>{
  const h=await fixture();try{
   assert.equal((await h.call(h.save)).status,410);
-  assert.equal((await h.db.query('select count(*)::int n from platform_private.tenants')).rows[0].n,0);
   const tenant=await approve(h);
   assert.equal(tenant.status,'pending_provisioning');
-  assert.equal((await h.call({action:'platform.line.save',expectedVersion:1,requestId:crypto.randomUUID(),line:h.tenant.line,credentials:h.tenant.credentials})).status,403);
-  const saved=await h.call({action:'platform.line.save',expectedVersion:1,requestId:crypto.randomUUID(),line:h.tenant.line,credentials:h.tenant.credentials},'manager');
-  assert.equal(saved.status,200,JSON.stringify(saved));
-  const cipher=(await h.db.query('select envelope from platform_private.tenant_secrets')).rows[0].envelope;
-  const {openCredentials}=await shared('platform-crypto.mjs');
-  assert.deepEqual(await openCredentials(tenant.id,cipher,key),h.tenant.credentials);
-  const view=JSON.stringify({saved,listing:await h.call({action:'platform.bootstrap'}),audit:(await h.db.query('select detail from platform_private.audit_events')).rows});
-  assert.ok(!view.includes(h.tenant.credentials.channelAccessToken));assert.ok(!view.includes(h.tenant.credentials.channelSecret));
+  const body={action:'platform.line.save',expectedVersion:1,requestId:crypto.randomUUID(),
+   line:h.tenant.line,credentials:h.tenant.credentials};
+  assert.equal((await h.call(body)).status,403);
+  const denied=await h.call(body,'manager');
+  assert.equal(denied.status,403,JSON.stringify(denied.body));
+  assert.equal(denied.body.error.code,'PLATFORM_ROOT_LINE_MANAGED');
+  const stored=(await h.db.query('select version,line_config,credentials_configured from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  assert.equal(stored.version,1);assert.deepEqual(stored.line_config,{});
+  assert.equal(stored.credentials_configured,false);
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.tenant_secrets')).rows[0].n,0);
  }finally{await h.db.close();}
 });
 test('AC-005/016: root feature grant is idempotent, optimistic-locked, audited, and cannot alter LINE',async()=>{
@@ -123,16 +124,21 @@ test('AC-004: invalid ciphertext is rolled back atomically',async()=>{
 test('ambiguous legacy installation never selects one of two root candidates',async()=>{
  const h=await fixture(2);try{assert.equal((await h.db.query('select count(*)::int n from platform_private.super_admins')).rows[0].n,0);assert.equal((await h.call({action:'platform.bootstrap'})).status,403);}finally{await h.db.close();}
 });
-test('merchant encryption key is resolved before writing encrypted LINE secrets',async()=>{
+test('AC-KEY-001: rejected merchant root-Login write never opens the server encryption key',async()=>{
  const h=await fixture();try{
   const tenant=await approve(h),{createPlatformHandler}=await shared('platform-handler.mjs');
   let resolved=false;
-  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,verifyIdentity:async()=>({lineUserId:manager,displayName:'manager',issuedAtMs:Date.now()-1000}),encryptionKey:async()=>{await Promise.resolve();resolved=true;return key;}});
-  const res=await handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({action:'platform.line.save',expectedVersion:1,requestId:crypto.randomUUID(),line:approvedLine(h),credentials:h.tenant.credentials,idToken:'token'})}));
-  assert.equal(res.status,200);assert.equal(resolved,true);
-  const cipher=(await h.db.query('select envelope from platform_private.tenant_secrets')).rows[0].envelope;
-  const {openCredentials}=await shared('platform-crypto.mjs');
-  assert.deepEqual(await openCredentials(tenant.id,cipher,key),h.tenant.credentials);
+  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,
+   verifyIdentity:async()=>({lineUserId:manager,displayName:'manager',issuedAtMs:Date.now()-1000}),
+   encryptionKey:async()=>{resolved=true;return key;}});
+  const res=await handler(new Request('https://backend.test',{method:'POST',
+   headers:{Origin:'https://allowed.test'},body:JSON.stringify({action:'platform.line.save',
+    expectedVersion:1,requestId:crypto.randomUUID(),line:approvedLine(h),
+    credentials:h.tenant.credentials,idToken:'token'})}));
+  assert.equal(res.status,403);
+  assert.equal(resolved,false,'authorization must fail before decrypting or generating credentials');
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.tenant_secrets')).rows[0].n,0);
+  assert.equal((await h.db.query('select version from platform_private.tenants where id=$1',[tenant.id])).rows[0].version,1);
  }finally{await h.db.close();}
 });
 test('AC-009: platform-only LINE channel and root UID binding both required',async()=>{
@@ -192,37 +198,28 @@ test('AC-010/011: applicant is isolated; root approves selected features; applic
   assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='APPLICATION_APPROVED'")).rows[0].n,1);
  }finally{await h.db.close();}
 });
-test('AC-012: manager updates own LINE credentials only, secrets stay encrypted and feature grants unchanged',async()=>{
+test('AC-012: merchant cannot self-provision admin Login or alter feature grants via legacy LINE write',async()=>{
  const h=await fixture();try{
   await h.call({action:'platform.application.submit',businessName:'自助商家',slug:'self-line'},'manager');
-  const list=await h.call({action:'platform.bootstrap'});const app=list.body.data.applications[0];
+  const listed=await h.call({action:'platform.bootstrap'}),app=listed.body.data.applications[0];
   const features=Object.fromEntries(Object.keys((await shared('platform-policy.mjs')).FEATURES).map(x=>[x,x==='membership']));
-  const approval=await h.call({action:'platform.application.approve',applicationId:app.id,features,requestId:crypto.randomUUID()});
-  assert.equal(approval.status,200);
-  const tenant=approval.body.data.tenant;
-  const line=approvedLine(h,['membership']),credentials=h.tenant.credentials;
-  const save={action:'platform.line.save',expectedVersion:tenant.version,requestId:crypto.randomUUID(),line,credentials};
-  assert.equal((await h.call(save,'root')).status,403); // owner identity not equal to root
-  const result=await h.call(save,'manager');
-  assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.data.tenant.credentialsConfigured,true);
-  assert.equal(result.body.data.tenant.features.booking,false);
-  assert.equal((await h.call(save,'manager')).status,200);
-  const savedId=tenant.id;
-  const cipher=(await h.db.query('select envelope from platform_private.tenant_secrets where tenant_id=$1',[savedId])).rows[0].envelope;
-  const {openCredentials}=await shared('platform-crypto.mjs');
-  assert.deepEqual(await openCredentials(savedId,cipher,key),credentials);
-  const noSecrets=JSON.stringify({result,mine:await h.call({action:'platform.application.bootstrap'},'manager'),audit:(await h.db.query('select detail from platform_private.audit_events')).rows});
-  assert.ok(!noSecrets.includes(credentials.channelSecret));
-  assert.ok(!noSecrets.includes(credentials.channelAccessToken));
-  assert.equal((await h.call({...save,requestId:crypto.randomUUID(),expectedVersion:tenant.version,credentials:{channelAccessToken:'',channelSecret:''}},'manager')).status,409);
-  const bad=await h.call({...save,requestId:crypto.randomUUID(),expectedVersion:2,features:Object.fromEntries(Object.keys(features).map(k=>[k,true]))},'manager');
-  assert.equal(bad.status,200); // extra grants are ignored by self-service action
-  assert.equal(bad.body.data.tenant.features.booking,false);
-  const featuresRow=(await h.db.query('select features,status from platform_private.tenants where id=$1',[savedId])).rows[0];
+  const approved=await h.call({action:'platform.application.approve',
+   applicationId:app.id,features,requestId:crypto.randomUUID()});
+  assert.equal(approved.status,200);
+  const tenant=approved.body.data.tenant;
+  const body={action:'platform.line.save',expectedVersion:tenant.version,
+   requestId:crypto.randomUUID(),line:approvedLine(h,['membership']),credentials:h.tenant.credentials,
+   features:Object.fromEntries(Object.keys(features).map(k=>[k,true]))};
+  const ownerDenied=await h.call(body,'manager');
+  assert.equal(ownerDenied.status,403);
+  assert.equal(ownerDenied.body.error.code,'PLATFORM_ROOT_LINE_MANAGED');
+  assert.equal((await h.call(body,'root')).status,403,'root cannot impersonate merchant legacy owner');
+  const row=(await h.db.query('select features,status,version from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  assert.equal(row.version,tenant.version);
   const expectedLegacyFeatures={...features};delete expectedLegacyFeatures.frontdesk;
-  assert.deepEqual(featuresRow.features,expectedLegacyFeatures,'merchant save must not modify any of eight original grants');
-  assert.notEqual(featuresRow.features.frontdesk,true,'ungranted frontdesk must remain denied');
-  assert.equal(featuresRow.status,'pending_provisioning');
+  assert.deepEqual(row.features,expectedLegacyFeatures);
+  assert.equal(row.status,'pending_provisioning');
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.tenant_secrets')).rows[0].n,0);
  }finally{await h.db.close();}
 });
 test('AC-013: suspended merchant, unauthenticated and SQL public roles cannot change tenant LINE metadata',async()=>{
@@ -312,7 +309,7 @@ test('OA-006: real merchant SQL, encrypted token and LINE stub expose only own O
   const bootstrap=await h.platformCall({action:'platform.application.bootstrap',business:'oa-inspection'});
   assert.equal(bootstrap.status,200,JSON.stringify(bootstrap.body));
   const tenant=bootstrap.body.data.tenant;
-  const line={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',
+  const line={adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',
     messagingChannelId:'2010123456',memberLiffId:'2010787602-member'};
   const save=await h.platformCall({action:'platform.line.save',business:'oa-inspection',feature:'membership',
     expectedVersion:tenant.version,requestId:crypto.randomUUID(),line,
