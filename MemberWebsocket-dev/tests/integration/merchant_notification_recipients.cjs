@@ -5,8 +5,10 @@ const features=Object.fromEntries(['membership','points','events','calendar','bo
 async function setup(){
  const h=await fixture();
  const fs=require('node:fs'),path=require('node:path');
- await h.db.exec(fs.readFileSync(path.join(__dirname,
-  '../../supabase/migrations/20261203130000_root_owned_admin_liff_recipient_login.sql'),'utf8'));
+ for(const file of [
+  '20261203130000_root_owned_admin_liff_recipient_login.sql',
+  '20261203132000_merchant_self_notification_test.sql'
+ ])await h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations',file),'utf8'));
  const t=await h.approve(owner,'recipient-shop',features);
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  const urls=[],now=()=>Math.floor(Date.now()/1000);
