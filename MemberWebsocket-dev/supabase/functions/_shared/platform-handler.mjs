@@ -317,8 +317,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(output.error)throw databaseError(output.error);
           return json({ok:true,data:output.data});
         }
-        if(body.action==='platform.merchant-admin.list'||body.action==='platform.merchant-admin.review'
-          ||body.action==='platform.notification-recipient.config.save'){
+        if(body.action==='platform.notification-recipient.config.save')
+          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','通知驗證入口由總管理員設定；管理員僅能綁定本人並測試通知。');
+        if(body.action==='platform.merchant-admin.list'||body.action==='platform.merchant-admin.review'){
           const workspace=await mine();
           if(workspace.tenant?.id!==tenantId||workspace.application?.status!=='approved')
             throw new PlatformError(403,'BUSINESS_FORBIDDEN','僅商家擁有者可以管理授權與通道設定。');
@@ -423,6 +424,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           : null}});
       }
       if(body.action==='platform.assigned-liff.confirm'){
+        throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端 LIFF ID 由總管理員設定。');
         if(!uuid.test(body.requestId||'') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion<1 || typeof body.adminLiffId!=='string'
           || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId))
@@ -580,6 +582,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:result});
       }
       if (body.action === 'platform.notifications.save') {
+        if(body.feature==='booking'&&body.purpose==='admin')
+          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理員通知通道由總管理員設定。');
         validateNotificationRoute(body);
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1)
           throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
@@ -630,6 +634,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
       }
       if (body.action === 'platform.shared-login.save' || body.action === 'platform.shared-login-notification.save') {
+        throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入及通知由總管理員設定。');
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion < 1 || !body.line || typeof body.line !== 'object'
           || Array.isArray(body.line)
@@ -704,6 +709,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
+        // Legacy full-settings payloads cannot bypass root ownership of admin Login/LIFF.
+        for(const key of ['adminChannelId','adminLiffId'])
+          if(String(body.line?.[key]??'')!==String(current.line?.[key]??''))
+            throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入由總管理員設定。');
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
           if(!key || current.features[body.feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
