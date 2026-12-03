@@ -20,7 +20,7 @@
   const form = el('tenantForm'), dialog = el('tenantDialog');
   const fields = form.elements;
   const lineKeys = ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId','memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId'];
-  const state = {config:null,idToken:'',features:{},tenants:[],applications:[],current:null,pending:null,busy:false,approval:null,merchant:null,merchantPending:null,qualification:null,qualifications:[],ownerApplications:[],adminLineAssignments:[],adminLineEndpoints:[],adminLineAssignment:null};
+  const state = {config:null,idToken:'',features:{},tenants:[],applications:[],current:null,pending:null,busy:false,approval:null,merchant:null,merchantPending:null,qualification:null,qualifications:[],ownerApplications:[],adminLineAssignments:[],adminLineEndpoints:[],adminNoticeLogins:[],adminLineAssignment:null};
   const LOGIN_RETURN_KEY=merchantEntry?'admin-line-login-return-v1':'platform-line-login-return-v1';
   const LOGIN_RETURN_TTL_MS=180_000;
   const AUTO_LOGIN_ATTEMPT_KEY=merchantEntry?'admin-line-auto-attempt-v1':'platform-line-auto-attempt-v1';
@@ -265,6 +265,17 @@
     const mode=rootLineForm.elements.namedItem('notificationMode').value;
     const channel=rootLineForm.elements.namedItem('notificationChannelId');
     const token=rootLineForm.elements.namedItem('channelAccessToken');
+    const recipientChannel=rootLineForm.elements.namedItem('recipientLoginChannelId');
+    const recipientLiff=rootLineForm.elements.namedItem('recipientLoginLiffId');
+    const login=rootLineForm.elements.namedItem('adminChannelId');
+    const adminLiff=rootLineForm.elements.namedItem('adminLiffId');
+    recipientChannel.required=recipientLiff.required=mode==='custom';
+    recipientChannel.disabled=recipientLiff.disabled=mode!=='custom';
+    adminLiff.setCustomValidity(adminLiff.value && login.value && !adminLiff.value.startsWith(login.value+'-')
+      ?'管理端 LIFF ID 必須屬於指定 Login Channel。':'');
+    recipientLiff.setCustomValidity(mode==='custom' && recipientLiff.value
+      && recipientChannel.value && !recipientLiff.value.startsWith(recipientChannel.value+'-')
+      ?'通知驗證 LIFF ID 必須屬於指定 Login Channel。':'');
     channel.disabled=mode==='disabled';
     channel.required=mode==='custom';
     token.disabled=mode==='disabled';
@@ -275,12 +286,15 @@
   async function openRootLineDialog(tenant){
     const sequence=++rootLineOpenSequence;
     let endpoint=assignedRootEndpoint(tenant),loadError='';
-    if(!endpoint){
+    // Reload the authoritative root assignments on every open: another
+    // operator may have changed one tenant since the prior account refresh.
+    {
       try{
         const assignment=await request('platform.root.admin-line.assignments');
         if(sequence!==rootLineOpenSequence)return;
         state.adminLineAssignments=assignment.assignments||[];
         state.adminLineEndpoints=assignment.endpoints||[];
+        state.adminNoticeLogins=assignment.recipientLogins||[];
         endpoint=assignedRootEndpoint(tenant);
       }catch(error){
         loadError='：'+error.message;
@@ -293,6 +307,11 @@
     el('rootLineCopyEndpoint').disabled=!endpoint;
     const assigned=state.adminLineAssignments.find(item=>item.tenant_id===tenant.id);
     rootLineForm.elements.namedItem('adminChannelId').value=assigned?.login_channel_id||tenant.line?.adminChannelId||'';
+    const loginId=rootLineForm.elements.namedItem('adminChannelId').value;
+    rootLineForm.elements.namedItem('adminLiffId').value=tenant.line?.adminLiffId?.startsWith(loginId+'-')?tenant.line.adminLiffId:'';
+    const recipient=state.adminNoticeLogins.find(item=>item.tenant_id===tenant.id);
+    rootLineForm.elements.namedItem('recipientLoginChannelId').value=recipient?.login_channel_id||'';
+    rootLineForm.elements.namedItem('recipientLoginLiffId').value=recipient?.login_liff_id||'';
     const existing=tenant.moduleLine?.booking?.notifications?.admin;
     rootLineForm.elements.namedItem('notificationMode').value=existing?.mode==='custom'?'custom':'disabled';
     rootLineForm.elements.namedItem('notificationChannelId').value=existing?.channelId||'';
@@ -303,7 +322,7 @@
     rootNoticeFields();
     el('rootLineMessage').textContent=!endpoint
       ?'無法取得伺服器核發的正式 HTTPS Endpoint，請重新整理或檢查部署環境，暫不允許儲存'+loadError+'。'
-      :allowed?'登入指派與通知設定使用同一筆交易；既有登入在 LIFF 回填前保持不變。':'此商家未核准預約，管理員通知保持停用。';
+      :allowed?'總管理員將完成登入 Channel、管理端 LIFF、通知通道及通知驗證入口。若設定新 Provider，請先確認既有管理員可重新登入。':'此商家未核准預約，管理員通知保持停用。';
     el('rootLineSave').disabled=!endpoint;el('rootLineSave').textContent='儲存登入與通知配置';
     rootLineDialog.showModal();
   }
@@ -316,36 +335,80 @@
   rootLineForm?.addEventListener('submit',async event=>{
     event.preventDefault();
     if(rootLineBusy||!rootLineTenant||!assignedRootEndpoint(rootLineTenant))return;
+    rootNoticeFields();
     if(!rootLinePending&&!rootLineForm.reportValidity())return;
     const field=name=>rootLineForm.elements.namedItem(name).value.trim();
-    if(!rootLinePending)rootLinePending={
-      tenantId:rootLineTenant.id,expectedVersion:rootLineTenant.version,
-      requestId:crypto.randomUUID(),adminChannelId:field('adminChannelId'),
-      notificationMode:field('notificationMode'),
-      notificationChannelId:field('notificationMode')==='custom'?field('notificationChannelId'):null,
-      channelAccessToken:field('notificationMode')==='custom'?field('channelAccessToken'):''
-    };
+    if(!rootLinePending){
+      rootLinePending={
+        tenantId:rootLineTenant.id,expectedVersion:rootLineTenant.version,
+        requestId:crypto.randomUUID(),adminChannelId:field('adminChannelId'),
+        adminLiffId:field('adminLiffId'),notificationMode:field('notificationMode'),
+        notificationChannelId:field('notificationMode')==='custom'?field('notificationChannelId'):null,
+        channelAccessToken:field('notificationMode')==='custom'?field('channelAccessToken'):'',
+        recipientLoginChannelId:field('notificationMode')==='custom'?field('recipientLoginChannelId'):'',
+        recipientLoginLiffId:field('notificationMode')==='custom'?field('recipientLoginLiffId'):'',
+        confirmRequestId:crypto.randomUUID(),recipientRequestId:crypto.randomUUID(),
+        stageDone:false,confirmDone:false,recipientDone:false
+      };
+    }
     rootLineBusy=true;el('rootLineSave').disabled=true;
-    el('rootLineMessage').textContent='正在驗證並儲存配置…';
+    const job=rootLinePending;
+    el('rootLineMessage').textContent='正在驗證並儲存商家管理員 LINE 配置…';
     try{
-      await request('platform.root.admin-line.save',rootLinePending);
+      if(!job.stageDone){
+        const {tenantId,expectedVersion,requestId,adminChannelId,
+          notificationMode,notificationChannelId,channelAccessToken}=job;
+        const result=await request('platform.root.admin-line.save',{
+          tenantId,expectedVersion,requestId,adminChannelId,
+          notificationMode,notificationChannelId,channelAccessToken
+        });
+        job.expectedVersion=result.tenant.version;
+        job.stageDone=true;
+      }
+      if(!job.confirmDone){
+        const result=await request('platform.root.admin-line.confirm',{
+          tenantId:job.tenantId,expectedVersion:job.expectedVersion,
+          requestId:job.confirmRequestId,adminLiffId:job.adminLiffId
+        });
+        job.expectedVersion=result.tenant.version;
+        job.confirmDone=true;
+      }
+      if(job.notificationMode==='custom'&&!job.recipientDone){
+        const result=await request('platform.root.notification-recipient.save',{
+          tenantId:job.tenantId,expectedVersion:job.expectedVersion,
+          requestId:job.recipientRequestId,
+          loginChannelId:job.recipientLoginChannelId,
+          loginLiffId:job.recipientLoginLiffId
+        });
+        job.expectedVersion=result.version;
+        job.recipientDone=true;
+      }
       rootLinePending=null;
-      const result=await Promise.all([
+      const [_,assignment]=await Promise.all([
         refresh(),request('platform.root.admin-line.assignments')]);
-      state.adminLineAssignments=result[1].assignments||[];
-      state.adminLineEndpoints=result[1].endpoints||[];
+      state.adminLineAssignments=assignment.assignments||[];
+      state.adminLineEndpoints=assignment.endpoints||[];
+      state.adminNoticeLogins=assignment.recipientLogins||[];
       rootLineDialog.close();
-      el('platformStatus').textContent='總管理員 LINE 配置已儲存；舊登入維持至一般管理員完成 LIFF 回填。';
+      el('platformStatus').textContent='總管理員已設定管理端 LIFF 與通知通道。一般管理員僅需綁定自己的收件者並傳送測試。';
     }catch(error){
-      el('rootLineMessage').textContent=error.uncertain?'儲存結果未確認，請使用相同操作重試，避免重複寫入。':error.message;
-      if(!error.uncertain)rootLinePending=null;
+      el('rootLineMessage').textContent=error.uncertain
+        ?'儲存結果尚未確認。請按「重試相同操作」繼續，系統會保留本次操作識別碼。'
+        :'設定未完全完成：'+error.message+'。保留已成功的階段，請修正設定或重新整理後再試。';
+      // Preserve the complete job on any partial write to prevent repeating
+      // previously committed stages with a mismatched tenant version.
+      if(!job.stageDone&&!error.uncertain)rootLinePending=null;
     }finally{
       rootLineBusy=false;el('rootLineSave').disabled=false;
-      el('rootLineSave').textContent=rootLinePending?'重試相同儲存操作':'儲存登入與通知配置';
+      el('rootLineSave').textContent=rootLinePending?'重試相同操作':'儲存登入與通知配置';
     }
   });
-  el('rootLineCancel')?.addEventListener('click',()=>{if(!rootLineBusy&&!rootLinePending)rootLineDialog.close();});
-  rootLineDialog?.addEventListener('cancel',event=>{if(rootLineBusy||rootLinePending)event.preventDefault();});
+  el('rootLineCancel')?.addEventListener('click',()=>{
+    if(!rootLineBusy&&!rootLinePending)rootLineDialog.close();
+  });
+  rootLineDialog?.addEventListener('cancel',event=>{
+    if(rootLineBusy||rootLinePending)event.preventDefault();
+  });
   const expiryDialog=el('expiryDialog'),expiryForm=el('expiryForm');
   const expiryTerm=window.PlatformExpiryTerm;
   let expiryTenant=null,expiryPending=null,expiryBusy=false;
