@@ -5,11 +5,8 @@ const path=require('node:path');
 const fixture=require('./business-platform-fixture.cjs');
 const owner='U'+'2'.repeat(32);
 const fakeRecipient='U'+'8'.repeat(32);
-const migration=path.join(__dirname,'../../supabase/migrations/20261203130000_root_owned_admin_liff_recipient_login.sql');
-
 async function setup(slug){
  const h=await fixture();
- await h.db.exec(fs.readFileSync(migration,'utf8'));
  const tenant=await h.approve(owner,slug);
  return {...h,tenant};
 }
