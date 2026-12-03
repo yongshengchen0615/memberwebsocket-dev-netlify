@@ -53,7 +53,7 @@ test('AC-PARTY-UI-003: change of participant count updates selector and reconcil
  assert.match(bookingSource,/bookingBenefitServiceContext\(\), window\.BookingGroupUI\?\.partySize\?\.\(\) \|\| 1/);
  assert.match(source,/!item \|\| item\.selectable !== true \|\| !ticketRequirementMet\(item\)/);
  assert.match(source,/if \(changed\) \{\s*emitSelectionChange\(\)/);
- assert.match(source,/const serviceBlocked = selectableKinds\.has\(item\.kind\) && !ticketRequirementMet\(item\)/);
+ assert.match(source,/!ticketRequirementMet\(item\)\) return false/, 'party/service mismatch must hide the ticket');
  assert.match(source,/const parsedPartySize = Number\(partySize\)/);
 });
 
