@@ -169,15 +169,15 @@ test('AC-LINE-406..409: root grants outbound-only shared admin Channel without a
   assert.equal(member.status,200,JSON.stringify(member.body));
   const ownerRow=(await h.db.query("select tenant_id from platform_private.line_channel_owners where channel_id='2010123456'")).rows[0];
   assert.equal(ownerRow.tenant_id,h.t.id);
-  const rootConfig=(tenant,version,secret)=>h.rootCall({action:'platform.root.admin-line.save',
+  const rootConfig=(tenant,version,secret,loginChannelId='2010791619')=>h.rootCall({action:'platform.root.admin-line.save',
    tenantId:tenant.id,expectedVersion:version,requestId:crypto.randomUUID(),
-   adminChannelId:'2010791619',notificationMode:'custom',notificationChannelId:'2010123456',
+   adminChannelId:loginChannelId,notificationMode:'custom',notificationChannelId:'2010123456',
    channelAccessToken:secret});
   const configuredA=await rootConfig(h.t,2,token);
   assert.equal(configuredA.status,200,JSON.stringify(configuredA.body));
   const b=await h.approve('U'+'3'.repeat(32),'root-shared-notify-b',features);
   const bSecret='synthetic-separate-merchant-admin-token-123456789';
-  const configuredB=await rootConfig(b,1,bSecret);
+  const configuredB=await rootConfig(b,1,bSecret,'2010791620');
   assert.equal(configuredB.status,200,JSON.stringify(configuredB.body));
   const rows=(await h.db.query("select tenant_id,purpose,outbound_only_shared,envelope from platform_private.module_notification_routes where channel_id='2010123456'")).rows;
   assert.equal(rows.find(x=>x.tenant_id===h.t.id&&x.purpose==='member')?.outbound_only_shared,false);
