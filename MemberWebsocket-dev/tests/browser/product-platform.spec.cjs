@@ -774,6 +774,13 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
       ...r,requestedAt:'2026-12-03T05:00:00Z',approvedAt:r.status==='pending'?null:'2026-12-03T06:00:00Z'
     }))}}});
    }
+   if(body.action==='platform.root.merchant-operator.purge'){
+    decisions.push(body);
+    const index=requests.findIndex(r=>r.tenantId===body.tenantId&&r.lineUserId===body.targetLineUserId&&r.version===body.expectedVersion);
+    if(index<0||!body.requestId||body.features!==undefined)return route.fulfill({status:400,json:{ok:false,error:{code:'PLATFORM_INVALID_INPUT'}}});
+    requests.splice(index,1);
+    return route.fulfill({status:200,json:{ok:true,data:{status:'removed'}}});
+   }
    if(body.action==='platform.root.merchant-operator.review'){
     decisions.push(body);
     const record=requests.find(r=>r.tenantId===body.tenantId&&r.lineUserId===body.targetLineUserId);
@@ -837,16 +844,16 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
   // Removal is scoped to A; B and the other merchant's C are unchanged.
   await a.locator('summary').click();
   await a.locator('[data-remove-merchant-operator]').click();
-  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已移除 1');
+  await expect(page.locator('#merchantOperatorFeedback')).toContainText('已永久移除此商家的管理員資料');
+  await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已移除 0');
   await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('已核准 1');
   await expect(a).toHaveCount(0);
   await expect(b).toContainText('已核准');
   await expect(b.locator('input[value="membership"]')).toBeChecked();
   await expect(b.locator('input[value="booking"]')).not.toBeChecked();
   await page.locator('#merchantOperatorStatusFilter').selectOption('removed');
-  await expect(a).toContainText('已移除');
-  await a.locator('summary').click();
-  await expect(a).toContainText('必須透過此商家 LIFF 重新申請');
+  await expect(a).toHaveCount(0);
+  await expect(modal).not.toContainText('管理員甲');
   await expect(modal).not.toContainText('管理員丙');
   // The dialog remains usable on a 390px phone: no horizontal overflow.
   await page.setViewportSize({width:390,height:844});
@@ -867,7 +874,7 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
   expect(decisions).toHaveLength(3);
   expect(decisions[0]).toMatchObject({tenantId:shopA,targetLineUserId:managerB,decision:'active',features:{membership:true}});
   expect(decisions[1]).toMatchObject({tenantId:shopA,targetLineUserId:managerA,decision:'active',features:{booking:true,membership:true}});
-  expect(decisions[2]).toMatchObject({tenantId:shopA,targetLineUserId:managerA,decision:'removed'});
+  expect(decisions[2]).toMatchObject({tenantId:shopA,targetLineUserId:managerA,action:'platform.root.merchant-operator.purge'});
   expect(decisions[2].features).toBeUndefined();
   expect(requests.find(r=>r.lineUserId===managerB).featureGrants).toEqual({membership:true});
   expect(requests.find(r=>r.lineUserId===managerC).status).toBe('suspended');
