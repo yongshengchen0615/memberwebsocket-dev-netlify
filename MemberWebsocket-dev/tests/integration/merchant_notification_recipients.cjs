@@ -128,6 +128,11 @@ test('AC-RECIPIENT-004/005: separate manager request remains pending until owner
   assert.equal(proof.status,200);
   assert.equal((await x.call('manager',{action:'platform.notification-recipient.finish',challenge:start.body.data.challenge})).status,200);
   assert.equal((await x.call('manager',{action:'platform.notification-recipient.status'})).body.data.bound,true);
+  const selfTest=await x.call('manager',{action:'platform.notification-recipient.test',
+   expectedVersion:4,requestId:crypto.randomUUID(),to:owner});
+  assert.equal(selfTest.status,200,
+   'delegated manager must be able to test only their bound recipient: '+JSON.stringify(selfTest.body));
+  assert.equal(selfTest.body.data.state,'accepted');
   const revoke=await x.call('owner',{action:'platform.merchant-admin.review',targetLineUserId:manager,decision:'suspended'});
   assert.equal(revoke.status,200,JSON.stringify(revoke.body.error));
   assert.equal((await x.call('manager',{action:'platform.notification-recipient.status'})).status,403);
