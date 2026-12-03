@@ -294,12 +294,21 @@ async function fixture(mode) {
     assert.equal(el('slotHint').textContent, '請先選擇至少一個預約項目。');
     assert.equal(el('slotGrid').children.length, 0);
     assert.equal(slotCalls(), beforeEmptySingle, 'Single-person incomplete selection must not call availability API');
+    // Opening the ordinary booking page no longer starts benefits; a realtime
+    // invalidation cannot accidentally turn that deferred read into startup work.
+    let unopenedBenefitReads = 0;
+    w.BookingSystem.bookingBenefits = () => { unopenedBenefitReads += 1; return Promise.resolve({items: []}); };
+    realtimeBenefitsUpdate({ scope: 'points' });
+    realtimeBenefitsUpdate({ scope: 'reconnect' });
+    await nextTurn();
+    assert.equal(unopenedBenefitReads, 0, 'Checkout benefits stay deferred before first use');
     // Exercise the entrypoint's real Realtime callback while inventory is pending.
     // A point change/reconnect requires new data; reopening the modal does not.
     for (const scope of ['points', 'reconnect']) {
       const pendingBenefits = [];
       w.BookingSystem.bookingBenefits = () => new Promise(resolve => pendingBenefits.push(resolve));
-      w.BookingBenefits.syncNow();
+      w.BookingBenefits.syncNow(false); // Same initial request as opening the review panel.
+      assert.equal(pendingBenefits.length, 1, `${scope} begins with one explicit inventory read`);
       realtimeBenefitsUpdate({ scope });
       pendingBenefits[0]({ items: [{ kind: 'points', id: 'old-points', selectionId: 'old-points', selectable: true,
         title: '原點數已用完', cardId: 'card', pointCost: 5, pointBalance: 5 }] });

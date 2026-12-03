@@ -157,47 +157,10 @@ function addDays(date: string, days: number): string {
   return parsed.toISOString().slice(0, 10);
 }
 
-async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
-  const settingsResult = await supabase.from("booking_settings")
-    .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number")
-    .eq("id", 1)
-    .maybeSingle();
-  if (settingsResult.error || !settingsResult.data) {
-    throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "預約共用設定暫時無法載入。");
-  }
-  // Effective horizon belongs to the authenticated member, not the query body.
-  const tierResult = await supabase.rpc("member_booking_tier_privileges", {p_member_id: memberId});
-  if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
-  const minAdvanceDays = tierResult.data?.minOnlineBookingDays == null ? Number(settingsResult.data.min_advance_days || 0) : Number(tierResult.data.minOnlineBookingDays);
-  const tierDays = Number(tierResult.data?.maxOnlineBookingDays || 0);
-  const maxAdvanceDays = tierDays > 0 ? tierDays : Number(settingsResult.data.max_advance_days || 0);
-  // An independent tier maximum below merchant lead time means no online dates.
-  // Return calendar/holidays normally; booking-date authorization stays separate.
-  if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365
-      || !Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365) {
-    throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
-  }
-  const bookingNotice = String(settingsResult.data.booking_notice || "");
-  const holidayNotice = String(settingsResult.data.holiday_notice || "");
-  const outOfRangeNotice = String(settingsResult.data.out_of_range_notice || "");
-
-  const startDate = `${month}-01`;
-  const endDate = nextMonthStart(month);
+// Dates, published holidays and this member's existing reservations share only
+// the authorized month/member parameters, not each other's results.
+async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, startDate: string, endDate: string) {
   const rows: Array<{ booking_date: string; start_time: string; end_time: string; start_at: string; end_at: string }> = [];
-
-  const holidaysResult = await supabase.from("calendar_items")
-    .select("calendar_item_id,title,description,starts_on,ends_on,accent")
-    .eq("item_type", "holiday")
-    .eq("status", "active")
-    .lt("starts_on", endDate)
-    .or(`ends_on.gte.${startDate},and(ends_on.is.null,starts_on.gte.${startDate})`)
-    .order("starts_on", { ascending: true })
-    .limit(HOLIDAY_LIMIT + 1);
-  if (holidaysResult.error) throw new ApiError(503, "DATABASE_ERROR", "休假日資料暫時無法載入。");
-  if ((holidaysResult.data || []).length > HOLIDAY_LIMIT) {
-    throw new ApiError(503, "HOLIDAY_RESULT_LIMIT", "本月休假日資料量過大，請稍後再試。");
-  }
-
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const from = page * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
@@ -216,6 +179,51 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     rows.push(...pageRows);
     if (pageRows.length < PAGE_SIZE) break;
     if (page === MAX_PAGES - 1) throw new ApiError(503, "CALENDAR_RESULT_LIMIT", "本月預約資料量過大，請稍後再試。");
+  }
+
+  return rows;
+}
+
+async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
+  const startDate = `${month}-01`;
+  const endDate = nextMonthStart(month);
+  const [settingsResult, tierResult, holidaysResult, rows] = await Promise.all([
+    supabase.from("booking_settings")
+      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number")
+      .eq("id", 1)
+      .maybeSingle(),
+    supabase.rpc("member_booking_tier_privileges", {p_member_id: memberId}),
+    supabase.from("calendar_items")
+      .select("calendar_item_id,title,description,starts_on,ends_on,accent")
+      .eq("item_type", "holiday")
+      .eq("status", "active")
+      .lt("starts_on", endDate)
+      .or(`ends_on.gte.${startDate},and(ends_on.is.null,starts_on.gte.${startDate})`)
+      .order("starts_on", { ascending: true })
+      .limit(HOLIDAY_LIMIT + 1),
+    loadMemberMonthTimes(supabase, memberId, startDate, endDate),
+  ]);
+  if (settingsResult.error || !settingsResult.data) {
+    throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "預約共用設定暫時無法載入。");
+  }
+  // Effective horizon belongs to the authenticated member, not the query body.
+  if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
+  const minAdvanceDays = tierResult.data?.minOnlineBookingDays == null ? Number(settingsResult.data.min_advance_days || 0) : Number(tierResult.data.minOnlineBookingDays);
+  const tierDays = Number(tierResult.data?.maxOnlineBookingDays || 0);
+  const maxAdvanceDays = tierDays > 0 ? tierDays : Number(settingsResult.data.max_advance_days || 0);
+  // An independent tier maximum below merchant lead time means no online dates.
+  // Return calendar/holidays normally; booking-date authorization stays separate.
+  if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365
+      || !Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365) {
+    throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
+  }
+  const bookingNotice = String(settingsResult.data.booking_notice || "");
+  const holidayNotice = String(settingsResult.data.holiday_notice || "");
+  const outOfRangeNotice = String(settingsResult.data.out_of_range_notice || "");
+
+  if (holidaysResult.error) throw new ApiError(503, "DATABASE_ERROR", "休假日資料暫時無法載入。");
+  if ((holidaysResult.data || []).length > HOLIDAY_LIMIT) {
+    throw new ApiError(503, "HOLIDAY_RESULT_LIMIT", "本月休假日資料量過大，請稍後再試。");
   }
 
   const grouped = new Map<string, Array<{ startTime: string; endTime: string; startAt: string; endAt: string }>>();

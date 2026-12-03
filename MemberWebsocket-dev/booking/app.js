@@ -67,7 +67,9 @@
     });
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
-      if (memberId !== state.historyMemberId) state.historyDate = '';
+      const initialPreview = !state.historyMemberId && Boolean(memberId) &&
+        els.bookingView?.hasAttribute?.('data-booking-date-preview');
+      if (memberId !== state.historyMemberId && !initialPreview) state.historyDate = '';
       state.historyMemberId = memberId;
     });
     els.closeBookingConfirmButton.addEventListener('click', closeConfirmation);
@@ -116,6 +118,11 @@
 
   async function boot() {
     showView('loading');
+    let awaitingDetails = false;
+    const showDates = () => {
+      if (awaitingDetails) showView('date-preview');
+    };
+    window.addEventListener('booking:dates-ready', showDates);
     try {
       state.config = await window.BookingSystem.loadConfig();
       state.idToken = await window.BookingSystem.signIn(state.config, 'booking', { deferPresence: true });
@@ -124,7 +131,13 @@
       const fallbackName = String(decoded?.name || 'LINE 會員');
       els.memberName.textContent = fallbackName;
       els.memberProfileName.textContent = fallbackName;
+      const startupQuery = new URLSearchParams(window.location.search);
+      if (!startupQuery.has('bookingId') && !startupQuery.has('receiptId')) {
+        awaitingDetails = true;
+        window.dispatchEvent(new Event('booking:prime-calendar'));
+      }
       await refresh(false);
+      awaitingDetails = false;
       showView('booking');
       window.requestAnimationFrame(() => document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'}));
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile } }));
@@ -132,7 +145,9 @@
         bookingBenefitServiceContext(), window.BookingGroupUI?.partySize?.() || 1
       );
       window.BookingSystem.startBookingPresence?.(state.config, state.idToken);
-      window.BookingBenefits?.start(state.config, state.idToken);
+      window.BookingBenefits?.start(state.config, state.idToken, {
+        defer: !startupQuery.has('eventTicketId') && !startupQuery.has('bookingId'),
+      });
       state.realtimeUnsubscribe = window.BookingSystem.subscribeRealtime(state.config, () => refresh(false), 'member', (signal = {}) => {
         const scope = String(signal?.scope || '');
         const eventType = String(signal?.eventType || '');
@@ -145,6 +160,9 @@
       });
     } catch (error) {
       showError(error);
+    } finally {
+      awaitingDetails = false;
+      window.removeEventListener('booking:dates-ready', showDates);
     }
   }
 
@@ -1444,7 +1462,8 @@
   function showView(view) {
     els.loadingView.classList.toggle('hidden', view !== 'loading');
     els.errorView.classList.toggle('hidden', view !== 'error');
-    els.bookingView.classList.toggle('hidden', view !== 'booking');
+    els.bookingView.toggleAttribute?.('data-booking-date-preview', view === 'date-preview');
+    els.bookingView.classList.toggle('hidden', view !== 'booking' && view !== 'date-preview');
     if (view === 'booking') window.dispatchEvent(new CustomEvent('booking:view-shown'));
   }
 

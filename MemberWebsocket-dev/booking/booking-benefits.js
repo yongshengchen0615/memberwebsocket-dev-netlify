@@ -9,6 +9,7 @@
   let disposed = false;
   let renderedItems = [];
   let inventoryReady = false;
+  let inventoryRequested = false;
   let eventTicketMaxPerDay = 1;
   let pointTicketMaxPerRedemption = 1;
   let tierTicketLimit = 0;
@@ -462,7 +463,7 @@
   }
 
   async function load() {
-    if (!config || disposed) return;
+    if (!config || disposed || !inventoryRequested) return;
     if (inFlight) return;
     const current = ++sequence;
     inFlight = true;
@@ -497,7 +498,7 @@
   }
 
   function invalidate() {
-    if (!config || disposed) return;
+    if (!config || disposed || !inventoryRequested) return;
     if (inFlight) {
       sequence += 1;
       queued = true;
@@ -509,7 +510,8 @@
   }
 
   function syncNow(invalidatePending = true) {
-    if (!config || disposed) return;
+    if (!config || disposed || (!inventoryRequested && invalidatePending)) return;
+    inventoryRequested = true;
     // Reopening the same inventory can reuse its pending read. Context changes
     // need a fresh result and must discard the response already in flight.
     if (invalidatePending && inFlight) {
@@ -524,15 +526,16 @@
     void load();
   }
 
-  function start(nextConfig, token) {
+  function start(nextConfig, token, { defer = false } = {}) {
     if (config || !el('bookingBenefits')) return;
     config = nextConfig;
     idToken = token;
+    inventoryRequested = !defer;
     el('bookingBenefitsRetry')?.addEventListener('click', () => {
       if (timer !== null) { window.clearTimeout(timer); timer = null; }
       void load();
     });
-    void load();
+    if (inventoryRequested) void load();
   }
 
   let freshness = null;
