@@ -166,18 +166,24 @@ test('AC-PROOF-001/002 '+entry+' '+(nested?'primary liff.state':'secondary query
   }));return{status:response.status,body:await response.json()};
  };
  try{
-  const login=await call({action:'platform.shared-login.save',expectedVersion:1,requestId:crypto.randomUUID(),
+  const denied=await call({action:'platform.shared-login.save',expectedVersion:1,requestId:crypto.randomUUID(),
    line:{adminChannelId:'2012999999',adminLiffId:'2012999999-merchant'}});
+  expect(denied.status).toBe(403);
+  const login=await h.call({action:'platform.root.admin-line.save',tenantId:tenant.id,expectedVersion:1,
+   requestId:crypto.randomUUID(),adminChannelId:'2010791619',notificationMode:'custom',
+   notificationChannelId:'2010123456',channelAccessToken:'synthetic-notification-access-token-123456'});
   expect(login.status).toBe(200,JSON.stringify(login.body.error));
-  expect(login.body.data.tenant.line.adminLiffId).toBe('2012999999-merchant');
-  expect((await call({action:'platform.notifications.save',feature:'booking',purpose:'admin',mode:'custom',
-   messagingChannelId:'2010123456',channelAccessToken:'synthetic-notification-access-token-123456',expectedVersion:2,requestId:crypto.randomUUID()})).status).toBe(200);
-  expect((await call({action:'platform.notification-recipient.config.save',expectedVersion:3,
-   messagingChannelId:'2010123456',loginChannelId:'2012999999',loginLiffId:'2012999999-merchant'})).status).toBe(200);
+  const confirmed=await h.call({action:'platform.root.admin-line.confirm',tenantId:tenant.id,
+   expectedVersion:login.body.data.tenant.version,requestId:crypto.randomUUID(),adminLiffId:'2010791619-admin'});
+  expect(confirmed.status).toBe(200,JSON.stringify(confirmed.body.error));
+  const recipientLogin=await h.call({action:'platform.root.notification-recipient.save',tenantId:tenant.id,
+   expectedVersion:confirmed.body.data.tenant.version,requestId:crypto.randomUUID(),
+   loginChannelId:'2012999999',loginLiffId:'2012999999-merchant'});
+  expect(recipientLogin.status).toBe(200,JSON.stringify(recipientLogin.body.error));
   const started=await call({action:'platform.notification-recipient.begin'});
   expect(started.status).toBe(200);
   const challenge=started.body.data.challenge;
-  const blocked=await call({action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:4,requestId:crypto.randomUUID()});
+  const blocked=await call({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',expectedVersion:4,requestId:crypto.randomUUID()});
   expect(blocked.status).toBe(409);expect(blocked.body.error.code).toBe('ADMIN_RECIPIENT_NOT_BOUND');
   page.on('pageerror',e=>errors.push(e.message));
   await page.setViewportSize({width:nested?390:1280,height:850});
@@ -215,7 +221,7 @@ test('AC-PROOF-001/002 '+entry+' '+(nested?'primary liff.state':'secondary query
   expect(progress.body.data).toEqual({state:'verified'});
   expect((await call({action:'platform.notification-recipient.status'})).body.data.bound).toBe(false);
   expect((await call({action:'platform.notification-recipient.finish',challenge})).body.data.bound).toBe(true);
-  expect((await call({action:'platform.notifications.test',feature:'booking',purpose:'admin',expectedVersion:4,
+  expect((await call({action:'platform.notification-recipient.test',feature:'booking',purpose:'admin',expectedVersion:4,
    requestId:crypto.randomUUID(),to:owner})).status).toBe(200);
   expect(pushes.map(p=>p.to)).toEqual([recipient]);
   const rows=(await h.db.query('select login_line_user_id,notification_line_user_id,status from platform_private.merchant_notification_recipients where tenant_id=$1',[tenant.id])).rows;
