@@ -94,3 +94,60 @@ test('actual merchant workspace clears simplified secret drafts and controls whe
   assert.equal(secret.value,'');assert.equal(ui.d.querySelectorAll('#merchantSimpleLine form').length,0);assert.equal(ui.d.querySelector('#merchantLineForm [name=channelAccessToken]').value,'');assert.deepEqual(ui.errors,[]);
  }finally{ui?.close();await h.db.close();}
 });
+
+
+test('AC-LINE-ACCOUNT-001: account-level merchant LINE settings become visible, save only selected merchant, and clear on deselection',async()=>{
+ const h=await fixture();let w;try{
+  const tenant=await h.approve(owner,'account-member-line',features);
+  const dom=new JSDOM(fs.readFileSync(path.join(root,'admin/workspace.html'),'utf8'),
+   {url:'https://allowed.test/admin/',runScripts:'outside-only'});
+  w=dom.window;
+  w.AbortController=AbortController;w.AbortSignal=AbortSignal;w.confirm=()=>true;w.structuredClone=structuredClone;
+  w.MemberSystem={validateConfig(){}};
+  w.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>'manager'};
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+  const calls=[];
+  w.fetch=async(url,options)=>{
+   if(String(url).includes('config.json'))return Response.json({
+    ...JSON.parse(fs.readFileSync(path.join(root,'config/production/config.json'),'utf8')),
+    merchantApprovalVersion:2,supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'
+   });
+   const input=JSON.parse(options.body);calls.push(input);
+   return h.handler(new Request(String(url),{...options,headers:{...options.headers,Origin:'https://allowed.test'}}));
+  };
+  w.eval(fs.readFileSync(path.join(root,'business-context.js'),'utf8'));
+  w.eval(fs.readFileSync(path.join(root,'admin/business-line-settings.js'),'utf8'));
+  w.eval(fs.readFileSync(path.join(root,'platform/expiry-term.js'),'utf8'));
+  w.eval(fs.readFileSync(path.join(root,'platform/app.js'),'utf8'));
+  const d=w.document,selector=d.getElementById('merchantSharedBusinessSelect');
+  await until(()=>!d.getElementById('myMerchantsWorkspace').hidden&&
+   [...selector.options].some(o=>o.value===tenant.slug));
+  assert.equal(d.getElementById('merchantCentralLineMount').hidden,true,
+   'member LINE forms stay hidden until an approved merchant is selected');
+  selector.value=tenant.slug;selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await until(()=>d.querySelector('#merchantCentralLineMount [data-business-line-feature="membership"]')
+   &&!d.getElementById('merchantCentralLineMount').hidden);
+  const member=d.querySelector('#merchantCentralLineMount [data-business-line-feature="membership"]');
+  assert.equal(member.hidden,false);
+  assert.ok(d.querySelector('#merchantCentralLineMount [data-business-line-feature="booking"]'));
+  assert.equal(d.querySelector('#merchantCentralLineMount [data-business-line-feature="points"]'),null,
+   'feature without approval must stay inaccessible');
+  assert.equal(member.querySelector('[name=adminLiffId]'),null,
+   'merchant member editor must not expose root-owned admin Login');
+  const form=member.querySelector('form');
+  fill({w},form,'memberLiffId','2010787602-account-visible');
+  form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await until(()=>member.querySelector('[role=status]').textContent.includes('已儲存'));
+  const saves=calls.filter(c=>c.action==='platform.line.save');
+  assert.equal(saves.length,1);
+  assert.equal(saves[0].business,tenant.slug);
+  assert.equal(saves[0].feature,'membership');
+  const read=await h.call({action:'platform.application.bootstrap',business:tenant.slug},'manager');
+  assert.equal(read.body.data.tenant.moduleLine.membership.line.memberLiffId,'2010787602-account-visible');
+  selector.value='';selector.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await until(()=>d.getElementById('merchantCentralLineMount').hidden);
+  assert.equal(d.querySelectorAll('#merchantCentralLineMount form').length,0,
+   'switching away clears merchant-specific forms and secret drafts');
+ }finally{w?.close();await h.db.close();}
+});
