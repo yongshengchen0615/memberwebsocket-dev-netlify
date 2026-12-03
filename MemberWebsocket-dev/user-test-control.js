@@ -3986,7 +3986,16 @@
       for (const item of samples) {
         const id = String(item.selectionId || item.id || '');
         const input = Array.from(document.querySelectorAll('[data-booking-benefit-id]')).find(node => node.dataset.bookingBenefitId === id);
-        if (!input) { checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:false}); continue; }
+        if (!input) {
+          // Compact booking selector excludes service-ineligible tickets completely.
+          // Missing input is only accepted when the ticket is not in the selectable payload.
+          const state = document.getElementById('bookingBenefits')?.dataset.state;
+          const noSelection = !window.BookingBenefits.selectionPayload().some(selection =>
+            selection.kind === item.kind && selection.id === String(item.selectionId || ''));
+          checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,
+            rejected:Boolean((state === 'ready' || state === 'empty') && noSelection)});
+          continue;
+        }
         input.click();
         const rejected = await waitFor(() => window.BookingBenefits.selectionPayload().length === 0 && (input.disabled ? /需先預約|需預約|必須預約/.test(input.closest('.booking-benefit')?.textContent || '') : /需先預約|需預約|必須預約/.test(document.getElementById('bookingBenefitsStatus')?.textContent || '')), 1500);
         checks.push({kind:item.kind,matchMode:item.requiredServiceMatchMode,rejected:Boolean(rejected)});
