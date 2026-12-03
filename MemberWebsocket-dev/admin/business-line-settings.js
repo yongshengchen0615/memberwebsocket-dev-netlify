@@ -430,30 +430,18 @@
   async function saveEntry(view, event) {
     event.preventDefault();
     const epoch=generation;
-    const firstTimeShared=!(tenant?.line?.adminChannelId && tenant?.line?.adminLiffId);
     if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
     if (!view.pending) {
-      // First-time merchant Login is now configured only in My Merchants.
-      // Never send a module save with blank shared identity and show a useful route.
-      if(firstTimeShared && !shared){
-        view.status.textContent='管理端登入由總管理員設定。請先請總管理員完成商家 Login Channel 指派，再回填並確認 LIFF ID，才能儲存本功能入口。';
-        return;
-      }
-      normalizeEntry(view);normalizeShared();
-      if(firstTimeShared && shared && !validForm(shared.form))return;
-      if(!validForm(view.form)){
-        if(shared)shared.status.textContent='請先填寫目前功能的 LIFF ID 與會員 Login Channel，才能完成首次共用登入設定。';
-        return;
-      }
+      // Root admin Login and notification credentials are assigned separately.
+      // A granted member feature LIFF is valid before that configuration exists.
+      normalizeEntry(view);
+      if(!validForm(view.form))return;
       const line = {...tenant.line,...tenant.moduleLine?.[view.feature]?.line};
       // Merge only this form's edited fields into the last server snapshot.
       // Other modules' unsaved drafts never enter this request.
       for (const input of view.form.querySelectorAll('input'))
         if (view.dirty.has(input.name) || view.derived.has(input.name) || !line[input.name]) line[input.name] = input.value.trim();
-      // An unsaved shared form is never smuggled into a module save.
-      // Only the legacy first-time setup path carries those fields.
-      if(firstTimeShared)for (const input of shared?.form.querySelectorAll('input') || [])
-        if(shared.dirty.has(input.name) || shared.derived.has(input.name) || !line[input.name])line[input.name]=input.value.trim();
+      // Never carry any root-controlled admin Login/LIFF edits from a merchant form.
       // Preserve stored legacy module secrets; LINE entry only edits identity and LIFF.
       view.pending = {feature:view.feature, expectedVersion:tenant.version, requestId:crypto.randomUUID(), line,
         credentials:{channelAccessToken:'',channelSecret:''}};
@@ -462,7 +450,6 @@
     try {
       const result = await request('platform.line.save', view.pending);
       tenant = result.tenant; view.pending = null; view.dirty.clear();view.derived.clear();
-      if(shared && firstTimeShared){shared.dirty.clear();shared.derived.clear();}
       adapter?.onUpdate?.(tenant);
       for (const v of views.values()) update(v, v === view);
       updateShared();
