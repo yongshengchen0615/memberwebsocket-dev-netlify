@@ -435,7 +435,7 @@ test('AC-ROOT-UI-001: merchant overview renders only personal recipient binding/
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
   w.BusinessLineSettings.mount({root,sharedRoot:destination,data:{tenant:t},
    request:async()=>({configured:false,bound:false})});
-  assert.equal(destination.querySelectorAll('form[data-business-line-shared]'),0);
+  assert.equal(destination.querySelectorAll('form[data-business-line-shared]').length,0);
   assert.equal(destination.querySelector('[data-business-line-shared]'),null);
   assert.equal(destination.querySelector('[data-merchant-admin-self-notice]')!==null,true);
   assert.equal(destination.querySelectorAll('input[name=adminLiffId], input[name=channelAccessToken]').length,0);
