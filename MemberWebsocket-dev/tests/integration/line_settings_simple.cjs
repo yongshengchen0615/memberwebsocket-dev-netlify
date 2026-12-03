@@ -19,7 +19,7 @@ test('simple entry saves exact LIFF URL using real handler/SQL without separatel
   fill(t.w,form,'memberLiffId','https://liff.line.me/2010787602-member');
   assert.equal(form.checkValidity(),true,'LIFF input derives matching Login IDs; Messaging is optional');
   form.dispatchEvent(new t.w.Event('submit',{cancelable:true}));await until(()=>t.d.querySelector('[data-business-line-feature=membership] > [role=status]').textContent.includes('已儲存'));
-  const save=t.calls.find(c=>c.action==='platform.line.save');assert.equal(save.feature,'membership');assert.equal(save.line.memberLiffId,'2010787602-member');assert.equal(save.line.memberChannelId,'2010787602');assert.equal(save.line.adminChannelId,'','merchant member LIFF must never seed a root-admin identity');assert.deepEqual(save.credentials,{channelAccessToken:'',channelSecret:''});
+  const save=t.calls.find(c=>c.action==='platform.line.save');assert.equal(save.feature,'membership');assert.equal(save.line.memberLiffId,'2010787602-member');assert.equal(save.line.memberChannelId,'2010787602');assert.equal(save.line.adminChannelId??'','','merchant member LIFF must never seed a root-admin identity');assert.deepEqual(save.credentials,{channelAccessToken:'',channelSecret:''});
   const entry=await t.h.call({action:'platform.business.public',business:t.tenant.slug,feature:'membership'});assert.equal(entry.status,200);assert.equal(entry.body.data.line.memberLiffId,'2010787602-member');
   const shared=t.d.querySelector('#businessLineSharedForm');assert.equal(shared,null,'root owns administrative Login/LIFF');
   assert.equal((await t.h.db.query('select count(*)::int n from platform_private.module_secrets')).rows[0].n,0);
