@@ -850,7 +850,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{operators:result.data||[]}});
       }
       if(body.action==='platform.root.merchant-operator.review'){
-        const allowed=new Set(['membership','points','events','calendar','booking','frontdesk']);
+        const allowed=new Set(['membership','points','events','calendar','booking','frontdesk','integrations','testing','usage']);
         const features=body.features;
         const validFeatures=features&&typeof features==='object'&&!Array.isArray(features)
           &&Object.keys(features).length>0
