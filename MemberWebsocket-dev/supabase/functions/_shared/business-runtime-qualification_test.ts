@@ -25,6 +25,7 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   const body=init?.body instanceof URLSearchParams?Object.fromEntries(init.body):typeof init?.body==='string'?JSON.parse(init.body):{};
   f.calls.push({path:url.pathname,body,headers:new Headers(init?.headers)});
   const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
   if(url.pathname.endsWith('/platform_my_merchant_context'))return reply(f.current?{tenant}:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
   if(url.pathname==='/oauth2/v2.1/verify')return reply({sub:f.verifiedSub,aud:f.verifiedAudience||body.client_id,iss:'https://access.line.me',iat:f.issued,exp:now+300},f.verifyStatus);
