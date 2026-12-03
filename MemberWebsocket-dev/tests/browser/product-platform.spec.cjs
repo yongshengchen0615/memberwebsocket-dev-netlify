@@ -265,12 +265,17 @@ for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('A
   if(deniedCode==='BUSINESS_ADMIN_REQUIRED'){
    await expect(page.locator('#errorView')).toBeVisible();
    await expect(page.locator('[data-admin-login-recovery]')).toHaveAttribute('href','/admin/?business='+slug+'&legacyAdminLogin=1');
-   await expect(page.locator('[data-admin-settings-recovery]')).toHaveAttribute('href','/admin/?settings=shared&merchant='+slug);
+   const requestLink=page.locator('[data-admin-operator-request]');
+   await expect(requestLink).toHaveAttribute('href',
+     new RegExp('^/admin/merchant-admin-request\\.html\\?business='+slug+'&liffId=\\d{5,30}-[A-Za-z0-9_-]+$'));
+   await expect(page.locator('[data-admin-settings-recovery]')).toHaveCount(0);
    expect(await page.evaluate(()=>document.documentElement.dataset.memberAdminReady)).toBeUndefined();
-   await page.locator('[data-admin-settings-recovery]').click();
-   await expect(page.locator('#myMerchantsWorkspace')).toBeVisible();
-   await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId], #merchantCentralSharedLineSettings [name=adminChannelId]')).toHaveCount(0);
-   expect(actions).toContain('platform.application.bootstrap');expect(errors).toEqual([]);
+   expect(legacyDenied).toEqual(['admin.bootstrap'],'403 must never bootstrap an unapproved manager');
+   expect(actions).not.toContain('platform.root.merchant-operator.review');
+   await requestLink.click();
+   await expect(page.getByRole('heading',{name:'申請商家管理員身分'})).toBeVisible();
+   await expect(page.locator('#submitMerchantAdminRequest')).toBeVisible();
+   expect(errors).toEqual([]);
    return;
   }
   await expect(page.locator('#productizedAdmin')).toBeVisible();
