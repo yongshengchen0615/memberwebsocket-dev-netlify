@@ -52,7 +52,7 @@ async function installExistingPairedNoticeGuards(db, schema) {
 }
 
 test('AC-002..004, AC-007: direct cancellation is tenant-authorized, atomic and idempotent', async () => {
-  const h = await fixture();
+  const h = await fixture({beforeWebhookMigration:true});
   try {
     const tenant = await h.approve(owner, 'cancel-desk-shop');
     const schema = tenant.runtime_schema;
