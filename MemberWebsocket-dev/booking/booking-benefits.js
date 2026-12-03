@@ -356,6 +356,10 @@
         // Retain those eligibility checks above; only replace verbose cards.
         const card = document.createElement('article');
         card.className = 'booking-benefit booking-benefit-compact';
+        if (item.kind === 'event') card.classList.add('event-ticket');
+        if ((item.kind === 'event' || item.kind === 'calendar') && window.EventTicketUI?.applyTierCardStyle) {
+          window.EventTicketUI.applyTierCardStyle(card, item);
+        }
         if (item.kind === 'points') {
           card.classList.add('ui-ticket');
           card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
