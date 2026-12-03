@@ -527,7 +527,7 @@
       pending ||= {feature:'booking',purpose:'admin',expectedVersion:tenant.version,requestId:crypto.randomUUID()};
       busy=true;button.disabled=true;status.textContent='正在傳送測試通知給目前登入的管理員…';
       try{
-        await send('platform.notifications.test',pending);
+        await send('platform.notification-recipient.test',pending);
         if(!alive())return;
         pending=null;status.textContent='LINE 已接受測試通知；請確認綁定的 LINE 收件者已收到。';
       }catch(error){
