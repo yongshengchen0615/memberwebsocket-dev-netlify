@@ -172,7 +172,10 @@ test('ONBOARDING_LINE_RETRY — legacy root-owned writes replay the same uncerta
   expect(h.requestActions.filter(action=>action==='platform.line.save')).toHaveLength(2);
   expect((await h.db.query('select version from platform_private.tenants')).rows[0].version).toBe(1);
   expect((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_LINE_UPDATED'")).rows[0].n).toBe(0);
-  await expect(page.locator('#merchantLineForm [name="channelAccessToken"]')).toHaveValue('');expect(h.errors).toEqual([]);
+  await expect(page.locator('#merchantLineForm [name="channelAccessToken"]')).toHaveValue(h.tenant.credentials.channelAccessToken);
+  await page.reload();
+  await expect(page.locator('#merchantLineForm [name="channelAccessToken"]')).toHaveValue('');
+  expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
 test('PLATFORM_RETRY — lost root grant response reuses request id without double updates',async({page})=>{
