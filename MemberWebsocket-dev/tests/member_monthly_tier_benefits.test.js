@@ -598,9 +598,16 @@ test('AC-026: all five member portals place monthly tier offers directly below m
     }
   }
   const booking = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
+  const accountName = booking.indexOf('id="memberName"');
+  const snapshotToggle = booking.indexOf('id="bookingAccessibleToggle"');
+  const headerClose = booking.indexOf('</header>', accountName);
   assert.ok(
-    booking.indexOf('data-member-monthly-tier-widget') < booking.indexOf('class="booking-accessible-switch"'),
-    'booking mode selector follows the monthly tier widget'
+    accountName >= 0 && snapshotToggle > accountName && snapshotToggle < headerClose,
+    'booking snapshot mode action is beside the member name in the header'
+  );
+  assert.ok(
+    booking.indexOf('data-member-monthly-tier-widget') < booking.indexOf('id="calendarGrid"'),
+    'monthly tier offers remain before the booking calendar'
   );
   assert.match(booking, /id="bookingAccessiblePanel"/, 'accessible snapshot mode remains available');
 });
