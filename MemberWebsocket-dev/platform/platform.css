@@ -192,3 +192,60 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 #myMerchantList [data-merchant-shared-settings]{min-height:44px;padding:11px 16px;border:1px solid var(--platform-border-strong,#b8c8b9);border-radius:12px;background:var(--platform-surface-muted,#eef3ee);color:var(--platform-text,#20352d);font-size:14px;font-weight:700}
 #myMerchantList [data-merchant-shared-settings]:hover{background:var(--platform-positive-soft,#dceee0)}
 @media(max-width:650px){.merchant-unified-line-settings{padding:16px}#myMerchantList [data-merchant-shared-settings]{width:100%}}
+
+
+/* Root merchant-scoped operator review (AC-637). The base merchant card stays short. */
+#tenantList .merchant-operator-entry{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:1px solid var(--platform-border-strong,#c6d6c8);background:var(--platform-positive-soft,#e9f4eb);color:var(--platform-positive-text,#235039)}
+#tenantList .merchant-operator-entry:hover{background:var(--platform-surface-muted,#e0ede3)}
+.merchant-operator-pending-badge{border-radius:999px;padding:3px 9px;background:var(--platform-warning-soft,#f9efd7);color:var(--platform-warning-text,#785016);font-size:12px;font-weight:750;white-space:nowrap}
+#merchantOperatorReview{width:min(720px,calc(100% - 20px));max-height:min(90dvh,900px);padding:0;overflow:auto;overscroll-behavior:contain}
+.merchant-operator-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;position:sticky;top:0;z-index:2;padding:22px 26px 16px;background:var(--platform-surface-raised,#fff);border-bottom:1px solid var(--platform-border-strong,#dbe2d8)}
+.merchant-operator-dialog-header .eyebrow{margin:0;font-size:10px}
+.merchant-operator-dialog-header h2{font-size:22px;margin:7px 0 3px}
+.merchant-operator-dialog-header p:last-child{font-size:13px;margin:0;overflow-wrap:anywhere}
+.merchant-operator-close{min-width:62px;min-height:42px;flex-shrink:0}
+.merchant-operator-dialog-body{padding:18px 26px 26px;min-width:0}
+.merchant-operator-dialog-body>p.hint{margin:0 0 18px;font-size:13px}
+.merchant-operator-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.merchant-operator-toolbar label{flex:1;max-width:340px}
+.merchant-operator-toolbar select{font:inherit;min-height:44px;width:100%;border:1px solid var(--platform-border-strong,#c6d6c8);border-radius:10px;padding:8px 12px;color:var(--platform-text,#20352d);background:var(--platform-surface-raised,#fff)}
+.merchant-operator-toolbar select:focus-visible,.merchant-operator-person summary:focus-visible{outline:3px solid var(--platform-positive-text,#1e5941);outline-offset:2px}
+.merchant-operator-toolbar>button{min-height:44px}
+.merchant-operator-counts{font-weight:650;font-size:13px;margin:18px 0 4px}
+#merchantOperatorFeedback{font-size:13px;min-height:1.2em;margin:4px 0 12px}
+.merchant-operator-person-list{display:grid;gap:12px}
+.merchant-operator-group{display:grid;gap:10px;min-width:0}
+.merchant-operator-person{border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:14px;overflow:hidden;background:var(--platform-surface-raised,#fff)}
+.merchant-operator-person[open]{border-color:var(--platform-positive,#78a588)}
+.merchant-operator-person summary{display:flex;gap:12px;justify-content:space-between;align-items:center;cursor:pointer;min-height:72px;padding:14px 16px;list-style:none}
+.merchant-operator-person summary::-webkit-details-marker{display:none}
+.merchant-operator-person summary::after{content:'⌄';color:var(--platform-text-muted,#617166);font-weight:750;font-size:19px;transform:rotate(0);transition:transform .15s ease}
+.merchant-operator-person[open] summary::after{transform:rotate(180deg)}
+.merchant-operator-identity{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.merchant-operator-identity strong{font-size:15px;overflow-wrap:anywhere}
+.merchant-operator-identity small{font-size:12px;overflow-wrap:anywhere}
+.merchant-operator-status{display:inline-flex;align-items:center;padding:5px 9px;min-height:26px;border-radius:20px;background:var(--platform-surface-muted,#e9eee7);color:var(--platform-text,#294c3c);font-size:12px;font-weight:700;white-space:nowrap}
+.merchant-operator-status[data-status="pending"]{background:var(--platform-warning-soft,#f7ebc7);color:var(--platform-warning-text,#6f4d13)}
+.merchant-operator-status[data-status="active"]{background:var(--platform-positive-soft,#e5f2e7);color:var(--platform-positive-text,#235039)}
+.merchant-operator-person-body{border-top:1px solid var(--platform-border-strong,#dbe2d8);padding:12px 16px 16px}
+.merchant-operator-person-body>p.hint{margin:0 0 12px}
+.merchant-operator-feature-heading{font-size:13px;color:var(--platform-text,#20352d);font-weight:700;margin:0 0 10px}
+.merchant-operator-features{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.merchant-operator-features label{padding:10px;min-width:0}
+.merchant-operator-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.merchant-operator-actions button{flex:1 1 135px;min-height:44px}
+.merchant-operator-danger{color:var(--platform-danger-text,#993b30)!important}
+.merchant-operator-action-note{font-size:12px;margin:8px 0 0}
+.merchant-operator-empty{background:var(--platform-surface-muted,#f5f8f3);border-radius:12px;padding:18px;font-size:13px;margin:0}
+@media(max-width:650px){
+  #tenantList .merchant-operator-entry{width:100%}
+  #merchantOperatorReview{width:calc(100% - 12px);max-height:94dvh}
+  .merchant-operator-dialog-header{padding:16px 16px 12px;gap:8px}
+  .merchant-operator-dialog-header h2{font-size:19px}
+  .merchant-operator-dialog-body{padding:14px 16px 20px}
+  .merchant-operator-person summary{padding:12px 10px}
+  .merchant-operator-person-body{padding:12px}
+  .merchant-operator-features{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .merchant-operator-toolbar>button{white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){.merchant-operator-person summary::after{transition:none}}
