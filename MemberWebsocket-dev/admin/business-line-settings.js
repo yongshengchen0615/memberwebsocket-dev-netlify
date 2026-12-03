@@ -509,7 +509,9 @@
     const details = node('details'); details.open=true;details.append(node('summary','本功能通知接收用途（需要時設定）'));
     const purposeHelp = {membership:'會員加入與權益',points:'集點與兌換',events:'活動與票券',booking:'預約狀態'}[view.feature];
     details.append(node('p',purposeHelp + '通知請直接輸入 LINE 官方帳號 Messaging API Channel ID 與完整 Channel access token。官方帳號與登入 Channel 須屬於相同 LINE Provider；預約管理通知僅送給商家已授權管理員。'));
-    for (const purpose of view.feature === 'booking' ? ['admin','member'] : ['member']) {
+    // Booking admin notification Channel/Token are owned by platform root;
+    // never instantiate a hidden editable credential form in a merchant DOM.
+    for (const purpose of ['member']) {
       const form = node('form'); form.noValidate=true;form.id = domId('notification-' + view.feature + '-' + purpose);
       form.append(node('h3',purpose === 'admin' ? '管理員接收通知' : '會員接收通知'));
       const disabledLabel=node('label');disabledLabel.className='business-notification-toggle';const disabled=node('input');disabled.type='checkbox';disabled.name='notificationDisabled';
