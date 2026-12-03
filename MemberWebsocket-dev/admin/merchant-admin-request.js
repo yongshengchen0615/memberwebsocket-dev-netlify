@@ -27,11 +27,17 @@ async function apply(){
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok)throw Error(data?.error?.message||'申請未成功。');
   const state=data.data?.status;
-  if(state==='active'){
-   message('你已取得此商家的通知管理員授權。請前往個人收件者綁定。');
-   const a=document.createElement('a');a.textContent='前往個人通知綁定';a.href='./merchant-notification-self.html?business='+encodeURIComponent(business)+'&liffId='+encodeURIComponent(liffId);
-   a.setAttribute('rel','noopener noreferrer');status.append(document.createTextNode(' '),a);
-  }else message('申請已送出，請商家擁有者在管理端審核。');
+  if(state==='active'&&data.data?.role==='operator_admin'){
+   message('此 LINE 身分已有後台管理權限。請使用本商家管理端入口登入。');
+   const a=document.createElement('a');a.textContent='進入商家管理端';
+   a.href='/admin/?business='+encodeURIComponent(business);
+   a.rel='noopener noreferrer';status.append(document.createTextNode(' '),a);
+  }else if(state==='active'){
+   message('目前僅核准通知收件者權限。若需操作後台，請總管理員在「商家管理員獨立授權」逐項核准功能。');
+   const a=document.createElement('a');a.textContent='綁定個人通知收件者';
+   a.href='./merchant-notification-self.html?business='+encodeURIComponent(business)+'&liffId='+encodeURIComponent(liffId);
+   a.rel='noopener noreferrer';status.append(document.createTextNode(' '),a);
+  }else message('管理員申請已送出，請總管理員在商家管理員授權區審核。');
  }catch(e){message(e.message||'申請失敗。');button.disabled=false;}
 }
 button.addEventListener('click',()=>void apply());
