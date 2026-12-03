@@ -454,7 +454,21 @@
   }
   const rootLineDialog=el('rootLineDialog'),rootLineForm=el('rootLineForm');
   let rootLineTenant=null,rootLinePending=null,rootLineBusy=false,rootLineUnknown=false;
-  const assignedRootEndpoint=tenant=>state.adminLineEndpoints.find(item=>item.tenantId===tenant.id)?.url||'';
+  let rootLiffOnlyPending=null,rootLiffOnlyBusy=false;
+  const assignedRootEndpoint=tenant=>state.adminLineEndpoints.find(item=>item.tenantId===tenant?.id)?.url||'';
+  const assignedRootLogin=tenant=>state.adminLineAssignments.find(item=>item.tenant_id===tenant?.id)?.login_channel_id||'';
+  function updateRootLiffOnlyButton(){
+    const button=el('rootLiffOnlySave'),tenant=rootLineTenant;
+    if(!button)return;
+    const active=String(tenant?.line?.adminChannelId||'').trim();
+    const entered=rootLineForm.elements.namedItem('adminChannelId').value.trim();
+    // Changing a Login Channel requires the existing two-step staging flow.
+    // This shortcut can change only a LIFF under the already active Channel.
+    button.disabled=!tenant||!assignedRootEndpoint(tenant)
+      ||!/^[0-9]{5,30}$/.test(active)||assignedRootLogin(tenant)!==active
+      ||entered!==active||rootLineBusy||rootLiffOnlyBusy||Boolean(rootLinePending);
+    button.textContent=rootLiffOnlyPending?'重試相同 LIFF 儲存操作':'只更換管理端 LIFF';
+  }
   function rootNoticeFields(){
     const mode=rootLineForm.elements.namedItem('notificationMode').value;
     const channel=rootLineForm.elements.namedItem('notificationChannelId');
@@ -475,6 +489,7 @@
     token.disabled=mode==='disabled';
     const prev=rootLineTenant?.moduleLine?.booking?.notifications?.admin;
     token.required=mode==='custom'&&(prev?.mode!=='custom'||prev?.channelId!==channel.value);
+    updateRootLiffOnlyButton();
   }
   let rootLineOpenSequence=0;
   async function openRootLineDialog(tenant){
@@ -496,6 +511,7 @@
     }
     if(sequence!==rootLineOpenSequence)return;
     rootLineTenant=tenant;rootLinePending=null;rootLineBusy=false;rootLineUnknown=false;
+    rootLiffOnlyPending=null;rootLiffOnlyBusy=false;
     rootLineForm.reset();el('rootLineMerchant').textContent=tenant.name+' · '+tenant.slug;
     el('rootLineEndpoint').value=endpoint;
     el('rootLineCopyEndpoint').disabled=!endpoint;
@@ -518,11 +534,18 @@
       ?'無法取得伺服器核發的正式 HTTPS Endpoint，請重新整理或檢查部署環境，暫不允許儲存'+loadError+'。'
       :allowed?'總管理員將完成登入 Channel、管理端 LIFF、通知通道及通知驗證入口。若設定新 Provider，請先確認既有管理員可重新登入。':'此商家未核准預約，管理員通知保持停用。';
     el('rootLineSave').disabled=!endpoint;el('rootLineSave').textContent='儲存登入與通知配置';
+    updateRootLiffOnlyButton();
     rootLineDialog.showModal();
   }
   function rootLineFieldChanged(event){
-    if(rootLineBusy)return;
+    if(rootLineBusy||rootLiffOnlyBusy)return;
     const job=rootLinePending,name=event.target?.name;
+    if(rootLiffOnlyPending){
+      if(name==='adminLiffId')event.target.value=rootLiffOnlyPending.adminLiffId;
+      if(name==='adminChannelId')event.target.value=String(rootLineTenant?.line?.adminChannelId||'');
+      el('rootLineMessage').textContent='上次 LIFF 儲存結果尚未確認，請用相同操作識別碼重試後再修改。';
+      rootNoticeFields();return;
+    }
     if(!job){rootNoticeFields();return;}
     const staged={adminChannelId:'adminChannelId',notificationMode:'notificationMode',
       notificationChannelId:'notificationChannelId',channelAccessToken:'channelAccessToken'};
@@ -558,6 +581,9 @@
   });
   rootLineForm?.addEventListener('submit',async event=>{
     event.preventDefault();
+    if(rootLiffOnlyBusy||rootLiffOnlyPending){
+      el('rootLineMessage').textContent='請先完成尚未確認的 LIFF 單項儲存，再進行完整配置。';return;
+    }
     if(rootLineBusy||!rootLineTenant||!assignedRootEndpoint(rootLineTenant))return;
     rootNoticeFields();
     if(!rootLinePending&&!rootLineForm.reportValidity())return;
@@ -584,6 +610,7 @@
       };
     }
     rootLineBusy=true;el('rootLineSave').disabled=true;
+    updateRootLiffOnlyButton();
     const job=rootLinePending;
     el('rootLineMessage').textContent='正在驗證並儲存商家管理員 LINE 配置…';
     try{
@@ -634,13 +661,75 @@
     }finally{
       rootLineBusy=false;el('rootLineSave').disabled=false;
       el('rootLineSave').textContent=rootLinePending?'重試相同操作':'儲存登入與通知配置';
+      updateRootLiffOnlyButton();
+    }
+  });
+  // Reuse the root-only confirm endpoint without restaging notification
+  // credentials, recipient bindings or the active Login Channel.
+  el('rootLiffOnlySave')?.addEventListener('click',async()=>{
+    if(!rootLineTenant||rootLineBusy||rootLiffOnlyBusy||rootLinePending)return;
+    const active=String(rootLineTenant.line?.adminChannelId||'').trim();
+    const entered=rootLineForm.elements.namedItem('adminChannelId').value.trim();
+    if(!assignedRootEndpoint(rootLineTenant)||assignedRootLogin(rootLineTenant)!==active
+      ||entered!==active||!/^[0-9]{5,30}$/.test(active)){
+      el('rootLineMessage').textContent='目前沒有已啟用且一致的商家 Login Channel。請先使用完整配置，完成 Channel 指派。';return;
+    }
+    const input=rootLineForm.elements.namedItem('adminLiffId');
+    if(!rootLiffOnlyPending){
+      input.value=input.value.trim();
+      rootNoticeFields();
+      if(!input.reportValidity())return;
+      if(input.value===rootLineTenant.line?.adminLiffId){
+        el('rootLineMessage').textContent='此 LIFF ID 已是目前商家設定，無須重複儲存。';return;
+      }
+      rootLiffOnlyPending={
+        tenantId:rootLineTenant.id,expectedVersion:rootLineTenant.version,
+        requestId:crypto.randomUUID(),adminLiffId:input.value
+      };
+    }
+    rootLiffOnlyBusy=true;
+    el('rootLineSave').disabled=true;
+    el('rootLineCancel').disabled=true;
+    updateRootLiffOnlyButton();
+    el('rootLineMessage').textContent='正在更新此商家的管理端 LIFF，通知設定保持不變…';
+    try{
+      const result=await request('platform.root.admin-line.confirm',rootLiffOnlyPending);
+      rootLineTenant=result.tenant;
+      rootLiffOnlyPending=null;
+      let syncError=null;
+      try{
+        const [_,assignment]=await Promise.all([
+          refresh(),request('platform.root.admin-line.assignments')
+        ]);
+        state.adminLineAssignments=assignment.assignments||[];
+        state.adminLineEndpoints=assignment.endpoints||[];
+        state.adminNoticeLogins=assignment.recipientLogins||[];
+      }catch(error){syncError=error;}
+      rootLineDialog.close();
+      el('platformStatus').textContent=syncError
+        ?'管理端 LIFF 已儲存，但列表同步失敗；請重新整理後確認。'
+        :'管理端 LIFF 已更新。請透過商家專屬入口重新登入驗收；通知通道與收件者設定未修改。';
+    }catch(error){
+      // Unknown transport outcome may have committed; retry only with the
+      // original idempotency key. A definite conflict needs a fresh read.
+      if(!error.uncertain)rootLiffOnlyPending=null;
+      el('rootLineMessage').textContent=error.uncertain
+        ?'LIFF 儲存結果尚未確認，請按「重試相同 LIFF 儲存操作」，不要修改 ID。'
+        :error.code==='PLATFORM_CONFLICT'
+          ?'商家設定版本已更新，請關閉視窗、重新整理後再修改。'
+          :'LIFF 未完成儲存：'+error.message;
+    }finally{
+      rootLiffOnlyBusy=false;
+      el('rootLineCancel').disabled=false;
+      el('rootLineSave').disabled=Boolean(rootLiffOnlyPending)||!assignedRootEndpoint(rootLineTenant);
+      updateRootLiffOnlyButton();
     }
   });
   el('rootLineCancel')?.addEventListener('click',()=>{
-    if(!rootLineBusy&&!rootLinePending)rootLineDialog.close();
+    if(!rootLineBusy&&!rootLinePending&&!rootLiffOnlyBusy&&!rootLiffOnlyPending)rootLineDialog.close();
   });
   rootLineDialog?.addEventListener('cancel',event=>{
-    if(rootLineBusy||rootLinePending)event.preventDefault();
+    if(rootLineBusy||rootLinePending||rootLiffOnlyBusy||rootLiffOnlyPending)event.preventDefault();
   });
   const expiryDialog=el('expiryDialog'),expiryForm=el('expiryForm');
   const expiryTerm=window.PlatformExpiryTerm;
