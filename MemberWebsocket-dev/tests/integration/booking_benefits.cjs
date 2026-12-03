@@ -53,13 +53,15 @@ test('0/1/N benefit cards render safely inside booking form and expose only elig
         );
         const pointCard = h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="points"] .booking-benefit');
         const eventCard = h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="event"] .booking-benefit');
-        assert.equal(pointCard.dataset.cardStyle, 'lagoon', 'point ticket inherits its source point-card visual preset');
+        assert.equal(pointCard.dataset.cardStyle, 'lagoon', 'point ticket keeps its source card style key');
+        assert.equal(pointCard.querySelector('.booking-benefit-name').textContent, '集點券');
+        assert.equal(pointCard.querySelector('.booking-benefit-meta'), null, 'compact row omits redundant ticket metadata');
         assert.equal(eventCard.hasAttribute('data-card-style'), false, 'event tickets do not receive a point-card visual preset');
         assert.ok(
           h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="calendar"] a'),
           'display-only activities may keep their calendar detail link'
         );
-        assert.match(h.el('bookingBenefitsList').textContent, /活動資訊僅供預約參考/);
+        assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /活動資訊僅供預約參考/, 'compact list omits verbose explanations');
         assert.equal(h.el('bookingBenefitsList').querySelector('.booking-benefit-group[data-benefit-kind="calendar"] input[type="checkbox"]'), null);
         const checkboxes = h.el('bookingBenefitsList').querySelectorAll('input[type="checkbox"]');
         assert.equal(checkboxes.length, 2, 'activities are display-only; point and event tickets get checkboxes');
@@ -102,7 +104,7 @@ test('regular booking can select GPS-restricted point and event tickets without 
     assert.ok(point && event);
     assert.equal(point.disabled, false);
     assert.equal(event.disabled, false);
-    assert.match(h.el('bookingBenefitsList').textContent, /現場單獨使用需 GPS 定位/);
+    assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /現場單獨使用需 GPS 定位/, 'compact rows hide ticket details');
     point.click();
     h.el('bookingBenefitsList').querySelector('[data-booking-benefit-id="EVENT-GPS"]').click();
     await tick(15);
@@ -132,8 +134,7 @@ test('point ticket selection cannot exceed the current balance on the same card'
     first.click();
     assert.equal(JSON.stringify(h.w.BookingBenefits.selectionPayload()), JSON.stringify([{ kind: 'points', id: 'PT-A' }]));
     const refreshedSecond = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-B"]');
-    assert.equal(refreshedSecond.disabled, true, '6 + 5 points must not exceed a 10 point balance');
-    assert.match(refreshedSecond.parentElement.textContent, /點數不足/);
+    assert.equal(refreshedSecond, null, '6 + 5 points must not exceed a 10 point balance; unselectable offer is hidden');
 
     const selectedFirst = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-A"]');
     assert.ok(selectedFirst);
@@ -194,9 +195,8 @@ test('point realtime sync bypasses debounce and reconciles stale selections', as
     assert.equal(calls, 2, 'point realtime sync refetches immediately');
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), [], 'stale selected ticket is removed when the refreshed balance cannot fund it');
     const refreshed = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-001"]');
-    assert.ok(refreshed);
-    assert.equal(refreshed.disabled, true);
-    assert.match(h.el('bookingBenefitsList').textContent, /點數不足/);
+    assert.equal(refreshed, null, 'unfunded point tickets disappear after realtime refresh');
+    assert.doesNotMatch(h.el('bookingBenefitsList').textContent, /點數不足/);
   } finally { h.close(); }
 });
 
@@ -258,16 +258,8 @@ test('service-restricted tickets require a matching booked service and are remov
     await tick(10);
 
     let checkbox = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-BODY"]');
-    assert.ok(checkbox);
-    assert.equal(checkbox.disabled, true, 'restricted tickets explain their requirements and cannot be selected');
-    assert.match(checkbox.parentElement.textContent, /需先預約：身體調理 60 分鐘/);
-
-    checkbox.click();
+    assert.equal(checkbox, null, 'tickets for other services are hidden until an eligible service is chosen');
     assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
-    checkbox.checked = true;
-    checkbox.dispatchEvent(new h.w.Event('change'));
-    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())), []);
-    assert.match(h.el('bookingBenefitsStatus').textContent, /需預約「身體調理 60 分鐘」項目才能使用這張票券/);
 
     h.w.BookingBenefits.setServiceContext(['service-body-60']);
     checkbox = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-BODY"]');
@@ -315,8 +307,7 @@ test('AC-003: fifth booking displays an unfunded reward once and prevents select
   try {
     h.start(); await tick(10);
     const controls = h.el('bookingBenefitsList').querySelectorAll('input[data-booking-benefit-kind="points"]');
-    assert.equal(controls.length, 1);
-    assert.equal(controls[0].disabled, true);
-    assert.match(h.el('bookingBenefitsList').textContent, /點數不足/);
+    assert.equal(controls.length, 0, 'unfunded reward must not appear at all');
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
   } finally { h.close(); }
 });

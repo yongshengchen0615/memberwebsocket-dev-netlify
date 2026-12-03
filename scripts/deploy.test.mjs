@@ -128,55 +128,50 @@ test('test-mode API source preserves explicit CORS allowlist and request authori
   assert.doesNotMatch(source, /"Access-Control-Allow-Origin":\s*"\*"/);
 });
 
-test('deployed test-mode API responds to browser preflight only for trusted origins', async () => {
+// The production test-mode-api was intentionally retired. Its deployed
+// endpoint is a 410 tombstone, not the historical QA-login handler above.
+// Keep this live check separate from the old, not-deployed source contract.
+test('deployed test-mode API stays retired for preflight and unknown origins', async () => {
   const { supabaseUrl } = JSON.parse(fs.readFileSync(path.join(root, 'MemberWebsocket-dev/config.json'), 'utf8'));
   const endpoint = new URL('/functions/v1/test-mode-api', supabaseUrl);
-  const preflight = async (origin) => fetch(endpoint, {
-    method: 'OPTIONS',
-    headers: {
-      Origin: origin,
-      'Access-Control-Request-Method': 'POST',
-      'Access-Control-Request-Headers': 'content-type,apikey',
-    },
-    signal: AbortSignal.timeout(15000),
-  });
-  for (const origin of testModeAllowedOrigins) {
-    const response = await preflight(origin);
-    assert.equal(response.status, 204, origin + ': preflight must return 204');
-    assert.equal(response.headers.get('access-control-allow-origin'), origin, origin);
-    const allowedHeaders = (response.headers.get('access-control-allow-headers') || '')
-      .toLowerCase().split(',').map(x => x.trim());
-    assert.ok(allowedHeaders.includes('apikey'), origin + ': apikey blocked');
-    assert.ok(allowedHeaders.includes('content-type'), origin + ': content-type blocked');
-    assert.ok((response.headers.get('access-control-allow-methods') || '').includes('POST'));
-    assert.match(response.headers.get('vary') || '', /\bOrigin\b/i);
+  for (const origin of [...testModeAllowedOrigins, 'https://untrusted.example']) {
+    const response = await fetch(endpoint, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type,apikey',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    assert.equal(response.status, 410, origin + ': retired QA login endpoint must stay unavailable');
+    assert.match(response.headers.get('cache-control') || '', /no-store/i);
+    assert.notEqual(response.headers.get('access-control-allow-credentials'), 'true');
+    const result = await response.json();
+    assert.equal(result.ok, false);
+    assert.equal(result.error?.code, 'TEST_FEATURE_RETIRED');
   }
-  const untrusted = 'https://untrusted.example';
-  const deniedResponse = await preflight(untrusted);
-  assert.notEqual(deniedResponse.headers.get('access-control-allow-origin'), untrusted);
 });
 
-
-test('deployed test-mode API returns a CORS-readable rejection for malformed POST requests', async () => {
+test('deployed test-mode API rejects malformed POST without activating retired QA operations', async () => {
   const config = JSON.parse(fs.readFileSync(path.join(root, 'MemberWebsocket-dev/config.json'), 'utf8'));
-  const origin = 'https://develop--memberwebsocket-dev-netlify.netlify.app';
   const response = await fetch(new URL('/functions/v1/test-mode-api', config.supabaseUrl), {
     method: 'POST',
     headers: {
-      Origin: origin,
+      Origin: 'https://develop--memberwebsocket-dev-netlify.netlify.app',
       'Content-Type': 'application/json',
       apikey: config.supabasePublishableKey,
     },
     body: '{not valid JSON',
     signal: AbortSignal.timeout(15000),
   });
-  assert.equal(response.headers.get('access-control-allow-origin'), origin);
-  assert.equal(response.status, 400, 'Malformed body should be rejected before authentication');
+  assert.equal(response.status, 410, 'retired endpoint must not process the request');
+  assert.match(response.headers.get('cache-control') || '', /no-store/i);
+  assert.notEqual(response.headers.get('access-control-allow-credentials'), 'true');
   const payload = await response.json();
   assert.equal(payload.ok, false);
-  assert.equal(payload.error?.code, 'INVALID_JSON');
+  assert.equal(payload.error?.code, 'TEST_FEATURE_RETIRED');
 });
-
 
 test('native and verifier builds reproduce exact bytes using one deploy and source timestamp', () => {
   const env = { ...process.env, COMMIT_REF: 'b'.repeat(40),

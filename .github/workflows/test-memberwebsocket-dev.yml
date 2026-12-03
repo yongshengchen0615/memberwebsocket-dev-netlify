@@ -32,7 +32,7 @@ concurrency:
 jobs:
   regression:
     name: Regression tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
 
   integration:
     name: DOM integration tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -135,7 +135,7 @@ jobs:
 
   browser-e2e:
     name: Chromium admin, member, receipt and GPS E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       # Keep every shard running so one failure does not erase other evidence.
@@ -178,7 +178,7 @@ jobs:
 
   browser-syntax:
     name: Browser JavaScript syntax
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -247,7 +247,7 @@ jobs:
 
   postgres-integration:
     name: PostgreSQL 17 transactions and recovery
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -291,7 +291,7 @@ jobs:
 
   edge-functions:
     name: Supabase Edge Function typecheck
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -341,7 +341,7 @@ jobs:
 
   wiring:
     name: Static wiring and architecture checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -523,7 +523,7 @@ jobs:
 
   dependency-audit:
     name: Dependency vulnerability audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -541,7 +541,7 @@ jobs:
     name: Validate MemberWebsocket Dev
     if: always()
     needs: [regression, integration, postgres-integration, browser-e2e, browser-syntax, edge-functions, wiring, dependency-audit]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every test lane to pass
