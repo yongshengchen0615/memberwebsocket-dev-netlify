@@ -23,6 +23,7 @@
     holidayTrigger: null,
     historyDate: '',
     historyDates: new Set(),
+    monthlyRecordDates: new Set(),
     snapshotDates: new Set(),
     linkedRecordOpened: false,
     returnToDayAfterAppointment: false,
@@ -368,7 +369,7 @@
         });
         button.appendChild(list);
       }
-      if (state.historyDates.has(date) || state.snapshotDates.has(date)) {
+      if (state.monthlyRecordDates.has(date) || state.historyDates.has(date) || state.snapshotDates.has(date)) {
         const record = document.createElement('small');
         record.className = 'calendar-record-label';
         record.textContent = state.snapshotDates.has(date) ? '有紀錄 · 快照' : '有紀錄';
@@ -580,6 +581,7 @@
   function closeDayModal(returnFocus) {
     if (!els.bookingDayModal || els.bookingDayModal.classList.contains('hidden')) return;
     els.bookingDayModal.classList.add('hidden');
+    window.dispatchEvent(new Event('booking:history-closed'));
     document.body.classList.remove('booking-day-open');
     if (returnFocus) window.setTimeout(focusDateTrigger, 0);
   }
@@ -611,6 +613,7 @@
     state.occupiedByDate.clear();
     state.holidaysByDate.clear();
     state.historyDates.clear();
+    state.monthlyRecordDates.clear();
     state.snapshotDates.clear();
     els.bookingList?.replaceChildren();
     renderCalendar();
@@ -685,6 +688,9 @@
       }
 
       clearMonthEntries(month);
+      for (const date of Array.isArray(result.recordDates) ? result.recordDates : []) {
+        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(`${month}-`)) state.monthlyRecordDates.add(date);
+      }
       for (const item of Array.isArray(result.occupiedDates) ? result.occupiedDates : []) {
         const date = String(item?.date || '').slice(0, 10);
         if (!date.startsWith(`${month}-`)) continue;
@@ -788,6 +794,9 @@
   }
 
   function clearMonthEntries(month) {
+    for (const date of state.monthlyRecordDates) {
+      if (date.startsWith(`${month}-`)) state.monthlyRecordDates.delete(date);
+    }
     for (const date of [...state.occupiedByDate.keys()]) {
       if (String(date).startsWith(`${month}-`)) state.occupiedByDate.delete(date);
     }

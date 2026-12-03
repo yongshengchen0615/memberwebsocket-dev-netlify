@@ -9,6 +9,7 @@
   const REQUEST_TIMEOUT_MS = 15000;
   let cachedProfile = {};
   let latestBookings = [];
+  let historyMemberId = '';
   let editingBookingId = '';
 
   system.memberProfile = async function memberProfileWithBookingFields(config, idToken) {
@@ -27,17 +28,20 @@
     if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload);
 
     if (action === 'user.booking.bootstrap') {
+      const assertScope = system.requestGuard?.(config);
       const result = await originalRequest(config, clientType, idToken, action, payload);
+      assertScope?.();
       const bookings = Array.isArray(result?.bookings) ? result.bookings : [];
       const contacts = bookings.length
         ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: bookings.map((item) => item.bookingId) })
         : { contacts: [] };
+      assertScope?.();
       const byId = new Map((contacts.contacts || []).map((item) => [item.bookingId, item]));
       result.bookings = bookings.map((item) => {
         const contact = byId.get(item.bookingId) || {};
         return { ...item, ...contact, contactPhone: window.BookingContactPhone.format(contact.contactPhone || item.contactPhone || '') };
       });
-      latestBookings = result.bookings;
+      if (payload.view !== 'day-history' && result.historyMode !== 'by-date') latestBookings = result.bookings;
       return result;
     }
 
@@ -61,6 +65,15 @@
 
     return originalRequest(config, clientType, idToken, action, payload);
   };
+
+  window.addEventListener('booking:member-loaded', event => {
+    const memberId = String(event.detail?.profile?.lineUserId || '');
+    if (historyMemberId && memberId !== historyMemberId) latestBookings = [];
+    historyMemberId = memberId;
+  });
+  window.addEventListener('booking:day-history-loaded', event => {
+    latestBookings = Array.isArray(event.detail?.bookings) ? event.detail.bookings : [];
+  });
 
   window.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('bookingForm');

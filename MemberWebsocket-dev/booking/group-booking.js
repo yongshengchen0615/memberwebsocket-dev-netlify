@@ -30,6 +30,7 @@
     storeServiceMinutes: DEFAULT_STORE_SERVICE_MINUTES,
     bookingGroups: new Map(),
     editingBookingId: '',
+    historyMemberId: '',
     primaryPicker: null,
     primarySelected: null,
     openCardIndex: 0,
@@ -41,10 +42,27 @@
     state.idToken = idToken;
 
     if (action === 'user.booking.bootstrap') {
+      const assertScope = system.requestGuard?.(config);
+      const groupView = payload.view === 'day-history'
+        ? { view: payload.view, bookingDate: payload.bookingDate }
+        : payload.view === 'date-first' ? { view: payload.view } : {};
       const [base, group] = await Promise.all([
         originalRequest(config, clientType, idToken, action, payload),
-        groupRequest('user.booking.group.bootstrap'),
+        groupRequest('user.booking.group.bootstrap', groupView),
       ]);
+      assertScope?.();
+      if (payload.view === 'day-history') {
+        if (base?.historyDate !== payload.bookingDate || group?.historyDate !== payload.bookingDate) {
+          throw new Error('無法確認當日多人預約紀錄。');
+        }
+        const groups = group.bookingGroups || {};
+        return {
+          ...base,
+          bookingGroups: groups,
+          bookings: (base.bookings || []).map(booking => normalizeBookingForMember(booking,
+            Object.prototype.hasOwnProperty.call(groups, booking.bookingId) ? groups[booking.bookingId] : null)),
+        };
+      }
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
@@ -60,7 +78,13 @@
       state.services = Array.isArray(base.services) ? base.services.filter((item) => item.serviceId !== STORE_SERVICE_ID) : [];
       state.serviceTypeRewards = Array.isArray(base.settings?.serviceTypeRewards) ? base.settings.serviceTypeRewards : [];
       state.serviceTypeOrder = Array.isArray(base.settings?.serviceTypes) ? base.settings.serviceTypes : [];
-      state.bookingGroups = new Map(Object.entries(group.bookingGroups || {}));
+      // The open day (or active edit) owns group records in staged mode.
+      if (base.historyMode !== 'by-date') {
+        const legacyGroup = payload.view === 'date-first' && group.historyMode === 'settings-only'
+          ? await groupRequest('user.booking.group.bootstrap') : group;
+        assertScope?.();
+        state.bookingGroups = new Map(Object.entries(legacyGroup.bookingGroups || {}));
+      }
       ensureParticipantCount(true);
       base.settings = {
         ...(base.settings || {}),
@@ -149,12 +173,21 @@
   });
 
   window.addEventListener('booking:member-loaded', (event) => {
+    const memberId = String(event?.detail?.profile?.lineUserId || '');
+    if (state.historyMemberId && memberId !== state.historyMemberId) state.bookingGroups.clear();
+    state.historyMemberId = memberId;
     const salutation = String(event?.detail?.profile?.salutation || '').toLowerCase();
     state.memberProfileGender = salutation === 'mr' ? 'male' : salutation === 'ms' ? 'female' : '';
     syncSelfParticipantGender();
     reconcileParticipantTechnicians();
     renderParticipantCards();
     updateSelectionSummary();
+  });
+
+  window.addEventListener('booking:day-history-loaded', event => {
+    const editing = state.editingBookingId ? state.bookingGroups.get(state.editingBookingId) : null;
+    state.bookingGroups = new Map(Object.entries(event.detail?.bookingGroups || {}));
+    if (editing && !state.bookingGroups.has(state.editingBookingId)) state.bookingGroups.set(state.editingBookingId, editing);
   });
 
   window.addEventListener('booking:date-selected', () => {

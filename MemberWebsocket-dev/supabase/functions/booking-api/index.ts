@@ -810,20 +810,48 @@ async function audit(supabase: SupabaseClient, identity: Identity, role: "member
   if (result.error) console.error("booking audit insert failed");
 }
 
+// Rejection explanations are public to the member; accompanying staff notes are not.
+async function memberBookingRows(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
+  return (await hydrateBookings(supabase, rows))
+    .map((entry: any) => entry.status === "rejected" ? {...entry, adminNote: ""} : entry);
+}
+
+async function userDayHistory(supabase: SupabaseClient, member: any, body: Json): Promise<Json> {
+  const date = requireDate(body.bookingDate);
+  if (new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
+    throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
+  }
+  // Keep the day under the existing 100-ID booking contact lookup contract.
+  const limit = 100;
+  const result = await supabase.from("bookings")
+    .select("*")
+    .eq("member_id", member.id)
+    .eq("booking_date", date)
+    .order("start_time", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+  if (result.error) throw mapDatabaseError(result.error);
+  const rows = result.data || [];
+  if (rows.length > limit) throw new ApiError(503, "BOOKING_HISTORY_RESULT_LIMIT", "當日預約紀錄過多，請聯絡店家查詢。");
+  return { historyDate: date, bookings: await memberBookingRows(supabase, rows) };
+}
+
 async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}): Promise<Json> {
+  const bookingId = asText(body.bookingId,60);
+  const historyByDate = body.view === "date-first" && !bookingId;
   const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult, privileges, target] = await Promise.all([
     bookingSettings(supabase),
     activeServices(supabase),
     bookingServiceTypeRewards(supabase),
     bookingServiceTypes(supabase),
-    supabase.from("bookings")
+    historyByDate ? null : supabase.from("bookings")
       .select("*")
       .eq("member_id", member.id)
       .order("booking_date", { ascending: false })
       .order("start_time", { ascending: false })
       .limit(50),
     // Keep no-show history visible after newer reservations fill the usual window.
-    supabase.from("bookings")
+    historyByDate ? null : supabase.from("bookings")
       .select("*")
       .eq("member_id", member.id)
       .eq("status", "no_show")
@@ -831,12 +859,12 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
       .order("start_time", { ascending: false })
       .limit(50),
     bookingTierPrivileges(supabase, member),
-    linkedBooking(supabase,asText(body.bookingId,60),String(member.id)),
+    linkedBooking(supabase,bookingId,String(member.id)),
   ]);
-  if ((bookingResult as any).error) throw mapDatabaseError((bookingResult as any).error);
-  if ((noShowResult as any).error) throw mapDatabaseError((noShowResult as any).error);
+  if (bookingResult?.error) throw mapDatabaseError(bookingResult.error);
+  if (noShowResult?.error) throw mapDatabaseError(noShowResult.error);
   const bookingRows = new Map<string, any>();
-  for (const row of [...(bookingResult.data || []), ...(noShowResult.data || [])]) bookingRows.set(row.id, row);
+  for (const row of [...(bookingResult?.data || []), ...(noShowResult?.data || [])]) bookingRows.set(row.id, row);
   const tierDays = Number(privileges.maxOnlineBookingDays || 0);
   const memberSettings = {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})};
   if(target) bookingRows.set(target.id, target);
@@ -846,10 +874,9 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
     settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
       usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
     services: services.map(serviceClient),
-    // Members receive the designated public rejection explanation, not
-    // internal staff notes accompanying rejected bookings.
-    bookings: (await hydrateBookings(supabase, [...bookingRows.values()].sort((a, b) => `${b.booking_date} ${b.start_time}`.localeCompare(`${a.booking_date} ${a.start_time}`))))
-      .map((entry: any) => entry.status === "rejected" ? {...entry, adminNote: ""} : entry),
+    ...(historyByDate ? { historyMode: "by-date", bookings: [] } : {
+      bookings: await memberBookingRows(supabase, [...bookingRows.values()].sort((a, b) => `${b.booking_date} ${b.start_time}`.localeCompare(`${a.booking_date} ${a.start_time}`))),
+    }),
   };
 }
 
@@ -1394,6 +1421,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     const member = await requireJoinedMember(supabase, identity);
     if (action === "user.booking.risk.status") return await bookingRisk(supabase, identity, action, body);
     if (action === "user.booking.bootstrap") {
+      if (body.view === "day-history") return await userDayHistory(supabase, member, body);
       // Booking can be the member's first entry after changing their LINE name.
       // Only a LINE-verified name can update the cosmetic member label.
       const latestName = String(identity.displayName || "").trim();

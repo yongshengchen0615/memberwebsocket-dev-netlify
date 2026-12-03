@@ -135,10 +135,19 @@ function cancellationClient(row: any): Json {
     updatedAt: row.updated_at,
   };
 }
-async function memberList(supabase: SupabaseClient, member: any): Promise<Json> {
-  const result = await supabase.from("bookings")
+async function memberList(supabase: SupabaseClient, member: any, body:Json = {}): Promise<Json> {
+  let query = supabase.from("bookings")
     .select("id,status,booking_date,start_time,end_time,start_at,end_at,cancellation_source_status,cancellation_requested_at,updated_at")
     .eq("member_id", member.id).in("status", ["pending", "confirmed"]).not("cancellation_requested_at", "is", null).is("cancellation_reviewed_at", null);
+  if (body.view === "day-history") {
+    const date = typeof body.bookingDate === "string" ? body.bookingDate : "";
+    const parsed = new Date(date + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) {
+      throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
+    }
+    query = query.eq("booking_date", date);
+  }
+  const result = await query;
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法取得取消申請狀態。");
   return {
     requests: (result.data || []).map(cancellationClient),
@@ -358,7 +367,7 @@ async function adminReject(supabase: SupabaseClient, identity: Identity, body: J
 async function route(supabase: SupabaseClient, identity: Identity, clientType: ClientType, action: string, body: Json): Promise<Json> {
   if (clientType === "member") {
     const member = await requireMember(supabase, identity);
-    if (action === "member.list") return await memberList(supabase, member);
+    if (action === "member.list") return await memberList(supabase, member, body);
     if (action === "member.request") return await memberRequest(supabase, identity, member, body);
     throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的會員取消操作。");
   }
