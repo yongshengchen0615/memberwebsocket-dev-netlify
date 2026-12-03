@@ -8,6 +8,7 @@ async function makeFixture({root=false,applicant=false}={}){
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_is_super_admin')return {data:root};
    if(name==='platform_root_admin_line_assignments')return {data:[]};
+   if(name==='platform_root_notification_recipient_logins')return {data:[]};
    if(name==='platform_list_tenants')return {data:[]};
    return {error:{message:'unexpected RPC: '+name}};
  }};
