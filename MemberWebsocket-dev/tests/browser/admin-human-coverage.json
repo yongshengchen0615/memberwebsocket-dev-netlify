@@ -48,7 +48,7 @@
   "merchantSharedFooterLayoutReview": "2026-12-02 PR #606：逐項檢查管理端商家共用登入與管理員接收通知控制項；保留既有 62 組管理員 Chromium 真人旅程及全部表單事件。將唯一共用儲存與重新載入操作移至管理員通知欄位下方，使用 HTML form 屬性維持原商家共用登入表單的 submit、通知草稿、Token 不回填及伺服器回讀。新增 AC-LINE-405：他商已綁定 Channel 仍拒絕並顯示清楚說明，單獨修改通知時不強迫修改 LIFF，沒有新增跨商家 Channel 使用權限。更新四項確實更動的受審核前端來源 SHA256，原 62 個 browser journey 的 ID、權限與路徑不變。完整同 SHA CI、部署後煙霧與真實 LINE OA 收件須以工具執行證據驗收，未宣稱通過。 2026-12-02 AC-LINE-406～409：管理員通知可選其他商家或櫃檯的同一 Messaging API Channel，僅限 token 驗證過的 booking/admin outbound-only 推播；不取得 webhook ownership、也不修改原登入/會員通知的獨占所有權。加入真實 PostgreSQL 相容 fixture 驗證跨租戶、憑證隔離、LINE push 收件人不可由客戶端指定、共享 Channel 與原本 62 組操作流程均須回歸；跨 Provider 仍需外部收件人驗證，未完成真人 LINE 訊息驗收前不得宣稱正式收件成功。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "83d188e5e5ad323f1f411fcb1fd5bcb75ee6a2ce17682d1bc29d6cbd3341dff0",
+    "admin/index.html": "6ae7cd3ad07951cf3941368a7fc12ca02481fbc920e4855859ae4358cd3f184c",
     "admin/app.js": "298d93562d3369ab8a6f16a0809c073ef9d37035f7995b4310e08b91c1e0b5f3",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
@@ -68,12 +68,12 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "a8b9e5f2a49ac640cba8d698bca3053c89ea06061458731932fd7b2c7e7c9347",
     "admin/workspace.html": "ddf12fd695a0a9243bc13a4d5805b81a0e8f90b69482ea87d2fdd9569babd915",
-    "platform/app.js": "fda576ade38b1c7e6cfd805ece01179d704eca2a478613d081ac2abefe9a25fc",
+    "platform/app.js": "65fde43044aaa1248c093ba986dca133949051b591f9402b2546a06784e54880",
     "admin/business-workspace.js": "0d49c7a5369a7242581684aa626264a5e8f90e2c391b064e144a4f744071ee31",
     "business-context.js": "d088a133288d4c6dc95dcc04c6881fd3da1f6285e857e4fb006a57f9cc9e3971",
-    "admin/business-line-settings.js": "f8c89d68984f0cf9b3ba632add2f3554c7482edbdd765f27ffae33256e2c0cee",
+    "admin/business-line-settings.js": "e60a430427c18207c1d14bbf11310b5b5d774e69c2c616489755710886f813e6",
     "admin/booking-risk.js": "a18bba899216a17cef819554cb216a6f0430709e30e5a241dcb60ee5d3f77462",
-    "platform/index.html": "7c432937291e0cd556e559bf57fc835de331591d2b9204352f16869461c0d29f",
+    "platform/index.html": "f534c8c54a0d3bd615570d417a88daea4609a9cc00378455b2ffa9053916223d",
     "admin/productized-workspace.js": "da4f07578ae6eec4eb82dfc7eb886e12a3768581fe9d7846d2d9588355b592f9",
     "platform/platform.css": "d0ac50fd7c5fa8a613da354141f4ca389df8ca3ae0c19bc19bfe9c83a427dc8b",
     "admin/business-line-settings.css": "7884fe72fd8fda24af2d039908b39a8a0c9e0617115d31f02957f5ba73860f95",
@@ -896,5 +896,6 @@
   "merchantNotificationRecipientProviderReview": "2026-12-02 PR #614：管理端每商家各別 LINE Login/LIFF + Messaging API 設定，新增唯一管理員收件者綁定，獨立 LINE Provider 必須有額外 LIFF ID Token 與官方帳號 getProfile 驗證；商家 owner 確認後才生效。新增獨立自助申請和個人綁定 LIFF 頁，不能使用會員/預約管理權限。明列跨商家、pending/active/suspended、5分鐘挑戰、一次性防重播、舊 Channel/憑證撤權，安全負向、真實 PG17 與 Chromium 完整基線均納入，不刪除原有 62 組旅程。簽核未完成不得推送正式環境。",
   "notificationRecipientBindingReview": "2026-12-02：本輪僅優化已有商家通知收件者綁定流程。原每位 LINE 管理員的獨立身分、同 Provider 通知 LIFF 驗證、OA 好友關係查核、伺服器端原管理員確認與用後失效保留。管理端改為一鍵預開驗證頁並取得 5 分鐘雜湊 challenge、回到管理端後自動讀取僅授權管理員可用的 proof-progress RPC 並核實候選人；只有 verified 時才呼叫原 finish RPC，pending、stale、expired、跨商家與未授權仍拒絕。進階 LINE 設定收合但維持原儲存及撤銷功能；手機瀏覽器彈窗被阻擋時提供手動連結、失敗重試。獨立通知管理員頁同步改為返回後自動完成。檢查原 admin-human 六區操作旅程未刪減，來源 SHA 因新增 JS 快取版本而更新；新增 Chromium 390/1280、PG17/RPC 授權與單次驗證測試。真實 LINE Provider／正式 master 尚待獨立驗收，任何未跑檢查不得宣稱通過。",
   "rootAdminLineAssignmentReview": "2026-12-02 PR #622 Issue #621：已審閱原管理端六個模組及既存 admin-human 全部真人操作旅程，保留會員、點數、活動票券、日曆、預約與櫃檯權限操作，不更動原功能測試案例。這次在 Platform/商家 workspace 新增總管理員 LINE 登入 Channel 指派、預約管理員通知 Channel 加密保存與商家回填 LIFF ID；獨立 API 與 SQL transaction 驗證租戶、已核准資格與版本，保護原有登入在新 LIFF 確認前不被切換。新測試 platform_root_admin_line.test.js 另覆蓋非總管理員存取、輸入不合法、秘密不回填；完整瀏覽器、真實 LINE Provider 及跨商家端到端須依本次最終 SHA 證據驗證，不把此說明當成測試通過。修改來源 reviewedSources SHA256 由提交的 UTF-8 內容計算，而非停用測試。 2026-12-02 補驗 Issue #621 canonical endpoint：正式與測試網域由後端依受信任 Supabase 專案固定映射提供；前端只使用 API endpointUrl 且無值時禁用儲存／複製。 2026-12-02 Chromium 快速開啟根管理員設定的 Endpoint 讀取競態修正：缺少 server URL 時點擊再讀一次，按序號防止多次點擊交錯，無 URL 則禁用寫入。 2026-12-02 新增撤權/頁面銷毀後非同步 API 回應保護：每次結果套用前核對目前商家物件、登入 token、啟用狀態、Document defaultView，避免撤權後重新顯示控制元件或關閉頁面時未捕捉異常。負向案例列入 merchant_workspace_ui.cjs。 2026-12-02 補正 JSDOM 關閉後仍保留 defaultView 的情形：判斷 window.document 與 panel.ownerDocument 必須為同一存活文件；維持撤權及生命週期負向案例，不削弱測試。 2026-12-02 403 入口修復：一般管理員選擇 business 的管理端依 productizedAdmin 標記進入有範圍的 Platform workspace，非舊版共用管理 API；舊背景測試通道例外保留，無前端越權。 2026-12-02 非同步來源保護：商家頁 readback 綁定原 Document；視窗已銷毀則丟棄成功及失敗回覆，避免在 JSDOM.close 或頁面關閉後觸碰 undefined document。",
-  "notificationProofEntryReview": "2026-12-03：審查 admin 申請與商家操作登入、standalone workspace、通知 LIFF 回呼及獨立收件者驗證。challenge 入口在一般管理登入前分流到既有 proof 頁，保持原 URL／liff.state 並只有一個 LIFF owner；無 challenge 維持申請、六管理工作區及原 62 journeys。通知驗證仍須原管理員 finish，未更動後端／SQL／既有權限。Chromium notification-settings.spec.cjs 增加真實頁面→handler→SQL 驗證及錯誤、過期與非好友；沿用管理 LIFF 不提示覆寫既有 Endpoint。LINE 真人收件仍獨立驗收。"
+  "notificationProofEntryReview": "2026-12-03：審查 admin 申請與商家操作登入、standalone workspace、通知 LIFF 回呼及獨立收件者驗證。challenge 入口在一般管理登入前分流到既有 proof 頁，保持原 URL／liff.state 並只有一個 LIFF owner；無 challenge 維持申請、六管理工作區及原 62 journeys。通知驗證仍須原管理員 finish，未更動後端／SQL／既有權限。Chromium notification-settings.spec.cjs 增加真實頁面→handler→SQL 驗證及錯誤、過期與非好友；沿用管理 LIFF 不提示覆寫既有 Endpoint。LINE 真人收件仍獨立驗收。",
+  "rootOwnedAdminLineReview": "2026-12-03 PR #626：檢視 admin-human-coverage.json 62 個管理端人工作業節點與 admin-human.spec.cjs 清單；本次涉及 LINE 管理員設定頁而非會員／點數／活動／預約 CRUD 主工作區，不移除或改名既有 62 項業務測試。總管理員負責設定每商家管理端 Login Channel / LIFF、通知 Messaging Channel 與通知驗證 LIFF；一般管理員只能綁定本人收件者並測試。舊商家管理 LIFF 回填表單已移除，管理員 LINE 設定表單也不再顯示。連動 platform/app.js、platform/index.html、admin/business-line-settings.js、admin/index.html，經原始碼 SHA256 核對更新 reviewedSources；新增 root_owned_admin_line_permissions.test.js 負向測試。完整 CI、PostgreSQL 真實遷移與 LINE Provider 外部驗收須以本 PR 同 SHA 紀錄確認，不得以審查文字視為通過。"
 }
