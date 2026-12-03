@@ -220,6 +220,13 @@ test('AC-LIFF-003: Platform offers a LIFF-only update independent of notificatio
  assert.match(js,/rootLiffOnlyPending/);
  assert.match(js,/assigned.*login_channel_id/);
  assert.match(js,/rootLineTenant\.version/);
+ const action=js.split("  el('rootLiffOnlySave')?.addEventListener('click',async()=>{")[1]
+  ?.split("  el('rootLineCancel')?.addEventListener")[0];
+ assert.ok(action,'LIFF-only click handler must exist');
+ assert.match(action,/assignedRootLogin\(rootLineTenant\)!==active/,'only active Login Channel is accepted');
+ assert.match(action,/request\('platform\.root\.admin-line\.confirm',rootLiffOnlyPending\)/);
+ assert.doesNotMatch(action,/platform\.root\.admin-line\.save|platform\.root\.notification-recipient\.save/,'the dedicated action must not alter notification settings');
+ assert.match(action,/if\(!error\.uncertain\)rootLiffOnlyPending=null/,'uncertain writes must reuse request ID');
 });
 
 test('AC-LIFF-004: scoped admin entry keeps tenant LIFF while unscoped admin retains recovery fallback',()=>{
