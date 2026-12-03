@@ -267,26 +267,38 @@ test('AC-BOOK-PALETTE: booking ticket and activity cards match source pages in b
     await expect(ticket).toHaveClass(/event-ticket/);
     await expect(activity.locator('input')).toHaveCount(0);
 
+    // The compact booking picker intentionally removes card title/description/badges.
+    // Compare the real remaining surface and name colours with the original
+    // ticket and calendar pages, for every tier style in light and dark mode.
     const bookingStyles=await page.evaluate(keys=>{
       const ticket=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="event"]');
       const activity=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="calendar"]');
       return keys.map(key=>{
-        ticket.dataset.tierCardStyle=key;activity.dataset.tierCardStyle=key;
-        const t=el=>getComputedStyle(ticket.querySelector(el)),a=el=>getComputedStyle(activity.querySelector(el));
+        ticket.dataset.tierCardStyle=key;
+        activity.dataset.tierCardStyle=key;
+        const ticketStyle=getComputedStyle(ticket), activityStyle=getComputedStyle(activity);
+        const name=card=>getComputedStyle(card.querySelector('.booking-benefit-name')).color;
         return {
-          ticket:{key,background:getComputedStyle(ticket).backgroundColor,title:t('h3').color,description:t('.event-ticket-description').color,
-            badgeBg:t('.event-ticket-type').backgroundColor,badgeText:t('.event-ticket-type').color,
-            statusBg:t('.event-ticket-state').backgroundColor,statusText:t('.event-ticket-state').color},
-          activity:{key,background:getComputedStyle(activity).backgroundColor,borderLeft:getComputedStyle(activity).borderLeftColor,
-            title:a('h4').color,description:a('p:not(.booking-benefit-meta)').color,
-            badgeBg:a('.booking-benefit-meta').backgroundColor,badgeText:a('.booking-benefit-meta').color}
+          ticket:{key,background:ticketStyle.backgroundColor,title:name(ticket)},
+          activity:{key,background:activityStyle.backgroundColor,
+            borderLeft:activityStyle.borderLeftColor,title:name(activity)}
         };
       });
     },styles);
     for (let index=0;index<styles.length;index++) {
-      expect(bookingStyles[index].ticket,'ticket '+theme+' '+styles[index]).toEqual(eventStyles[index]);
-      expect(bookingStyles[index].activity,'activity '+theme+' '+styles[index]).toEqual(activityStyles[index]);
+      const key=styles[index];
+      expect(bookingStyles[index].ticket,'ticket palette '+theme+' '+key).toEqual({
+        key, background:eventStyles[index].background, title:eventStyles[index].title
+      });
+      expect(bookingStyles[index].activity,'activity palette '+theme+' '+key).toEqual({
+        key, background:activityStyles[index].background,
+        borderLeft:activityStyles[index].borderLeft, title:activityStyles[index].title
+      });
     }
+    expect(new Set(bookingStyles.map(item=>item.ticket.background)).size).toBe(styles.length);
+    expect(new Set(bookingStyles.map(item=>item.activity.background)).size).toBe(styles.length);
+    await expect(ticket.locator('h3,.event-ticket-description,.event-ticket-type,.event-ticket-state,.booking-benefit-condition')).toHaveCount(0);
+    await expect(activity.locator('h4,p,.booking-benefit-meta,.booking-benefit-condition')).toHaveCount(0);
     // No palette change may bypass the actual selectable/issued ticket constraint.
     await ticket.locator('input[data-booking-benefit-id="CLAIM"]').check();
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM'}]);
