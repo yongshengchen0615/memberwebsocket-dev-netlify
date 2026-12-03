@@ -264,7 +264,7 @@ test('AC-ROOT-LOGIN-003: root stage request replays idempotently without duplica
   assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(second.status,200,JSON.stringify(second.body));
   assert.equal(first.body.data.tenant.version,second.body.data.tenant.version);
   assert.equal((await h.db.query('select version from platform_private.tenants where id=$1',[t.id])).rows[0].version,2);
-  const altered=await h.call({...payload,notificationMode:'custom',notificationChannelId:'2010123456'});
+  const altered=await h.call({...payload,adminChannelId:'2010791620'});
   assert.equal(altered.status,409);
   assert.equal(altered.body.error.code,'PLATFORM_REQUEST_CONFLICT');
  }finally{await h.db.close();}
