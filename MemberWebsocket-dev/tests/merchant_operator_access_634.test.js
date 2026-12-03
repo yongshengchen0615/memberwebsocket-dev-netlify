@@ -61,3 +61,77 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  const admin=fs.readFileSync(path.join(base,'admin/app.js'),'utf8');
  assert.match(admin,/adminOperatorRequest/);
 });
+
+async function operatorApiFixture(root){
+ const actor='U'+'1'.repeat(32),target='U'+'2'.repeat(32);
+ const tenantId='00000000-0000-4000-8000-000000000111',calls=[];
+ const db={rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_is_super_admin')return {data:root};
+  if(name==='platform_root_merchant_operators')return {data:[{tenantId,lineUserId:target,status:'pending'}]};
+  if(name==='platform_root_review_merchant_operator')return {data:{status:args.p_decision,version:2}};
+  return {error:{message:'unexpected RPC: '+name}};
+ }};
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const handler=createPlatformHandler({
+  db,verifyIdentity:async()=>({lineUserId:actor,displayName:'root',issuedAtMs:Date.now()}),
+  verifyApplicantIdentity:async()=>({lineUserId:actor,displayName:'root',issuedAtMs:Date.now()}),
+  allowedOrigins:new Set(),publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',
+  encryptionKey:async()=>Buffer.alloc(32,42).toString('base64'),
+ });
+ const call=async(action,payload={})=>{
+  const res=await handler(new Request('https://test.example/',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({action,idToken:'synthetic',...payload})}));
+  return {status:res.status,body:await res.json()};
+ };
+ return {actor,target,tenantId,calls,call};
+}
+test('AC-634-007: non-root cannot list or approve another merchant operator',async()=>{
+ const f=await operatorApiFixture(false);
+ for(const action of ['platform.root.merchant-operator.list','platform.root.merchant-operator.review']){
+  const res=await f.call(action,{tenantId:f.tenantId,targetLineUserId:f.target,
+    expectedVersion:1,decision:'active',features:{booking:true}});
+  assert.equal(res.status,403,action+JSON.stringify(res.body));
+  assert.equal(res.body.error.code,'PLATFORM_ADMIN_REQUIRED');
+ }
+ assert.equal(f.calls.filter(c=>c.name.startsWith('platform_root_merchant')).length,0);
+});
+test('AC-634-008: root sees pending applications without notification-recipient authority',async()=>{
+ const f=await operatorApiFixture(true);
+ const response=await f.call('platform.root.merchant-operator.list');
+ assert.equal(response.status,200,JSON.stringify(response));
+ assert.equal(response.body.data.operators.length,1);
+ assert.equal(response.body.data.operators[0].status,'pending');
+});
+test('AC-634-009: root must select explicit true-only tenant features',async()=>{
+ const f=await operatorApiFixture(true);
+ const invalid=[{}, {booking:false},{superAdmin:true},{booking:true,points:'true'}];
+ for(const features of invalid){
+  const response=await f.call('platform.root.merchant-operator.review',{
+   tenantId:f.tenantId,targetLineUserId:f.target,expectedVersion:1,decision:'active',features,
+  });
+  assert.equal(response.status,400,JSON.stringify(response));
+ }
+ assert.equal(f.calls.filter(c=>c.name==='platform_root_review_merchant_operator').length,0);
+});
+test('AC-634-010: root approval and suspension pass the actual verified actor and CAS version',async()=>{
+ const f=await operatorApiFixture(true);
+ const payload={tenantId:f.tenantId,targetLineUserId:f.target,expectedVersion:1};
+ const approve=await f.call('platform.root.merchant-operator.review',{
+  ...payload,decision:'active',features:{booking:true},
+ });
+ assert.equal(approve.status,200,JSON.stringify(approve));
+ const revoke=await f.call('platform.root.merchant-operator.review',{...payload,decision:'suspended'});
+ assert.equal(revoke.status,200,JSON.stringify(revoke));
+ const writes=f.calls.filter(c=>c.name==='platform_root_review_merchant_operator');
+ assert.equal(writes.length,2);
+ for(const write of writes){
+  assert.equal(write.args.p_actor,f.actor);
+  assert.equal(write.args.p_tenant_id,f.tenantId);
+  assert.equal(write.args.p_target,f.target);
+  assert.equal(write.args.p_expected_version,1);
+ }
+ assert.deepEqual(writes[0].args.p_features,{booking:true});
+ assert.deepEqual(writes[1].args.p_features,{});
+});
