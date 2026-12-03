@@ -4,11 +4,7 @@ const owner='U'+'2'.repeat(32),manager='U'+'4'.repeat(32),recipient='U'+'9'.repe
 const features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
 async function setup(){
  const h=await fixture();
- const fs=require('node:fs'),path=require('node:path');
- for(const file of [
-  '20261203130000_root_owned_admin_liff_recipient_login.sql',
-  '20261203132000_merchant_self_notification_test.sql'
- ])await h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations',file),'utf8'));
+ // All root-owned migrations are loaded by the shared PostgreSQL test fixture.
  const t=await h.approve(owner,'recipient-shop',features);
  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
  const urls=[],now=()=>Math.floor(Date.now()/1000);
