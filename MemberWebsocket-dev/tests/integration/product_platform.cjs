@@ -312,7 +312,7 @@ test('OA-006: real merchant SQL, encrypted token and LINE stub expose only own O
   const bootstrap=await h.platformCall({action:'platform.application.bootstrap',business:'oa-inspection'});
   assert.equal(bootstrap.status,200,JSON.stringify(bootstrap.body));
   const tenant=bootstrap.body.data.tenant;
-  const line={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',
+  const line={adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',
     messagingChannelId:'2010123456',memberLiffId:'2010787602-member'};
   const save=await h.platformCall({action:'platform.line.save',business:'oa-inspection',feature:'membership',
     expectedVersion:tenant.version,requestId:crypto.randomUUID(),line,
