@@ -1,3 +1,4 @@
+import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -202,9 +203,9 @@ async function activeTechs(s: SupabaseClient) {
 }
 
 async function isActiveBookingHoliday(s: SupabaseClient, date: string) {
-  const r=await s.from("calendar_items").select("id,starts_on,ends_on").eq("item_type","holiday").eq("status","active").lte("starts_on",date);
-  if (r.error) throw mapDbError(r.error);
-  return (r.data||[]).some((row:any)=>String(row.starts_on||"")<=date && String(row.ends_on||row.starts_on||"")>=date);
+  const result = await readActiveBookingHoliday(s, date);
+  if (result.error) throw mapDbError(result.error);
+  return Boolean(result.data?.length);
 }
 
 async function groupData(s: SupabaseClient, bookingIds: string[]) {

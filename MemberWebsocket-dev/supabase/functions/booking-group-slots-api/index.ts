@@ -1,3 +1,4 @@
+import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -124,21 +125,14 @@ async function activeMember(supabase: ReturnType<typeof db>, lineUserId: string)
 }
 
 async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: string): Promise<boolean> {
-  const result = await supabase.from("calendar_items")
-    .select("id,starts_on,ends_on")
-    .eq("item_type", "holiday")
-    .eq("status", "active")
-    .lte("starts_on", date);
+  const result = await readActiveBookingHoliday(supabase, date);
   if (result.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認公休日。");
-  return (result.data || []).some((row: any) =>
-    String(row.starts_on || "") <= date
-    && String(row.ends_on || row.starts_on || "") >= date
-  );
+  return Boolean(result.data?.length);
 }
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "") {
   const [settingsResult, techResult] = await Promise.all([
-    supabase.from("booking_settings").select("*").eq("id", 1).single(),
+    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes").eq("id", 1).single(),
     supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
