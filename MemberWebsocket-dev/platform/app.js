@@ -172,6 +172,10 @@
       return body.data;
     } finally { clearTimeout(timer); finishFeedback?.(); }
   }
+  function featureRequirements() {
+    const map={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'};
+    for (const [key,name] of Object.entries(map)) fields.namedItem(name).required=Boolean(form.querySelector(`[data-feature="${key}"]`)?.checked);
+  }
   // Issue #634: a root-only review surface. Notification verification never
   // grants access; the role and individual features are set in a server transaction.
   function installMerchantOperatorReview(){
@@ -251,10 +255,6 @@
   }
   installMerchantOperatorReview();
 
-  function featureRequirements() {
-    const map={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'};
-    for (const [key,name] of Object.entries(map)) fields.namedItem(name).required=Boolean(form.querySelector(`[data-feature="${key}"]`)?.checked);
-  }
   function resetSecrets() { fields.namedItem('channelAccessToken').value=''; fields.namedItem('channelSecret').value=''; }
   function lock(value) {
     state.busy=value;
