@@ -45,12 +45,13 @@
       startLoginProgress('正在取得開啟設定…', 18);
       state.config = await window.MemberSystem.loadConfig();
       startLoginProgress('正在驗證 LINE 身分…', 48);
-      state.idToken = await window.MemberSystem.signIn(state.config, 'event');
+      state.idToken = await window.MemberSystem.signIn(state.config, 'event', { deferPresence: true });
       startLoginProgress('正在同步票卷…', 92);
       await loadOffers(false);
       await completeLoginProgress('票卷已準備完成');
       setView('event');
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'event', profile: state.profile } }));
+      window.MemberSystem.startSurfacePresence?.(state.config, 'event', state.idToken);
       window.MemberSystem.subscribeRealtime(state.config, 'event', () => {
         window.dispatchEvent(new CustomEvent('event:realtime-refresh'));
         return loadOffers(false);

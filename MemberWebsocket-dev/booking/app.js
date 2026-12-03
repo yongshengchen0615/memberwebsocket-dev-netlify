@@ -118,7 +118,7 @@
     showView('loading');
     try {
       state.config = await window.BookingSystem.loadConfig();
-      state.idToken = await window.BookingSystem.signIn(state.config, 'booking');
+      state.idToken = await window.BookingSystem.signIn(state.config, 'booking', { deferPresence: true });
       const hasTestSession = window.TestModeClient && typeof window.TestModeClient.getSessionToken === 'function' && window.TestModeClient.getSessionToken();
       const decoded = !hasTestSession && typeof window.liff?.getDecodedIDToken === 'function' ? window.liff.getDecodedIDToken() : null;
       const fallbackName = String(decoded?.name || 'LINE 會員');
@@ -131,6 +131,7 @@
       window.BookingBenefits?.setServiceContext?.(
         bookingBenefitServiceContext(), window.BookingGroupUI?.partySize?.() || 1
       );
+      window.BookingSystem.startBookingPresence?.(state.config, state.idToken);
       window.BookingBenefits?.start(state.config, state.idToken);
       state.realtimeUnsubscribe = window.BookingSystem.subscribeRealtime(state.config, () => refresh(false), 'member', (signal = {}) => {
         const scope = String(signal?.scope || '');

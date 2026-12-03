@@ -140,14 +140,19 @@
     return idToken;
   }
 
-  // Called only after the member view is ready. A changed/revoked session must
-  // never open a background presence record for the old member.
-  function startMemberPresence(config, idToken) {
-    const current = sessions.get('member');
-    if (isTerminatingAccess || current?.config !== config || current?.idToken !== idToken) return;
-    void startPresence(config, 'member', idToken).then(() => {
-      window.performance?.mark?.('member-startup:presence-settled');
+  // Noncritical sign-in presence starts when the corresponding first view
+  // is ready. Never open a record for a previous/revoked session.
+  function startSurfacePresence(config, surface, idToken) {
+    const current = sessions.get(surface);
+    if (isTerminatingAccess || !PRESENCE_BY_SURFACE[surface] ||
+      current?.config !== config || current?.idToken !== idToken) return;
+    void startPresence(config, surface, idToken).then(() => {
+      if (surface === 'member') window.performance?.mark?.('member-startup:presence-settled');
     }).catch(() => {});
+  }
+
+  function startMemberPresence(config, idToken) {
+    startSurfacePresence(config, 'member', idToken);
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -1181,7 +1186,7 @@
   purgeLegacySyncCache();
 
   window.MemberSystem = Object.freeze({
-    bindDialogKeyboard, clientError, startMemberPresence, loadConfig, validateConfig, signIn, getSession, request,
+    bindDialogKeyboard, clientError, startMemberPresence, startSurfacePresence, loadConfig, validateConfig, signIn, getSession, request,
     subscribeRealtime, getRealtimeStatus, logout, terminateAccessSession, openMemberJoin, formatDate, formatDateTime, initials
   });
 })();

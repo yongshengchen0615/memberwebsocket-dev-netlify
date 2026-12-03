@@ -97,8 +97,8 @@
     return idToken;
   }
 
-  window.BookingSystem.signIn = async (config, clientType) => {
-    if (clientType !== 'booking') return originalSignIn(config, clientType);
+  window.BookingSystem.signIn = async (config, clientType, options) => {
+    if (clientType !== 'booking') return originalSignIn(config, clientType, options);
     let idToken;
     if (window.TestModeClient && typeof window.TestModeClient.prepare === 'function') {
       const prepared = await window.TestModeClient.prepare(config, 'booking', () => freshBookingSignIn(config));
@@ -110,6 +110,6 @@
     // In particular this must register the claimed token for getSession();
     // the receipt/snapshot code must not mistake a valid login for a
     // closed Presence connection. Test-mode sessions may have no LINE token.
-    return await window.BookingSystem.completeSignIn(config, 'booking', idToken);
+    return await window.BookingSystem.completeSignIn(config, 'booking', idToken, options);
   };
 })();
