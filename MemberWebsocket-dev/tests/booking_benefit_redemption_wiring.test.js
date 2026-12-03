@@ -96,8 +96,9 @@ test('booking activities are display-only while point and event tickets remain s
   assert.match(source, /kind: 'calendar'[\s\S]*selectable: false, selectionId: ''/);
   assert.match(source, /活動資訊僅供預約參考/);
   assert.match(ui, /selectableKinds = new Set\(\['points', 'event'\]\)/);
-  assert.match(ui, /活動僅顯示；集點卡票券單次/);
-  assert.match(ui, /活動票券每日/);
+  assert.match(ui, /booking-benefit-compact/);
+  assert.match(ui, /balance >= cost/);
+  assert.match(ui, /!serviceRequirementMet\(item\)/);
   assert.match(ui, /if \(item\?\.kind !== 'calendar'\) return ''/);
   assert.doesNotMatch(bookingApi, /\["points","event","calendar"\]\.includes\(kind\)/);
   assert.doesNotMatch(groupApi, /\["points","event","calendar"\]\.includes\(kind\)/);
