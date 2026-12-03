@@ -108,6 +108,36 @@ test('AC-RECIPIENT-SIMPLE-SETUP: first-time configuration remains discoverable a
  await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
 });
 
+test('AC-PROOF-005 reuse of merchant LIFF keeps its management Endpoint; a separate LIFF uses the proof Endpoint',async({page})=>{
+ await page.goto(base+'/');
+ await page.evaluate(()=>{
+  window.__request=async action=>{
+   if(action==='platform.notification-recipient.status')return{configured:true,bound:false,loginChannelId:'2010791619',loginLiffId:'2010791619-management'};
+   if(action==='platform.merchant-admin.list')return{admins:[]};
+   throw Error('Unexpected request '+action);
+  };
+ });
+ await page.addScriptTag({url:base+'/binding.js'});
+ await page.evaluate(()=>window.MerchantNotificationRecipients.mount({
+  root:document.getElementById('root'),request:window.__request,
+  tenant:{id:'11111111-1111-4111-8111-111111111114',slug:'shared-liff-shop',version:3,
+   features:{booking:true},line:{adminLiffId:'2010791619-management'},
+   moduleLine:{booking:{notifications:{admin:{mode:'custom',channelId:'2010123456'}}}}}
+ }));
+ const section=page.locator('[data-merchant-recipient-binding=true]');
+ await expect(section.locator('[role=status]').first()).toContainText('尚未綁定');
+ await section.locator('summary').first().click();
+ await expect(section.locator('code')).toBeHidden();
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeHidden();
+ await expect(section.locator('[data-recipient-login-config]')).toContainText('保留 LINE Developers 目前的 Endpoint URL');
+ await section.locator('[name=recipientLoginLiffId]').fill('2010791619-separate');
+ await expect(section.locator('code')).toHaveText(base+'/admin/notification-recipient-link.html');
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeVisible();
+ await section.locator('[name=recipientLoginLiffId]').fill('2010791619-management');
+ await expect(section.locator('code')).toBeHidden();
+ await expect(section.getByRole('button',{name:'複製 Endpoint URL'})).toBeHidden();
+});
+
 
 test('AC-RECIPIENT-SIMPLE-010: reopening a bound merchant keeps the pending replacement challenge',async({page})=>{
  await page.goto(base+'/');

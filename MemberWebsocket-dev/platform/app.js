@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  if (window.MerchantNotificationEntry?.mountIfRequested()) return;
   const workspaceDocument=document;
   const workspaceAlive=()=>workspaceDocument.defaultView?.document===workspaceDocument;
   const el = id => workspaceAlive()?workspaceDocument.getElementById(id):null;
