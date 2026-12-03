@@ -40,7 +40,13 @@ test('AC-MEMBER-003: revocation removes selected benefits and delayed catalogs c
   h.w.BookingBenefits.start(h.config,'synthetic');await tick();
   h.w.BookingBenefits.setSelection([{kind:'points',id:'P'},{kind:'event',id:'E'}]);
   assert.equal(h.w.BookingBenefits.selectionPayload().length,2);
-  h.w.BookingSystem.bookingBenefits=()=>new Promise(r=>{complete=r;});h.w.BookingBenefits.syncNow();
+  // Hold one response across revocation; the mandatory trailing refresh remains
+  // responsive, as a real provider would. Holding every request would leave the
+  // later regrant assertion waiting on a second response this fixture never sent.
+  let holdNext=true;
+  h.w.BookingSystem.bookingBenefits=()=>holdNext
+    ? (holdNext=false,new Promise(r=>{complete=r;})) : Promise.resolve({items});
+  h.w.BookingBenefits.syncNow();
   await h.change({booking:true,events:true});
   assert.equal(JSON.stringify(h.w.BookingBenefits.selectionPayload()),'[{"kind":"event","id":"E"}]');
   complete({items});await tick();

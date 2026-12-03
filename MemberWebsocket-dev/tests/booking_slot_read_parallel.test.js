@@ -1,0 +1,84 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { stripTypeScriptTypes } = require('node:module');
+const { runInNewContext } = require('node:vm');
+const { setImmediate: nextTurn } = require('node:timers/promises');
+
+const source = readFileSync(join(__dirname, '../supabase/functions/booking-group-slots-api/index.ts'), 'utf8');
+const storeId = '00000000-0000-4000-8000-000000000010';
+const serviceId = '20000000-0000-4000-8000-000000000001';
+const technicianId = '40000000-0000-4000-8000-000000000001';
+const settings = { max_party_size: 2, primary_technician_id: technicianId, require_primary_technician: true };
+const technicians = [{ id: technicianId, is_active: true }];
+const services = [
+  { id: storeId, is_active: true, duration_minutes: 10, price_amount: 0 },
+  { id: serviceId, is_active: true, duration_minutes: 40, price_amount: 800 },
+];
+const body = { participants: [{ technicianId, items: [{ serviceId, quantity: 1 }] }] };
+class ApiError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+function normalize(db) {
+  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null };
+  const code = source.slice(source.indexOf('async function normalizeGroup('), source.indexOf('async function slots('));
+  return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr');
+}
+
+test('slot normalization overlaps settings and active technician reads without changing its quote', async () => {
+  const calls = [];
+  const settingsRead = deferred(), techniciansRead = deferred();
+  const responses = {
+    booking_settings: settingsRead.promise, booking_technicians: techniciansRead.promise,
+    booking_services: Promise.resolve({ data: services }), booking_service_types: Promise.resolve({ data: [] }),
+  };
+  const db = { from(table) {
+    const query = { select: () => query, eq: () => query, in: () => query, single: () => query,
+      then(resolve, reject) { calls.push(table); return responses[table].then(resolve, reject); } };
+    return query;
+  } };
+  const pending = normalize(db);
+  try {
+    await nextTurn();
+    assert.deepEqual(calls, ['booking_settings', 'booking_technicians'], 'independent queries must start before settings responds');
+  } finally {
+    settingsRead.resolve({ data: settings });
+    techniciansRead.resolve({ data: technicians });
+    const result = await pending;
+    assert.equal(result.totalDurationMinutes, 50);
+    assert.equal(result.totalAmount, 800);
+    assert.equal(result.participants[0].gender, 'male');
+    assert.equal(result.assignments[0].technicianId, technicianId);
+  }
+});
+
+test('slot tier lookup starts while normalization is pending and keeps authoritative date limits', async () => {
+  const calls = [], groupRead = deferred();
+  const context = {
+    normalizeGroup: () => { calls.push('normalize'); return groupRead.promise; }, ApiError,
+    dateValue: String, taipeiDate: () => '2026-12-03', taipeiMinutes: () => 0,
+    currentBusinessDate: () => '2026-12-03', addDays: (_date, days) => days === 0 ? '2026-12-03' : '2026-12-10',
+  };
+  const code = source.slice(source.indexOf('async function slots('), source.indexOf("serveBusiness('booking-group-slots-api'"));
+  const slots = runInNewContext(stripTypeScriptTypes(code) + '\nslots', context);
+  const db = { rpc: async (name, args) => {
+    assert.equal(name, 'member_booking_tier_privileges'); assert.equal(args.p_member_id, 'member-1');
+    calls.push('tier'); return { data: { maxOnlineBookingDays: 7 } };
+  } };
+  const pending = slots(db, { id: 'member-1' }, { bookingDate: '2026-12-20' });
+  try {
+    await nextTurn();
+    assert.deepEqual(calls, ['normalize', 'tier'], 'tier RPC must not wait for service normalization');
+  } finally {
+    groupRead.resolve({ settings, totalDurationMinutes: 50, totalAmount: 800 });
+    const result = await pending;
+    assert.equal(result.latestBookingDate, '2026-12-10');
+    assert.equal(result.slots.length, 0);
+  }
+});

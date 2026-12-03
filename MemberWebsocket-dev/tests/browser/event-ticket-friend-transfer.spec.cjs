@@ -268,7 +268,14 @@ test('AC-TICKET-ACTION-003: responsive actions are stacked on phones and side by
   expect(phoneTransfer.y).toBeGreaterThanOrEqual(phoneUse.y+phoneUse.height-1);
   expect(phoneUse.width).toBeGreaterThan(250);
   await page.setViewportSize({width:1200,height:900});
-  const desktopUse=await use.boundingBox(),desktopTransfer=await transfer.boundingBox();
+  // The parent event list is still entering with a translateY animation. Read
+  // both boxes in one rendering instant so parent motion between two protocol
+  // calls cannot be mistaken for different button alignment.
+  const [desktopUse,desktopTransfer]=await page.evaluate(()=>['use','transfer'].map(action=>{
+    const node=document.querySelector(`[data-ticket-action="${action}"]`);
+    if(!node)return null;
+    const box=node.getBoundingClientRect();return{x:box.x,y:box.y,width:box.width,height:box.height};
+  }));
   expect(desktopUse&&desktopTransfer).toBeTruthy();
   expect(Math.abs(desktopUse.y-desktopTransfer.y)).toBeLessThan(3);
   expect(desktopTransfer.x).toBeGreaterThan(desktopUse.x+desktopUse.width-1);

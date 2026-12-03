@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const root = path.join(__dirname, '../..');
 const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -21,6 +22,97 @@ const items = [
   { kind: 'event', id: 'EVENT', selectionId: 'EC-EVENT', selectable: true, claimRequired: false, title: '<img src=x onerror=alert(1)>', statusLabel: '可使用', conditionLabel: '每日最多使用 2 張 · 服務限制：目前未設定' },
   { kind: 'calendar', id: 'CAL', selectionId: '', selectable: false, title: '會員活動', statusLabel: '活動進行中', conditionLabel: '會員條件：目前會員階級適用 · 活動資訊僅供預約參考' },
 ];
+
+test('repeated benefit refreshes during the same read do not request a second copy', async () => {
+  let release, calls = 0;
+  const pending = new Promise(resolve => { release = resolve; });
+  const h = fixture(() => { calls++; return pending; });
+  try {
+    h.start();
+    for (let index = 0; index < 20; index++) h.w.BookingBenefits.syncNow(false);
+    release({ items });
+    await nextTurn();
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 3);
+    assert.equal(calls, 1, 'same-context refreshes must share the pending inventory instead of enqueueing another read');
+  } finally { h.close(); }
+});
+
+test('changing booking context discards the previous pending benefits before rendering the new result', async () => {
+  const pending = [], contexts = [];
+  const h = fixture((_config, _token, bookingId) => {
+    contexts.push(bookingId);
+    return new Promise(resolve => pending.push(resolve));
+  });
+  try {
+    h.start();
+    h.w.BookingBenefits.setBookingContext('another-booking');
+    pending[0]({ items });
+    await nextTurn();
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0, 'obsolete booking benefits must never render');
+    assert.deepEqual(contexts, ['', 'another-booking']);
+    pending[1]({ items: [items[0]] });
+    await nextTurn();
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 1);
+  } finally { h.close(); }
+});
+
+test('feature changes while benefits are pending require one new inventory read', async () => {
+  const pending = [];
+  const h = fixture(() => new Promise(resolve => pending.push(resolve)));
+  try {
+    h.start();
+    h.w.dispatchEvent(new h.w.CustomEvent('business:features-changed'));
+    pending[0]({ items });
+    await nextTurn();
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0, 'previous feature generation is obsolete');
+    assert.equal(pending.length, 2);
+    pending[1]({ items: [] });
+    await nextTurn();
+    assert.equal(h.el('bookingBenefits').dataset.state, 'empty');
+  } finally { h.close(); }
+});
+
+test('booking context changes clear previously rendered reserved offers even if the new read fails', async () => {
+  const pending = [];
+  const h = fixture(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+  try {
+    h.w.BookingBenefits.setBookingContext('booking-A');
+    h.start();
+    pending[0].resolve({ items: [{ ...items[1], id: 'reserved-A', selectionId: 'reserved-A', reservedForCurrentBooking: true }] });
+    await nextTurn();
+    h.el('bookingBenefitsList').querySelector('input').click();
+    assert.equal(h.w.BookingBenefits.selectionPayload()[0].id, 'reserved-A');
+    let changes = 0;
+    h.w.addEventListener('booking:benefits-changed', () => { changes++; });
+    h.w.BookingBenefits.setBookingContext('booking-B');
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0, 'the old context inventory must clear immediately');
+    assert.equal(h.w.BookingBenefits.selectionPayload().length, 0, 'old context selection must clear immediately');
+    assert.equal(changes, 1, 'booking submit controls must observe the cleared selection');
+    pending[1].reject(new Error('new context unavailable'));
+    await nextTurn();
+    assert.equal(h.el('bookingBenefits').dataset.state, 'error');
+    assert.equal(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length, 0);
+    assert.equal(h.w.BookingBenefits.selectionPayload().length, 0);
+  } finally { h.close(); }
+});
+
+test('the caller can restore the target booking selection after context clearing', async () => {
+  let release;
+  const h = fixture(() => new Promise(resolve => { release = resolve; }));
+  try {
+    h.start();
+    release({ items });
+    await nextTurn();
+    h.el('bookingBenefitsList').querySelector('input').click();
+    h.w.BookingBenefits.setBookingContext('booking-B');
+    h.w.BookingBenefits.setSelection([{ kind: 'event', id: 'restored-B' }]);
+    release({ items: [{ ...items[1], id: 'restored-B', selectionId: 'restored-B', reservedForCurrentBooking: true }] });
+    await nextTurn();
+    assert.equal(h.w.BookingBenefits.selectionPayload().length, 1);
+    assert.equal(h.w.BookingBenefits.selectionPayload()[0].id, 'restored-B');
+    assert.equal(h.el('bookingBenefitsList').querySelector('input')?.checked, true);
+  } finally { h.close(); }
+});
 
 test('0/1/N benefit cards render safely in the post-review dialog and expose only eligible selectors', async () => {
   for (const count of [0, 1, 3]) {
