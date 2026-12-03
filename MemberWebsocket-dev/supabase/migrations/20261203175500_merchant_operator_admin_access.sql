@@ -95,7 +95,7 @@ begin
   if jsonb_typeof(new_features)<>'object' or not exists(select 1 from jsonb_each(new_features))
   then raise exception 'PLATFORM_INVALID_ENTITLEMENTS';end if;
   if exists(select 1 from jsonb_each(new_features) f
-    where f.key not in ('membership','points','events','calendar','booking','frontdesk')
+    where f.key not in ('membership','points','events','calendar','booking','frontdesk','integrations','testing','usage')
        or f.value<>'true'::jsonb or t.features->>f.key is distinct from 'true')
   then raise exception 'PLATFORM_INVALID_ENTITLEMENTS';end if;
   if not exists(select 1 from platform_private.applications a
