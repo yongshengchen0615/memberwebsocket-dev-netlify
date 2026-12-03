@@ -1,3 +1,4 @@
+import { backendPermissionLabels, controlOperation, backendControlSession } from './backend-admin.mjs';
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
 import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
@@ -59,8 +60,10 @@ const normalizeGrantInput = value => {
   if(value.frontdesk===true)grants.frontdesk=true;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
-  const moduleCredentials = async (current, feature) => {
+export function createPlatformHandler({ db:baseDb, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl:baseFetch = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
+  return async request => {
+    let db=baseDb, fetchImpl=baseFetch;
+    const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
     if(stored.data?.envelope || current.moduleLine?.[feature] || !current.credentialsConfigured)return stored;
@@ -70,7 +73,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
     if(legacy.error)throw databaseError(legacy.error);
     return {data:legacy.data?{envelope:legacy.data,scope:'tenant'}:null,error:null};
   };
-  return async request => {
     const origin = request.headers.get('Origin');
     const headers = { 'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Origin',
       'Access-Control-Allow-Origin':origin && allowedOrigins.has(origin) ? origin : '',
@@ -99,7 +101,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
         if(body.feature!==undefined && (!Object.hasOwn(FEATURES,body.feature)||tenant.features[body.feature]!==true))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放。');
-        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
+        return json({ok:true,data:{...(result.data.backend_admin_version===1?{backendAdminVersion:1}:{}),business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
       // Anonymous recipient proof carries a five-minute, server-hashed
@@ -149,17 +151,20 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const applicantAction = ['platform.backend-admin.request','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
-      let merchantAdminChannel=null;
+      const backendRequest=body.action==='platform.backend-admin.request';
+      if(backendRequest && typeof body.business!=='string')throw new PlatformError(400,'INVALID_BUSINESS','請先選擇要申請的商家。');
+      let merchantAdminChannel=null, selectedRow=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
         const context = await db.rpc('platform_business_context',{p_actor:null,p_slug:body.business});
         if (context.error) throw databaseError(context.error);
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
+        selectedRow=context.data;
         const business = publicTenant(context.data);
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
@@ -173,19 +178,49 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // tenant Channel. The LINE verification endpoint authorizes identity.
       // The original deployment Channel remains usable for recovery.
       const hinted=lineTokenAudienceHint(body.idToken);
-      const channel=merchantAdminChannel && hinted===merchantAdminChannel
+      if(backendRequest && !merchantAdminChannel)throw new PlatformError(409,'PLATFORM_SHARED_LOGIN_INVALID_CHANNEL','請先完成此商家的管理員登入設定。');
+      const channel=merchantAdminChannel && (backendRequest || hinted===merchantAdminChannel)
         ? merchantAdminChannel : undefined;
       const identity=applicantAction
         ? await verifyApplicantIdentity(body.idToken,channel)
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.backend-admin.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
       if (rate.error) throw new PlatformError(503,'RATE_LIMIT_UNAVAILABLE','目前無法確認請求頻率。');
       if (!rate.data) throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+      if(backendRequest){
+        if(body.resubmit!==undefined && typeof body.resubmit!=='boolean')
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','重新申請狀態格式不正確。');
+        const result=await db.rpc('platform_backend_admin_request',{p_actor:actor,p_tenant_id:selectedRow.id,p_channel:channel,
+          p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_display_name:Array.from(identity.displayName||'LINE 使用者').slice(0,100).join(''),
+          p_resubmit:body.resubmit===true});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
+      }
+      let backendArgs=null;
+      async function selectBackendWorkspace(row) {
+        if(row?.backend_admin_version!==1 || backendArgs)return;
+        const accountChannel=channel ? null : await trustedAdminChannelId();
+        const verifiedChannel=channel||accountChannel;
+        if(!/^\d{5,30}$/.test(verifiedChannel||''))throw new PlatformError(503,'LINE_CONFIG_UNAVAILABLE','無法確認管理員登入通道。');
+        const issuedAt=new Date(identity.issuedAtMs).toISOString();
+        db=backendControlSession(baseDb,{actor,tenant:row.id,channel:verifiedChannel,issuedAt,
+          account:channel===undefined || (actor===row.owner_line_user_id && channel===await trustedAdminChannelId()),operation:controlOperation(body)});
+        backendArgs={p_actor:actor,p_tenant_id:row.id,p_issued_at:issuedAt};
+        fetchImpl=async(input,init)=>{
+          const check=await db.rpc('platform_backend_admin_workspace',backendArgs);
+          if(check.error)throw databaseError(check.error);
+          return baseFetch(input,init);
+        };
+      }
+      if(selectedRow?.backend_admin_version===1){
+        if(body.action==='platform.merchant-admin.request')throw new PlatformError(409,'PLATFORM_MERCHANT_API_REQUIRED','請使用商家後台管理員申請入口。');
+        await selectBackendWorkspace(selectedRow);
+      }
       // Cosmetic LINE profile sync uses only LINE-verified identity. Never let
       // a database/profile outage lock an otherwise valid admin out.
       if (['platform.qualification.bootstrap','platform.application.bootstrap',
@@ -264,20 +299,25 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const context = slug => db.rpc('platform_my_merchant_context',{
           p_actor:actor,p_slug:slug,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
         });
-        let result = body.business !== undefined ? await context(body.business)
+        let result = backendArgs ? await db.rpc('platform_backend_admin_workspace',backendArgs)
+          : body.business !== undefined ? await context(body.business)
           : await db.rpc('platform_my_application',{p_actor:actor});
         // Before the coordinated schema upgrade, a legacy singleton has no
         // qualificationId. Once migrated, even an old singleton client must use
         // the current qualification/fresh-token gate; ambiguous owners fail in SQL.
-        if (!result.error && body.business === undefined && result.data?.qualificationId)
-          result = await context(result.data.slug);
+        if (!result.error && body.business === undefined && result.data?.qualificationId){
+          await selectBackendWorkspace(result.data.tenant);
+          result=backendArgs?await db.rpc('platform_backend_admin_workspace',backendArgs):await context(result.data.slug);
+        }
         if (result.error) throw databaseError(result.error);
         const application = result.data || null;
         if (body.business !== undefined && application?.tenant?.slug !== body.business)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取其他商家的設定。');
         try { assertTenantIdentity(application?.tenant,identity); }
         catch(error) { throw new PlatformError(error.status,error.code,error.message); }
-        return {application:application && {...application,tenant:undefined},
+        const {backendPermissions,backendBootstrap,...app}=application||{};
+        return {...(backendArgs?{backendAdminVersion:1,backendPermissions,backendBootstrap}:{}),
+          application:application && {...app,tenant:undefined},
           tenant:application?.tenant ? publicTenant(application.tenant) : null};
       };
       const merchantWrite = (name,params,workspace) => db.rpc(
@@ -303,7 +343,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         || (typeof body.action==='string' && body.action.startsWith('platform.notification-recipient.'))){
         if(typeof body.business!=='string'||!/^[-a-z0-9]{3,40}$/.test(body.business))
           throw new PlatformError(400,'INVALID_BUSINESS','請先選擇要管理的商家。');
-        const scoped=await db.rpc('platform_business_context',{p_actor:null,p_slug:body.business});
+        const scoped=selectedRow?{data:selectedRow,error:null}:await db.rpc('platform_business_context',{p_actor:null,p_slug:body.business});
         if(scoped.error)throw databaseError(scoped.error);
         if(!scoped.data)throw new PlatformError(404,'BUSINESS_NOT_FOUND','商家不存在。');
         const selected=publicTenant(scoped.data);
@@ -768,6 +808,21 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      if (body.action==='platform.backend-admin.list' || body.action==='platform.backend-admin.review'){
+        if(body.business!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','總管理員審核不接受商家登入範圍。');
+        if(body.action==='platform.backend-admin.list'){
+          const result=await db.rpc('platform_backend_admin_list',{p_actor:actor});
+          if(result.error)throw databaseError(result.error);
+          return json({ok:true,data:{admins:result.data,permissions:backendPermissionLabels}});
+        }
+        if(!uuid.test(body.grantId||'')||!uuid.test(body.requestId||'')||!validVersion(body.expectedVersion)
+          || !['approved','rejected','suspended'].includes(body.decision))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認申請、版本及審核決定。');
+        const result=await db.rpc('platform_backend_admin_review',{p_actor:actor,p_grant_id:body.grantId,p_expected_version:body.expectedVersion,
+          p_decision:body.decision,p_permissions:body.permissions??{},p_reason:body.reason??'',p_request_id:body.requestId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
+      }
       if (body.action === 'platform.merchant.review') {
         const reason = body.reason === undefined ? '' : body.reason;
         const grants = body.decision === 'approved' ? normalizeGrantInput(body.features) : null;
