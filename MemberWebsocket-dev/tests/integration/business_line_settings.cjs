@@ -28,15 +28,14 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(d.querySelector('#businessLineFeatureContent [data-business-line-feature="points"] [data-feature-client]').getAttribute('href'),'https://allowed.test/points/?business=inline-shop');
   const member=d.querySelector('#businessLine-membership'),points=d.querySelector('#businessLine-points');
   const shared=d.querySelector('#businessLineSharedForm');
-  assert.ok(shared,'shared Login identity has its own always-visible form');
-  assert.equal(d.querySelectorAll('[data-business-line-shared]').length,1);
+  assert.equal(shared,null,'root-owned admin Login credentials cannot appear in merchant settings');
+  assert.equal(d.querySelectorAll('[data-business-line-shared]').length,0);
   const fill=(form,key,value)=>{form.elements.namedItem(key).value=value;form.elements.namedItem(key).dispatchEvent(new w.Event('input',{bubbles:true}));};
   for(const input of d.querySelectorAll('input[pattern]'))assert.doesNotThrow(()=>new RegExp(input.pattern,'v'));
   fill(member,'memberLiffId','2010787602-invalid@');assert.equal(member.elements.memberLiffId.validity.patternMismatch,true);
   fill(points,'pointsLiffId','2010787602-unsaved');
   for(const [key,value]of Object.entries({...line,...credentials})){
     if(member.elements.namedItem(key))fill(member,key,value);
-    if(shared.elements.namedItem(key))fill(shared,key,value);
   }
   member.dispatchEvent(new w.Event('submit',{cancelable:true}));
   await until(()=>d.querySelector('[data-business-line-feature="membership"] [role="status"]').textContent.includes('無法確認'));
@@ -48,11 +47,9 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(calls.filter(c=>c.action==='platform.line.save')[0].requestId,calls.filter(c=>c.action==='platform.line.save')[1].requestId);
   assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MODULE_LINE_UPDATED'")).rows[0].n,1);
   assert.equal(points.elements.pointsLiffId.value,'2010787602-unsaved');assert.equal(member.elements.namedItem('channelAccessToken'),null);assert.equal(member.elements.namedItem('channelSecret'),null);
-  assert.equal(d.querySelectorAll('#businessLineSharedForm').length,1,'shared identity must never be repeated for modules');
-  assert.equal(shared.elements.adminChannelId.value,line.adminChannelId,'saved Channel must remain visible');
-  assert.equal(shared.elements.adminLiffId.value,line.adminLiffId,'saved LIFF must remain visible');
-  assert.equal(shared.elements.adminChannelId.readOnly,false,'saved common Channel can be revised to the pinned admin audience');
-  assert.equal(shared.elements.adminLiffId.readOnly,false,'saved common LIFF remains editable');
+  assert.equal(d.querySelectorAll('#businessLineSharedForm').length,0,'merchant must not edit root-owned Login/LIFF');
+  assert.equal(row.line_config.adminChannelId||'', '', 'member-scoped write must never assign root Channel');
+  assert.equal(row.line_config.adminLiffId||'', '', 'member-scoped write must never assign root LIFF');
   assert.equal(points.elements.namedItem('adminChannelId'),null,'feature forms must not duplicate shared identity');
   assert.equal(d.querySelector('#businessLine-membership [name=memberChannelId]').value,line.memberChannelId);
   assert.equal(d.querySelector('[data-line-webhook="membership"]'),null,'Webhook diagnostics must not appear in module settings');
