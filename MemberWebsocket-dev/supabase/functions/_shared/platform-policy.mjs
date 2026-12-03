@@ -34,7 +34,8 @@ export function validateTenant(input, creating = true, { allowIncompleteFeatureL
   if (!line || typeof line !== 'object' || Array.isArray(line) || Object.keys(line).some(k => !lineKeys.includes(k))) invalid('LINE 設定格式不正確。');
   const normalized = {};
   for (const k of ['adminChannelId','memberChannelId','messagingChannelId']) {
-    normalized[k] = text(line[k] ?? '', k, 30, k !== 'messagingChannelId' || liffFeature === null);
+    normalized[k] = text(line[k] ?? '', k, 30, k === 'adminChannelId'
+      ? !allowIncompleteAdminLogin : (k !== 'messagingChannelId' || liffFeature === null));
     if (normalized[k] && !/^\d{5,30}$/.test(normalized[k])) invalid(`${k} 必須是有效 Channel ID。`);
   }
   const required = { admin: !allowIncompleteAdminLogin, member: !allowIncompleteFeatureLiffs && features.membership, points: !allowIncompleteFeatureLiffs && features.points, event: !allowIncompleteFeatureLiffs && features.events, calendar: !allowIncompleteFeatureLiffs && features.calendar, booking: !allowIncompleteFeatureLiffs && features.booking };
