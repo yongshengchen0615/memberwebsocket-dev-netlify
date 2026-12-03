@@ -65,6 +65,16 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  assert.match(request,/\['operator_admin','owner'\]\.includes\(data\.data\?\.role\)/);
  const admin=fs.readFileSync(path.join(base,'admin/app.js'),'utf8');
  assert.match(admin,/adminOperatorRequest/);
+ const adminHtml=fs.readFileSync(path.join(base,'admin/index.html'),'utf8');
+ const platformHtml=fs.readFileSync(path.join(base,'platform/index.html'),'utf8');
+ const runtimeLoader=fs.readFileSync(path.join(base,'admin/productized-workspace.js'),'utf8');
+ const applyPage=fs.readFileSync(path.join(base,'admin/merchant-admin-request.html'),'utf8');
+ for(const artifact of [adminHtml,platformHtml,runtimeLoader])
+  assert.match(artifact,/operator-review=20261203-634-1/,'must invalidate stale cached management code');
+ assert.match(applyPage,/申請商家管理員身分/);
+ assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
+ assert.match(applyPage,/總管理員必須逐項核准/);
+
 });
 
 async function operatorApiFixture(root){
