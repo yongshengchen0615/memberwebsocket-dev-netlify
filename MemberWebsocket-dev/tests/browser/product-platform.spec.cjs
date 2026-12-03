@@ -115,7 +115,7 @@ test('ONBOARDING_GUIDE — exact LINE sources, saved checklist, responsible next
   expect(denied.line_config).toEqual({});expect(denied.credentials_configured).toBe(false);expect(denied.version).toBe(1);
   await page.locator('#merchantOverviewTab').click();
   await expect(page.locator('#merchantLineSettingsPanel')).toBeHidden();
-  await expect(page.locator('#merchantLaunchMessage')).toContainText('由平台');
+  await expect(page.locator('#merchantLaunchMessage')).toContainText('由總管理員設定');
   await expect(page.locator('#merchantLaunchStatus')).toHaveAttribute('data-ready','false');
   await expect(page.getByRole('button',{name:'用戶端尚未開放',exact:true})).toBeDisabled();
   expect(await page.locator('#merchantLaunchStatus a').count()).toBe(0);
@@ -139,7 +139,7 @@ test('ONBOARDING_DRAFT — refresh preserves edited secrets; newer settings requ
   await expect(page.locator('#merchantLineSettingsPanel')).toBeVisible();
   await page.locator('#merchantLineForm [name="channelAccessToken"]').fill('unsaved-synthetic-token');
   const current=(await h.call({action:'platform.application.bootstrap'},'manager')).body.data.tenant;
-  const saved=await h.call({action:'platform.tenant.features.save',tenantId:current.id,requestId:crypto.randomUUID(),expectedVersion:current.version,features:{...current.features,booking:true}});
+  const saved=await h.call({action:'platform.tenant.features.save',tenantId:current.id,requestId:crypto.randomUUID(),expectedVersion:current.version,features:{...current.features}});
   expect(saved.status).toBe(200);
   await page.locator('#refreshApplication').click();await expect(page.locator('#reloadMerchantSettings')).toBeVisible();
   await expect(page.locator('#merchantLineForm [name="channelAccessToken"]')).toHaveValue('unsaved-synthetic-token');
@@ -152,7 +152,7 @@ test('ONBOARDING_DRAFT — refresh preserves edited secrets; newer settings requ
   expect(h.errors).toEqual([]);
  }finally{await h.db.close();}
 });
-test('ONBOARDING_LINE_RETRY — legacy root-owned writes fail closed without network retry or mutation',async({page})=>{
+test('ONBOARDING_LINE_RETRY — legacy root-owned writes replay the same uncertain request, then reject without mutation',async({page})=>{
  const h=await setup(page,'manager',{entry:'admin',loseFirstLineSave:true});try{
   await submitMerchantApplication(page);
   await expect(page.locator('#applicationProgress')).toBeVisible();
@@ -164,9 +164,12 @@ test('ONBOARDING_LINE_RETRY — legacy root-owned writes fail closed without net
   await expect(page.locator('#merchantLineSettingsPanel')).toBeVisible();
   for(const k of ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId'])await page.locator('#merchantLineForm [name="'+k+'"]').fill(h.tenant.line[k]);
   for(const [k,v] of Object.entries(h.tenant.credentials))await page.locator('#merchantLineForm [name="'+k+'"]').fill(v);
-  await page.locator('#saveMerchantLine').click();await expect(page.locator('#merchantMessage')).toContainText('管理端登入由總管理員設定');
+  await page.locator('#saveMerchantLine').click();await expect(page.locator('#merchantMessage')).toContainText('尚未確認');
+  await expect(page.getByRole('button',{name:'重試相同儲存操作'})).toBeVisible();
+  await page.getByRole('button',{name:'重試相同儲存操作'}).click();
+  await expect(page.locator('#merchantMessage')).toContainText('管理端登入由總管理員設定');
   await expect(page.getByRole('button',{name:'重試相同儲存操作'})).toHaveCount(0);
-  expect(h.requestActions.filter(action=>action==='platform.line.save')).toHaveLength(1);
+  expect(h.requestActions.filter(action=>action==='platform.line.save')).toHaveLength(2);
   expect((await h.db.query('select version from platform_private.tenants')).rows[0].version).toBe(1);
   expect((await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_LINE_UPDATED'")).rows[0].n).toBe(0);
   await expect(page.locator('#merchantLineForm [name="channelAccessToken"]')).toHaveValue('');expect(h.errors).toEqual([]);
