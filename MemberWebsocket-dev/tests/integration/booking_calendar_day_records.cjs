@@ -388,3 +388,54 @@ test('AC-RANGE-004: holiday styling separates booking window, history access and
     assert.equal(day('2026-11-04').disabled, false, 'day records stay accessible');
   } finally { f.w.close(); }
 });
+
+test('initial calendar reuses the authenticated config and skips the already scheduled duplicate read', async () => {
+  const f = await fixture();
+  const { w, emit } = f;
+  const config = { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' };
+  const requests = [];
+  const timers = new Map();
+  const nativeSet = w.setTimeout.bind(w), nativeClear = w.clearTimeout.bind(w);
+  let timerId = 100000, configReads = 0;
+  w.setTimeout = (callback, delay, ...args) => {
+    if (delay !== 350) return nativeSet(callback, delay, ...args);
+    timers.set(++timerId, callback);
+    return timerId;
+  };
+  w.clearTimeout = id => timers.delete(id) || nativeClear(id);
+  const flushCalendarReloads = async () => {
+    const scheduled = [...timers.values()];
+    timers.clear();
+    for (const callback of scheduled) callback();
+    await new Promise(setImmediate);
+  };
+  w.liff = { isLoggedIn: () => true, getIDToken: () => 'synthetic-line-token' };
+  w.BookingSystem.getSession = () => ({ config, idToken: 'synthetic-line-token' });
+  w.BookingSystem.request = async () => ({ submissions: [] });
+  w.BookingSystem.loadConfig = async () => { configReads++; return config; };
+  w.fetch = async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, data: {} }));
+  };
+  try {
+    emit('booking:bookings-rendered', { bookings: [] });
+    emit('booking:settings-updated', { today: '2026-10-30' });
+    emit('booking:view-shown');
+    await flushCalendarReloads();
+    assert.equal(requests.length, 1, 'showing the page should consume its queued initial reload');
+    assert.equal(configReads, 0, 'calendar should not reload config after booking login');
+    assert.equal(requests[0].month, '2026-10');
+
+    emit('booking:created');
+    await flushCalendarReloads();
+    assert.equal(requests.length, 2, 'creation must still refresh availability');
+    f.el('nextMonthButton').click();
+    await new Promise(setImmediate);
+    assert.equal(requests.at(-1).month, '2026-11');
+
+    emit('booking:created');
+    emit('member:access-ended');
+    await flushCalendarReloads();
+    assert.equal(requests.length, 3, 'ending access must cancel a queued reload');
+  } finally { w.close(); }
+});
