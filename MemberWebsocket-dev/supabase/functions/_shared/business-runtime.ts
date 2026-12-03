@@ -10,6 +10,7 @@ import { notificationToken } from './notification-routes.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { serverFailureTrace } from './server-errors.mjs';
 import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
+import { operatorFeatureScope } from './merchant-operator-policy.mjs';
 import { partitionRateLimitParams } from './api-rate-policy.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
@@ -201,16 +202,13 @@ async function assertBusinessAdmin(c:Context,body:any){
    p_issued_at:new Date(identity.issuedAtMs).toISOString(),
   });
   if(access.error)throw Object.assign(Error('目前無法確認管理員權限。'),{code:'BUSINESS_ACCESS_UNAVAILABLE',status:503});
-  operatorFeatures=access.data;
-  if(!operatorFeatures||typeof operatorFeatures!=='object'||Array.isArray(operatorFeatures)
-    ||!Object.values(operatorFeatures).some(value=>value===true))
+  operatorFeatures=operatorFeatureScope(c.features,access.data);
+  if(!operatorFeatures)
    throw Object.assign(Error('尚未取得此商家的後台管理權限；通知綁定不代表後台已核准。'),{
     code:'BUSINESS_ADMIN_REQUIRED',status:403,
    });
   // A scoped operator can never inherit features from the tenant owner.
-  c.features=Object.fromEntries(Object.entries(c.features||{}).map(([feature,enabled])=>[
-   feature,enabled===true&&operatorFeatures[feature]===true,
-  ]));
+  c.features=operatorFeatures;
  }
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
