@@ -17,7 +17,7 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-3&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-3&root-liff-edit=20261203-1&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -146,7 +146,7 @@
           <p class="hint">通知驗證 LIFF 須與通知官方帳號位於同一 LINE Provider，啟用 openid；獨立通知 LIFF 的 Endpoint URL 指向本站 /admin/notification-recipient-link.html。一般管理員只能綁定自己的收件者並測試。</p>
         </fieldset>
         <p id="rootLineMessage" role="status" aria-live="polite"></p>
-        <p class="hint" id="rootLiffOnlyHelp">只更換目前商家的管理端 LIFF，不重新儲存通知 Channel 或憑證；若 Login Channel 也要更換，請使用完整配置。</p>
+        <p class="hint" id="rootLiffOnlyHelp">「只更換管理端 LIFF」僅更新此商家的 adminLiffId，不修改 Login Channel、通知通道、Token 或收件者綁定。新 LIFF 須屬於目前已啟用的 Login Channel，並先在 LINE Developers 指向上方商家專屬 Endpoint；若連 Login Channel 也要更換，請使用完整配置。</p>
         <div class="form-actions"><button type="button" class="secondary" id="rootLineCancel">取消</button><button type="button" class="secondary" id="rootLiffOnlySave" disabled>只更換管理端 LIFF</button><button type="submit" id="rootLineSave">儲存登入與通知配置</button></div>
       </form>
     </dialog>
