@@ -48,7 +48,7 @@ export function canonicalMerchantAdminEndpoint(projectUrl,slug){
   endpoint.searchParams.set('business',slug);
   return endpoint.toString();
 }
-export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now }) {
+export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalThis.fetch, now = Date.now, resolveAdminLiffId = null }) {
   let cached = null, loadedAt = 0, pending = null;
   // Share only overlapping provider checks in this deployment verifier. Never
   // retain a settled identity or share authorization decisions between requests.
@@ -80,16 +80,28 @@ export function createDeploymentLineVerifiers({ projectUrl, fetchImpl = globalTh
     try { return await pending; }
     finally { pending = null; }
   }
+  // The DB-backed global LIFF is read on each verification: unlike the
+  // static Platform channel it must not be cached after an administrator switch.
+  async function adminChannelId(){
+    const pinned=await channels();
+    if(!resolveAdminLiffId)return pinned.admin;
+    try{
+      const liff=await resolveAdminLiffId();
+      if(typeof liff!=='string'||!/^\d{10}-[A-Za-z0-9_-]+$/.test(liff)
+        ||liff.split('-')[0]===pinned.platform)throw unavailable();
+      return liff.split('-')[0];
+    }catch{throw unavailable();}
+  }
   return Object.freeze({
-    // A validated, server-pinned admin audience shared with the business API.
-    async adminChannelId() { return (await channels()).admin; },
+    adminChannelId,
+    async platformChannelId() { return (await channels()).platform; },
     async verifyIdentity(idToken) {
       requireIdToken(idToken);
       return verifyChannelToken({ idToken, fetchImpl, now, pendingVerifications }, (await channels()).platform, '總管理員');
     },
     async verifyApplicantIdentity(idToken, trustedChannel) {
       requireIdToken(idToken);
-      return verifyChannelToken({ idToken, fetchImpl, now, pendingVerifications }, trustedChannel ?? (await channels()).admin, '一般管理員');
+      return verifyChannelToken({ idToken, fetchImpl, now, pendingVerifications }, trustedChannel ?? (await adminChannelId()), '一般管理員');
     },
   });
 }

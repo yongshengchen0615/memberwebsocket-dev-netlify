@@ -13,13 +13,21 @@ const allowedOrigins = new Set([
   ...env('ALLOWED_ORIGINS').split(',').map(x => x.trim()).filter(Boolean),
 ]);
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {auth:{persistSession:false,autoRefreshToken:false}});
-const lineVerifiers = createDeploymentLineVerifiers({projectUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL')});
+const lineVerifiers = createDeploymentLineVerifiers({
+  projectUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
+  resolveAdminLiffId:async()=>{
+    const result=await db.rpc('platform_default_admin_login_get');
+    if(result.error||!result.data?.adminLiffId)throw Error('GLOBAL_ADMIN_LOGIN_UNAVAILABLE');
+    return result.data.adminLiffId;
+  },
+});
 export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   verifyIdentity:lineVerifiers.verifyIdentity,
   verifyApplicantIdentity:lineVerifiers.verifyApplicantIdentity,
   trustedAdminChannelId:lineVerifiers.adminChannelId,
+  trustedPlatformChannelId:lineVerifiers.platformChannelId,
   verifiedMemberOaBindingsJson:env('MEMBER_OA_VERIFIED_LINKS_JSON'),
 });
 Deno.serve(handler);

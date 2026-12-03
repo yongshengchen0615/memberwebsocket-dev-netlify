@@ -22,6 +22,11 @@ let deployedAdminChannels: ReturnType<typeof createDeploymentLineVerifiers> | nu
 export const deploymentAdminChannelId = () => {
  if (!deployedAdminChannels) deployedAdminChannels = createDeploymentLineVerifiers({
   projectUrl:rawEnv('SUPABASE_PUBLIC_URL') || rawEnv('SUPABASE_URL'),
+  resolveAdminLiffId:async()=>{
+   const result=await control().rpc('platform_default_admin_login_get');
+   if(result.error||!result.data?.adminLiffId)throw Error('GLOBAL_ADMIN_LOGIN_UNAVAILABLE');
+   return result.data.adminLiffId;
+  },
  });
  return deployedAdminChannels.adminChannelId();
 };
