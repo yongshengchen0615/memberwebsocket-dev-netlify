@@ -681,8 +681,8 @@
       if(ready){
         const manage=document.createElement('a');manage.href='/admin/?business='+encodeURIComponent(application.slug);manage.textContent='管理商家';manage.dataset.manageMerchant='true';manage.className='tenant-action-primary';
         actions.append(manage);
-        // Shared login belongs to the approved merchant, even before any feature is granted.
-        // Visibility is not authorization: the platform API still checks the merchant actor.
+        // Root configures each merchant's Login and notification Channel. The
+        // merchant's account shortcut only binds/tests that actor's recipient.
         if(tenant?.features?.booking===true && tenant?.features?.frontdesk===true){
           const frontdesk=document.createElement('a');frontdesk.href='/admin/frontdesk-settings/?business='+encodeURIComponent(application.slug);frontdesk.textContent='櫃檯設定';frontdesk.dataset.frontdeskSettingsEntry='true';frontdesk.className='tenant-action-secondary';
           actions.append(frontdesk);
@@ -1118,7 +1118,7 @@
       list.append(article);
     };
     const missing=status?.commonMissing;
-    row(hasFeatureLine(tenant)?'商家管理端登入（僅首次設定）':'共用 LINE 設定',!status?'設定檢查服務尚未更新，請重新整理後再試。':missing.length?'尚缺：'+missing.map(key=>lineLabels[key]||key).join('、'):'必填資料已保存，仍需實際 LINE 驗證。','shared');
+    row('商家管理端登入（由總管理員設定）',!status?'設定狀態尚未同步，請重新整理。':missing.length?'總管理員尚未完成管理端登入：'+missing.map(key=>lineLabels[key]||key).join('、')+'。一般管理員無須填寫。':'總管理員已設定管理端登入。請於「我的商家」綁定自己的通知 LINE。',null);
     for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true) {
       if(key==='frontdesk'){
         row(label,tenant.features.booking===true?'請至獨立櫃檯設定頁面完成 LINE 入口、官方帳號與人員審核。':'須先由總管理員開通預約功能才能使用。',tenant.features.booking===true?'frontdesk':null);
@@ -1130,9 +1130,9 @@
     }
     const next=el('merchantNextAction');
     const firstMissing=Object.entries(status?.features||{}).find(([,item])=>!item.configured)?.[0];
-    next.hidden=status?.configurationComplete===true||status?.grantedCount===0;
-    next.textContent=missing?.length?'下一步：完成共用 LINE 設定':'下一步：設定'+(state.features[firstMissing]||'LINE');
-    next.onclick=()=>{selectMerchantPanel(missing?.length?'shared':firstMissing||'shared');merchantForm.scrollIntoView?.({block:'start'});};
+    next.hidden=status?.configurationComplete===true||status?.grantedCount===0||Boolean(missing?.length);
+    next.textContent='下一步：設定'+(state.features[firstMissing]||'會員端 LINE');
+    next.onclick=()=>{selectMerchantPanel(firstMissing||'membership');merchantForm.scrollIntoView?.({block:'start'});};
     el('merchantLaunchStatus').dataset.ready=String(status?.adminReady===true);
     const launch=el('merchantLaunchStatus').querySelector('.onboarding-actions');
     for(const old of launch.querySelectorAll('[data-business-launch]'))old.remove();
@@ -1150,7 +1150,7 @@
     el('merchantLaunchMessage').textContent=status?.adminReady?'核准即開通。請進入管理功能設定會員條款、卡片、票券及預約內容；已儲存的公開內容會提供給此商家的用戶。自有 LINE 入口與通知可在下方設定，不需再次等待平台開通。':!status?'尚無法取得開通檢查結果，請稍後重新檢查。'
       :status.grantedCount===0?'總管理員尚未開放功能，請先聯絡總管理員調整功能授權。'
       :status.configurationComplete?'LINE 設定已完整保存。下一步由平台完成商家專屬服務及實際 LINE 登入驗證。你目前無需重複儲存；用戶端尚未開放。'
-      :'下一步由你完成下方設定清單。可先儲存共用設定，再逐頁補齊已核准功能的 LIFF ID。';
+      :'管理端登入與管理員通知由總管理員設定；請設定已核准會員功能的 LIFF ID，並在「我的商家」完成自己的通知 LINE 綁定與測試。';
   }
   function lockMerchant(value) {
     for(const node of merchantForm.querySelectorAll('input'))node.disabled=value;
