@@ -61,7 +61,7 @@ function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[]
 }
 test('AC-013: empty tier window is a normal calendar response including holidays and existing bookings',async()=>{
   const holiday={calendar_item_id:'holiday-1',title:'休假',starts_on:'2026-11-30',ends_on:'2026-11-30',accent:'#abcabc'};
-  const booking={booking_date:'2026-11-29',start_time:'11:00:00',end_time:'12:00:00',start_at:'2026-11-29',end_at:'2026-11-29'};
+  const booking={booking_date:'2026-11-29',status:'confirmed',start_time:'11:00:00',end_time:'12:00:00',start_at:'2026-11-29',end_at:'2026-11-29'};
   const h=harness({min:13,tier:3,holidays:[holiday],bookings:[booking]});
   const result=await h.load();
   assert.equal(result.settings.minAdvanceDays,13);

@@ -5,7 +5,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../supabase/functions/booki
 const result={
  booking_settings:{data:{min_advance_days:2,max_advance_days:30,work_start_time:'09:00',work_end_time:'20:00',booking_notice:'提示'},error:null},
  calendar_items:{data:[{calendar_item_id:'C-1',title:'休假',description:'',starts_on:'2026-12-12',ends_on:'2026-12-12'}],error:null},
- bookings:{data:[{booking_date:'2026-12-13',start_time:'10:00',end_time:'11:00',start_at:'2026-12-13',end_at:'2026-12-13'}],error:null},
+ bookings:{data:[{booking_date:'2026-12-13',status:'pending',start_time:'10:00',end_time:'11:00',start_at:'2026-12-13',end_at:'2026-12-13'},{booking_date:'2026-12-14',status:'completed',start_time:'08:00',end_time:'09:00'},{booking_date:'2026-12-15',status:'no_show'}],error:null},
 };
 test('booking calendar starts all independent scoped reads before waiting for settings',async()=>{
  const read=[],filters=[];let letSettingsComplete;
@@ -29,6 +29,7 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.equal(data.earliestBookingDate,'2026-12-04');
  assert.equal(data.latestBookingDate,'2026-12-13');
  assert.equal(data.holidays[0].title,'休假');
- assert.equal(data.occupiedDates[0].date,'2026-12-13');
+ assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13']);
+ assert.deepEqual(Array.from(data.recordDates),['2026-12-13','2026-12-14','2026-12-15']);
  assert.ok(filters.some(x=>x[0]==='bookings'&&x[1]==='member_id'&&x[2]==='real-member'));
 });

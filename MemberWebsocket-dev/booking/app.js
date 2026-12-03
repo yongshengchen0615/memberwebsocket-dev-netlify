@@ -20,8 +20,13 @@
     editing: null,
     realtimeUnsubscribe: null,
     bookingRenderCount: 0,
+    startupTiming: null,
     historyDate: '',
     historyMemberId: '',
+    historyOpen: false,
+    historyRequest: null,
+    historyLoadedDate: '',
+    historyFailure: '',
     refreshSequence: 0,
     serverClockEpochMs: 0,
     serverClockMonotonicMs: 0,
@@ -44,7 +49,7 @@
       'memberName', 'memberProfileName', 'memberCode', 'memberTier', 'workHoursBadge',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
       'bookingDate', 'slotHint', 'slotGrid', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
-      'bookingList', 'bookingEmpty', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
+      'bookingList', 'bookingEmpty', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
       'useBookingBenefitsButton', 'skipBookingBenefitsButton', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus'
@@ -62,14 +67,26 @@
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
     window.addEventListener('booking:history-date-selected', (event) => {
-      state.historyDate = String(event.detail?.date || '');
-      renderBookings({ recordsOnly: true });
+      const date = String(event.detail?.date || '');
+      if (!state.historyOpen || date !== state.historyDate) resetDayHistory();
+      state.historyDate = date;
+      state.historyOpen = true;
+      if (!loadDayHistory()) renderBookings({ recordsOnly: true });
     });
+    window.addEventListener('booking:history-closed', () => {
+      state.historyOpen = false;
+      resetDayHistory();
+    });
+    els.retryBookingHistoryButton?.addEventListener('click', loadDayHistory);
     window.addEventListener('booking:member-loaded', event => {
       const memberId = String(event.detail?.profile?.lineUserId || '');
       const initialPreview = !state.historyMemberId && Boolean(memberId) &&
         els.bookingView?.hasAttribute?.('data-booking-date-preview');
-      if (memberId !== state.historyMemberId && !initialPreview) state.historyDate = '';
+      if (memberId !== state.historyMemberId && !initialPreview) {
+        state.historyDate = '';
+        state.historyOpen = false;
+        resetDayHistory();
+      }
       state.historyMemberId = memberId;
     });
     els.closeBookingConfirmButton.addEventListener('click', closeConfirmation);
@@ -116,16 +133,50 @@
     boot();
   });
 
+  function createStartupTiming() {
+    if (window.location.hostname !== 'integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app') return null;
+    const query = new URLSearchParams(window.location.search);
+    let enabled = query.get('startupDiagnostics') === '1';
+    try {
+      const lineState = query.get('liff.state');
+      if (lineState) enabled ||= new URL(lineState, window.location.origin).searchParams.get('startupDiagnostics') === '1';
+    } catch (_) {}
+    if (!enabled || typeof window.performance?.now !== 'function') return null;
+
+    // Only durations and static stage names are shown, never dates, tokens or records.
+    const samples = new Map();
+    const panel = document.createElement('details');
+    panel.id = 'booking-startup-diagnostics';
+    panel.open = true;
+    const heading = document.createElement('summary');
+    heading.textContent = '預約載入量測（從開頁起算）';
+    const results = document.createElement('pre');
+    panel.append(heading, results);
+    document.body.append(panel);
+    return (stage) => {
+      if (samples.has(stage)) return;
+      samples.set(stage, Math.round(window.performance.now()));
+      results.textContent = [...samples].map(([label, ms]) => `${label} ${ms} ms`).join('\n');
+    };
+  }
+
   async function boot() {
     showView('loading');
+    state.startupTiming = createStartupTiming();
+    state.startupTiming?.('程式已開始');
     let awaitingDetails = false;
     const showDates = () => {
-      if (awaitingDetails) showView('date-preview');
+      if (awaitingDetails) {
+        showView('date-preview');
+        state.startupTiming?.('日期日曆可操作');
+      }
     };
     window.addEventListener('booking:dates-ready', showDates);
     try {
       state.config = await window.BookingSystem.loadConfig();
+      state.startupTiming?.('商家設定就緒');
       state.idToken = await window.BookingSystem.signIn(state.config, 'booking', { deferPresence: true });
+      state.startupTiming?.('LINE 登入就緒');
       const hasTestSession = window.TestModeClient && typeof window.TestModeClient.getSessionToken === 'function' && window.TestModeClient.getSessionToken();
       const decoded = !hasTestSession && typeof window.liff?.getDecodedIDToken === 'function' ? window.liff.getDecodedIDToken() : null;
       const fallbackName = String(decoded?.name || 'LINE 會員');
@@ -139,7 +190,8 @@
       await refresh(false);
       awaitingDetails = false;
       showView('booking');
-      window.requestAnimationFrame(() => document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'}));
+      state.startupTiming?.('預約資料就緒');
+      window.requestAnimationFrame?.(() => document.querySelector('.booking-detail-target')?.scrollIntoView?.({block:'center'}));
       window.dispatchEvent(new CustomEvent('user-tour:ready', { detail: { surface: 'booking', profile: state.profile } }));
       window.BookingBenefits?.setServiceContext?.(
         bookingBenefitServiceContext(), window.BookingGroupUI?.partySize?.() || 1
@@ -176,13 +228,73 @@
     state.priceRefreshTimer = window.setTimeout(() => refresh(false), delay);
   }
 
+  function bootstrapView() {
+    const query = new URLSearchParams(window.location.search);
+    const bookingId = query.get('bookingId') || '';
+    // Existing QA probes observe a booking by ID without opening the day; preserve their test-session contract.
+    const qa = window.TestModeClient?.getSessionToken?.();
+    return !query.has('bookingId') && !query.has('receiptId') && !qa
+      ? { bookingId, view: 'date-first' }
+      : { bookingId };
+  }
+
+  function resetDayHistory() {
+    state.historyRequest = null;
+    state.historyLoadedDate = '';
+    state.historyFailure = '';
+  }
+
+  // Fetch a single date after the member opens its record dialog. A fast date switch
+  // or a successful write invalidates older responses without blocking booking actions.
+  function loadDayHistory() {
+    const date = state.historyDate;
+    if (state.data?.historyMode !== 'by-date' || !state.historyOpen || !date) return false;
+    if (state.historyRequest?.date === date) return true;
+    const request = {date, idToken: state.idToken, generation: window.BusinessContext?.generation || 0};
+    const isCurrent = () => state.historyRequest === request && state.historyOpen &&
+      state.historyDate === date && state.idToken === request.idToken &&
+      (window.BusinessContext?.generation || 0) === request.generation && state.data?.historyMode === 'by-date';
+    state.historyRequest = request;
+    state.startupTiming?.('首次讀取當日紀錄');
+    state.historyFailure = '';
+    renderBookings({recordsOnly: true});
+    Promise.resolve()
+      .then(() => window.BookingSystem.request(state.config, 'member', request.idToken,
+        'user.booking.bootstrap', {view: 'day-history', bookingDate: date}))
+      .then(result => {
+        if (!isCurrent()) return;
+        if (result?.historyDate !== date || !Array.isArray(result.bookings) ||
+          result.bookings.some(booking => booking?.bookingDate !== date)) {
+          throw new Error('回傳的預約紀錄與選取日期不符。');
+        }
+        state.data.bookings = result.bookings;
+        state.data.cancellationMode = result.cancellationMode || 'unavailable';
+        state.historyLoadedDate = date;
+        state.startupTiming?.('首筆當日紀錄回應');
+        window.dispatchEvent(new CustomEvent('booking:day-history-loaded', {
+          detail: {bookings: state.data.bookings, bookingGroups: result.bookingGroups},
+        }));
+      })
+      .catch(() => {
+        if (isCurrent()) state.historyFailure = '當日預約紀錄暫時無法載入，請再試一次。';
+      })
+      .finally(() => {
+        if (!isCurrent()) return;
+        state.historyRequest = null;
+        renderBookings({recordsOnly: true});
+      });
+    return true;
+  }
+
   async function refresh(showMessage = true) {
     const refreshSequence = ++state.refreshSequence;
     const finishFeedback = showMessage ? window.AsyncActionFeedback?.begin('正在更新預約清單…') : null;
     try {
       const [bookingData, profile] = await Promise.all([
-        window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
-        window.BookingSystem.memberProfile(state.config, state.idToken),
+        window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.bootstrap', bootstrapView())
+          .then(data => { state.startupTiming?.('服務與預約規則回應'); return data; }),
+        window.BookingSystem.memberProfile(state.config, state.idToken)
+          .then(profile => { state.startupTiming?.('會員資料回應'); return profile; }),
       ]);
       // Realtime、手動刷新與 QA refresh 可能同時進行；只允許最後發出的 refresh
       // 寫回畫面，避免較舊的 Bootstrap 回應覆蓋較新的預約狀態。
@@ -192,7 +304,16 @@
       const priorSlot = state.selectedSlot;
       const priorDate = els.bookingDate.value;
       const priorItemsKey = JSON.stringify(selectedItems());
+      const reuseOpenDay = state.data?.historyMode === 'by-date' && bookingData?.historyMode === 'by-date' && state.historyOpen &&
+        String(profile?.lineUserId || '') === state.historyMemberId;
+      const openDayRows = reuseOpenDay ? state.data.bookings : null;
+      const openDayCancellationMode = state.data.cancellationMode;
+      if (!reuseOpenDay && state.data?.historyMode === 'by-date') resetDayHistory();
       state.data = bookingData || state.data;
+      if (openDayRows) {
+        state.data.bookings = openDayRows;
+        state.data.cancellationMode = openDayCancellationMode;
+      }
       schedulePriceRefresh();
       syncServerClock(state.data.serverNow);
       state.profile = profile || {};
@@ -221,7 +342,7 @@
           requiresCompanionService: service.requiresCompanionService,
         })) },
       }));
-      renderBookings();
+      if (!loadDayHistory()) renderBookings();
       applySelectionConstraints(false);
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       if (selectedItems().length && els.bookingDate.value) {
@@ -675,6 +796,7 @@
     els.slotGrid.replaceChildren();
     els.slotHint.textContent = '正在取得可預約時段…';
     const finishFeedback = showFeedback ? window.AsyncActionFeedback?.begin('正在查詢可預約時段…') : null;
+    state.startupTiming?.('首次查詢時段');
     try {
       const result = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.slots', {
         items,
@@ -689,6 +811,7 @@
         window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       }
       renderSlots(result.slots || [], previouslySelected, Number(result.totalDurationMinutes || totalDurationMinutes()));
+      state.startupTiming?.('首批時段已顯示');
     } catch (error) {
       if (requestSequence !== state.slotRequestSequence) return;
       els.slotHint.textContent = error?.message || '目前無法取得可預約時段。';
@@ -901,6 +1024,7 @@
   async function recoverUncertainBookingWrite(requestId) {
     try {
       const fresh = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.bootstrap');
+      resetDayHistory();
       state.data = fresh;
       syncServerClock(state.data.serverNow);
       renderBookings();
@@ -967,6 +1091,7 @@
         benefits,
       });
       state.pendingBookingWrite = null;
+      if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = [result.booking, ...(state.data.bookings || []).filter((item) => item.bookingId !== result.booking.bookingId)];
       els.bookingBenefitModal.classList.add('hidden');
       els.bookingConfirmModal.classList.add('hidden');
@@ -1154,9 +1279,20 @@
 
   function renderBookings({ recordsOnly = false } = {}) {
     const allBookings = state.data.bookings || [];
-    const bookings = state.historyDate ? allBookings.filter(booking => booking.bookingDate === state.historyDate) : allBookings;
+    const awaitingHistory = state.historyOpen && (
+      (!state.data?.today && els.bookingView?.hasAttribute?.('data-booking-date-preview')) ||
+      (state.data?.historyMode === 'by-date' && state.historyLoadedDate !== state.historyDate)
+    );
+    const failed = Boolean(state.historyOpen && state.historyFailure);
+    const busy = !failed && (awaitingHistory || Boolean(state.historyRequest));
+    const bookings = awaitingHistory ? [] : state.historyDate
+      ? allBookings.filter(booking => booking.bookingDate === state.historyDate) : allBookings;
     els.bookingList.replaceChildren();
-    els.bookingEmpty.classList.toggle('hidden', bookings.length > 0);
+    els.bookingList.setAttribute('aria-busy', busy ? 'true' : 'false');
+    els.bookingEmpty.classList.toggle('hidden', bookings.length > 0 || failed || busy);
+    if (els.bookingHistoryState) els.bookingHistoryState.hidden = !busy && !failed;
+    if (els.bookingHistoryStatus) els.bookingHistoryStatus.textContent = failed ? state.historyFailure : busy ? '正在載入當日預約紀錄…' : '';
+    if (els.retryBookingHistoryButton) els.retryBookingHistoryButton.hidden = !failed;
 
     for (const booking of bookings) {
       const item = document.createElement('article');
@@ -1278,7 +1414,9 @@
       els.bookingList.appendChild(item);
     }
 
-    window.BookingMemberUI?.organizeBookingHistory?.();
+    if (!awaitingHistory && (!state.historyOpen || state.data?.historyMode !== 'by-date' || bookings.length > 0)) {
+      window.BookingMemberUI?.organizeBookingHistory?.();
+    }
     state.bookingRenderCount += 1;
     window.dispatchEvent(new CustomEvent('booking:bookings-rendered', { detail: {
       renderCount: state.bookingRenderCount,
@@ -1417,7 +1555,8 @@
       const result = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.cancel', {
         bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt,
       });
-      state.data.bookings = (state.data.bookings || []).map((item) => item.bookingId === result.booking.bookingId ? result.booking : item);
+      if (state.data?.historyMode === 'by-date') state.historyRequest = null;
+      state.data.bookings = [result.booking, ...(state.data.bookings || []).filter(item => item.bookingId !== result.booking.bookingId)];
       renderBookings();
       showFormMessage(result.directCancelled === true
         ? '預約已取消，原時段已釋出；取消通知將依商家櫃檯設定發送。'
