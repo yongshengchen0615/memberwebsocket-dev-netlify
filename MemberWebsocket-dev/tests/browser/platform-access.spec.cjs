@@ -133,5 +133,5 @@ test('AC-LIFF-006: root replaces tenant adminLiffId in Chromium without changing
   await renewed.getByRole('button',{name:'設定 LINE 登入與通知'}).click();
   await expect(page.locator('#rootLineForm [name="adminLiffId"]')).toHaveValue('2010791619-replacement');
   expect(errors).toEqual([]);
- }finally{await h.close();}
+ }finally{await h.db.close();}
 });
