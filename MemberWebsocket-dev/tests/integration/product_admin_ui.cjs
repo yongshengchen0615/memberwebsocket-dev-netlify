@@ -21,7 +21,7 @@ async function page(h,merchant=true,profile){
  await waitFor(()=>merchant?(calls.length===1&&!w.document.querySelector('#applicationForm').hidden&&w.document.querySelector('#platformStatus').textContent.includes('已登入')):!w.document.querySelector('#platformWorkspace').hidden);
  return {dom,w,d:w.document,errors,calls};
 }
-for(const environment of ['production','testing'])test('AC-017/018 DOM + real handler/SQL ('+environment+'): admin applies, root checks only grants, admin saves each approved LINE page',async()=>{
+for(const environment of ['production','testing'])test('AC-017/018 DOM + real handler/SQL ('+environment+'): admin applies, root checks only grants, legacy merchant cannot write root-owned admin Login after approval',async()=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8'));
  const h=await fixture();let admin,platform;try{
   admin=await page(h,true,profile);const d=admin.d;
@@ -66,17 +66,19 @@ for(const environment of ['production','testing'])test('AC-017/018 DOM + real ha
   const form=d.querySelector('#merchantLineForm');
   for(const name of ['adminChannelId','memberChannelId','messagingChannelId','adminLiffId'])form.elements.namedItem(name).value=h.tenant.line[name];
   for(const [name,value]of Object.entries(h.tenant.credentials))form.elements.namedItem(name).value=value;
+  // V1 legacy portal remains for existing bookmarks but cannot bypass root
+  // ownership of the administrative Login, even with previously valid credentials.
   form.dispatchEvent(new admin.w.Event('submit',{bubbles:true,cancelable:true}));
-  await waitFor(()=>d.querySelector('#merchantMessage').textContent.includes('已安全儲存'));
-  assert.equal(form.elements.namedItem('channelAccessToken').value,'');
-  d.querySelector('[data-line-feature="membership"]').click();
-  form.elements.namedItem('memberLiffId').value=h.tenant.line.memberLiffId;
-  form.dispatchEvent(new admin.w.Event('submit',{bubbles:true,cancelable:true}));
-  await waitFor(()=>d.querySelector('#merchantMessage').textContent.includes('已安全儲存'));
-  const row=(await h.db.query('select line_config,features,version from platform_private.tenants')).rows[0];
-  assert.equal(row.line_config.memberLiffId,h.tenant.line.memberLiffId);assert.equal(row.features.booking,false);assert.equal(row.version,3);
+  await waitFor(()=>d.querySelector('#merchantMessage').textContent.includes('管理端登入由總管理員設定'));
+  assert.equal(d.querySelector('#merchantMessage').textContent.includes('已安全儲存'),false);
+  const row=(await h.db.query('select line_config,features,version,credentials_configured from platform_private.tenants')).rows[0];
+  assert.deepEqual(row.line_config,{});
+  assert.equal(row.credentials_configured,false);
+  assert.equal(row.features.booking,false);
+  assert.equal(row.version,1,'denied legacy writes cannot increment tenant version');
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.tenant_secrets')).rows[0].n,0);
   assert.match(d.querySelector('#merchantLaunchStatus').textContent,/平台/);
-  assert.match(d.querySelector('#merchantMessage').textContent,/尚未開放/);
+  assert.match(d.querySelector('#merchantMessage').textContent,/總管理員/);
   assert.deepEqual(admin.errors,[]);assert.deepEqual(platform.errors,[]);
  }finally{admin?.dom.window.close();platform?.dom.window.close();await h.db.close();}
 });
