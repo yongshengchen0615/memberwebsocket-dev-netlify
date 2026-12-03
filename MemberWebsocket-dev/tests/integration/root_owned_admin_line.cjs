@@ -91,3 +91,30 @@ test('AC-DB-002: root configures recipient login per tenant; change revokes old 
   assert.match(other.message,/PLATFORM_ADMIN_REQUIRED/);
  }finally{await h.db.close();}
 });
+
+test('AC-DB-003: new merchant can save member LIFF before root Login; cannot seed root identity',async()=>{
+ const h=await setup('root-not-yet-assigned-shop');
+ try{
+  const line={memberChannelId:'2010787602',messagingChannelId:'',
+   memberLiffId:'2010787602-member'};
+  const saved=await h.call({action:'platform.line.save',business:h.tenant.slug,
+   feature:'membership',line,credentials:{channelAccessToken:'',channelSecret:''},
+   expectedVersion:1,requestId:crypto.randomUUID()},'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const current=(await h.db.query('select line_config,version from platform_private.tenants where id=$1',[h.tenant.id])).rows[0];
+  assert.equal(current.version,2);
+  assert.equal(current.line_config.adminChannelId||'','');
+  assert.equal(current.line_config.adminLiffId||'','');
+  const forged=await h.rpc('platform_save_module_line_for_merchant',{
+   p_actor:owner,p_tenant_id:h.tenant.id,p_issued_at:new Date().toISOString(),
+   p_feature:'membership',p_expected_version:2,p_request_id:crypto.randomUUID(),
+   p_payload_hash:'b'.repeat(64),
+   p_line:{...line,adminChannelId:'2099999999',adminLiffId:'2099999999-forged'},
+   p_secrets:null
+  });
+  assert.ok(forged.error,'direct service_role RPC cannot assign root login through a module write');
+  assert.match(forged.error.message,/PLATFORM_INVALID_INPUT/);
+  const after=(await h.db.query('select line_config,version from platform_private.tenants where id=$1',[h.tenant.id])).rows[0];
+  assert.deepEqual(after,current,'forged write must leave tenant identity and version unchanged');
+ }finally{await h.db.close();}
+});
