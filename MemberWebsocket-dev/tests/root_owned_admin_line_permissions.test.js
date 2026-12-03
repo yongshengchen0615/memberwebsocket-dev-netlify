@@ -26,6 +26,11 @@ async function fixture({root=false}={}){
   if(name==='platform_business_context')return {data:row};
   if(name==='platform_my_application'||name==='platform_my_merchant_context')
    return {data:{application:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333'},tenant:row}};
+  if(name==='platform_save_module_line_for_merchant')return {
+   data:{...row,version:8,module_line:{
+    ...row.module_line,membership:{line:args.p_line,credentialsConfigured:false}
+   }}
+  };
   if(name==='platform_root_admin_line_assignments')return {data:[]};
   if(name==='platform_root_notification_recipient_logins')return {data:[]};
   if(name==='platform_list_tenants')return {data:[row]};
@@ -137,4 +142,22 @@ test('AC-007: notification-recipient configuration SQL checks root actor and kee
  assert.match(sql,/where id=p_tenant_id for update/);
  assert.match(sql,/where tenant_id=t\.id and status='active'/);
  assert.match(sql,/revoke all on function public\.platform_root_notification_recipient_login_save/);
+});
+
+test('AC-008: feature-only LINE writes discard forged admin login fields without blocking member LIFF',async()=>{
+ const f=await fixture();
+ const res=await f.call('platform.line.save',{
+  business:merchant,feature:'membership',expectedVersion:7,requestId,
+  line:{adminChannelId:'2999999999',adminLiffId:'2999999999-forged',
+   memberChannelId:'2010787602',messagingChannelId:'',
+   memberLiffId:'2010787602-member'},
+  credentials:{channelAccessToken:'',channelSecret:''}
+ });
+ assert.equal(res.status,200,JSON.stringify(res.body));
+ const rpc=f.calls.find(x=>x.name==='platform_save_module_line_for_merchant');
+ assert.ok(rpc,'feature update must still reach the scoped SQL writer');
+ assert.equal(rpc.args.p_tenant_id,tenantId);
+ assert.equal(rpc.args.p_line.adminChannelId,'2010791619');
+ assert.equal(rpc.args.p_line.adminLiffId,'2010791619-original');
+ assert.equal(rpc.args.p_line.memberLiffId,'2010787602-member');
 });
