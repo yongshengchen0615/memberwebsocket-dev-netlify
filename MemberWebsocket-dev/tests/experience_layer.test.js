@@ -30,10 +30,10 @@ test('member-facing surfaces load the shared membership milestone presenter', ()
 
 test('booking calendar is present without injecting the four-step progress presenter', () => {
   const html = read('booking/index.html');
-  assert.doesNotMatch(html, /<script[^>]*booking-flow\\.js/);
-  assert.doesNotMatch(html, /data-booking-flow/);
-  assert.match(html, /id="calendarGrid"/);
-  assert.match(html, /id="memberName"[^>]*>LINE 會員<\\/span><button id="bookingAccessibleToggle"/);
+  assert.equal(html.includes('src="./booking-flow.js'), false);
+  assert.equal(html.includes('data-booking-flow'), false);
+  assert.ok(html.includes('id="calendarGrid"'));
+  assert.ok(html.includes('<span id="memberName">LINE 會員</span><button id="bookingAccessibleToggle"'));
 });
 
 test('experience layer provides operational hierarchy, milestones, ticket grammar and reduced motion', () => {
