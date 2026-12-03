@@ -74,11 +74,12 @@ test('AC-003 mobile Chromium: category state is independent per participant and 
   await extra.locator('.service-category-trigger').click();
   await expect(first).toHaveAttribute('data-service-category-open', 'true');
   await expect(extra).toHaveAttribute('data-service-category-open', 'true');
-  await page.evaluate(() => {
+  // Simulate actual participant card replacement, not enhancing an existing row twice.
+  await page.evaluate((markup) => {
     const root = document.querySelector('#servicePicker');
-    root.replaceChildren(...root.children);
+    root.innerHTML = markup;
     BookingServiceCategoryPicker.enhance(root, 0);
-  });
+  }, category('腳底', '腳底') + category('身體指壓', '身體指壓'));
   await expect(first).toHaveAttribute('data-service-category-open', 'true');
   await expect(extra).toHaveAttribute('data-service-category-open', 'true');
 });
