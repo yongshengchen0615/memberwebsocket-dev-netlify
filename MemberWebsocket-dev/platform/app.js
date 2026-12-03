@@ -255,7 +255,7 @@
               note.textContent=decision==='removed'?'已移除管理員，所有權限已撤銷。'
                 :decision==='suspended'?'已停權，所有權限已撤銷。':'已核准，請管理員重新登入。';
               // Reconcile from authoritative server state, including the new CAS version.
-              await refresh();
+              await refresh(true);
             }catch(error){
               note.textContent=error.status===409?'審核狀態已變動，請更新名單再操作。'
                 :error.message||'操作結果尚未確認，請更新名單確認，避免重複送出。';
@@ -275,8 +275,8 @@
         card.append(heading,info,requested,features,actions,note);list.append(card);
       }
     }
-    async function refresh(){
-      if(busy||!state.idToken)return;
+    async function refresh(force=false){
+      if((busy&&!force)||!state.idToken)return;
       busy=true;reload.disabled=true;feedback.textContent='正在讀取管理員審核情況…';
       try{
         const result=await request('platform.root.merchant-operator.list');
