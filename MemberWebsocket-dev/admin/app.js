@@ -3649,7 +3649,7 @@
       original.href='/admin/?'+new URLSearchParams({business:window.BusinessContext.slug,legacyAdminLogin:'1'});
       original.dataset.adminLoginRecovery='true';original.dataset.businessSwitch='true';
       original.className='button button-outline';actions.append(original);
-      if(/^\\d{5,30}-[A-Za-z0-9_-]+$/.test(state.config?.adminLiffId||'')){
+      if(/^\d{5,30}-[A-Za-z0-9_-]+$/.test(state.config?.adminLiffId||'')){
         const apply=document.createElement('a');apply.textContent='申請目前 LINE 身分的管理權限';
         apply.href='/admin/merchant-admin-request.html?'+new URLSearchParams({
           business:window.BusinessContext.slug,liffId:state.config.adminLiffId,
