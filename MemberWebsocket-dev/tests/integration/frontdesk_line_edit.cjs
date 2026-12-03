@@ -20,7 +20,7 @@ const migrations=[
 ];
 
 test('AC-FD-LINE-EDIT: owner changes LIFF and notification Channel, reuses token safely and revokes old staff access',async()=>{
- const h=await fixture();
+ const h=await fixture({beforeWebhookMigration:true});
  try{
   const owner='U'+'2'.repeat(32),staff='U'+'4'.repeat(32);
   const tenant=await h.approve(owner,'desk-line-edit');
