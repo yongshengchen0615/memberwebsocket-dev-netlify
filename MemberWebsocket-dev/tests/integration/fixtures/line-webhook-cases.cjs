@@ -3,7 +3,7 @@ const merchant=require('./merchant-applications.cjs');
 const dir=path.resolve(__dirname,'../../../supabase/migrations');
 const migration=suffix=>fs.readFileSync(path.join(dir,fs.readdirSync(dir).find(n=>n.endsWith(suffix))||'MISSING_LINE_WEBHOOK_MIGRATION'),'utf8');
 const issued=()=>new Date(Date.now()+1000).toISOString(),destination='U'+'a'.repeat(32),channel='2010123456';
-const line={adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',messagingChannelId:channel,bookingLiffId:'2010787602-booking'};
+const line={adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',messagingChannelId:channel,bookingLiffId:'2010787602-booking'};
 async function setup(database,before){
  const h=await merchant.setup(database?{database:await database()}:{});
  try{
