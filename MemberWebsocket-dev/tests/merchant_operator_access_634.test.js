@@ -202,3 +202,19 @@ test('AC-635-015: archived removal is transactional, retains audit, and reapplic
  assert.match(html,/dataset\.removeMerchantOperator='true'/);
  assert.match(html,/statuses=\{pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'\}/);
 });
+
+test('AC-635-018: multiple managers in the same tenant keep separate feature-grant identities',()=>{
+ const root=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
+ const db=fs.readFileSync(path.join(base,'supabase/migrations/20261203194500_root_operator_review_remove.sql'),'utf8');
+ const original=fs.readFileSync(path.join(base,'supabase/migrations/20261203175500_merchant_operator_admin_access.sql'),'utf8');
+ assert.match(root,/const groups=new Map\(\)/,'root list must group applicants by actual tenant');
+ assert.match(root,/dataset\.operatorLineUserId=item\.lineUserId/,'each manager row must preserve its LINE identity');
+ assert.match(root,/features\.dataset\.operatorGrantOwner=item\.lineUserId/,'grant input belongs to one manager');
+ assert.match(root,/tenantId:item\.tenantId,targetLineUserId:item\.lineUserId/,'approval must target a composite tenant+LINE key');
+ assert.match(root,/item\.featureGrants\?\.\[key\]===true/,'checkboxes must show each manager own grants');
+ assert.match(root,/item\.tenantFeatures\?\.\[key\]!==true/,'business disabled features must not be selectable');
+ assert.match(root,/merchantFilter\.addEventListener\('change',render\)/);
+ assert.match(db,/where tenant_id=t\.id and login_line_user_id=p_target for update/);
+ assert.match(db,/if g\.version<>p_expected_version then raise exception 'PLATFORM_CONFLICT'/);
+ assert.match(original,/grant_record\.tenant_id=t\.id and grant_record\.login_line_user_id=actor/);
+});
