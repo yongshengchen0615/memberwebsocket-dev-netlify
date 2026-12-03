@@ -91,7 +91,7 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — root-own
   await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();
   await expect(member.locator('[role=status]')).toContainText('無法確認');
   await expect(member.locator('[name=channelAccessToken]')).toHaveValue('synthetic-browser-member-token-123456');
-  await member.getByRole('button',{name:'驗證並儲存通知設定'}).click();
+  await member.getByRole('button',{name:'重試相同儲存操作'}).click();
   await expect(member.locator('[role=status]')).toContainText('已儲存');
   let row=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];
   expect(row.module_line.booking.notifications.admin.mode).toBe('custom');
