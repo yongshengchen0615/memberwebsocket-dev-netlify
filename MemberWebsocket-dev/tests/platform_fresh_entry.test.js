@@ -10,7 +10,7 @@ const endPosition=source.lastIndexOf('  void start();');
 assert.ok(startPosition>0&&endPosition>startPosition,'platform must retain a named async start function');
 const startExpression='('+source.slice(startPosition,endPosition).trim()+')';
 
-function entry({merchantEntry, inClient=false, returned=false, rejected=false, loggedIn=true, idToken='synthetic-line-id-token',version=1,business='',configuredLiff,platformLiffId='2012065297-testPlatform'}={}) {
+function entry({merchantEntry, inClient=false, returned=false, rejected=false, loggedIn=true, idToken='synthetic-line-id-token',version=1,business='',configuredLiff,globalLiffId='2010791619-testAdmin',platformLiffId='2012065297-testPlatform'}={}) {
   const calls=[];
   const status={textContent:''};
   const featureFields={append(){}};
@@ -42,11 +42,12 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
     showLoginGate:msg=>calls.push(['gate',msg]),
     markAutomaticLoginAttempt:()=>{calls.push(['attempt']);return true;},
     freshLineLogin:()=>calls.push(['fresh-login']),
-    request:async action=>{calls.push(['request',action]);return {profile:{displayName:'測試管理員'},application:{status:'pending'}};},
+    request:async action=>{calls.push(['request',action]);return action==='platform.admin-login.public'?{adminLiffId:globalLiffId,version:1}:{profile:{displayName:'測試管理員'},application:{status:'pending'}};},
     renderMine:()=>calls.push(['render-merchant']),
     clearLoginGate:()=>calls.push(['authorized-ui']),
     refresh:async()=>{calls.push(['refresh-root']);return {profile:{displayName:'測試總管理員'},features:{}};},
     refreshMerchantOperatorReview:async()=>{calls.push(['refresh-operators']);},
+    loadGlobalLogin:async()=>{calls.push(['load-global']);},
     refreshMine:()=>{},
     setInterval:()=>1,clearInterval:()=>{},
     document:{createElement:()=>({append(){}}),createTextNode:()=>({}),querySelector:()=>null}
@@ -60,13 +61,13 @@ test('AC-121-01: general admin cannot use existing external LINE session without
   const e=entry({merchantEntry:true});
   await e.run();
   assert.ok(names(e).includes('fresh-login'),'must initiate LINE login on each external entry');
-  assert.ok(!names(e).includes('request'),'old session cannot call merchant bootstrap');
+  assert.ok(!e.calls.some(([name,action])=>name==='request'&&action==='platform.application.bootstrap'),'old session cannot call merchant bootstrap');
   assert.ok(!names(e).includes('authorized-ui'),'old session cannot reveal merchant data');
 });
 test('AC-121-02: external merchant with genuine callback is still verified by server',async()=>{
   const e=entry({merchantEntry:true,returned:true});
   await e.run();
-  assert.deepEqual(e.calls.filter(([name])=>name==='request').map(([,action])=>action),['platform.application.bootstrap']);
+  assert.deepEqual(e.calls.filter(([name])=>name==='request').map(([,action])=>action),['platform.admin-login.public','platform.application.bootstrap']);
   assert.ok(names(e).includes('authorized-ui'));
   assert.ok(!names(e).includes('fresh-login'));
 });
@@ -86,13 +87,13 @@ test('AC-121-05: rejected external return cannot reuse old LIFF token',async()=>
   const e=entry({merchantEntry:true,rejected:true});
   await e.run();
   assert.ok(names(e).includes('gate'));
-  assert.ok(!names(e).includes('request'));
+  assert.ok(!e.calls.some(([name,action])=>name==='request'&&action==='platform.application.bootstrap'));
 });
 test('AC-121-06: failed ID-token retrieval fails closed before API',async()=>{
   const e=entry({merchantEntry:true,inClient:true,idToken:''});
   await e.run();
   assert.ok(names(e).includes('gate'));
-  assert.ok(!names(e).includes('request'));
+  assert.ok(!e.calls.some(([name,action])=>name==='request'&&action==='platform.application.bootstrap'));
 });
 test('AC-MMA-LOGIN-001: selected LINE workspace initializes the server-selected merchant LIFF instead of the account LIFF',async()=>{
  const e=entry({merchantEntry:true,inClient:true,version:2,business:'merchant-a',configuredLiff:'2099999999-customAdmin'});
@@ -102,6 +103,17 @@ test('AC-MMA-LOGIN-001: selected LINE workspace initializes the server-selected 
  assert.ok(names(e).includes('request'));assert.ok(names(e).includes('authorized-ui'));
 });
 
+test('AC-GLOBAL-LIFF-001: unscoped /admin/ uses the server-controlled LIFF',async()=>{
+ const e=entry({merchantEntry:true,inClient:true,version:2,globalLiffId:'2012905119-globalNew'});
+ await e.run();
+ assert.deepEqual(e.calls.filter(([name])=>name==='init').map(([,id])=>id),['2012905119-globalNew']);
+});
+test('AC-GLOBAL-LIFF-002: unavailable default LIFF blocks LINE init',async()=>{
+ const e=entry({merchantEntry:true,inClient:true,globalLiffId:'bad'});
+ await e.run();
+ assert.equal(names(e).includes('init'),false);
+ assert.ok(names(e).includes('gate'));
+});
 test('AC-PLATFORM-LIFF-001: master uses the new configured root-admin LIFF ID from config folder',async()=>{
   const id='2011356226-uCfdWtVp';
   const e=entry({merchantEntry:false,inClient:true,platformLiffId:id});
