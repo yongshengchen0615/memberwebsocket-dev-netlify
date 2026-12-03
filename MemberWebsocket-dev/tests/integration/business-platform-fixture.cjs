@@ -18,11 +18,20 @@ module.exports=async(options={})=>{
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202130000_merchant_admin_liff_channel_switch.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202013000_atomic_shared_login_admin_notification.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202044500_scoped_atomic_shared_login_admin_notification.sql'),'utf8'));
+ // Older frontdesk migration fixtures install 20261026 webhook SQL later;
+ // defer the dependent outbound-only owner rewrite to those tests, after webhook setup.
+ if(!options.beforeWebhookMigration)
+  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202110000_admin_notification_outbound_shared.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202220000_merchant_admin_recipient_binding.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202233000_notification_recipient_proof_progress.sql'),'utf8'));
  for(const file of ['20261202234001_platform_root_admin_line_assignment.sql','20261202234002_platform_root_login_channel_ownership.sql','20261202234003_platform_root_admin_assignment_service_grants.sql'])
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202235251_merchant_owned_admin_line_settings.sql'),'utf8'));
+ for(const file of ['20261203130000_root_owned_admin_liff_recipient_login.sql',
+  '20261203132000_merchant_self_notification_test.sql',
+  '20261203133000_preserve_root_admin_identity_in_module_writes.sql',
+  ...(!options.beforeWebhookMigration?['20261203134000_root_admin_notification_outbound_only.sql']:[])])
+  await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
 
  // Existing business tests still provision an approved synthetic shop through
@@ -38,9 +47,16 @@ module.exports=async(options={})=>{
  const rpc=async(name,params={})=>{
   if(!/^(platform_[a-z0-9_]+|consume_api_rate_limit)$/.test(name))throw Error('Unknown RPC '+name);
   try{
-   const entries=Object.entries(params),sql=`select public.${name}(${entries.map(([key],i)=>key+'=>$'+(i+1)).join(',')}) result`;
-   const rows=await h.db.transaction(async tx=>{await tx.exec('set local role service_role');return(await tx.query(sql,entries.map(([,value])=>value))).rows;});
-   return{data:['platform_list_tenants','platform_list_applications','platform_list_access_requests','platform_list_admin_qualifications','platform_my_merchant_applications','platform_active_businesses'].includes(name)?rows.map(r=>r.result):rows[0]?.result,error:null};
+   const entries=Object.entries(params);
+   const returnsTable=['platform_root_admin_line_assignments','platform_root_notification_recipient_logins'].includes(name);
+   const args=entries.map(([key],i)=>key+String.fromCharCode(61,62,36)+(i+1)).join(',');
+   const sql=returnsTable ? 'select * from public.'+name+'('+args+')' : 'select public.'+name+'('+args+') result';
+   const rows=await h.db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return (await tx.query(sql,entries.map(([,value])=>value))).rows;
+   });
+   const listResults=['platform_list_tenants','platform_list_applications','platform_list_access_requests','platform_list_admin_qualifications','platform_my_merchant_applications','platform_active_businesses'];
+   return {data:returnsTable?rows:listResults.includes(name)?rows.map(row=>row.result):rows[0]?.result,error:null};
   }catch(error){rpc.lastError=error;return{data:null,error};}
  };
  const {createPlatformHandler}=await shared('platform-handler.mjs'),{verifyPlatformIdToken,verifyMerchantAdminIdToken}=await shared('platform-auth.mjs');

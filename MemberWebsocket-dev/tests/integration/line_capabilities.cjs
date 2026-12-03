@@ -4,7 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fixture=require('./business-platform-fixture.cjs'),{key}=require('./platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),features=Object.fromEntries(['membership','points','events','calendar','booking','testing','integrations','usage'].map(k=>[k,true]));
 const liffs={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'};
-const lineFor=(feature,extra={})=>({adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberChannelId:'2010787602',messagingChannelId:'',[liffs[feature]]:'2010787602-'+feature,...extra});
+const lineFor=(feature,extra={})=>({adminChannelId:'',adminLiffId:'',memberChannelId:'2010787602',messagingChannelId:'',[liffs[feature]]:'2010787602-'+feature,...extra});
 const empty={channelAccessToken:'',channelSecret:''};
 async function setup(){const h=await fixture(),tenant=await h.approve(owner,'liff-only-shop',features);return {...h,tenant,save:(feature,line=lineFor(feature),extra={})=>h.call({action:'platform.line.save',business:tenant.slug,feature,line,credentials:empty,expectedVersion:1,requestId:crypto.randomUUID(),...extra},'manager')};}
 for(const kind of ['module','inherit'])test('#124 accepted '+kind+' save replays during Provider outage without revalidating secrets or accepting a changed payload',async()=>{

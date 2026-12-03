@@ -150,7 +150,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
       const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
-        'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke',
+        'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
       let merchantAdminChannel=null;
@@ -317,8 +317,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(output.error)throw databaseError(output.error);
           return json({ok:true,data:output.data});
         }
-        if(body.action==='platform.merchant-admin.list'||body.action==='platform.merchant-admin.review'
-          ||body.action==='platform.notification-recipient.config.save'){
+        if(body.action==='platform.notification-recipient.config.save')
+          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','通知驗證入口由總管理員設定；管理員僅能綁定本人並測試通知。');
+        if(body.action==='platform.merchant-admin.list'||body.action==='platform.merchant-admin.review'){
           const workspace=await mine();
           if(workspace.tenant?.id!==tenantId||workspace.application?.status!=='approved')
             throw new PlatformError(403,'BUSINESS_FORBIDDEN','僅商家擁有者可以管理授權與通道設定。');
@@ -356,6 +357,63 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt});
           if(output.error)throw databaseError(output.error);
           return json({ok:true,data:output.data});
+        }
+        if(body.action==='platform.notification-recipient.test'){
+          if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)
+            ||body.expectedVersion<1)
+            throw new PlatformError(400,'INVALID_REQUEST_ID','請提供有效測試識別碼與商家設定版本。');
+          if(!selected.capabilities.dataPlaneVerified||selected.features?.booking!==true)
+            throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放管理員預約通知。');
+          const route=selected.moduleLine?.booking?.notifications?.admin;
+          if(route?.mode!=='custom'||!/^[0-9]{5,30}$/.test(route.channelId||''))
+            throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','總管理員尚未完成管理員通知通道設定。');
+          const receiver=await db.rpc('platform_notification_recipient_for_push',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_messaging_channel_id:route.channelId
+          });
+          if(receiver.error)throw databaseError(receiver.error);
+          if(!receiver.data?.recipientId)
+            throw new PlatformError(409,'ADMIN_RECIPIENT_NOT_BOUND',
+              '此管理員尚未完成自己的通知收件者綁定。');
+          const hash=await payloadHash({tenantId,expectedVersion:body.expectedVersion,
+            feature:'booking',purpose:'admin',recipientMode:'self'});
+          const args={p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_expected_version:body.expectedVersion,p_request_id:body.requestId,
+            p_payload_hash:hash};
+          const claim=await db.rpc('platform_notification_recipient_test',{...args,p_result:null});
+          if(claim.error)throw databaseError(claim.error);
+          if(claim.data?.state==='accepted')return json({ok:true,data:claim.data});
+          const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:tenantId,p_feature:'booking'});
+          if(stored.error)throw databaseError(stored.error);
+          if(!stored.data?.admin?.envelope)
+            throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','此商家尚未完成管理員通知憑證設定。');
+          const credential=await openCredentials(tenantId+':booking:notify:admin',
+            stored.data.admin.envelope,await encryptionKey());
+          await verifyNotificationToken(credential.channelAccessToken,route.channelId,fetchImpl);
+          let remote;
+          try{
+            remote=await fetchImpl('https://api.line.me/v2/bot/message/push',{
+              method:'POST',signal:AbortSignal.timeout(8000),
+              headers:{'Content-Type':'application/json',
+                Authorization:'Bearer '+credential.channelAccessToken,'X-Line-Retry-Key':body.requestId},
+              body:JSON.stringify({to:receiver.data.recipientId,
+                messages:[{type:'text',text:'【管理員通知測試】此訊息僅傳給目前登入並完成 LINE 收件者驗證的管理員。'}]})
+            });
+          }catch{
+            throw new PlatformError(503,'LINE_NOTIFICATION_UNCERTAIN',
+              'LINE 送測結果不確定，請使用相同操作識別碼重試。');
+          }
+          const accepted=remote.ok||
+            (remote.status===409&&Boolean(remote.headers.get('x-line-accepted-request-id')));
+          const result={state:accepted?'accepted':'failed',status:remote.status,
+            requestId:remote.headers.get('x-line-request-id')||''};
+          const finish=await db.rpc('platform_notification_recipient_test',{...args,p_result:result});
+          if(finish.error)throw databaseError(finish.error);
+          if(!accepted)
+            throw new PlatformError(remote.status>=500||remote.status===429?503:400,
+              'LINE_NOTIFICATION_FAILED',
+              'LINE 未接收測試訊息。請確認已加入商家通知官方帳號且未封鎖，或重新完成個人收件者綁定。');
+          return json({ok:true,data:finish.data});
         }
         if(body.action==='platform.notification-recipient.begin'){
           const challenge=crypto.randomUUID();
@@ -423,6 +481,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           : null}});
       }
       if(body.action==='platform.assigned-liff.confirm'){
+        throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端 LIFF ID 由總管理員設定。');
         if(!uuid.test(body.requestId||'') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion<1 || typeof body.adminLiffId!=='string'
           || !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId))
@@ -580,6 +639,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:result});
       }
       if (body.action === 'platform.notifications.save') {
+        if(body.feature==='booking'&&body.purpose==='admin')
+          throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理員通知通道由總管理員設定。');
         validateNotificationRoute(body);
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1)
           throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
@@ -630,6 +691,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{tenant:publicTenant(result.data)}});
       }
       if (body.action === 'platform.shared-login.save' || body.action === 'platform.shared-login-notification.save') {
+        throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入及通知由總管理員設定。');
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)
           || body.expectedVersion < 1 || !body.line || typeof body.line !== 'object'
           || Array.isArray(body.line)
@@ -704,15 +766,27 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
+        // Module-scoped requests may carry stale admin login fields from
+        // legacy clients. Always discard these fields in favour of the
+        // authoritative root-managed tenant values: feature configuration can
+        // never create, clear or rotate the management login.
+        if(body.feature===undefined){
+          for(const key of ['adminChannelId','adminLiffId'])
+            if(String(body.line?.[key]??'')!==String(current.line?.[key]??''))
+              throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入由總管理員設定。');
+        }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
           if(!key || current.features[body.feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
           for(const other of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId'])if(other!==key && Object.hasOwn(body.line||{},other) && String(body.line[other]??'')!==String(current.line?.[other]??''))throw new PlatformError(400,'LINE_FEATURE_SCOPE','請只修改本功能的 LIFF 設定。');
-          for(const name of ['adminChannelId','adminLiffId'])if(current.line?.[name] && body.line?.[name]!==current.line[name])
+          for(const name of ['adminChannelId','adminLiffId'])if(Object.hasOwn(body.line||{},name) && String(body.line[name]??'')!==String(current.line?.[name]??''))
             throw new PlatformError(400,'LINE_ADMIN_IDENTITY_IMMUTABLE','管理員登入由商家共用；功能頁只能修改該功能的用戶入口與通知設定。');
-          const line=Object.fromEntries(['adminChannelId','memberChannelId','messagingChannelId','adminLiffId',key].map(k=>[k,body.line?.[k]||'']));
+          const line=Object.fromEntries(['adminChannelId','memberChannelId','messagingChannelId','adminLiffId',key].map(k=>[
+            k,['adminChannelId','adminLiffId'].includes(k)
+              ?(current.line?.[k]||''):(body.line?.[k]||'')]));
           const validated=validateTenant({name:current.name,slug:current.slug,ownerLineUserId:current.ownerLineUserId,
-            features:current.features,line,credentials:body.credentials},false,{allowIncompleteFeatureLiffs:true,liffFeature:body.feature});
+            features:current.features,line,credentials:body.credentials},false,
+            {allowIncompleteFeatureLiffs:true,allowIncompleteAdminLogin:true,liffFeature:body.feature});
           const scopedLine=Object.fromEntries(Object.keys(line).map(k=>[k,validated.line[k]]));
           const hash=await payloadHash({feature:body.feature,expectedVersion:body.expectedVersion,line:scopedLine,credentials:validated.credentials});
           if(validated.credentials.channelAccessToken){
@@ -818,16 +892,46 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
       }
       if(body.action==='platform.root.admin-line.assignments'){
-        const [result,tenants]=await Promise.all([
+        const [result,tenants,recipientLogins]=await Promise.all([
           db.rpc('platform_root_admin_line_assignments',{p_actor:actor}),
-          db.rpc('platform_list_tenants',{p_actor:actor})
+          db.rpc('platform_list_tenants',{p_actor:actor}),
+          db.rpc('platform_root_notification_recipient_logins',{p_actor:actor})
         ]);
         if(result.error)throw databaseError(result.error);
         if(tenants.error)throw databaseError(tenants.error);
+        if(recipientLogins.error)throw databaseError(recipientLogins.error);
         const endpoints=(tenants.data||[]).map(tenant=>({
           tenantId:tenant.id,url:canonicalMerchantAdminEndpoint(publicSupabaseUrl,tenant.slug)
         }));
-        return json({ok:true,data:{assignments:result.data||[],endpoints}});
+        return json({ok:true,data:{assignments:result.data||[],endpoints,recipientLogins:recipientLogins.data||[]}});
+      }
+      if(body.action==='platform.root.admin-line.confirm'){
+        if(!uuid.test(body.tenantId||'')||!uuid.test(body.requestId||'')
+          ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
+          ||!/^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(body.adminLiffId||''))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','管理端 LIFF ID 或操作版本不正確。');
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,adminLiffId:body.adminLiffId});
+        const result=await db.rpc('platform_root_confirm_admin_liff',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
+          p_request_id:body.requestId,p_payload_hash:hash,p_liff_id:body.adminLiffId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+      }
+      if(body.action==='platform.root.notification-recipient.save'){
+        if(!uuid.test(body.tenantId||'')||!uuid.test(body.requestId||'')
+          ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
+          ||!/^[0-9]{5,30}$/.test(body.loginChannelId||'')
+          ||!/^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(body.loginLiffId||'')
+          ||!body.loginLiffId.startsWith(body.loginChannelId+'-'))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','通知收件者驗證 Login Channel 與 LIFF 不相符。');
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,
+          loginChannelId:body.loginChannelId,loginLiffId:body.loginLiffId});
+        const result=await db.rpc('platform_root_notification_recipient_login_save',{
+          p_actor:actor,p_tenant_id:body.tenantId,p_expected_version:body.expectedVersion,
+          p_request_id:body.requestId,p_payload_hash:hash,
+          p_login_channel_id:body.loginChannelId,p_login_liff_id:body.loginLiffId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if (body.action === 'platform.root.admin-line.save') {
         if(!uuid.test(body.tenantId||'') || !uuid.test(body.requestId||'')

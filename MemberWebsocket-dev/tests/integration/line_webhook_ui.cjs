@@ -28,7 +28,7 @@ test('AC-602: real platform handler and SQL keep merchant LINE configuration ava
   w.eval(script);await w.BusinessLineSettings.apply({features:{booking:true}});
   assertNoDiagnostics(w.document);
   assert.ok(w.document.querySelector('#businessLine-booking'),'LINE entry must remain');
-  assert.ok(w.document.querySelector('#businessLineSharedForm'),'shared administrator login must remain');
+  assert.equal(w.document.querySelector('#businessLineSharedForm'),null,'root-only shared administrator Login must not render');
   assert.ok(w.document.querySelector('#notification-booking-member'),'member notification settings must remain');
   assert.equal(h.provider.length,0,'rendering LINE settings must not contact the LINE provider');
   assert.equal(calls.some(action=>action.startsWith('platform.webhook.')),false);
