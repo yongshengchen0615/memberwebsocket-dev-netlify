@@ -88,15 +88,15 @@ Deno.test('AC-634-011: root-reviewed operator is admitted only to explicitly gra
   assert(current?.features?.membership===false,'owner feature leaked');
   return new Response('{}');
  });
- const booking=request({action:'admin.booking.list'});
- assert((await handle(booking)).status===200,'reviewed booking operator was denied');
+ const booking=()=>request({action:'admin.booking.list'});
+ assert((await handle(booking())).status===200,'reviewed booking operator was denied');
  assert(reached===1,'reviewed operator did not reach the business handler');
  const membership=await handle(request({action:'admin.member-records.list'}));
  assert(membership.status===403,'operator must not read membership records without grant');
  assert((await membership.json()).error.code==='FEATURE_DISABLED','deny with feature scope error');
  assert(reached===1,'denied membership operation must not reach handler');
  f.operatorScope=null;
- const denied=await handle(booking);
+ const denied=await handle(booking());
  assert(denied.status===403,'revoked operator must be denied (received '+denied.status+' with '+JSON.stringify(await denied.clone().json())+'; requests: '+f.calls.slice(-10).map(c=>c.path).join(',')+')');
  assert((await denied.json()).error.code==='BUSINESS_ADMIN_REQUIRED','notification-only request is not operator access');
  assert(reached===1,'revoked operator reached handler');
