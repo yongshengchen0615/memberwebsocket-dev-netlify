@@ -69,8 +69,9 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  const platformHtml=fs.readFileSync(path.join(base,'platform/index.html'),'utf8');
  const runtimeLoader=fs.readFileSync(path.join(base,'admin/productized-workspace.js'),'utf8');
  const applyPage=fs.readFileSync(path.join(base,'admin/merchant-admin-request.html'),'utf8');
- for(const artifact of [adminHtml,platformHtml,runtimeLoader])
-  assert.match(artifact,/operator-review=20261203-634-1/,'must invalidate stale cached management code');
+ assert.match(adminHtml,/operator-review=20261203-635-remove-1/,'admin entry must invalidate cached operator code');
+ assert.match(runtimeLoader,/operator-review=20261203-635-remove-1/,'merchant dynamic loader must invalidate cached operator code');
+ assert.match(platformHtml,/operator-review=20261203-635-multiadmin-2/,'root UI must refresh the multi-manager feature authorization version');
  assert.match(applyPage,/申請商家管理員身分/);
  assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
  assert.match(applyPage,/總管理員必須逐項核准/);
