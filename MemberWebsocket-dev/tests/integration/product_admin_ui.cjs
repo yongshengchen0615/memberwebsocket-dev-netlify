@@ -77,7 +77,7 @@ for(const environment of ['production','testing'])test('AC-017/018 DOM + real ha
   assert.equal(row.features.booking,false);
   assert.equal(row.version,1,'denied legacy writes cannot increment tenant version');
   assert.equal((await h.db.query('select count(*)::int n from platform_private.tenant_secrets')).rows[0].n,0);
-  assert.match(d.querySelector('#merchantLaunchStatus').textContent,/平台/);
+  assert.match(d.querySelector('#merchantLaunchStatus').textContent,/管理端登入與管理員通知由總管理員設定/);
   assert.match(d.querySelector('#merchantMessage').textContent,/總管理員/);
   assert.deepEqual(admin.errors,[]);assert.deepEqual(platform.errors,[]);
  }finally{admin?.dom.window.close();platform?.dom.window.close();await h.db.close();}
