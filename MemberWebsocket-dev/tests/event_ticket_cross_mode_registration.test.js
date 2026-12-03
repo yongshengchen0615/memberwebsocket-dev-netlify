@@ -36,7 +36,7 @@ test('both booking and snapshot catalogs disable already-registered activity cla
   assert.match(catalog, /reservedInSnapshot/);
   assert.match(catalog, /!reservedForOtherBooking && !reservedInSnapshot/);
   assert.match(catalog, /不能重複登記/);
-  assert.match(read('booking/booking-benefits.js'), /已登記，不能重複登記/);
+  assert.match(read('booking/booking-benefits.js'), /item\.selectable !== true/); // Unavailable event claims are hidden from the booking offer list.
   assert.match(read('booking/booking-receipt.js'), /不可重複登記/);
 });
 
