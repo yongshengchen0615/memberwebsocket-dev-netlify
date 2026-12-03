@@ -41,6 +41,8 @@ test('AC-634-005: sensitive authorization stays root-only and independently revo
  assert.match(sql,/login_line_user_id=p_target for update/);
  assert.match(sql,/revoked_before/);
  assert.match(sql,/require_runtime_admin_request/);
+ assert.equal((sql.match(/grant_record\.tenant_id=t\.id/g)||[]).length,2,'both runtime grant reads must qualify tenant column');
+ assert.doesNotMatch(sql,/where tenant_id=t\.id and login_line_user_id=actor/,'PLPGSQL name resolution must never choose a local tenant variable');
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/merchant_admin_grants/);
  assert.match(sql,/feature_grants/);
