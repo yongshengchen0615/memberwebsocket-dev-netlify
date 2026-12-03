@@ -48,21 +48,20 @@ for (const width of [390, 1280]) {
       window.BookingBenefits.start({}, 'test-token');
     });
     const list = page.locator('#bookingBenefitsList');
-    await expect(list.locator('.booking-benefit')).toHaveCount(2);
-    await expect(list.locator('.booking-benefit-group-status')).toHaveCount(2);
-    await expect(list).toContainText('A 項目＋B 項目 或 A 項目＋C 項目');
-    await expect(list.locator('.booking-benefit-group-status[data-group-requirement-met="false"]')).toHaveCount(2);
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(list.locator('.booking-benefit')).toHaveCount(0, 'unmet service groups are hidden');
+    await expect(list).not.toContainText('集點券');
     await page.evaluate(() => BookingBenefits.setServiceContext(['B', 'C']));
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(list.locator('.booking-benefit')).toHaveCount(0);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'B']));
-    await expect(list.locator('.booking-benefit-group-status[data-group-requirement-met="true"]')).toHaveCount(2);
+    await expect(list.locator('.booking-benefit')).toHaveCount(2);
+    await expect(list.locator('.booking-benefit-name')).toHaveText(['集點券', '活動券']);
+    await expect(list.locator('.booking-benefit-condition, .booking-benefit-group-status')).toHaveCount(0);
     await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2);
     await list.locator('input[data-booking-benefit-id="PT-1"]').check();
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'C']));
     expect(await page.evaluate(() => BookingBenefits.selectionPayload())).toEqual([{ kind: 'points', id: 'PT-1' }]);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A']));
-    await expect(list.locator('input[type="checkbox"]:disabled')).toHaveCount(2);
+    await expect(list.locator('.booking-benefit')).toHaveCount(0);
     expect(await page.evaluate(() => BookingBenefits.selectionPayload())).toEqual([]);
   });
 }
@@ -89,7 +88,8 @@ for (const width of [390, 1280]) {
       window.BookingBenefits.start({}, 'synthetic-token');
     });
     const panel = page.locator('#bookingBenefitsList');
-    await expect(panel.locator('.booking-benefit')).toHaveCount(2);
+    await expect(panel.locator('.booking-benefit')).toHaveCount(1);
+    await expect(panel).not.toContainText('舊版未發券');
     await expect(panel.locator('input[data-booking-benefit-kind="event"]')).toHaveCount(1);
     await expect(panel.locator('[data-booking-benefit-claim-required]')).toHaveCount(0);
     await expect(panel).not.toContainText('勾選並領取');
