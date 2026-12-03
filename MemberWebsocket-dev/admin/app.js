@@ -3643,15 +3643,19 @@
   function handleBootError(error) {
     els.errorView.querySelector('[data-admin-identity-recovery]')?.remove();
     if(error?.code==='BUSINESS_ADMIN_REQUIRED' && window.BusinessContext?.slug){
-      showError('請確認管理員登入身分','目前 LINE 身分與此商家已核准的管理員不同。更換 LINE Provider 可能產生不同身分；請使用原管理員登入，或回到我的商家修正登入與通知設定。');
+      showError('尚未取得此商家的後台管理權限','LINE 通知綁定成功不等於取得後台操作權限。若更換過 LINE Provider，請使用原管理員登入，或由總管理員重新審核目前的 LINE 身分及可管理功能。');
       const actions=document.createElement('div');actions.dataset.adminIdentityRecovery='true';
-      for(const [label,query,key] of [
-        ['使用原管理員登入',{business:window.BusinessContext.slug,legacyAdminLogin:'1'},'adminLoginRecovery'],
-        ['設定自己的登入與通知',{settings:'shared',merchant:window.BusinessContext.slug},'adminSettingsRecovery'],
-      ]){
-        const link=document.createElement('a');link.textContent=label;
-        link.href='/admin/?'+new URLSearchParams(query);link.dataset[key]='true';link.dataset.businessSwitch='true';
-        link.className='button button-outline';actions.append(link);
+      const original=document.createElement('a');original.textContent='使用原管理員登入';
+      original.href='/admin/?'+new URLSearchParams({business:window.BusinessContext.slug,legacyAdminLogin:'1'});
+      original.dataset.adminLoginRecovery='true';original.dataset.businessSwitch='true';
+      original.className='button button-outline';actions.append(original);
+      if(/^\d{5,30}-[A-Za-z0-9_-]+$/.test(state.config?.adminLiffId||'')){
+        const apply=document.createElement('a');apply.textContent='申請目前 LINE 身分的管理權限';
+        apply.href='/admin/merchant-admin-request.html?'+new URLSearchParams({
+          business:window.BusinessContext.slug,liffId:state.config.adminLiffId,
+        });
+        apply.dataset.adminOperatorRequest='true';apply.dataset.businessSwitch='true';
+        apply.className='button button-outline';actions.append(apply);
       }
       els.errorView.insertBefore(actions,els.retryButton);return;
     }

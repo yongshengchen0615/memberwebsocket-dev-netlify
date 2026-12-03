@@ -10,6 +10,7 @@ import { notificationToken } from './notification-routes.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { serverFailureTrace } from './server-errors.mjs';
 import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
+import { operatorFeatureScope } from './merchant-operator-policy.mjs';
 import { partitionRateLimitParams } from './api-rate-policy.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
@@ -191,13 +192,39 @@ async function assertBusinessAdmin(c:Context,body:any){
  const hinted=lineTokenAudienceHint(body.idToken);
  const adminChannel=merchantChannel && hinted===merchantChannel ? merchantChannel : pinned;
  const identity=await scope.run(c,()=>verifyMerchantAdminIdToken({idToken:body.idToken},adminChannel));
- if(identity.lineUserId!==c.owner_line_user_id)throw Object.assign(Error('你沒有此商家的管理權限。'),{code:'BUSINESS_ADMIN_REQUIRED',status:403});
+ const isOperator=identity.lineUserId!==c.owner_line_user_id;
+ let operatorFeatures=null;
+ if(isOperator){
+  // Notification-recipient verification is not administrative authorization.
+  // Only a root-reviewed, active merchant operator can pass this gate.
+  const access=await control().rpc('platform_operator_authorization',{
+   p_actor:identity.lineUserId,p_tenant_id:c.id,
+   p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+  });
+  if(access.error)throw Object.assign(Error('目前無法確認管理員權限。'),{code:'BUSINESS_ACCESS_UNAVAILABLE',status:503});
+  operatorFeatures=operatorFeatureScope(c.features,access.data);
+  if(!operatorFeatures)
+   throw Object.assign(Error('尚未取得此商家的後台管理權限；通知綁定不代表後台已核准。'),{
+    code:'BUSINESS_ADMIN_REQUIRED',status:403,
+   });
+  // A scoped operator can never inherit features from the tenant owner.
+  c.features=operatorFeatures;
+ }
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
  c.verifiedAdmin={actor:identity.lineUserId,issuedAt:new Date(identity.issuedAtMs).toISOString()};
- // External services cannot share a Postgres transaction. Recheck immediately
- // before dispatch; already-dispatched provider/storage requests may finish.
+ // Check the independent SQL authority again before external side effects.
+ // In-flight administrative writes are also protected by SQL pre-request gates.
  c.authorizeExternal=async()=>{
+  if(isOperator){
+   const result=await control().rpc('platform_operator_authorization',{
+    p_actor:c.verifiedAdmin.actor,p_tenant_id:c.id,p_issued_at:c.verifiedAdmin.issuedAt,
+   });
+   if(result.error||!result.data||Object.entries(c.features).some(([feature,enabled])=>
+      enabled===true&&result.data[feature]!==true))
+    throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
+   return;
+  }
   const result=await control().rpc('platform_my_merchant_context',{
    p_actor:c.verifiedAdmin.actor,p_slug:c.slug,p_issued_at:c.verifiedAdmin.issuedAt,
   });

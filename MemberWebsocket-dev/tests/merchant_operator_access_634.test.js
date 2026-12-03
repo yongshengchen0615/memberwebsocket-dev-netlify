@@ -1,0 +1,152 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const base=path.join(__dirname,'..');
+const fixture={status:'active',runtime_schema:'business_'+ 'a'.repeat(32),
+ expires_at:'2099-01-01T00:00:00Z',features:{membership:true,points:true,events:true,calendar:true,booking:true,frontdesk:true}};
+test('AC-634-001: approved tenant owner path remains independent of delegated operator',()=>{
+ const runtime=fs.readFileSync(path.join(base,'supabase/functions/_shared/business-runtime.ts'),'utf8');
+ assert.match(runtime,/const isOperator=identity\.lineUserId!==c\.owner_line_user_id/);
+ assert.match(runtime,/if\(isOperator\)\{/);
+ assert.match(runtime,/platform_my_merchant_context/);
+});
+test('AC-634-002: an approved operator receives only explicitly permitted features',async()=>{
+ const {operatorFeatureScope}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {assertBusinessAction}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const features=operatorFeatureScope(fixture.features,{booking:true});
+ assert.equal(features.booking,true);
+ for(const feature of ['membership','points','events','calendar','frontdesk'])assert.equal(features[feature],false);
+ assert.doesNotThrow(()=>assertBusinessAction({...fixture,features},'admin.booking.list'));
+ assert.throws(()=>assertBusinessAction({...fixture,features},'admin.member-records.list'),e=>e.code==='FEATURE_DISABLED');
+ assert.throws(()=>assertBusinessAction({...fixture,features},'admin.pointcards.list'),e=>e.code==='FEATURE_DISABLED');
+});
+test('AC-634-003: notification-only, pending and empty grants cannot become operators',async()=>{
+ const {operatorFeatureScope}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ for(const value of [null,undefined,[],{}, {booking:false},{unused:true}])
+  assert.equal(operatorFeatureScope(fixture.features,value),null);
+ const runtime=fs.readFileSync(path.join(base,'supabase/functions/_shared/business-runtime.ts'),'utf8');
+ assert.match(runtime,/platform_operator_authorization/);
+ assert.match(runtime,/BUSINESS_ADMIN_REQUIRED/);
+});
+test('AC-634-004: tenant scope and inherited props never confer an extra feature',async()=>{
+ const {operatorFeatureScope}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const grants=Object.create({membership:true});grants.booking=true;
+ const features=operatorFeatureScope(fixture.features,grants);
+ assert.equal(features.booking,true);assert.equal(features.membership,false);
+ assert.equal(operatorFeatureScope({booking:false},{booking:true}),null);
+});
+test('AC-634-005: sensitive authorization stays root-only and independently revoked in SQL',()=>{
+ const sql=fs.readFileSync(path.join(base,'supabase/migrations/20261203175500_merchant_operator_admin_access.sql'),'utf8');
+ assert.match(sql,/platform_is_super_admin\(p_actor\)/);
+ assert.match(sql,/p_expected_version/);
+ assert.match(sql,/login_line_user_id=p_target for update/);
+ assert.match(sql,/revoked_before/);
+ assert.match(sql,/require_runtime_admin_request/);
+ assert.equal((sql.match(/grant_record\.tenant_id=t\.id/g)||[]).length,2,'both runtime grant reads must qualify tenant column');
+ assert.doesNotMatch(sql,/where tenant_id=t\.id and login_line_user_id=actor/,'PLPGSQL name resolution must never choose a local tenant variable');
+ assert.match(sql,/join platform_private\.admin_qualifications owner_q on owner_q\.id=a\.qualification_id/,'owner qualification alias must not collide with PLPGSQL record q');
+ assert.match(sql,/current_user<>'service_role'/);
+ assert.match(sql,/merchant_admin_grants/);
+ assert.match(sql,/feature_grants/);
+ assert.match(sql,/status='revoked'/);
+ for(const sqlFn of ['platform_operator_authorization','platform_root_merchant_operators','platform_root_review_merchant_operator'])
+  assert.match(sql,new RegExp('revoke all on function public\\.'+sqlFn));
+});
+test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=>{
+ const handler=fs.readFileSync(path.join(base,'supabase/functions/_shared/platform-handler.mjs'),'utf8');
+ const root=handler.indexOf('platform_is_super_admin'),review=handler.indexOf("if(body.action==='platform.root.merchant-operator.review')");
+ assert.ok(root>=0&&review>root);
+ assert.match(handler,/platform_root_review_merchant_operator/);
+ assert.match(handler,/integrations','testing','usage/);
+ const ui=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
+ assert.match(ui,/tenantFeatures\?\.\[key\]!==true/);
+ assert.match(ui,/expectedVersion:item.version/);
+ for(const label of ['整合服務','測試','使用紀錄'])assert.ok(ui.includes(label));
+ const request=fs.readFileSync(path.join(base,'admin/merchant-admin-request.js'),'utf8');
+ assert.match(request,/\['operator_admin','owner'\]\.includes\(data\.data\?\.role\)/);
+ const admin=fs.readFileSync(path.join(base,'admin/app.js'),'utf8');
+ assert.match(admin,/adminOperatorRequest/);
+ const adminHtml=fs.readFileSync(path.join(base,'admin/index.html'),'utf8');
+ const platformHtml=fs.readFileSync(path.join(base,'platform/index.html'),'utf8');
+ const runtimeLoader=fs.readFileSync(path.join(base,'admin/productized-workspace.js'),'utf8');
+ const applyPage=fs.readFileSync(path.join(base,'admin/merchant-admin-request.html'),'utf8');
+ for(const artifact of [adminHtml,platformHtml,runtimeLoader])
+  assert.match(artifact,/operator-review=20261203-634-1/,'must invalidate stale cached management code');
+ assert.match(applyPage,/申請商家管理員身分/);
+ assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
+ assert.match(applyPage,/總管理員必須逐項核准/);
+
+});
+
+async function operatorApiFixture(root){
+ const actor='U'+'1'.repeat(32),target='U'+'2'.repeat(32);
+ const tenantId='00000000-0000-4000-8000-000000000111',calls=[];
+ const db={rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_is_super_admin')return {data:root};
+  if(name==='platform_root_merchant_operators')return {data:[{tenantId,lineUserId:target,status:'pending'}]};
+  if(name==='platform_root_review_merchant_operator')return {data:{status:args.p_decision,version:2}};
+  return {error:{message:'unexpected RPC: '+name}};
+ }};
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const handler=createPlatformHandler({
+  db,verifyIdentity:async()=>({lineUserId:actor,displayName:'root',issuedAtMs:Date.now()}),
+  verifyApplicantIdentity:async()=>({lineUserId:actor,displayName:'root',issuedAtMs:Date.now()}),
+  allowedOrigins:new Set(),publicSupabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',
+  encryptionKey:async()=>Buffer.alloc(32,42).toString('base64'),
+ });
+ const call=async(action,payload={})=>{
+  const res=await handler(new Request('https://test.example/',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({action,idToken:'synthetic',...payload})}));
+  return {status:res.status,body:await res.json()};
+ };
+ return {actor,target,tenantId,calls,call};
+}
+test('AC-634-007: non-root cannot list or approve another merchant operator',async()=>{
+ const f=await operatorApiFixture(false);
+ for(const action of ['platform.root.merchant-operator.list','platform.root.merchant-operator.review']){
+  const res=await f.call(action,{tenantId:f.tenantId,targetLineUserId:f.target,
+    expectedVersion:1,decision:'active',features:{booking:true}});
+  assert.equal(res.status,403,action+JSON.stringify(res.body));
+  assert.equal(res.body.error.code,'PLATFORM_ADMIN_REQUIRED');
+ }
+ assert.equal(f.calls.filter(c=>c.name.startsWith('platform_root_merchant')).length,0);
+});
+test('AC-634-008: root sees pending applications without notification-recipient authority',async()=>{
+ const f=await operatorApiFixture(true);
+ const response=await f.call('platform.root.merchant-operator.list');
+ assert.equal(response.status,200,JSON.stringify(response));
+ assert.equal(response.body.data.operators.length,1);
+ assert.equal(response.body.data.operators[0].status,'pending');
+});
+test('AC-634-009: root must select explicit true-only tenant features',async()=>{
+ const f=await operatorApiFixture(true);
+ const invalid=[{}, {booking:false},{superAdmin:true},{booking:true,points:'true'}];
+ for(const features of invalid){
+  const response=await f.call('platform.root.merchant-operator.review',{
+   tenantId:f.tenantId,targetLineUserId:f.target,expectedVersion:1,decision:'active',features,
+  });
+  assert.equal(response.status,400,JSON.stringify(response));
+ }
+ assert.equal(f.calls.filter(c=>c.name==='platform_root_review_merchant_operator').length,0);
+});
+test('AC-634-010: root approval and suspension pass the actual verified actor and CAS version',async()=>{
+ const f=await operatorApiFixture(true);
+ const payload={tenantId:f.tenantId,targetLineUserId:f.target,expectedVersion:1};
+ const approve=await f.call('platform.root.merchant-operator.review',{
+  ...payload,decision:'active',features:{booking:true},
+ });
+ assert.equal(approve.status,200,JSON.stringify(approve));
+ const revoke=await f.call('platform.root.merchant-operator.review',{...payload,decision:'suspended'});
+ assert.equal(revoke.status,200,JSON.stringify(revoke));
+ const writes=f.calls.filter(c=>c.name==='platform_root_review_merchant_operator');
+ assert.equal(writes.length,2);
+ for(const write of writes){
+  assert.equal(write.args.p_actor,f.actor);
+  assert.equal(write.args.p_tenant_id,f.tenantId);
+  assert.equal(write.args.p_target,f.target);
+  assert.equal(write.args.p_expected_version,1);
+ }
+ assert.deepEqual(writes[0].args.p_features,{booking:true});
+ assert.deepEqual(writes[1].args.p_features,{});
+});

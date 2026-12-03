@@ -176,6 +176,85 @@
     const map={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'};
     for (const [key,name] of Object.entries(map)) fields.namedItem(name).required=Boolean(form.querySelector(`[data-feature="${key}"]`)?.checked);
   }
+  // Issue #634: a root-only review surface. Notification verification never
+  // grants access; the role and individual features are set in a server transaction.
+  function installMerchantOperatorReview(){
+    if(merchantEntry)return;
+    const featureLabels={membership:'會員卡',points:'集點卡',events:'活動票券',
+      calendar:'會員活動',booking:'預約',frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
+    const panel=document.createElement('section');panel.id='merchantOperatorReview';
+    panel.className='panel';
+    const title=document.createElement('h2');title.textContent='商家管理員獨立授權';
+    const tip=document.createElement('p');
+    tip.textContent='每位管理員須先使用本商家的 LINE LIFF 申請。只有總管理員逐項核准的功能可進入後台；LINE 通知綁定不等於管理權限。';
+    const reload=document.createElement('button');reload.type='button';reload.className='secondary';
+    reload.textContent='查詢管理員申請與權限';
+    const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+    const list=document.createElement('div');list.id='merchantOperatorReviewList';
+    panel.append(title,tip,reload,feedback,list);
+    const host=document.getElementById('platformStatus');
+    host?.insertAdjacentElement('afterend',panel);
+    let busy=false;
+    async function refresh(){
+      if(busy)return;
+      if(!state.idToken){feedback.textContent='請先完成總管理員 LINE 登入。';return;}
+      busy=true;reload.disabled=true;feedback.textContent='正在讀取管理員授權紀錄…';
+      try{
+        const response=await request('platform.root.merchant-operator.list');
+        const operators=Array.isArray(response.operators)?response.operators:[];
+        list.replaceChildren();
+        if(!operators.length){feedback.textContent='目前沒有其他管理員申請。請管理員透過所屬商家 LIFF 提交申請。';return;}
+        feedback.textContent='以下申請均須由總管理員審核，修改權限後管理員必須重新登入。';
+        for(const item of operators){
+          const card=document.createElement('article');card.className='card';
+          const heading=document.createElement('h3');
+          heading.textContent=(item.displayName||'LINE 管理員')+'｜'+(item.businessName||item.business);
+          const info=document.createElement('p');
+          info.textContent='狀態：'+item.status+'｜角色：'+item.role+'｜LINE 識別末四碼：'+String(item.lineUserId||'').slice(-4);
+          const features=document.createElement('div');features.className='features';
+          for(const [key,label] of Object.entries(featureLabels)){
+            if(item.tenantFeatures?.[key]!==true)continue;
+            const field=document.createElement('label'),input=document.createElement('input');
+            input.type='checkbox';input.value=key;input.checked=item.featureGrants?.[key]===true;
+            field.append(input,document.createTextNode(label));features.append(field);
+          }
+          const actions=document.createElement('div');actions.className='form-actions';
+          const approve=document.createElement('button');approve.type='button';approve.textContent='核准所選功能';
+          const suspend=document.createElement('button');suspend.type='button';
+          suspend.className='secondary';suspend.textContent='停權';
+          const note=document.createElement('p');note.setAttribute('role','status');
+          async function save(decision){
+            if(busy)return;
+            const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
+            if(decision==='active'&&!Object.keys(selected).length){
+              note.textContent='請先勾選至少一項已核准的商家功能。';return;
+            }
+            if(decision==='suspended'&&!window.confirm('確定停用此管理員的所有後台權限與通知綁定？'))return;
+            busy=true;approve.disabled=true;suspend.disabled=true;reload.disabled=true;
+            note.textContent='正在確認管理員授權…';
+            try{
+              await request('platform.root.merchant-operator.review',{
+                tenantId:item.tenantId,targetLineUserId:item.lineUserId,
+                expectedVersion:item.version,decision,...(decision==='active'?{features:selected}:{})
+              });
+              note.textContent=decision==='active'?'已核准。請管理員使用商家 LIFF 重新登入。':'已停權。';
+              busy=false;await refresh();
+            }catch(error){
+              note.textContent=error.message||'授權儲存失敗，請重新整理確認。';
+            }finally{busy=false;approve.disabled=false;suspend.disabled=false;reload.disabled=false;}
+          }
+          approve.addEventListener('click',()=>void save('active'));
+          suspend.addEventListener('click',()=>void save('suspended'));
+          actions.append(approve,suspend);
+          card.append(heading,info,features,actions,note);list.append(card);
+        }
+      }catch(error){feedback.textContent=error.message||'無法讀取權限紀錄。';}
+      finally{busy=false;reload.disabled=false;}
+    }
+    reload.addEventListener('click',()=>void refresh());
+  }
+  installMerchantOperatorReview();
+
   function resetSecrets() { fields.namedItem('channelAccessToken').value=''; fields.namedItem('channelSecret').value=''; }
   function lock(value) {
     state.busy=value;

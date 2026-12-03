@@ -10,7 +10,7 @@ const now=Math.floor(Date.now()/1000),tenantCutoff=new Date((now-60)*1000).toISO
 const tenant={id:'10000000-0000-4000-8000-000000000001',slug:'merchant-a',name:'A',status:'active',runtime_schema:'business_'+'a'.repeat(32),owner_line_user_id:owner,
  features:{membership:true,points:true,events:true,booking:true},line_config:{},credentials_configured:false,access_revoked_before:tenantCutoff,
  owner_qualification_status:'approved',admin_access_revoked_before:null};
-type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;current:boolean;calls:{path:string;body:any;headers:Headers}[]};
+type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;current:boolean;operatorScope?:Record<string,boolean>|null;calls:{path:string;body:any;headers:Headers}[]};
 async function transport(run:(f:Fixture)=>Promise<void>){
  const oldEnv=Deno.env.get,oldFetch=globalThis.fetch;
  const f:Fixture={context:structuredClone(tenant),issued:now-10,verifiedSub:owner,verifyStatus:200,rpcStatus:200,current:true,calls:[]};
@@ -25,6 +25,7 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   const body=init?.body instanceof URLSearchParams?Object.fromEntries(init.body):typeof init?.body==='string'?JSON.parse(init.body):{};
   f.calls.push({path:url.pathname,body,headers:new Headers(init?.headers)});
   const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_operator_authorization'))return reply(f.operatorScope||null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
   if(url.pathname.endsWith('/platform_my_merchant_context'))return reply(f.current?{tenant}:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
   if(url.pathname==='/oauth2/v2.1/verify')return reply({sub:f.verifiedSub,aud:f.verifiedAudience||body.client_id,iss:'https://access.line.me',iat:f.issued,exp:now+300},f.verifyStatus);
@@ -71,6 +72,46 @@ Deno.test('#97 runtime: member database transports strip reserved admin markers'
  assert((await handle(request({action:'user.member.bootstrap',idToken:token(member)}))).status===200);
  const call=f.calls.find(c=>c.path.endsWith('/members'));assert(call,'member transport was not exercised');
  for(const name of ['x-platform-admin-actor','x-platform-admin-tenant','x-platform-admin-issued-at'])assert(!call!.headers.has(name),'member must not inherit admin marker');
+}));
+
+
+Deno.test('AC-634-011: root-reviewed operator is admitted only to explicitly granted business features',()=>transport(async f=>{
+ f.context={...tenant};
+ f.verifiedSub=other;
+ f.operatorScope={booking:true};
+ let reached=0;
+ const handle=businessHandler('api',()=>{
+  reached++;
+  const current=businessContext();
+  assert(current?.verifiedAdmin?.actor===other,'operator actor must be LINE verified');
+  assert(current?.features?.booking===true,'booking grant missing');
+  assert(current?.features?.membership===false,'owner feature leaked');
+  return new Response('{}');
+ });
+ const booking=()=>request({action:'admin.booking.list'});
+ assert((await handle(booking())).status===200,'reviewed booking operator was denied');
+ assert(reached===1,'reviewed operator did not reach the business handler');
+ const membership=await handle(request({action:'admin.member-records.list'}));
+ assert(membership.status===403,'operator must not read membership records without grant');
+ assert((await membership.json()).error.code==='FEATURE_DISABLED','deny with feature scope error');
+ assert(reached===1,'denied membership operation must not reach handler');
+ f.operatorScope=null;
+ const denied=await handle(booking());
+ assert(denied.status===403,'revoked operator must be denied (received '+denied.status+' with '+JSON.stringify(await denied.clone().json())+'; requests: '+f.calls.slice(-10).map(c=>c.path).join(',')+')');
+ assert((await denied.json()).error.code==='BUSINESS_ADMIN_REQUIRED','notification-only request is not operator access');
+ assert(reached===1,'revoked operator reached handler');
+}));
+
+Deno.test('AC-634-012: a verified operator cannot reuse another merchant tenant grant',()=>transport(async f=>{
+ f.context={...tenant,slug:'merchant-b',owner_line_user_id:owner,features:{booking:true}};
+ f.verifiedSub=other;
+ // This fixture's control-plane RPC returns no scoped grant for merchant B.
+ f.operatorScope=null;
+ let reached=0;
+ const h=businessHandler('api',()=>{reached++;return new Response('{}');});
+ const denied=await h(request({business:'merchant-b',action:'admin.booking.list'}));
+ assert(denied.status===403,'cross-tenant operator must be denied');
+ assert(reached===0,'foreign tenant operator reached handler');
 }));
 
 Deno.test('#97 runtime: current qualification denies every non-approved state before handler or credential reads',()=>transport(async f=>{
