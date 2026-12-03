@@ -41,5 +41,5 @@ test('AC-003: admin terminology and event domain identifiers remain unchanged', 
   assert.match(read('admin/index.html'), /活動票券/);
   assert.match(read('member-system.js'), /grantedFeatures|events/);
   assert.match(read('business-context.js'), /event:'票卷'/);
-  assert.match(read('booking/booking-benefits.js'), /kind:'event'/);
+  assert.match(read('booking/booking-benefits.js'), /const selectableKinds = new Set\(\['points', 'event'\]\)/);
 });

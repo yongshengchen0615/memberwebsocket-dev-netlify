@@ -291,7 +291,8 @@
     const selectionId = String(item.selectionId || '');
     if (!selectableKinds.has(item.kind) || !selectionId || item.selectable !== true) return false;
     if (selected.has(keyFor(item.kind, selectionId))) return true;
-    if (hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit) return false;
+    const tierLimitBlocked = hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit;
+    if (tierLimitBlocked) return false;
     if (item.kind === 'event') return !hasLimit(eventTicketMaxPerDay) || selectedEventCount() < eventTicketMaxPerDay;
     return (!hasLimit(pointTicketMaxPerRedemption) || selectedPointCount() < pointTicketMaxPerRedemption)
       && pointBudget(item).affordable;
@@ -349,9 +350,15 @@
       const grid = document.createElement('div');
       grid.className = 'booking-benefit-group-grid';
       for (const item of groupItems) {
-        const card = document.createElement('div');
-        card.className = 'booking-benefit booking-benefit-compact';
+        // Keep the established tier palette while displaying only the name and selection.
+        const card = item.kind === 'event' && window.EventTicketUI
+          ? window.EventTicketUI.create(item, { fixed: Boolean(item.fixedTicketTemplateId), stateLabel: item.statusLabel, stateClass: 'open' })
+          : document.createElement('div');
+        card.replaceChildren();
+        card.classList.add('booking-benefit');
+        card.classList.add('booking-benefit-compact');
         card.dataset.benefitKind = item.kind;
+        if (item.kind === 'calendar' && window.EventTicketUI?.applyTierCardStyle) window.EventTicketUI.applyTierCardStyle(card, item);
         const title = String(item.title || '可用優惠');
         if (item.kind === 'calendar') {
           card.classList.add('booking-benefit-activity');
@@ -363,10 +370,8 @@
           const key = keyFor(item.kind, item.selectionId);
           const isSelected = selected.has(key);
           card.classList.toggle('is-selected', isSelected);
-          if (item.kind === 'points') {
-            card.classList.add('ui-ticket');
-            card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
-          }
+          if (item.kind === 'points') card.classList.add('ui-ticket');
+          if (item.kind === 'points') card.dataset.cardStyle = window.MemberUI.pointCardStyleKey(item.cardStyleKey);
           const choose = document.createElement('label');
           choose.className = 'booking-benefit-select';
           const name = document.createElement('span');
@@ -375,6 +380,8 @@
           const input = document.createElement('input');
           input.type = 'checkbox';
           input.checked = isSelected;
+          // Invalidated options must not be interactive, even before refresh.
+          input.disabled = !visibleForBooking(item);
           input.dataset.bookingBenefitKind = item.kind;
           input.dataset.bookingBenefitId = String(item.selectionId);
           input.setAttribute('aria-label', `本次預約使用${title}`);

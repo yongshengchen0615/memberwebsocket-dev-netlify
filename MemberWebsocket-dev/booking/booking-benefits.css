@@ -229,3 +229,17 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   .booking-benefit-modal .booking-benefits { margin-top: 4px; padding: 6px 0; }
   .booking-benefit-modal .booking-benefit-group-title { font-size: .81rem; }
 }
+
+/* Preserve membership-tier identification on compact rows, without verbose cards. */
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] {
+  border-left: 4px solid var(--ticket-card-accent);
+  background: var(--ticket-card-background);
+  color: #fdf7ed;
+}
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select,
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style] .booking-benefit-name { color: inherit; }
+.booking-benefit-modal .booking-benefit-compact[data-tier-card-style].is-selected {
+  border-color: var(--ticket-card-accent);
+  background: var(--ticket-card-background);
+  box-shadow: inset 0 0 0 2px var(--ticket-card-accent);
+}
