@@ -98,7 +98,7 @@ for(const width of [390,1280]) {
     await expect(rows).toHaveCount(2);
     await expect(names).toHaveText(['整筆滿300', '指定項目滿200']);
     await expect(rows.locator('.booking-benefit-amount-condition')).toHaveCount(0, 'compact booking UI hides long condition descriptions');
-    await expect(checkboxes).toBeEnabled();
+    await expect(rows.locator('input[type="checkbox"]:enabled')).toHaveCount(2, 'both amount-qualified offers are selectable');
     await rows.locator('input[data-booking-benefit-id="CLAIM-SERVICE"]').check();
     expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM-SERVICE'}]);
     await page.evaluate(() => window.BookingBenefits.setServiceContext([{serviceId:'A',amount:300},{serviceId:'B',amount:199}]));
