@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
 const fixture=require('./business-platform-fixture.cjs');
 const owner='U'+'2'.repeat(32),features={membership:true,points:true,events:false,calendar:false,booking:false,integrations:false,testing:false,usage:false};
-const line={adminChannelId:'2010791619',memberChannelId:'2010787602',messagingChannelId:'2010123456',adminLiffId:'2010791619-admin',memberLiffId:'2010787602-member',pointsLiffId:'',eventLiffId:'',calendarLiffId:'',bookingLiffId:''};
+const line={adminChannelId:'',memberChannelId:'2010787602',messagingChannelId:'2010123456',adminLiffId:'',memberLiffId:'2010787602-member',pointsLiffId:'',eventLiffId:'',calendarLiffId:'',bookingLiffId:''};
 const credentials={channelAccessToken:'synthetic-access-token-123456789',channelSecret:'a'.repeat(32)};
 const until=async check=>{for(let i=0;i<150;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}assert.ok(check(),'UI never reached expected state');};
 test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, module credentials and scoped links',async()=>{
@@ -90,8 +90,13 @@ test('AC-306: approved account Owner Channel cannot be overridden by merchant or
  const h=await fixture();try{
   const t=await h.approve(owner,'channel-shop',{...features,points:false});
   const updated={...line,adminChannelId:'2099999999',adminLiffId:'2099999999-admin'};
-  const saved=await h.call({action:'platform.line.save',feature:'membership',expectedVersion:1,requestId:crypto.randomUUID(),line:updated,credentials},'manager');
-  assert.equal(saved.status,200);assert.equal(saved.body.data.tenant.moduleLine.membership.credentialsConfigured,true);
+  const forged=await h.call({action:'platform.line.save',feature:'membership',expectedVersion:1,requestId:crypto.randomUUID(),line:updated,credentials},'manager');
+  assert.equal(forged.status,400,'member module cannot set root-admin Login identity');
+  assert.equal(forged.body.error.code,'LINE_ADMIN_IDENTITY_IMMUTABLE');
+  const saved=await h.call({action:'platform.line.save',feature:'membership',expectedVersion:1,
+   requestId:crypto.randomUUID(),line,credentials},'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body.error));
+  assert.equal(saved.body.data.tenant.moduleLine.membership.credentialsConfigured,true);
   const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
   let selected;
   const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:new Set(),verifyApplicantIdentity:async(_token,channel)=>{selected=channel;return{lineUserId:owner,issuedAtMs:Date.now()};},verifyIdentity:()=>assert.fail('root verifier must not be used')});
