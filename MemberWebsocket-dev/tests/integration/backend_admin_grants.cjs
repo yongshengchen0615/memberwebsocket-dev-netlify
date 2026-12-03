@@ -1,0 +1,64 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const fixture = require('./business-platform-fixture.cjs');
+
+const owner = 'U' + '2'.repeat(32), manager = 'U' + '4'.repeat(32);
+const channel = '2099999001';
+const issued = () => new Date(Date.now()+1000).toISOString();
+const migration = path.resolve(__dirname,'../../supabase/migrations/20261203100000_backend_admin_grants.sql');
+const args = (actor, tenant, ch = channel) => [actor,tenant.id,ch,issued()];
+test('AC-002/003/005/006/007/009 backend grants are per merchant, verified channel and person', async t => {
+  const h = await fixture();
+  t.after(()=>h.db.close());
+  const rpc = async (name, values, role='service_role') => h.db.transaction(async tx=>{
+    assert.ok(['service_role','authenticated','anon'].includes(role));
+    await tx.exec('set local role '+role);
+    return (await tx.query('select public.'+name+'('+values.map((_,i)=>'$'+(i+1)).join(',')+') result', values)).rows[0].result;
+  });
+  const configure = tenant => h.db.query("update platform_private.tenants set line_config=line_config||jsonb_build_object('adminChannelId',$2::text,'adminLiffId',$2::text||'-admin') where id=$1",[tenant.id,channel]);
+  const existing = await h.approve(owner,'legacy-shop'); await configure(existing);
+  const oldNotice = await rpc('platform_merchant_admin_access_request',[manager,existing.id,'舊通知管理員']);
+  assert.equal(oldNotice.status,'pending');
+  await h.db.exec(fs.readFileSync(migration,'utf8'));
+  const b = await h.approve(owner,'shop-b'); await configure(b);
+  const c = await h.approve(owner,'shop-c'); await configure(c);
+  const access = (actor,shop,keys=[],stamp=issued(),ch=channel) => rpc('platform_backend_admin_authorize',[actor,shop.id,ch,stamp,keys]);
+  assert.equal((await access(owner,existing,['booking'])).booking,true);
+  await assert.rejects(access(manager,existing,[]),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(access(owner,b,[]),/BUSINESS_FORBIDDEN/);
+  const request = (shop, resubmit=false,ch=channel) => rpc('platform_backend_admin_request',[...args(manager,shop,ch),'已驗證名稱',resubmit]);
+  await assert.rejects(request(b,false,'2099999002'),/BUSINESS_FORBIDDEN/);
+  const first = await request(b);
+  assert.equal(first.status,'pending'); assert.deepEqual(first.permissions,{});
+  assert.deepEqual(await request(b),first);
+  assert.notEqual((await request(c)).id,first.id);
+  const review = (item,decision,perms,reason='',requestId=crypto.randomUUID(),actor=h.root) => rpc('platform_backend_admin_review',[actor,item.id,item.version,decision,perms,reason,requestId]);
+  await assert.rejects(review(first,'approved',{booking:true},'',crypto.randomUUID(),owner),/PLATFORM_ROOT_REQUIRED/);
+  await assert.rejects(review(first,'approved',{platform:true}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(review(first,'approved',{frontdesk:true}),/PLATFORM_FEATURE_DISABLED/);
+  await assert.rejects(review(first,'rejected',{},''),/PLATFORM_INVALID_INPUT/);
+  const rejected = await review(first,'rejected',{},'資料不完整');
+  assert.equal((await request(b)).status,'rejected');
+  const retry = await request(b,true); assert.equal(retry.version,rejected.version+1);
+  const key = crypto.randomUUID(), approved = await review(retry,'approved',{booking:true},'',key);
+  assert.deepEqual(await review(retry,'approved',{booking:true},'',key),approved);
+  await assert.rejects(review(retry,'approved',{membership:true},'',key),/PLATFORM_REQUEST_CONFLICT/);
+  await assert.rejects(review(retry,'approved',{booking:true}),/PLATFORM_CONFLICT/);
+  assert.equal((await access(manager,b,['booking'])).booking,true);
+  await assert.rejects(access(manager,b,['line_settings']),/PLATFORM_FEATURE_DISABLED/);
+  await assert.rejects(access(manager,c,[]),/BUSINESS_FORBIDDEN/);
+  const second = await review(approved,'approved',{membership:true});
+  await assert.rejects(access(manager,b,['membership'],new Date(Date.now()-60000).toISOString()),/TENANT_REAUTH_REQUIRED/);
+  await assert.rejects(access(manager,b,['booking']),/PLATFORM_FEATURE_DISABLED/);
+  const stopped = await review(second,'suspended',{},'停止授權');
+  assert.deepEqual(await request(b,true),stopped);
+  await assert.rejects(access(manager,b,[]),/BUSINESS_FORBIDDEN/);
+  assert.equal((await h.db.query('select backend_admin_started_at is not null as started from platform_private.tenants where id=$1',[b.id])).rows[0].started,true);
+  await assert.rejects(rpc('platform_backend_admin_list',[manager]),/PLATFORM_ROOT_REQUIRED/);
+  assert.equal((await rpc('platform_backend_admin_list',[h.root])).find(row=>row.id===first.id).business,'shop-b');
+  for (const role of ['anon','authenticated']) {
+    await assert.rejects(rpc('platform_backend_admin_list',[h.root],role),/permission denied/);
+  }
+});
