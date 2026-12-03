@@ -58,7 +58,7 @@ for (const width of [390, 1280]) {
     await expect(checkboxes).toHaveCount(2);
     await expect(list.locator('.booking-benefit-name')).toHaveText(['集點券', '活動券']);
     await expect(list.locator('.booking-benefit-group-status')).toHaveCount(0, 'booking uses compact names, not requirement details');
-    await expect(checkboxes).toBeEnabled();
+    await expect(list.locator('input[type="checkbox"]:enabled')).toHaveCount(2, 'both eligible offers are selectable');
     await list.locator('input[data-booking-benefit-id="PT-1"]').check();
     expect(await selected()).toEqual([{ kind: 'points', id: 'PT-1' }]);
     await page.evaluate(() => BookingBenefits.setServiceContext(['A', 'C']));
