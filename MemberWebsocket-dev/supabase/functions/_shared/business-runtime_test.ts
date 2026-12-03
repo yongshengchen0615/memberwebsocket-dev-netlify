@@ -29,6 +29,7 @@ Deno.test('AC-004: stored dependencies reject with 403 before the real settlemen
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply({...a,features:{...a.features,events}});
   if(url.pathname==='/oauth2/v2.1/verify')return reply(verified(init));
   if(url.pathname.endsWith('/booking_items'))return reply([{service_type:'Massage',counts_toward_membership:true}]);
