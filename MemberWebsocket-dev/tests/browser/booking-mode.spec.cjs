@@ -53,6 +53,15 @@ for(const variant of [
  await expect(toggle).toBeVisible();
  await expect(page.locator('#calendarGrid')).toBeVisible();
  await expect(panel).toBeHidden();
+ const tier=page.locator('#membershipProgress');
+ const offers=page.locator('[data-member-monthly-tier-widget]');
+ await expect(tier).toBeHidden();
+ await expect(page.locator('[data-membership-current-tier]')).toHaveText('黃金會員');
+ await expect(tier.locator('[data-membership-progress-track]')).toBeHidden();
+ await expect(offers).toBeVisible();
+ expect(await tier.evaluate(el=>el.previousElementSibling?.classList.contains('topbar'))).toBe(true);
+ expect(await tier.evaluate(el=>el.nextElementSibling?.matches('[data-member-monthly-tier-widget]'))).toBe(true);
+ expect(await offers.count()).toBe(1);
  await expect(page.locator('[data-booking-flow], .booking-flow-step')).toHaveCount(0);
  await expect(page.locator('script[src*="booking-flow.js"]')).toHaveCount(0);
  expect(await toggle.evaluate(el=>el.previousElementSibling?.id)).toBe('memberName');
@@ -81,6 +90,10 @@ for(const variant of [
  await expect(toggle).toHaveText('返回一般預約模式');
  await expect(calendar).toBeHidden();
  await expect(panel).toBeVisible();
+ await expect(offers).toBeVisible();
+ const offersBounds=await offers.boundingBox();
+ const panelBounds=await panel.boundingBox();
+ expect(panelBounds.y).toBeGreaterThanOrEqual(offersBounds.y+offersBounds.height-1);
  await toggle.click();
  await expect(toggle).toHaveAttribute('aria-pressed','false');
  await expect(calendar).toBeVisible();
