@@ -69,6 +69,9 @@
     const pending = (async () => {
       const policy = await loadSnapshotPolicy();
       if (generation !== modeLocationGeneration) return null;
+      // Prepare the pinned SDK after entering snapshot mode, alongside camera/GPS setup.
+      // A network failure here must not block the page; submit can retry it.
+      void window.BookingSystem.ensureBookingStorageSdk?.().catch(() => {});
       modeLocationRequired = policy.snapshotLocationRequired === true;
       if (!modeLocationRequired) {
         reportModeLocation('optional');
@@ -282,7 +285,10 @@
       state.previousShellInert = Boolean(shell.inert);
       shell.inert = true;
     }
-    if (options?.skipCamera !== true) void startCamera();
+    if (options?.skipCamera !== true) {
+      void window.BookingSystem.ensureBookingStorageSdk?.().catch(() => {});
+      void startCamera();
+    }
   }
 
   async function requestSnapshotGps(policy) {
@@ -798,9 +804,14 @@
     void startCamera();
   }
 
-  async function uploadSigned(config, prepared, file) {
-    if (!window.supabase?.createClient) throw new Error('Supabase Storage SDK 尚未載入。');
-    const client = window.supabase.createClient(config.supabaseUrl, config.supabasePublishableKey, {
+  async function uploadSigned(config, prepared, file, assertCurrentFeatures = () => {}) {
+    const assertScope = window.BookingSystem.requestGuard?.(config, true);
+    const sdk = window.supabase?.createClient ? window.supabase
+      : await window.BookingSystem.ensureBookingStorageSdk?.();
+    assertScope?.();
+    assertCurrentFeatures();
+    if (!sdk?.createClient) throw new Error('無法載入安全上傳元件，請確認連線後重試。');
+    const client = sdk.createClient(config.supabaseUrl, config.supabasePublishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
     const result = await client.storage
@@ -883,7 +894,7 @@
       state.prepared = prepared;
       if (!state.uploaded && prepared.uploadToken) {
         setMessage('正在上傳收據圖片…');
-        await uploadSigned(currentSession.config, prepared, file);
+        await uploadSigned(currentSession.config, prepared, file, assertCurrentFeatures);
         assertCurrentFeatures();
         state.uploaded = true;
       }

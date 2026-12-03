@@ -127,11 +127,16 @@ test('member first-screen bootstrap trims only unnecessary terms and OA from a c
 });
 
 test('member bootstrap starts the verified terms read while tier data is pending',async()=>{
- let release,termsStarted=false;
- const h=await harness('member-profile-api',{active:true,profileGate:new Promise(r=>{release=r;}),onTermsRead:()=>{termsStarted=true;}});
+ let release, markTermsStarted;
+ const termsStarted = new Promise(resolve => { markTermsStarted = resolve; });
+ const h=await harness('member-profile-api',{active:true,profileGate:new Promise(r=>{release=r;}),onTermsRead:markTermsStarted});
  const pending=h.call({action:'user.member.bootstrap',view:'first-screen'});
+ let deadline;
  try{
-  for(let n=0;n<15&&!termsStarted;n++)await new Promise(r=>setImmediate(r));
-  assert.equal(termsStarted,true);
- }finally{release();await pending;}
+  await Promise.race([
+   termsStarted,
+   pending.then(result=>assert.fail('Bootstrap completed before reading terms: '+result.status)),
+   new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Expected the terms query before releasing the gated tier query')),2000);}),
+  ]);
+ }finally{clearTimeout(deadline);release();await pending;}
 });
