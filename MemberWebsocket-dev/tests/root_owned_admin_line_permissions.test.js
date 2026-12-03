@@ -16,18 +16,19 @@ const row={
   integrations:false,testing:false,usage:false,frontdesk:false},
  module_line:{booking:{line:{},notifications:{admin:{mode:'custom',channelId:'2999999999'}}}}
 };
-async function fixture({root=false}={}){
+async function fixture({root=false,withoutRootAdmin=false}={}){
+ const tenantRow=withoutRootAdmin?{...row,line_config:{}}:row;
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
  const calls=[];
  const db={rpc:async(name,args)=>{
   calls.push({name,args});
   if(name==='consume_api_rate_limit')return {data:true};
   if(name==='platform_is_super_admin')return {data:root};
-  if(name==='platform_business_context')return {data:row};
+  if(name==='platform_business_context')return {data:tenantRow};
   if(name==='platform_my_application'||name==='platform_my_merchant_context')
-   return {data:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333',slug:merchant,tenant:row}};
+   return {data:{status:'approved',qualificationId:'00000000-0000-4000-8000-000000000333',slug:merchant,tenant:tenantRow}};
   if(name==='platform_save_module_line_for_merchant')return {
-   data:{...row,version:8,module_line:{
+   data:{...tenantRow,version:8,module_line:{
     ...row.module_line,membership:{line:args.p_line,credentialsConfigured:false}
    }}
   };
@@ -167,4 +168,20 @@ test('AC-008: feature-only LINE updates reject forged admin identity and permit 
  assert.equal(rpc.args.p_line.adminChannelId,'2010791619');
  assert.equal(rpc.args.p_line.adminLiffId,'2010791619-original');
  assert.equal(rpc.args.p_line.memberLiffId,'2010787602-member');
+});
+
+test('AC-009: tenant without root Login setup still allows member-only LIFF configuration',async()=>{
+ const f=await fixture({withoutRootAdmin:true});
+ const res=await f.call('platform.line.save',{
+  business:merchant,feature:'membership',expectedVersion:7,requestId:crypto.randomUUID(),
+  line:{memberChannelId:'2010787602',messagingChannelId:'',memberLiffId:'2010787602-member'},
+  credentials:{channelAccessToken:'',channelSecret:''}
+ });
+ assert.equal(res.status,200,JSON.stringify(res.body));
+ const write=f.calls.find(x=>x.name==='platform_save_module_line_for_merchant');
+ assert.ok(write);
+ assert.equal(write.args.p_tenant_id,tenantId);
+ assert.equal(write.args.p_line.adminChannelId,'');
+ assert.equal(write.args.p_line.adminLiffId,'');
+ assert.equal(write.args.p_line.memberLiffId,'2010787602-member');
 });
