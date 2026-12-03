@@ -109,9 +109,9 @@ test('booking activities are display-only while point and event tickets remain s
   assert.match(ui, /selectableKinds = new Set\(\['points', 'event'\]\)/);
   // These independent grants now produce separate conditional phrases. The
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
-  assert.match(ui, /活動僅顯示/);
-  assert.match(ui, /集點卡票券單次/);
-  assert.match(ui, /活動票券每日/);
+  assert.match(ui, /booking-benefit-compact/);
+  assert.match(ui, /ticketRequirementMet\(item\)/);
+  assert.match(ui, /balance >= cost/);
   assert.match(ui, /if \(item\?\.kind !== 'calendar'\) return ''/);
   assert.doesNotMatch(bookingApi, /\["points","event","calendar"\]\.includes\(kind\)/);
   assert.doesNotMatch(groupApi, /\["points","event","calendar"\]\.includes\(kind\)/);
