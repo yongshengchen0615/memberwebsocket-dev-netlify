@@ -134,8 +134,7 @@ test('point ticket selection cannot exceed the current balance on the same card'
     first.click();
     assert.equal(JSON.stringify(h.w.BookingBenefits.selectionPayload()), JSON.stringify([{ kind: 'points', id: 'PT-A' }]));
     const refreshedSecond = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-B"]');
-    assert.equal(refreshedSecond.disabled, true, '6 + 5 points must not exceed a 10 point balance');
-    assert.equal(refreshedSecond.parentElement.querySelector('.booking-benefit-name').textContent, '票券 B');
+    assert.equal(refreshedSecond, null, '6 + 5 points must not exceed a 10 point balance; unselectable offer is hidden');
 
     const selectedFirst = h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT-A"]');
     assert.ok(selectedFirst);
