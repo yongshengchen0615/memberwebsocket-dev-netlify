@@ -75,7 +75,7 @@ test('AC-004: ticket picker obtains the signed-in tier cap from backend and bloc
   assert.match(benefitCatalog, /membership_tier_settings/);
   assert.match(benefitCatalog, /tierTicketLimit/);
   assert.match(picker, /selectedEventCount\(\) \+ selectedPointCount\(\) >= tierTicketLimit/);
-  assert.match(picker, /tierLimitBlocked/);
+  assert.match(picker, /!isSelected && hasLimit\(tierTicketLimit\)/, 'tier cap excludes unselected offers');
   assert.match(picker, /nextTierLimit !== tierTicketLimit/);
 });
 

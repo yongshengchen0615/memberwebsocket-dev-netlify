@@ -18,8 +18,8 @@ test('AC-002: booking modal applies the shared membership palette to activities 
   const ui = read('booking/booking-benefits.js');
   const css = read('booking/booking-benefits.css');
   const eventUI = read('event-ticket-ui.js');
-  assert.match(ui, /window\.EventTicketUI\.create\(item/);
-  assert.match(ui, /item\.kind === 'calendar' && window\.EventTicketUI\?\.applyTierCardStyle/);
+  assert.match(ui, /window\.EventTicketUI\.applyTierCardStyle\(card, item\)/, 'compact event/calendar rows preserve tier style');
+  assert.match(ui, /if \(item\.kind === 'event'\) card\.classList\.add\('event-ticket'\)/);
   assert.match(eventUI, /tierCardStyles\.has\(styleKey\)/);
   assert.match(css, /\.booking-benefit\.event-ticket\[data-tier-card-style\] \{ background: var\(--ticket-card-background\)/);
   assert.match(css, /\.booking-benefit\[data-benefit-kind="calendar"\]\[data-tier-card-style\]/);
@@ -32,7 +32,9 @@ test('AC-003: benefit styling does not change booking selection or redemption el
   assert.match(ui, /const selectableKinds = new Set\(\['points', 'event'\]\)/);
   assert.match(source, /selectable: false, selectionId: ''/);
   assert.match(ui, /ticketRequirementMet\(item\)/);
-  assert.match(ui, /input\.disabled =/);
+  assert.match(ui, /item\.selectable !== true/, 'unavailable offers are completely hidden');
+  assert.match(ui, /!ticketRequirementMet\(item\)/, 'service, amount and party rules still apply');
+  assert.match(ui, /input\.dataset\.bookingBenefitId = selectionId/);
   const html = read('booking/index.html');
   assert.match(html, /tier-palette=20261130-1/);
 });
@@ -53,8 +55,10 @@ test('AC-005: event and activity benefits do not inherit the neutral point-ticke
   const bookingStyles = read('booking/booking-benefits.css');
   const calendarStyles = read('calendar/styles.css');
   const ticketStyles = read('event-ticket-ui.css');
-  assert.match(ui, /card\.classList\.add\('booking-benefit'\)/);
-  assert.match(ui, /if \(item\.kind === 'points'\) card\.classList\.add\('ui-ticket'\)/);
+  assert.match(ui, /card\.className = 'booking-benefit booking-benefit-compact'/);
+  assert.match(ui, /if \(item\.kind === 'points'\) \{/);
+  assert.match(ui, /card\.classList\.add\('ui-ticket'\)/);
+  assert.match(ui, /window\.EventTicketUI\.applyTierCardStyle\(card, item\)/);
   assert.doesNotMatch(ui, /card\.classList\.add\('booking-benefit', 'ui-ticket'\)/);
   assert.match(bookingStyles, /border-left: 4px solid var\(--ticket-card-accent\)/);
   assert.match(bookingStyles, /\.booking-benefit-meta \{[\s\S]*?background: var\(--ticket-card-accent\)/);

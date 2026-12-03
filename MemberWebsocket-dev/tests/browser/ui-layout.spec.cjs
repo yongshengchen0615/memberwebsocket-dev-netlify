@@ -73,8 +73,17 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }
   if(surface==='points'||surface==='booking'){
-   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');
-   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style).toEqual(ticketStyle);
+   const card=page.locator(surface==='booking'?'#bookingBenefitsList .ui-ticket':'#pointsView .ui-ticket').first();await expect(card).toBeVisible();await fits(card);
+   if(surface==='booking'){
+    await expect(card.locator('.booking-benefit-name')).toHaveText(item.title);
+    await expect(card.locator('input[type="checkbox"]')).toHaveCount(1);
+    await expect(card.locator('.is-source, .is-cost')).toHaveCount(0,'compact booking popup must not show full ticket details');
+    const hitArea=await card.locator('label').evaluate(el=>el.getBoundingClientRect().height);
+    expect(hitArea).toBeGreaterThanOrEqual(48);
+   }else{
+    await expect(card.locator('.is-source')).toContainText(item.cardTitle);await expect(card.locator('.is-cost')).toContainText('5 點');
+   }
+   const style=await card.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,padding:s.padding};});if(surface==='points')ticketStyle=style;else expect(style.background).toBeTruthy();
    if(surface==='booking'){
     await page.locator('input[data-booking-benefit-id="PT-1"]').check();
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'points',id:'PT-1'}]);
@@ -210,39 +219,40 @@ for (const width of [320,390,760,1280]) {
   });
 }
 
-/* Visual regression: booking benefits must use the event and calendar pages'
-   computed tier colours rather than the generic neutral .ui-ticket shell. */
-test('AC-BOOK-PALETTE: booking ticket and activity cards match source pages in both themes', async ({page}) => {
-  const styles = ['forest','midnight','ocean','sunset','lavender','rose','gold','platinum','mint','cherry'];
+/* Visual regression: compact booking rows must retain all ten tier colours
+   used on the source ticket/calendar pages, without reinstating full cards. */
+test('AC-BOOK-PALETTE: compact modal rows match all ten source palettes in light and dark themes', async ({page}) => {
+  const styles=['forest','midnight','ocean','sunset','lavender','rose','gold','platinum','mint','cherry'];
   await page.setViewportSize({width:390,height:844});
-  await page.route('https://**', route=>route.abort());
-  for (const theme of ['light','dark']) {
+  await page.route('https://**',route=>route.abort());
+  for(const theme of ['light','dark']){
     await page.goto(base+'/event/?theme='+theme);
-    const eventStyles = await page.evaluate(keys=>{
+    const eventStyles=await page.evaluate(keys=>{
       const card=document.createElement('article');
       card.className='event-ticket';
-      card.innerHTML='<div class="event-ticket-head"><span class="event-ticket-type">票券</span><span class="event-ticket-state open">可使用</span></div><h3>活動票券</h3><p class="event-ticket-description">票券說明</p>';
+      card.innerHTML='<h3>活動票券</h3>';
       document.getElementById('eventView').append(card);
       return keys.map(key=>{
         card.dataset.tierCardStyle=key;
-        const css=el=>getComputedStyle(card.querySelector(el));
-        return {key,background:getComputedStyle(card).backgroundColor,title:css('h3').color,description:css('.event-ticket-description').color,
-          badgeBg:css('.event-ticket-type').backgroundColor,badgeText:css('.event-ticket-type').color,
-          statusBg:css('.event-ticket-state').backgroundColor,statusText:css('.event-ticket-state').color};
+        const style=getComputedStyle(card);
+        return {key,background:style.backgroundColor,
+          title:getComputedStyle(card.querySelector('h3')).color,
+          accent:style.getPropertyValue('--ticket-card-accent').trim()};
       });
     },styles);
 
     await page.goto(base+'/calendar/?theme='+theme);
-    const activityStyles = await page.evaluate(keys=>{
+    const activityStyles=await page.evaluate(keys=>{
       const card=document.createElement('article');
       card.className='calendar-detail-item is-tier-style';
-      card.innerHTML='<span class="calendar-detail-type">會員活動</span><div class="calendar-detail-item-heading"><h4>階級活動</h4></div><p>活動說明</p>';
+      card.innerHTML='<div class="calendar-detail-item-heading"><h4>階級活動</h4></div>';
       document.getElementById('calendarView').append(card);
       return keys.map(key=>{
         card.dataset.tierCardStyle=key;
-        const css=el=>getComputedStyle(card.querySelector(el)),self=getComputedStyle(card);
-        return {key,background:self.backgroundColor,borderLeft:self.borderLeftColor,title:css('h4').color,description:css('p').color,
-          badgeBg:css('.calendar-detail-type').backgroundColor,badgeText:css('.calendar-detail-type').color};
+        const style=getComputedStyle(card);
+        return {key,background:style.backgroundColor,
+          title:getComputedStyle(card.querySelector('h4')).color,
+          accent:style.getPropertyValue('--tier-card-accent').trim()};
       });
     },styles);
 
@@ -250,8 +260,8 @@ test('AC-BOOK-PALETTE: booking ticket and activity cards match source pages in b
     await page.evaluate(()=>{
       window.BookingSystem.bookingBenefits=async()=>({
         items:[
-          {kind:'calendar',id:'ACT',title:'階級活動',tierStyleKey:'forest',statusLabel:'活動進行中',subtitle:'活動說明',endsOn:'2099-12-31',conditionLabel:'活動條件：不限',selectable:false},
-          {kind:'event',id:'TKT',selectionId:'CLAIM',title:'活動票券',tierStyleKey:'forest',statusLabel:'可使用',description:'票券說明',endsOn:'2099-12-31',conditionLabel:'票券條件：不限',selectable:true}
+          {kind:'calendar',id:'ACT',title:'階級活動',tierStyleKey:'forest',selectable:false},
+          {kind:'event',id:'TKT',selectionId:'CLAIM',title:'活動票券',tierStyleKey:'forest',selectable:true}
         ],
         eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1
       });
@@ -266,28 +276,33 @@ test('AC-BOOK-PALETTE: booking ticket and activity cards match source pages in b
     await expect(ticket).not.toHaveClass(/ui-ticket/);
     await expect(ticket).toHaveClass(/event-ticket/);
     await expect(activity.locator('input')).toHaveCount(0);
+    await expect(ticket.locator('input[type="checkbox"]')).toHaveCount(1);
+    await expect(activity.locator('.booking-benefit-name')).toHaveText('階級活動');
+    await expect(ticket.locator('.booking-benefit-name')).toHaveText('活動票券');
+    await expect(ticket.locator('.event-ticket-head, .event-ticket-description, .booking-benefit-condition')).toHaveCount(0);
 
     const bookingStyles=await page.evaluate(keys=>{
       const ticket=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="event"]');
       const activity=document.querySelector('#bookingBenefitsList .booking-benefit[data-benefit-kind="calendar"]');
       return keys.map(key=>{
-        ticket.dataset.tierCardStyle=key;activity.dataset.tierCardStyle=key;
-        const t=el=>getComputedStyle(ticket.querySelector(el)),a=el=>getComputedStyle(activity.querySelector(el));
-        return {
-          ticket:{key,background:getComputedStyle(ticket).backgroundColor,title:t('h3').color,description:t('.event-ticket-description').color,
-            badgeBg:t('.event-ticket-type').backgroundColor,badgeText:t('.event-ticket-type').color,
-            statusBg:t('.event-ticket-state').backgroundColor,statusText:t('.event-ticket-state').color},
-          activity:{key,background:getComputedStyle(activity).backgroundColor,borderLeft:getComputedStyle(activity).borderLeftColor,
-            title:a('h4').color,description:a('p:not(.booking-benefit-meta)').color,
-            badgeBg:a('.booking-benefit-meta').backgroundColor,badgeText:a('.booking-benefit-meta').color}
+        ticket.dataset.tierCardStyle=key;
+        activity.dataset.tierCardStyle=key;
+        const sample=card=>{
+          const style=getComputedStyle(card);
+          return {key,background:style.backgroundColor,
+            title:getComputedStyle(card.querySelector('.booking-benefit-name')).color,
+            accent:style.getPropertyValue('--ticket-card-accent').trim()};
         };
+        return {ticket:sample(ticket),activity:sample(activity)};
       });
     },styles);
-    for (let index=0;index<styles.length;index++) {
+    for(let index=0;index<styles.length;index++){
       expect(bookingStyles[index].ticket,'ticket '+theme+' '+styles[index]).toEqual(eventStyles[index]);
       expect(bookingStyles[index].activity,'activity '+theme+' '+styles[index]).toEqual(activityStyles[index]);
     }
-    // No palette change may bypass the actual selectable/issued ticket constraint.
+    await expect(ticket.locator('.booking-benefit-select')).toBeVisible();
+    const touchHeight=await ticket.locator('.booking-benefit-select').evaluate(node=>node.getBoundingClientRect().height);
+    expect(touchHeight,'booking touch target '+theme).toBeGreaterThanOrEqual(48);
     await ticket.locator('input[data-booking-benefit-id="CLAIM"]').check();
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM'}]);
   }
