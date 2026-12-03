@@ -144,18 +144,25 @@ test('AC-007: notification-recipient configuration SQL checks root actor and kee
  assert.match(sql,/revoke all on function public\.platform_root_notification_recipient_login_save/);
 });
 
-test('AC-008: feature-only LINE writes discard forged admin login fields without blocking member LIFF',async()=>{
+test('AC-008: feature-only LINE updates reject forged admin identity and permit omitted root fields',async()=>{
  const f=await fixture();
- const res=await f.call('platform.line.save',{
-  business:merchant,feature:'membership',expectedVersion:7,requestId,
-  line:{adminChannelId:'2999999999',adminLiffId:'2999999999-forged',
-   memberChannelId:'2010787602',messagingChannelId:'',
+ const base={
+  business:merchant,feature:'membership',expectedVersion:7,
+  line:{memberChannelId:'2010787602',messagingChannelId:'',
    memberLiffId:'2010787602-member'},
   credentials:{channelAccessToken:'',channelSecret:''}
+ };
+ const forged=await f.call('platform.line.save',{
+  ...base,requestId, line:{...base.line,adminChannelId:'2999999999',
+   adminLiffId:'2999999999-forged'}
  });
- assert.equal(res.status,200,JSON.stringify(res.body));
+ assert.equal(forged.status,400,JSON.stringify(forged.body));
+ assert.equal(forged.body.error.code,'LINE_ADMIN_IDENTITY_IMMUTABLE');
+ assert.ok(!f.calls.some(x=>x.name==='platform_save_module_line_for_merchant'));
+ const allowed=await f.call('platform.line.save',{...base,requestId:crypto.randomUUID()});
+ assert.equal(allowed.status,200,JSON.stringify(allowed.body));
  const rpc=f.calls.find(x=>x.name==='platform_save_module_line_for_merchant');
- assert.ok(rpc,'feature update must still reach the scoped SQL writer');
+ assert.ok(rpc,'a member-only update must still reach the scoped SQL writer');
  assert.equal(rpc.args.p_tenant_id,tenantId);
  assert.equal(rpc.args.p_line.adminChannelId,'2010791619');
  assert.equal(rpc.args.p_line.adminLiffId,'2010791619-original');
