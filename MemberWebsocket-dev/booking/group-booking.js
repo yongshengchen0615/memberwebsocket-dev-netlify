@@ -554,7 +554,7 @@
     pickerLegend.textContent = '可選預約項目';
     const pickerHint = document.createElement('p');
     pickerHint.className = 'slot-hint';
-    pickerHint.textContent = '相同類型服務會集中在同一區塊；按下「增加」後會加入下方「目前選擇」。';
+    pickerHint.textContent = '依項目類型瀏覽，找到服務後按「增加」；手機可先點選類型展開。';
     const choices = document.createElement('div');
     choices.className = 'service-picker';
 
@@ -573,6 +573,8 @@
     } else if (state.services.length) {
       choices.appendChild(createCompactEmptyState('可選項目已全部加入目前選擇'));
     }
+
+    window.BookingServiceCategoryPicker?.enhance(choices, index);
 
     const pickerEmpty = document.createElement('div');
     pickerEmpty.className = `empty-state compact${state.services.length ? ' hidden' : ''}`;
@@ -644,6 +646,10 @@
       const section = document.createElement('section');
       const colorSlot = window.BookingServiceTypeColor.slot(group.label);
       section.className = `service-info service-type-group service-type-color-${colorSlot}`;
+      if (listClass === 'service-picker') {
+        section.className += ' booking-service-category';
+        section.dataset.serviceCategory = serviceTypeKey(group.label);
+      }
       section.dataset.serviceTypeColor = String(colorSlot);
       section.setAttribute('aria-label', `${group.label}服務`);
 

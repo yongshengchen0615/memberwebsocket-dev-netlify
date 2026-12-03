@@ -286,6 +286,8 @@
       );
     }
 
+    window.BookingServiceCategoryPicker?.enhance(els.servicePicker, 0);
+
     const noServices = services.length === 0;
     const allSelected = services.length > 0 && available.length === 0;
     els.serviceEmpty.classList.toggle('hidden', !noServices && !allSelected);
@@ -386,6 +388,10 @@
       const section = document.createElement('section');
       const colorSlot = window.BookingServiceTypeColor?.slot?.(group.label) ?? 0;
       section.className = `service-info service-type-group service-type-color-${colorSlot}`;
+      if (listClass === 'service-picker') {
+        section.className += ' booking-service-category';
+        section.dataset.serviceCategory = serviceTypeKey(group.label);
+      }
       section.dataset.serviceTypeColor = String(colorSlot);
       section.setAttribute('aria-label', `${group.label}服務`);
 
