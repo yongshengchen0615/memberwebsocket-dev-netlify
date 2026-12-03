@@ -36,83 +36,82 @@ for(const variant of [
  {name:'desktop dark',width:1280,theme:'dark'},
  {name:'mobile light',width:320,theme:'light'},
  {name:'mobile dark',width:390,theme:'dark'},
-])test('booking preference survives refresh and isolates accounts '+variant.name,async({page},info)=>{
+])test('calendar-first entry and header snapshot switch '+variant.name,async({page},info)=>{
  await page.setViewportSize({width:variant.width,height:844});
- await page.addInitScript(theme=>{window.addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.theme=theme;});},variant.theme);
+ await page.addInitScript(theme=>{
+   localStorage.setItem('booking-mode:v2:test:mode-a','accessible');
+   window.addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.theme=theme;});
+ },variant.theme);
  await page.goto(base+'/booking/?member=test:mode-a');
  const toggle=page.locator('#bookingAccessibleToggle');
- await expect(toggle).toHaveAttribute('aria-pressed','false');
- await expect(page.locator('#bookingModeTitle')).toHaveText('一般預約模式');
+ const name=page.locator('#memberName');
  const calendar=page.locator('[data-booking-standard]');
- await expect(calendar).toBeVisible();
+ const panel=page.locator('#bookingAccessiblePanel');
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await expect(toggle).toHaveText('開啟快照模式');
+ await expect(name).toBeVisible();
+ await expect(toggle).toBeVisible();
  await expect(page.locator('#calendarGrid')).toBeVisible();
- await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
- const switcher=page.locator('.booking-accessible-switch');
- async function checkModeLayout() {
-  const bounds=await switcher.evaluate(el=>({left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,viewport:innerWidth,overflow:el.scrollWidth-el.clientWidth}));
-  expect(bounds.left).toBeGreaterThanOrEqual(0);expect(bounds.right).toBeLessThanOrEqual(bounds.viewport+1);expect(bounds.overflow).toBeLessThanOrEqual(1);
-  expect((await toggle.boundingBox()).height).toBeGreaterThanOrEqual(48);
- }
- async function checkTierPlacement(mode) {
-  const tier=page.locator('#membershipProgress');
-  await expect(tier).toBeHidden();
-  await expect(page.locator('[data-membership-current-tier]')).toHaveText('黃金會員');
-  await expect(tier.locator('[data-membership-progress-track]')).toBeHidden();
-  expect(await tier.evaluate(el=>el.previousElementSibling?.classList.contains('topbar'))).toBe(true);
-  const offers=page.locator('[data-member-monthly-tier-widget]');
-  await expect(offers).toBeVisible();
-  expect(await tier.evaluate(el=>el.nextElementSibling?.matches('[data-member-monthly-tier-widget]'))).toBe(true);
-  expect(await offers.evaluate(el=>el.nextElementSibling?.classList.contains('booking-accessible-switch'))).toBe(true);
-  expect(await offers.count()).toBe(1);
-  expect(await switcher.evaluate(el=>el.nextElementSibling?.id)).toBe('bookingAccessiblePanel');
-  expect(await tier.count()).toBe(1);
-  const headerBox=await page.locator('#bookingView .topbar').boundingBox();
-  const offersBox=await offers.boundingBox();
-  const switchBox=await switcher.boundingBox();
-  const nextBox=await (mode==='snapshot' ? page.locator('#bookingAccessiblePanel') : calendar).boundingBox();
-  expect(offersBox.y).toBeGreaterThanOrEqual(headerBox.y+headerBox.height-1);
-  expect(switchBox.y).toBeGreaterThanOrEqual(offersBox.y+offersBox.height-1);
-  expect(nextBox.y).toBeGreaterThanOrEqual(switchBox.y+switchBox.height-1);
-  expect(offersBox.x).toBeGreaterThanOrEqual(-1);
-  expect(offersBox.x+offersBox.width).toBeLessThanOrEqual(variant.width+1);
- }
- await checkModeLayout();
- await checkTierPlacement('general');
- const generalImage=info.outputPath('booking-general-mode.png');
- await switcher.screenshot({path:generalImage});await info.attach('booking-general-mode',{path:generalImage,contentType:'image/png'});
+ await expect(panel).toBeHidden();
+ await expect(page.locator('[data-booking-flow], .booking-flow-step')).toHaveCount(0);
+ await expect(page.locator('script[src*="booking-flow.js"]')).toHaveCount(0);
+ expect(await toggle.evaluate(el=>el.previousElementSibling?.id)).toBe('memberName');
+ expect(await toggle.evaluate(el=>Boolean(el.closest('#bookingView .topbar .account-menu')))).toBe(true);
+ const layout=await page.evaluate(()=>{
+   const button=document.getElementById('bookingAccessibleToggle').getBoundingClientRect();
+   const member=document.getElementById('memberName').getBoundingClientRect();
+   const header=document.querySelector('#bookingView .topbar').getBoundingClientRect();
+   const calendar=document.querySelector('#calendarGrid').getBoundingClientRect();
+   return {buttonLeft:button.left,buttonRight:button.right,buttonTop:button.top,buttonHeight:button.height,
+     memberRight:member.right,memberHeight:member.height,headerBottom:header.bottom,calendarTop:calendar.top,
+     pageWidth:document.documentElement.scrollWidth,viewport:innerWidth};
+ });
+ expect(layout.memberHeight).toBeGreaterThan(0);
+ expect(layout.memberRight).toBeLessThanOrEqual(layout.buttonLeft+1);
+ expect(layout.buttonHeight).toBeGreaterThanOrEqual(44);
+ expect(layout.buttonTop).toBeGreaterThanOrEqual(0);
+ expect(layout.buttonRight).toBeLessThanOrEqual(layout.viewport+1);
+ expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewport+1);
+ expect(layout.calendarTop).toBeGreaterThan(layout.headerBottom);
+ const image=info.outputPath('booking-calendar-first.png');
+ await page.screenshot({path:image});await info.attach('booking-calendar-first',{path:image,contentType:'image/png'});
  await page.locator('#memberNote').evaluate(el=>el.value='unsent draft');
- await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');
- await expect(page.locator('#bookingModeTitle')).toHaveText('快照模式');
- await expect(calendar).toBeHidden();
- await expect(page.locator('#calendarGrid')).toBeHidden();
- await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
- await checkModeLayout();
- await checkTierPlacement('snapshot');
- expect(await page.evaluate(()=>localStorage.getItem('booking-mode:v2:test:mode-a'))).toBe('accessible');
  await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-pressed','true');
+ await expect(toggle).toHaveText('返回一般預約模式');
+ await expect(calendar).toBeHidden();
+ await expect(panel).toBeVisible();
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
  await expect(calendar).toBeVisible();
- await expect(page.locator('#calendarGrid')).toBeVisible();
- await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
- await checkTierPlacement('general');
+ await expect(panel).toBeHidden();
  expect(await page.locator('#memberNote').inputValue()).toBe('unsent draft');
- await toggle.click();await page.reload();await expect(toggle).toHaveAttribute('aria-pressed','true');
- await expect(calendar).toBeHidden();
- await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
- await checkTierPlacement('snapshot');
- const restoredImage=info.outputPath('booking-mode-restored.png');
- await page.screenshot({fullPage:true,path:restoredImage});await info.attach('booking-mode-restored',{path:restoredImage,contentType:'image/png'});
- await page.goto(base+'/booking/?member=test:mode-b');await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await toggle.click();await page.reload();
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
  await expect(calendar).toBeVisible();
- await page.goto(base+'/booking/?member=test:mode-a');await expect(toggle).toHaveAttribute('aria-pressed','true');
- await expect(calendar).toBeHidden();
- await toggle.click();await page.reload();await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await expect(panel).toBeHidden();
+ expect(await page.evaluate(()=>localStorage.getItem('booking-mode:v2:test:mode-a'))).toBe('accessible');
+ await page.goto(base+'/booking/?member=test:mode-b');
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
  await expect(calendar).toBeVisible();
- expect(await page.evaluate(()=>localStorage.getItem('booking-mode:v2:test:mode-b'))).toBe(null);
+ await page.goto(base+'/booking/?member=test:mode-a');
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await expect(calendar).toBeVisible();
 });
-test('legacy or corrupt preference and unavailable storage fall back to general mode',async({page})=>{
- await page.addInitScript(()=>{localStorage.setItem('booking-accessible-mode','1');localStorage.setItem('booking-mode:v2:test:mode-a','invalid');});
- await page.goto(base+'/booking/');await expect(page.locator('#bookingAccessibleToggle')).toHaveAttribute('aria-pressed','false');
+test('storage errors or legacy preferences cannot bypass calendar-first entry',async({page})=>{
+ await page.addInitScript(()=>{
+   localStorage.setItem('booking-accessible-mode','1');
+   localStorage.setItem('booking-mode:v2:test:mode-a','accessible');
+ });
+ await page.goto(base+'/booking/');
+ await expect(page.locator('#bookingAccessibleToggle')).toHaveAttribute('aria-pressed','false');
+ await expect(page.locator('#calendarGrid')).toBeVisible();
  await page.addInitScript(()=>{Object.defineProperty(window,'localStorage',{get(){throw new Error('storage unavailable');}});});
- await page.reload();const toggle=page.locator('#bookingAccessibleToggle');await expect(toggle).toHaveAttribute('aria-pressed','false');
- await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');await page.reload();await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await page.reload();
+ const toggle=page.locator('#bookingAccessibleToggle');
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-pressed','true');
+ await page.reload();
+ await expect(toggle).toHaveAttribute('aria-pressed','false');
 });

@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // Keep the legacy preference-key getter compatible; each visit now starts in calendar mode.
   const keyPrefix = 'booking-mode:v2:';
   const el = id => document.getElementById(id);
   let enabled = false;
@@ -44,20 +45,15 @@
     statusLabel.classList.toggle('error', status === 'error');
   }
 
-  function setMode(value, persist = false) {
+  function setMode(value) {
     enabled = Boolean(value);
     document.body.classList.toggle('booking-accessible-mode', enabled);
     el('bookingAccessiblePanel')?.classList.toggle('hidden', !enabled);
     const toggle = el('bookingAccessibleToggle');
     toggle?.setAttribute('aria-pressed', String(enabled));
-    if (toggle) toggle.textContent = enabled ? '返回一般預約模式' : '開啟快照模式';
-    if (el('bookingModeTitle')) el('bookingModeTitle').textContent = enabled ? '快照模式' : '一般預約模式';
-    if (el('bookingModeDescription')) el('bookingModeDescription').textContent = enabled
-      ? '完成服務後拍收據，交由管理員核對登記。'
-      : '自行選擇日期、服務項目與時段。';
-    if (persist && memberId) {
-      try { localStorage.setItem(keyPrefix + memberId, enabled ? 'accessible' : 'general'); }
-      catch { if (el('bookingModePreference')) el('bookingModePreference').textContent = '此裝置無法儲存偏好；重新開啟時會使用一般模式。'; }
+    if (toggle) {
+      toggle.textContent = enabled ? '返回一般預約模式' : '開啟快照模式';
+      toggle.setAttribute('aria-label', enabled ? '返回一般預約模式' : '開啟快照模式（請依現場人員指示）');
     }
     if (enabled) {
       renderLocationState({ status: 'checking' });
@@ -350,7 +346,7 @@
     }
   }
   window.addEventListener('DOMContentLoaded', () => {
-    el('bookingAccessibleToggle')?.addEventListener('click', () => setMode(!enabled, true));
+    el('bookingAccessibleToggle')?.addEventListener('click', () => setMode(!enabled));
     el('bookingSnapshotLocationRetry')?.addEventListener('click', () => {
       if (!enabled) return;
       renderLocationState({ status: 'requesting' });
@@ -383,11 +379,8 @@
     }
     if (el('bookingAccessibleStatus')) el('bookingAccessibleStatus').textContent = '正在載入收據狀態…';
     memberId = nextId;
-    let preferred = false;
-    if (el('bookingModePreference')) el('bookingModePreference').textContent = '切換後會記住此會員在本裝置的偏好。';
-    try { preferred = Boolean(memberId) && localStorage.getItem(keyPrefix + memberId) === 'accessible'; }
-    catch { if (el('bookingModePreference')) el('bookingModePreference').textContent = '此裝置無法儲存偏好；重新開啟時會使用一般模式。'; }
-    setMode(preferred);
+    // Snapshot is an assisted, opt-in workflow. Always show the calendar on entry.
+    setMode(false);
   });
   window.addEventListener('booking:benefits-loaded', event => renderTickets(event.detail?.items));
   window.addEventListener('business:features-changed',()=>{
