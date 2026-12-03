@@ -57,7 +57,7 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  assert.match(ui,/tenantFeatures\?\.\[key\]!==true/);
  assert.match(ui,/expectedVersion:item.version/);
  const request=fs.readFileSync(path.join(base,'admin/merchant-admin-request.js'),'utf8');
- assert.match(request,/role==='operator_admin'/);
+ assert.match(request,/\['operator_admin','owner'\]\.includes\(data\.data\?\.role\)/);
  const admin=fs.readFileSync(path.join(base,'admin/app.js'),'utf8');
  assert.match(admin,/adminOperatorRequest/);
 });
