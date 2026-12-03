@@ -259,7 +259,7 @@
     }
   }
   const rootLineDialog=el('rootLineDialog'),rootLineForm=el('rootLineForm');
-  let rootLineTenant=null,rootLinePending=null,rootLineBusy=false;
+  let rootLineTenant=null,rootLinePending=null,rootLineBusy=false,rootLineUnknown=false;
   const assignedRootEndpoint=tenant=>state.adminLineEndpoints.find(item=>item.tenantId===tenant.id)?.url||'';
   function rootNoticeFields(){
     const mode=rootLineForm.elements.namedItem('notificationMode').value;
@@ -301,7 +301,7 @@
       }
     }
     if(sequence!==rootLineOpenSequence)return;
-    rootLineTenant=tenant;rootLinePending=null;rootLineBusy=false;
+    rootLineTenant=tenant;rootLinePending=null;rootLineBusy=false;rootLineUnknown=false;
     rootLineForm.reset();el('rootLineMerchant').textContent=tenant.name+' · '+tenant.slug;
     el('rootLineEndpoint').value=endpoint;
     el('rootLineCopyEndpoint').disabled=!endpoint;
@@ -326,8 +326,38 @@
     el('rootLineSave').disabled=!endpoint;el('rootLineSave').textContent='儲存登入與通知配置';
     rootLineDialog.showModal();
   }
-  rootLineForm?.addEventListener('input',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
-  rootLineForm?.addEventListener('change',()=>{if(!rootLineBusy)rootLinePending=null;rootNoticeFields();});
+  function rootLineFieldChanged(event){
+    if(rootLineBusy)return;
+    const job=rootLinePending,name=event.target?.name;
+    if(!job){rootNoticeFields();return;}
+    const staged={adminChannelId:'adminChannelId',notificationMode:'notificationMode',
+      notificationChannelId:'notificationChannelId',channelAccessToken:'channelAccessToken'};
+    if(rootLineUnknown || (job.stageDone && Object.hasOwn(staged,name))){
+      // An uncertain write must be resolved with the SAME idempotency key;
+      // a committed stage must never be silently replayed with an old version.
+      const previous=job[name]??'';
+      if(name && Object.hasOwn(job,name))event.target.value=previous;
+      el('rootLineMessage').textContent=rootLineUnknown
+        ?'上一筆操作回應不確定，請先重試相同操作，不可修改資料。'
+        :'登入及通知通道已先行儲存。請完成 LIFF 驗證，若需修改通道請完成本次流程後重新開啟。';
+      rootNoticeFields();return;
+    }
+    if(!job.stageDone){rootLinePending=null;rootNoticeFields();return;}
+    if(name==='adminLiffId'&&!job.confirmDone){
+      const value=event.target.value.trim();
+      if(job.adminLiffId!==value){job.adminLiffId=value;job.confirmRequestId=crypto.randomUUID();}
+    }else if(job.confirmDone&&!job.recipientDone&&job.notificationMode==='custom'
+      &&(name==='recipientLoginChannelId'||name==='recipientLoginLiffId')){
+      const value=event.target.value.trim();
+      if(job[name]!==value){job[name]=value;job.recipientRequestId=crypto.randomUUID();}
+    }else if(name && Object.hasOwn(job,name)){
+      event.target.value=job[name]??'';
+      el('rootLineMessage').textContent='此階段已完成，不能修改；請完成其餘設定後重新開啟。';
+    }
+    rootNoticeFields();
+  }
+  rootLineForm?.addEventListener('input',rootLineFieldChanged);
+  rootLineForm?.addEventListener('change',rootLineFieldChanged);
   el('rootLineCopyEndpoint')?.addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(el('rootLineEndpoint').value);el('rootLineMessage').textContent='Endpoint URL 已複製。';}
     catch{el('rootLineMessage').textContent='無法自動複製，請手動複製上方網址。';}
@@ -337,6 +367,14 @@
     if(rootLineBusy||!rootLineTenant||!assignedRootEndpoint(rootLineTenant))return;
     rootNoticeFields();
     if(!rootLinePending&&!rootLineForm.reportValidity())return;
+    const nextField=rootLinePending?.stageDone&&!rootLinePending.confirmDone
+      ?rootLineForm.elements.namedItem('adminLiffId'):null;
+    if(nextField&&!nextField.reportValidity())return;
+    if(rootLinePending?.confirmDone&&!rootLinePending.recipientDone
+      &&rootLinePending.notificationMode==='custom'){
+      for(const name of ['recipientLoginChannelId','recipientLoginLiffId'])
+        if(!rootLineForm.elements.namedItem(name).reportValidity())return;
+    }
     const field=name=>rootLineForm.elements.namedItem(name).value.trim();
     if(!rootLinePending){
       rootLinePending={
@@ -383,7 +421,7 @@
         job.expectedVersion=result.version;
         job.recipientDone=true;
       }
-      rootLinePending=null;
+      rootLinePending=null;rootLineUnknown=false;
       const [_,assignment]=await Promise.all([
         refresh(),request('platform.root.admin-line.assignments')]);
       state.adminLineAssignments=assignment.assignments||[];
@@ -392,6 +430,7 @@
       rootLineDialog.close();
       el('platformStatus').textContent='總管理員已設定管理端 LIFF 與通知通道。一般管理員僅需綁定自己的收件者並傳送測試。';
     }catch(error){
+      rootLineUnknown=Boolean(error.uncertain);
       el('rootLineMessage').textContent=error.uncertain
         ?'儲存結果尚未確認。請按「重試相同操作」繼續，系統會保留本次操作識別碼。'
         :'設定未完全完成：'+error.message+'。保留已成功的階段，請修正設定或重新整理後再試。';
