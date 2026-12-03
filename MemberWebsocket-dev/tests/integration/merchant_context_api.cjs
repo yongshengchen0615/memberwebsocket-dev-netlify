@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {setup,owner,other,root,features}=require('./fixtures/merchant-http.cjs');
-const fields={adminChannelId:'',memberChannelId:'2010787602',messagingChannelId:'2010123456',adminLiffId:'',memberLiffId:'',pointsLiffId:'2010787602-points',eventLiffId:'',calendarLiffId:'',bookingLiffId:'2010787602-booking'};
+const fields={adminChannelId:'',memberChannelId:'2010787602',messagingChannelId:'2010123456',adminLiffId:'',memberLiffId:'',pointsLiffId:'2010787602-points',eventLiffId:'',calendarLiffId:'',bookingLiffId:''};
 async function merchants(){const h=await setup();try{await h.qualify();h.a=await h.review(await h.submit(owner,'merchant-a','A'),'approved',features(['points','booking']));h.b=await h.review(await h.submit(owner,'merchant-b','B'),'approved',features(['booking']));return h;}catch(e){await h.db.close();throw e;}}
 
 test('AC-MMA-CTX-HTTP-001: selected bootstrap resolves same owner A and B exactly; foreign actor is rejected',async()=>{
