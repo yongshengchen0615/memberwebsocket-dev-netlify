@@ -203,7 +203,9 @@
     let changed = false;
     for (const [key, selection] of [...selected.entries()]) {
       const item = byKey.get(key);
-      if (!item || item.selectable !== true || !ticketRequirementMet(item)) {
+      if (!item || item.selectable !== true || item.locked === true || !ticketRequirementMet(item)
+        || (selection.kind === 'event' && (item.reservedInSnapshot
+          || (item.reservedForBooking && !item.reservedForCurrentBooking)))) {
         selected.delete(key);
         changed = true;
         continue;
