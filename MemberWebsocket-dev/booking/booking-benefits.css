@@ -40,3 +40,17 @@
 .booking-benefit.event-ticket.is-selected {outline:2px solid var(--theme-accent);outline-offset:2px;}
 .booking-benefit.event-ticket .booking-benefit-select {padding-top:10px;border-top:1px solid var(--theme-border);}
 @media(max-width:650px){.booking-benefit.event-ticket{padding:19px;min-height:0;}}
+
+/* Compact booking-only entitlement selector; avoids full ticket-card scroll. */
+.booking-benefits-list { gap: 10px; }
+.booking-benefit-group { gap: 5px; }
+.booking-benefit-group-grid { grid-template-columns: 1fr; gap: 6px; }
+.booking-benefit.booking-benefit-compact,
+.booking-benefit.event-ticket.booking-benefit-compact { display:flex; align-items:center; min-height:48px; padding:0; gap:0; border-radius:12px; background:var(--theme-surface-muted); }
+.booking-benefit-compact .booking-benefit-select { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:48px; padding:10px 12px; gap:12px; border:0; cursor:pointer; }
+.booking-benefit-compact .booking-benefit-name { min-width:0; font-size:.9rem; font-weight:600; line-height:1.35; overflow-wrap:anywhere; }
+.booking-benefit-compact .booking-benefit-select input { flex:0 0 22px; width:22px; height:22px; }
+.booking-benefit-compact[data-benefit-kind="calendar"] { justify-content:space-between; padding:8px 12px; }
+.booking-benefit-compact .booking-benefit-link { flex-shrink:0; }
+.booking-benefit.event-ticket.booking-benefit-compact.is-selected { outline:none; border-color:var(--theme-accent); }
+@media (max-width: 600px) { .booking-benefits { padding:12px; } .booking-benefit-group-grid { grid-template-columns:1fr; } }
