@@ -130,6 +130,7 @@
     const foregroundWrites = new Set([
       'platform.qualification.review','platform.qualification.submit',
       'platform.merchant.review','platform.merchant.submit',
+      'platform.root.merchant.remove','platform.root.merchant-operator.purge',
       'platform.tenant.resume','platform.tenant.suspend',
       'platform.tenant.expiry.save','platform.tenant.save',
       'platform.tenant.features.save','platform.application.approve',
@@ -223,6 +224,7 @@
     panel.append(header,body);
     el('platformWorkspace')?.append(panel);
     let busy=false,operators=[],selectedTenantId='';
+    const pendingPurges=new Map();
     function updateTenantButtons(){
       for(const button of el('tenantList')?.querySelectorAll('[data-merchant-operator-open]')||[]){
         const mine=operators.filter(item=>item.tenantId===button.dataset.merchantOperatorOpen);
@@ -282,18 +284,44 @@
         }
         const actions=document.createElement('div');actions.className='merchant-operator-actions';
         const note=document.createElement('p');note.className='merchant-operator-action-note';note.setAttribute('role','status');
+        const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
+        remove.textContent='永久移除管理員';remove.dataset.removeMerchantOperator='true';
+        remove.addEventListener('click',async()=>{
+          if(busy||!panel.open||selectedTenantId!==item.tenantId)return;
+          const key=[item.tenantId,item.lineUserId,item.version].join(':');
+          if(!pendingPurges.has(key)){
+            if(!window.confirm('永久移除「'+(item.displayName||'LINE 管理員')+'」在「'+(item.businessName||item.business)+'」的管理資料？這會清除該商家的申請、權限和通知綁定，不影響其他商家、會員或預約。'))return;
+            pendingPurges.set(key,crypto.randomUUID());
+          }
+          busy=true;const buttons=[...actions.querySelectorAll('button'),reload,close];
+          for(const button of buttons)button.disabled=true;
+          note.textContent='正在移除管理員…';
+          try{
+            const result=await request('platform.root.merchant-operator.purge',{
+              tenantId:item.tenantId,targetLineUserId:item.lineUserId,expectedVersion:item.version,
+              requestId:pendingPurges.get(key),
+            });
+            if(result?.status!=='removed')throw uncertainError();
+            pendingPurges.delete(key);
+            operators=operators.filter(row=>row.tenantId!==item.tenantId||row.lineUserId!==item.lineUserId);
+            render();updateTenantButtons();
+            feedback.textContent='已永久移除此商家的管理員資料。';
+          }catch(error){
+            if([404,409].includes(error.status)){
+              pendingPurges.delete(key);await refresh(true).catch(()=>{});
+              feedback.textContent='名單可能已更新，請重新確認後再操作。';
+            }else note.textContent=error.message||'移除結果尚未確認，請重試同一操作。';
+          }finally{busy=false;for(const button of buttons)button.disabled=false;}
+        });
         if(item.status!=='removed'){
           const approve=document.createElement('button');approve.type='button';
           approve.textContent=item.status==='active'?'更新核准功能':'核准所選功能';
           const suspend=document.createElement('button');suspend.type='button';suspend.className='secondary';suspend.textContent='停權';
-          const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
-          remove.textContent='移除管理員';remove.dataset.removeMerchantOperator='true';
           async function save(decision){
             if(busy||!panel.open||selectedTenantId!==item.tenantId)return;
             const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
             if(decision==='active'&&!Object.keys(selected).length){note.textContent='請勾選至少一項此商家已開放的功能。';return;}
             if(decision==='suspended'&&!window.confirm('確定停權此管理員？後台權限與通知綁定會立即失效。'))return;
-            if(decision==='removed'&&!window.confirm('確定移除「'+(item.displayName||'LINE 管理員')+'」在「'+(item.businessName||item.business)+'」的管理員身分？此動作會撤銷後台與通知權限；日後必須重新申請。稽核紀錄保留。'))return;
             busy=true;for(const button of [approve,suspend,remove,reload,close])button.disabled=true;
             for(const input of features.querySelectorAll('input'))input.disabled=true;
             note.textContent='正在確認權限異動…';
@@ -303,8 +331,7 @@
                 decision,...(decision==='active'?{features:selected}:{})
               });
               await refresh(true);
-              feedback.textContent=decision==='removed'?'已移除該管理員，其權限已撤銷。'
-                :decision==='suspended'?'已停權該管理員，其權限已撤銷。':'功能授權已更新，請該管理員重新登入。';
+              feedback.textContent=decision==='suspended'?'已停權該管理員，其權限已撤銷。':'功能授權已更新，請該管理員重新登入。';
             }catch(error){
               if(error.status===409){
                 await refresh(true).catch(()=>{});
@@ -319,13 +346,13 @@
           }
           approve.addEventListener('click',()=>void save('active'));
           suspend.addEventListener('click',()=>void save('suspended'));
-          remove.addEventListener('click',()=>void save('removed'));
-          actions.append(approve,suspend,remove);
+          actions.append(approve,suspend);
         }else{
           const removed=document.createElement('p');removed.className='hint';
           removed.textContent='已移除；必須透過此商家 LIFF 重新申請並經總管理員核准。';
           actions.append(removed);
         }
+        actions.append(remove);
         content.append(requested,grantsHint,features,actions,note);
         card.append(summary,content);section.append(card);
       }
@@ -402,6 +429,55 @@
     const name=typeof qualification?.displayName==='string'?qualification.displayName.trim():'';
     return name&&name!==lineUserId?name:'名稱待確認';
   }
+  const removalDialog=el('merchantRemovalDialog'),removalInput=el('merchantRemovalConfirm');
+  const removalSubmit=el('merchantRemovalSubmit');
+  let removalTarget=null,removalBusy=false;
+  function openMerchantRemoval(tenant){
+    if(!removalDialog||removalBusy||merchantEntry)return;
+    removalTarget={tenantId:tenant.id,expectedVersion:tenant.version,slug:tenant.slug,requestId:crypto.randomUUID()};
+    el('merchantRemovalTarget').textContent='商家：'+tenant.name;
+    el('merchantRemovalSlug').textContent=tenant.slug;
+    el('merchantRemovalMessage').textContent='';
+    removalInput.value='';removalInput.disabled=false;removalSubmit.disabled=true;
+    removalSubmit.textContent='永久移除';
+    removalDialog.showModal();removalInput.focus();
+  }
+  removalInput?.addEventListener('input',()=>{
+    removalSubmit.disabled=removalBusy||!removalTarget||removalInput.value!==removalTarget.slug;
+  });
+  el('merchantRemovalCancel')?.addEventListener('click',()=>{if(!removalBusy)removalDialog.close();});
+  removalDialog?.addEventListener('cancel',event=>{if(removalBusy)event.preventDefault();});
+  removalDialog?.addEventListener('close',()=>{removalTarget=null;});
+  el('merchantRemovalForm')?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(removalBusy||!removalTarget||removalInput.value!==removalTarget.slug)return;
+    const {slug,tenantId,expectedVersion,requestId}=removalTarget;
+    removalBusy=true;removalInput.disabled=removalSubmit.disabled=el('merchantRemovalCancel').disabled=true;
+    const status=el('merchantRemovalMessage');status.textContent='正在移除商家，請等候確認…';
+    try{
+      const result=await request('platform.root.merchant.remove',{tenantId,expectedVersion,requestId,confirmationSlug:slug});
+      if(result?.status==='removed'){
+        state.tenants=state.tenants.filter(t=>t.id!==tenantId);render();
+        removalDialog.close();
+        await refresh().catch(()=>{});
+        el('platformStatus').textContent='已永久移除商家及其站內資料。';
+      }else if(result?.status==='removing'){
+        status.textContent='尚有資料待清除。請點選「繼續移除」完成下一批。';
+        removalSubmit.textContent='繼續移除';
+      }else throw uncertainError();
+    }catch(error){
+      if(error.code==='PLATFORM_CONFLICT'||error.status===404){
+        removalDialog.close();await refresh().catch(()=>{});
+        el('platformStatus').textContent='商家狀態已變動，請重新確認名單。';
+      }else{
+        status.textContent=error.message||'結果尚未確認，請重試同一操作。';
+        removalSubmit.textContent='重試移除';
+      }
+    }finally{
+      removalBusy=false;removalInput.disabled=el('merchantRemovalCancel').disabled=false;
+      removalSubmit.disabled=!removalDialog.open||!removalTarget||removalInput.value!==removalTarget.slug;
+    }
+  });
   function render() {
     const list=el('tenantList');list.replaceChildren();
     if (!state.tenants.length) {const p=document.createElement('p');p.className='empty';p.textContent='尚無已審核的一般管理員。請從申請清單勾選功能並審核。';list.append(p);return;}
@@ -441,6 +517,11 @@
           else{pending=null;await refresh().catch(()=>{});}
         }finally{working=false;access.disabled=false;if(!pending)for(const button of footer.querySelectorAll('button'))button.disabled=false;}
       });footer.append(access);
+      if(!merchantEntry){
+        const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
+        remove.textContent='永久移除商家';remove.dataset.removeMerchant=tenant.id;
+        remove.addEventListener('click',()=>openMerchantRemoval(tenant));footer.append(remove);
+      }
       const expiryInfo=document.createElement('div');expiryInfo.className='tenant-expiry-summary';
       renderExpirySummary(expiryInfo,tenant);
       const setup=document.createElement('p');
@@ -1177,7 +1258,7 @@
   el('v2ReviewDialog')?.addEventListener('cancel',event=>{if(reviewBusy||reviewPending)event.preventDefault();else reviewSelection=null;});
 
   function rootDialogOpen(){
-    return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview'].some(id=>el(id)?.open);
+    return ['v2ReviewDialog','approvalDialog','tenantDialog','grantDialog','expiryDialog','rootLineDialog','merchantOperatorReview','merchantRemovalDialog'].some(id=>el(id)?.open);
   }
   async function refresh({background=false}={}) {
     // Foreground refreshes outrank polls started before an approval or explicit reload.
