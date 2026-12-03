@@ -19,10 +19,14 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     '20261201233000_merchant_shared_login_edit.sql',
     '20261202013000_atomic_shared_login_admin_notification.sql',
     '20261202044500_scoped_atomic_shared_login_admin_notification.sql',
+    '20261202220000_merchant_admin_recipient_binding.sql',
+    '20261202233000_notification_recipient_proof_progress.sql',
     '20261202234001_platform_root_admin_line_assignment.sql',
     '20261202234002_platform_root_login_channel_ownership.sql',
     '20261202234003_platform_root_admin_assignment_service_grants.sql',
     '20261202235251_merchant_owned_admin_line_settings.sql',
+    '20261203130000_root_owned_admin_liff_recipient_login.sql',
+    '20261203132000_merchant_self_notification_test.sql',
     '20261203133000_preserve_root_admin_identity_in_module_writes.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   }
