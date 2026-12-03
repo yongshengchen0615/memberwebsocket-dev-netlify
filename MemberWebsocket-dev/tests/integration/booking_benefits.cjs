@@ -443,3 +443,22 @@ test('AC-ISSUED-003: legacy unissued and reserved events cannot enter a booking 
     assert.equal(claims,0,'booking never calls an event claim endpoint');
   }finally{h.close();}
 });
+
+test('AC-RESERVATION-004: realtime reservation or tier lock revokes previously selected event', async () => {
+  let calls = 0;
+  const offer = {kind:'event',id:'EC-EVENT',selectionId:'EC-OWNED',selectable:true,title:'已領活動券'};
+  const h=fixture(async()=>({eventTicketMaxPerDay:0,items:[
+    calls++ === 0 ? offer : {...offer,reservedInSnapshot:true}
+  ]}));
+  try{
+    h.start();await tick(10);
+    const list=h.el('bookingBenefitsList');
+    list.querySelector('input[data-booking-benefit-id="EC-OWNED"]').click();
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())),[{kind:'event',id:'EC-OWNED'}]);
+    h.w.BookingBenefits.syncNow();await tick(10);
+    assert.equal(calls,2);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())),[],
+      'a snapshot reservation removes any previously selected event intent');
+    assert.equal(list.querySelector('input[data-booking-benefit-id="EC-OWNED"]'),null);
+  }finally{h.close();}
+});
