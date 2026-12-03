@@ -196,11 +196,11 @@ begin
   then raise sqlstate 'PT403' using message='PLATFORM_APPLICATION_NOT_APPROVED';end if;
  else
   if readonly then
-   select * into g from platform_private.merchant_admin_grants
-    where tenant_id=t.id and login_line_user_id=actor;
+   select * into g from platform_private.merchant_admin_grants grant_record
+    where grant_record.tenant_id=t.id and grant_record.login_line_user_id=actor;
   else
-   select * into g from platform_private.merchant_admin_grants
-    where tenant_id=t.id and login_line_user_id=actor for share;
+   select * into g from platform_private.merchant_admin_grants grant_record
+    where grant_record.tenant_id=t.id and grant_record.login_line_user_id=actor for share;
   end if;
   if not found or g.role<>'operator_admin' or g.state<>'active'
     or not exists(select 1 from jsonb_each(g.feature_grants) f
