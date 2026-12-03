@@ -84,7 +84,7 @@ begin
     or p_decision not in ('active','suspended') then raise exception 'PLATFORM_INVALID_INPUT';end if;
  select * into t from platform_private.tenants where id=p_tenant_id for update;
  if not found or t.status<>'active' or t.expires_at<=clock_timestamp()
-   or coalesce(t.runtime_schema !~ '^business_[a-f0-9]{32}
+   or coalesce(t.runtime_schema !~ '^business_[a-f0-9]{32}$',true)
  then raise exception 'BUSINESS_FORBIDDEN';end if;
  if t.owner_line_user_id=p_target then raise exception 'PLATFORM_SELF_OR_ROOT_REVIEW_FORBIDDEN';end if;
  select * into g from platform_private.merchant_admin_grants
