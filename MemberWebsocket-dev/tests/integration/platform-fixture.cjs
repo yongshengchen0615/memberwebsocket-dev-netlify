@@ -22,7 +22,7 @@ async function fixture(adminCount=1,manualGrant=true,rateLimit=()=>({data:true,e
   // LINE channels. Model only the absence of that additive setting here;
   // business-platform-fixture runs the actual newer SQL in a physical DB.
   if(name==='platform_my_admin_line_assignment')return{data:null,error:null};
-  if(name==='platform_root_admin_line_assignments')return{data:[],error:null};
+  if(name==='platform_root_admin_line_assignments'||name==='platform_root_notification_recipient_logins')return{data:[],error:null};
   const args={platform_is_super_admin:['p_actor'],platform_is_root_super_admin:['p_actor'],
     platform_my_admin_qualification:['p_actor'],
     platform_submit_admin_qualification:['p_actor','p_name','p_request_id'],
