@@ -46,6 +46,7 @@
   "frontdeskRejectionSettingsReview": "[object Object] 2026-11-24 PR #446：新增櫃檯待審新預約／會員修改預約分類與操作標籤、管理端拒絕修改預約獨立編輯清單、LINE 管理端/會員端核准與拒絕修改標題。逐項覆核既有管理端六個工作區、管理員前台櫃檯 LINE／人員核准/拒絕預約/電話補登及原 62 組 admin-human 人工旅程：保留所有既有入口、權限、租戶審查和 requestId；新分流由後端 audit，不接受 browser 夾帶 reviewKind。新增 AC-FMR Node/JSDOM/Deno，完整 PostgreSQL/Chromium CI 與沙盒 LINE 實際收訊分別驗收；本紀錄不代表它們已通過。 2026-11-27 PR #508：已重新核對管理端拒絕原因設定的分類、既有新預約／修改預約兩組資料與原 62 組 admin-human browser journeys；兩組原因新增 ARIA 子分頁與鍵盤操作，切換保留未儲存草稿，隱藏分類必填失敗時顯示目標分類，仍由單一 tenant 版號及 requestId 儲存。保留原 FRONTDESK_SETTINGS_STANDALONE_390/1280、原因審核、跨商家權限和 LINE 通知既有測試，另擴充 frontdesk_ui.cjs 的 AC-FD-REJ-TABS-003/004。此清單紀錄只證明檢查範圍，實際同版完整 CI 與真人 LINE E2E 另核。",
   "offerAccentSourceReview": "2026-11-29 新需求：移除票卷與會員活動自訂色及識別色來源選項，所有新舊項目按最低可使用階級的會員卡完整色盤顯示於會員日曆日期標籤與日期詳情卡片。API 讀取既有 HEX 也強制依階級解析，舊版管理端送出自訂色時服務端覆寫 tier:lowest；會員等級設定仍由原授權管理，休假日維持舊色。固定週期票券的獨立 API 仍採既有 HEX 儲存相容契約，管理端不再暴露顏色控制，會員收到的 event ticket 已以現有 tier 重新解析。原 62 個管理員旅程不減少；新增相關 Node、API 投影、390/1280px Chromium 日期/詳情/鎖定票券/休假回歸。合併與部署須依同 SHA 完整 CI 驗證，不以靜態審查代替實測。 針對原 admin.bootstrap 單次 membership_tier_settings 查詢效能不變條件，Edge 將同一已授權請求的既有階級設定 Promise 共用給票卷與活動投影；新增 api_performance AC-016 驗證舊資料覆蓋且零額外查詢/寫入。",
   "merchantSharedFooterLayoutReview": "2026-12-02 PR #606：逐項檢查管理端商家共用登入與管理員接收通知控制項；保留既有 62 組管理員 Chromium 真人旅程及全部表單事件。將唯一共用儲存與重新載入操作移至管理員通知欄位下方，使用 HTML form 屬性維持原商家共用登入表單的 submit、通知草稿、Token 不回填及伺服器回讀。新增 AC-LINE-405：他商已綁定 Channel 仍拒絕並顯示清楚說明，單獨修改通知時不強迫修改 LIFF，沒有新增跨商家 Channel 使用權限。更新四項確實更動的受審核前端來源 SHA256，原 62 個 browser journey 的 ID、權限與路徑不變。完整同 SHA CI、部署後煙霧與真實 LINE OA 收件須以工具執行證據驗收，未宣稱通過。 2026-12-02 AC-LINE-406～409：管理員通知可選其他商家或櫃檯的同一 Messaging API Channel，僅限 token 驗證過的 booking/admin outbound-only 推播；不取得 webhook ownership、也不修改原登入/會員通知的獨占所有權。加入真實 PostgreSQL 相容 fixture 驗證跨租戶、憑證隔離、LINE push 收件人不可由客戶端指定、共享 Channel 與原本 62 組操作流程均須回歸；跨 Provider 仍需外部收件人驗證，未完成真人 LINE 訊息驗收前不得宣稱正式收件成功。",
+  "calendarCoreProfileReview": "2026-12-03：會員日曆專用 API 在原授權路徑只取個人顯示資料，不重傳舊版活動清單。生日、等級與已核准會員條款的資格照舊，仍由私有商家資料來源產生行事曆。未移除或放寬既有管理端瀏覽器旅程；新增未授權零行事曆讀取、舊 API 相容與已連結活動顯示驗收。",
   "reviewedSources": {
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
     "admin/index.html": "090b7bdb2ca9d9af2c92c86ad4925e71ad37caff16e28fec805206f7da7df3fc",
@@ -88,11 +89,11 @@
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
     "calendar/index.html": "718ef841833cfb240ed4687a2dfb5bd97e1d7af4d082333faf5a7ae7546f1aa6",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
-    "supabase/functions/member-calendar-api/index.ts": "62c1885a8963dcaca7efcda1f16ff918914e7900e6559264771ee67488b52de9",
+    "supabase/functions/member-calendar-api/index.ts": "51d0ce8d102042b4d1f495020574a1382d4be2d58ae42fd79219322088bf6b96",
     "admin/calendar-navigation.js": "d8e302f3692f8fb4acb3708c1fde3f02c24f0d6b021dcbf9c07eb349c04f71f5",
     "admin/calendar-navigation.css": "214902d94229b7e9790be05a8e02d628cf58da94cc109a499ff6cf8081116f12",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "aff7d3dd3f3bb4396bb80295e3e5a3b3e0a8abe30bdc30441ce2e739521e6ebb",
+    "supabase/functions/api/index.ts": "0e99b28858f62358c9b64ae809e6f26b2c9cf2d9cfe1dd5b11a53d0f876dec55",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
   },
   "features": [
