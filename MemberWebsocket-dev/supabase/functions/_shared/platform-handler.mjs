@@ -709,10 +709,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (workspace.tenant.expired)
           throw new PlatformError(403,'TENANT_EXPIRED','使用期限已到，請聯絡總管理員。');
         const current = workspace.tenant;
-        // Legacy full-settings payloads cannot bypass root ownership of admin Login/LIFF.
-        for(const key of ['adminChannelId','adminLiffId'])
+        // A feature-scoped LINE update may omit the root-owned login keys;
+        // do not mistake omitted keys for an attempt to clear the admin LIFF.
+        // Explicit attempts to change either key always fail.
+        for(const key of ['adminChannelId','adminLiffId']){
+          if(body.feature!==undefined && !Object.hasOwn(body.line||{},key))continue;
           if(String(body.line?.[key]??'')!==String(current.line?.[key]??''))
             throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入由總管理員設定。');
+        }
         if (body.feature !== undefined && current.moduleLine !== undefined) {
           const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
           if(!key || current.features[body.feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
