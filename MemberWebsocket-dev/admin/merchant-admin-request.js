@@ -27,7 +27,7 @@ async function apply(){
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data?.ok)throw Error(data?.error?.message||'申請未成功。');
   const state=data.data?.status;
-  if(state==='active'&&data.data?.role==='operator_admin'){
+  if(state==='active'&&['operator_admin','owner'].includes(data.data?.role)){
    message('此 LINE 身分已有後台管理權限。請使用本商家管理端入口登入。');
    const a=document.createElement('a');a.textContent='進入商家管理端';
    a.href='/admin/?business='+encodeURIComponent(business);
