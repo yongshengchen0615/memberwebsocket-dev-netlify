@@ -133,7 +133,7 @@ test('AC-307: approved feature-specific LINE settings do not require unrelated n
   assert.equal(d.querySelector('#businessLine-calendar [name=bookingLiffId]'),null);
   assert.equal(d.querySelector('#businessLine-booking [name=calendarLiffId]'),null);
   assert.equal(d.querySelector('#notification-calendar-member'),null,'calendar has no active automatic push');
-  assert.equal(d.querySelectorAll('form[id^="notification-booking-"]').length,2,'booking has admin and member notification purposes');
+  assert.equal(d.querySelectorAll('form[id^="notification-booking-"]').length,1,'only member notification credentials are merchant-editable');
   // AC-309: LINE entry forms must not duplicate notification credentials.
   assert.equal(d.body.textContent.includes('通知帳號憑證（需要通知或 Webhook 時設定）'),false);
   for(const entry of d.querySelectorAll('[data-business-line-feature] > form')) {
@@ -143,17 +143,13 @@ test('AC-307: approved feature-specific LINE settings do not require unrelated n
   }
   assert.equal(d.body.textContent.includes('本功能通知接收用途（需要時設定）'),true);
   const bookingNotification=d.querySelector('#notification-booking-admin');
-  assert.equal(bookingNotification.querySelector('select'),null,'no notification channel selector');
-  assert.ok(bookingNotification.elements.namedItem('messagingChannelId'));
-  assert.ok(bookingNotification.elements.namedItem('channelAccessToken'));
-  assert.equal(bookingNotification.elements.namedItem('notificationDisabled').type,'checkbox');
+  assert.equal(bookingNotification,null,'root-owned admin notification settings must not render an editable merchant form');
+  assert.ok(d.querySelector('#notification-booking-member').elements.namedItem('messagingChannelId'));
   assert.equal(d.querySelector('[data-business-line-feature="integrations"]'),null);
   assert.equal(d.querySelector('[data-business-line-feature="testing"]'),null);
   assert.equal(d.querySelector('[data-business-line-feature="usage"]'),null);
-  assert.equal(d.querySelector('#businessLineSharedForm input[name=adminLiffId]').readOnly,false,'first-time shared Login identity remains configurable');
-  assert.equal(d.querySelectorAll('[data-business-line-shared]').length,1);
-  assert.equal(d.querySelector('#notification-booking-admin').closest('[data-business-line-shared]')?.dataset.businessLineShared,'true',
-    'admin notification settings must live in the shared merchant Login panel');
+  assert.equal(d.querySelector('#businessLineSharedForm'),null,'root owns admin Login/LIFF even before first setup');
+  assert.equal(d.querySelectorAll('[data-business-line-shared]').length,0);
   assert.equal(d.querySelector('[data-business-line-feature="booking"] #notification-booking-admin'),null,
     'booking tab must not repeat the admin Channel/Token form');
   assert.equal(d.querySelector('#notification-booking-member').closest('details').open,true,
