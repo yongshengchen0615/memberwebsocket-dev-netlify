@@ -358,6 +358,63 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(output.error)throw databaseError(output.error);
           return json({ok:true,data:output.data});
         }
+        if(body.action==='platform.notification-recipient.test'){
+          if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)
+            ||body.expectedVersion<1)
+            throw new PlatformError(400,'INVALID_REQUEST_ID','請提供有效測試識別碼與商家設定版本。');
+          if(!selected.capabilities.dataPlaneVerified||selected.features?.booking!==true)
+            throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放管理員預約通知。');
+          const route=selected.moduleLine?.booking?.notifications?.admin;
+          if(route?.mode!=='custom'||!/^[0-9]{5,30}$/.test(route.channelId||''))
+            throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','總管理員尚未完成管理員通知通道設定。');
+          const receiver=await db.rpc('platform_notification_recipient_for_push',{
+            p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_messaging_channel_id:route.channelId
+          });
+          if(receiver.error)throw databaseError(receiver.error);
+          if(!receiver.data?.recipientId)
+            throw new PlatformError(409,'ADMIN_RECIPIENT_NOT_BOUND',
+              '此管理員尚未完成自己的通知收件者綁定。');
+          const hash=await payloadHash({tenantId,expectedVersion:body.expectedVersion,
+            feature:'booking',purpose:'admin',recipientMode:'self'});
+          const args={p_actor:actor,p_tenant_id:tenantId,p_issued_at:issuedAt,
+            p_expected_version:body.expectedVersion,p_request_id:body.requestId,
+            p_payload_hash:hash};
+          const claim=await db.rpc('platform_notification_recipient_test',{...args,p_result:null});
+          if(claim.error)throw databaseError(claim.error);
+          if(claim.data?.state==='accepted')return json({ok:true,data:claim.data});
+          const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:tenantId,p_feature:'booking'});
+          if(stored.error)throw databaseError(stored.error);
+          if(!stored.data?.admin?.envelope)
+            throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','此商家尚未完成管理員通知憑證設定。');
+          const credential=await openCredentials(tenantId+':booking:notify:admin',
+            stored.data.admin.envelope,await encryptionKey());
+          await verifyNotificationToken(credential.channelAccessToken,route.channelId,fetchImpl);
+          let remote;
+          try{
+            remote=await fetchImpl('https://api.line.me/v2/bot/message/push',{
+              method:'POST',signal:AbortSignal.timeout(8000),
+              headers:{'Content-Type':'application/json',
+                Authorization:'Bearer '+credential.channelAccessToken,'X-Line-Retry-Key':body.requestId},
+              body:JSON.stringify({to:receiver.data.recipientId,
+                messages:[{type:'text',text:'【管理員通知測試】此訊息僅傳給目前登入並完成 LINE 收件者驗證的管理員。'}]})
+            });
+          }catch{
+            throw new PlatformError(503,'LINE_NOTIFICATION_UNCERTAIN',
+              'LINE 送測結果不確定，請使用相同操作識別碼重試。');
+          }
+          const accepted=remote.ok||
+            (remote.status===409&&Boolean(remote.headers.get('x-line-accepted-request-id')));
+          const result={state:accepted?'accepted':'failed',status:remote.status,
+            requestId:remote.headers.get('x-line-request-id')||''};
+          const finish=await db.rpc('platform_notification_recipient_test',{...args,p_result:result});
+          if(finish.error)throw databaseError(finish.error);
+          if(!accepted)
+            throw new PlatformError(remote.status>=500||remote.status===429?503:400,
+              'LINE_NOTIFICATION_FAILED',
+              'LINE 未接收測試訊息。請確認已加入商家通知官方帳號且未封鎖，或重新完成個人收件者綁定。');
+          return json({ok:true,data:finish.data});
+        }
         if(body.action==='platform.notification-recipient.begin'){
           const challenge=crypto.randomUUID();
           const codeHash=await payloadHash(challenge);
