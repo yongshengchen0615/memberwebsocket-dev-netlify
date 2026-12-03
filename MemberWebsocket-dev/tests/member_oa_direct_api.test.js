@@ -8,12 +8,13 @@ const bindings=JSON.stringify([{tenantId:tenant.id,memberLoginChannelId:channel,
 async function harness(slug,options={}){
  const {requireMemberOaBeforeActivation}=await import('../supabase/functions/_shared/member-oa-registration-gate.mjs');
  const member={id:'member-a',line_user_id:lineUser,member_code:'MA',display_name:'Synthetic',status:'active',membership_status:'pending',created_at:'2026-01-01T00:00:00Z'};
- const terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:'2020-01-01T00:00:00Z',reconsent_existing:false};
+ if(options.active)Object.assign(member,{membership_status:'active',birthday:'1990-01-01',phone:'+886912345678',surname:'林',salutation:'mr'});
+ const terms={id:'terms-a',version:'v1',status:'active',scope:'production',required:true,effective_at:'2020-01-01T00:00:00Z',activated_at:options.reconsent?'2026-03-01T00:00:00Z':'2020-01-01T00:00:00Z',reconsent_existing:options.reconsent===true,title:'最新條款',summary:'概要',body:'完整會員條款。'.repeat(1000)};
  let consent=false,endpoint;const calls=[];
  const db={
   async rpc(name,args){
    if(name==='consume_api_rate_limit')return{data:options.rateLimit!==false,error:null};
-   if(name==='member_service_minute_totals')return{data:[{member_id:member.id,total_minutes:0}],error:null};
+   if(name==='member_service_minute_totals'){await options.profileGate;return{data:[{member_id:member.id,total_minutes:0}],error:null};}
    assert.ok(['accept_membership_terms','accept_membership_terms_api'].includes(name),name);
    const payload=args.p_payload||{lineUserId:args.p_line_user_id,birthday:args.p_birthday,phone:args.p_phone,surname:args.p_surname,salutation:args.p_salutation};
    assert.equal(payload.lineUserId,lineUser,'activation must use the server identity');
@@ -21,6 +22,7 @@ async function harness(slug,options={}){
    return{data:true,error:null};
   },
   from(table){
+   if(table==='membership_terms')options.onTermsRead?.();
    let row=table==='members'?member:table==='membership_terms'?terms:table==='test_mode_settings'?{maintenance_enabled:false}:null;
    assert.ok(['members','membership_terms','membership_consents','membership_tier_settings','test_mode_settings','audit_logs','realtime_events'].includes(table),table);
    const q={select(){return q;},eq(){return q;},order(){return Promise.resolve({data:[],error:null});},
@@ -100,3 +102,36 @@ for(const slug of ['member-profile-api','api']){
   assert.equal(h.hasConsent(),false);
  });
 }
+
+
+test('member first-screen bootstrap trims only unnecessary terms and OA from a complete authorized card',async()=>{
+ const h=await harness('member-profile-api',{active:true});
+ const full=(await h.call({action:'user.member.bootstrap'})).body.data;
+ const {status,body}=await h.call({action:'user.member.bootstrap',view:'first-screen'});
+ assert.equal(status,200,JSON.stringify(body));
+ assert.equal(full.terms.body.length,7000);
+ assert.equal(body.data.profile.profileComplete,true);
+ assert.deepEqual(body.data.profile,full.profile);
+ assert.equal(body.data.consentRequired,false);
+ assert.equal(body.data.terms,undefined);
+ assert.equal(body.data.memberOa,undefined);
+ const needed=await harness('member-profile-api',{active:true,reconsent:true});
+ const mustRenew=(await needed.call({action:'user.member.bootstrap',view:'first-screen'})).body.data;
+ assert.equal(mustRenew.consentRequired,true);
+ assert.equal(mustRenew.terms.body,full.terms.body);
+ const newMember=await harness('member-profile-api');
+ const firstJoin=(await newMember.call({action:'user.member.bootstrap',view:'first-screen'})).body.data;
+ assert.equal(firstJoin.profile.membershipRequired,true);
+ assert.equal(firstJoin.terms.body,full.terms.body);
+ assert.ok(firstJoin.memberOa);
+});
+
+test('member bootstrap starts the verified terms read while tier data is pending',async()=>{
+ let release,termsStarted=false;
+ const h=await harness('member-profile-api',{active:true,profileGate:new Promise(r=>{release=r;}),onTermsRead:()=>{termsStarted=true;}});
+ const pending=h.call({action:'user.member.bootstrap',view:'first-screen'});
+ try{
+  for(let n=0;n<15&&!termsStarted;n++)await new Promise(r=>setImmediate(r));
+  assert.equal(termsStarted,true);
+ }finally{release();await pending;}
+});

@@ -562,7 +562,22 @@ serveBusiness('member-profile-api',async (request: Request) => {
         throw new ApiError(403, "TERMS_RECONSENT_REQUIRED", "請先同意更新後的會員條款。");
       return response(origin, { ok: true, status: 200, data: await monthlyTierBenefits(supabase, member) });
     }
-    if (action === "user.member.bootstrap") return response(origin, { ok: true, status: 200, data: { profile: await profileFor(supabase, member), phoneVerificationRequired: requirePhoneOtp(), ...await termsForMember(supabase, member), memberOa:memberOaGuidance({tenant:businessContext(),expectedChannelId:env("LINE_MEMBER_CHANNEL_ID") || "2010787602",member,verifiedBindingsJson:env("MEMBER_OA_VERIFIED_LINKS_JSON")}) } });
+    if (action === "user.member.bootstrap") {
+      // Both reads use the same authenticated member, with no dependency on
+      // each other. Do not emit a card if either required read fails.
+      const [profile, consent] = await Promise.all([
+        profileFor(supabase, member),
+        termsForMember(supabase, member),
+      ]);
+      const firstScreen = body.view === "first-screen" && member.status === "active"
+        && profile.profileComplete === true && profile.membershipRequired === false && !consent.consentRequired;
+      const base = { profile, phoneVerificationRequired: requirePhoneOtp(), consentRequired: consent.consentRequired };
+      return response(origin, { ok: true, status: 200, data: firstScreen ? base : {
+        ...base, terms: consent.terms,
+        memberOa: memberOaGuidance({ tenant: businessContext(), expectedChannelId: env("LINE_MEMBER_CHANNEL_ID") || "2010787602",
+          member, verifiedBindingsJson: env("MEMBER_OA_VERIFIED_LINKS_JSON") }),
+      } });
+    }
     if (action === "user.member.phone.send") {
       if (member.membership_status === "active" && normalizePhone(body.phone) !== normalizePhone(member.phone)) ensureProfileEditable(member);
       const sending = await sendPhoneOtp(supabase, identity, member, normalizePhone(body.phone));

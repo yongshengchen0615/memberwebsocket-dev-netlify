@@ -126,16 +126,28 @@
     if (new Set(ids).size !== ids.length) throw clientError('CONFIG_ERROR', '會員、集點卡、票卷、日曆、預約與管理端必須使用不同的 LIFF ID。');
   }
 
-  async function signIn(config, surface) {
+  async function signIn(config, surface, { deferPresence = false } = {}) {
     const idToken = await lineSignIn(config, surface);
+    if (surface === 'member') window.performance?.mark?.('member-startup:liff-ready');
     // Admin sessions are verified per request using the admin LINE channel
     // and server-side role; member single-device claims apply only to users.
     if (idToken && surface !== 'admin') {
       await claimBrowserSession(config, surface, idToken);
+      if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
     }
     sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
-    if (surface !== 'admin') await startPresence(config, surface, idToken);
+    if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);
     return idToken;
+  }
+
+  // Called only after the member view is ready. A changed/revoked session must
+  // never open a background presence record for the old member.
+  function startMemberPresence(config, idToken) {
+    const current = sessions.get('member');
+    if (isTerminatingAccess || current?.config !== config || current?.idToken !== idToken) return;
+    void startPresence(config, 'member', idToken).then(() => {
+      window.performance?.mark?.('member-startup:presence-settled');
+    }).catch(() => {});
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -1169,7 +1181,7 @@
   purgeLegacySyncCache();
 
   window.MemberSystem = Object.freeze({
-    bindDialogKeyboard, clientError, loadConfig, validateConfig, signIn, getSession, request,
+    bindDialogKeyboard, clientError, startMemberPresence, loadConfig, validateConfig, signIn, getSession, request,
     subscribeRealtime, getRealtimeStatus, logout, terminateAccessSession, openMemberJoin, formatDate, formatDateTime, initials
   });
 })();
