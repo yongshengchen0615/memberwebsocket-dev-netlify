@@ -140,9 +140,11 @@ test('booking activities are display-only while point and event tickets remain s
   assert.match(ui, /selectableKinds = new Set\(\['points', 'event'\]\)/);
   // These independent grants now produce separate conditional phrases. The
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
-  assert.match(ui, /活動僅顯示/);
-  assert.match(ui, /集點卡票券單次/);
-  assert.match(ui, /票卷每日/);
+  assert.match(ui, /booking-benefit-compact/, 'booking popup uses minimal offer rows');
+  assert.match(ui, /ticketRequirementMet\(item\)/, 'server-provided rules still checked at selection time');
+  assert.match(ui, /tierTicketLimit/, 'membership tier selection limit remains enforced');
+  assert.match(ui, /partyRequirementMet/, 'participant-count restrictions remain enforced');
+  assert.match(ui, /reservedInSnapshot/, 'tickets reserved in snapshots remain ineligible');
   assert.equal(ui.includes('查看詳情'), false, 'booking must not render a details action');
   assert.equal(ui.includes('booking-benefit-link'), false, 'obsolete details links must be absent');
   assert.equal(ui.includes('function destination('), false, 'obsolete navigation helper must be absent');
