@@ -9,6 +9,11 @@ const terms=${JSON.stringify(terms)},incomplete=${JSON.stringify(incomplete)};
 const active={...incomplete,memberCode:'QA-VERIFIED-1',surname:'林',salutation:'ms',birthday:'1991-01-01',phone:'+886912345678',phoneVerified:true,membershipRequired:false,profileComplete:true,joinedAt:'2026-10-05T00:00:00Z'};
 let activeProfile=structuredClone(active);
 window.qaJoinCalls=[];window.TestModeClient={getSessionToken:()=> 'qa-test-session'};
+if(location.search.includes('slow-line=1')){
+ window.TestModeClient=null;
+ window.liff={getDecodedIDToken:()=>({name:'LINE 初始名稱'}),getProfile:()=>new Promise(resolve=>{window.qaReleaseLine=()=>resolve({displayName:'LINE 最新名稱'});})};
+ activeProfile.displayName='';
+}
 window.MemberPhone={compose:(country,phone)=>{const digits=String(phone||'').replace(/\\D/g,'');return country==='+886'&&/^09\\d{8}$/.test(digits)?'+886'+digits.slice(1):'';},normalizeStored:v=>String(v||''),split:v=>({countryCode:'+886',localNumber:String(v||'').startsWith('+886')?'0'+String(v).slice(4):String(v||'')})};
 window.MembershipProgress={render(){}};
 window.MemberSystem={bindDialogKeyboard(){},getSession:()=>({config:{brandName:'QA Lumen Club'},idToken:'fixture-id-token'}),loadConfig:async()=>({brandName:'QA Lumen Club'}),signIn:async()=> 'fixture-id-token',
@@ -115,4 +120,17 @@ test('verified phone uses the unified 14-day editor; changed phone requires OTP 
   const calls = await page.evaluate(() => qaJoinCalls.filter(x => x.action === 'user.member.phone.send' || x.action === 'user.member.profile.save'));
   expect(calls.filter(x => x.action === 'user.member.phone.send')).toHaveLength(1);
   expect(calls.filter(x => x.action === 'user.member.profile.save' && x.payload.otpCode === '123456' && x.payload.reason)).toHaveLength(1);
+});
+
+test('phone viewport shows member card while the LINE display profile is still pending', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base + '/member-join?active=1&slow-line=1');
+  await expect.poll(() => page.evaluate(() => typeof window.qaReleaseLine)).toBe('function');
+  await expect(page.locator('#memberView')).toBeVisible();
+  await expect(page.locator('#displayName')).toHaveText('LINE 初始名稱');
+  await page.evaluate(() => window.qaReleaseLine());
+  await expect(page.locator('#displayName')).toHaveText('LINE 最新名稱');
+  const actions = await page.evaluate(() => window.qaJoinCalls.map(call => call.action));
+  expect(actions.filter(action => action === 'user.member.bootstrap')).toHaveLength(1);
+  expect(actions.filter(action => action === 'user.member.card.open')).toHaveLength(1);
 });
