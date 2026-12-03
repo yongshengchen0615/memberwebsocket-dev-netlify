@@ -132,15 +132,19 @@
         <div id="pendingMerchantList" class="tenant-list" aria-live="polite"></div>
       </section>
       <section id="merchantUnifiedLineSettings" class="merchant-unified-line-settings" aria-labelledby="merchantUnifiedLineTitle">
-        <div class="workspace-heading"><div><p class="eyebrow">LINE / ADMIN NOTIFICATIONS</p><h3 id="merchantUnifiedLineTitle">商家登入與管理員通知</h3>
-          <p>選擇自己的商家，設定管理端 LIFF 登入入口及接收管理員通知的官方帳號。設定僅套用於所選商家。</p></div></div>
+        <div class="workspace-heading"><div><p class="eyebrow">LINE / MERCHANT SETTINGS</p><h3 id="merchantUnifiedLineTitle">商家 LINE 設定</h3>
+          <p>選擇已核准的商家，可設定會員端各功能的 LIFF、Login Channel 與會員通知。管理端登入及管理員通知通道由總管理員設定；一般管理員僅能綁定、測試自己的通知收件者。</p></div></div>
         <label for="merchantSharedBusinessSelect">目前設定的商家
           <select id="merchantSharedBusinessSelect" aria-describedby="merchantSharedBusinessHint"><option value="">請先選擇商家</option></select>
         </label>
         <p id="merchantSharedBusinessHint" class="hint">請先選擇已核准且可使用的商家；通知僅發送到此商家已驗證的管理員收件者。</p>
         <p id="merchantUnifiedLineStatus" role="status" aria-live="polite"></p>
-        <div id="merchantCentralSharedLineSettings" aria-label="所選商家的登入與管理員通知設定"></div>
-        <div id="merchantCentralLineMount" hidden><nav data-line-feature-nav></nav><div data-line-feature-content></div></div>
+        <div id="merchantCentralSharedLineSettings" aria-label="所選商家的管理員通知綁定與測試"></div>
+        <section id="merchantCentralLineMount" hidden aria-label="所選商家的會員端 LINE 設定">
+          <h4>會員端 LINE 設定</h4>
+          <p class="hint">僅顯示此商家已核准的功能。各功能可獨立儲存 LINE 入口及會員通知設定，不會修改管理端登入或管理員通知憑證。</p>
+          <nav data-line-feature-nav aria-label="會員端 LINE 功能"></nav><div data-line-feature-content></div>
+        </section>
       </section>
       <div id="myMerchantList" class="tenant-list" aria-label="其他商家"></div>
     </section>

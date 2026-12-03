@@ -692,6 +692,8 @@
   window.addEventListener('focus', refreshOnResume);
   window.addEventListener('online', refreshOnResume);
   document.addEventListener('visibilitychange', refreshOnResume);
-  const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || views.get('booking')?.routes?.get('admin')?.dirty);
+  const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || pendingOperation()
+    || [...views.values()].some(view=>view.dirty.size>0 || view.derived.size>0
+      || [...(view.routes?.values()||[])].some(route=>route.dirty)));
   window.BusinessLineSettings = Object.freeze({apply,select:selectFeature,mount,clear,hasUnsaved});
 })();
