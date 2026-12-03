@@ -27,15 +27,16 @@ function panelFor({root,tenant,request}){
  const channel=create('strong',route.channelId);
  const accountInfo=create('p','目前通知 Messaging API Channel：','business-line-summary');accountInfo.append(channel);
  const configForm=create('form');configForm.noValidate=true;configForm.dataset.recipientLoginConfig='true';
- const configLabel=create('p','首次設定：在 LINE Developers 建立與通知官方帳號相同 Provider 的 LINE Login／LIFF，啟用 openid，並把下方網址填入 LIFF Endpoint URL。設定一次後，每位管理員可自行綁定。','business-shared-description');
+ const configLabel=create('p','通知驗證 LIFF 須與通知官方帳號位於相同 Provider，並啟用 openid。可沿用此商家的管理端 LIFF，沿用時保留原管理端 Endpoint；另建通知專用 LIFF 時，才使用通知驗證 Endpoint。','business-shared-description');
  const loginCh=create('input');loginCh.type='text';loginCh.name='recipientLoginChannelId';loginCh.placeholder='通知 Provider 的 Login Channel ID';loginCh.pattern='[0-9]{5,30}';loginCh.maxLength=30;loginCh.required=true;
  const loginId=create('input');loginId.type='text';loginId.name='recipientLoginLiffId';loginId.placeholder='相同 Channel 的 LIFF ID';loginId.maxLength=100;loginId.required=true;
  loginId.pattern='[0-9]{5,30}-[A-Za-z0-9_-]+';
  const labelA=create('label','通知專用 Login Channel ID');labelA.append(loginCh);
  const labelB=create('label','通知專用 LIFF ID');labelB.append(loginId);
- const endpoint=create('p','LIFF Endpoint URL：','business-line-summary');
- const endpointCode=create('code',new URL('./notification-recipient-link.html',location.href).href);
- endpoint.append(endpointCode);
+ const endpoint=create('p','','business-line-summary');
+ const endpointLabel=create('span','通知專用 LIFF Endpoint URL：');
+ const endpointCode=create('code',new URL('/admin/notification-recipient-link.html',location.href).href);
+ endpoint.append(endpointLabel,endpointCode);
  const copyEndpoint=create('button','複製 Endpoint URL','button button-outline');copyEndpoint.type='button';
  copyEndpoint.addEventListener('click',async()=>{
   try{await navigator.clipboard.writeText(endpointCode.textContent);
@@ -71,7 +72,7 @@ function panelFor({root,tenant,request}){
  panel.append(heading,intro,accountInfo,status,countdown,actions,advanced,inviteSection);
  const footer=root.querySelector('[data-shared-actions]');root.insertBefore(panel,footer||null);
  current={root,tenant,tenantId:tenant.id,channelId:route.channelId,request,panel,channel,loginCh,loginId,save,configStatus,
-  status,start,finish,revoke,reload,link,countdown,advanced,advancedAutoSet:false,grantStatus,adminList,loaded:false,config:null,busy:false,
+  status,start,finish,revoke,reload,link,countdown,advanced,advancedAutoSet:false,grantStatus,adminList,endpointLabel,endpointCode,copyEndpoint,loaded:false,config:null,busy:false,
   watchTimer:null,countdownTimer:null,pollFailures:0,epoch:0,detach:null};
  const epoch=++generation;current.epoch=epoch;
  const onReturn=()=>{if(!document.hidden)void finishBinding(epoch,true);};
@@ -81,6 +82,7 @@ function panelFor({root,tenant,request}){
  // timer-policy: animation; reason=show local five-minute challenge countdown without server polling; cleanup=stopWatch on tenant change or panel teardown; test=merchant-recipient-simple-binding.spec.cjs
  current.countdownTimer=setInterval(()=>updateCountdown(active(epoch)),1000);
  configForm.addEventListener('submit',e=>{e.preventDefault();void saveConfig(epoch);});
+ loginId.addEventListener('input',()=>{const s=active(epoch);if(s)updateEndpoint(s);});
  start.addEventListener('click',()=>{
   const s=active(epoch);if(!s||s.busy)return;
   if(window.BusinessLineSettings?.hasUnsaved?.()){
@@ -98,6 +100,12 @@ function panelFor({root,tenant,request}){
  void refresh(false,epoch);
 }
 function active(epoch){return current&&generation===epoch?current:null;}
+function updateEndpoint(s){
+ const shared=s.loginId.value.trim()===s.tenant.line?.adminLiffId;
+ s.endpointLabel.textContent=shared?'沿用管理端 LIFF：請保留 LINE Developers 目前的 Endpoint URL，無須修改。':'通知專用 LIFF Endpoint URL：';
+ s.endpointCode.textContent=shared?'':new URL('/admin/notification-recipient-link.html',location.href).href;
+ s.endpointCode.hidden=shared;s.copyEndpoint.hidden=shared;
+}
 function challengeKey(s){return KEY+s.tenantId;}
 function readChallenge(s){try{return sessionStorage.getItem(challengeKey(s))||'';}catch{return '';}}
 function deadlineKey(s){return challengeKey(s)+':expiresAt';}
@@ -143,6 +151,7 @@ async function refresh(force=false,epoch=generation){
   const result=await s.request('platform.notification-recipient.status',{business:s.tenant.slug});
   if(!active(epoch))return;
   s.loaded=true;s.config=result;s.loginCh.value=result.loginChannelId||'';s.loginId.value=result.loginLiffId||'';
+  updateEndpoint(s);
   if(!s.advancedAutoSet){s.advanced.open=!result.configured;s.advancedAutoSet=true;}
   if(result.bound && !readChallenge(s)){s.status.textContent='通知 LINE 已綁定，可直接傳送測試通知。';}
   else if(result.bound && readChallenge(s)){s.status.textContent='原通知 LINE 仍有效；新通知帳號驗證完成後，返回此頁會自動取代舊綁定。';}

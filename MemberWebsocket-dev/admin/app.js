@@ -30,6 +30,7 @@
   let adminRefreshBusy = false;
 
   window.addEventListener('DOMContentLoaded', () => {
+    if (window.MerchantNotificationEntry?.mountIfRequested()) return;
     window.MemberSystem.bindDialogKeyboard();
     [
       'app', 'loadingView', 'loadingProgress', 'loadingProgressBar', 'loadingProgressText', 'loadingStatus', 'errorView', 'errorTitle', 'errorMessage', 'pendingBox', 'pendingUserId', 'retryButton', 'adminView', 'displayName', 'roleLabel', 'logoutButton',
