@@ -249,7 +249,13 @@ async function verifyWithCoreApi(
   const verifiedResponse = await fetch(`${supabaseUrl}/functions/v1/api`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: serviceRoleKey },
-    body: JSON.stringify(body),
+    // Only the identity and scope are needed here. The public calendar action
+    // and its original authorization remain the same for older deployments.
+    body: JSON.stringify({
+      action: body.action, clientType: body.clientType, business: body.business,
+      idToken: body.idToken, testSessionToken: body.testSessionToken, browserKey: body.browserKey,
+      view: "member-profile-only",
+    }),
   });
   const verifiedText = await verifiedResponse.text();
   let verifiedPayload: any;
@@ -313,20 +319,27 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     }
 
     const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession:false, autoRefreshToken:false } });
-    const [result, eventTicketsResult, bookingServicesResult, tierSettingsResult] = await Promise.all([
+    const [result, eventTicketsResult, bookingServicesResult, tierSettingsResult, policy] = await Promise.all([
       db.from("calendar_items")
-        .select("*")
+        .select([
+          "calendar_item_id", "title", "item_type", "description", "starts_on", "ends_on", "status", "accent",
+          "allowed_tier_keys", "visibility_policy", "link_label", "link_url", "required_service_ids",
+          "required_service_match_mode", "required_service_groups", "min_booking_amount_mode",
+          "min_booking_amount", "min_booking_service_ids", "min_booking_party_size", "max_booking_party_size",
+          "created_at", "updated_at", "audience_type", "audience_month", "source_event_ticket_id",
+        ].join(","))
         .in("status", ["active", "targeted"])
         .order("starts_on", { ascending:true })
         .order("created_at", { ascending:true }),
       db.from("event_tickets")
-        .select("id,event_ticket_id,title,description,starts_on,ends_on,status,accent,allowed_tier_keys,validity_mode,visibility_policy")
+        .select("id,event_ticket_id,allowed_tier_keys,visibility_policy")
         .eq("status", "active")
         .is("deleted_at", null)
         .is("referral_source_event_ticket_id", null)
         .is("fixed_ticket_template_id", null),
       db.from("booking_services").select("id,title"),
       db.from("membership_tier_settings").select("tier_key,style_key"),
+      loadVisibilityPolicy(db),
     ]);
     if (result.error || eventTicketsResult.error || bookingServicesResult.error || tierSettingsResult.error) {
       return reply(origin, { ok:false,status:500,error:{ code:"DATABASE_ERROR",message:"營運日曆暫時無法讀取。" } }, 500);
@@ -372,7 +385,6 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     // Keep the response shape for existing clients, but never synthesize
     // ongoing activities from tickets that were not opted into the calendar.
     const ongoingTickets: CalendarItem[] = [];
-    const policy=await loadVisibilityPolicy(db);
     const visibility = (item:CalendarItem): CalendarItem[] => {
       const v = tierVisibility(item.allowedTierKeys, profile.tierKey, item.visibilityPolicy || policy, (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false));
       return item.itemType === "holiday" ? [item] : v.visible ? [{ ...item, ...v }] : [];
