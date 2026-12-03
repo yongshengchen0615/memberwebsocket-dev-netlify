@@ -196,8 +196,13 @@
       const option=document.createElement('option');option.value=value;option.textContent=label;filter.append(option);
     }
     filter.value='current';filterLabel.append(filter);
+    const merchantLabel=document.createElement('label');merchantLabel.textContent='商家：';
+    const merchantFilter=document.createElement('select');merchantFilter.id='merchantOperatorBusinessFilter';
+    merchantFilter.setAttribute('aria-label','依商家篩選一般管理員申請');
+    const allMerchants=document.createElement('option');allMerchants.value='all';allMerchants.textContent='全部商家';
+    merchantFilter.append(allMerchants);merchantLabel.append(merchantFilter);
     const reload=document.createElement('button');reload.type='button';reload.className='secondary';reload.textContent='更新審核名單';
-    controls.append(filterLabel,reload);
+    controls.append(merchantLabel,filterLabel,reload);
     const counts=document.createElement('p');counts.id='merchantOperatorReviewCounts';
     const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
     const list=document.createElement('div');list.id='merchantOperatorReviewList';
@@ -211,13 +216,34 @@
         +' · 已核准 '+operators.filter(o=>o.status==='active').length
         +' · 已停權 '+operators.filter(o=>o.status==='suspended').length
         +' · 已移除 '+operators.filter(o=>o.status==='removed').length;
-      const rows=operators.filter(item=>filter.value==='all'
-        ||(filter.value==='current'?item.status!=='removed':item.status===filter.value));
-      if(!rows.length){const empty=document.createElement('p');empty.textContent=operators.length===0?'目前沒有受邀一般管理員的申請紀錄。商家建立者的申請與資格請查看下方「管理員資格審核」與「商家申請審核」。':'此狀態目前沒有管理員紀錄。';list.append(empty);return;}
+      const rows=operators.filter(item=>(merchantFilter.value==='all'||item.tenantId===merchantFilter.value)
+        && (filter.value==='all'||(filter.value==='current'?item.status!=='removed':item.status===filter.value)));
+      if(!rows.length){const empty=document.createElement('p');empty.textContent=operators.length===0?'目前沒有受邀一般管理員的申請紀錄。商家建立者的申請與資格請查看下方「管理員資格審核」與「商家申請審核」。':'所選商家與狀態目前沒有管理員申請紀錄。';list.append(empty);return;}
+      // Composite tenant+LINE identity is the real application key. A merchant
+      // can have many independent applicants; changing one must not affect another.
+      const groups=new Map();
       for(const item of rows){
+        if(!groups.has(item.tenantId))groups.set(item.tenantId,[]);
+        groups.get(item.tenantId).push(item);
+      }
+      for(const [tenantId,members] of groups){
+        const tenantMembers=operators.filter(o=>o.tenantId===tenantId);
+        const merchant=members[0],section=document.createElement('section');
+        section.className='tenant-card';section.dataset.merchantOperatorTenant=tenantId;
+        const merchantHeading=document.createElement('h3');
+        merchantHeading.textContent=(merchant.businessName||merchant.business||'商家')+'｜'+tenantMembers.length+' 位管理員申請';
+        const merchantSummary=document.createElement('p');merchantSummary.className='hint';
+        merchantSummary.textContent='待審核 '+tenantMembers.filter(o=>o.status==='pending').length
+          +' · 已核准 '+tenantMembers.filter(o=>o.status==='active').length
+          +' · 已停權 '+tenantMembers.filter(o=>o.status==='suspended').length
+          +' · 已移除 '+tenantMembers.filter(o=>o.status==='removed').length;
+        section.append(merchantHeading,merchantSummary);
+        list.append(section);
+        for(const item of members){
         const card=document.createElement('article');card.className='card';
-        const heading=document.createElement('h3');
-        heading.textContent=(item.displayName||'LINE 管理員')+'｜'+(item.businessName||item.business);
+        card.dataset.operatorLineUserId=item.lineUserId;
+        const heading=document.createElement('h4');
+        heading.textContent=item.displayName||'LINE 管理員';
         const info=document.createElement('p');
         info.textContent='審核狀態：'+(statuses[item.status]||'狀態待確認')
           +'｜角色：'+(item.role==='operator_admin'?'後台管理員':item.role==='notification_admin'?'通知管理員':'其他')
@@ -273,7 +299,8 @@
           const removed=document.createElement('p');removed.textContent='管理員已移除；必須重新從商家 LIFF 提出申請，總管理員才可再次核准。';
           actions.append(removed);
         }
-        card.append(heading,info,requested,features,actions,note);list.append(card);
+        card.append(heading,info,requested,features,actions,note);section.append(card);
+        }
       }
     }
     async function refresh(force=false){
@@ -283,12 +310,24 @@
         const result=await request('platform.root.merchant-operator.list');
         if(!state.idToken){operators=[];list.replaceChildren();return;}
         operators=Array.isArray(result.operators)?result.operators:[];
-        render();feedback.textContent='已更新一般管理員審核情況。';
+        // Preserve the selected merchant even after individual approval/removal.
+        const previous=merchantFilter.value,seen=new Map();
+        for(const operator of operators){
+          if(!seen.has(operator.tenantId))seen.set(operator.tenantId,operator.businessName||operator.business||'商家');
+        }
+        merchantFilter.replaceChildren();
+        const all=document.createElement('option');all.value='all';all.textContent='全部商家';merchantFilter.append(all);
+        for(const [tenantId,name] of seen){
+          const option=document.createElement('option');option.value=tenantId;option.textContent=name;merchantFilter.append(option);
+        }
+        merchantFilter.value=seen.has(previous)?previous:'all';
+        render();feedback.textContent='已更新各商家的一般管理員審核情況。';
       }catch(error){feedback.textContent=error.message||'無法讀取一般管理員審核紀錄。';}
       finally{busy=false;reload.disabled=false;}
     }
     reload.addEventListener('click',()=>void refresh());
     filter.addEventListener('change',render);
+    merchantFilter.addEventListener('change',render);
     refreshMerchantOperatorReview=refresh;
   }
   installMerchantOperatorReview();
