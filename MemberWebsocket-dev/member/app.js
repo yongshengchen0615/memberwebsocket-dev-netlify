@@ -43,59 +43,45 @@
     boot();
   });
 
+  const startupMark = (stage) => window.performance?.mark?.('member-startup:' + stage);
+
   async function boot() {
+    startupMark('start');
     setView('loading');
     try {
       startLoginProgress('正在取得開啟設定…', 18);
       state.config = await window.MemberSystem.loadConfig();
+      startupMark('config-ready');
       startLoginProgress('正在驗證 LINE 身分…', 48);
-      state.idToken = await window.MemberSystem.signIn(state.config, 'member');
+      state.idToken = await window.MemberSystem.signIn(state.config, 'member', { deferPresence: true });
       startLoginProgress('正在同步會員資料…', 92);
-      const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      startupMark('bootstrap-start');
+      const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap', { view: 'first-screen' });
       const lineFallback = decodedLineProfile();
       state.lineProfile = lineFallback;
       // The verified member response controls access. LINE presentation data
       // can arrive later without delaying the card, profile setup, or terms.
       void enrichLineProfile(lineFallback);
       const result = await membership;
+      startupMark('bootstrap-ready');
       state.profile = result.profile || {};
       state.phoneVerificationRequired = result.phoneVerificationRequired === true;
       renderPhoneVerificationControls();
       updateTerms(result.terms);
-      // Subscribe regardless of the initial view so verification/activation and
-      // profile changes appear without reopening the member LIFF page.
-      window.MemberSystem.subscribeRealtime(state.config, 'member', async () => {
-        const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
-        const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
-        if (!profile) return;
-        state.profile = profile;
-        state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
-        renderPhoneVerificationControls();
-        updateTerms(latest.terms);
-        if (latest.consentRequired && profile.profileComplete) {
-          setView('termsRenew');
-          return;
-        }
-        if (!profile.profileComplete || profile.membershipRequired) {
-          if (!els.memberView.classList.contains('hidden')) setView('profileSetup');
-          return;
-        }
-        renderProfile(profile);
-        setView('member');
-      });
       if (result.consentRequired && state.profile.profileComplete) {
         await completeLoginProgress('請確認更新後的條款');
-        return setView('termsRenew');
+        showStartupView('termsRenew');
+        return;
       }
       if (!state.profile.profileComplete || state.profile.membershipRequired) {
         await completeLoginProgress('會員資料已準備完成');
-        setView('profileSetup');
+        showStartupView('profileSetup');
         announceTourReady(state.profile);
         return;
       }
       renderProfile(state.profile);
       await completeLoginProgress('會員資料已準備完成');
-      setView('member');
+      showStartupView('member');
       announceTourReady(state.profile);
 
     } catch (error) {
@@ -105,6 +91,75 @@
       stopLoginProgress();
       els.app.setAttribute('aria-busy', 'false');
     }
+  }
+
+  function showStartupView(view) {
+    setView(view);
+    startupMark('view-' + view);
+    showStartupDiagnostics();
+    const config = state.config, idToken = state.idToken;
+    const update = async () => {
+      const latest = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap');
+      const profile = latest && latest.profile && typeof latest.profile === 'object' ? latest.profile : null;
+      if (!profile) return;
+      state.profile = profile;
+      state.phoneVerificationRequired = latest.phoneVerificationRequired === true;
+      renderPhoneVerificationControls();
+      updateTerms(latest.terms);
+      if (latest.consentRequired && profile.profileComplete) {
+        setView('termsRenew');
+        return;
+      }
+      if (!profile.profileComplete || profile.membershipRequired) {
+        if (!els.memberView.classList.contains('hidden')) setView('profileSetup');
+        return;
+      }
+      renderProfile(profile);
+      setView('member');
+    };
+    // Subscribe regardless of the initial view so later authorization and
+    // membership changes render even while setup or new terms are open.
+    const stopSync = window.MemberSystem.subscribeRealtime(config, 'member', update);
+    // An isolated shop uses authenticated revision checks, not the shared
+    // anonymous Realtime client. Load the pinned SDK only for the legacy site.
+    const source = document.getElementById('member-realtime-sdk');
+    if (!config.business && config.realtimeEnabled !== false && !window.supabase?.createClient && source?.dataset.src && source.dataset.integrity) {
+      const script = document.createElement('script');
+      script.src = source.dataset.src;
+      script.integrity = source.dataset.integrity;
+      script.crossOrigin = 'anonymous';
+      script.addEventListener('load', () => {
+        if (!window.supabase?.createClient || window.MemberSystem.getSession?.('member')?.idToken !== idToken) return;
+        stopSync?.();
+        window.MemberSystem.subscribeRealtime(config, 'member', update);
+      }, { once: true });
+      document.head.append(script);
+    }
+    window.MemberSystem.startMemberPresence?.(config, idToken);
+  }
+
+  // Opt-in device measurements are shown only on the testing branch. No
+  // tokens, account fields, URL details, telemetry destination, or uploads.
+  function showStartupDiagnostics() {
+    if (window.location?.hostname !== 'integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app') return;
+    const query = new URLSearchParams(window.location.search);
+    let enabled = query.get('startupDiagnostics') === '1';
+    try {
+      const lineState = query.get('liff.state');
+      if (lineState) enabled ||= new URL(lineState, window.location.origin).searchParams.get('startupDiagnostics') === '1';
+    } catch (_) {}
+    if (!enabled) return;
+    const items = window.performance?.getEntriesByType?.('mark') || [];
+    const details = document.createElement('details');
+    details.id = 'member-startup-diagnostics';
+    details.open = true;
+    const title = document.createElement('summary');
+    title.textContent = '首屏量測（從開頁起算）';
+    const output = document.createElement('pre');
+    output.textContent = items.filter((item) => item.name.startsWith('member-startup:'))
+      .map((item) => item.name.slice('member-startup:'.length) + ' ' + Math.round(item.startTime) + ' ms').join('\n');
+    details.append(title, output);
+    document.body.append(details);
   }
 
   function handleExternalProfileUpdate(event) {
