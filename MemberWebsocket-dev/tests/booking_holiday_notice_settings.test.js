@@ -53,7 +53,7 @@ function renderNotice(holidayNotice, title) {
   const button = { disabled: false, hidden: false };
   const phone = { hidden: false };
   const state = {
-    historyDate: '2026-12-12', holidaysByDate: new Map([['2026-12-12', [{ title }]]]),
+    historyDate: '2026-12-12', confirmedMonths: new Set(['2026-12']), holidaysByDate: new Map([['2026-12-12', [{ title }]]]),
     phoneBookingNumber: '', holidayNotice, minimumDate: '2026-11-01',
   };
   const els = {
