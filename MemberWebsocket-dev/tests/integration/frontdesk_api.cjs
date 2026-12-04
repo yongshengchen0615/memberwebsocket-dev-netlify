@@ -116,3 +116,109 @@ test('AC-FD-BATCH-001..006: real SQL batch is atomic on stale staff, idempotent 
   assert.equal((await h.db.query('select count(*)::int n from '+t.runtime_schema+'.frontdesk_notice_recipients where line_user_id=$1',[staffB])).rows[0].n,1);
  }finally{await h.db.close();}
 });
+
+test('AC-FD-OP-001: approved operators can open and manage only a doubly granted frontdesk; SQL fences revocation',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const migration=name=>h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
+  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+    '20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql',
+    '20261119230000_frontdesk_staff_delete.sql','20261121180000_frontdesk_review_history.sql',
+    '20261126210000_frontdesk_notification_preferences.sql'])await migration(name);
+  const rejection=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261124120000_frontdesk_configurable_rejection.sql'),'utf8');
+  await h.db.exec(rejection.slice(rejection.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),rejection.indexOf('-- Add nullable snapshots')));
+  for(const name of ['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
+    '20261204123000_frontdesk_operator_settings_access.sql'])await migration(name);
+  const owner='U'+'2'.repeat(32), delegated='U'+'3'.repeat(32), other='U'+'4'.repeat(32);
+  const merchant=await h.approve(owner,'desk-operator'), foreign=await h.approve(other,'desk-foreign');
+  await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb
+   where id in ($1,$2)`,[merchant.id,foreign.id]);
+  const grant=async(role,state,features)=>h.db.query(`insert into platform_private.merchant_admin_grants
+   (tenant_id,login_line_user_id,display_name,role,state,feature_grants) values ($1,$2,'測試商家管理員',$3,$4,$5)
+   on conflict(tenant_id,login_line_user_id) do update set role=excluded.role,state=excluded.state,feature_grants=excluded.feature_grants`,
+   [merchant.id,delegated,role,state,features]);
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  const handler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:new Set(['https://allowed.test']),
+   encryptionKey:()=>assert.fail('no credentials used'),fetchImpl:()=>assert.fail('no LINE requests'),
+   verifyApplicantIdentity:async token=>({lineUserId:token==='owner'?owner:delegated,issuedAtMs:Date.now()})});
+  const call=async(action,token='operator',business=merchant.slug,extra={})=>{
+   const r=await handler(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+    body:JSON.stringify({action,business,idToken:token,...extra})}));
+   return {status:r.status,body:await r.json()};
+  };
+  for(const [role,state,features] of [
+   ['notification_admin','active',{booking:true,frontdesk:true}],
+   ['operator_admin','pending',{booking:true,frontdesk:true}],
+   ['operator_admin','active',{booking:true}],
+   ['operator_admin','active',{frontdesk:true}],
+  ]){
+   await grant(role,state,features);
+   for(const action of ['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.history.list'])
+    assert.equal((await call(action,'operator',merchant.slug,{status:'confirmed'})).status,403,role+' '+state+' '+action);
+  }
+  await grant('operator_admin','active',{booking:true,frontdesk:true});
+  assert.notEqual((await call('platform.application.bootstrap')).status,200,'the existing owner-only API does not authorize operators');
+  const access=await call('platform.frontdesk.access');
+  assert.equal(access.status,200,JSON.stringify(access));
+  assert.deepEqual(access.body.data.tenant.features,{booking:true,frontdesk:true});
+  assert.equal(access.body.data.tenant.slug,merchant.slug);
+  assert.equal(access.body.data.tenant.line,undefined);
+  assert.equal((await call('platform.frontdesk.access','owner')).status,200);
+  assert.equal((await call('platform.frontdesk.get','owner')).status,200);
+  assert.equal((await call('platform.frontdesk.access','operator',foreign.slug)).status,403);
+  assert.equal((await call('platform.frontdesk.get','operator',foreign.slug)).status,403);
+  const {JSDOM}=require('jsdom');
+  const src=file=>fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8');
+  const adminPage=new JSDOM('<main id="adminView"></main>',{url:'https://allowed.test/admin/?business='+merchant.slug,runScripts:'outside-only'});
+  let entry;
+  const observers=[];
+  const Observer=adminPage.window.MutationObserver;
+  adminPage.window.MutationObserver=class extends Observer{constructor(callback){super(callback);observers.push(this);}};
+  try{
+   adminPage.window.eval(src('admin/business-workspace.js'));
+   adminPage.window.BusinessWorkspace.apply({business:{slug:merchant.slug},features:{booking:true}});
+   assert.equal(adminPage.window.document.querySelector('[data-frontdesk-settings-entry]'),null);
+   adminPage.window.BusinessWorkspace.apply({business:{slug:merchant.slug},features:{booking:true,frontdesk:true}});
+   entry=adminPage.window.document.querySelector('[data-frontdesk-settings-entry]').href;
+   adminPage.window.BusinessWorkspace.apply({business:{slug:merchant.slug},features:{frontdesk:true}});
+   assert.equal(adminPage.window.document.querySelector('[data-frontdesk-settings-entry]'),null);
+  }finally{for(const observer of observers)observer.disconnect();adminPage.window.close();}
+  assert.equal(new URL(entry).pathname,'/admin/frontdesk-settings/');
+  assert.equal(new URL(entry).searchParams.get('business'),merchant.slug);
+  const page=new JSDOM(src('admin/frontdesk-settings/index.html'),{url:entry,runScripts:'outside-only',pretendToBeVisual:true});
+  try {
+   const w=page.window;w.BusinessContext={slug:merchant.slug,configure:async x=>x};
+   w.liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=> 'operator'};
+   w.MemberSystem={validateConfig:()=>{}};
+   w.fetch=(url,options)=>String(url).includes('config/config.json')
+    ?Promise.resolve(Response.json({supabaseFunctionUrl:'https://api.test/functions/v1/api',adminLiffId:'2010999999-desk'}))
+    :handler(new Request(url,{method:options.method,body:options.body,headers:{Origin:'https://allowed.test'}}));
+   // Mount the same editor used on the real page, not a fake access result.
+   w.eval(src('admin/frontdesk-settings.js'));
+   w.eval(src('admin/frontdesk-settings/frontdesk-settings-page.js'));
+   const section=w.document.getElementById('frontdeskPageContent');
+   for(let i=0;i<80 && section.hidden;i++)await new Promise(r=>setTimeout(r,10));
+   assert.equal(section.hidden,false,w.document.getElementById('frontdeskPageStatus').textContent);
+   assert.ok(w.document.querySelector('[data-frontdesk-settings]'),'the authorized editor mounted');
+  }finally{page.window.dispatchEvent(new page.window.Event('pagehide'));page.window.close();}
+  const get=await call('platform.frontdesk.get');assert.equal(get.status,200,JSON.stringify(get));
+  const save={expectedVersion:get.body.data.version,requestId:crypto.randomUUID(),preferences:{pageTitle:'合成櫃檯'}};
+  const saved=await call('platform.frontdesk.preferences.save','operator',merchant.slug,save);
+  assert.equal(saved.status,200,JSON.stringify(saved));
+  assert.equal((await call('platform.frontdesk.preferences.save','operator',merchant.slug,save)).status,200);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{frontdesk}','false') where id=$1",[merchant.id]);
+  assert.equal((await call('platform.frontdesk.get')).status,403);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{frontdesk}','true') where id=$1",[merchant.id]);
+  await grant('operator_admin','suspended',{booking:true,frontdesk:true});
+  assert.equal((await call('platform.frontdesk.access')).status,403);
+  assert.equal((await call('platform.frontdesk.preferences.save','operator',merchant.slug,save)).status,403,'revocation fences committed replay');
+  for(const [name,args] of [
+   ['platform_frontdesk_admin',[delegated,merchant.id,new Date().toISOString(),'get',{}]],
+   ['platform_frontdesk_history',[delegated,merchant.id,new Date().toISOString(),'confirmed']],
+   ['platform_frontdesk_replay',[delegated,merchant.id,new Date().toISOString(),crypto.randomUUID(),'a'.repeat(64),'settings.save']],
+  ])await assert.rejects(h.db.query('select public.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')',args),/BUSINESS_FORBIDDEN/);
+  const privileges=(await h.db.query(`select has_function_privilege('anon','public.platform_frontdesk_settings_access(text,uuid,timestamptz)','execute') anon,
+   has_function_privilege('authenticated','public.platform_frontdesk_settings_access(text,uuid,timestamptz)','execute') authenticated`)).rows[0];
+  assert.deepEqual(privileges,{anon:false,authenticated:false});
+ }finally{await h.db.close();}
+});

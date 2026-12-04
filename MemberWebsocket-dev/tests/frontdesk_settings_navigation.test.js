@@ -42,7 +42,7 @@ test('AC-FD-NAV-003: separate page validates LINE identity and server-side merch
   assert.match(script,/BusinessContext\.configure\(/);
   assert.match(script,/liff\.init\(/);
   assert.match(script,/liff\.getIDToken\(/);
-  assert.match(script,/platform\.application\.bootstrap/);
+  assert.match(script,/platform\.frontdesk\.access/);
   assert.match(script,/application\?\.status\s*!==\s*'approved'/);
   assert.match(script,/features\?\.booking\s*!==\s*true/);
   assert.match(script,/features\?\.frontdesk\s*!==\s*true/);

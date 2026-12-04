@@ -235,7 +235,7 @@ for(const width of [390,1280])test('FRONTDESK_SETTINGS_STANDALONE_'+width+' — 
   const input=route.request().postDataJSON();calls.push(input);
   expect(input.business).toBe('shop-a');
   expect(input.idToken).toBe('synthetic-admin-token');
-  const data=input.action==='platform.application.bootstrap'
+  const data=input.action==='platform.frontdesk.access'
    ? {application:{status:'approved'},tenant:{name:'測試商家',slug:'shop-a',status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:granted}}}
    :input.action==='platform.frontdesk.get'
    ? {version:1,frontdesk:{enabled:true,liffId:'2010999999-desk',loginChannelId:'2010999999',messagingChannelId:'2010888888'},staff:applicant?[{id:'staff-new',version:1,status:'pending',displayName:'新申請櫃檯',permissionMode:'notify_only'}]:[]}
@@ -286,7 +286,7 @@ for(const width of [390,1280])test('FRONTDESK_SETTINGS_STANDALONE_'+width+' — 
  await expect(page.locator('.frontdesk-approvals')).toBeVisible();
  await page.getByRole('tab',{name:'LINE 設定'}).click();
 
- expect(calls.some(c=>c.action==='platform.application.bootstrap')).toBe(true);
+ expect(calls.some(c=>c.action==='platform.frontdesk.access')).toBe(true);
  expect(calls.some(c=>c.action==='platform.frontdesk.get')).toBe(true);
  // The explicit app theme, not OS color preference, owns every standalone color.
  await page.emulateMedia({colorScheme:'dark'});
@@ -359,7 +359,7 @@ test('FRONTDESK_SETTINGS_BACKGROUND_STABLE — heartbeat preserves focused draft
   await page.route('https://fixture.supabase.co/**',route=>{
     const input=route.request().postDataJSON();
     calls.push(input.action);
-    const data=input.action==='platform.application.bootstrap'
+    const data=input.action==='platform.frontdesk.access'
       ? {application:{status:'approved'},tenant:{name:'測試商家',slug:'shop-a',status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}}
       : input.action==='platform.frontdesk.get'
       ? {version:applicant?2:1,frontdesk:{enabled:true},staff:[
@@ -401,7 +401,7 @@ test('FRONTDESK_SETTINGS_BACKGROUND_STABLE — heartbeat preserves focused draft
   await title.fill('本機未儲存的抬頭');
   await page.clock.fastForward(16000);
   await expect(title).toHaveValue('本機未儲存的抬頭');
-  expect(calls.filter(action=>action==='platform.application.bootstrap').length).toBeGreaterThanOrEqual(5);
+  expect(calls.filter(action=>action==='platform.frontdesk.access').length).toBeGreaterThanOrEqual(5);
 });
 
 test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back a completed save',async({page})=>{
@@ -499,7 +499,7 @@ test('FRONTDESK_HISTORY_RECOVERY — failed foreground reload recovers from an i
 });
 
 test('FRONTDESK_SETTINGS_RESUME — verify access once before reading settings', async ({ page }) => {
- const bootstrap = 'platform.application.bootstrap';
+ const bootstrap = 'platform.frontdesk.access';
  const getSettings = 'platform.frontdesk.get';
  const access = Promise.withResolvers();
  const settingsStarted = Promise.withResolvers();
@@ -580,7 +580,7 @@ test('FRONTDESK_SETTINGS_EXTERNAL_SESSION — reuse an existing external LINE lo
  await page.route('https://fixture.supabase.co/**',route=>{
   const input=route.request().postDataJSON();calls.push(input);
   expect(input.idToken).toBe('synthetic-admin-token');expect(input.business).toBe('shop-a');
-  const data=input.action==='platform.application.bootstrap'
+  const data=input.action==='platform.frontdesk.access'
    ? {application:{status:'approved'},tenant:{name:'測試商家',slug:'shop-a',status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}}
    : input.action==='platform.frontdesk.get'
    ? {version:1,frontdesk:{enabled:true,liffId:'2010999999-desk',loginChannelId:'2010999999',messagingChannelId:'2010888888'},staff:[]}
@@ -591,7 +591,7 @@ test('FRONTDESK_SETTINGS_EXTERNAL_SESSION — reuse an existing external LINE lo
  await page.goto(base+'/admin/frontdesk-settings/?business=shop-a');
  await expect(page.locator('#frontdeskPageContent')).toBeVisible();
  expect(await page.evaluate(()=>window.__lineActions)).toEqual([]);
- expect(calls.filter(x=>x.action==='platform.application.bootstrap')).toHaveLength(1);
+ expect(calls.filter(x=>x.action==='platform.frontdesk.access')).toHaveLength(1);
  expect(calls.some(x=>x.action==='platform.frontdesk.get')).toBe(true);
  await expect(page.locator('#frontdeskMerchantTitle')).toHaveText('測試商家');
 });
@@ -601,7 +601,7 @@ test('FRONTDESK_SETTINGS_MANUAL_REAUTH — rejected token never grants access an
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:"window.__lineActions=[];window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>false,getIDToken:()=>'expired-admin-token',logout:()=>window.__lineActions.push('logout'),login:()=>window.__lineActions.push('login')};"}));
  await page.route('https://fixture.supabase.co/**',route=>{
   const input=route.request().postDataJSON();bootstrapCalls++;
-  expect(input.action).toBe('platform.application.bootstrap');
+  expect(input.action).toBe('platform.frontdesk.access');
   return route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({ok:false,error:{code:'AUTH_INVALID',message:'登入已失效'}})});
  });
  await page.goto(base+'/admin/frontdesk-settings/?business=shop-a');
@@ -822,7 +822,7 @@ for(const width of [390,1280])test('FRONTDESK_SETTINGS_HISTORY_'+width+' — sta
   expect(body.idToken).toBe('synthetic-manager');
   const confirmed=body.status==='confirmed';
   let data;
-  if(body.action==='platform.application.bootstrap')
+  if(body.action==='platform.frontdesk.access')
    data={application:{status:'approved'},tenant:{name:'測試商家',slug:'shop-a',status:'active',
      expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}};
   else if(body.action==='platform.frontdesk.get')

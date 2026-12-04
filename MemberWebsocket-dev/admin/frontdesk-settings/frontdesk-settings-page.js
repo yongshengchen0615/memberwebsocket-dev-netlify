@@ -159,7 +159,7 @@
     const currentEpoch = epoch;
     checking = true;
     try {
-      const data = await request('platform.application.bootstrap');
+      const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;
       assertAccess(data);
       // Successful background checks are silent; avoid updating the live
@@ -213,7 +213,7 @@
       }
       idToken = window.liff.getIDToken() || '';
       if (!idToken) throw new Error('無法取得 LINE 身分憑證，請確認 openid 權限。');
-      const data = await request('platform.application.bootstrap');
+      const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;
       assertAccess(data);
       gate.hidden = true;
