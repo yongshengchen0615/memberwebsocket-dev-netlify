@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
-const root=path.resolve(__dirname,'../..'),featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk'];
+const root=path.resolve(__dirname,'../..'),featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk','technician'];
 const features=Object.fromEntries(featureKeys.map(k=>[k,k]));
 const qualification=(status='approved',version=2)=>({id:'q-1',status,version,displayName:'Owner',applicantLineUserId:'owner',reviewReason:'補充證明'});
 const application=(id,status='approved',overrides={})=>({id,businessName:'商家 '+id,slug:'merchant-'+id,status,version:3,requestedAt:'2026-10-01T00:00:00Z',reviewReason:status==='rejected'?'資料不足':'',tenant:status==='approved'?{id:'tenant-'+id,name:'商家 '+id,slug:'merchant-'+id,status:'active',expired:false,runtimeReady:true,onboarding:{adminReady:true},features:{points:true}}:null,...overrides});
@@ -314,7 +314,7 @@ test('v2 revoked qualification clears merchant cards and application draft witho
  }finally{h.close();}
 });
 
-test('v2 root separates qualification and merchant decisions with reasons, current versions and explicit separate frontdesk boolean grant',async()=>{
+test('v2 root separates qualification and merchant decisions with reasons, current versions and independent frontdesk and technician grants',async()=>{
  const h=await mount({merchant:false,qualifications:[qualification('pending',4),{...qualification('suspended',7),id:'q-2'}],applications:[application('b','pending')],handler(input){
   if(input.action==='platform.qualification.review')return{qualification:{...qualification(input.decision,input.expectedVersion+1),id:input.qualificationId}};
   if(input.action==='platform.merchant.review')return{application:application('b',input.decision)};
@@ -326,7 +326,7 @@ test('v2 root separates qualification and merchant decisions with reasons, curre
   h.d.querySelector('[data-qualification-id="q-2"] [data-review-decision="approved"]').click();submit(h,'v2ReviewForm');await settle();
   assert.equal(h.calls.filter(x=>x.action==='platform.qualification.review').at(-1).expectedVersion,7);
   h.d.querySelector('#applicationList [data-review-decision="approved"]').click();h.d.querySelector('[data-v2-feature="points"]').checked=true;submit(h,'v2ReviewForm');await settle();
-  const mr=h.calls.find(x=>x.action==='platform.merchant.review');assert.equal(mr.expectedVersion,3);assert.equal(mr.applicationId,'b');assert.deepEqual(Object.keys(mr.features).sort(),featureKeys.toSorted());assert.equal(mr.features.points,true);assert.ok(Object.values(mr.features).every(v=>typeof v==='boolean'));
+  const mr=h.calls.find(x=>x.action==='platform.merchant.review');assert.equal(mr.expectedVersion,3);assert.equal(mr.applicationId,'b');assert.deepEqual(Object.keys(mr.features).sort(),featureKeys.toSorted());assert.equal(mr.features.points,true);assert.equal(mr.features.technician,false);assert.ok(Object.values(mr.features).every(v=>typeof v==='boolean'));
   assert.equal(h.calls.some(x=>x.action==='platform.application.approve'),false);
  }finally{h.close();}
 });
