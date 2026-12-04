@@ -1,4 +1,5 @@
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
+import { readBookingRosterSlots } from '../_shared/booking-roster-slots.ts';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -132,6 +133,8 @@ function timeValue(value: unknown) {
   return `${m[1]}:${m[2]}`;
 }
 const toMinutes = (v: string) => { const [h, m] = v.slice(0, 5).split(":").map(Number); return h * 60 + m; };
+const usesRosterHours = (cfg:any) => cfg.technician_hours_enabled === true;
+const bookingToday = (cfg:any) => usesRosterHours(cfg) ? taipeiDate() : currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time);
 const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 function taipeiDate() { const x: Record<string,string> = {}; new Intl.DateTimeFormat("en-CA", { timeZone:"Asia/Taipei", year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date()).forEach((p) => { if (p.type !== "literal") x[p.type] = p.value; }); return `${x.year}-${x.month}-${x.day}`; }
 function taipeiMinutes() { const x: Record<string,string> = {}; new Intl.DateTimeFormat("en-GB", { timeZone:"Asia/Taipei", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(new Date()).forEach((p) => { if (p.type !== "literal") x[p.type] = p.value; }); return Number(x.hour || 0) * 60 + Number(x.minute || 0); }
@@ -198,7 +201,7 @@ async function memberBookingConfig(s: SupabaseClient, m: any) {
     ...(tier.minOnlineBookingDays != null ? {min_advance_days:Number(tier.minOnlineBookingDays)} : {})};
 }
 function assertBookingDateWindow(cfg: any, date: string) {
-  const today=currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
   if (date < earliest) throw new ApiError(409,"BOOKING_TOO_EARLY","尚未符合提前預約天數。");
   if (latest && date > latest) throw new ApiError(409,"BOOKING_TOO_FAR","此日期超過可預約範圍。");
 }
@@ -292,7 +295,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   if (sr.error) throw mapDbError(sr.error);
   const sm = new Map((sr.data||[]).map((x:any)=>[String(x.id),x])), store=sm.get(STORE_SERVICE_ID);
   if (!store || !store.is_active) throw new ApiError(409,"BOOKING_SERVICE_DISABLED","店內服務目前未開放。");
-  let maxParticipantDuration=0, amount=Number(store.price_amount||0); const assignments:Json[]=[];
+  let maxParticipantDuration=0, amount=Number(store.price_amount||0); const assignments:Json[]=[], staffParticipants:Json[]=[];
   for (const p of normalized) {
     const violation = bookingTechnicianViolation(p, p.technicianId ? techMap.get(p.technicianId) : null, p.items.map((x:any)=>sm.get(x.serviceId)).filter(Boolean));
     if (violation) throw new ApiError(409,violation.code,violation.message);
@@ -306,10 +309,11 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
     }
     if (hasAddOn && !hasRegular) throw new ApiError(400,"BOOKING_ADD_ON_REQUIRES_COMPANION","加購項目不能單獨預約，請至少再選擇一個一般項目。");
     maxParticipantDuration = Math.max(maxParticipantDuration, participantDuration);
+    staffParticipants.push({...p,durationMinutes:participantDuration,services:p.items.map((x:any)=>sm.get(x.serviceId)).filter(Boolean)});
     if (p.technicianId) assignments.push({ technicianId:p.technicianId, durationMinutes:participantDuration });
   }
   const duration=maxParticipantDuration+Number(store.duration_minutes||0);
-  return { cfg, primaryId, participants:normalized, duration, amount, assignments };
+  return { cfg, primaryId, participants:normalized, duration, amount, assignments, staffParticipants, activeTechnicians:active };
 }
 
 function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
@@ -317,9 +321,10 @@ function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409,"BOOKING_NOT_EDITABLE","此預約目前無法修改。");
   }
-  const today=currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time);
+  const today=original.roster_civil_date===true ? taipeiDate() : currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time);
   const earliest=addDays(today,Number(cfg.min_advance_days||0));
-  const startsAt=Date.parse(String(original.start_at||''));
+  const startsAt=Date.parse(original.roster_civil_date===true || cfg.technician_hours_enabled===true
+    ? localTimestamp(original.start_at) : String(original.start_at||''));
   if (String(original.booking_date||'')<earliest || !Number.isFinite(startsAt) || startsAt<=Date.now()) {
     throw new ApiError(409,"BOOKING_ONSITE_EDIT_REQUIRED",
       String(cfg.onsite_edit_message||'此預約已超過線上可修改時間，請至現場洽詢修改預約。'));
@@ -359,7 +364,7 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
 async function slots(s: SupabaseClient, m: any, body: Json) {
   const recipientCode=String(body.serviceRecipientMemberCode || "").trim().slice(0,40);
   const recipient=recipientCode ? await friendBookingContact(s,m,recipientCode) : null;
-  const g=await normalizeGroup(s,m,body,recipient ? recipient.salutation || "" : m.salutation || ""), date=dateValue(body.bookingDate), cfg=g.cfg, today=currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const g=await normalizeGroup(s,m,body,recipient ? recipient.salutation || "" : m.salutation || ""), date=dateValue(body.bookingDate), cfg=g.cfg, today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
   if (date < earliest || (latest && date > latest)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:[] };
   if (await isActiveBookingHoliday(s,date)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, holidayBlocked:true, slots:[] };
   let excluded="";
@@ -368,6 +373,11 @@ async function slots(s: SupabaseClient, m: any, body: Json) {
     if (r.error) throw mapDbError(r.error); if (!r.data || !["pending","confirmed"].includes(r.data.status)) throw new ApiError(409,"BOOKING_NOT_EDITABLE","找不到可修改的預約。");
   }
   const slotBufferMinutes=Number(cfg.slot_buffer_minutes??0), occupiedPaddingDays=occupiedDatePaddingDays(slotBufferMinutes);
+  if (usesRosterHours(cfg)) {
+    const options=await readBookingRosterSlots(s,g,date,excluded,slotBufferMinutes,SLOT_INTERVAL,ApiError,mapDbError);
+    return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician!==false,
+      primaryTechnicianId:g.primaryId,maxAdvanceDays:max,slotBufferMinutes},totalDurationMinutes:g.duration,totalAmount:g.amount,slots:options };
+  }
   const legacyTechnicianIds=[...new Set([...g.assignments.map((x:any)=>x.technicianId),...(cfg.require_primary_technician !== false && g.primaryId ? [g.primaryId] : [])])];
   const primaryRows=legacyTechnicianIds.length ? await s.from("bookings").select("id,start_at,end_at").gte("booking_date",addDays(date,-occupiedPaddingDays)).lte("booking_date",addDays(date,occupiedPaddingDays)).in("technician_id",legacyTechnicianIds).eq("party_size",1).in("status",["pending","confirmed"]) : {data:[],error:null};
   if (primaryRows.error) throw mapDbError(primaryRows.error);
@@ -502,7 +512,7 @@ async function createBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
 async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json) {
   const bookingId=uuid(body.bookingId,"預約"), expected=asText(body.expectedUpdatedAt,80), bookingDate=dateValue(body.bookingDate);
   if (!expected || !Number.isFinite(Date.parse(expected))) throw new ApiError(400,"INVALID_INPUT","缺少預約版本，請重新整理。");
-  const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
+  const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
   if(existing.error)throw mapDbError(existing.error);
   if(!existing.data)throw new ApiError(404,"BOOKING_NOT_EDITABLE","找不到可修改的預約。");
   // Legacy delegated bookings could contain the creator's custom details.

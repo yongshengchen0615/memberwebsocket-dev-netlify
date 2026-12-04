@@ -12,6 +12,8 @@ import { resolveTestSession, TestModeAuthError } from "../_shared/test-mode-auth
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
+import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
+
 type Json = Record<string, unknown>;
 type Identity = { lineUserId: string; displayName: string };
 type ClientType = "member" | "admin";
@@ -313,6 +315,7 @@ function legacyServiceType(description: unknown): string {
 
 function settingsClient(row: any): Json {
   return {
+    technicianHoursEnabled: row?.technician_hours_enabled === true,
     workStartTime: String(row?.work_start_time || "09:00:00").slice(0, 5),
     workEndTime: String(row?.work_end_time || "17:00:00").slice(0, 5),
     allowEndOverrun: row?.allow_end_overrun === true,
@@ -583,8 +586,14 @@ async function memberBookingSettings(supabase: SupabaseClient, member: any): Pro
   return {settings: {...settings, ...(tierDays > 0 ? {max_advance_days:tierDays} : {}), ...(privileges.minOnlineBookingDays != null ? {min_advance_days:Number(privileges.minOnlineBookingDays)} : {})}, privileges};
 }
 
+function memberBookingToday(settings: any): string {
+  const civil = taipeiDate();
+  return settings?.technician_hours_enabled === true
+    ? civil : currentBusinessDate(civil, taipeiMinutes(), settings.work_start_time, settings.work_end_time);
+}
+
 function assertBookingDateWindow(date: string, settings: any): void {
-  const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
+  const today = memberBookingToday(settings);
   const earliestBookingDate = addDays(today, Number(settings?.min_advance_days || 0));
   const maxAdvanceDays = Number(settings?.max_advance_days || 0);
   const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
@@ -597,9 +606,12 @@ function assertOriginalBookingOnlineEditable(original: any, settings: any): void
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約目前無法修改。");
   }
-  const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
+  // An existing legacy reservation retains its original commercial day.
+  const today = original.roster_civil_date === true ? taipeiDate()
+    : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
   const earliest = addDays(today, Number(settings.min_advance_days || 0));
-  const startsAt = Date.parse(String(original.start_at || ''));
+  const startsAt = Date.parse(original.roster_civil_date === true || settings.technician_hours_enabled === true
+    ? localTimestamp(original.start_at) : String(original.start_at || ''));
   if (String(original.booking_date || '') < earliest || !Number.isFinite(startsAt) || startsAt <= Date.now()) {
     throw new ApiError(409, "BOOKING_ONSITE_EDIT_REQUIRED",
       String(settings.onsite_edit_message || '此預約已超過線上可修改時間，請至現場洽詢修改預約。'));
@@ -684,7 +696,6 @@ async function normalizeRequestedItems(supabase: SupabaseClient, body: Json): Pr
   return normalized;
 }
 
-// The legacy single-person route can only book an unassigned technician.
 // Still require a verified booking gender when the chosen item has a policy.
 function assertMemberItemGender(items: RequestedItem[], member:any) {
   if (items.some(item => item.serviceId !== STORE_SERVICE_ID && item.service.female_requires_female_technician === true)
@@ -701,16 +712,38 @@ function totalAmount(items: RequestedItem[]): number {
   return items.reduce((sum, item) => sum + Number(item.service.price_amount || 0) * item.quantity, 0);
 }
 
+function legacyRosterParticipant(items: RequestedItem[], settings: any, member: any) {
+  const visible = items.filter(item => item.serviceId !== STORE_SERVICE_ID);
+  if (!visible.length || items.some(item => item.serviceId === STORE_SERVICE_ID && item.quantity !== 1)) {
+    throw new ApiError(400, "INVALID_BOOKING_ITEMS", "請至少選擇一個預約項目；店內服務由系統自動加入。");
+  }
+  const technicianId = settings.require_primary_technician === false ? null : settings.primary_technician_id;
+  if (settings.require_primary_technician !== false && !technicianId) {
+    throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
+  }
+  const salutation = String(member?.salutation || "").toLowerCase();
+  return { technicianId, gender: salutation === "mr" ? "male" : salutation === "ms" ? "female" : "",
+    items: visible.map(({serviceId, quantity}) => ({serviceId, quantity})) };
+}
+
 async function generateSlots(supabase: SupabaseClient, body: Json, member: any): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
   assertMemberItemGender(items, member);
   const { settings } = await memberBookingSettings(supabase, member);
+  const useRoster = Boolean(member && settings.technician_hours_enabled === true);
+  if (useRoster && !items.some(item => item.serviceId === STORE_SERVICE_ID)) {
+    const store = await supabase.from("booking_services").select("*").eq("id", STORE_SERVICE_ID).maybeSingle();
+    if (store.error) throw mapDatabaseError(store.error);
+    if (!store.data?.is_active) throw new ApiError(409, "BOOKING_SERVICE_DISABLED", "店內服務目前未開放。");
+    items.push({serviceId: STORE_SERVICE_ID, quantity: 1, service: store.data});
+  }
   const duration = totalDuration(items);
   const storeServiceMinutes = Number(items.find((item) => item.serviceId === STORE_SERVICE_ID)?.service?.duration_minutes ?? 0);
   if (duration < 1 || duration > 1440) throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約服務總時間不正確。");
 
-  const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
+  const today = useRoster ? memberBookingToday(settings)
+    : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
   const earliestBookingDate = addDays(today, Number(settings.min_advance_days || 0));
   const maxAdvanceDays = Number(settings.max_advance_days || 0);
   const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : "";
@@ -748,6 +781,18 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
     if (!owned.data || !["pending", "confirmed"].includes(owned.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
   const slotBufferMinutes = member ? Number(settings.slot_buffer_minutes ?? 0) : 0; // Admin phone availability stays unchanged.
+  if (useRoster) {
+    const one = legacyRosterParticipant(items, settings, member);
+    const active = await supabase.from("booking_technicians").select("id,gender,allowed_service_ids").eq("is_active", true);
+    if (active.error) throw mapDatabaseError(active.error);
+    const slots = await readBookingRosterSlots(supabase, {
+      cfg: settings, duration, primaryId: one.technicianId, activeTechnicians: active.data || [],
+      staffParticipants: [{...one, durationMinutes: duration - storeServiceMinutes,
+        services: items.filter(item => item.serviceId !== STORE_SERVICE_ID).map(item => item.service)}],
+    }, date, excludedId, slotBufferMinutes, SLOT_START_INTERVAL_MINUTES, ApiError, mapDatabaseError);
+    return { serverNow:new Date().toISOString(), settings:settingsClient(settings), totalDurationMinutes:duration,
+      storeServiceMinutes, totalAmount:totalAmount(items), earliestBookingDate, latestBookingDate:latestBookingDate || null, slots };
+  }
   const occupiedPaddingDays = occupiedDatePaddingDays(slotBufferMinutes);
   const bookings = await supabase.from("bookings")
     .select("id,start_at,end_at")
@@ -884,7 +929,8 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
   if(target) bookingRows.set(target.id, target);
   return {
     serverNow: new Date().toISOString(),
-    today: currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
+    today: settings.technician_hours_enabled === true ? taipeiDate()
+      : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
     settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
       usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
     services: services.map(serviceClient),
@@ -909,12 +955,14 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
 
-  const created = await supabase.rpc("create_booking_bundle_with_benefits_reminder", {
+  const useRoster = settings.technician_hours_enabled === true;
+  const created = await supabase.rpc(useRoster ? "create_group_booking_with_benefits_reminder_v2" : "create_booking_bundle_with_benefits_reminder", {
     p_request_id: requestId,
     p_member_id: member.id,
     p_booking_date: bookingDate,
     p_start_time: `${startTime}:00`,
-    p_items: rpcItems,
+    ...(useRoster ? {p_participants:[legacyRosterParticipant(items, settings, member)], p_contact_source:"member",
+      p_contact_surname:null, p_contact_salutation:null, p_contact_phone:null} : {p_items:rpcItems}),
     p_member_note: memberNote,
     p_benefits: benefits,
     p_reminder_enabled: reminder.enabled,
@@ -945,21 +993,31 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   assertBookingDateWindow(bookingDate, settings);
   // Never authorize modification solely because the newly selected date is valid:
   // the original appointment must still be within its own online edit window.
-  const original = await supabase.from("bookings")
-    .select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at")
+  const originalQuery = supabase.from("bookings");
+  const original = await (settings.technician_hours_enabled === true
+    ? originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date,party_size,service_recipient_member_id,contact_source")
+    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date"))
     .eq("id", bookingId).eq("member_id", member.id).maybeSingle();
   if (original.error) throw mapDatabaseError(original.error);
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   assertOriginalBookingOnlineEditable(original.data, settings);
+  if (settings.technician_hours_enabled === true && (!("party_size" in original.data) || Number(original.data.party_size) !== 1
+      || !("service_recipient_member_id" in original.data) || original.data.service_recipient_member_id
+      || !("contact_source" in original.data) || original.data.contact_source !== "member")) {
+    throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約請從多人／好友預約頁面修改。");
+  }
   const items = await normalizeRequestedItems(supabase, body);
   assertMemberItemGender(items, member);
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
-  const result = await supabase.rpc("update_booking_bundle_with_benefits_reminder", {
+  const useRoster = settings.technician_hours_enabled === true;
+  const result = await supabase.rpc(useRoster ? "update_group_booking_with_benefits_reminder_v2" : "update_booking_bundle_with_benefits_reminder", {
     p_booking_id: bookingId, p_member_id: member.id,
     p_expected_updated_at: expectedUpdatedAt, p_request_id: requestId,
     p_booking_date: bookingDate, p_start_time: `${normalizeTime(body.startTime)}:00`,
-    p_items: items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity })),
+    ...(useRoster ? {p_participants:[legacyRosterParticipant(items, settings, member)], p_contact_source:"member",
+      p_contact_surname:null, p_contact_salutation:null, p_contact_phone:null} :
+      {p_items:items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }))}),
     p_member_note: asText(body.memberNote, 500), p_actor: identity.lineUserId,
     p_benefits: benefits,
     p_reminder_enabled: reminder.enabled,

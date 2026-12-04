@@ -1,5 +1,5 @@
 const {test,expect}=require('playwright/test');
-const {startFixture}=require('./admin-fixture.cjs');
+const {startFixture,fixture}=require('./admin-fixture.cjs');
 let host;
 test.beforeAll(async()=>{host=await startFixture();});
 test.afterAll(async()=>{await host.close();});
@@ -244,4 +244,34 @@ test('unified membership tier editor retains correct columns after ui-polish.css
     expect(layout.cardsInViewport,'tier card overflow at '+width+'px').toBe(true);
   }
   expect(host.sessions.get(info.testId).unexpected).toEqual([]);
+});
+
+
+test('roster mode hides obsolete shop hours and retains slot settings',async({page},info)=>{
+  const synthetic=fixture();
+  synthetic.settings.technicianHoursEnabled=true;
+  host.sessions.set(info.testId,synthetic);
+  await page.setViewportSize({width:320,height:900});
+  await page.route('https://**',route=>route.abort());
+  await page.goto(host.base+'/admin/?run='+info.testId);
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.locator('#bookingTab').click();
+  await page.locator('#bookingAdminSettingsSubtab').click();
+  for (const id of ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes']) {
+    await expect(page.locator('#'+id)).toBeHidden();
+  }
+  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('依主要技師班表');
+  const interval=page.locator('#bookingAdminSlotInterval');
+  await interval.fill('15');
+  await page.locator('#bookingAdminSaveSettingsButton').click();
+  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('已儲存');
+  const latest=synthetic.calls.findLast(entry=>entry.action==='admin.booking.settings.save').payload;
+  expect(latest.slotIntervalMinutes).toBe(15);
+  for (const key of ['workStartTime','workEndTime','maxEndOverrunMinutes']) expect(latest).not.toHaveProperty(key);
+  expect(synthetic.settings.workStartTime).toBe('09:00');
+  await page.reload();
+  await page.locator('#bookingTab').click();
+  await page.locator('#bookingAdminSettingsSubtab').click();
+  await expect(interval).toHaveValue('15');
+  await expect(page.locator('#bookingAdminStartTime')).toBeHidden();
 });

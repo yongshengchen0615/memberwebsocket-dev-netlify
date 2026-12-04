@@ -1,0 +1,431 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {PGlite}=require('@electric-sql/pglite');
+const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/',name),'utf8');
+
+test('private PostgreSQL roster matching preserves named staff and the Taipei shift grid',async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec('create schema platform_private; create role anon; create role authenticated;');
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261204204000_booking_roster_matching_primitives.sql'),'utf8'));
+  const result=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
+  const who=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const [a,b,c]=[1,2,3].map(who);
+  const match=x=>result('select platform_private.booking_roster_match($1::jsonb) v',[JSON.stringify(x)]);
+  assert.deepEqual(await match([[a,b],[a]]),[b,a]);
+  assert.deepEqual(await match([[a,b],[b,c],[a]]),[b,c,a]);
+  assert.equal(await match([[a],[a]]),null);
+  assert.equal(await match([[a],[]]),null);
+  assert.equal(await match([[null]]),null);
+  assert.equal(await match({0:[a]}),null);
+  const grid=(time,open='18:10',close='02:00',step=30)=>result(
+   'select platform_private.booking_roster_start_on_grid($1::timestamp,$2::time,$3::time,$4) v',
+   ['2026-12-05T'+time,open,close,step]);
+  assert.equal(await grid('00:10'),true);
+  assert.equal(await grid('00:00'),false);
+  assert.equal(await grid('02:00'),false);
+  assert.equal(await grid('18:10'),true);
+  assert.equal(await grid('18:10:01'),false);
+  assert.equal(await grid('18:10','18:10','02:00',0),false);
+  assert.equal(await grid('18:10','18:10','18:10'),false);
+  assert.equal(await result("select has_function_privilege('authenticated','platform_private.booking_roster_match(jsonb)','execute') v"),false);
+ } finally {await db.close();}
+});
+
+test('candidate SQL selects actual evening staff without trusting the old shop window and excludes leave and existing reservations',async()=>{
+ const db=new PGlite();
+ try {
+  const tenant='10000000-0000-4000-8000-000000000010';
+  const other='10000000-0000-4000-8000-000000000011';
+  const a='10000000-0000-4000-8000-000000000020',b='10000000-0000-4000-8000-000000000021';
+  const svc='10000000-0000-4000-8000-000000000030';
+  const booked='10000000-0000-4000-8000-000000000040';
+  const s='business_'+tenant.replaceAll('-','');
+  const shifts=migration('20261204161000_technician_line_portal.sql').match(
+   /create function platform_private\.technician_shift_contains[\s\S]+?\$fn\$;/)[0];
+  await db.exec(`
+   create schema platform_private; create schema ${s}; create role anon; create role authenticated; create role service_role;
+   create table platform_private.tenants (id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz);
+   create table platform_private.technician_schedules (tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_vacations (tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create table ${s}.booking_settings (id int, work_start_time time,work_end_time time,slot_interval_minutes int,require_primary_technician bool,primary_technician_id uuid,max_party_size int);
+   create table ${s}.booking_services (id uuid, duration_minutes int,is_active bool,female_requires_female_technician bool);
+   create table ${s}.booking_technicians (id uuid, gender text, allowed_service_ids uuid[], is_active bool);
+   create table ${s}.bookings (id uuid,technician_id uuid,party_size int,status text,start_at timestamp,end_at timestamp,request_id text);
+   create table ${s}.booking_participant_reservations (booking_id uuid,technician_id uuid,is_active bool,start_at timestamp,end_at timestamp);
+   insert into platform_private.tenants values ('${tenant}','${s}','active','{"booking":true}',null);
+   insert into ${s}.booking_settings values (1,'10:00','18:00',30,false,'${a}',4);
+   insert into ${s}.booking_services values ('${svc}',60,true,true);
+   insert into ${s}.booking_technicians values ('${a}','male',null,true),('${b}','female',null,true);
+   insert into platform_private.technician_schedules values
+     ('${tenant}','${a}','19:00','22:00',null),('${tenant}','${b}','19:00','22:00',null);
+  `);
+  await db.exec(shifts);
+  await db.exec(migration('20261204204000_booking_roster_matching_primitives.sql'));
+  await db.exec(migration('20261204204100_booking_roster_candidate_plan.sql'));
+  await db.exec(migration('20261204204500_booking_roster_phone_clock.sql'));
+  await db.exec(migration('20261204204300_booking_roster_lock_plan.sql'));
+  const p=(gender,technicianId=null)=>({gender,technicianId,items:[{serviceId:svc,quantity:1}]});
+  const plan=async (participants,date='2026-12-05T19:00',excluded=null,buffer=0,id=tenant,staff=null)=>(await db.query(
+   'select platform_private.booking_roster_candidate_plan($1,$2,$3,$4,$5,$6) v',
+   [id,date,JSON.stringify(participants),excluded,buffer,staff])).rows[0].v;
+  const locked=async (participants,excluded=null,id=tenant)=>(await db.query(
+   "select platform_private.booking_roster_lock_plan($1,'2026-12-05T19:00',$2,$3) v",
+   [id,JSON.stringify(participants),excluded])).rows[0].v;
+  assert.deepEqual(await plan([p('male'),p('female')]),[a,b]);
+  assert.deepEqual(await locked([p('male'),p('female')]),[a,b]);
+  assert.equal(await plan([p('female')],'2026-12-05T19:00',null,0,tenant,[a]),null);
+  await db.exec(`update ${s}.booking_services set is_active=false where id='${svc}'`);
+  const saved=[{...p('female',b),items:[{serviceId:svc,quantity:1,unitDurationMinutes:60}]}];
+  assert.equal(await plan(saved),null);
+  assert.deepEqual((await db.query(
+    "select platform_private.booking_roster_candidate_plan($1,'2026-12-05T19:00',$2,null,0,null,true,0) v",
+    [tenant,JSON.stringify(saved)])).rows[0].v,[b]);
+  await db.exec(`update ${s}.booking_services set is_active=true where id='${svc}'`);
+  assert.deepEqual(await plan([p('female')],'2026-12-05T19:00',null,0,tenant,[b]),[b]);
+  assert.equal((await db.query("select has_function_privilege('service_role','platform_private.booking_roster_lock_plan(uuid,timestamp,jsonb,uuid,boolean,integer)','execute') v")).rows[0].v,false);
+  await assert.rejects(locked([p('male')],null,other),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  assert.equal(await plan([p('female'),p('female')]),null);
+  assert.equal(await plan([p('female',a)]),null);
+  assert.equal(await plan([p('male')],'2026-12-05T19:10'),null);
+  assert.equal(await plan([p('male')],'2026-12-05T21:30'),null);
+  assert.equal(await plan([p('male')],'2026-12-05T15:00'),null);
+  assert.equal(await plan([p('male')],'2026-12-05T19:00',null,0,other),null);
+  await db.exec(`insert into ${s}.bookings values
+    ('${booked}','${b}',1,'confirmed','2026-12-05T20:00','2026-12-05T21:00','BOOK-test')`);
+  assert.deepEqual(await plan([p('female')]),[b]);
+  await db.exec(`update ${s}.bookings set end_at='2026-12-05T21:30';
+    insert into ${s}.booking_participant_reservations values ('${booked}','${b}',true,'2026-12-05T20:00','2026-12-05T21:00');`);
+  assert.equal(await plan([p('female',b)],'2026-12-05T21:00'),null);
+  const fullHeader=(await db.query(
+    "select platform_private.booking_roster_candidate_plan($1,'2026-12-05T19:00',$2,null,0,null,false,30) v",
+    [tenant,JSON.stringify([p('female',b)])])).rows[0].v;
+  assert.equal(fullHeader,null);
+  await db.exec(`delete from ${s}.booking_participant_reservations`);
+  assert.equal(await plan([p('female')],'2026-12-05T19:00',null,10),null);
+  assert.deepEqual(await plan([p('female')],'2026-12-05T19:00',booked,10),[b]);
+  await db.exec(`alter table ${s}.booking_settings add column slot_buffer_minutes int not null default 10;`);
+  await assert.rejects(locked([p('female')]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  assert.deepEqual(await locked([p('female')],booked),[b]);
+  await db.exec(`update ${s}.bookings set request_id='PHONE-test',technician_id=null`);
+  assert.deepEqual(await plan([p('male')]),[a]);
+  await assert.rejects(locked([p('male')]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await db.exec(`delete from ${s}.bookings`);
+  await db.exec(`insert into platform_private.technician_vacations values ('${tenant}','${b}','2026-12-05','2026-12-05',null)`);
+  assert.equal(await plan([p('female')]),null);
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
+  assert.equal(await plan([p('male')]),null);
+  assert.deepEqual(await plan([p('male',a)]),[a]);
+ } finally {await db.close();}
+});
+
+test('date-card roster hints use the same civil date as evening and overnight slots',async()=>{
+ const db=new PGlite();
+ try {
+  const tenant='10000000-0000-4000-8000-000000000010';
+  const s='business_'+tenant.replaceAll('-','');
+  const a='10000000-0000-4000-8000-000000000020',b='10000000-0000-4000-8000-000000000021';
+  await db.exec(`
+   create schema platform_private; create schema ${s};
+   create role anon; create role authenticated; create role service_role;
+   create table platform_private.tenants(id uuid, runtime_schema text, status text, features jsonb, expires_at timestamptz,owner_line_user_id text);
+   create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+   create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text);
+   create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create table ${s}.booking_settings(id int,work_start_time time,work_end_time time,require_primary_technician bool);
+   create table ${s}.booking_technicians(id uuid,name text,sort_order int,is_active bool);
+   create function public.platform_booking_technician_leave_calendar(uuid,date,date)
+    returns jsonb language sql as 'select ''[]''::jsonb';
+   insert into platform_private.tenants values ('${tenant}','${s}','active','{"booking":true}',null,'owner');
+   insert into platform_private.admin_qualifications values ('owner','approved');
+   insert into platform_private.technician_applications values ('${tenant}','${a}','approved'),('${tenant}','${b}','approved');
+   insert into ${s}.booking_settings values (1,'10:00','18:00',false);
+   insert into ${s}.booking_technicians values ('${a}','Evening',1,true),('${b}','No shift',2,true);
+   insert into platform_private.technician_schedules values ('${tenant}','${a}','19:00','02:00',null);
+   insert into platform_private.technician_vacations values ('${tenant}','${a}','2026-12-06','2026-12-06',null);
+  `);
+  const names=async()=>(await db.query(
+   "select public.platform_member_booking_date_technicians($1,'2026-12-05','2026-12-07')->'available' v",[tenant])).rows[0].v;
+  await db.exec(migration('20261204204200_booking_roster_civil_date_cards.sql'));
+  assert.deepEqual(await names(),{'2026-12-05':['No shift'],'2026-12-06':['No shift'],'2026-12-07':['No shift']});
+  await db.exec(`alter table ${s}.booking_settings add column technician_hours_enabled boolean not null default false;`);
+  assert.deepEqual(await names(),{'2026-12-05':['No shift'],'2026-12-06':['No shift'],'2026-12-07':['No shift']});
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=true;`);
+  assert.deepEqual(await names(),{'2026-12-05':['Evening'],'2026-12-07':['Evening']});
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=true;`);
+  assert.deepEqual(await names(),{});
+ } finally {await db.close();}
+});
+
+test('booking writes can mark civil midnight without rewriting legacy start dates',async()=>{
+ const db=new PGlite();
+ try {
+  const tenant='10000000-0000-4000-8000-000000000010';
+  const s='business_'+tenant.replaceAll('-','');
+  await db.exec(`
+    create schema platform_private; create schema ${s};
+    create role anon; create role authenticated; create role service_role;
+    create table platform_private.tenants(id uuid,runtime_schema text);
+    create table public.booking_settings(id int);
+    insert into platform_private.tenants values ('${tenant}','${s}');
+    create function public.platform_provision_business(uuid) returns void language plpgsql as $$begin end$$;
+    create table ${s}.booking_settings (id int,work_start_time time,work_end_time time);
+    insert into ${s}.booking_settings values (1,'18:00','02:00');
+    create table ${s}.bookings(id int,booking_date date,start_time time,starts_next_day boolean default false,
+      start_at timestamp generated always as (booking_date + start_time + case when starts_next_day then interval '1 day' else interval '0 days' end) stored);
+    insert into ${s}.bookings(id,booking_date,start_time,starts_next_day) values (1,'2026-12-04','01:00',true);
+    create function ${s}.set_booking_start_day() returns trigger language plpgsql as $$begin return new;end$$;
+    create trigger set_booking_start_day before insert or update of booking_date,start_time on ${s}.bookings
+      for each row execute function ${s}.set_booking_start_day();
+    create function ${s}.enforce_booking_advance_window() returns trigger language plpgsql as $$
+      declare v_today date; v_settings ${s}.booking_settings%rowtype;
+      begin
+      v_today:=${s}.booking_business_date(
+      clock_timestamp() AT TIME ZONE 'Asia/Taipei',
+      v_settings.work_start_time,v_settings.work_end_time);
+      return new;
+      end$$;
+  `);
+  await db.exec(migration('20261204204400_booking_roster_civil_clock.sql'));
+  assert.equal((await db.query(`select technician_hours_enabled v from ${s}.booking_settings`)).rows[0].v,false);
+  await db.exec(`
+   insert into ${s}.bookings(id,booking_date,start_time,roster_civil_date)
+    values (2,'2026-12-04','00:30',true),(3,'2026-12-04','00:30',false);
+   update ${s}.booking_settings set work_end_time='22:00';
+   update ${s}.bookings set booking_date=booking_date where id=1;
+  `);
+  const results=await db.query(`select start_at::text s from ${s}.bookings order by id`);
+  assert.deepEqual(results.rows.map(r=>r.s),['2026-12-05 01:00:00','2026-12-04 00:30:00','2026-12-05 00:30:00']);
+  const guards=await db.query("select has_function_privilege('service_role','public.platform_provision_business_before_roster_civil_clock(uuid)','execute') v");
+  assert.equal(guards.rows[0].v,false);
+  await db.query("select public.platform_provision_business($1)",[tenant]);
+ } finally {await db.close();}
+});
+
+test('phone occupancy compares the real local date of roster bookings across midnight',async()=>{
+ const db=new PGlite();
+ const t='10000000-0000-4000-8000-000000000010',s='business_'+t.replaceAll('-','');
+ try {
+  await db.exec(`create schema platform_private;create schema ${s};create role anon;create role authenticated;create role service_role;
+    create table platform_private.tenants(id uuid,runtime_schema text);
+    insert into platform_private.tenants values ('${t}','${s}');
+    create table ${s}.booking_settings(id int,work_start_time time,work_end_time time,technician_hours_enabled boolean);
+    insert into ${s}.booking_settings values (1,'18:00','02:00',true);
+    create table ${s}.bookings(id int, status text,request_id text,booking_date date,start_time time,total_duration_minutes int,
+      start_at timestamp,end_at timestamp,roster_civil_date bool not null default false);
+    create function ${s}.booking_slot_start_at(date,time,time,time) returns timestamp language sql as $$
+      select $1+$2+case when $4<$3 and $2<$4 then interval '1 day' else interval '0 days' end
+    $$;
+    insert into ${s}.bookings values
+      (1,'confirmed','PHONE-fixture','2030-01-04','00:15',45,'2030-01-05 00:15','2030-01-05 01:00',false);
+  `);
+  const old=migration('20261029194400_admin_phone_overlapping_booking.sql')
+    .match(/create or replace function public\.booking_guard_phone_time_conflict\(\)[\s\S]+?\$guard\$;/)[0];
+  await db.exec(old.replaceAll('public.',s+'.'));
+  await db.exec(migration('20261204204500_booking_roster_phone_clock.sql'));
+  await db.query('select platform_private.install_booking_roster_phone_clock($1,$2)',[t,s]);
+  await db.exec(`create trigger enforce_phone before insert or update on ${s}.bookings for each row execute function ${s}.booking_guard_phone_time_conflict();`);
+  const write=(id,request,date,start,end,hours)=>db.query(`insert into ${s}.bookings values
+    ($1,'pending',$2,$3,$4,30,$5,$6,$7)`,[id,request,date,start.slice(11),start,end,hours]);
+  await assert.rejects(write(2,'BOOK-new','2030-01-05','2030-01-05T00:30','2030-01-05T01:00',true),/BOOKING_SLOT_TAKEN/);
+  await write(3,'BOOK-new2','2030-01-05','2030-01-05T01:00','2030-01-05T01:30',true);
+  await assert.rejects(write(4,'PHONE-new','2030-01-04','2030-01-05T01:00','2030-01-05T01:30',false),/PHONE_BOOKING_CONFLICT/);
+  await assert.rejects(db.query("select platform_private.booking_roster_lock_local_dates($1,'2030-01-01','2030-01-10',0)",[t]),/INVALID_BOOKING_SLOT/);
+  assert.equal((await db.query("select has_function_privilege('service_role','platform_private.booking_roster_lock_local_dates(uuid,timestamp,timestamp,integer)','execute') as v")).rows[0].v,false);
+ } finally {await db.close();}
+});
+
+test('private group clock variants use the living tenant contract without changing the legacy RPC',async()=>{
+ const h=await require('./business-runtime-fixture.cjs')();
+ try {
+  const t=await h.approve('U'+'8'.repeat(32),'roster-clock-fixture'), s=t.runtime_schema;
+  const query=(sql,args=[])=>h.db.query(sql,args);
+  const one=async(sql,args=[]) => (await query(sql,args)).rows[0];
+  await h.db.exec(`alter table ${s}.bookings add column roster_civil_date boolean not null default false`);
+  await h.db.exec(migration('20261204204600_booking_roster_internal_base_writers.sql'));
+  await query('select platform_private.install_booking_roster_internal_base_writers($1,$2)',[t.id,s]);
+  const tech=(await one(`insert into ${s}.booking_technicians(name) values('技師') returning id`)).id;
+  await query(`update ${s}.booking_settings set primary_technician_id=$1,work_start_time='09:00',work_end_time='18:00'`,[tech]);
+  const user='U'+'9'.repeat(32);
+  const mid=(await one(`insert into ${s}.members(line_user_id,member_code) values($1,'ROSTER-MEMBER') returning id`,[user])).id;
+  const terms=(await one(`insert into ${s}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+    values('v1','測試條款','同意','active',now(),$1,$1) returning id`,[t.owner_line_user_id])).id;
+  const consent=await one(`select ${s}.accept_membership_terms($1,$2,'v1',true,'1990-01-01','+886912345678','測試','mr') joined`,[user,terms]);
+  assert.equal(consent.joined,true);
+  await query(`insert into ${s}.booking_service_types(name) values('技師項目')`);
+  const service=(await one(`insert into ${s}.booking_services(title,created_by,service_type) values('項目',$1,'技師項目') returning id`,[t.owner_line_user_id])).id;
+  const parts=JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]}]);
+  const date=(await one("select ((now() at time zone 'Asia/Taipei')::date+2)::text date")).date;
+  const create=(name,key,time)=>one(`select b.id,b.start_at::text,b.updated_at,b.roster_civil_date from ${s}.${name}($1,$2,$3,$4,$5,$6) b`,[key,mid,date,time,tech,parts]);
+  await assert.rejects(create('create_group_booking_request','BOOK-legacy-closed','20:30'),/INVALID_BOOKING_SLOT/);
+  const b=await create('create_group_booking_roster_base','BOOK-roster-create','20:30');
+  assert.equal(b.start_at,date+' 20:30:00');
+  assert.equal(b.roster_civil_date,true);
+  const update=()=>one(`select b.id,b.start_at::text,b.roster_civil_date
+    from ${s}.update_group_booking_roster_base($1,$2,$3,$4,$5,$6,$7,$8,$9) b`,
+   [b.id,b.updated_at,user,'BOOK-roster-update',mid,date,'21:00',tech,parts]);
+  assert.deepEqual(await update(),{id:b.id,start_at:date+' 21:00:00',roster_civil_date:true});
+  assert.deepEqual(await update(),{id:b.id,start_at:date+' 21:00:00',roster_civil_date:true});
+  await h.db.exec(migration('20261204204700_booking_roster_reservation_persistence.sql'));
+  const reserve=(booking,selections,plan)=>query('select platform_private.booking_roster_persist_assignments($1,$2,$3,$4)',[t.id,booking,selections,plan]);
+  await reserve(b.id,parts,[tech]);
+  const reserved=await one(`select p.technician_id selected,r.technician_id allocated,r.start_at::text starts
+    from ${s}.booking_participant_reservations r join ${s}.booking_participants p on p.id=r.participant_id
+    where r.booking_id=$1`,[b.id]);
+  assert.deepEqual(reserved,{selected:tech,allocated:tech,starts:date+' 21:00:00'});
+  await query(`update ${s}.booking_settings set require_primary_technician=false`);
+  const unspecified=JSON.stringify([{items:[{serviceId:service,quantity:1}]}]);
+  const flexible=await one(`select b.id from ${s}.create_group_booking_roster_base('BOOK-flexible',$1,$2,'22:30',null,$3) b`,[mid,date,unspecified]);
+  await reserve(flexible.id,unspecified,[tech]);
+  assert.deepEqual(await one(`select p.technician_id selected,r.technician_id allocated from ${s}.booking_participants p
+    join ${s}.booking_participant_reservations r on r.participant_id=p.id where p.booking_id=$1`,[flexible.id]),
+    {selected:null,allocated:tech});
+  await assert.rejects(reserve(flexible.id,parts,['10000000-0000-4000-8000-000000000001']),/INVALID_BOOKING_RESERVATION/);
+  assert.equal((await one("select has_function_privilege('service_role','platform_private.booking_roster_persist_assignments(uuid,uuid,jsonb,uuid[])','execute') p")).p,false);
+  // Exercise the composition against the tenant tables, not a mocked RPC.
+  await h.db.exec(`
+    alter table ${s}.booking_services add column female_requires_female_technician boolean not null default false;
+    alter table ${s}.booking_technicians add column gender text not null default 'unspecified';
+    alter table ${s}.booking_technicians add column allowed_service_ids uuid[];
+    alter table ${s}.booking_participants add column gender text, add column member_note text not null default '';
+    alter table ${s}.booking_settings add column technician_hours_enabled boolean not null default false;
+    create table platform_private.technician_schedules (tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+    create table platform_private.technician_vacations (tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+  `);
+  const next=(await one('select $1::date+1 as day',[date])).day;
+  await query("insert into platform_private.technician_schedules values($1,$2,'19:00','23:30',null)",[t.id,tech]);
+  await h.db.exec(migration('20261204161000_technician_line_portal.sql').match(
+   /create function platform_private\.technician_shift_contains[\s\S]+?\$fn\$;/)[0]);
+  for (const file of [
+    '20261204204000_booking_roster_matching_primitives.sql',
+    '20261204204100_booking_roster_candidate_plan.sql',
+    '20261204204500_booking_roster_phone_clock.sql',
+    '20261204204300_booking_roster_lock_plan.sql',
+    '20261204204800_booking_roster_atomic_writers.sql',
+    '20261204204900_booking_roster_benefit_bridge.sql',
+    '20261204205000_booking_roster_admin_replan.sql',
+    '20261204205100_booking_roster_admin_edit_bridge.sql',
+  ]) await h.db.exec(migration(file));
+  await query('select platform_private.install_booking_roster_atomic_writers($1,$2)',[t.id,s]);
+  const atomic=(key,time,owner=mid,items=unspecified)=>one(`select b.id,b.start_at::text,b.updated_at,b.technician_id
+    from ${s}.create_group_booking_roster_atomic($1,$2,$3,$4,null,$5) b`,[key,owner,next,time,items]);
+  await assert.rejects(atomic('BOOK-atomic-disabled','20:00'),/BOOKING_ROSTER_DISABLED/);
+  await query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  const annotated=JSON.stringify([{gender:'female',memberNote:' 測試備註 ',items:[{serviceId:service,quantity:1}]}]);
+  const held=await atomic('BOOK-atomic-first','20:00',mid,annotated);
+  assert.deepEqual(await one(`select gender,member_note from ${s}.booking_participants where booking_id=$1`,[held.id]),
+    {gender:'female',member_note:'測試備註'});
+  assert.equal(held.technician_id,null);
+  assert.equal(await atomic('BOOK-atomic-first','00:00').then(x=>x.id),held.id);
+  const other='10000000-0000-4000-8000-000000000009';
+  await assert.rejects(atomic('BOOK-atomic-first','20:00',other),/REQUEST_ID_CONFLICT/);
+  await assert.rejects(atomic('BOOK-atomic-second','20:00'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  const move=(expected,owner=mid,key='BOOK-atomic-move')=>one(`select b.id,b.start_at::text,b.updated_at
+    from ${s}.update_group_booking_roster_atomic($1,$2,$3,$4,$5,$6,'21:30',null,$7) b`,
+    [held.id,expected,user,key,owner,next,unspecified]);
+  await assert.rejects(move(held.updated_at,other),/BOOKING_NOT_EDITABLE/);
+  await assert.rejects(move('2001-01-01'),/BOOKING_CONFLICT/);
+  const moved=await move(held.updated_at);
+  assert.match(moved.start_at,/ 21:30:00$/);
+  assert.deepEqual(await move(held.updated_at),moved);
+  assert.equal((await one(`select r.start_at::text from ${s}.booking_participant_reservations r where r.booking_id=$1 and r.is_active`,[held.id])).start_at,moved.start_at);
+  assert.ok(await atomic('BOOK-atomic-after-move','20:00'));
+  await h.db.exec(`alter table ${s}.bookings add column reminder_enabled boolean not null default false,
+    add column reminder_time time not null default '18:00'`);
+  for(const name of ['create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2','create_friend_booking_with_reminder']){
+   const sql=migration('20261031090000_member_booking_reminder_choice.sql').match(
+    new RegExp('create or replace function public[.]'+name+'[(][\\s\\S]+?end [$]reminder_wrapper[$];'))[0];
+   await h.db.exec(sql.replaceAll('public.',s+'.'));
+  }
+  await query('select platform_private.install_booking_roster_benefit_bridge($1,$2)',[t.id,s]);
+  const memberBooking=(key,slot,benefits='[]',reminder=true)=>one(`select b.id,b.start_at::text,b.reminder_enabled,b.updated_at
+    from ${s}.create_group_booking_with_benefits_reminder_v2($1,$2,$3,$4,$5,'','member',null,null,null,$6,$7,'18:00') b`,
+    [key,mid,next,slot,parts,benefits,reminder]);
+  await assert.rejects(memberBooking('BOOK-roster-benefit','19:00','{}'),/INVALID_BOOKING_BENEFITS/);
+  assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-roster-benefit'`)).n,0);
+  const wrapped=await memberBooking('BOOK-roster-benefit','19:00');
+  assert.equal(wrapped.reminder_enabled,true);
+  assert.match(wrapped.start_at,/ 19:00:00$/);
+  assert.deepEqual(await memberBooking('BOOK-roster-benefit','19:00'),wrapped);
+  await assert.rejects(memberBooking('BOOK-roster-benefit','19:00','[]',false),/REQUEST_ID_CONFLICT/);
+  const wrappedMove=await one(`select b.id,b.start_at::text,b.reminder_enabled from ${s}.update_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,'BOOK-roster-move-benefit',$4,$5,'22:30',$6,'','member',null,null,null,'[]',false,'18:00') b`,
+    [wrapped.id,wrapped.updated_at,user,mid,next,unspecified]);
+  assert.deepEqual(wrappedMove,{id:wrapped.id,start_at:moved.start_at.replace('21:30','22:30'),reminder_enabled:false});
+
+  const friendUser='U'+'7'.repeat(32);
+  const friend=(await one(`insert into ${s}.members(line_user_id,member_code)
+    values($1,'ROSTER-FRIEND') returning id`,[friendUser])).id;
+  assert.equal((await one(`select ${s}.accept_membership_terms($1,$2,'v1',true,'1990-01-01','+886912345679','友人','ms') joined`,[friendUser,terms])).joined,true);
+  const makeFriendBooking=()=>one(`select b.id,b.member_id,b.service_recipient_member_id,b.reminder_enabled
+    from ${s}.create_friend_booking_with_reminder($1,'ROSTER-FRIEND','BOOK-roster-friend',$2,'19:00',$3,
+      '','member',null,null,null,'[]',true,'18:00') b`,[user,next,parts]);
+  await assert.rejects(makeFriendBooking(),/FRIEND_ACCEPTED_REQUIRED/);
+  await query(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status)
+     values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted')`,[mid,friend]);
+  const friendBooking=await makeFriendBooking();
+  assert.equal(friendBooking.member_id,mid);
+  assert.equal(friendBooking.service_recipient_member_id,friend);
+  assert.equal(friendBooking.reminder_enabled,true);
+  assert.deepEqual(await makeFriendBooking(),friendBooking);
+  const replan=(kind, edits)=>one('select * from platform_private.booking_roster_admin_replan($1,$2,$3,$4)',
+    [t.id,friendBooking.id,kind,JSON.stringify(edits)]);
+  assert.deepEqual((await replan('technicians',[{position:1,technicianId:null}])).technician_plan,[tech]);
+  assert.deepEqual((await replan('items',[{position:1,items:[{serviceId:service,quantity:1}]}])).technician_plan,[tech]);
+  const frozen=await one(`select i.unit_duration_minutes as minutes from ${s}.booking_participant_items i
+     join ${s}.booking_participants p on p.id=i.participant_id where p.booking_id=$1`,[friendBooking.id]);
+  await query(`update ${s}.booking_services set duration_minutes=90 where id=$1`,[service]);
+  const grandfathered=await replan('technicians',[{position:1,technicianId:tech}]);
+  assert.deepEqual(grandfathered.technician_plan,[tech]);
+  assert.equal(grandfathered.selections[0].items[0].unitDurationMinutes,frozen.minutes);
+  await query(`update ${s}.booking_services set is_active=false where id=$1`,[service]);
+  assert.deepEqual((await replan('technicians',[{position:1,technicianId:tech}])).technician_plan,[tech]);
+  await assert.rejects(replan('items',[{position:1,items:[{serviceId:service,quantity:1}]}]),/BOOKING_SERVICE_DISABLED|BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await query(`update ${s}.booking_services set is_active=true where id=$1`,[service]);
+  await assert.rejects(replan('items',[{position:1,items:[{serviceId:service,quantity:1}]}]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await query(`update ${s}.booking_services set duration_minutes=$2 where id=$1`,[service,frozen.minutes]);
+  await assert.rejects(replan('technicians',[{position:2,technicianId:tech}]),/INVALID_BOOKING_PARTICIPANTS/);
+  await assert.rejects(replan('technicians',[{position:1,technicianId:other}]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  assert.equal((await one("select has_function_privilege('service_role','platform_private.booking_roster_admin_replan(uuid,uuid,text,jsonb)','execute') p")).p,false);
+  assert.deepEqual(await makeFriendBooking(),friendBooking);
+  // The October fixture predates the existing phone guard. Apply the real
+  // guard before asserting that the new provisioning wrapper composes it.
+  const phoneGuard=migration('20261029194400_admin_phone_overlapping_booking.sql')
+    .match(/create or replace function public\.booking_guard_phone_time_conflict\(\)[\s\S]+?\$guard\$;/)[0];
+  await h.db.exec(phoneGuard.replaceAll('public.',s+'.'));
+  await h.db.exec(migration('20261204205200_booking_roster_write_provisioning.sql'));
+  const wrapper=await one("select has_function_privilege('service_role','public.platform_provision_business_before_roster_writers(uuid)','execute') p");
+  assert.equal(wrapper.p,false);
+  assert.equal((await one(`select technician_hours_enabled from ${s}.booking_settings`)).technician_hours_enabled,true);
+  await query(`update ${s}.booking_settings set technician_hours_enabled=false`);
+  const legacy=await memberBooking('BOOK-legacy-unchanged','15:30', '[]', false);
+  const originalClock=await one(`select roster_civil_date from ${s}.bookings where id=$1`,[legacy.id]);
+  assert.equal(originalClock.roster_civil_date,false);
+  await assert.rejects(memberBooking('BOOK-legacy-cutoff','21:00','[]',false),/INVALID_BOOKING_SLOT/);
+  await query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+
+  const version=(await one(`select updated_at from ${s}.bookings where id=$1`,[friendBooking.id])).updated_at;
+  const adminWrite=(kind,actor,expected,edits)=>one(`select b.id,b.updated_at,b.technician_id
+    from ${s}.admin_update_booking_participant_${kind}_request($1,$2,$3,$4) b`,
+    [friendBooking.id,expected,actor,JSON.stringify(edits)]);
+  await assert.rejects(adminWrite('technicians',user,version,[{position:1,technicianId:null}]),/ADMIN_REQUIRED/);
+  await query(`update ${s}.booking_services set is_active=false where id=$1`,[service]);
+  const edited=await adminWrite('technicians',t.owner_line_user_id,version,[{position:1,technicianId:null}]);
+  await query(`update ${s}.booking_services set is_active=true where id=$1`,[service]);
+  assert.equal(edited.technician_id,null);
+  const heldAfterEdit=()=>one(`select p.technician_id selected,r.technician_id allocated
+    from ${s}.booking_participants p join ${s}.booking_participant_reservations r on r.participant_id=p.id
+    where p.booking_id=$1 and r.is_active`,[friendBooking.id]);
+  assert.deepEqual(await heldAfterEdit(),{selected:null,allocated:tech});
+  await adminWrite('items',t.owner_line_user_id,edited.updated_at,[{position:1,items:[{serviceId:service,quantity:1}]}]);
+  assert.deepEqual(await heldAfterEdit(),{selected:null,allocated:tech});
+  const atomicPermission=await one("select has_function_privilege('service_role',$1,'execute') p",
+    [`${s}.create_group_booking_roster_atomic(text,uuid,date,time,uuid,jsonb,text,text,text,text,text)`]);
+  assert.equal(atomicPermission.p,false);
+  const permission=await one("select has_function_privilege('service_role',$1,'execute') p",[`${s}.create_group_booking_roster_base(text,uuid,date,time,uuid,jsonb,text,text,text,text,text)`]);
+  assert.equal(permission.p,false);
+ } finally {await h.db.close();}
+});

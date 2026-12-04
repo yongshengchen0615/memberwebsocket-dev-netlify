@@ -1,3 +1,4 @@
+import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -133,7 +134,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "") {
   const [settingsResult, techResult] = await Promise.all([
-    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes").eq("id", 1).single(),
+    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled").eq("id", 1).single(),
     supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
@@ -193,7 +194,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
 
   let maxParticipantServiceMinutes = 0;
   let totalAmount = Number(storeService.price_amount || 0);
-  const assignments: Json[] = [];
+  const assignments: Json[] = [], staffParticipants: Json[] = [];
   for (const participant of normalized) {
     const violation = bookingTechnicianViolation(participant, participant.technicianId ? technicianMap.get(participant.technicianId) : null, participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean));
     if (violation) throw new ApiError(409,violation.code,violation.message);
@@ -210,13 +211,15 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
     }
     if (hasAddOn && !hasRegular) throw new ApiError(400, "BOOKING_ADD_ON_REQUIRES_COMPANION", "加購項目不能單獨預約，請至少再選擇一個一般項目。");
     maxParticipantServiceMinutes = Math.max(maxParticipantServiceMinutes, participantServiceMinutes);
+    staffParticipants.push({...participant,durationMinutes:participantServiceMinutes,
+      services:participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean)});
     if (participant.technicianId) assignments.push({ technicianId: participant.technicianId, durationMinutes: participantServiceMinutes });
   }
 
   const storeServiceMinutes = Number(storeService.duration_minutes || 0);
   const totalDurationMinutes = maxParticipantServiceMinutes + storeServiceMinutes;
   if (totalDurationMinutes < 1 || totalDurationMinutes > 1440) throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約總時間不正確。");
-  return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes };
+  return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:techResult.data||[] };
 }
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null) {
@@ -228,7 +231,8 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
   const tier = tierResult.data || {};
   const bookingDate = dateValue(body.bookingDate);
-  const today = currentBusinessDate(taipeiDate(), taipeiMinutes(), group.settings.work_start_time, group.settings.work_end_time);
+  const rosterHours = group.settings.technician_hours_enabled === true;
+  const today = rosterHours ? taipeiDate() : currentBusinessDate(taipeiDate(), taipeiMinutes(), group.settings.work_start_time, group.settings.work_end_time);
   const minAdvanceDays = tier.minOnlineBookingDays == null ? Number(group.settings.min_advance_days || 0) : Number(tier.minOnlineBookingDays);
   const earliestDate = addDays(today, minAdvanceDays);
   const tierMax = Number(tier.maxOnlineBookingDays || 0);
@@ -263,11 +267,24 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     if (!bookingResult.data || !["pending", "confirmed"].includes(bookingResult.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }
 
+  const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
+  const summary = {
+    settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
+    totalDurationMinutes: group.totalDurationMinutes,
+    totalAmount: group.totalAmount,
+    ...dateWindow,
+  };
+  if (rosterHours) {
+    const slots = await readBookingRosterSlots(supabase,{...group,cfg:group.settings,duration:group.totalDurationMinutes},
+      bookingDate,excludedBookingId,slotBufferMinutes,SLOT_INTERVAL,ApiError,
+      ()=>new ApiError(500,"DATABASE_ERROR","無法確認技師預約時段。"));
+    return slotResponse(body,origin,summary,slots.values());
+  }
+
   const technicianIds = [...new Set(group.assignments.map((assignment: any) => String(assignment.technicianId)))];
   const legacyTechnicianIds = group.settings.require_primary_technician !== false && group.primaryId
     ? [...new Set([...technicianIds, group.primaryId])]
     : technicianIds;
-  const slotBufferMinutes = Number(group.settings.slot_buffer_minutes ?? 0);
   const occupiedPaddingDays = occupiedDatePaddingDays(slotBufferMinutes);
   const firstDate = addDays(bookingDate, -occupiedPaddingDays);
   const lastDate = addDays(bookingDate, occupiedPaddingDays);
@@ -321,13 +338,6 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   const workStart = toMinutes(group.settings.work_start_time);
   const workEnd = workWindow(group.settings.work_start_time, group.settings.work_end_time).end;
   const interval = Number(group.settings.slot_interval_minutes || SLOT_INTERVAL);
-  const summary = {
-    settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
-    totalDurationMinutes: group.totalDurationMinutes,
-    totalAmount: group.totalAmount,
-    ...dateWindow,
-  };
-
   const generatedAt = Date.now();
   function* candidates(): Generator<Json> {
     for (let start = workStart; slotFitsClosingTime(start, group.totalDurationMinutes, workEnd, Number(group.settings.max_end_overrun_minutes ?? 0)); start += interval) {
@@ -351,9 +361,12 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
       };
     }
   }
+  return slotResponse(body,origin,summary,candidates());
+}
+
+function slotResponse(body:Json,origin:string|null|undefined,summary:Json,iterator:Iterator<Json>) {
   // The same authorized snapshot and candidate iterator serve both clients.
   if (body.slotStream === 1 && origin !== undefined) {
-    const iterator = candidates();
     const encoder = new TextEncoder();
     const batchSize = 8;
     const stream = new ReadableStream<Uint8Array>({
@@ -371,11 +384,11 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
         }
         controller.enqueue(encoder.encode(JSON.stringify({ type: "batch", slots: batch }) + "\n"));
       },
-      cancel() { iterator.return(undefined); },
+      cancel() { iterator.return?.(undefined); },
     });
     return new Response(stream, { headers: { ...cors(origin), "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform" } });
   }
-  return { ...summary, slots: Array.from(candidates()) };
+  return { ...summary, slots: Array.from({[Symbol.iterator]:()=>iterator}) };
 }
 
 serveBusiness('booking-group-slots-api',async (request: Request) => {

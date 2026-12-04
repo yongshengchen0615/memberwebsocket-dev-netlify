@@ -30,7 +30,7 @@ const original = {
   status: 'confirmed', cancellation_requested_at: null, cancellation_reviewed_at: null,
 };
 
-function loadGuard(file, until) {
+function loadGuard(file, until, overrides = {}) {
   const src = fs.readFileSync(path.join(root, file), 'utf8');
   const start = src.indexOf('function assertOriginalBookingOnlineEditable(');
   const end = src.indexOf(until, start);
@@ -39,11 +39,13 @@ function loadGuard(file, until) {
     ApiError, Date: FixedDate, Number, String,
     taipeiDate: () => currentDate, taipeiMinutes: () => 9 * 60,
     currentBusinessDate: () => currentDate,
+    localTimestamp: value => String(value).replace(/(?:Z|[+-]\d\d:\d\d)?$/, "+08:00"),
     addDays: (day, count) => {
       const d = new Date(day + 'T00:00:00Z');
       d.setUTCDate(d.getUTCDate() + count);
       return d.toISOString().slice(0, 10);
     },
+    ...overrides,
   });
   vm.runInContext(stripTypeScriptTypes(src.slice(start, end)), scope);
   return scope.assertOriginalBookingOnlineEditable;
@@ -51,7 +53,7 @@ function loadGuard(file, until) {
 
 for (const [file, end] of [
   ['supabase/functions/booking-api/index.ts', 'async function bookingServiceTypes('],
-  ['supabase/functions/booking-group-api/index.ts', 'async function memberBootstrap('],
+  ['supabase/functions/booking-group-api/index.ts', 'async function memberDayHistory('],
 ]) {
   test('AC-004: server '+file+' rejects original appointment when cutoff elapsed and does not require a new booking date', () => {
     const check = loadGuard(file, end);
@@ -67,5 +69,25 @@ for (const [file, end] of [
     assert.throws(() => check({ ...original, start_at:nowText }, { ...settings,min_advance_days:0 }),{ code:'BOOKING_ONSITE_EDIT_REQUIRED' });
     assert.throws(() => check({ ...original, status:'completed' },settings),{ code:'BOOKING_NOT_EDITABLE' });
     assert.throws(() => check({ ...original, cancellation_requested_at:nowText },settings),{ code:'BOOKING_NOT_EDITABLE' });
+  });
+}
+
+for (const [file, end] of [
+  ['supabase/functions/booking-api/index.ts', 'async function bookingServiceTypes('],
+  ['supabase/functions/booking-group-api/index.ts', 'async function memberDayHistory('],
+]) {
+  test('stored day mode decides whether an overnight appointment can still be edited: '+file, () => {
+    const now = Date.parse('2027-01-07T01:00:00+08:00');
+    const check = loadGuard(file,end,{
+      Date: class extends Date {static now(){return now;}},
+      taipeiDate: ()=>'2027-01-07', taipeiMinutes:()=>60,
+      currentBusinessDate: ()=>'2027-01-06',
+    });
+    const cfg={...settings, work_start_time:'18:00',work_end_time:'03:00',min_advance_days:0,technician_hours_enabled:true};
+    const old={...original,booking_date:'2027-01-06',start_at:'2027-01-07T02:00:00',roster_civil_date:false};
+    assert.doesNotThrow(()=>check(old,cfg));
+    assert.throws(()=>check({...old,start_at:'2027-01-07T00:30:00'},cfg),{code:'BOOKING_ONSITE_EDIT_REQUIRED'});
+    assert.throws(()=>check({...old,roster_civil_date:true},{...cfg,technician_hours_enabled:false}),{code:'BOOKING_ONSITE_EDIT_REQUIRED'});
+    assert.doesNotThrow(()=>check({...old,booking_date:'2027-01-07',roster_civil_date:true},{...cfg,technician_hours_enabled:false}));
   });
 }
