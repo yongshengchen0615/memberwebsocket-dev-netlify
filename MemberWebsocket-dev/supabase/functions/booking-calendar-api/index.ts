@@ -259,6 +259,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   return {
     month,
     today,
+    technicianLeaveSupported: true,
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || "") },
     earliestBookingDate: addDays(today, minAdvanceDays),
     latestBookingDate,
@@ -266,6 +267,43 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     occupiedDates: [...grouped.entries()].map(([date, intervals]) => ({ date, intervals })),
     holidays,
   };
+}
+
+function safeLeaveDate(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const parsed = new Date(value + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === value ? value : "";
+}
+
+async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Promise<Json> {
+  // Work in Taipei civil days, including yesterday for an open overnight
+  // business day. Never browse historical leave data through this surface.
+  const first = `${month}-01`;
+  const previousCivilDay = addDays(taipeiDate(), -1);
+  const startDate = first < previousCivilDay ? previousCivilDay : first;
+  const endDate = addDays(nextMonthStart(month), -1);
+  if (startDate > endDate) return { month, technicianLeave: [] };
+  // The scoped client binds p_tenant_id server-side. Ignore body tenant IDs,
+  // staff IDs and arbitrary date ranges; the member can only request a month.
+  const result = await supabase.rpc("platform_booking_technician_leave_calendar", {
+    p_start_date: startDate, p_end_date: endDate,
+  });
+  if (result.error || !Array.isArray(result.data))
+    throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "技師休假標記暫時無法載入。");
+  const technicianLeave = result.data.flatMap((value: unknown) => {
+    if (!value || typeof value !== "object") return [];
+    const row = value as Json;
+    const displayName = typeof row.displayName === "string"
+      ? Array.from(row.displayName.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()).slice(0, 120).join("")
+      : "";
+    const firstDay = safeLeaveDate(row.startDate);
+    const lastDay = safeLeaveDate(row.endDate);
+    if (!displayName || !firstDay || !lastDay || firstDay > lastDay ||
+        lastDay < startDate || firstDay > endDate) return [];
+    return [{ displayName, startDate: firstDay < startDate ? startDate : firstDay,
+      endDate: lastDay > endDate ? endDate : lastDay }];
+  });
+  return { month, technicianLeave };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {
@@ -299,7 +337,9 @@ serveBusiness('booking-calendar-api',async (request) => {
     }
     await consumeRateLimit(supabase, identity);
     const member = await requireJoinedMember(supabase, identity);
-    const data = await loadCalendar(supabase, month, member.id);
+    const data = body.view === "technician-leave"
+      ? await loadTechnicianLeave(supabase, month)
+      : await loadCalendar(supabase, month, member.id);
     return response(origin, { ok: true, data });
   } catch (error) {
     return errorResponse(origin, error);

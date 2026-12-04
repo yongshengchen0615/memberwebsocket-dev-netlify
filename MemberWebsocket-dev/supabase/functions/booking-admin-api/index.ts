@@ -631,9 +631,38 @@ async function priceAction(supabase: SupabaseClient, identity: Identity, action:
   return { publication: result.data };
 }
 
+async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Promise<Json> {
+  const startDate = asText(body.startDate, 15);
+  const endDate = asText(body.endDate, 15);
+  const parseDate = (text: string) => {
+    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(text)) return NaN;
+    const date = new Date(text + 'T00:00:00Z');
+    return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === text ? date.valueOf() : NaN;
+  };
+  const start = parseDate(startDate);
+  const end = parseDate(endDate);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 365 * 86_400_000)
+    throw new ApiError(400, 'INVALID_TECHNICIAN_LEAVE_RANGE', '無法確認要顯示的技師休假日期。');
+  // The business-runtime client binds the verified tenant to the service RPC.
+  // The legacy unscoped admin has no merchant technician portal.
+  if (!body.business) return { technicianLeaves: [] };
+  const result = await supabase.rpc('platform_booking_technician_leave_calendar', {
+    p_start_date: startDate, p_end_date: endDate,
+  });
+  if (result.error || !Array.isArray(result.data))
+    throw new ApiError(503, 'TECHNICIAN_LEAVE_CALENDAR_UNAVAILABLE', '暫時無法載入技師休假標記。');
+  return { technicianLeaves: result.data.map(row => ({
+    technicianId: String(row?.technicianId || ''),
+    displayName: String(row?.displayName || '').slice(0, 120),
+    startDate: String(row?.startDate || ''),
+    endDate: String(row?.endDate || ''),
+  })) };
+}
+
 async function route(supabase: SupabaseClient, identity: Identity, action: string, body: Json): Promise<Json> {
   if (["admin.booking.price.catalog", "admin.booking.price.publish", "admin.booking.price.cancel", "admin.booking.price.reschedule"].includes(action)) return await priceAction(supabase, identity, action, body);
   if (action === "admin.booking.manage.bootstrap") return await bootstrap(supabase);
+  if (action === "admin.booking.technician-leave.calendar") return await technicianLeaveCalendar(supabase, body);
   if (action === "admin.booking.settings.save") return await settingsSave(supabase, identity, body);
   if (action === "admin.booking.messages.save") return await messagesSave(supabase, identity, body);
   if (action === "admin.booking.pending-message.save") return await pendingMessageSave(supabase, identity, body);
@@ -662,7 +691,7 @@ serveBusiness('booking-admin-api',async (request: Request) => {
     const identity = await verifyLineIdToken(asText(body.idToken, 5000));
     const supabase = dbClient(body);
     await authorizeAdmin(supabase, identity);
-    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog"].includes(action));
+    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar"].includes(action));
     const data = await route(supabase, identity, action, body);
     return response(origin, { ok: true, status: 200, data });
   } catch (error) { return errorResponse(origin, error); }

@@ -100,6 +100,10 @@
           <button id="bookingOverviewCalendarNextMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆下一個月">›</button>
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+        <div id="bookingCalendarTechnicianLeaveTools" class="calendar-technician-leave-tools" hidden>
+          <span id="bookingCalendarTechnicianLeaveStatus" role="status" aria-live="polite"></span>
+          <button id="bookingCalendarTechnicianLeaveRefresh" type="button" class="text-button">更新技師休假</button>
+        </div>
         <div id="bookingOverviewCalendarGrid" class="admin-calendar-grid" aria-live="polite" aria-label="預約專屬日曆"></div>
       </section>
 
@@ -568,6 +572,7 @@
     els.bookingPanel.classList.remove('hidden');
     if (window.BusinessWorkspace?.allows('booking') === false) return; // Calendar-only tenant: holidays only, no booking API calls.
     setSubtab(state.subtab);
+    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (!state.loading) refreshAll(false, true);
   }
 
@@ -715,6 +720,16 @@
   const contactRequest = (action, payload = {}) => requestFunction('booking-contact-api', action, payload, false);
   const groupDetailsRequest = (action, payload = {}) => requestFunction('booking-group-details-api', action, payload, false);
   const resourceRequest = (action, payload = {}) => requestFunction('booking-group-api', action, payload, false);
+  window.MemberAdminBookingTechnicianLeave = Object.freeze({
+    async load({ business, startDate, endDate }) {
+      if (window.BusinessWorkspace?.allows?.('booking') === false) throw clientError('FEATURE_DISABLED', '預約功能未開啟。');
+      const session = await window.MemberAdminSession?.wait?.();
+      if (!business || business !== session?.config?.business ||
+          (window.BusinessContext?.slug && business !== window.BusinessContext.slug))
+        throw clientError('BUSINESS_FORBIDDEN', '已切換商家，請重新載入。');
+      return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate });
+    },
+  });
   function clientError(code, message) { const error = new Error(message); error.code = code; return error; }
 
   function isBackgroundE2ERunner() {

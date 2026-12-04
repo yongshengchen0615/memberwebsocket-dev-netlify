@@ -188,7 +188,7 @@ jobs:
         run: node --test MemberWebsocket-dev/tests/integration/frontdesk_fresh_login.cjs
       - name: Verify technician tenant, pairing, schedules and booking notice outbox
         if: matrix.suite == 'technician-portal'
-        run: node --test MemberWebsocket-dev/tests/integration/technician_portal_sql.cjs MemberWebsocket-dev/tests/integration/technician_booking_notices.cjs
+        run: node --test MemberWebsocket-dev/tests/integration/technician_portal_sql.cjs MemberWebsocket-dev/tests/integration/technician_booking_notices.cjs MemberWebsocket-dev/tests/integration/technician_leave_calendar.cjs
       - name: Check extended DOM, SQL and human journeys
         if: matrix.suite == 'extended'
         run: |

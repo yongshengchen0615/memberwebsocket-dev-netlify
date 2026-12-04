@@ -12,6 +12,7 @@
   const POINT_CARD_STYLE_KEYS = Object.freeze(['citrus', 'coral', 'lagoon', 'skyline', 'violet', 'berry', 'cocoa', 'lime', 'denim', 'peach']);
   const POINT_CARD_STYLE_LABELS = Object.freeze({ citrus: '柑橘氣泡', coral: '珊瑚蘇打', lagoon: '潟湖水光', skyline: '晴空城市', violet: '電光紫', berry: '莓果霓虹', cocoa: '可可拿鐵', lime: '萊姆汽水', denim: '丹寧晴藍', peach: '蜜桃冰沙' });
   const LEGACY_POINT_CARD_STYLE_MAP = Object.freeze({ forest: 'lagoon', midnight: 'skyline', ocean: 'denim', sunset: 'coral', lavender: 'violet', rose: 'berry', gold: 'citrus', platinum: 'cocoa', mint: 'lime', cherry: 'peach' });
+  let bookingCalendarLeave = null;
   const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
   const els = {};
   const LOGIN_PROGRESS_TICK_MS = 650;
@@ -159,8 +160,12 @@
     els.adminCalendarGrid.addEventListener('click', handleAdminCalendarGridClick);
     document.addEventListener('click', handleScopedCalendarClick);
     window.addEventListener('member-admin:booking-snapshot', handleOperationalBookingSnapshot);
+    window.addEventListener('member-admin:booking-calendar-opened', () => renderBookingOverviewCalendar({ reloadLeaves: true }));
     window.addEventListener('member-admin:features-updated', () => {
-      if (window.BusinessWorkspace?.allows('booking') === false) state.operationalBookings = [];
+      if (window.BusinessWorkspace?.allows('booking') === false) {
+        state.operationalBookings = [];
+        bookingCalendarLeave = null;
+      }
       renderBookingOverviewCalendar();
     });
     window.addEventListener('member-admin:booking-services-updated', handleBookingServicesUpdated);
@@ -2635,14 +2640,14 @@
     });
   }
 
-  function connectCalendarNavigation(grid, scope, month, rows) {
+  function connectCalendarNavigation(grid, scope, month, rows, technicianLeaves = []) {
     const settings = {
       activity: { key:'adminCalendarMonth', render:renderAdminCalendar },
       ticket: { key:'ticketCalendarMonth', render:renderEventTicketCalendar },
       booking: { key:'bookingCalendarMonth', render:renderBookingOverviewCalendar }
     }[scope];
     window.MemberAdminCalendarNavigation?.connect({
-      grid, scope, month:toAdminIsoDate(month), today:todayAdminIsoDate(), rows,
+      grid, scope, month:toAdminIsoDate(month), today:todayAdminIsoDate(), rows, technicianLeaves,
       onMonthChange(value) { state[settings.key] = value; settings.render(); },
       onCreate(date, opener) {
         if (scope === 'ticket') {
@@ -2801,7 +2806,7 @@
     return month;
   }
 
-  function renderScopedCalendar({ rows, key, gridId, titleId, summaryId, kind }) {
+  function renderScopedCalendar({ rows, key, gridId, titleId, summaryId, kind, technicianLeaves = [] }) {
     const grid = document.getElementById(gridId);
     const title = document.getElementById(titleId);
     const summary = document.getElementById(summaryId);
@@ -2882,15 +2887,40 @@
         more.setAttribute('aria-label', more.textContent + '，查看當日' + (kind === 'ticket' ? '活動票券' : '預約與休假'));
         items.append(more);
       }
+      const leaves = new Map();
+      for (const leave of technicianLeaves) {
+        if (leave.startsOn <= date && date <= leave.endsOn && !leaves.has(leave.technicianId))
+          leaves.set(leave.technicianId, leave.displayName);
+      }
+      if (leaves.size) {
+        const list = document.createElement('div');
+        list.className = 'calendar-technician-leave-markers';
+        list.dataset.calendarTechnicianLeave = '';
+        const names = [...leaves.values()];
+        names.slice(0, 2).forEach(name => {
+          const label = document.createElement('span');
+          label.textContent = '技師休假 · ' + name;
+          list.append(label);
+        });
+        if (names.length > 2) {
+          const rest = document.createElement('span');
+          rest.textContent = '另有 ' + (names.length - 2) + ' 位技師休假';
+          list.append(rest);
+        }
+        items.append(list);
+        cell.classList.add('has-technician-leave');
+      }
       cell.append(header, items);
       cells.push(cell);
     }
+    const focusedDate = grid.contains(document.activeElement) ? document.activeElement.dataset.bookingCalendarDate : '';
     grid.replaceChildren(...cells);
+    if (focusedDate) [...grid.querySelectorAll('button[data-booking-calendar-date]')].find(day => day.dataset.bookingCalendarDate === focusedDate)?.focus({preventScroll:true});
     const undated = kind === 'ticket' ? rows.filter((row) => !rules.validIsoDate(row.startsOn)).length : 0;
     summary.textContent = kind === 'ticket'
       ? visibleCount + ' 個日期顯示項目' + (undated ? ' · ' + undated + ' 張未設定開始日的票券在下方清單' : '') + ' · 點日期查看當日，再按「＋」新增'
       : visibleCount + ' 個預約與休假日項目 · 點日期查看時間軸，再按「＋」設定休假日';
-    connectCalendarNavigation(grid, kind, month, rows);
+    connectCalendarNavigation(grid, kind, month, rows, technicianLeaves);
   }
 
   function renderEventTicketCalendar() {
@@ -2901,19 +2931,85 @@
     });
   }
 
-  function renderBookingOverviewCalendar() {
+  function bookingCalendarLeaveOptions(month, reload) {
+    const panel = document.getElementById('bookingPanel');
+    const tools = document.getElementById('bookingCalendarTechnicianLeaveTools');
+    const status = document.getElementById('bookingCalendarTechnicianLeaveStatus');
+    const refresh = document.getElementById('bookingCalendarTechnicianLeaveRefresh');
+    if (!panel || !tools || !status || !refresh) return [];
+    const loader = window.MemberAdminBookingTechnicianLeave?.load;
+    const business = state.config?.business || '';
+    const authorized = Boolean(loader && state.idToken && business &&
+      (!window.BusinessContext?.slug || business === window.BusinessContext.slug) &&
+      window.BusinessWorkspace?.allows?.('booking') !== false);
+    tools.hidden = !authorized;
+    if (!authorized || panel.hidden || panel.classList.contains('hidden')) {
+      bookingCalendarLeave = null;
+      status.textContent = '';
+      return [];
+    }
+    const dates = calendarMonthDates(month).filter(Boolean);
+    const startDate = dates[0], endDate = dates[dates.length - 1];
+    if (!startDate || !endDate) return [];
+    const generation = window.BusinessContext?.generation;
+    const token = state.idToken;
+    const key = JSON.stringify([business, generation, startDate, endDate]);
+    const existing = bookingCalendarLeave?.key === key && bookingCalendarLeave.token === token ? bookingCalendarLeave : null;
+    const updateStatus = value => {
+      refresh.disabled = value.status === 'loading';
+      status.textContent = value.status === 'error' ? '技師休假無法載入；預約和商家休假日仍可查看。' :
+        value.status === 'loading' ? '載入技師休假中…' : '';
+    };
+    if (existing && (!reload || existing.status === 'loading')) {
+      updateStatus(existing);
+      return existing.rows;
+    }
+    const stateRequest = { key, token, status:'loading', rows:existing?.rows || [] };
+    bookingCalendarLeave = stateRequest;
+    updateStatus(stateRequest);
+    const current = () => bookingCalendarLeave === stateRequest && state.idToken === token && state.config?.business === business &&
+      generation === window.BusinessContext?.generation && window.BusinessWorkspace?.allows?.('booking') !== false &&
+      !panel.hidden && !panel.classList.contains('hidden');
+    void loader({ business, startDate, endDate }).then(data => {
+      if (!current()) return;
+      const rows = Array.isArray(data?.technicianLeaves) ? data.technicianLeaves : [];
+      const valid = window.MemberAdminCalendarScopes.validIsoDate;
+      stateRequest.rows = rows.filter(row => row?.technicianId && row.displayName &&
+        valid(row.startDate) && valid(row.endDate) && row.startDate <= row.endDate &&
+        row.startDate <= endDate && row.endDate >= startDate).map(row => ({
+          technicianId: String(row.technicianId), displayName: String(row.displayName),
+          startsOn: row.startDate, endsOn: row.endDate,
+        }));
+      stateRequest.status = 'ready';
+      renderBookingOverviewCalendar();
+    }).catch(() => {
+      if (!current()) return;
+      stateRequest.status = 'error';
+      updateStatus(stateRequest);
+    });
+    return stateRequest.rows;
+  }
+
+  function renderBookingOverviewCalendar(options = {}) {
+    const month = scopedCalendarMonth('bookingCalendarMonth');
     renderScopedCalendar({
       rows: [...state.operationalBookings.filter((booking) => window.BusinessWorkspace?.allows('booking') !== false && ['pending', 'confirmed', 'completed'].includes(booking.status)),
         ...state.calendarItems.filter((item) => window.MemberAdminCalendarScopes.belongsToScope('holiday', item))],
       key: 'bookingCalendarMonth', gridId: 'bookingOverviewCalendarGrid',
       titleId: 'bookingOverviewCalendarMonthTitle',
-      summaryId: 'bookingOverviewCalendarSummary', kind: 'booking'
+      summaryId: 'bookingOverviewCalendarSummary', kind: 'booking',
+      technicianLeaves: bookingCalendarLeaveOptions(month, options?.reloadLeaves === true)
     });
   }
 
   function handleScopedCalendarClick(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    if (target.closest('#bookingCalendarTechnicianLeaveRefresh')) {
+      renderBookingOverviewCalendar({ reloadLeaves: true });
+      return;
+    }
+    if (target.closest('[data-calendar-technician-leave]')) return;
     const button = target.closest('[data-ticket-calendar-item-id]');
     if (button) {
       const ticketId = String(button.dataset.ticketCalendarItemId || '');

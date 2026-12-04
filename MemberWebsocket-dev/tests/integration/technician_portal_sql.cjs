@@ -96,6 +96,61 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(await read(other.id),{schedules:[],vacations:[]});
   const member=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,display_name,member_code)
    values($1,'測試','TMP-TECH-SQL') returning id`,[user('9')])).rows[0].id;
+  // AC-TECH-GROUP: exercise the tenant's production booking write RPC.
+  // No caller-side filtering or fake reservation can hide a broken guard.
+  const groupWorker=user('7');
+  await apply('共同時段技師',groupWorker);
+  const groupApplicant=(await admin('get')).applications.find(x=>x.displayName==='共同時段技師');
+  const groupApproved=await admin('review',{applicationId:groupApplicant.id,expectedVersion:groupApplicant.version,status:'approved'});
+  const groupTech=(await admin('roster.create',{...p,requestId:crypto.randomUUID(),name:'共同時段技師',
+   applicantId:groupApplicant.id,expectedVersion:groupApproved.applications.find(x=>x.id===groupApplicant.id).version})).technician;
+  await self('schedule.save',{workStartTime:'09:00',workEndTime:'15:00'});
+  await self('schedule.save',{workStartTime:'13:00',workEndTime:'20:00'},groupWorker);
+  const originalSettings=(await h.db.query(`select work_start_time,work_end_time,slot_interval_minutes,max_party_size,
+   primary_technician_id,require_primary_technician from ${t.runtime_schema}.booking_settings where id=1`)).rows[0];
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set work_start_time='08:00',work_end_time='21:00',
+   slot_interval_minutes=15,max_party_size=2,primary_technician_id=$1,require_primary_technician=true where id=1`,[tech.technicianId]);
+  const terms=(await h.db.query(`insert into ${t.runtime_schema}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+   values('group-test','測試條款','測試用途','active',now(),$1,$1) returning id`,[owner])).rows[0].id;
+  await h.db.query(`select ${t.runtime_schema}.accept_membership_terms($1,$2,'group-test',true,'1990-01-01','+886912345678','測試','mr')`,
+   [user('9'),terms]);
+  const participants=[tech.technicianId,groupTech.technicianId].map(technicianId=>({
+   technicianId,items:[{serviceId,quantity:1}]
+  }));
+  const createGroup=(start)=>h.db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   return (await tx.query(`select id,party_size from ${t.runtime_schema}.create_group_booking_request_v2($1,$2,$3,$4,$5)`,
+    [crypto.randomUUID(),member,plusTwo,start,JSON.stringify(participants)])).rows[0];
+  });
+  const counts=async()=> (await h.db.query(`select
+   (select count(*)::int from ${t.runtime_schema}.bookings) bookings,
+   (select count(*)::int from ${t.runtime_schema}.booking_participants) participants,
+   (select count(*)::int from ${t.runtime_schema}.booking_participant_items) items,
+   (select count(*)::int from ${t.runtime_schema}.booking_participant_reservations) reservations`)).rows[0];
+  const beforeMismatch=await counts();
+  for(const outside of ['12:30','14:45','15:00']){
+   await assert.rejects(createGroup(outside),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+   assert.deepEqual(await counts(),beforeMismatch,`group at ${outside} must not leave even its first valid participant`);
+  }
+  const open=await createGroup('13:00');
+  const closing=await createGroup('14:30');
+  assert.equal(open.party_size,2);
+  assert.equal(closing.party_size,2);
+  const reservations=(await h.db.query(`select booking_id,technician_id,start_time,end_time
+    from ${t.runtime_schema}.booking_participant_reservations where booking_id=any($1::uuid[])`,[[open.id,closing.id]])).rows;
+  for(const [id,start,end] of [[open.id,'13:00:00','13:30:00'],[closing.id,'14:30:00','15:00:00']]){
+   const rows=reservations.filter(row=>row.booking_id===id);
+   assert.deepEqual(new Set(rows.map(row=>row.technician_id)),new Set(participants.map(p=>p.technicianId)));
+   assert.ok(rows.every(row=>row.start_time===start&&row.end_time===end),'all assigned technicians use the common start and finish by closing');
+  }
+  await h.db.query(`update ${t.runtime_schema}.bookings set status='rejected' where id=any($1::uuid[])`,[[open.id,closing.id]]);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set work_start_time=$1,work_end_time=$2,
+   slot_interval_minutes=$3,max_party_size=$4,primary_technician_id=$5,require_primary_technician=false where id=1`,
+   [originalSettings.work_start_time,originalSettings.work_end_time,originalSettings.slot_interval_minutes,
+    originalSettings.max_party_size,originalSettings.primary_technician_id]);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set require_primary_technician=$1 where id=1`,
+   [originalSettings.require_primary_technician]);
+  await self('schedule.save',{workStartTime:'18:00',workEndTime:'02:00'});
   const booking=(date,start,end,options={})=>h.db.transaction(async tx=>{
    // Keep unrelated bundle/notification triggers out of this fixture: the
    // guard itself is a real constraint trigger, set immediate for isolation.

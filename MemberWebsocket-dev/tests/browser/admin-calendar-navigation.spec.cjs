@@ -164,3 +164,65 @@ test('AC-001/005: native date keyboard edits retain focus and supported year bou
   await page.locator('#adminCalendarGrid button[data-admin-calendar-date="9999-12-31"]').click();
   await expect(workspace.locator('[data-calendar-next-day]')).toBeDisabled();
 });
+
+test('AC-TECH-CAL: booking calendar displays all leave names read-only, with independent retry and stale-month protection', async ({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+  const reads=[];
+  let releaseOld, confirmOld;
+  const old=new Promise(resolve=>{releaseOld=resolve;});
+  const oldServed=new Promise(resolve=>{confirmOld=resolve;});
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:");
+    await route.fulfill({response,body});
+  });
+  await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
+    expect(data.business).toBe('shop-a');
+    expect(data.idToken).toBe('local-fixture');
+    expect(Object.keys(data).sort()).toEqual(['action','business','clientType','endDate','idToken','startDate']);
+    reads.push(data.startDate);
+    if(reads.length===1) {
+      expect(data.startDate).toBe('2026-11-29');
+      expect(data.endDate).toBe('2027-01-09');
+      await old;
+      await route.fulfill({json:{ok:true,data:{technicianLeaves:[{technicianId:'stale',displayName:'舊月份技師',startDate:'2027-01-02',endDate:'2027-01-02'}]}}});
+      confirmOld();
+      return;
+    }
+    expect(data.startDate).toBe('2026-12-27');
+    expect(data.endDate).toBe('2027-02-06');
+    if(reads.length===2)return route.fulfill({status:503,json:{ok:false,error:{message:'暫時無法載入'}}});
+    return route.fulfill({json:{ok:true,data:{technicianLeaves:[
+      {technicianId:'t-1',displayName:'小林',startDate:'2027-01-02',endDate:'2027-01-03',reason:'不得顯示的休假原因'},
+      {technicianId:'t-1',displayName:'小林',startDate:'2027-01-02',endDate:'2027-01-02'},
+      {technicianId:'t-2',displayName:'小美',startDate:'2027-01-02',endDate:'2027-01-02'},
+      {technicianId:'t-3',displayName:'小陳',startDate:'2027-01-02',endDate:'2027-01-02'},
+    ]}}});
+  });
+  try {
+    await open(page, info, 'bookingTab');
+    const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+    await expect.poll(()=>reads.length).toBe(1);
+    await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
+    await expect(page.locator('#bookingCalendarTechnicianLeaveStatus')).toContainText('預約和商家休假日仍可查看');
+    const grid=page.locator('#bookingOverviewCalendarGrid');
+    await expect(grid).toBeVisible();
+    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
+    const sat=grid.locator('article[data-booking-calendar-date="2027-01-02"]');
+    await expect(sat.locator('[data-calendar-technician-leave]')).toHaveText('技師休假 · 小林技師休假 · 小美另有 1 位技師休假');
+    await expect(grid.locator('article[data-booking-calendar-date="2027-01-03"] [data-calendar-technician-leave]')).toHaveText('技師休假 · 小林');
+    releaseOld();await oldServed;
+    await sat.locator('button[data-booking-calendar-date]').click();
+    const names=workspace.locator('.calendar-technician-leave-names > li');
+    await expect(names).toHaveText(['小林','小美','小陳']);
+    await expect(workspace).not.toContainText('不得顯示的休假原因');
+    await expect(workspace).not.toContainText('舊月份技師');
+    await expect(page.locator('#calendarEditorModal')).toBeHidden();
+    await page.locator('#calendarTab').click();
+    await expect(page.locator('#adminCalendarGrid')).not.toContainText('技師休假');
+    expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27']);
+  } finally { releaseOld(); }
+});

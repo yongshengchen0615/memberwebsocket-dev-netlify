@@ -1,0 +1,29 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const source=path=>require('node:fs').readFileSync(require('node:path').resolve(__dirname,'..',path),'utf8');
+
+test('admin technician leave calendar is a booking-only, scoped and bounded read after admin authorization',async()=>{
+ const action='admin.booking.technician-leave.calendar';
+ const {actionFeatures,assertBusinessAction}=await import('../supabase/functions/_shared/business-policy.mjs');
+ assert.deepEqual(actionFeatures(action),['booking']);
+ const tenant={status:'active',runtime_schema:'business_'+'1'.repeat(32),expires_at:'2099-01-01T00:00:00Z'};
+ assert.throws(()=>assertBusinessAction({...tenant,features:{calendar:true,booking:false}},action),error=>error.code==='FEATURE_DISABLED');
+ assert.doesNotThrow(()=>assertBusinessAction({...tenant,features:{calendar:false,booking:true}},action));
+ const edge=source('supabase/functions/booking-admin-api/index.ts');
+ const leave=edge.slice(edge.indexOf('async function technicianLeaveCalendar'),edge.indexOf('async function route'));
+ assert.match(leave,/end - start > 365 \* 86_400_000/);
+ assert.match(leave,/date\.toISOString\(\)\.slice\(0, 10\) === text/);
+ assert.match(leave,/if \(!body\.business\) return \{ technicianLeaves: \[\] \}/);
+ assert.match(leave,/supabase\.rpc\('platform_booking_technician_leave_calendar', \{\s*p_start_date: startDate, p_end_date: endDate,\s*\}\)/);
+ assert.doesNotMatch(leave,/p_tenant_id|reason|lineUserId|recipient/i);
+ assert.match(edge,/await authorizeAdmin\(supabase, identity\);\s*await consumeRateLimit\(supabase, identity, !\["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar"\].includes\(action\)\);\s*const data = await route/);
+});
+
+test('booking-only calendar reads reject obsolete scope, preserve normal items and use readonly names',()=>{
+ const app=source('admin/app.js'),navigation=source('admin/calendar-navigation.js');
+ assert.match(app,/bookingCalendarLeave === stateRequest && state\.idToken === token && state\.config\?\.business === business/);
+ assert.match(app,/if \(existing && \(!reload \|\| existing\.status === 'loading'\)\)/);
+ assert.match(app,/if \(target\.closest\('\[data-calendar-technician-leave\]'\)\) return;/);
+ assert.match(navigation,/ui\.scope === 'booking' \? \(ui\.options\.technicianLeaves \|\| \[\]\) : \[\]/);
+ assert.match(navigation,/entries\.append\(node\('li', '', leave\.displayName\)\)/);
+});

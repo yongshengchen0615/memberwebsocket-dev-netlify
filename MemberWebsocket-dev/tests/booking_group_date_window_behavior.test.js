@@ -382,6 +382,26 @@ test('technician shift and leave use only assigned profiles and agree in legacy 
     !slot.available && slot.unavailableReason === 'technician_unavailable'));
 });
 
+test('a group slot starts only when every selected technician can complete their own service', async () => {
+  const second='second-tech';
+  const team={...assignedGroup,assignments:[
+    {technicianId:group.primaryId,durationMinutes:30},
+    {technicianId:second,durationMinutes:45},
+  ]};
+  const db=occupancyDatabase({availability:{data:{
+    schedules:[
+      {technicianId:group.primaryId,workStartTime:'09:00',workEndTime:'11:00'},
+      {technicianId:second,workStartTime:'10:00',workEndTime:'12:00'},
+    ],vacations:[],
+  },error:null}});
+  const result=await buildSlots(false,team)(db,member,{bookingDate});
+  assert.deepEqual(Array.from(result.slots,slot=>[slot.startTime,slot.available]),[
+    ['09:00',false],['09:30',false],['10:00',true],['10:30',true],['11:00',false],
+  ]);
+  assert.deepEqual(db.requests.find(read=>read.kind==='availability').filters,
+    [['p_technician_ids',[group.primaryId,second]],['p_date',bookingDate]]);
+});
+
 test('a failed technician availability read never yields slots, including a partial stream', async () => {
   for (const slotStream of [0, 1]) {
     const db = occupancyDatabase({ availability: { data: null, error: { message: 'database unavailable' } } });

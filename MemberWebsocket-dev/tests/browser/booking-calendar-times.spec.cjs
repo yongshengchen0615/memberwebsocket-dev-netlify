@@ -387,3 +387,119 @@ test('booking date list matches the example and retries without showing unverifi
   await list.locator('[data-date="2026-12-05"]').click();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
 });
+
+test('mobile date cards remain usable before technician badges arrive, and retain focus, leave names and overnight member times', async ({ page }) => {
+  const endpoint = 'https://fixture.supabase.co/functions/v1/booking-calendar-api';
+  const leave = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const requests = [];
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.clock.setFixedTime(new Date('2026-10-30T00:00:00Z'));
+  await page.route(endpoint, async route => {
+    const input = route.request().postDataJSON();
+    requests.push(input);
+    if (input.view === 'technician-leave') {
+      requested.resolve();
+      await leave.promise;
+      await route.fulfill({ json: { ok: true, data: { month: '2026-10', technicianLeave: [
+        { displayName: '王技師', startDate: '2026-10-30', endDate: '2026-11-01', reason: '私人原因不顯示' },
+        { displayName: '王技師', startDate: '2026-10-31', endDate: '2026-10-31' },
+        { displayName: '<img src=x>名字很長也能在小螢幕顯示的值', startDate: '2026-10-31', endDate: '2026-10-31' },
+      ] } } });
+      return;
+    }
+    await route.fulfill({ json: { ok: true, data: {
+      month: input.month, today: '2026-10-30', technicianLeaveSupported: true,
+      settings: { minAdvanceDays: 0, maxAdvanceDays: 30 }, holidays: [],
+      occupiedDates: [{ date: '2026-10-31', intervals: [{
+        startTime: '00:20', endTime: '01:00', startAt: '2026-11-01', endAt: '2026-11-01',
+      }] }],
+    } } });
+  });
+  await page.goto(baseUrl + '/booking/');
+  await page.evaluate(() => {
+    window.BookingSystem.loadConfig = async () => ({
+      supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key',
+    });
+    window.liff = { isLoggedIn: () => true, getIDToken: () => 'synthetic-line-token' };
+    window.dispatchEvent(new CustomEvent('booking:settings-updated', {
+      detail: { today: '2026-10-30', settings: { minAdvanceDays: 0, maxAdvanceDays: 30 } },
+    }));
+  });
+  const card = page.locator('[data-date="2026-10-31"]');
+  try {
+    await requested.promise;
+    await expect(card).toBeVisible();
+    await expect(card).toBeEnabled();
+    await expect(card.locator('.booking-date-technician-leave')).toHaveCount(0);
+    await card.click();
+    await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+    await page.locator('#closeBookingDayButton').click();
+    await expect(card).toBeFocused();
+    await card.evaluate(node => { window.focusedDateCard = node; });
+  } finally {
+    leave.resolve();
+  }
+  await expect(card.locator('.booking-date-technician-leave')).toHaveText('休假技師：王技師、<img src=x>名字很長也能在小螢幕顯示的值');
+  await expect(card).toBeFocused();
+  expect(await card.evaluate(node => node === window.focusedDateCard)).toBe(true);
+  await expect(card).toHaveAttribute('aria-label', /我的預約時間.*休假技師：王技師.*可開啟預約/);
+  await expect(card).toContainText('隔日 00:20–01:00（隔日結束）');
+  await expect(card).not.toContainText('私人原因');
+  await expect(card.locator('img')).toHaveCount(0);
+  await expect(page.locator('[data-date="2026-10-30"] .booking-date-technician-leave')).toContainText('王技師');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+  expect(requests.map(input => [input.month, input.view])).toEqual([['2026-10', undefined], ['2026-10', 'technician-leave']]);
+});
+
+test('month navigation fences delayed leaves and a badge read failure cannot block the new date', async ({ page }) => {
+  const endpoint = 'https://fixture.supabase.co/functions/v1/booking-calendar-api';
+  const oldMonth = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const responded = Promise.withResolvers();
+  const requests = [];
+  await page.clock.setFixedTime(new Date('2026-10-30T00:00:00Z'));
+  await page.route(endpoint, async route => {
+    const input = route.request().postDataJSON();
+    requests.push(input);
+    if (input.view === 'technician-leave') {
+      if (input.month === '2026-10') {
+        requested.resolve();
+        await oldMonth.promise;
+        await route.fulfill({ json: { ok: true, data: { month: '2026-10', technicianLeave: [
+          { displayName: '舊月技師', startDate: '2026-10-31', endDate: '2026-11-01' },
+        ] } } });
+        responded.resolve();
+      } else await route.fulfill({ status: 503, json: { ok: false, error: { code: 'TECHNICIAN_LEAVE_UNAVAILABLE' } } });
+      return;
+    }
+    await route.fulfill({ json: { ok: true, data: {
+      month: input.month, today: '2026-10-30', technicianLeaveSupported: true,
+      settings: { minAdvanceDays: 0, maxAdvanceDays: 30 }, holidays: [],
+    } } });
+  });
+  await page.goto(baseUrl + '/booking/');
+  await page.evaluate(() => {
+    window.BookingSystem.loadConfig = async () => ({
+      supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key',
+    });
+    window.liff = { isLoggedIn: () => true, getIDToken: () => 'synthetic-line-token' };
+    window.dispatchEvent(new CustomEvent('booking:settings-updated', {
+      detail: { today: '2026-10-30', settings: { minAdvanceDays: 0, maxAdvanceDays: 30 } },
+    }));
+  });
+  try {
+    await requested.promise;
+    await page.locator('#nextMonthButton').click();
+    await expect(page.locator('#bookingTechnicianLeaveStatus')).toBeVisible();
+    await expect(page.locator('#retryBookingDateListButton')).toBeHidden();
+  } finally {
+    oldMonth.resolve();
+  }
+  await responded.promise;
+  const card = page.locator('[data-date="2026-11-01"]');
+  await expect(card).not.toContainText('舊月技師');
+  await card.click();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+  expect(requests.filter(input => input.view === 'technician-leave').map(input => input.month)).toEqual(['2026-10', '2026-11']);
+});
