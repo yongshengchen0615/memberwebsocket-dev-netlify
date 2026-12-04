@@ -192,7 +192,7 @@ test('AC-SETTINGS-GRANT-001: separate root-only settings grants are tenant/perso
  }finally{await h.db.close();}
 });
 
-test('AC-SETTINGS-GRANT-002: granted operator edits and tests a member route, not admin routes, foreign shops or title',async()=>{
+test('AC-SETTINGS-GRANT-002: granted operator edits member LINE but cannot send retired tests, edit admin routes, foreign shops or title',async()=>{
  const {setup}=require('./fixtures/merchant-http.cjs'),h=await setup();
  try{
   await h.qualify();
@@ -224,15 +224,20 @@ test('AC-SETTINGS-GRANT-002: granted operator edits and tests a member route, no
   assert.equal(configured.status,200,JSON.stringify(configured.body));
   assert.ok(!JSON.stringify(configured.body).includes('synthetic-only-notification-token'));
   const testRequest={feature:'membership',purpose:'member',requestId:crypto.randomUUID(),expectedVersion:configured.body.data.tenant.version,to:h.owner};
-  const sent=await post('platform.notifications.test',testRequest);
-  assert.equal(sent.status,200,JSON.stringify(sent.body));
-  const pushes=()=>h.providerCalls.filter(v=>v.url.endsWith('/v2/bot/message/push'));
-  assert.equal(pushes().length,1);assert.equal(JSON.parse(pushes()[0].body).to,h.other,'test sends only to the verified caller, never a requested recipient');
-  assert.equal((await post('platform.notifications.test',testRequest)).status,200);
-  assert.equal(pushes().length,1,'completed tests are idempotent');
+  const externalCalls=h.providerCalls.length;
+  const testClaims=h.rpcCalls.filter(v=>v.name==='platform_notification_test'||v.name==='platform_notification_test_for_merchant').length;
+  for(const [feature,token] of [['membership','other'],['points','manager'],['events','manager'],['booking','manager'],['membership','manager']]){
+   const retired=await post('platform.notifications.test',{...testRequest,feature},token);
+   assert.equal(retired.status,410,JSON.stringify(retired.body));
+   assert.equal(retired.body.error.code,'MEMBER_NOTIFICATION_TEST_RETIRED');
+  }
+  assert.equal(h.providerCalls.length,externalCalls,'retired member tests do not call LINE');
+  assert.equal(h.rpcCalls.filter(v=>v.name==='platform_notification_test'||v.name==='platform_notification_test_for_merchant').length,testClaims,
+   'retired member tests do not claim or replay jobs');
   assert.equal((await change(false,true,1)).status,200);
-  assert.equal((await post('platform.notifications.test',{...testRequest,requestId:crypto.randomUUID()})).status,403);
-  assert.equal(pushes().length,1);
+  const blocked=await post('platform.notifications.save',{feature:'membership',purpose:'member',mode:'disabled',
+    expectedVersion:testRequest.expectedVersion,requestId:crypto.randomUUID()});
+  assert.equal(blocked.status,403,'revoking LINE still blocks configuration saves');
   const allowed=await post('platform.title.save',{title:'新抬頭',expectedVersion:testRequest.expectedVersion,requestId:crypto.randomUUID()});
   assert.equal(allowed.status,200,JSON.stringify(allowed.body));assert.equal(allowed.body.data.tenant.siteTitle,'新抬頭');
   assert.equal(allowed.body.data.tenant.moduleLine,undefined,'title-only settings responses cannot retrieve LINE configuration');

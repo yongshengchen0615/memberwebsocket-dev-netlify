@@ -54,14 +54,17 @@ test('#124 module LIFF requires a valid matched Login channel and rejects incomp
   assert.equal(partial.status,400);assert.equal((await h.db.query('select version from platform_private.tenants')).rows[0].version,1);
  }finally{await h.db.close();}
 });
-test('#124 LIFF-only notification save/test fail with setup error and calendar has no push API',async()=>{
+test('#124 LIFF-only notification saves require setup, calendar cannot push, and member test sends are retired',async()=>{
  const h=await setup();try{
   let version=1;
   for(const feature of Object.keys(liffs)){
    const saved=await h.save(feature,lineFor(feature),{expectedVersion:version++});assert.equal(saved.status,200);
    for(const action of ['platform.notifications.save','platform.notifications.test']){
     const r=await h.call({action,business:h.tenant.slug,feature,purpose:'member',mode:'inherit',expectedVersion:version,requestId:crypto.randomUUID()},'manager');
-    assert.equal(r.body.error.code,feature==='calendar'?'INVALID_NOTIFICATION_ROUTE':'NOTIFICATION_NOT_CONFIGURED');
+    if(action==='platform.notifications.test'){
+     assert.equal(r.status,410);
+     assert.equal(r.body.error.code,'MEMBER_NOTIFICATION_TEST_RETIRED');
+    }else assert.equal(r.body.error.code,feature==='calendar'?'INVALID_NOTIFICATION_ROUTE':'NOTIFICATION_NOT_CONFIGURED');
    }
   }
   assert.equal((await h.db.query("select count(*)::int n from platform_private.requests where operation like 'notification%'")).rows[0].n,0);

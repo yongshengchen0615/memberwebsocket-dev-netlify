@@ -42,7 +42,7 @@
   function discard(view) {
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
-    for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.testPending=null;route.dirty=false;}
+    for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.dirty=false;}
     view.section.remove();
   }
   function syncAdminNoticeShortcut(business,owner) {
@@ -103,7 +103,7 @@
     if(next.status==='suspended'||next.expired){revoke({code:'BUSINESS_FORBIDDEN',message:'此商家的 LINE 設定權限尚未開放。'});return;}
     const created=render();for(const view of views.values())if(!created.has(view))update(view);lock();
   }
-  const pendingOperation = () => Boolean(shared?.pending) || [...views.values()].some(v => v.pending || [...(v.routes?.values() || [])].some(r => r.pending || r.testPending));
+  const pendingOperation = () => Boolean(shared?.pending) || [...views.values()].some(v => v.pending || [...(v.routes?.values() || [])].some(r => r.pending));
   function node(tag, text, className) {
     const result = document.createElement(tag); if (text) result.textContent = text;
     if (className) result.className = className; return result;
@@ -158,11 +158,6 @@
       for (const route of view.routes?.values() || []) {
         for (const input of route.form.querySelectorAll('input,select,button')) input.disabled = blocked;
         if (!saving && route.pending && route.save) route.save.disabled = false;
-        const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[route.purpose];
-        route.test.disabled = blocked || route.dirty || saved?.mode === 'disabled';
-        route.test.title = route.dirty ? (route.purpose === 'admin' ? '請先按「一起儲存登入與管理員通知設定」，確認儲存成功後再傳送測試。' : '請先儲存本用途通知設定後再傳送測試。') : '';
-        if (!saving && route.testPending) route.test.disabled = false;
-        route.test.textContent = route.testPending ? '重試相同測試操作' : '傳送測試給我';
         if(route.save)route.save.textContent = route.pending ? '重試相同儲存操作' : '驗證並儲存通知設定';
       }
     }
@@ -539,17 +534,6 @@
       }
     } finally { if(epoch===generation){saving = false; lock();} }
   }
-  async function testNotification(view,route) {
-    const epoch=generation;
-    if (saving || (!route.testPending && pendingOperation()) || !tenant || grants[view.feature] !== true || route.dirty) return;
-    route.testPending ||= {feature:view.feature,purpose:route.purpose,expectedVersion:tenant.version,requestId:crypto.randomUUID()};
-    saving=true;lock();route.status.textContent='正在傳送測試通知給目前登入的管理員…';
-    try {
-      await request(route.purpose==='admin'?'platform.notification-recipient.test':'platform.notifications.test',route.testPending);route.testPending=null;
-      route.status.textContent='LINE 已接受測試通知，請確認目前帳號已加入該官方帳號好友。';
-    } catch(error) {if(epoch!==generation)return;route.status.textContent=error.message;if(!error.uncertain)route.testPending=null;}
-    finally{if(epoch===generation){saving=false;lock();}}
-  }
   function notificationForms(view) {
     view.routes = new Map();
     if (!view.path) return;
@@ -559,48 +543,31 @@
     details.append(node('p',purposeHelp + '通知請直接輸入 LINE 官方帳號 Messaging API Channel ID 與完整 Channel access token。官方帳號與登入 Channel 須屬於相同 LINE Provider；預約管理通知僅送給商家已授權管理員。'));
     // Booking admin notification Channel/Token are owned by platform root;
     // never instantiate a hidden editable credential form in a merchant DOM.
-    for (const purpose of ['member']) {
-      const form = node('form'); form.noValidate=true;form.id = domId('notification-' + view.feature + '-' + purpose);
-      form.append(node('h3',purpose === 'admin' ? '管理員接收通知' : '會員接收通知'));
-      const disabledLabel=node('label');disabledLabel.className='business-notification-toggle';const disabled=node('input');disabled.type='checkbox';disabled.name='notificationDisabled';
-      disabledLabel.append(disabled,node('span','停用此用途通知'));form.append(disabledLabel);
-      const fields=node('div','','business-line-fields');fields.id=form.id+'-fields';
-      const channel=addField(fields,'messagingChannelId','LINE 官方帳號 Messaging API Channel ID');
-      const token=addField(fields,'channelAccessToken','LINE 官方帳號 Channel access token（long-lived）',true);
-      token.nextElementSibling.textContent='Messaging API → Channel access token (long-lived)。已儲存 Token 不會回填；新增、啟用或更換帳號時請輸入完整 Token。';
-      form.append(fields);
-      const summary=node('p'),status=node('p'); status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-      const save=node('button','驗證並儲存通知設定','button button-outline');save.type='submit';
-      const test=node('button','傳送測試給我','button button-outline');test.type='button';
-      const route={purpose,form,disabled,channel,token,fields,summary,status,save,test,dirty:false,pending:null,testPending:null};
-      test.onclick=()=>void testNotification(view,route);
-      if(purpose==='admin'){
-        // One visible submit for the shared admin section; keep the separate
-        // test button, never send or expose the stored notification secret.
-        form.append(summary,test,status);
-        form.addEventListener('submit',event=>void saveShared(event));
-        route.save=null;
-      }else{
-        form.append(summary,save,test,status);
-        form.addEventListener('submit',event=>void saveNotification(view,route,event));
-      }
-      form.addEventListener('input',()=>{
-        channel.required=!disabled.checked;
-        const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
-        token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
-        if(disabled.checked)token.value='';
-        route.dirty=noticeDraftChanged(view,route);
-        status.textContent=route.dirty
-          ? purpose==='admin'
-            ? '管理員通知尚未儲存。請先按「一起儲存登入與管理員通知設定」，儲存成功後才能傳送測試。'
-            : '本用途有尚未儲存的設定，請先儲存後傳送測試。'
-          : saved?.mode==='disabled' || !saved
-            ? '目前欄位與已儲存設定相同；此用途尚未設定通知，測試時仍由後端驗證權限與通知設定。'
-            : '目前通知欄位與伺服器已儲存的設定一致，可直接傳送測試。';
-        lock();
-      });
-      view.routes.set(purpose,route);details.append(form);
-    }
+    const purpose='member';
+    const form = node('form'); form.noValidate=true;form.id = domId('notification-' + view.feature + '-' + purpose);
+    form.append(node('h3','會員接收通知'));
+    const disabledLabel=node('label');disabledLabel.className='business-notification-toggle';const disabled=node('input');disabled.type='checkbox';disabled.name='notificationDisabled';
+    disabledLabel.append(disabled,node('span','停用此用途通知'));form.append(disabledLabel);
+    const fields=node('div','','business-line-fields');fields.id=form.id+'-fields';
+    const channel=addField(fields,'messagingChannelId','LINE 官方帳號 Messaging API Channel ID');
+    const token=addField(fields,'channelAccessToken','LINE 官方帳號 Channel access token（long-lived）',true);
+    token.nextElementSibling.textContent='Messaging API → Channel access token (long-lived)。已儲存 Token 不會回填；新增、啟用或更換帳號時請輸入完整 Token。';
+    form.append(fields);
+    const summary=node('p'),status=node('p'); status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const save=node('button','驗證並儲存通知設定','button button-outline');save.type='submit';
+    const route={purpose,form,disabled,channel,token,fields,summary,status,save,dirty:false,pending:null};
+    form.append(summary,save,status);
+    form.addEventListener('submit',event=>void saveNotification(view,route,event));
+    form.addEventListener('input',()=>{
+      channel.required=!disabled.checked;
+      const saved=tenant?.moduleLine?.[view.feature]?.notifications?.[purpose];
+      token.required=!disabled.checked && !(saved?.mode==='custom' && saved.channelId===channel.value.trim());
+      if(disabled.checked)token.value='';
+      route.dirty=noticeDraftChanged(view,route);
+      status.textContent=route.dirty?'本用途有尚未儲存的設定，請先儲存。':'';
+      lock();
+    });
+    view.routes.set(purpose,route);details.append(form);
     view.section.append(details);
   }
   function selectFeature(feature) {

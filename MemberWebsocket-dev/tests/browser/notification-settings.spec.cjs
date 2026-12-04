@@ -81,6 +81,7 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — root-own
   await expect(page.locator('#businessLineSharedForm, #notification-booking-admin, [data-business-line-shared]')).toHaveCount(0);
   const member=page.locator('#notification-booking-member');
   await expect(member).toBeVisible();
+  await expect(page.locator('form[id^=notification-][id$=-member]').getByRole('button',{name:'傳送測試給我',exact:true,includeHidden:true})).toHaveCount(0);
   await expect(member.locator('[name=channelAccessToken]')).toBeEditable();
   const before=(await rpc({action:'platform.notifications.save',feature:'booking',purpose:'admin',
     mode:'disabled',expectedVersion:4,requestId:crypto.randomUUID()}));
@@ -93,6 +94,7 @@ for(const width of [390,1280])test('NOTIFICATION_PURPOSES_'+width+' — root-own
   await expect(member.locator('[name=channelAccessToken]')).toHaveValue('synthetic-browser-member-token-123456');
   await member.getByRole('button',{name:'重試相同儲存操作'}).click();
   await expect(member.locator('[role=status]')).toContainText('已儲存');
+  await expect(member.getByRole('button',{name:'傳送測試給我',exact:true})).toHaveCount(0);
   let row=(await h.db.query('select * from platform_private.tenants where id=$1',[tenant.id])).rows[0];
   expect(row.module_line.booking.notifications.admin.mode).toBe('custom');
   expect(row.module_line.booking.notifications.member.mode).toBe('custom');

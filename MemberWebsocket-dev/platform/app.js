@@ -254,7 +254,7 @@
       const legend=document.createElement('legend');legend.textContent='設定權限';fields.append(legend);
       const choices=document.createElement('div');choices.className='features merchant-operator-settings-choices';
       const inputs={};
-      for(const [key,label] of [['memberLineSettings','會員端 LINE 設定與測試'],['clientPageTitle','用戶端網頁抬頭']]){
+      for(const [key,label] of [['memberLineSettings','會員端 LINE 設定'],['clientPageTitle','用戶端網頁抬頭']]){
         const wrap=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.name=key;input.checked=item.grants?.[key]===true;
         inputs[key]=input;wrap.append(input,document.createTextNode(label));choices.append(wrap);
