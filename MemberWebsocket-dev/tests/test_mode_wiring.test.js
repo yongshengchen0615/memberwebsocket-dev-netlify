@@ -154,7 +154,7 @@ test('browser APIs either forward test sessions directly or use the shared membe
   ]) {
     assert.match(read(relative), /TestModeClient/, relative);
   }
-  assert.match(read('booking/group-booking.js'), /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload\)/);
+  assert.match(read('booking/group-booking.js'), /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload, options\)/);
   assert.doesNotMatch(read('booking/group-booking.js'), /fetch\(/);
   assert.match(read('booking/member-ui.js'), /return originalRequest\(config, 'member', idToken, action, payload\)/);
   assert.doesNotMatch(read('booking/member-ui.js'), /fetch\(/);

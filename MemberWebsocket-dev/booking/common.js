@@ -391,7 +391,7 @@
     renderBookingNotice(typeof value === 'string' ? value : '');
   }
 
-  async function request(config, clientType, idToken, action, payload = {}) {
+  async function request(config, clientType, idToken, action, payload = {}, { onSlotBatch, signal } = {}) {
     const receiptAction = String(action || '').startsWith('user.booking.receipt.');
     const groupAction = String(action || '').startsWith('user.booking.group.');
     const cancellationAction = action === 'member.list' || action === 'member.request';
@@ -399,10 +399,13 @@
       ? (action === 'user.booking.group.slots' ? 'booking-group-slots-api' : 'booking-group-api')
       : receiptAction ? 'booking-receipt-api' : 'booking-api';
     const endpoint = `${String(config.supabaseUrl).replace(/\/$/, '')}/functions/v1/${functionName}`;
+    const streaming = action === 'user.booking.group.slots' && typeof onSlotBatch === 'function' &&
+      typeof TextDecoder === 'function' && typeof ReadableStream === 'function';
+    const requestBody = { ...payload, ...(streaming ? {slotStream: 1} : {}),
+      ...(config.pricePublishing === true ? {pricePublishing:true} : {}), action, clientType, idToken };
     const body = window.TestModeClient && typeof window.TestModeClient.payload === 'function'
-      ? window.TestModeClient.payload({ ...payload, ...(config.pricePublishing === true ? {pricePublishing:true} : {}), action, clientType, idToken })
-      : { ...payload, ...(config.pricePublishing === true ? {pricePublishing:true} : {}), action, clientType, idToken };
-    const data = await postJson(endpoint, config, body, '預約服務');
+      ? window.TestModeClient.payload(requestBody) : requestBody;
+    const data = await postJson(endpoint, config, body, '預約服務', streaming ? {onSlotBatch, signal} : {});
 
     return data;
   }
@@ -490,7 +493,8 @@
       pendingReads.clear();
       return sendJson(endpoint, config, body, serviceLabel, options).finally(() => pendingReads.clear());
     }
-    if (!SHARED_READ_ACTIONS.has(body.action)) return sendJson(endpoint, config, body, serviceLabel, options);
+    // Progressive slot requests own their callback and cannot share a buffered promise.
+    if (options.onSlotBatch || !SHARED_READ_ACTIONS.has(body.action)) return sendJson(endpoint, config, body, serviceLabel, options);
     // The serialized body includes the exact LINE/test identity and parameters.
     const key = JSON.stringify([endpoint, requestScope(config), body]);
     const existing = pendingReads.get(key);
@@ -502,6 +506,44 @@
     return pending;
   }
 
+  async function readSlotStream(response, assertScope, onBatch) {
+    const reader = response.body?.getReader();
+    const invalid = () => clientError('API_INVALID_RESPONSE', '部分預約時段未能載入，請再試一次。');
+    if (!reader) throw invalid();
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let buffer = '', summary = null;
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        assertScope();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        let newline;
+        while ((newline = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, newline);
+          buffer = buffer.slice(newline + 1);
+          if (line.length > 16384 || summary) throw invalid();
+          let frame;
+          try { frame = JSON.parse(line); } catch (_) { throw invalid(); }
+          if (frame?.type === 'batch' && Array.isArray(frame.slots) && frame.slots.length <= 8 &&
+              frame.slots.every(slot => slot && typeof slot.available === 'boolean' &&
+                /^\d{2}:\d{2}$/.test(slot.startTime) && /^\d{2}:\d{2}$/.test(slot.endTime) &&
+                typeof slot.startAt === 'string' && typeof slot.endAt === 'string')) {
+            onBatch(frame.slots);
+          } else if (frame?.type === 'done' && frame.data && Number.isFinite(frame.data.totalDurationMinutes)) {
+            summary = frame.data;
+          } else throw invalid();
+        }
+        if (buffer.length > 16384) throw invalid();
+      }
+      if (buffer || decoder.decode() || !summary) throw invalid();
+      return {...summary, slots: []};
+    } finally {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
   async function sendJson(endpoint, config, body, serviceLabel, options = {}) {
     if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
     const startingSession = authenticatedSession;
@@ -509,6 +551,10 @@
     const isWrite = options.write === true;
     const assertRequestScope = requestGuard(config, isWrite);
     const controller = new AbortController();
+    const abortRead = () => controller.abort();
+    if (options.signal?.aborted) abortRead();
+    else options.signal?.addEventListener('abort', abortRead, {once: true});
+    // timer-policy: deadline; reason=限制 HTTP 與串流讀取等待; cleanup=finally; test=booking-early-date-preview.spec.cjs
     const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch(endpoint, {
@@ -523,6 +569,9 @@
         body: JSON.stringify(body),
       });
       assertRequestScope();
+      if (response.ok && options.onSlotBatch && /^application\/x-ndjson(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        return await readSlotStream(response, assertRequestScope, options.onSlotBatch);
+      }
       let data;
       try { data = await response.json(); }
       catch {
@@ -563,6 +612,7 @@
       throw clientError('NETWORK_ERROR', `${serviceLabel}目前無法連線，請檢查網路後再試。`);
     } finally {
       window.clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abortRead);
     }
   }
 

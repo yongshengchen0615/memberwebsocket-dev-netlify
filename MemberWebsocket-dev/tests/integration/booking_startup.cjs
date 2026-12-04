@@ -63,7 +63,8 @@ async function fixture(mode) {
       data = { settings: { maxPartySize: 3, primaryTechnicianId: technicianId }, technicians: [{ technicianId, name: '測試技師', isActive: true }], bookingGroups: { [bookingId]: { partySize: 1, participants: [{ technicianId, technicianName: '測試技師', items: [item] }] } } };
     }
     if (body.action === 'user.booking.group.slots') {
-      if (delayNextGroupSlots) {
+      const delayed = delayNextGroupSlots;
+      if (delayed) {
         delayNextGroupSlots = false;
         const started = groupSlotStarted;
         await new Promise(resolve => {
@@ -71,7 +72,7 @@ async function fixture(mode) {
           started?.();
         });
       }
-      data = { slots: returnEmptyGroupSlots ? [] : [{ startTime: '10:00', endTime: '10:50', available: true }] };
+      data = { slots: returnEmptyGroupSlots ? [] : [{ startTime: delayed ? '11:00' : '10:00', endTime: delayed ? '11:50' : '10:50', available: true }] };
     }
     return new Response(JSON.stringify({ ok: true, data }));
   };
@@ -166,25 +167,20 @@ async function fixture(mode) {
     await tick(100);
     assert.ok(calls.includes('user.booking.group.slots'));
     assert.ok(el('slotGrid').querySelector('button'));
-    // A foreground slot refresh now blocks further edits until its authoritative
-    // response settles. Observe Loading completion instead of waiting a guessed
-    // number of milliseconds before exercising the participant accordion.
-    const waitForForegroundIdle = async () => {
-      // Allow the change handler to start its slots request before checking
-      // the overlay, then wait for the real backend-completion signal.
-      await tick(0);
-      const loading = w.document.querySelector('.async-action-feedback');
-      if (!loading || loading.hidden) return;
+    // Only the time grid is pending. Observe that region's completion signal.
+    const waitForSlotIdle = async () => {
+      const grid = el('slotGrid');
+      if (!grid.hasAttribute('data-loading')) return;
       await new Promise((resolve) => {
         const observer = new w.MutationObserver(() => {
-          if (!loading.hidden) return;
+          if (grid.hasAttribute('data-loading')) return;
           observer.disconnect();
           resolve();
         });
-        observer.observe(loading, { attributes: true, attributeFilter: ['hidden'] });
+        observer.observe(grid, { attributes: true, attributeFilter: ['data-loading'] });
       });
     };
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.equal(w.document.querySelectorAll('[data-group-history]').length, 0, 'Other-day group cards stay out of the date dialog');
 
     // AC-001–004: group booking is a single-open accordion, without losing selections.
@@ -206,7 +202,7 @@ async function fixture(mode) {
       }
     };
     setPartySize(3);
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     cards()[0].querySelector('summary').click();
     const incompleteHint = '請先為所有預約者選擇預約項目，再查看可預約時間。';
     const slotCalls = () => calls.filter((action) => action === 'user.booking.group.slots').length;
@@ -225,7 +221,7 @@ async function fixture(mode) {
     const secondAdd = cards()[1].querySelector('.service-add-button');
     assert.ok(secondAdd, 'Second participant must be able to choose a service');
     secondAdd.click();
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.equal(el('slotHint').textContent, incompleteHint, 'Third participant still has no items');
     assert.equal(slotCalls(), callsBeforeIncomplete, 'Incomplete selection must not issue slot queries');
     assertOnlyExpanded(1, 'Adding an item preserves the active participant');
@@ -233,17 +229,17 @@ async function fixture(mode) {
     cards()[2].querySelector('summary').click();
     assertOnlyExpanded(2, 'Opening third participant closes second');
     cards()[2].querySelector('.service-add-button').click();
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.ok(slotCalls() > callsBeforeIncomplete, 'All selected participants trigger real availability lookup');
     assert.ok(el('slotGrid').querySelector('button'), 'A genuinely available time should be displayed');
     returnEmptyGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.equal(el('slotHint').textContent, '這一天沒有可預約時段。',
       'An actual empty server response remains distinguishable after all participants select services');
     returnEmptyGroupSlots = false;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.ok(el('slotGrid').querySelector('button'), 'Slots return when the server has availability');
     const callsAfterComplete = slotCalls();
     cards()[2].querySelector('.selected-service-remove').click();
@@ -254,26 +250,29 @@ async function fixture(mode) {
     // An old response may arrive after an unfinished selection; it must not
     // replace the current participant guidance or re-enable old time buttons.
     cards()[2].querySelector('.service-add-button').click();
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     const requestStarted = new Promise(resolve => { groupSlotStarted = resolve; });
     delayNextGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));
     await requestStarted;
-    // A pending foreground request disables the controls. Unlike the removed
-    // select's synthetic change event, the new buttons must obey that lock.
+    // A slot read must not lock participant controls. Removing the participant
+    // starts a new read while the earlier three-person response is still held.
     assert.equal(cards().length, 3);
+    assert.equal(el('slotGrid').hasAttribute('data-loading'), true);
+    assert.equal(w.document.querySelector('.async-action-feedback')?.hidden, true, 'Slot reads do not display the global interaction guard');
     const removeDuringLoading = el('participantCardList').querySelector('.participant-remove-button');
     assert.ok(removeDuringLoading, 'The last person has a remove control');
-    assert.equal(w.document.querySelector('.async-action-feedback')?.hidden, false, 'Foreground loading displays the interaction guard');
+    const callsBeforeRemove = slotCalls();
     removeDuringLoading.click();
-    assert.equal(cards().length, 3, 'A disabled click cannot change the party');
+    assert.equal(cards().length, 2, 'Changing participants is allowed while time data loads');
+    await waitForSlotIdle();
+    assert.ok(slotCalls() > callsBeforeRemove, 'A new party needs its own availability result');
+    assert.match(el('slotGrid').textContent, /10:00/, 'Current party displays its own available slots before the old result completes');
     releaseGroupSlot();
-    await waitForForegroundIdle();
-    assert.ok(el('slotGrid').querySelector('button'), 'Current completed request restores available slots');
-    // Once idle, the real controls can remove and add a participant. The
-    // newly added participant has no items, so old time choices clear.
-    setPartySize(2);
-    await waitForForegroundIdle();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(el('slotGrid').textContent, /10:00/);
+    assert.doesNotMatch(el('slotGrid').textContent, /11:00/, 'A late response cannot overwrite the current party');
+    // Adding a participant without services clears incompatible choices.
     setPartySize(3);
     assert.equal(el('slotHint').textContent, incompleteHint);
     assert.equal(el('slotGrid').children.length, 0, 'An unfinished party must not retain old slots');
@@ -287,10 +286,10 @@ async function fixture(mode) {
     cards()[2].querySelector('summary').click();
     setPartySize(2);
     assertOnlyExpanded(1, 'Reducing the number of participants clamps the active card');
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     setPartySize(1);
     assertOnlyExpanded(0, 'Returning to a single participant keeps that card expanded');
-    await waitForForegroundIdle();
+    await waitForSlotIdle();
     assert.ok(el('slotGrid').querySelector('button'), 'A valid single-person booking still shows real slots');
     const beforeEmptySingle = slotCalls();
     el('selectedServiceList').querySelector('.selected-service-remove').click();

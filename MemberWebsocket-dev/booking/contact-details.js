@@ -24,8 +24,8 @@
     return cachedProfile;
   };
 
-  system.request = async function requestWithBookingContact(config, clientType, idToken, action, payload = {}) {
-    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload);
+  system.request = async function requestWithBookingContact(config, clientType, idToken, action, payload = {}, options) {
+    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
 
     if (action === 'user.booking.bootstrap') {
       const assertScope = system.requestGuard?.(config);
@@ -67,7 +67,7 @@
       return result;
     }
 
-    return originalRequest(config, clientType, idToken, action, payload);
+    return originalRequest(config, clientType, idToken, action, payload, options);
   };
 
   window.addEventListener('booking:member-loaded', event => {

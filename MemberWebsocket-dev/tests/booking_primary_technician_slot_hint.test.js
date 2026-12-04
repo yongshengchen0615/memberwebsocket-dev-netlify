@@ -86,7 +86,7 @@ test('AC-005: required primary technician unavailable in settings does not ask f
 });
 
 test('AC-006: existing slot loader short-circuits missing hints before API and keeps real empty-slot message', () => {
-  assert.match(app, /const missingItemsHint = window\.BookingGroupUI\?\.missingItemsHint\?\.\(\) \|\| '';\s*if \(missingItemsHint \|\| !items\.length\)/);
+  assert.match(app, /const missingItemsHint = window\.BookingGroupUI\?\.missingItemsHint\?\.\(\) \|\| '';[\s\S]*?if \(missingItemsHint \|\| !items\.length\)/);
   assert.match(app, /els\.slotHint\.textContent = missingItemsHint \|\| '請先選擇至少一個預約項目。'/);
   assert.match(app, /: '這一天沒有可預約時段。'/);
 });

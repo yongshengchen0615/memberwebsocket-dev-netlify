@@ -37,7 +37,10 @@ test('AC-173 member UI: exact expiry, permitted existing edits, safe contact tex
  const dom=new JSDOM('<form id="bookingForm"></form>',{runScripts:'outside-only'}),w=dom.window;
  try{
   const source=fs.readFileSync(path.resolve(__dirname,'../../booking/app.js'),'utf8');
-  const chunk=source.slice(source.indexOf('  function bookingRestricted() {'),source.indexOf('  function renderMemberProfile() {'));
+  const from=source.indexOf('  function bookingRestricted() {');
+  const to=source.indexOf('  function renderMemberProfile(',from);
+  assert.ok(from >= 0 && to > from,'Find the complete restriction UI without assuming the profile renderer signature');
+  const chunk=source.slice(from,to);
   const now=Date.parse('2026-10-21T00:00:00Z');const calls=[];
   w.BookingSystem={request:async(config,client,idToken,action,body)=>{calls.push({config,client,idToken,action,body});return{restricted:true,expiresAt:'2026-10-22T00:00:00Z',appealEnabled:true,appealSubmitted:true};}};
   w.eval(`const state={config:{business:'synthetic'},idToken:'verified-fixture',editing:null,data:{bookingRestriction:{restricted:true,expiresAt:'2026-10-22T00:00:00Z',appealEnabled:true,contactText:'<img src=x onerror=alert(1)>電話客服'}}};const els={bookingForm:document.getElementById('bookingForm')};function currentServerTimeMs(){return ${now};}${chunk};window.riskState=state;window.riskRestricted=bookingRestricted;window.riskRender=renderBookingRestriction;`);

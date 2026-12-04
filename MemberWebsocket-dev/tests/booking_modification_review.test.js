@@ -17,8 +17,8 @@ test('AC-MOD-001: extending a service into the next occupied slot warns and bloc
   assert.match(api, /const overlap = occupied\.some\(/);
   assert.match(api, /available: !overlap && !passed/);
   assert.match(member, /totalDuration > original\.originalDurationMinutes/);
-  assert.match(member, /original\.originalDate === els\.bookingDate\.value/);
-  assert.match(member, /slot\.startTime === original\.originalStartTime && slot\.unavailableReason === 'occupied'/);
+  assert.match(member, /original\.originalDate === bookingDate/);
+  assert.match(member, /slot\.startTime === state\.editing\?\.originalStartTime && slot\.unavailableReason === 'occupied'/);
   assert.match(member, /服務總時長會影響後面預約，請修改為不會影響後面預約的時間。/);
   assert.match(member, /showConfirmMessage\(modifying \? '服務總時長會影響後面預約/);
   assert.match(api, /\["BOOKING_SLOT_TAKEN", 409/);
