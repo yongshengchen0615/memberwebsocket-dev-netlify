@@ -12,12 +12,15 @@ test('single and group booking slot APIs suppress active holiday dates before cr
     read('supabase/functions/booking-group-api/index.ts'),
     read('supabase/functions/booking-group-slots-api/index.ts'),
   ];
+  const shared = read('supabase/functions/_shared/booking-holiday.mjs');
+  assert.match(shared, /calendar_items/);
+  assert.match(shared, /eq\("item_type",\s*"holiday"\)/);
+  assert.match(shared, /eq\("status",\s*"active"\)/);
+  assert.match(shared, /starts_on/);
+  assert.match(shared, /ends_on/);
+  assert.match(shared, /\.limit\(1\)/);
   for (const source of sources) {
-    assert.match(source, /calendar_items/);
-    assert.match(source, /item_type["',\s]+holiday|eq\("item_type",\s*"holiday"\)/);
-    assert.match(source, /status["',\s]+active|eq\("status",\s*"active"\)/);
-    assert.match(source, /starts_on/);
-    assert.match(source, /ends_on/);
+    assert.match(source, /await readActiveBookingHoliday\(/);
     assert.match(source, /holidayBlocked/);
     assert.match(source, /slots:\s*\[\]/);
   }

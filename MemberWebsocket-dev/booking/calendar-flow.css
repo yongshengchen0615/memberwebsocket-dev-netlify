@@ -130,3 +130,16 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   color: #e1f6ff;
 }
 .booking-day-footer .booking-day-out-of-range-notice[hidden]{display:none!important}
+
+
+/* An authenticated month can be inspected while the service/eligibility batch arrives. */
+.booking-date-preview-status { display: none; }
+#bookingView[data-booking-date-preview] .booking-date-preview-status { display: block; }
+#bookingView[data-booking-date-preview] #bookingAccessibleToggle,
+#bookingView[data-booking-date-preview] #bookingAccessiblePanel,
+#bookingView[data-booking-date-preview] #membershipProgress,
+#bookingView[data-booking-date-preview] [data-member-monthly-tier-widget],
+#bookingView[data-booking-date-preview] #bookingTicketGuide,
+#bookingView[data-booking-date-preview] .booking-availability-banner,
+#bookingView[data-booking-date-preview] #bookingNotice,
+#bookingView[data-booking-date-preview] #bookingDayModal section[aria-labelledby="myBookingsTitle"] { display: none !important; }

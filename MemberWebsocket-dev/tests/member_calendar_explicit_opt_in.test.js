@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/membe
 // live Supabase project. The test deliberately includes the ticket fallback path.
 function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKey: 'general' }) {
   const start = source.indexOf('    const memberBirthdayMonth = birthdayMonth(profile.birthday);');
-  const end = source.indexOf('    const policy=await loadVisibilityPolicy(db);', start);
+  const end = source.indexOf('    const visibility =', start);
   assert.ok(start >= 0 && end > start, 'member API calendar projection is present');
   const projection = source.slice(start, end)
     .replace(/:\s*any\b/g, '')

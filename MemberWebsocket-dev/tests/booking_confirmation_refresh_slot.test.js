@@ -108,7 +108,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     AsyncActionFeedback: null,
   };
   const functions = vm.runInNewContext([
-    section('  async function refresh(', '\n  function pruneSelections('),
+    section('  function bootstrapView(', '\n  function pruneSelections('),
     section('  async function loadSlots(', '\n  function renderSlots('),
     section('  function renderSlots(', '\n  function selectSlot('),
     section('  function selectSlot(', '\n  function reminderPreference('),

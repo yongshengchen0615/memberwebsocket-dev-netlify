@@ -586,3 +586,23 @@ test('AC-RESERVATION-004: realtime reservation or tier lock revokes previously s
     assert.equal(list.querySelector('input[data-booking-benefit-id="EC-OWNED"]'),null);
   }finally{h.close();}
 });
+
+test('ordinary booking can defer benefits until an explicit inventory view, without losing refresh afterward', async () => {
+  let loads = 0;
+  const h = fixture(() => { loads++; return Promise.resolve({items}); });
+  try {
+    h.w.BookingBenefits.start({}, 'fixture', { defer: true });
+    h.w.BookingBenefits.invalidate();
+    h.w.BookingBenefits.syncNow(true);
+    h.w.BookingBenefits.setBookingContext('fixture-reschedule');
+    await nextTurn();
+    assert.equal(loads, 0, 'initial page and background signals must not request an unused inventory');
+    h.w.BookingBenefits.syncNow(false);
+    await nextTurn();
+    assert.equal(loads, 1);
+    assert.ok(h.el('bookingBenefitsList').querySelectorAll('.booking-benefit').length);
+    h.w.BookingBenefits.syncNow(true);
+    await nextTurn();
+    assert.equal(loads, 2);
+  } finally { h.close(); }
+});

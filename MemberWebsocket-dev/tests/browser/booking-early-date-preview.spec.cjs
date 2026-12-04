@@ -1,0 +1,182 @@
+const {test,expect}=require('playwright/test');
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..'),site='https://booking-fixture.test',api='https://fixture.supabase.co';
+const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',adminLiffId:'2010900000-admin'};
+const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
+const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active'};
+function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false}={}){
+ const hold=gate(),historyHold=gate(),sdkHold=gate(),calls=[],requests=[],sdkRequests=[];
+ const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
+ const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15';
+ await page.route(fixtureSite+'/**',route=>{
+  const p=new URL(route.request().url()).pathname;
+  if(p.endsWith('config.json'))return route.fulfill({json:config});
+  const f=path.resolve(root,'.'+(p.endsWith('/')?p+'index.html':p));
+  if(!f.startsWith(root+path.sep)||!fs.existsSync(f))return route.fulfill({status:404,body:''});
+  return route.fulfill({contentType:f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(f)});
+ });
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',
+  body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'fixture-token',getDecodedIDToken:()=>({name:'合成會員'})}"}));
+ await page.route('https://cdn.jsdelivr.net/**',async r=>{
+  sdkRequests.push(r.request().url());
+  if(holdBookingSdk)await sdkHold.wait;
+  return r.abort();
+ });
+ await page.route(api+'/**',async r=>{
+  if(r.request().method()!=='POST')return r.fulfill({status:204});
+  const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
+  let data={};
+  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true},line};
+  if(input.action==='user.booking.bootstrap'||input.action==='user.member.bootstrap')await hold.wait;
+  if(input.action==='user.booking.bootstrap'){
+    if(input.view==='day-history'){
+     if(firstDayFailure && requests.filter(row=>row.action==='user.booking.bootstrap'&&row.view==='day-history').length===1) {
+      return r.fulfill({status:503,json:{ok:false,error:{code:'DATABASE_ERROR'}}});
+     }
+     if(input.bookingDate===open)await historyHold.wait;
+     data={historyDate:input.bookingDate,bookings:input.bookingDate===open?[{
+      bookingId:'old-day',bookingDate:open,status:'completed',startTime:'13:00',endTime:'14:00',
+      totalDurationMinutes:60,totalAmount:0,items:[],
+     }]:[]};
+    }else{
+     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[]};
+     if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
+    }
+   }
+  if(input.action==='user.member.bootstrap')data={profile};
+  if(input.action==='user.booking.group.bootstrap' && input.view==='day-history')data={
+   historyDate:input.bookingDate,
+   bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
+  };
+  if(input.action==='member.list')data={requests:[],cancellationMode:'approval'};
+  if(input.action==='user.booking.receipt.list')data={snapshotLocationRequired:false,receipts:[]};
+  if(input.action==='user.booking.calendar'){
+   if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
+   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
+    occupiedDates:[],...(lazyHistory?{recordDates:[open]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
+  }
+  if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
+  return r.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
+ return {hold,historyHold,sdkHold,sdkRequests,calls,requests,closed,open};
+}
+test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
+ await page.setViewportSize({width:390,height:840});
+ const h=await fixture(page);
+ try{
+  await expect(page.locator('#bookingView')).toBeVisible({timeout:4400});
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible();
+  const holiday=page.locator('#calendarGrid [data-date="'+h.closed+'"]');
+  await expect(holiday).toHaveAttribute('aria-label',/休假/);
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await expect(page.locator('#startDayBookingButton')).toBeDisabled();
+  expect(h.calls).not.toContain('user.booking.slots');
+  expect(h.calls.indexOf('user.booking.session.claim')).toBeLessThan(h.calls.indexOf('user.booking.calendar'));
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#appointmentPanel')).toBeVisible();
+  expect(h.calls.filter(a=>a==='user.booking.calendar')).toHaveLength(1);
+  expect(h.calls).not.toContain('user.booking.slots');
+ }finally{h.hold.release();}
+});
+test('calendar refusal cannot reveal a preview and booking eligibility refusal remains blocking',async({page})=>{
+ const h=await fixture(page,{calendarDenied:true,bootstrapDenied:true});
+ try{
+  await expect.poll(()=>h.calls.includes('user.booking.calendar'),{timeout:3500}).toBe(true);
+  await expect(page.locator('#bookingView')).toBeHidden();
+  h.hold.release();
+  await expect(page.locator('#errorView')).toBeVisible();
+  await expect(page.locator('#bookingView')).toBeHidden();
+  expect(h.calls).not.toContain('user.booking.slots');
+ }finally{h.hold.release();}
+});
+
+test('loads and renders only the selected date records, ignoring a prior slow date',async({page})=>{
+ const h=await fixture(page,{lazyHistory:true});
+ try{
+  await expect(page.locator('#bookingView')).toBeVisible();
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  expect(h.requests.filter(r=>r.action==='user.booking.bootstrap').map(r=>r.view)).toEqual(['date-first']);
+  const firstDay=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+  await expect(firstDay).toContainText('有紀錄');
+  await firstDay.click();
+  await expect(page.locator('#bookingHistoryState')).toContainText('載入');
+  await expect(page.locator('#bookingEmpty')).toBeHidden();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+  await page.locator('#closeBookingDayButton').click();
+  await page.locator('#calendarGrid [data-date="'+h.closed+'"]').click();
+  await expect(page.locator('#bookingEmpty')).toBeVisible();
+  h.historyHold.release();
+  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.closed]);
+  await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveCount(0);
+  await page.locator('#closeBookingDayButton').click();
+  await firstDay.click();
+  await page.getByRole('tab',{name:/已完成的服務/}).click();
+  await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toBeVisible();
+  await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveAttribute('data-participant-details','1');
+  expect(h.requests.filter(r=>r.action==='user.booking.group.bootstrap'&&r.view==='date-first')).toHaveLength(1);
+  expect(h.requests.filter(r=>r.action==='member.list').every(r=>r.view==='day-history')).toBe(true);
+  await expect(page.locator('#bookingEmpty')).toBeHidden();
+  expect(h.calls).not.toContain('user.booking.slots');
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+test('failed day records can be retried without disabling the online booking action',async({page})=>{
+ const h=await fixture(page,{lazyHistory:true,firstDayFailure:true});
+ try{
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await expect(page.locator('#bookingHistoryState')).toContainText('載入');
+  expect(h.requests.some(r=>r.view==='day-history')).toBe(false);
+  h.hold.release();
+  await expect(page.locator('#retryBookingHistoryButton')).toBeVisible();
+  await expect(page.locator('#bookingEmpty')).toBeHidden();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+  h.historyHold.release();
+  await page.locator('#retryBookingHistoryButton').click();
+  await expect(page.getByRole('tab',{name:/已完成的服務，共 1 筆/})).toBeVisible();
+  await expect(page.locator('#retryBookingHistoryButton')).toBeHidden();
+  expect(h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history')).toHaveLength(2);
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+test('test-site-only opt-in reports first usable dates before details and includes no identity data',async({page})=>{
+ const h=await fixture(page,{
+  fixtureSite:'https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app',
+  querySuffix:'&startupDiagnostics=1',
+ });
+ try{
+  const panel=page.locator('#booking-startup-diagnostics');
+  await expect(panel).toContainText('日期日曆可操作');
+  await expect(panel).not.toContainText('預約資料就緒');
+  h.hold.release();
+  await expect(panel).toContainText('預約資料就緒');
+  const text=await panel.locator('pre').textContent();
+  expect(text).not.toMatch(/fixture-token|合成會員|fixture-shop|2026-/);
+  expect(Number(/日期日曆可操作 (\d+) ms/.exec(text)[1]))
+   .toBeLessThan(Number(/預約資料就緒 (\d+) ms/.exec(text)[1]));
+ }finally{h.hold.release();}
+});
+
+test('the third-party Storage SDK cannot delay booking dates and is only requested after snapshot entry',async({page})=>{
+ const h=await fixture(page,{holdBookingSdk:true});
+ try{
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible({timeout:4000});
+  expect(h.sdkRequests).toHaveLength(0);
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await page.locator('#bookingAccessibleToggle').click();
+  await expect.poll(()=>h.sdkRequests.length).toEqual(1);
+  await expect(page.locator('#bookingAccessiblePanel')).toBeVisible();
+  await page.locator('#bookingAccessibleToggle').click();
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await page.locator('#bookingAccessibleToggle').click();
+  expect(h.sdkRequests).toHaveLength(1);
+ }finally{h.hold.release();h.sdkHold.release();}
+});

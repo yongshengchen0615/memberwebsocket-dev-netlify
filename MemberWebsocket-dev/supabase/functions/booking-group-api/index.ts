@@ -1,3 +1,4 @@
+import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
@@ -202,9 +203,9 @@ async function activeTechs(s: SupabaseClient) {
 }
 
 async function isActiveBookingHoliday(s: SupabaseClient, date: string) {
-  const r=await s.from("calendar_items").select("id,starts_on,ends_on").eq("item_type","holiday").eq("status","active").lte("starts_on",date);
-  if (r.error) throw mapDbError(r.error);
-  return (r.data||[]).some((row:any)=>String(row.starts_on||"")<=date && String(row.ends_on||row.starts_on||"")>=date);
+  const result = await readActiveBookingHoliday(s, date);
+  if (result.error) throw mapDbError(result.error);
+  return Boolean(result.data?.length);
 }
 
 async function groupData(s: SupabaseClient, bookingIds: string[]) {
@@ -328,15 +329,31 @@ function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
   }
 }
 
-async function memberBootstrap(s: SupabaseClient, m: any) {
+async function memberDayHistory(s: SupabaseClient, m: any, body: Json) {
+  const date = dateValue(body.bookingDate);
+  const parsed = new Date(date + "T00:00:00Z");
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
+  }
+  const br = await s.from("bookings").select("id").eq("member_id",m.id).eq("booking_date", date)
+    .order("start_time",{ascending:false}).order("id",{ascending:false}).limit(101);
+  if (br.error) throw mapDbError(br.error);
+  const rows = br.data || [];
+  if (rows.length > 100) throw new ApiError(503,"BOOKING_HISTORY_RESULT_LIMIT","當日預約紀錄過多，請聯絡店家查詢。");
+  const groups = await groupData(s,rows.map((row:any)=>row.id));
+  return {historyDate:date,bookingGroups:Object.fromEntries(groups)};
+}
+
+async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
+  const settingsOnly = body.view === "date-first";
   const [cfg,techs,br,typesResult] = await Promise.all([
     settings(s), activeTechs(s),
-    s.from("bookings").select("id").eq("member_id",m.id).order("created_at",{ascending:false}).limit(50),
+    settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id).order("created_at",{ascending:false}).limit(50),
     s.from("booking_service_types").select("name,female_requires_female_technician"),
   ]);
-  if (br.error) throw mapDbError(br.error); if (typesResult.error) throw mapDbError(typesResult.error);
-  const ids=(br.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), serviceTypeRules:(typesResult.data||[]).map((row:any)=>({serviceType:row.name,femaleRequiresFemaleTechnician:row.female_requires_female_technician===true})), bookingGroups:Object.fromEntries([...groups.entries()]) };
+  if (br?.error) throw mapDbError(br.error); if (typesResult.error) throw mapDbError(typesResult.error);
+  const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), serviceTypeRules:(typesResult.data||[]).map((row:any)=>({serviceType:row.name,femaleRequiresFemaleTechnician:row.female_requires_female_technician===true})), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
@@ -556,7 +573,9 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
 async function route(s: SupabaseClient, i: Identity, clientType: ClientType, action: string, body: Json) {
   if (clientType === "member") {
     const m=await member(s,i);
-    if (action==="user.booking.group.bootstrap") return memberBootstrap(s,m);
+    if (action==="user.booking.group.bootstrap") {
+      return body.view === "day-history" ? memberDayHistory(s,m,body) : memberBootstrap(s,m,body);
+    }
     if (action==="user.booking.group.slots") return slots(s,m,body);
     if (action==="user.booking.group.create") return createBooking(s,i,m,body);
     if (action==="user.booking.group.update") return updateBooking(s,i,m,body);

@@ -14,6 +14,7 @@
   const sessionDataDeadlines = new WeakMap();
   const realtimeSubscriptions = new Map();
   const realtimeStatuses = new Map();
+  let realtimeSdkPending = null;
   let realtimeClient = null;
   let realtimeClientKey = '';
   let realtimeChannelSequence = 0;
@@ -140,14 +141,19 @@
     return idToken;
   }
 
-  // Called only after the member view is ready. A changed/revoked session must
-  // never open a background presence record for the old member.
-  function startMemberPresence(config, idToken) {
-    const current = sessions.get('member');
-    if (isTerminatingAccess || current?.config !== config || current?.idToken !== idToken) return;
-    void startPresence(config, 'member', idToken).then(() => {
-      window.performance?.mark?.('member-startup:presence-settled');
+  // Noncritical sign-in presence starts when the corresponding first view
+  // is ready. Never open a record for a previous/revoked session.
+  function startSurfacePresence(config, surface, idToken) {
+    const current = sessions.get(surface);
+    if (isTerminatingAccess || !PRESENCE_BY_SURFACE[surface] ||
+      current?.config !== config || current?.idToken !== idToken) return;
+    void startPresence(config, surface, idToken).then(() => {
+      if (surface === 'member') window.performance?.mark?.('member-startup:presence-settled');
     }).catch(() => {});
+  }
+
+  function startMemberPresence(config, idToken) {
+    startSurfacePresence(config, 'member', idToken);
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -623,6 +629,37 @@
     }
   }
 
+  function loadLegacyRealtimeAsset() {
+    // Only the legacy branch reaches this loader. A scoped merchant uses the
+    // authenticated revision endpoint, not this shared Realtime connection.
+    if (typeof window.supabase?.createClient === 'function') return Promise.resolve(true);
+    if (realtimeSdkPending) return realtimeSdkPending;
+    const asset = document.getElementById?.('surface-realtime-sdk');
+    if (!asset?.dataset.src || !asset?.dataset.integrity) return Promise.resolve(false);
+    realtimeSdkPending = new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = asset.dataset.src;
+      script.integrity = asset.dataset.integrity;
+      script.crossOrigin = 'anonymous';
+      script.async = true;
+      const finish = loaded => {
+        window.clearTimeout(deadline);
+        script.removeEventListener('load', onLoad);
+        script.removeEventListener('error', onError);
+        if (!loaded) script.remove();
+        resolve(loaded);
+      };
+      const onLoad = () => finish(typeof window.supabase?.createClient === 'function');
+      const onError = () => finish(false);
+      // timer-policy: deadline; reason=limit failed optional legacy realtime asset download without blocking member views; cleanup=clear on load or error and remove failed script; test=tests/legacy_realtime_asset.test.js
+      const deadline = window.setTimeout(onError, READ_TIMEOUT_MS);
+      script.addEventListener('load', onLoad);
+      script.addEventListener('error', onError);
+      try { document.head.append(script); } catch (_) { onError(); }
+    }).finally(() => { realtimeSdkPending = null; });
+    return realtimeSdkPending;
+  }
+
   function realtimeClientFor(config) {
     if (config.realtimeEnabled === false) return null;
     const key = String(config.supabaseUrl) + '|' + String(config.supabasePublishableKey);
@@ -796,6 +833,7 @@
       // When the Realtime SDK/CDN is unavailable, keep member data synchronized
       // through the existing authenticated bootstrap instead of requiring reload.
       let pending = false;
+      let upgraded = null;
       const refresh = () => {
         if (disposed || document.visibilityState === 'hidden' ||
           (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
@@ -816,6 +854,7 @@
       window.addEventListener('pageshow', onResume);
       window.addEventListener('online', onResume);
       const unsubscribe = () => {
+        if (upgraded) { upgraded(); return; }
         if (disposed) return;
         disposed = true;
         if (interval !== undefined) window.clearInterval(interval);
@@ -825,6 +864,17 @@
         realtimeSubscriptions.delete(clientType);
       };
       realtimeSubscriptions.set(clientType, { unsubscribe, key: subscriptionKey });
+      if (document.getElementById?.('surface-realtime-sdk')) {
+        const session = sessions.get(clientType);
+        void loadLegacyRealtimeAsset().then(ready => {
+          // Leave the fallback attached if the optional library failed or the
+          // page changed account while downloading.
+          if (!ready || disposed || sessions.get(clientType) !== session ||
+            realtimeSubscriptions.get(clientType)?.unsubscribe !== unsubscribe || !realtimeClientFor(config)) return;
+          unsubscribe();
+          upgraded = subscribeRealtime(config, clientType, onUpdate);
+        }).catch(() => {});
+      }
       return unsubscribe;
     }
 
@@ -1181,7 +1231,7 @@
   purgeLegacySyncCache();
 
   window.MemberSystem = Object.freeze({
-    bindDialogKeyboard, clientError, startMemberPresence, loadConfig, validateConfig, signIn, getSession, request,
+    bindDialogKeyboard, clientError, startMemberPresence, startSurfacePresence, loadConfig, validateConfig, signIn, getSession, request,
     subscribeRealtime, getRealtimeStatus, logout, terminateAccessSession, openMemberJoin, formatDate, formatDateTime, initials
   });
 })();

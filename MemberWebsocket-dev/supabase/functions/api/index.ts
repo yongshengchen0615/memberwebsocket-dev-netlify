@@ -2736,6 +2736,9 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (action.startsWith("user.calendar.")) {
     const member = await requireJoinedMember(supabase,identity);
+    // The dedicated calendar Edge already constructs the authorized list.
+    // This optional projection does not change tenant, identity, status or terms gates.
+    if (body.view === "member-profile-only") return { profile: await profileFor(supabase,member) };
     const [profile,items] = await Promise.all([
       profileFor(supabase,member),
       calendarItems(supabase,true),

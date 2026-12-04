@@ -1,0 +1,114 @@
+'use strict';
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {stripTypeScriptTypes} = require('node:module');
+
+const sourceFor = (api) => fs.readFileSync(path.join(__dirname, '../supabase/functions', api, 'index.ts'), 'utf8');
+const bookingApi = sourceFor('booking-api');
+const groupApi = sourceFor('booking-group-api');
+const cancellationApi = sourceFor('booking-cancellation-api');
+const date = '2026-12-04';
+
+class ApiError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+
+function harness(source, start, end, globals = {}) {
+  const startAt = source.indexOf(start), endAt = source.indexOf(end, startAt + 1);
+  assert.ok(startAt >= 0 && endAt > startAt);
+  const ctx = vm.createContext({ApiError, Date, mapDatabaseError: value => value, mapDbError: value => value,
+    asText: (text, size) => String(text ?? '').trim().slice(0, size),
+    hydrateBookings: (_db, rows) => rows, requireDate: value => value,
+    dateValue: value => value, ...globals});
+  vm.runInContext(stripTypeScriptTypes(source.slice(startAt, endAt)), ctx);
+  return ctx;
+}
+
+function dbWithRows(rows) {
+  const calls = [];
+  const db = {
+    from(table) {
+      calls.push(['from',table]);
+      const q = { then(ok, fail) { return Promise.resolve({data: rows,error:null}).then(ok,fail); } };
+      for (const method of ['select','eq','order','limit','in','not','is']) {
+        q[method] = (...args) => {calls.push([method,...args]); return q;};
+      }
+      return q;
+    },
+  };
+  return {db,calls};
+}
+
+test('ordinary date-first bootstrap never reads or hydrates booking history, legacy and linked callers still do', async () => {
+  let hydrated = 0;
+  const ctx = harness(bookingApi, 'async function memberBookingRows(', '\nasync function userCreate(', {
+    hydrateBookings: (_db, rows) => { hydrated += 1; return rows; },
+    bookingSettings: () => ({}), activeServices: () => [{id:'service'}], serviceClient: s => s,
+    bookingServiceTypeRewards: () => [], bookingServiceTypes: () => [],
+    bookingTierPrivileges: () => ({maxOnlineBookingDays:7}), settingsClient: s => s,
+    linkedBooking: (_db,id,member) => id ? ({id,member}) : null,
+    currentBusinessDate: () => date, taipeiDate: () => date, taipeiMinutes: () => 0,
+  });
+  const {db,calls} = dbWithRows([{id:'own-history',status:'rejected',adminNote:'private',rejectionReason:'public'}]);
+  const member = {id:'authenticated-member'};
+  const initial = await ctx.userBootstrap(db, member, {view:'date-first'});
+  assert.equal(initial.historyMode,'by-date');
+  assert.equal(initial.services[0].id,'service');
+  assert.equal(initial.settings.max_advance_days,7);
+  assert.equal(initial.bookings.length,0);
+  assert.equal(calls.length,0);
+  assert.equal(hydrated,0);
+  const legacy = await ctx.userBootstrap(db, member, {view:'date-first',bookingId:'linked'});
+  assert.equal(legacy.historyMode,undefined);
+  assert.equal(legacy.bookings.find(row=>row.id==='linked').member,member.id);
+  assert.equal(legacy.bookings.find(row=>row.id==='own-history').adminNote,'');
+  assert.equal(hydrated,1);
+  assert.equal(calls.filter(q=>q[0]==='from').length,2);
+});
+
+test('day details validate the calendar date, use only the authenticated member and redact rejected notes', async () => {
+  const ctx = harness(bookingApi,'async function memberBookingRows(','\nasync function userCreate(');
+  const {db,calls} = dbWithRows([{status:'rejected',adminNote:'private',rejectionReason:'public'}]);
+  const data = await ctx.userDayHistory(db, {id:'real'}, {bookingDate:date,memberId:'wrong'});
+  assert.equal(data.historyDate,date);
+  assert.equal(data.bookings[0].adminNote,'');
+  assert.equal(data.bookings[0].rejectionReason,'public');
+  assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
+  await assert.rejects(ctx.userDayHistory(db,{id:'real'},{bookingDate:'2026-02-30'}),{code:'INVALID_DATE'});
+  const over = dbWithRows(Array(101).fill({}));
+  await assert.rejects(ctx.userDayHistory(over.db,{id:'real'},{bookingDate:date}),{code:'BOOKING_HISTORY_RESULT_LIMIT'});
+});
+
+test('group and cancellation details stay in the same day/member scope; staged group settings do not query bookings', async () => {
+  const {db,calls} = dbWithRows([{id:'scoped-id'}]);
+  const groupCtx = harness(groupApi,'async function memberDayHistory(','\nasync function slots(', {
+    groupData: (_db,ids) => new Map(Array.from(ids,id=>[id,{partySize:2}])),
+    settings: ()=>({}),activeTechs:()=>[],techClient:x=>x,
+  });
+  const settings = await groupCtx.memberBootstrap(db,{id:'real'},{view:'date-first'});
+  assert.equal(settings.historyMode,'settings-only');
+  assert.ok(!calls.some(c=>c[0]==='from'&&c[1]==='bookings'));
+  calls.length=0;
+  const group = await groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:date,memberId:'wrong'});
+  assert.equal(group.bookingGroups['scoped-id'].partySize,2);
+  assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
+  await assert.rejects(groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:'2026-98-98'}),{code:'INVALID_DATE'});
+
+  const cancelCtx = harness(cancellationApi,'async function memberList(','\nfunction canonicalCancellationError(', {
+    cancellationClient:x=>x,businessContext:()=>null,directFrontdeskCancellationEnabled:()=>true,
+  });
+  calls.length=0;
+  const cancellation=await cancelCtx.memberList(db,{id:'real'},{view:'day-history',bookingDate:date,memberId:'wrong'});
+  assert.equal(cancellation.cancellationMode,'direct');
+  assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
+});
+
+test('same already-authorized operations serve all new views', () => {
+  assert.match(bookingApi,/const member = await requireJoinedMember\(supabase, identity\);[\s\S]{0,260}body\.view === "day-history"/);
+  assert.match(groupApi,/const m=await member\(s,i\);[\s\S]{0,160}body\.view === "day-history"/);
+  assert.match(cancellationApi,/const member = await requireMember\(supabase, identity\);[\s\S]{0,140}memberList\(supabase, member, body\)/);
+});

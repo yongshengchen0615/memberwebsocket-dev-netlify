@@ -18,6 +18,7 @@
   ]);
   const pendingReads = new Map();
   const realtimeSubscriptions = new Map();
+  let storageSdkPending = null;
   let realtimeClient = null;
   let realtimeClientKey = '';
   let realtimeChannelSequence = 0;
@@ -37,6 +38,43 @@
     return error;
   }
 
+  function ensureBookingStorageSdk() {
+    if (typeof window.supabase?.createClient === 'function') return Promise.resolve(window.supabase);
+    if (storageSdkPending) return storageSdkPending;
+    const source = document.getElementById?.('booking-supabase-sdk');
+    if (!source?.dataset.src || !source?.dataset.integrity) {
+      return Promise.reject(clientError('BOOKING_STORAGE_UNAVAILABLE', '無法載入安全上傳元件，請重新整理後再試。'));
+    }
+    storageSdkPending = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = source.dataset.src;
+      script.integrity = source.dataset.integrity;
+      script.crossOrigin = 'anonymous';
+      script.async = true;
+      const onError = () => {
+        cleanup();
+        script.remove();
+        reject(clientError('BOOKING_STORAGE_UNAVAILABLE', '無法載入安全上傳元件，請確認連線後重試。'));
+      };
+      const onLoad = () => {
+        if (typeof window.supabase?.createClient !== 'function') return onError();
+        cleanup();
+        resolve(window.supabase);
+      };
+      const cleanup = () => {
+        window.clearTimeout(deadline);
+        script.removeEventListener('load', onLoad);
+        script.removeEventListener('error', onError);
+      };
+      // timer-policy: deadline; reason=bound delayed optional storage SDK loading so receipt retry never waits indefinitely; cleanup=clear deadline and listeners on load error or timeout; test=tests/booking_lazy_sdk.test.js
+      const deadline = window.setTimeout(onError, REQUEST_TIMEOUT_MS);
+      script.addEventListener('load', onLoad);
+      script.addEventListener('error', onError);
+      try { document.head.append(script); } catch (_) { onError(); }
+    }).finally(() => { storageSdkPending = null; });
+    return storageSdkPending;
+  }
+
   async function loadConfig() {
     let config = window.BusinessContext?.readEmbeddedConfig?.();
     if (!config) {
@@ -50,7 +88,7 @@
     return config;
   }
 
-  async function signIn(config, clientType) {
+  async function signIn(config, clientType, options) {
     const isAdmin = clientType === 'admin';
     const isBooking = clientType === 'booking';
     const liffId = isAdmin ? config.adminLiffId : isBooking ? config.bookingLiffId : config.memberLiffId;
@@ -64,14 +102,14 @@
     }
     const idToken = window.liff.getIDToken();
     if (!idToken) throw clientError('LIFF_ID_TOKEN_MISSING', '無法取得 LINE 登入憑證，請重新登入。');
-    return await completeSignIn(config, clientType, idToken);
+    return await completeSignIn(config, clientType, idToken, options);
   }
 
   // Shared completion for standard signIn() and booking/liff-fresh-login.js.
   // Claim first, then bind the exact granted token for booking receipts,
   // snapshot geofences, and resumed WebViews; never infer authentication
   // from Presence, which intentionally ends when LINE is backgrounded.
-  async function completeSignIn(config, clientType, idToken) {
+  async function completeSignIn(config, clientType, idToken, { deferPresence = false } = {}) {
     if (clientType === 'admin') return idToken;
     if (clientType !== 'booking' && clientType !== 'member') {
       throw clientError('CLIENT_TYPE_MISMATCH', '登入頁面類型不正確。');
@@ -82,8 +120,15 @@
     if (!token && !isTestSession) throw clientError('AUTH_REQUIRED', '無法取得 LINE 登入憑證，請重新登入。');
     if (!isTestSession) await claimBrowserSession(config, clientType, token);
     authenticatedSession = { config, idToken: token };
-    if (clientType === 'booking') await startPresence(config, clientType, token);
+    if (!deferPresence) {
+      if (clientType === 'booking') await startPresence(config, clientType, token);
+    }
     return token;
+  }
+
+  function startBookingPresence(config, idToken) {
+    if (isTerminatingAccess || authenticatedSession?.config !== config || authenticatedSession?.idToken !== idToken) return;
+    void startPresence(config, 'booking', idToken).catch(() => {});
   }
 
   const LOGIN_BROWSER_KEY = 'member-login-browser-v1' + (window.BusinessContext?.slug ? ':'+window.BusinessContext.slug : '');
@@ -743,16 +788,26 @@
     window.addEventListener('offline', suspendChannel);
     window.addEventListener('pagehide', onPageHide);
 
-    if (!config.business && config.realtimeEnabled !== false && window.supabase && typeof window.supabase.createClient === 'function') {
+    function useLegacyRealtimeSdk(sdk) {
+      if (disposed || typeof sdk?.createClient !== 'function') return;
       const clientKey = JSON.stringify([config.supabaseUrl, config.supabasePublishableKey]);
       if (!realtimeClient || realtimeClientKey !== clientKey) {
-        realtimeClient = window.supabase.createClient(config.supabaseUrl, config.supabasePublishableKey, {
+        realtimeClient = sdk.createClient(config.supabaseUrl, config.supabasePublishableKey, {
           auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false }
         });
         realtimeClientKey = clientKey;
       }
 
       client = realtimeClient;
+      connectChannel();
+    }
+    if (!config.business && config.realtimeEnabled !== false) {
+      if (typeof window.supabase?.createClient === 'function') useLegacyRealtimeSdk(window.supabase);
+      else if (document.getElementById?.('booking-supabase-sdk')) {
+        // Legacy subscribers can start with periodic protection; merchant scope
+        // never asks for this library unless an upload is explicitly opened.
+        void ensureBookingStorageSdk().then(useLegacyRealtimeSdk).catch(() => {});
+      }
     }
     function connectChannel() {
       if (disposed || shouldDeferResync() || !client || channel) return;
@@ -945,6 +1000,6 @@
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, signIn, completeSignIn, startPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard };
+  window.BookingSystem = { loadConfig, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk };
 })();
 
