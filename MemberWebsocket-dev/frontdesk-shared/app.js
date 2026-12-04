@@ -224,6 +224,7 @@
     previousBookings.disabled = true;
     nextBookings.disabled = true;
     historyPanel.open = false;
+    historyPanel.hidden = true;
     historyList.replaceChildren();
     byId('bookingStatus').textContent = '';
     byId('historyStatus').textContent = '';
@@ -334,6 +335,7 @@
     }
     if (!canRead(store)) return;
     bookingPanel.hidden = false;
+    historyPanel.hidden = !store.canReject;
     byId('bookingHeading').textContent = store.name + '｜待處理預約';
     void loadBookings(active);
   }
@@ -597,7 +599,7 @@
   }
 
   async function loadHistory(active) {
-    if (!current(active) || !canRead(active.store) || !historyPanel.open) return;
+    if (!current(active) || active.store.canReject !== true || !historyPanel.open) return;
     const seq = ++active.historySeq;
     const status = byId('historyStatus');
     historyList.replaceChildren();

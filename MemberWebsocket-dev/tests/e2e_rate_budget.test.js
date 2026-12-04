@@ -19,7 +19,7 @@ test('background booking panel does not subscribe to duplicate booking realtime 
   const loader = read('admin/booking-panel.js');
   assert.match(core, /function isBackgroundE2ERunner\(/);
   assert.match(core, /function setupRealtime\(\) \{\s*if \(isBackgroundE2ERunner\(\) \|\| state\.realtimeListening\) return;/);
-  assert.match(loader, /const result = load\('booking-panel-core\.js', '[^']+technician-calendar-20261204-1-item-gender-20261204-1-recorded-gender-20261204-1'\)/);
+  assert.match(loader, /const result = load\('booking-panel-core\.js', '[^']+technician-calendar-20261204-1-item-gender-20261204-1-recorded-gender-20261204-1-roster-lifecycle-20261204-1'\)/);
 });
 
 test('paired E2E uses adaptive booking read budget and next-bucket backoff', () => {

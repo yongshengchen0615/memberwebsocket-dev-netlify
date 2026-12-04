@@ -41,6 +41,23 @@ create table platform_private.shared_frontdesk_stores (
  access_revoked_before timestamptz
 );
 
+-- Persist revocation for stores with no local LINE setup as well. The tenant
+-- write already holds the tenant lock before this takes the shared-store lock.
+create function platform_private.revoke_shared_frontdesk_on_feature_disable()
+returns trigger language plpgsql security definer set search_path='' as $fn$
+begin
+ update platform_private.shared_frontdesk_stores
+ set access_revoked_before=greatest(access_revoked_before,clock_timestamp())
+ where tenant_id=new.id;
+ return new;
+end $fn$;
+revoke all on function platform_private.revoke_shared_frontdesk_on_feature_disable() from public,anon,authenticated,service_role;
+create trigger shared_frontdesk_feature_revocation after update of features
+ on platform_private.tenants for each row
+ when ((old.features->'booking'='true'::jsonb and new.features->'booking' is distinct from 'true'::jsonb)
+    or (old.features->'frontdesk'='true'::jsonb and new.features->'frontdesk' is distinct from 'true'::jsonb))
+ execute function platform_private.revoke_shared_frontdesk_on_feature_disable();
+
 -- Merchant consent is separate from a root opt-in or staff assignment.
 -- A merchant can decline while root configuration and grant rows remain.
 create table platform_private.shared_frontdesk_merchant_consents (
@@ -318,7 +335,7 @@ begin
    and t.status='active' and t.runtime_schema is not null and (t.expires_at is null or t.expires_at>clock_timestamp())
    and q.status='approved' and t.features->'booking'='true'::jsonb and t.features->'frontdesk'='true'::jsonb
    and p_issued_at>coalesce(greatest(g.access_revoked_before,s.access_revoked_before,c.access_revoked_before,t.access_revoked_before,
-     q.access_revoked_before),'-infinity'::timestamptz)
+     q.access_revoked_before,(t.module_line#>>'{booking,frontdesk,featureRevokedBefore}')::timestamptz),'-infinity'::timestamptz)
    and ((g.can_review and (s.allow_confirm or s.allow_reject)) or (g.can_notify and s.allow_notify));
  return jsonb_build_object('stores',v_list);
 end $fn$;
@@ -359,7 +376,7 @@ begin
  select q.access_revoked_before into v_owner_cutoff from platform_private.admin_qualifications q
   where q.applicant_line_user_id=v_tenant.owner_line_user_id;
  if p_issued_at<=coalesce(greatest(v_grant.access_revoked_before,v_store.access_revoked_before,v_consent.access_revoked_before,v_tenant.access_revoked_before,
-  v_owner_cutoff),'-infinity'::timestamptz) then raise exception 'SHARED_FRONTDESK_AUTH_INVALID';end if;
+  v_owner_cutoff,(v_tenant.module_line#>>'{booking,frontdesk,featureRevokedBefore}')::timestamptz),'-infinity'::timestamptz) then raise exception 'SHARED_FRONTDESK_AUTH_INVALID';end if;
  return v_tenant;
 end $fn$;
 
