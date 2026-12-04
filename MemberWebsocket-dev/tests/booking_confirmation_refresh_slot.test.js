@@ -27,7 +27,8 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
   function element(initial = []) {
     return {
       classList: new FakeClassList(initial), disabled: false, textContent: '',
-      addEventListener() {}, setAttribute() {}, focus() {},
+      addEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {},
+      append(fragment) { this.children ||= []; this.children.push(...(fragment.children || [])); },
       appendChild(child) { this.children ||= []; this.children.push(child); },
       replaceChildren() { this.children = []; },
       querySelectorAll() { return this.children || []; },
@@ -83,14 +84,15 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
   };
   const document = {
     createElement() { const node = element(); nodes.push(node); return node; },
+    createDocumentFragment() { return {children:[], append(node) { this.children.push(node); }}; },
     querySelector() { return null; },
   };
   const noop = () => {};
   const context = {
-    window, document, state, els, URLSearchParams, CustomEvent: class CustomEvent {},
+    window, document, state, els, URLSearchParams, AbortController, CustomEvent: class CustomEvent {},
     schedulePriceRefresh: noop, syncServerClock: noop, pruneSelections: noop,
     renderMemberProfile: noop, renderBookingRestriction: noop, renderSettings: noop,
-    renderServices: noop, renderBookings: noop, renderSlots: undefined,
+    renderServices: noop, renderBookings: noop,
     isActiveBooking: row => ['pending','confirmed'].includes(row.status),
     applySelectionConstraints() {
       state.selectedSlot = null;
@@ -110,11 +112,10 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
   };
   const functions = vm.runInNewContext([
     section('  function bootstrapView(', '\n  function pruneSelections('),
-    section('  async function loadSlots(', '\n  function renderSlots('),
-    section('  function renderSlots(', '\n  function selectSlot('),
+    section('  function invalidateSlotRead(', '\n  function selectSlot('),
     section('  function selectSlot(', '\n  function reminderPreference('),
     section('  async function openBenefitStep(', '\n  function closeBenefitStep('),
-    '({refresh, loadSlots, renderSlots, selectSlot, openBenefitStep})',
+    '({refresh, loadSlots, selectSlot, openBenefitStep})',
   ].join('\n'), context);
   return { state, els, messages, requests, functions };
 }

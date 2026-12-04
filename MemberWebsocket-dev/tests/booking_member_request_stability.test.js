@@ -11,7 +11,7 @@ test('member booking routes group requests without global fetch monkey patching'
   const groupBooking = read('booking/group-booking.js');
   const common = read('booking/common.js');
   assert.ok(common.includes("action === 'user.booking.group.slots' ? 'booking-group-slots-api' : 'booking-group-api'"));
-  assert.ok(groupBooking.includes("return originalRequest(state.config, 'member', state.idToken, action, pricePayload)"));
+  assert.ok(groupBooking.includes("return originalRequest(state.config, 'member', state.idToken, action, pricePayload, options)"));
   assert.ok(!groupBooking.includes('fetch('), 'group booking must use the shared transport');
   assert.ok(!groupBooking.includes('window.fetch ='));
 });

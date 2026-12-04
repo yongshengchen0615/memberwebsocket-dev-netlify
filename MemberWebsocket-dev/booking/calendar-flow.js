@@ -60,7 +60,7 @@
     els.closeBookingDayButton?.addEventListener('click', () => closeDayModal(true));
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
-      if (isDatePreview() || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
+      if (!state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
       state.returnToDayAfterAppointment = true;
       closeDayModal(false);
       const modeToggle = document.getElementById('bookingAccessibleToggle');
@@ -133,6 +133,7 @@
       if (!firstBoundSession) resetMemberHistory();
     });
     window.addEventListener('member:access-ended', resetMemberHistory);
+    window.addEventListener('booking:startup-failed', resetMemberHistory);
     window.addEventListener('booking:prime-calendar', prepareStartupCalendar);
     window.addEventListener('booking:view-shown', () => {
       const primed = currentStartupCalendar();
@@ -440,10 +441,6 @@
     window.setTimeout(() => els.closeBookingDayButton?.focus(), 0);
   }
 
-  function isDatePreview() {
-    return els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
-  }
-
   function updateDayAction() {
     const date = state.historyDate;
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
@@ -457,13 +454,13 @@
     // All dates outside online-booking range must hide online action.
     const phoneOnly = Boolean(phoneAllowed && reason && date < state.minimumDate);
     if (els.startDayBookingButton) {
-      els.startDayBookingButton.disabled = preview || Boolean(reason);
+      els.startDayBookingButton.disabled = Boolean(reason);
       els.startDayBookingButton.hidden = Boolean(reason);
     }
     if (els.bookingDayHint) {
       els.bookingDayHint.textContent = phoneOnly
         ? '此日期尚未開放線上預約，請致電店家洽詢。'
-        : reason || (preview ? '可先查看日期。預約資格與服務項目仍在準備中。' : '查看當天紀錄，或開始新的預約。');
+        : reason || (preview ? '可先開啟預約。預約資格與服務項目仍在準備中。' : '查看當天紀錄，或開始新的預約。');
     }
     if (els.bookingPhoneFallback) els.bookingPhoneFallback.hidden = Boolean(isHoliday || !phoneAllowed);
     if (phoneAllowed) {

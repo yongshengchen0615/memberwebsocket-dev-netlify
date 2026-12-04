@@ -3,10 +3,10 @@ const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..'),site='https://booking-fixture.test',api='https://fixture.supabase.co';
 const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',adminLiffId:'2010900000-admin'};
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
-const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active'};
+const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false}={}){
- const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),calls=[],requests=[],sdkRequests=[];
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false}={}){
+ const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  await page.route(fixtureSite+'/**',route=>{
@@ -23,12 +23,37 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(holdBookingSdk)await sdkHold.wait;
   return r.abort();
  });
+ if(slotStreaming) await page.addInitScript(({api})=>{
+  const realFetch=window.fetch.bind(window),frames=[];
+  window.fixtureSlotStreams=frames;
+  window.fetch=async (endpoint,init)=>{
+   if(String(endpoint)===api+'/functions/v1/booking-group-slots-api'){
+    const input=JSON.parse(init.body);
+    const encoder=new TextEncoder();
+    let stream,resolveLegacy;
+    const legacy=new Promise(resolve=>{resolveLegacy=resolve;});
+    const response=new Response(new ReadableStream({start(controller){stream=controller;}}),
+      {headers:{'Content-Type':'application/x-ndjson; charset=utf-8'}});
+    frames.push({
+     input,
+     aborted:()=>init.signal?.aborted===true,
+     push(frame){ stream.enqueue(encoder.encode(JSON.stringify(frame)+'\n')); },
+     fragment(value){ stream.enqueue(encoder.encode(value)); },
+     finish(data){ stream.enqueue(encoder.encode(JSON.stringify({type:'done',data})+'\n')); stream.close(); resolveLegacy(Response.json({ok:true,data:{...data,slots:[]}})); },
+     close(){ stream.close(); },
+    });
+    if(input.slotStream===1)return response;
+    return legacy;
+   }
+   return realFetch(endpoint,init);
+  };
+ },{api});
  await page.route(api+'/**',async r=>{
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
   let data={};
   if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true},line};
-  if(input.action==='user.booking.bootstrap'||input.action==='user.member.bootstrap')await hold.wait;
+  if((input.action==='user.booking.bootstrap'&&input.view!=='day-history')||input.action==='user.member.bootstrap')await hold.wait;
   if(input.action==='user.booking.bootstrap'){
     if(input.view==='day-history'){
      if(firstDayFailure && requests.filter(row=>row.action==='user.booking.bootstrap'&&row.view==='day-history').length===1) {
@@ -45,9 +70,15 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     }else{
      data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[],cancellationMode:'approval'};
      if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
+     if(slotStreaming) data.services=[
+      {serviceId:'80000000-0000-4000-8000-000000000001',title:'腳底服務',description:'__TYPE__:腳底',durationMinutes:30,priceAmount:600},
+      {serviceId:'80000000-0000-4000-8000-000000000002',title:'指壓服務',description:'__TYPE__:身體',durationMinutes:30,priceAmount:600}
+     ];
     }
    }
   if(input.action==='user.member.bootstrap')data={profile};
+  if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
+  if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if(input.action==='user.booking.group.bootstrap' && input.view==='day-history')data={
    historyDate:input.bookingDate,
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
@@ -72,7 +103,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,snapshotHold,sdkRequests,calls,requests,closed,open,secondOpen};
+ return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -84,16 +115,85 @@ test('booking shows authenticated date choices before service/history bootstrap 
   await expect(holiday).toHaveCount(0);
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await expect(page.locator('#bookingDayModal')).toBeVisible();
-  await expect(page.locator('#startDayBookingButton')).toBeDisabled();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#appointmentPanel')).toBeVisible();
+  await expect(page.locator('#bookingOptionsLoading')).toBeVisible();
+  await page.locator('#bookingReminderEnabled').check();
+  await expect(page.locator('#bookingReminderTime')).toBeEnabled();
   expect(h.calls).not.toContain('user.booking.slots');
   expect(h.calls.indexOf('user.booking.session.claim')).toBeLessThan(h.calls.indexOf('user.booking.calendar'));
   h.hold.release();
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
-  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
-  await page.locator('#startDayBookingButton').click();
   await expect(page.locator('#appointmentPanel')).toBeVisible();
+  await expect(page.locator('#bookingOptionsLoading')).toBeHidden();
+  await expect(page.locator('#bookingReminderEnabled')).toBeChecked();
   expect(h.calls.filter(a=>a==='user.booking.calendar')).toHaveLength(1);
   expect(h.calls).not.toContain('user.booking.slots');
+ }finally{h.hold.release();}
+});
+test('first available batch can be selected before the latter batch and completion',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{slotStreaming:true,holdBenefits:true});
+ const available=(hour)=>({startTime:hour+':00',endTime:hour+':40',startAt:h.open+'T'+hour+':00:00+08:00',
+  endAt:h.open+'T'+hour+':40:00+08:00',available:true});
+ try{
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await page.locator('#servicePicker .service-category-trigger').first().click();
+  await page.locator('#servicePicker .service-add-button:visible').first().click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBe(1);
+  expect(await page.evaluate(()=>fixtureSlotStreams[0].input.slotStream)).toBe(1);
+  const frame=JSON.stringify({type:'batch',slots:[available('10')]})+'\n';
+  await page.evaluate(v=>{fixtureSlotStreams[0].fragment(v.slice(0,18)); fixtureSlotStreams[0].fragment(v.slice(18));},frame);
+  const first=page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'});
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
+  await expect(page.locator('#submitBookingButton')).toBeEnabled();
+  await page.locator('#submitBookingButton').click();
+  await page.locator('#confirmBookingButton').click();
+  await expect(page.locator('#skipBookingBenefitsButton')).toBeEnabled();
+  await expect.poll(()=>h.calls.includes('user.booking.benefits')).toBe(true);
+  await page.locator('#backToBookingReviewButton').click();
+  await page.locator('#closeBookingConfirmButton').click();
+  await page.evaluate(slot=>fixtureSlotStreams[0].push({type:'batch',slots:[slot]}),available('14'));
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'})).toBeVisible();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await page.evaluate(()=>fixtureSlotStreams[0].finish({totalDurationMinutes:40}));
+  await expect(page.locator('#slotHint')).toContainText('共有 2 個');
+ }finally{h.hold.release();h.benefitsHold.release();}
+});
+
+test('changing service while slots stream invalidates old batches and leaves later batches scoped',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{slotStreaming:true});
+ try{
+  h.hold.release();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#bookingOptionsLoading')).toBeHidden();
+  await page.locator('#servicePicker .service-category-trigger').first().click();
+  await page.locator('#servicePicker .service-add-button:visible').first().click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBe(1);
+  const extra=page.locator('#servicePicker .service-category-trigger').first();
+  if((await extra.getAttribute('aria-expanded'))!=='true')await extra.click();
+  await page.locator('#servicePicker .service-add-button:visible').first().click();
+  await expect.poll(()=>page.evaluate(()=>fixtureSlotStreams.length)).toBe(2);
+  expect(await page.evaluate(()=>fixtureSlotStreams[0].aborted())).toBe(true);
+  const available=(hour)=>({startTime:hour+':00',endTime:hour+':40',startAt:h.open+'T'+hour+':00:00+08:00',
+    endAt:h.open+'T'+hour+':40:00+08:00',available:true});
+  await page.evaluate(rows=>{
+   fixtureSlotStreams[0].push({type:'batch',slots:[rows[0]]});
+   fixtureSlotStreams[0].finish({totalDurationMinutes:40});
+   fixtureSlotStreams[1].push({type:'batch',slots:[rows[1]]});
+   fixtureSlotStreams[1].close(); // Truncated after the first valid batch.
+  },[available('10'),available('14')]);
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'})).toHaveCount(0);
+  await expect(page.locator('#slotGrid').getByRole('button',{name:'14:00–14:40'})).toBeVisible();
+  await expect(page.locator('#retryBookingSlotsButton')).toBeVisible();
  }finally{h.hold.release();}
 });
 test('calendar refusal cannot reveal a preview and booking eligibility refusal remains blocking',async({page})=>{
@@ -148,9 +248,9 @@ test('failed day records can be retried without disabling the online booking act
   await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible();
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await expect(page.locator('#bookingHistoryState')).toContainText('載入');
-  expect(h.requests.some(r=>r.view==='day-history')).toBe(false);
-  h.hold.release();
+  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').length).toBe(1);
   await expect(page.locator('#retryBookingHistoryButton')).toBeVisible();
+  h.hold.release();
   await expect(page.locator('#bookingEmpty')).toBeHidden();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   h.historyHold.release();

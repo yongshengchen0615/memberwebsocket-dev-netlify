@@ -23,6 +23,7 @@ const group = {
 function buildSlots(holiday = false, configuredGroup = group) {
   const context = {
     normalizeGroup: async () => configuredGroup,
+    TextEncoder, ReadableStream, Response, cors: () => ({}),
     SLOT_INTERVAL: 30,
     dateValue: (value) => String(value),
     uuid: (value) => String(value),
@@ -55,7 +56,7 @@ function buildSlots(holiday = false, configuredGroup = group) {
     timeOnBusinessDate: hours.timeOnBusinessDate,
   };
   const actual=vm.runInNewContext(slotSource + '\nslots', context);
-  return (db,member,body)=>{
+  return (db,member,body,origin)=>{
     const actor=member||{id:'member-1'};
     const client=Object.assign(Object.create(db||{}),{
       async rpc(name,args) {
@@ -64,7 +65,7 @@ function buildSlots(holiday = false, configuredGroup = group) {
         return {data:{maxOnlineBookingDays:0,minOnlineBookingDays:null},error:null};
       }
     });
-    return actual(client,actor,body);
+    return actual(client,actor,body,origin);
   };
 }
 
@@ -98,6 +99,35 @@ test('group slots retain booking limits on a normally available date', async () 
   assert.ok(result.slots.length > 0);
 });
 
+
+test('progressive slot batches and legacy JSON use identical ordered, overnight availability', async () => {
+  const bookingDate = '2026-10-01';
+  const configuredGroup = {...group, settings:{...group.settings, require_primary_technician:false,
+    work_start_time:'18:00:00',work_end_time:'04:00:00',slot_interval_minutes:30,slot_buffer_minutes:10}};
+  let reads = 0;
+  const db = {from() {
+    ++reads;
+    const builder = {select:()=>builder,gte:()=>builder,lte:()=>builder,like:()=>builder,in:()=>builder,
+      then(resolve) { return Promise.resolve({data:[{start_at:bookingDate+'T23:00:00+08:00',end_at:bookingDate+'T23:30:00+08:00'}],error:null}).then(resolve); }};
+    return builder;
+  }};
+  const invoke = buildSlots(false,configuredGroup);
+  const normal = await invoke(db,null,{bookingDate});
+  assert.equal(reads,1);
+  const stream = await invoke(db,null,{bookingDate,slotStream:1},null);
+  assert.equal(reads,2,'one occupancy read per request, not one per emitted batch');
+  assert.match(stream.headers.get('content-type'),/application\/x-ndjson/);
+  const frames = (await stream.text()).trim().split('\n').map(JSON.parse);
+  const {slots,...summary} = normal;
+  const final = frames.pop();
+  assert.equal(final.type,'done');
+  assert.deepEqual(final.data,JSON.parse(JSON.stringify(summary)));
+  assert.ok(frames.length > 1);
+  assert.ok(frames.every(frame=>frame.type==='batch'&&frame.slots.length>0&&frame.slots.length<=8));
+  assert.deepEqual(frames.flatMap(frame=>frame.slots),JSON.parse(JSON.stringify(slots)));
+  assert.equal(slots.find(slot=>slot.startTime==='23:00').available,false);
+  assert.ok(slots.some(slot=>slot.startAt.startsWith('2026-10-02')&&slot.available));
+});
 
 test('AC-BUF-008: two-day occupancy query catches buffered long-overnight neighbors without changing booking times', async () => {
   const bookingDate = '2026-10-01';

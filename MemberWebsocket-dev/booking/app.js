@@ -14,6 +14,7 @@
     slotRestoration: null,
     slotRefreshPromise: null,
     loadingSlots: false,
+    slotReadController: null,
     slotRequestSequence: 0,
     submitting: false,
     pendingBookingWrite: null,
@@ -27,6 +28,7 @@
     historyRequest: null,
     historyLoadedDate: '',
     historyFailure: '',
+    startupHistory: null,
     refreshSequence: 0,
     serverClockEpochMs: 0,
     serverClockMonotonicMs: 0,
@@ -48,7 +50,7 @@
       'loadingView', 'errorView', 'errorTitle', 'errorMessage', 'joinMemberButton', 'retryButton', 'bookingView',
       'memberName', 'memberProfileName', 'memberCode', 'memberTier', 'workHoursBadge',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
-      'bookingDate', 'slotHint', 'slotGrid', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
+      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
@@ -58,6 +60,9 @@
     els.retryButton.addEventListener('click', () => window.location.reload());
     els.joinMemberButton.addEventListener('click', () => window.BookingSystem.openMemberJoin(state.config));
     els.bookingDate.addEventListener('change', dateChanged);
+    els.retryBookingSlotsButton?.addEventListener('click', () => void loadSlots());
+    window.addEventListener('member:access-ended', invalidateSlotRead);
+    window.addEventListener('pagehide', invalidateSlotRead);
     els.bookingForm.addEventListener('submit', openConfirmation);
     els.bookingReminderEnabled.addEventListener('change', () => {
       els.bookingReminderTime.disabled = !els.bookingReminderEnabled.checked;
@@ -242,22 +247,29 @@
     state.historyRequest = null;
     state.historyLoadedDate = '';
     state.historyFailure = '';
+    state.startupHistory = null;
     if (els.bookingManagementStatus) {
       els.bookingManagementStatus.textContent = '';
       els.bookingManagementStatus.hidden = true;
     }
   }
 
+  function usesDayHistory() {
+    return state.data?.historyMode === 'by-date' || (!state.data.today &&
+      els.bookingView?.hasAttribute?.('data-booking-date-preview') &&
+      Boolean(state.config?.business) && bootstrapView().view === 'date-first');
+  }
+
   // Fetch a single date after the member opens its record dialog. A fast date switch
   // or a successful write invalidates older responses without blocking booking actions.
   function loadDayHistory() {
     const date = state.historyDate;
-    if (state.data?.historyMode !== 'by-date' || !state.historyOpen || !date) return false;
+    if (!usesDayHistory() || !state.historyOpen || !date) return false;
     if (state.historyRequest?.date === date) return true;
     const request = {date, idToken: state.idToken, generation: window.BusinessContext?.generation || 0};
     const isCurrent = () => state.historyRequest === request && state.historyOpen &&
       state.historyDate === date && state.idToken === request.idToken &&
-      (window.BusinessContext?.generation || 0) === request.generation && state.data?.historyMode === 'by-date';
+      (window.BusinessContext?.generation || 0) === request.generation && usesDayHistory();
     state.historyRequest = request;
     state.startupTiming?.('首次讀取當日紀錄');
     state.historyFailure = '';
@@ -271,12 +283,18 @@
           result.bookings.some(booking => booking?.bookingDate !== date)) {
           throw new Error('回傳的預約紀錄與選取日期不符。');
         }
-        state.data.bookings = result.bookings.filter(isActiveBooking);
-        state.data.cancellationMode = result.cancellationMode || 'unavailable';
+        const bookings = result.bookings.filter(isActiveBooking);
+        const cancellationMode = result.cancellationMode || 'unavailable';
+        if (state.data.today) {
+          state.data.bookings = bookings;
+          state.data.cancellationMode = cancellationMode;
+        } else {
+          state.startupHistory = {bookings, cancellationMode};
+        }
         state.historyLoadedDate = date;
         state.startupTiming?.('首筆當日紀錄回應');
         window.dispatchEvent(new CustomEvent('booking:day-history-loaded', {
-          detail: {bookings: state.data.bookings, bookingGroups: result.bookingGroups},
+          detail: {bookings, bookingGroups: result.bookingGroups},
         }));
       })
       .catch(() => {
@@ -292,13 +310,16 @@
 
   async function refresh(showMessage = true) {
     const refreshSequence = ++state.refreshSequence;
-    const finishFeedback = showMessage ? window.AsyncActionFeedback?.begin('正在更新預約清單…') : null;
     try {
       const [bookingData, profile] = await Promise.all([
         window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.bootstrap', bootstrapView())
           .then(data => { state.startupTiming?.('服務與預約規則回應'); return data; }),
         window.BookingSystem.memberProfile(state.config, state.idToken)
-          .then(profile => { state.startupTiming?.('會員資料回應'); return profile; }),
+          .then(profile => {
+            state.startupTiming?.('會員資料回應');
+            if (!state.data.today && refreshSequence === state.refreshSequence) renderMemberProfile(profile);
+            return profile;
+          }),
       ]);
       // Realtime、手動刷新與 QA refresh 可能同時進行；只允許最後發出的 refresh
       // 寫回畫面，避免較舊的 Bootstrap 回應覆蓋較新的預約狀態。
@@ -308,11 +329,12 @@
       const priorSlot = state.selectedSlot;
       const priorDate = els.bookingDate.value;
       const priorItemsKey = JSON.stringify(selectedItems());
-      const reuseOpenDay = state.data?.historyMode === 'by-date' && bookingData?.historyMode === 'by-date' && state.historyOpen &&
-        String(profile?.lineUserId || '') === state.historyMemberId;
-      const openDayRows = reuseOpenDay ? state.data.bookings : null;
-      const openDayCancellationMode = state.data.cancellationMode;
-      if (!reuseOpenDay && state.data?.historyMode === 'by-date') resetDayHistory();
+      const startupDay = !state.data.today && usesDayHistory() && Boolean(profile?.lineUserId);
+      const reuseOpenDay = bookingData?.historyMode === 'by-date' && state.historyOpen && (startupDay ||
+        (state.data?.historyMode === 'by-date' && String(profile?.lineUserId || '') === state.historyMemberId));
+      const openDayRows = reuseOpenDay ? (state.startupHistory?.bookings || state.data.bookings) : null;
+      const openDayCancellationMode = state.startupHistory?.cancellationMode || state.data.cancellationMode;
+      if (!reuseOpenDay && usesDayHistory()) resetDayHistory();
       state.data = bookingData || state.data;
       if (Array.isArray(state.data.bookings)) state.data.bookings = state.data.bookings.filter(isActiveBooking);
       if (openDayRows) {
@@ -347,12 +369,14 @@
           requiresCompanionService: service.requiresCompanionService,
         })) },
       }));
-      if (!loadDayHistory()) renderBookings();
+      const reusedStartupResult = reuseOpenDay && startupDay && (state.historyLoadedDate === state.historyDate || state.historyFailure);
+      state.startupHistory = null;
+      if (reusedStartupResult || !loadDayHistory()) renderBookings();
       window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       applySelectionConstraints(false);
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       if (selectedItems().length && els.bookingDate.value) {
-        const slotRefresh = loadSlots(showMessage);
+        const slotRefresh = loadSlots();
         state.slotRefreshPromise = slotRefresh;
         try { await slotRefresh; }
         finally { if (state.slotRefreshPromise === slotRefresh) state.slotRefreshPromise = null; }
@@ -368,7 +392,7 @@
       if (!state.data.today) throw error;
       showFormMessage(error?.message || '資料暫時無法更新。', 'error');
       return false;
-    } finally { finishFeedback?.(); }
+    }
   }
 
   function pruneSelections() {
@@ -392,8 +416,7 @@
     const text=document.createElement('p');text.textContent='到期時間：'+new Date(r.expiresAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'。既有預約與會員權益仍可查詢。如需預約，請洽：'+(r.contactText||'店家客服或電話預約。');notice.append(title,text);
     els.bookingForm.before(notice);
   }
-  function renderMemberProfile() {
-    const profile = state.profile || {};
+  function renderMemberProfile(profile = state.profile || {}) {
     const name = String(profile.displayName || els.memberName.textContent || 'LINE 會員');
     els.memberName.textContent = name;
     els.memberProfileName.textContent = name;
@@ -722,8 +745,7 @@
   function applySelectionConstraints(loadAfter) {
     const rows = selectedServiceRows();
     // Invalidate any in-flight result when an item is added or removed.
-    ++state.slotRequestSequence;
-    state.loadingSlots = false;
+    invalidateSlotRead();
     els.slotGrid.replaceChildren();
     state.selectedSlot = null;
     els.submitBookingButton.disabled = true;
@@ -768,30 +790,21 @@
     await loadSlots();
   }
 
-  async function loadSlots(showFeedback = true) {
-    // An incomplete form is not an unavailable calendar day. Invalidate old
-    // requests even if we do not start a new one (e.g. the last item is removed).
-    const requestSequence = ++state.slotRequestSequence;
+  function invalidateSlotRead() {
+    const sequence = ++state.slotRequestSequence;
+    state.slotReadController?.abort();
+    state.slotReadController = null;
+    state.loadingSlots = false;
+    els.slotGrid?.removeAttribute('data-loading');
+    if (els.retryBookingSlotsButton) els.retryBookingSlotsButton.hidden = true;
+    return sequence;
+  }
+
+  async function loadSlots() {
+    const sequence = invalidateSlotRead();
     const items = selectedItems();
     const bookingDate = els.bookingDate.value;
     const missingItemsHint = window.BookingGroupUI?.missingItemsHint?.() || '';
-    if (missingItemsHint || !items.length) {
-      state.loadingSlots = false;
-      state.selectedSlot = null;
-      els.slotGrid.replaceChildren();
-      els.submitBookingButton.disabled = true;
-      els.slotHint.textContent = missingItemsHint || '請先選擇至少一個預約項目。';
-      return;
-    }
-    if (!bookingDate) return;
-    const maximumDate = globalMaximumDate();
-    if (maximumDate && bookingDate > maximumDate) {
-      els.slotGrid.replaceChildren();
-      els.slotHint.textContent = `此日期超過可預約範圍，最遠可預約 ${window.BookingSystem.formatDate(maximumDate)}。`;
-      els.submitBookingButton.disabled = true;
-      return;
-    }
-    state.loadingSlots = true;
     const restore = state.slotRestoration;
     const previouslySelected = state.selectedSlot?.startTime || (
       restore?.bookingDate === bookingDate && restore.itemsKey === JSON.stringify(items)
@@ -800,63 +813,95 @@
     state.selectedSlot = null;
     els.submitBookingButton.disabled = true;
     els.slotGrid.replaceChildren();
+    if (missingItemsHint || !items.length) {
+      els.slotHint.textContent = missingItemsHint || '請先選擇至少一個預約項目。';
+      return;
+    }
+    if (!state.data.today || !bookingDate) {
+      els.slotHint.textContent = '請先選擇日期。';
+      return;
+    }
+    const maximumDate = globalMaximumDate();
+    if (maximumDate && bookingDate > maximumDate) {
+      els.slotHint.textContent = `此日期超過可預約範圍，最遠可預約 ${window.BookingSystem.formatDate(maximumDate)}。`;
+      return;
+    }
+    const controller = new AbortController();
+    state.slotReadController = controller;
+    state.loadingSlots = true;
+    els.slotGrid.setAttribute('data-loading','true');
     els.slotHint.textContent = '正在取得可預約時段…';
-    const finishFeedback = showFeedback ? window.AsyncActionFeedback?.begin('正在查詢可預約時段…') : null;
+    const current = () => sequence === state.slotRequestSequence;
+    let availableCount = 0, candidateCount = 0, earlierEditOccupied = false;
+    const seen = new Set();
+    const append = (slots) => {
+      if (!current()) return;
+      const fragment = document.createDocumentFragment();
+      let restoreButton = null;
+      for (const slot of slots) {
+        const key = slot.startAt || slot.startTime;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        ++candidateCount;
+        if (slot.startTime === state.editing?.originalStartTime && slot.unavailableReason === 'occupied') {
+          earlierEditOccupied = true;
+        }
+        if (slot.available !== true) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'slot-button';
+        button.textContent = `${slot.startAt?.slice(0, 10) !== bookingDate ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== bookingDate ? '（隔日結束）' : ''}`;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => { if (current()) selectSlot(button, slot); });
+        fragment.append(button);
+        ++availableCount;
+        if (!state.selectedSlot && slot.startTime === previouslySelected) restoreButton = [button, slot];
+      }
+      els.slotGrid.append(fragment);
+      if (restoreButton) selectSlot(...restoreButton);
+      if (availableCount > 0) {
+        els.slotHint.textContent = `已載入 ${availableCount} 個可選時段，可先選擇；其他時段載入中…`;
+        state.startupTiming?.('首批時段已顯示');
+      }
+    };
     state.startupTiming?.('首次查詢時段');
     try {
       const result = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.slots', {
         items,
         bookingDate,
         bookingId: state.editing?.bookingId,
-      });
-      if (requestSequence !== state.slotRequestSequence) return;
+      }, {onSlotBatch: append, signal: controller.signal});
+      if (!current()) return;
       syncServerClock(result.serverNow);
       if (result.settings) {
         state.data.settings = { ...state.data.settings, ...result.settings };
         renderSettings();
         window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       }
-      renderSlots(result.slots || [], previouslySelected, Number(result.totalDurationMinutes || totalDurationMinutes()));
-      state.startupTiming?.('首批時段已顯示');
+      // Settings received with the result can close an out-of-policy date.
+      if (!current()) return;
+      if (result.slots?.length) append(result.slots); // Compatibility with the existing JSON endpoint.
+      const totalDuration = Number(result.totalDurationMinutes || totalDurationMinutes());
+      const original = state.editing;
+      els.slotHint.textContent = original && original.originalDate === bookingDate &&
+        totalDuration > original.originalDurationMinutes && earlierEditOccupied
+        ? '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。'
+        : availableCount
+          ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
+          : candidateCount ? '這一天目前沒有可容納完整服務時間的時段。' : '這一天沒有可預約時段。';
     } catch (error) {
-      if (requestSequence !== state.slotRequestSequence) return;
-      els.slotHint.textContent = error?.message || '目前無法取得可預約時段。';
+      if (!current()) return;
+      els.slotHint.textContent = availableCount
+        ? '部分時段暫時未能載入；仍可選取已顯示的時段。'
+        : error?.message || '目前無法取得可預約時段。';
+      if (els.retryBookingSlotsButton) els.retryBookingSlotsButton.hidden = false;
     } finally {
-      if (requestSequence === state.slotRequestSequence) {
+      if (current()) {
+        state.slotReadController = null;
         state.loadingSlots = false;
         state.slotRestoration = null;
+        els.slotGrid.removeAttribute('data-loading');
       }
-      finishFeedback?.();
-    }
-  }
-
-  function renderSlots(slots, previouslySelected, totalDuration) {
-    els.slotGrid.replaceChildren();
-    const availableSlots = slots.filter((slot) => slot.available === true);
-    const availableCount = availableSlots.length;
-    els.slotHint.textContent = slots.length
-      ? availableCount
-        ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
-        : '這一天目前沒有可容納完整服務時間的時段。'
-      : '這一天沒有可預約時段。';
-
-    // A longer edited service must not run into the booking after its original start.
-    const original = state.editing;
-    if (original && original.originalDate === els.bookingDate.value
-      && totalDuration > original.originalDurationMinutes
-      && slots.some((slot) => slot.startTime === original.originalStartTime && slot.unavailableReason === 'occupied')) {
-      els.slotHint.textContent = '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。';
-    }
-
-    for (const slot of availableSlots) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'slot-button';
-      button.textContent = `${slot.startAt?.slice(0, 10) !== els.bookingDate.value ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== els.bookingDate.value ? '（隔日結束）' : ''}`;
-      button.setAttribute('aria-pressed', 'false');
-      button.addEventListener('click', () => selectSlot(button, slot));
-      els.slotGrid.appendChild(button);
-      if (slot.startTime === previouslySelected) selectSlot(button, slot);
     }
   }
 
@@ -975,9 +1020,9 @@
     // Realtime may refresh availability after the review was rendered.
     // Wait for that same request rather than mistaking its temporary empty
     // selectedSlot for a user edit or starting another slots request.
-    if (state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
+    if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
-    if (state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
+    if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
     if (!selectedItems().length || !els.bookingDate.value || reminderError()) {
       return showConfirmMessage('預約內容已變更，請返回重新確認。', 'error');
@@ -1037,7 +1082,7 @@
 
   async function confirmBooking(useBenefits) {
     if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
-    if (state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
+    if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
     const benefits = useBenefits ? (window.BookingBenefits?.selectionPayload?.() || []) : [];
     if (useBenefits && !benefits.length) {
@@ -1279,10 +1324,10 @@
   }
 
   function renderBookings({ recordsOnly = false } = {}) {
-    const allBookings = state.data.bookings || [];
+    const allBookings = (state.startupHistory?.bookings || state.data.bookings) || [];
     const awaitingHistory = state.historyOpen && (
-      (!state.data?.today && els.bookingView?.hasAttribute?.('data-booking-date-preview')) ||
-      (state.data?.historyMode === 'by-date' && state.historyLoadedDate !== state.historyDate)
+      ((!state.data?.today && els.bookingView?.hasAttribute?.('data-booking-date-preview')) || usesDayHistory()) &&
+      state.historyLoadedDate !== state.historyDate
     );
     const failed = Boolean(state.historyOpen && state.historyFailure);
     const busy = !failed && (awaitingHistory || Boolean(state.historyRequest));
@@ -1380,7 +1425,7 @@
 
       if (requestedBooking === String(booking.bookingId)) item.classList.add('booking-detail-target');
 
-      if (canCancel(booking)) {
+      if (state.data.today && canCancel(booking)) {
         const actions = document.createElement('div');
         actions.className = 'booking-actions';
         const cancelButton = document.createElement('button');
@@ -1508,7 +1553,7 @@
     state.editing = null;
     state.selections = [];
     state.selectedSlot = null;
-    ++state.slotRequestSequence;
+    invalidateSlotRead();
     els.memberNote.value = '';
     resetReminderPreference();
     window.BookingBenefits?.setBookingContext?.('');
@@ -1637,6 +1682,7 @@
       : error?.message || '無法連線預約服務，請稍後再試。';
     els.joinMemberButton.classList.toggle('hidden', !membershipRequired);
     els.retryButton.classList.toggle('hidden', membershipRequired);
+    window.dispatchEvent(new Event('booking:startup-failed'));
     showView('error');
   }
   function qaBookingSnapshot(bookingId) {

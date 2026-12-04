@@ -225,7 +225,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes };
 }
 
-async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
+async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null) {
   // Delegated recipients are validated from their stored profile during the write.
   const [group, tierResult] = await Promise.all([
     normalizeGroup(supabase, body, String(body.serviceRecipientMemberCode || "").trim() ? "" : member.salutation || ""),
@@ -320,33 +320,59 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json) {
   const workStart = toMinutes(group.settings.work_start_time);
   const workEnd = workWindow(group.settings.work_start_time, group.settings.work_end_time).end;
   const interval = Number(group.settings.slot_interval_minutes || SLOT_INTERVAL);
-  const output: Json[] = [];
-  for (let start = workStart; slotFitsClosingTime(start, group.totalDurationMinutes, workEnd, Number(group.settings.max_end_overrun_minutes ?? 0)); start += interval) {
-    const groupEnd = start + group.totalDurationMinutes;
-    const candidate = localRange(bookingDate, start, group.totalDurationMinutes);
-    const primaryOverlap = primaryOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
-    const assignmentOverlap = group.assignments.some((assignment: any) => {
-      const participantEnd = localRange(bookingDate, start, Number(assignment.durationMinutes || 0)).end;
-      return (occupiedByTechnician.get(String(assignment.technicianId)) || [])
-        .some((occupied: any) => overlapsWithBookingBuffer({ start: candidate.start, end: participantEnd }, occupied, slotBufferMinutes));
-    });
-    const phoneOverlap = phoneOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
-    const passed = slotHasPassed(bookingDate, start);
-    output.push({
-      startTime: clockTime(start), endTime: clockTime(groupEnd),
-      startAt: timeOnBusinessDate(bookingDate, start), endAt: timeOnBusinessDate(bookingDate, groupEnd),
-      available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !passed,
-      unavailableReason: phoneOverlap ? "occupied" : (primaryOverlap || assignmentOverlap) ? "occupied" : passed ? "past" : null,
-    });
-  }
-
-  return {
+  const summary = {
     settings: { maxPartySize: Number(group.settings.max_party_size || 1), requirePrimaryTechnician: group.settings.require_primary_technician !== false, primaryTechnicianId: group.primaryId, maxAdvanceDays, slotBufferMinutes },
     totalDurationMinutes: group.totalDurationMinutes,
     totalAmount: group.totalAmount,
     ...dateWindow,
-    slots: output,
   };
+
+  const generatedAt = Date.now();
+  function* candidates(): Generator<Json> {
+    for (let start = workStart; slotFitsClosingTime(start, group.totalDurationMinutes, workEnd, Number(group.settings.max_end_overrun_minutes ?? 0)); start += interval) {
+      const groupEnd = start + group.totalDurationMinutes;
+      const candidate = localRange(bookingDate, start, group.totalDurationMinutes);
+      const primaryOverlap = primaryOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
+      const assignmentOverlap = group.assignments.some((assignment: any) => {
+        const participantEnd = localRange(bookingDate, start, Number(assignment.durationMinutes || 0)).end;
+        return (occupiedByTechnician.get(String(assignment.technicianId)) || [])
+          .some((occupied: any) => overlapsWithBookingBuffer({ start: candidate.start, end: participantEnd }, occupied, slotBufferMinutes));
+      });
+      const phoneOverlap = phoneOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
+      const passed = slotHasPassed(bookingDate, start, generatedAt);
+      yield {
+        startTime: clockTime(start), endTime: clockTime(groupEnd),
+        startAt: timeOnBusinessDate(bookingDate, start), endAt: timeOnBusinessDate(bookingDate, groupEnd),
+        available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !passed,
+        unavailableReason: phoneOverlap ? "occupied" : (primaryOverlap || assignmentOverlap) ? "occupied" : passed ? "past" : null,
+      };
+    }
+  }
+  // The same authorized snapshot and candidate iterator serve both clients.
+  if (body.slotStream === 1 && origin !== undefined) {
+    const iterator = candidates();
+    const encoder = new TextEncoder();
+    const batchSize = 8;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const batch: Json[] = [];
+        while (batch.length < batchSize) {
+          const next = iterator.next();
+          if (next.done) {
+            if (batch.length) controller.enqueue(encoder.encode(JSON.stringify({ type: "batch", slots: batch }) + "\n"));
+            controller.enqueue(encoder.encode(JSON.stringify({ type: "done", data: summary }) + "\n"));
+            controller.close();
+            return;
+          }
+          batch.push(next.value);
+        }
+        controller.enqueue(encoder.encode(JSON.stringify({ type: "batch", slots: batch }) + "\n"));
+      },
+      cancel() { iterator.return(undefined); },
+    });
+    return new Response(stream, { headers: { ...cors(origin), "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform" } });
+  }
+  return { ...summary, slots: Array.from(candidates()) };
 }
 
 serveBusiness('booking-group-slots-api',async (request: Request) => {
@@ -370,7 +396,8 @@ serveBusiness('booking-group-slots-api',async (request: Request) => {
     }
     await consumeRateLimit(supabase, lineUserId);
     const member = await activeMember(supabase, lineUserId);
-    return reply(origin, { ok: true, data: await slots(supabase, member, body) });
+    const result = await slots(supabase, member, body, origin);
+    return result instanceof Response ? result : reply(origin, { ok: true, data: result });
   } catch (error) {
     return fail(origin, error);
   }

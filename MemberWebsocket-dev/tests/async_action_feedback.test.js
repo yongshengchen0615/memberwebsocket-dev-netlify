@@ -69,9 +69,9 @@ test('AC-005: user actions are instrumented while revision polling remains backg
  assert.ok(fd.includes("confirmFrontdeskReview(booking,'confirmed')"));
  assert.ok(fd.includes("confirmFrontdeskReview(booking,'rejected'"));
  assert.ok(fd.includes("request('frontdesk.sync.status')"));
- assert.ok(bk.includes('正在查詢可預約時段'));
+ assert.ok(bk.includes('正在取得可預約時段'));
+ assert.doesNotMatch(bk, /AsyncActionFeedback.*可預約時段/);
  assert.ok(bk.includes('正在送出預約並更新資料'));
- assert.ok(bk.includes('showMessage ? window.AsyncActionFeedback?.begin'));
  assert.ok(member.includes('正在儲存會員資料'));
  assert.ok(read('booking/booking-receipt.js').includes('正在安全上傳收據'));
  assert.ok(read('points/point-transfer.js').includes('正在安全轉贈點數並更新餘額'));

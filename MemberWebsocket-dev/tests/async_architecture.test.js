@@ -31,7 +31,7 @@ test('booking writes classify uncertain responses and reuse idempotency keys', a
     await assert.rejects(window.BookingSystem.request({ supabaseUrl: 'https://fixture.supabase.co' }, 'member', 'identity-A', action, { requestId: 'same-operation' }), { code: 'API_RESPONSE_UNCERTAIN' });
   }
   assert.deepEqual(calls.map(call => call.requestId), Array(4).fill('same-operation'));
-  assert.match(group, /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload\)/);
+  assert.match(group, /return originalRequest\(state\.config, 'member', state\.idToken, action, pricePayload, options\)/);
   assert.doesNotMatch(group, /fetch\(|new AbortController/);
   assert.match(app, /pendingBookingWrite/);
   assert.match(app, /bookingWriteFingerprint/);

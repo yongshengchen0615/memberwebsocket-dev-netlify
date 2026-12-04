@@ -134,6 +134,14 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 
 /* An authenticated month can be inspected while the service/eligibility batch arrives. */
 .booking-date-preview-status { display: none; }
+.booking-options-loading, #retryBookingSlotsButton[hidden] { display: none !important; }
+#bookingView[data-booking-date-preview] .booking-options-loading { display: block !important; }
+#bookingView[data-booking-date-preview] #groupBookingFields,
+#bookingView[data-booking-date-preview] .service-picker-fieldset,
+#bookingView[data-booking-date-preview] .selected-service-fieldset,
+#bookingView[data-booking-date-preview] .slot-fieldset,
+#bookingView[data-booking-date-preview] .booking-selection-modal-footer { display: none !important; }
+
 #bookingView[data-booking-date-preview] .booking-date-preview-status { display: block; }
 #bookingView[data-booking-date-preview] #bookingAccessibleToggle,
 #bookingView[data-booking-date-preview] #bookingAccessiblePanel,
@@ -141,8 +149,7 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 #bookingView[data-booking-date-preview] [data-member-monthly-tier-widget],
 #bookingView[data-booking-date-preview] #bookingTicketGuide,
 #bookingView[data-booking-date-preview] .booking-availability-banner,
-#bookingView[data-booking-date-preview] #bookingNotice,
-#bookingView[data-booking-date-preview] #bookingDayModal section[aria-labelledby="myBookingsTitle"] { display: none !important; }
+#bookingView[data-booking-date-preview] #bookingNotice { display: none !important; }
 
 /* Single-column date choices; keep historical records outside this list. */
 #bookingDateList {

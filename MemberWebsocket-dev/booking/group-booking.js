@@ -36,8 +36,8 @@
     openCardIndex: 0,
   };
 
-  system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}) {
-    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload);
+  system.request = async function groupBookingRequest(config, clientType, idToken, action, payload = {}, options) {
+    if (clientType !== 'member') return originalRequest(config, clientType, idToken, action, payload, options);
     state.config = config;
     state.idToken = idToken;
 
@@ -116,7 +116,7 @@
         bookingDate: payload.bookingDate,
         participants,
         serviceRecipientMemberCode: window.MemberFriends?.selected?.() || '',
-      });
+      }, options);
       updateSelectionSummary();
       return result;
     }
@@ -231,7 +231,7 @@
     });
   });
 
-  async function groupRequest(action, payload = {}) {
+  async function groupRequest(action, payload = {}, options) {
     // The group form displays all participants; its quote supersedes the
     // single-person base form quote forwarded by app.js.
     const { expectedPrices: baseQuote, ...groupPayload } = payload;
@@ -240,7 +240,7 @@
     if (isWrite && state.config?.pricePublishing === true) pricePayload.expectedPrices = state.confirmationPrices || [];
     // One transport owns scoped read sharing, write invalidation, uncertain
     // responses and revoked sessions for both single and group bookings.
-    return originalRequest(state.config, 'member', state.idToken, action, pricePayload);
+    return originalRequest(state.config, 'member', state.idToken, action, pricePayload, options);
   }
 
   function injectGroupControls() {
