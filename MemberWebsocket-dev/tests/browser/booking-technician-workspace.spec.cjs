@@ -34,13 +34,23 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
     return route.fulfill({json:{ok:true,data:action.endsWith('.create')?{createdTechnicianId:id}:{updatedTechnicianId:id}}});
   });
   await page.goto(host.base+'/admin/?run='+run);
+  await expect(page.locator('#adminView')).toBeVisible();
+  // The server transport is synthetic; render the real authorization projection
+  // that a scoped merchant bootstraps before unlocking the technician tab.
+  await page.evaluate(()=>window.BusinessWorkspace.apply({
+    business:{slug:'shop-a',name:'QA 商家'},
+    features:{membership:true,points:true,events:true,calendar:true,booking:true},
+  }));
   const technicianNav=page.locator('#adminView > .surface-nav > #technicianTab');
   await expect(technicianNav).toHaveText('技師');
+  // The independent legacy cancellation extension prefetches once at startup.
+  const queueReads=()=>host.sessions.get(run).calls.filter(call=>call.action==='admin.booking.bootstrap').length;
+  await expect.poll(queueReads).toBe(1);
   await technicianNav.click();
   await expect(page.locator('#technicianPanel #bookingAdminTechniciansPanel')).toBeVisible();
   await expect(page.locator('#technicianReviewRoot')).toContainText('待審核人員');
   await expect(page.locator('#bookingPanel')).toBeHidden();
-  expect(host.sessions.get(run).calls.filter(call=>call.action==='admin.booking.bootstrap')).toHaveLength(0);
+  expect(queueReads()).toBe(1);
   await expect(page.locator('#bookingAdminSubtabs').getByRole('tab',{name:/^技師$|預約項目/})).toHaveCount(0);
   await page.locator('#bookingAdminServicesSubtab').click();
   await expect(page.locator('#technicianPanel #bookingAdminServiceList')).toContainText('QA service');
