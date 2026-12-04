@@ -56,6 +56,10 @@
       if (document.visibilityState === 'visible' && state.idToken) {
         void refreshMemberPresence().catch(() => {});
         refreshVisibleTechnicianLeaveCalendar();
+        const bookingPanel = document.getElementById('bookingPanel');
+        if (bookingPanel && !bookingPanel.hidden && !bookingPanel.classList.contains('hidden') &&
+            document.documentElement.dataset.memberAdminReady === 'true')
+          renderBookingOverviewCalendar({ reloadLeaves: true });
       }
     });
     installSettingsCopy();
@@ -163,6 +167,7 @@
     document.addEventListener('click', handleScopedCalendarClick);
     window.addEventListener('member-admin:booking-snapshot', handleOperationalBookingSnapshot);
     window.addEventListener('member-admin:booking-calendar-opened', () => renderBookingOverviewCalendar({ reloadLeaves: true }));
+    window.addEventListener('member-admin:booking-calendar-closed', () => { primaryLeaveCalendarRequest = null; });
     window.addEventListener('member-admin:technician-calendar-opened', () => renderTechnicianLeaveCalendar({ reloadLeaves: true }));
     window.addEventListener('booking-admin:technicians-revoke', () => {
       renderBookingOverviewCalendar();
@@ -3049,8 +3054,11 @@
     const request = { key, token, loading: true, rows: [] };
     primaryLeaveCalendarRequest = request;
     const current = () => primaryLeaveCalendarRequest === request && authorized();
+    const discardObsolete = () => {
+      if (primaryLeaveCalendarRequest === request) primaryLeaveCalendarRequest = null;
+    };
     void loader({ business, startDate, endDate, scope: 'primary' }).then(data => {
-      if (!current()) return;
+      if (!current()) { discardObsolete(); return; }
       // An older server may ignore scope and return the entire roster. Never
       // render that response in the booking workspace.
       const rows = data?.scope === 'primary' && Array.isArray(data.technicianLeaves) ? data.technicianLeaves : [];
@@ -3065,6 +3073,7 @@
       renderBookingOverviewCalendar();
     }).catch(() => {
       if (current()) request.loading = false;
+      else discardObsolete();
     });
     return [];
   }

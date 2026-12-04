@@ -344,3 +344,47 @@ test('booking calendar shows only the paired primary leave alongside bookings, n
   await expect(workspace.locator('[data-calendar-technician-leave]')).toHaveCount(0);
   await expect(workspace).not.toContainText('舊版回傳勿顯示');
 });
+
+test('booking calendar reloads a discarded same-month request and refreshes when the tab is visible again', async ({page},info)=>{
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+  let reads=0, trackPrimary=false, displayName='王技師', finishHidden;
+  const hiddenGate=new Promise(resolve=>{finishHidden=resolve;});
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")});
+  });
+  const endpoint=host.base+'/functions/v1/booking-admin-api';
+  await page.route(endpoint,async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
+    if(data.scope!=='primary')return route.fulfill({json:{ok:true,data:{technicianLeaves:[]}}});
+    if(trackPrimary) reads++;
+    if(trackPrimary && reads===1) await hiddenGate;
+    return route.fulfill({json:{ok:true,data:{scope:'primary',technicianLeaves:[{
+      technicianId:'p',displayName,startDate:'2026-12-06',endDate:'2026-12-06',
+    }]}}});
+  });
+  await openScopedTechnician(page,info);
+  trackPrimary=true;
+  const primaryResponse=page.waitForResponse(r=>r.url()===endpoint &&
+    r.request().postDataJSON()?.action==='admin.booking.technician-leave.calendar' && r.request().postDataJSON()?.scope==='primary');
+  await page.locator('#bookingTab').click();
+  try {
+    await expect.poll(()=>reads).toBe(1);
+    await page.locator('#technicianTab').click();
+    await expect(page.locator('#bookingPanel')).toBeHidden();
+  } finally {
+    finishHidden();
+  }
+  const response=await primaryResponse;
+  await response.finished();
+  await page.locator('#bookingTab').click();
+  await expect.poll(()=>reads).toBe(2);
+  const holiday=page.locator('#bookingOverviewCalendarGrid article[data-booking-calendar-date="2026-12-06"] [data-calendar-technician-leave]');
+  await expect(holiday).toHaveText('主要技師休假 · 王技師');
+  expect(reads).toBe(2);
+  displayName='陳技師';
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await expect(holiday).toHaveText('主要技師休假 · 陳技師');
+  expect(reads).toBe(3);
+});

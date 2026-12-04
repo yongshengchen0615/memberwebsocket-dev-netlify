@@ -572,9 +572,12 @@
   }
 
   function activateBookingPanel() {
+    if (els.bookingTab.disabled || els.bookingTab.hidden) return;
     PRIMARY_TAB_IDS.forEach((id) => document.getElementById(id)?.setAttribute('aria-selected', 'false'));
     PRIMARY_PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.add('hidden'));
     els.bookingTab.setAttribute('aria-selected', 'true');
+    // Shared navigation also sets the hidden attribute when switching panels.
+    els.bookingPanel.hidden = false;
     els.bookingPanel.classList.remove('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (window.BusinessWorkspace?.allows('booking') === false) return; // Calendar-only tenant: holidays only, no booking API calls.
@@ -585,6 +588,7 @@
   function deactivateBookingPanel() {
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
+    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
   }
 
   async function context() {

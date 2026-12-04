@@ -316,3 +316,29 @@ test('AC-TECH-UI-007: a suspended staff member only sees OA reapplication with e
   await expect(reapply).toBeHidden();
   await expect(page.getByRole('heading', { name: '休假設定' })).toBeHidden();
 });
+
+test('technician theme toggle works before LINE login and persists both choices', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  const fixture = await mockPortal(page);
+  await page.goto(origin + '/technician/');
+  const toggle = page.locator('#themeToggleButton');
+  const html = page.locator('html');
+  const body = page.locator('body');
+  await expect(html).toHaveAttribute('data-theme','light');
+  const lightBackground = await body.evaluate(el=>getComputedStyle(el).backgroundColor);
+  await expect(toggle).toHaveAccessibleName('切換為暗色調');
+  await toggle.click();
+  await expect(html).toHaveAttribute('data-theme','dark');
+  await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await expect(toggle).toHaveAccessibleName('切換為亮色調');
+  expect(await body.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(lightBackground);
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme','dark');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(html).toHaveAttribute('data-theme','light');
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme','light');
+  expect(fixture.requests).toEqual([]);
+});

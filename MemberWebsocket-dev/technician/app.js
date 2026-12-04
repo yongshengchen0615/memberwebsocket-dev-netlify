@@ -2,6 +2,11 @@
   'use strict';
 
   const byId = id => document.getElementById(id);
+  // This page supplies its own button; the shared theme script renders its state.
+  byId('themeToggleButton')?.addEventListener('click', () => {
+    const theme = window.LumenTheme;
+    if (theme) theme.set(theme.get() === 'dark' ? 'light' : 'dark');
+  });
   const pageUrl = new URL(location.href);
   const loginMarker = 'technician_line_reauth';
   const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
