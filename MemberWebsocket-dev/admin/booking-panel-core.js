@@ -345,9 +345,10 @@
 
     const roster = document.getElementById('technicianRosterRoot');
     if (roster) {
+      const catalogOnly=roster.dataset.catalogOnly==='true';
       roster.innerHTML = `
         <nav id="bookingAdminTechnicianSubtabs" class="booking-admin-filter booking-admin-subtabs booking-admin-technician-subtabs" role="tablist" aria-label="技師管理分類">
-          <button id="bookingAdminTechniciansSubtab" class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
+          <button id="bookingAdminTechniciansSubtab" ${catalogOnly?'hidden disabled':''} class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
           <button id="bookingAdminServicesSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminServicesPanel">預約項目</button>
         </nav>
         <p id="technicianCatalogStatus" class="sync-status" role="status">尚未同步預約項目</p>
@@ -400,6 +401,7 @@
     cacheElements();
     bindEvents();
     setSubtab(state.subtab);
+    if (els.bookingAdminTechniciansSubtab) setTechnicianSubtab(state.technicianSubtab);
     if (els.technicianPanel) {
       let visible = false;
       const reconcile = () => {
@@ -520,17 +522,19 @@
 
   function bindTabKeys(nav, tabs) {
     nav?.addEventListener('keydown', (event) => {
-      const index = tabs.indexOf(document.activeElement);
+      const available = tabs.filter(tab => tab && !tab.hidden && !tab.disabled);
+      const index = available.indexOf(document.activeElement);
       if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-        : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      tabs[next].click();
-      tabs[next].focus();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1
+        : (index + (event.key === 'ArrowRight' ? 1 : -1) + available.length) % available.length;
+      available[next].click();
+      available[next].focus();
     });
   }
 
   function setTechnicianSubtab(subtab) {
+    if (els.bookingAdminTechniciansSubtab?.disabled) subtab = 'services';
     state.technicianSubtab = subtab;
     const tabs = {
       technicians: [els.bookingAdminTechniciansSubtab, els.bookingAdminTechniciansPanel],

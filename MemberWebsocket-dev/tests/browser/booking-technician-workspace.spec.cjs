@@ -113,3 +113,44 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
   await expect(page.locator('#technicianPanel')).toBeHidden();
   await expect(technicianNav).toHaveAttribute('aria-selected','false');
 });
+
+
+test('TECH-GRANT-001: revoked technician grant keeps catalog and booking reachable',async({page},info)=>{
+  const run=String(info.testId), requests=[];
+  await page.route('https://**',route=>route.abort());
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabaseUrl:")});
+  });
+  await page.route(host.base+'/functions/v1/platform-api',async route=>{
+    requests.push(route.request().postDataJSON().action);
+    await route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:[]}}});
+  });
+  await page.goto(host.base+'/admin/?run='+run);
+  await expect(page.locator('#adminView')).toBeVisible();
+  const apply=technician=>page.evaluate(technician=>window.BusinessWorkspace.apply({
+    business:{slug:'shop-a',name:'QA 商家'},
+    features:{membership:true,points:true,events:true,calendar:true,booking:true,technician},
+  }),technician);
+  const tab=page.locator('#technicianTab');
+  await apply(false);
+  await expect(tab).toHaveText('預約項目');
+  await tab.click();
+  await expect(page.locator('#bookingAdminServiceList')).toContainText('QA service');
+  await expect(page.locator('#bookingAdminTechniciansSubtab')).toBeHidden();
+  await expect(page.locator('#technicianReviewRoot')).toBeHidden();
+  expect(requests).not.toContain('platform.technician.get');
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
+  await apply(true);
+  await expect(tab).toHaveText('技師');
+  await tab.click();
+  await expect(page.locator('#bookingAdminTechniciansSubtab')).toBeVisible();
+  await page.locator('#bookingAdminTechniciansSubtab').click();
+  await expect(page.locator('#bookingAdminTechniciansPanel')).toBeVisible();
+  expect(requests).toContain('platform.technician.get');
+  await apply(false);
+  await expect(tab).toHaveText('預約項目');
+  await expect(page.locator('#bookingAdminTechniciansPanel')).toBeHidden();
+  await expect(page.locator('#bookingAdminServicesPanel')).toBeVisible();
+});

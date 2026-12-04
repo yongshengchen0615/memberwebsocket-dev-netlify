@@ -23,6 +23,10 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204163000_technician_leave_calendar.sql');
   await executeMigration(h.db,'20261204193000_admin_technician_leave_calendar.sql');
   await executeMigration(h.db,'20261204200000_technician_roster_lifecycle.sql');
+  await executeMigration(h.db,'20261204162000_technician_booking_notices.sql');
+  await executeMigration(h.db,'20261204192800_technician_notices_without_expiration.sql');
+  // business-platform-fixture loads the feature contract before approving tenants.
+  await executeMigration(h.db,'20261204201000_merchant_technician_feature_grant.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -50,7 +54,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await admin('get',{},stranger,t.id,'BUSINESS_FORBIDDEN');
   await admin('get',{},owner,other.id,'BUSINESS_FORBIDDEN');
   await self('apply',{displayName:'偽造'},worker,'TECHNICIAN_OA_REQUIRED');
-  const apply=(name,actor=worker,revision=2)=>self('apply',{
+  let routeVersion=2;
+  const apply=(name,actor=worker,revision=routeVersion)=>self('apply',{
    displayName:name,status:'approved',technicianId:crypto.randomUUID(),
    oaVerified:true,verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:revision
   },actor);
@@ -112,6 +117,35 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(await read(other.id),{schedules:[],vacations:[]});
   const member=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,display_name,member_code)
    values($1,'測試','TMP-TECH-SQL') returning id`,[user('9')])).rows[0].id;
+  // A root-level switch takes effect even with existing sessions and leaves
+  // the catalog, ordinary booking grant, and saved scheduling constraints intact.
+  const grant=async(features,p_actor=h.root,denial)=>{
+   const {version}=(await h.db.query('select version from platform_private.tenants where id=$1',[t.id])).rows[0];
+   return rpc('platform_update_tenant_features',{p_actor,p_tenant_id:t.id,p_expected_version:version,
+    p_features:features,p_request_id:crypto.randomUUID(),p_payload_hash:'a'.repeat(64)},denial);
+  };
+  const legacy=t.features;
+  await grant({...legacy,technician:false},owner,'PLATFORM_ADMIN_REQUIRED');
+  const oldGrantToken=new Date(Date.now()-100).toISOString();
+  assert.equal((await grant({...legacy,technician:false})).features.technician,false);
+  assert.equal((await grant(legacy)).features.technician,false,'older clients cannot clear an explicit denial');
+  await rpc('platform_technician_public',{p_slug:t.slug},'TECHNICIAN_UNAVAILABLE');
+  await admin('get',{},owner,t.id,'TECHNICIAN_UNAVAILABLE');
+  await self('bootstrap',{},worker,'TECHNICIAN_UNAVAILABLE');
+  await rpc('platform_technician_credentials',{p_tenant_id:t.id,p_revision:2,p_messaging_channel_id:route.messagingChannelId},'TECHNICIAN_UNAVAILABLE');
+  await rpc('platform_technician_roster_lifecycle',{
+   p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action:'roster.remove',
+   p_technician_id:tech.technicianId,p_expected_updated_at:tokenTime(),
+   p_expected_application_id:null,p_request_id:crypto.randomUUID(),
+  },'TECHNICIAN_UNAVAILABLE');
+  assert.equal((await read()).schedules.length,1);
+  assert.equal((await h.db.query('select features from platform_private.tenants where id=$1',[other.id])).rows[0].features.technician,undefined);
+  assert.equal((await grant({...legacy,technician:true})).features.technician,true);
+  routeVersion=3;
+  assert.equal(await creds(2),null,'old queued deliveries cannot use the restored release');
+  assert.deepEqual(await creds(routeVersion),{envelope});
+  await self('bootstrap',{},worker,'TECHNICIAN_REAUTH_REQUIRED',t.id,oldGrantToken);
+  assert.equal((await self('bootstrap')).application.linked,true);
   // AC-TECH-GROUP: exercise the tenant's production booking write RPC.
   // No caller-side filtering or fake reservation can hide a broken guard.
   const groupWorker=user('7');
@@ -239,7 +273,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await self('vacation.add',{startDate:later,endDate:later},replacement,'TECHNICIAN_LINK_REQUIRED');
   assert.equal((await self('bootstrap',{},replacement)).application.canReapply,false);
   await self('apply',{displayName:'技師乙',oaVerified:true,
-   verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:2},replacement,'TECHNICIAN_REVIEW_REQUIRED');
+   verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:routeVersion},replacement,'TECHNICIAN_REVIEW_REQUIRED');
   const reinstate={applicationId:b.id,expectedVersion:suspendedRow.version,status:'approved'};
   await admin('review',reinstate,replacement,t.id,'BUSINESS_FORBIDDEN');
   const reinstated=await admin('review',reinstate);
@@ -278,15 +312,15 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const removedLinkRow=(await admin('get')).applications.find(x=>x.id===b.id);
   await admin('review',{applicationId:b.id,expectedVersion:removedLinkRow.version,status:'suspended'});
   const oldIssued=new Date().toISOString();
-  await admin('settings.save',{expectedVersion:2,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
-  assert.equal(await creds(2),null);
+  await admin('settings.save',{expectedVersion:routeVersion,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
+  assert.equal(await creds(routeVersion),null);
   await self('bootstrap',{},worker,'TECHNICIAN_REAUTH_REQUIRED',t.id,oldIssued);
   assert.equal((await self('bootstrap')).application.canReapply,true);
   assert.equal((await self('bootstrap',{},replacement)).application.canReapply,false);
   const invalidProof=(await admin('get')).applications.find(x=>x.id===b.id);
   await admin('review',{applicationId:b.id,expectedVersion:invalidProof.version,status:'approved'},
    owner,t.id,'TECHNICIAN_OA_REQUIRED');
-  const renewed={displayName:'技師甲',oaVerified:true,verifiedMessagingChannelId:'2010777777',verifiedConfigRevision:3};
+  const renewed={displayName:'技師甲',oaVerified:true,verifiedMessagingChannelId:'2010777777',verifiedConfigRevision:routeVersion+1};
   assert.equal((await self('apply',renewed)).application.status,'pending');
   await self('apply',renewed,replacement,'TECHNICIAN_REVIEW_REQUIRED');
   const triggers=(await h.db.query(`select count(*)::int n from pg_trigger g join pg_class c on c.oid=g.tgrelid

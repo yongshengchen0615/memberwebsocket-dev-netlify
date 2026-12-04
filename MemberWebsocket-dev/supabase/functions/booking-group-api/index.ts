@@ -3,7 +3,7 @@ import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs"
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
-import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -588,7 +588,10 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
   await admin(s,i);
   if (action==="admin.booking.resources.bootstrap") return adminBootstrap(s);
   if (action==="admin.booking.resources.settings.save") return saveSettings(s,i,body);
-  if (action==="admin.booking.resources.technician.save") return saveTechnician(s,i,body);
+  if (action==="admin.booking.resources.technician.save") {
+    if (businessContext()?.features?.technician===false) throw new ApiError(403,"FEATURE_DISABLED","總管理員尚未開放此商家的技師功能。");
+    return saveTechnician(s,i,body);
+  }
   throw new ApiError(404,"ACTION_NOT_FOUND","不支援的預約資源管理操作。");
 }
 

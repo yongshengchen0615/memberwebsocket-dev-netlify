@@ -68,20 +68,30 @@ test('PLATFORM_APPLICANT_ROOT_GRANTS — review applicant, grant features only, 
   const before=(await h.db.query('select * from platform_private.tenants')).rows[0];
   expect(before.credentials_configured).toBe(false);
   await page.getByRole('button',{name:'調整開放功能'}).click();
-  // The eight original grants remain compatible; the sixth visible option is an independently denied-by-default frontdesk grant.
-  // All retired products remain impossible to select in the authorization form.
-  await expect(page.locator('#grantFeatures [data-grant-feature]')).toHaveCount(6);
+  // Technician permission is a separate merchant switch; old and retired
+  // products keep their original compatibility and visibility.
+  await expect(page.locator('#grantFeatures [data-grant-feature]')).toHaveCount(7);
   await expect(page.locator('#grantFeatures [data-grant-feature="integrations"], #grantFeatures [data-grant-feature="testing"], #grantFeatures [data-grant-feature="usage"]')).toHaveCount(0);
+  const technician=page.locator('[data-grant-feature="technician"]');
+  await expect(technician).not.toBeChecked();
+  await technician.check();
+  await page.getByRole('button',{name:'儲存功能授權'}).click();
+  await expect(page.locator('#grantDialog')).toBeHidden();
+  expect((await h.db.query('select features from platform_private.tenants')).rows[0].features)
+    .toMatchObject({booking:true,technician:true});
+  await page.getByRole('button',{name:'調整開放功能'}).click();
+  await expect(technician).toBeChecked();
+  await technician.uncheck();
   await page.locator('[data-grant-feature="booking"]').uncheck();
   await page.getByRole('button',{name:'儲存功能授權'}).click();
   await expect(page.locator('#grantDialog')).toBeHidden();
   const after=(await h.db.query('select * from platform_private.tenants')).rows[0];
   expect(after.features.membership).toBe(true);expect(after.features.booking).toBe(false);
-  expect(Object.keys(after.features)).toHaveLength(8);
+  expect(after.features.technician).toBe(false);expect(Object.keys(after.features)).toHaveLength(9);
   expect(after.features.testing).toBe(false);expect(after.features.usage).toBe(false);
   expect(after.line_config).toEqual(before.line_config);
   expect(after.credentials_configured).toBe(false);
-  expect(after.status).toBe('pending_provisioning');expect(after.version).toBe(2);
+  expect(after.status).toBe('pending_provisioning');expect(after.version).toBe(3);
   expect(h.errors).toEqual([]);
   await info.attach('platform-root-grants',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
  }finally{await h.db.close();}
@@ -464,7 +474,10 @@ test('PLATFORM_REVIEW — root checks requested grants and approves pending admi
   await page.reload();
   await expect(page.locator('#applicationList .tenant-card')).toHaveCount(1);
   await page.getByRole('button',{name:'審核與選擇功能'}).click();
-  await expect(page.locator('#approvalFeatures [data-approve-feature]')).toHaveCount(6);
+  const choices=page.locator('#approvalFeatures [data-approve-feature]');
+  await expect(choices).toHaveCount(7);
+  expect(await choices.evaluateAll(nodes=>nodes.map(node=>node.dataset.approveFeature).sort())).toEqual(
+    ['booking','calendar','events','frontdesk','membership','points','technician']);
   await expect(page.locator('#approvalFeatures [data-approve-feature="integrations"], #approvalFeatures [data-approve-feature="testing"], #approvalFeatures [data-approve-feature="usage"]')).toHaveCount(0);
   await page.locator('[data-approve-feature="booking"]').check();
   await page.getByRole('button',{name:'審核通過'}).click();
@@ -474,6 +487,7 @@ test('PLATFORM_REVIEW — root checks requested grants and approves pending admi
   const tenant=(await h.db.query("select features,status from platform_private.tenants where slug='new-review'")).rows[0];
   expect(tenant.features.booking).toBe(true);
   expect(tenant.features.membership).toBe(false);
+  expect(tenant.features.technician).toBe(false);
   expect(tenant.features.testing).toBe(false);
   expect(tenant.features.usage).toBe(false);
   expect(tenant.status).toBe('pending_provisioning');

@@ -90,10 +90,29 @@
   const session=window.MemberAdminSession?.get();
   const candidate=data?.business?.slug||'';
   const hasBooking=data ? data.features?.booking===true : Boolean(session?.idToken&&session.config?.grantedFeatures?.booking!==false);
-  const scope=hasBooking&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate)?candidate:'';
+  const scope=hasBooking&&data?.features?.technician!==false&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate)?candidate:'';
   const legacy=hasBooking&&!candidate&&!session?.config?.business&&!window.BusinessContext?.slug;
   if(technicianScope!==scope)revokeTechnicianScope();
-  technicianScope=scope;technicianAllowed=Boolean(scope||legacy);
+  technicianScope=scope;technicianAllowed=Boolean(scope||legacy||(hasBooking&&data?.features?.technician===false&&candidate));
+  const catalogOnly=data?.features?.technician===false;
+  if(tab)tab.textContent=catalogOnly?'預約項目':'技師';
+  const heading=document.getElementById('technicianHeading');
+  if(heading)heading.textContent=catalogOnly?'預約項目':'技師';
+  const intro=document.getElementById('technicianIntro');
+  if(intro)intro.textContent=catalogOnly?'管理預約項目與類型。技師功能由總管理員開通。':'查看技師申請與審核，管理技師名冊和可服務的預約項目。';
+  const review=document.getElementById('technicianReviewRoot');
+  if(review)review.hidden=catalogOnly;
+  if(catalogOnly){
+   const editor=document.getElementById('bookingAdminTechnicianModal');
+   if(editor&&!editor.classList.contains('hidden'))editor.querySelector('.booking-admin-modal-close')?.click();
+  }
+  const roster=document.getElementById('technicianRosterRoot');
+  if(roster)roster.dataset.catalogOnly=String(catalogOnly);
+  const rosterTab=document.getElementById('bookingAdminTechniciansSubtab');
+  if(rosterTab){
+   rosterTab.hidden=catalogOnly;rosterTab.disabled=catalogOnly;
+   if(catalogOnly&&rosterTab.getAttribute('aria-selected')==='true')document.getElementById('bookingAdminServicesSubtab')?.click();
+  }
   if(tab){tab.hidden=!technicianAllowed;tab.disabled=!technicianAllowed;tab.dataset.businessAllowed=String(technicianAllowed);}
   if(!technicianAllowed&&panel){panel.hidden=true;panel.classList.add('hidden');}
   const notice=document.getElementById('technicianReviewRequiresMerchant');
@@ -116,7 +135,8 @@
 
 
  function apply(data){
-  const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('');
+  const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
+    +(data.features?.technician===false?'0':'1');
   const changed=signature!==grantSignature;grantSignature=signature;
   latest=data;
   for(const [feature,name]of Object.entries(panels)){

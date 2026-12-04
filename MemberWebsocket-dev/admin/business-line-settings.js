@@ -619,7 +619,7 @@
     for (const [feature, [panelName, label, path, key]] of Object.entries(modules)) {
       const required = feature==='technician' ? 'booking' : feature;
       const allowed = settingsApproved && grants[required] === true && tenant?.features?.[required] === true
-        && (feature!=='technician'||window.TechnicianPortalAdmin);
+        && (feature!=='technician'||(tenant.features.technician!==false&&grants.technician!==false&&window.TechnicianPortalAdmin));
       if (!allowed || !path) { if(views.has(feature))discard(views.get(feature)); views.delete(feature); continue; }
       if (views.has(feature)) continue;
       const section = node('section', '', 'business-line-settings'); section.dataset.businessLineFeature = feature;
