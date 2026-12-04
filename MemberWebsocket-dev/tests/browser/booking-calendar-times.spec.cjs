@@ -509,3 +509,33 @@ test('month navigation fences delayed leaves and a badge read failure cannot blo
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   expect(requests.filter(input => input.view === 'technician-leave').map(input => input.month)).toEqual(['2026-10', '2026-11']);
 });
+
+test('primary technician leave removes the card without removing a day with another technician on leave',async({page})=>{
+ const date='2026-10-28';
+ await page.setViewportSize({width:320,height:820});
+ await page.clock.setFixedTime(new Date(date+'T00:00:00Z'));
+ await page.route('https://fixture.supabase.co/functions/v1/booking-calendar-api',async route=>{
+  const {month,view}=route.request().postDataJSON();
+  const data=view==='technician-leave'?{month,technicianLeave:[
+    {displayName:'其他技師',startDate:'2026-10-30',endDate:'2026-10-30'}
+  ]}:{
+   month,today:date,settings:{minAdvanceDays:0,maxAdvanceDays:3},holidays:[],occupiedDates:[],
+   technicianLeaveSupported:true,primaryTechnicianLeaveDates:['2026-10-29'],
+  };
+  await route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(baseUrl+'/booking/');
+ await page.evaluate(()=>{
+  window.BookingSystem.loadConfig=async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+  window.liff={isLoggedIn:()=>true,getIDToken:()=> 'synthetic-line-token'};
+  window.dispatchEvent(new CustomEvent('booking:settings-updated',{
+   detail:{today:'2026-10-28',settings:{minAdvanceDays:0,maxAdvanceDays:3}},
+  }));
+ });
+ await expect(page.locator('#calendarGrid [data-date="2026-10-28"]')).toBeVisible();
+ await expect(page.locator('#calendarGrid [data-date="2026-10-29"]')).toHaveCount(0);
+ const other=page.locator('#calendarGrid [data-date="2026-10-30"]');
+ await expect(other).toContainText('休假技師：其他技師');
+ await other.click();
+ await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+});

@@ -89,3 +89,38 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  assert.equal(result.status,503);
  assert.equal((await result.json()).error.code,'TECHNICIAN_LEAVE_UNAVAILABLE');
 });
+
+test('mandatory primary technician leave blocks only scoped days and never reveals staff identity',async()=>{
+ const context={Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
+  activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
+ vm.createContext(context);vm.runInContext(stripTypeScriptTypes(source),context);
+ const calls=[];let required=false;let unavailable=false;
+ const db={
+  from(table){
+   const data=table==='booking_settings'?{...result.booking_settings.data,require_primary_technician:required}:[];
+   const q={maybeSingle:()=>Promise.resolve({data}),then:(a,b)=>Promise.resolve({data}).then(a,b)};
+   for(const key of ['select','eq','in','lt','gte','or','order','limit','range'])q[key]=()=>q;
+   return q;
+  },
+  rpc:async(name,params)=>{
+   if(name==='member_booking_tier_privileges')return{data:{}};
+   calls.push([name,JSON.parse(JSON.stringify(params))]);
+   return unavailable?{error:Error('synthetic')}:{data:[
+    {startDate:'2026-11-30',endDate:'2026-12-03',technicianId:'private',displayName:'primary',reason:'private'},
+    {startDate:'2026-12-05',endDate:'2026-12-05'},
+    {startDate:'2026-12-99',endDate:'2026-12-99'},
+    {startDate:'2027-01-01',endDate:'2027-01-02'},
+   ]};
+  },
+ };
+ const optional=await context.loadCalendar(db,'2026-12','joined-member');
+ assert.deepEqual(Array.from(optional.primaryTechnicianLeaveDates),[]);
+ assert.equal(calls.length,0,'optional mode does not add a startup request');
+ required=true;
+ const mandatory=await context.loadCalendar(db,'2026-12','joined-member');
+ assert.deepEqual(calls,[['platform_admin_booking_primary_technician_leave_calendar',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}]]);
+ assert.deepEqual(Array.from(mandatory.primaryTechnicianLeaveDates),['2026-12-01','2026-12-02','2026-12-03','2026-12-05']);
+ assert.doesNotMatch(JSON.stringify(mandatory),/technicianId|displayName|private/);
+ unavailable=true;
+ await assert.rejects(context.loadCalendar(db,'2026-12','joined-member'),error=>error.code==='TECHNICIAN_LEAVE_UNAVAILABLE');
+});

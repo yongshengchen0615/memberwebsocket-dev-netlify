@@ -19,6 +19,7 @@
     occupiedByDate: new Map(),
     memberBookedByDate: new Map(),
     holidaysByDate: new Map(),
+    primaryTechnicianLeaveDates: new Set(),
     lastDateTrigger: null,
     holidayTrigger: null,
     historyDate: '',
@@ -448,6 +449,7 @@
     if (date < state.today) return '日期已過，無法預約';
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return `休假日，無法預約：${holidays.map(item => item.title || '休假日').join('、')}`;
+    if (state.primaryTechnicianLeaveDates.has(date)) return '主要技師休假，無法線上預約。';
     if (date < state.minimumDate) return `需提前 ${state.minAdvanceDays} 天，最早可預約 ${formatDate(state.minimumDate)}`;
     if (state.maximumDate && date > state.maximumDate) return `超過可預約範圍，最遠可預約 ${formatDate(state.maximumDate)}`;
     return '';
@@ -610,6 +612,7 @@
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
+    state.primaryTechnicianLeaveDates.clear();
     state.technicianLeaveMonth = '';
     state.technicianLeaveByDate.clear();
     state.bookableTechniciansByDate.clear();
@@ -707,6 +710,14 @@
       }
 
       clearMonthEntries(month);
+      for (const date of state.primaryTechnicianLeaveDates) {
+        if (date.startsWith(month + '-')) state.primaryTechnicianLeaveDates.delete(date);
+      }
+      for (const date of Array.isArray(result.primaryTechnicianLeaveDates) ? result.primaryTechnicianLeaveDates : []) {
+        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(month + '-')) {
+          state.primaryTechnicianLeaveDates.add(date);
+        }
+      }
       for (const date of Array.isArray(result.recordDates) ? result.recordDates : []) {
         if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(`${month}-`)) state.monthlyRecordDates.add(date);
       }
@@ -726,7 +737,7 @@
       for (const raw of Array.isArray(result.holidays) ? result.holidays : []) {
         addHolidayToMonth(month, raw);
       }
-      if (state.selectedDate && state.holidaysByDate.has(state.selectedDate)) {
+      if (state.selectedDate && (state.holidaysByDate.has(state.selectedDate) || state.primaryTechnicianLeaveDates.has(state.selectedDate))) {
         clearSelectedDate();
         closeAppointmentModal(false);
       }

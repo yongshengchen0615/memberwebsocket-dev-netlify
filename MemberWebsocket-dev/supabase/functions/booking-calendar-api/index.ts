@@ -191,7 +191,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number")
+      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled")
       .eq("id", 1)
       .maybeSingle(),
     supabase.rpc("member_booking_tier_privileges", {p_member_id: memberId}),
@@ -254,12 +254,16 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
   const hours = Number(parts.find((part) => part.type === "hour")?.value || 0);
   const minutes = Number(parts.find((part) => part.type === "minute")?.value || 0);
-  const today = currentBusinessDate(taipeiDate(), hours * 60 + minutes, settingsResult.data.work_start_time, settingsResult.data.work_end_time);
+  const today = settingsResult.data.technician_hours_enabled === true ? taipeiDate()
+    : currentBusinessDate(taipeiDate(), hours * 60 + minutes, settingsResult.data.work_start_time, settingsResult.data.work_end_time);
   const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : null;
+  const primaryTechnicianLeaveDates = settingsResult.data.require_primary_technician === true
+    ? await loadPrimaryTechnicianLeaveDates(supabase, startDate, endDate, today) : [];
   return {
     month,
     today,
     technicianLeaveSupported: true,
+    primaryTechnicianLeaveDates,
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || "") },
     earliestBookingDate: addDays(today, minAdvanceDays),
     latestBookingDate,
@@ -267,6 +271,29 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     occupiedDates: [...grouped.entries()].map(([date, intervals]) => ({ date, intervals })),
     holidays,
   };
+}
+
+async function loadPrimaryTechnicianLeaveDates(supabase: SupabaseClient, startDate: string, endExclusive: string, today: string): Promise<string[]> {
+  const from = startDate < today ? today : startDate;
+  const through = addDays(endExclusive, -1);
+  if (from > through) return [];
+  // This internal projection selects the configured, approved primary
+  // technician in the authenticated merchant; never return identities or names.
+  const result = await supabase.rpc("platform_admin_booking_primary_technician_leave_calendar", {
+    p_start_date: from, p_end_date: through,
+  });
+  if (result.error || !Array.isArray(result.data)) {
+    throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "暫時無法確認主要技師的休假日。");
+  }
+  const dates = new Set<string>();
+  for (const row of result.data) {
+    const start = safeLeaveDate(row?.startDate);
+    const end = safeLeaveDate(row?.endDate);
+    if (!start || !end || start > end || end < from || start > through) continue;
+    const last = end > through ? through : end;
+    for (let date = start < from ? from : start; date <= last; date = addDays(date, 1)) dates.add(date);
+  }
+  return [...dates].sort();
 }
 
 function safeLeaveDate(value: unknown): string {
