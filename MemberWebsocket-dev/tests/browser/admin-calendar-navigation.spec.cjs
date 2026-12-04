@@ -165,8 +165,19 @@ test('AC-001/005: native date keyboard edits retain focus and supported year bou
   await expect(workspace.locator('[data-calendar-next-day]')).toBeDisabled();
 });
 
-test('AC-TECH-CAL: booking calendar displays all leave names read-only, with independent retry and stale-month protection', async ({page},info)=>{
-  await page.setViewportSize({width:390,height:844});
+async function openScopedTechnician(page, info) {
+  await open(page, info, 'bookingTab');
+  await page.evaluate(() => window.BusinessWorkspace.apply({
+    business:{slug:'shop-a', name:'QA 試驗商家'},
+    features:{membership:true,points:true,events:true,calendar:true,booking:true}
+  }));
+  await expect(page.locator('#bookingOverviewCalendarWorkspace')).toBeVisible();
+  await page.locator('#technicianTab').click();
+  await expect(page.locator('#technicianLeaveCalendarWorkspace')).toBeVisible();
+}
+
+test('AC-TECH-CAL: technician calendar displays all leave names read-only, with independent retry and stale-month protection', async ({page},info)=>{
+  await page.setViewportSize({width:320,height:844});
   await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
   const reads=[];
   let releaseOld, confirmOld, releaseClosed;
@@ -206,41 +217,44 @@ test('AC-TECH-CAL: booking calendar displays all leave names read-only, with ind
     ]}}});
   });
   try {
-    await open(page, info, 'bookingTab');
-    const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+    await openScopedTechnician(page, info);
+    const workspace=page.locator('#technicianLeaveCalendarWorkspace');
     await expect.poll(()=>reads.length).toBe(1);
     await workspace.locator('[data-calendar-month-picker]').fill('2027-01');
-    await expect(page.locator('#bookingCalendarTechnicianLeaveStatus')).toContainText('預約和商家休假日仍可查看');
-    const grid=page.locator('#bookingOverviewCalendarGrid');
+    await expect(page.locator('#technicianLeaveCalendarStatus')).toContainText('技師休假無法載入');
+    const grid=page.locator('#technicianLeaveCalendarGrid');
     await expect(grid).toBeVisible();
-    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
-    const sat=grid.locator('article[data-booking-calendar-date="2027-01-02"]');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    await page.locator('#technicianLeaveCalendarRefresh').click();
+    const sat=grid.locator('article[data-technician-calendar-date="2027-01-02"]');
     await expect(sat.locator('[data-calendar-technician-leave]')).toHaveText('技師休假 · 小林技師休假 · 小美另有 1 位技師休假');
-    await expect(grid.locator('article[data-booking-calendar-date="2027-01-03"] [data-calendar-technician-leave]')).toHaveText('技師休假 · 小林');
+    await expect(grid.locator('article[data-technician-calendar-date="2027-01-03"] [data-calendar-technician-leave]')).toHaveText('技師休假 · 小林');
     releaseOld();await oldServed;
-    await sat.locator('button[data-booking-calendar-date]').click();
+    await sat.locator('button[data-technician-calendar-date]').click();
     const names=workspace.locator('.calendar-technician-leave-names > li');
     await expect(names).toHaveText(['小林','小美','小陳']);
     await expect(workspace).not.toContainText('不得顯示的休假原因');
     await expect(workspace).not.toContainText('舊月份技師');
+    await expect(workspace.locator('[data-calendar-add],[data-calendar-entry]')).toHaveCount(0);
+    await expect(workspace.locator('.calendar-day-timeline')).toHaveCount(0);
     await expect(page.locator('#calendarEditorModal')).toBeHidden();
-    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
+    await page.locator('#technicianLeaveCalendarRefresh').click();
     await expect.poll(()=>reads.length).toBe(4);
     await page.locator('#calendarTab').click();
     await expect(page.locator('#adminCalendarGrid')).not.toContainText('技師休假');
     const closedResponse=page.waitForResponse(response=>response.request().postDataJSON()?.action==='admin.booking.technician-leave.calendar');
     releaseClosed();await (await closedResponse).finished();
-    await page.locator('#bookingTab').click();
+    await page.locator('#technicianTab').click();
     await expect.poll(()=>reads.length).toBe(5);
     await expect(names).toHaveText(['小林','小美','小陳']);
-    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
-    await expect(page.locator('#bookingCalendarTechnicianLeaveStatus')).toContainText('技師休假無法載入');
+    await page.locator('#technicianLeaveCalendarRefresh').click();
+    await expect(page.locator('#technicianLeaveCalendarStatus')).toContainText('技師休假無法載入');
     await expect(names).toHaveCount(0);
     expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27','2026-12-27','2026-12-27','2026-12-27']);
   } finally { releaseOld(); releaseClosed(); }
 });
 
-test('AC-TECH-CAL: returning to the booking calendar picks up leave saved in another session', async ({page},info)=>{
+test('AC-TECH-CAL: returning to the technician calendar picks up leave saved in another session', async ({page},info)=>{
   await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
   let leaves=[], reads=0;
   await page.route(host.base+'/fixture.js',async route=>{
@@ -254,16 +268,37 @@ test('AC-TECH-CAL: returning to the booking calendar picks up leave saved in ano
     expect(data.business).toBe('shop-a');
     return route.fulfill({json:{ok:true,data:{technicianLeaves:leaves}}});
   });
-  await open(page,info,'bookingTab');
-  const status=page.locator('#bookingCalendarTechnicianLeaveStatus');
+  await openScopedTechnician(page, info);
+  const status=page.locator('#technicianLeaveCalendarStatus');
   await expect(status).toContainText('沒有已儲存的技師休假');
   expect(reads).toBe(1);
   leaves=[{technicianId:'later',displayName:'休假技師',startDate:'2026-12-06',endDate:'2026-12-06'}];
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  const holiday=page.locator('#bookingOverviewCalendarGrid article[data-booking-calendar-date="2026-12-06"] [data-calendar-technician-leave]');
+  const holiday=page.locator('#technicianLeaveCalendarGrid article[data-technician-calendar-date="2026-12-06"] [data-calendar-technician-leave]');
   await expect(holiday).toHaveText('技師休假 · 休假技師');
   expect(reads).toBe(2);
+  // Booking stays independent on the same date and never requests leave.
+  await page.locator('#bookingTab').click();
+  const booking=page.locator('#bookingOverviewCalendarWorkspace');
+  await booking.locator('[data-calendar-month-picker]').fill('2026-12');
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings:[
+    {bookingId:'fixture-visible',bookingDate:'2026-12-06',startTime:'10:00',endTime:'11:00',memberDisplayName:'預約客人',status:'confirmed'}
+  ]}})));
+  await booking.locator('button[data-booking-calendar-date="2026-12-06"]').click();
+  await expect(booking).toContainText('預約客人');
+  await expect(booking.locator('[data-calendar-technician-leave],.calendar-technician-leave-names')).toHaveCount(0);
+  await expect(booking).not.toContainText('休假技師');
+  await page.locator('#technicianTab').click();
+  await expect.poll(()=>reads).toBe(3);
+  await expect(holiday).toBeVisible();
+  await expect(page.locator('#technicianLeaveCalendarWorkspace')).not.toContainText('預約客人');
+  await page.evaluate(() => window.BusinessWorkspace.apply({
+    business:{slug:'shop-a',name:'QA 試驗商家'},
+    features:{calendar:true,booking:true,technician:false}
+  }));
+  await expect(page.locator('#technicianLeaveCalendarWorkspace')).toBeHidden();
+  await expect(holiday).toHaveCount(0);
   await page.locator('#calendarTab').click();
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  expect(reads).toBe(2);
+  expect(reads).toBe(3);
 });

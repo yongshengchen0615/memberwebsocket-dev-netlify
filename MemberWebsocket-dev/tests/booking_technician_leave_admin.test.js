@@ -9,6 +9,7 @@ test('admin technician leave calendar is a booking-only, scoped and bounded read
  const tenant={status:'active',runtime_schema:'business_'+'1'.repeat(32),expires_at:'2099-01-01T00:00:00Z'};
  assert.throws(()=>assertBusinessAction({...tenant,features:{calendar:true,booking:false}},action),error=>error.code==='FEATURE_DISABLED');
  assert.doesNotThrow(()=>assertBusinessAction({...tenant,features:{calendar:false,booking:true}},action));
+ assert.throws(()=>assertBusinessAction({...tenant,features:{booking:true,technician:false}},action),error=>error.code==='FEATURE_DISABLED');
  const edge=source('supabase/functions/booking-admin-api/index.ts');
  const leave=edge.slice(edge.indexOf('async function technicianLeaveCalendar'),edge.indexOf('async function route'));
  assert.match(leave,/end - start > 365 \* 86_400_000/);
@@ -21,11 +22,15 @@ test('admin technician leave calendar is a booking-only, scoped and bounded read
  assert.match(edge,/await authorizeAdmin\(supabase, identity\);\s*await consumeRateLimit\(supabase, identity, !\["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar"\].includes\(action\)\);\s*const data = await route/);
 });
 
-test('booking-only calendar reads reject obsolete scope, preserve normal items and use readonly names',()=>{
+test('technician leave is a separate read-only calendar; booking rows stay independent',()=>{
  const app=source('admin/app.js'),navigation=source('admin/calendar-navigation.js');
- assert.match(app,/bookingCalendarLeave === stateRequest && state\.idToken === token && state\.config\?\.business === business/);
+ assert.match(app,/technicianLeaveCalendarRequest === stateRequest && state\.idToken === token && state\.config\?\.business === business/);
  assert.match(app,/if \(existing && \(!reload \|\| existing\.status === 'loading'\)\)/);
  assert.match(app,/if \(target\.closest\('\[data-calendar-technician-leave\]'\)\) return;/);
- assert.match(navigation,/ui\.scope === 'booking' \? \(ui\.options\.technicianLeaves \|\| \[\]\) : \[\]/);
+ assert.match(navigation,/ui\.scope === 'technician' \? \(ui\.options\.technicianLeaves \|\| \[\]\) : \[\]/);
+ assert.match(app,/allowsTechnicianCalendar\?\.\(business\) === true/);
+ const booking = app.slice(app.indexOf('  function renderBookingOverviewCalendar()'),app.indexOf('  function renderBookingStoreHolidays('));
+ assert.doesNotMatch(booking,/technicianLeave|state\.calendarItems/);
+ assert.match(navigation,/if \(scope !== 'technician'\) toolbar\.prepend\(createArea\)/);
  assert.match(navigation,/entries\.append\(node\('li', '', leave\.displayName\)\)/);
 });

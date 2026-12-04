@@ -57,6 +57,7 @@ export function assertBusinessAction(context,action,body={},now=Date.now()) {
  if(context.status!=='active'||!/^business_[a-f0-9]{32}$/.test(context.runtime_schema||''))throw Object.assign(Error('此商家已停用或尚未完成開通。'),{code:'TENANT_SUSPENDED',status:403});
  if(tenantExpired(context,now))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
  const features=actionFeatures(action,body);
+ if(action==='admin.booking.technician-leave.calendar'&&context.features?.technician===false)throw disabled();
  if(features===null)throw Object.assign(Error('此功能尚未取得商家授權。'),{code:'FEATURE_ACTION_UNMAPPED',status:403});
  if(/^admin\.booking\.benefits\./.test(action)&&!['points','events'].some(key=>context.features?.[key]===true))throw disabled();
  const foundation=/^admin\.terms\.|^user\.member\.(bootstrap|profile\.save|phone\.send|terms\.accept)$/.test(action)

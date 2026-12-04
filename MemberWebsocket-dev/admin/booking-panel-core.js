@@ -100,12 +100,15 @@
           <button id="bookingOverviewCalendarNextMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆下一個月">›</button>
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
-        <div id="bookingCalendarTechnicianLeaveTools" class="calendar-technician-leave-tools" hidden>
-          <span id="bookingCalendarTechnicianLeaveStatus" role="status" aria-live="polite"></span>
-          <button id="bookingCalendarTechnicianLeaveRefresh" type="button" class="text-button">更新技師休假</button>
-        </div>
         <div id="bookingOverviewCalendarGrid" class="admin-calendar-grid" aria-live="polite" aria-label="預約專屬日曆"></div>
       </section>
+
+      <details id="bookingStoreHolidays" class="booking-store-holidays" data-business-requires="calendar">
+        <summary>商家休假日設定</summary>
+        <p>下方是目前所選月份的商家休假日，不列入預約日曆。</p>
+        <button id="bookingStoreHolidayCreate" type="button" class="text-button">＋ 新增商家休假日</button>
+        <div id="bookingStoreHolidayList"></div>
+      </details>
 
       <nav id="bookingAdminSubtabs" class="booking-admin-filter booking-admin-subtabs" role="tablist" aria-label="預約管理分類">
         <button id="bookingAdminSettingsSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminSettingsPanel">預約共用設定</button>
@@ -574,9 +577,9 @@
     PRIMARY_PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.add('hidden'));
     els.bookingTab.setAttribute('aria-selected', 'true');
     els.bookingPanel.classList.remove('hidden');
+    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (window.BusinessWorkspace?.allows('booking') === false) return; // Calendar-only tenant: holidays only, no booking API calls.
     setSubtab(state.subtab);
-    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (!state.loading) refreshAll(false, true);
   }
 

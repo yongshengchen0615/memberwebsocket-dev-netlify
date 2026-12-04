@@ -41,65 +41,65 @@
 }
 
 /* Consistent interactive calendar surfaces in light and dark mode. */
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar {
   color: var(--theme-text);
   background: var(--theme-surface-muted);
   border-color: var(--theme-border-strong);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-toolbar,
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-weekdays {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-toolbar,
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-weekdays {
   color: var(--theme-text-muted);
   background: var(--theme-surface-muted);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-toolbar h3 {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-toolbar h3 {
   color: var(--theme-text);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day {
   color: var(--theme-text);
   background: var(--theme-surface-raised);
   border-color: var(--theme-border);
   cursor: pointer;
   transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day:is(:hover, :focus-within):not(.admin-calendar-day-empty) {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day:is(:hover, :focus-within):not(.admin-calendar-day-empty) {
   background: var(--theme-surface);
   border-color: var(--theme-accent);
   box-shadow: inset 0 0 0 1px var(--theme-accent);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day-empty {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day-empty {
   background: var(--theme-surface-muted);
   cursor: default;
   opacity: .6;
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day.is-today {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day.is-today {
   border-color: var(--theme-positive);
   box-shadow: inset 0 0 0 1px var(--theme-positive);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day.is-today .admin-calendar-day-number {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day.is-today .admin-calendar-day-number {
   color: var(--theme-surface-raised);
   background: var(--theme-positive);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day-button,
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-month-button {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day-button,
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-month-button {
   color: var(--theme-text);
   background: transparent;
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day-button:hover,
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-month-button:hover {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day-button:hover,
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-month-button:hover {
   color: var(--theme-accent);
   background: var(--theme-accent-soft);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) :is(.admin-calendar-item.event, .admin-calendar-booking) {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) :is(.admin-calendar-item.event, .admin-calendar-booking) {
   color: var(--theme-text);
   background: var(--theme-positive-soft);
   border-left-color: var(--calendar-item-accent, var(--theme-positive));
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-item.holiday {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-item.holiday {
   color: var(--theme-danger-text);
   background: var(--theme-danger-soft);
   border-left: 3px solid var(--theme-danger);
 }
-html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) :is(.calendar-scope-empty, .calendar-scope-more) {
+html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) :is(.calendar-scope-empty, .calendar-scope-more) {
   color: var(--theme-text-muted);
 }
 html[data-theme] .calendar-visibility-control {
@@ -119,12 +119,12 @@ html[data-theme] #calendarItemVisibilityPolicy {
   width: 100%;
 }
 @media (hover: none) {
-  html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel) .admin-calendar-day { touch-action: manipulation; }
+  html[data-theme] :is(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel) .admin-calendar-day { touch-action: manipulation; }
 }
 
 /* Calendar-only merchants retain their pre-existing holiday CRUD under the
    Booking navigation label without receiving booking operations or data. */
-#bookingPanel.business-holiday-only > :not(#bookingOverviewCalendarWorkspace) {
+#bookingPanel.business-holiday-only > :not(#bookingOverviewCalendarWorkspace, #bookingStoreHolidays) {
   display: none !important;
 }
 #bookingPanel.business-holiday-only #bookingOverviewCalendarWorkspace {
@@ -166,3 +166,6 @@ html[data-theme] #calendarItemVisibilityPolicy {
   color: var(--theme-text);
   overflow-wrap: anywhere;
 }
+
+.booking-store-holidays:not([hidden]) { margin-block: .75rem; }
+#bookingStoreHolidayList { display: grid; justify-items: start; }
