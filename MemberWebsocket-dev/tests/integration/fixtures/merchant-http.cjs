@@ -32,6 +32,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
    await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
    await require('./merchant-setting-permissions.cjs')(h.db);
+   await h.db.exec(fs.readFileSync(path.join(dir,'20261204200500_merchant_technician_feature_contract.sql'),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');
   const {verifyMerchantAdminIdToken,verifyPlatformIdToken}=await shared('platform-auth.mjs');
