@@ -32,6 +32,7 @@
   "merchantTechnicianGrantReview": "逐店撤權僅移除技師審核、配對、LINE 自助與通知，保留預約項目與原預約流程。booking-technician-workspace.spec.cjs 驗證關閉、重新開通和停留於頁面時撤權，SQL 驗證跨商家、舊客戶端與既有班表。",
   "technicianRosterReleaseReview": "技師名冊停用後移除、取消配對清除班表休假、保留預約歷史。booking-technician-workspace.spec.cjs 與 technician_portal_sql.cjs 驗證既有新增編輯及新操作。",
   "technicianCalendarSplitReview": "技師休假移入專屬月曆／單日檢視，預約日曆只顯示預約，商家休假仍可另行新增與編輯；兩支 real Chromium 日曆測試與 SQL 租戶撤權驗證。",
+  "platformPermissionLabelReview": "總管理端商家審核與功能授權，以及管理員的獨立 LINE 設定、網頁抬頭權限，顯示與商家管理端同名；原有授權 key、版本、儲存行為不變，產品 Chromium 驗證。",
   "ticketGroupSaveReview": {
     "scope": "2026-10-30 group ticket editor requires explicit server echo after save; a legacy preview API silently normalized groups to any. The editor now warns, keeps selections, and refuses misleading success.",
     "cases": [
@@ -81,12 +82,12 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "a8b9e5f2a49ac640cba8d698bca3053c89ea06061458731932fd7b2c7e7c9347",
     "admin/workspace.html": "17f00958916c28745b7edaecfc9f5de54090d9c5784ba5592061a99b52ab2adb",
-    "platform/app.js": "a04dc49fbfd9a5cfebede5fba3983293b0da4f52d1c5e56c0456ee73730f02f1",
+    "platform/app.js": "e2e329a48b38a3c71c28fe5852b3784c2c4ca247809247666a64187316b3b9d8",
     "admin/business-workspace.js": "e1b554a0968ec160ce69d1714b89f86ee9584a3649719bd1bd0c78e0a450ee03",
     "business-context.js": "5ec2da632ed3d920b211e542a269a1228a14805b1bd7cb2be1b3d0b8d220b72d",
     "admin/business-line-settings.js": "6aef279ca9ef29d34af9f2027220e18464c5b477de46bd9354f91ad75f0fe242",
     "admin/booking-risk.js": "a18bba899216a17cef819554cb216a6f0430709e30e5a241dcb60ee5d3f77462",
-    "platform/index.html": "cf0ead2e6671c5065ae8e72d8183c011275fb7062b4a745771b5cb9b0500b47d",
+    "platform/index.html": "b7c42eadc7db7390ecb30de7ee50bc77b25d9111ddb9dd01681dee1a5665bcc9",
     "admin/productized-workspace.js": "fc4db270fb7b1a04951eeca8dc4ac04a8ecf97c803b5ae65bdf2c02bf3b8987b",
     "platform/platform.css": "9f464c9ba0dd3a5184f129dcc0aa317be521a0a8ed6b6c4572a6a93eb1058808",
     "admin/business-line-settings.css": "ce221df6801aab741f9f3aba22e3da09c53de49b308516e30ded55611cc08804",

@@ -70,6 +70,8 @@ test('PLATFORM_APPLICANT_ROOT_GRANTS — review applicant, grant features only, 
   await page.getByRole('button',{name:'調整開放功能'}).click();
   // Technician permission is a separate merchant switch; old and retired
   // products keep their original compatibility and visibility.
+  for(const [key,label] of Object.entries({membership:'會員卡',points:'集點卡',events:'活動票券',calendar:'會員活動',booking:'預約',technician:'技師'}))
+    await expect(page.locator('#grantFeatures [data-grant-feature="'+key+'"]')).toHaveAccessibleName(label);
   await expect(page.locator('#grantFeatures [data-grant-feature]')).toHaveCount(7);
   await expect(page.locator('#grantFeatures [data-grant-feature="integrations"], #grantFeatures [data-grant-feature="testing"], #grantFeatures [data-grant-feature="usage"]')).toHaveCount(0);
   const technician=page.locator('[data-grant-feature="technician"]');

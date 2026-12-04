@@ -14,6 +14,12 @@
   // Preserve the legacy API contract while retiring these management features.
   const featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk','technician'];
   const visibleFeatureKeys=featureKeys.filter(key=>key!=='integrations'&&key!=='testing'&&key!=='usage');
+  // Labels mirror the merchant admin tabs; authorization keys stay unchanged.
+  const rootPermissionLabels=Object.freeze({
+    membership:'會員卡',points:'集點卡',events:'活動票券',calendar:'會員活動',
+    booking:'預約',memberLineSettings:'LINE 設定',clientPageTitle:'網頁抬頭',technician:'技師',
+  });
+  const permissionLabel=(key,fallback=key)=>Object.hasOwn(rootPermissionLabels,key)?rootPermissionLabels[key]:fallback;
   const isV2=()=>state.config?.merchantApprovalVersion===2;
   const isAccount=()=>merchantEntry&&isV2()&&!selectedBusiness;
   let refreshTimer=null,refreshBusy=false,rootRefreshBusy=false,rootManualQueued=false,rootSnapshot='',rootRevision=0;
@@ -185,8 +191,8 @@
   let updateMerchantOperatorTenantButtons=()=>{};
   function installMerchantOperatorReview(){
     if(merchantEntry)return;
-    const featureLabels={membership:'會員卡',points:'集點卡',events:'活動票券',
-      calendar:'會員活動',booking:'預約',frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
+    const featureLabels={membership:rootPermissionLabels.membership,points:rootPermissionLabels.points,events:rootPermissionLabels.events,
+      calendar:rootPermissionLabels.calendar,booking:rootPermissionLabels.booking,frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
     const statuses={pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'};
     // The per-merchant modal is never mounted on the ordinary admin workspace.
     // Only the root-authenticated tenant card can open a specific merchant.
@@ -255,10 +261,10 @@
       const legend=document.createElement('legend');legend.textContent='設定權限';fields.append(legend);
       const choices=document.createElement('div');choices.className='features merchant-operator-settings-choices';
       const inputs={};
-      for(const [key,label] of [['memberLineSettings','會員端 LINE 設定'],['clientPageTitle','用戶端網頁抬頭']]){
+      for(const key of ['memberLineSettings','clientPageTitle']){
         const wrap=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.name=key;input.checked=item.grants?.[key]===true;
-        inputs[key]=input;wrap.append(input,document.createTextNode(label));choices.append(wrap);
+        inputs[key]=input;wrap.append(input,document.createTextNode(permissionLabel(key)));choices.append(wrap);
       }
       const save=document.createElement('button');save.type='button';save.className='secondary';
       save.textContent='儲存設定權限';
@@ -590,7 +596,7 @@
       const title=document.createElement('h3');title.textContent=tenant.name;
       const info=document.createElement('p');info.textContent=`${tenant.slug} · 管理員：${adminDisplayName(tenant.ownerLineUserId)} · LINE User ID：${tenant.ownerLineUserId}`;
       const featureList=document.createElement('div');featureList.className='tenant-features';
-      for (const [key,label] of Object.entries(state.features)) if (visibleFeatureKeys.includes(key) && tenant.features[key]) {const tag=document.createElement('span');tag.textContent=label;featureList.append(tag);}
+      for (const [key,label] of Object.entries(state.features)) if (visibleFeatureKeys.includes(key) && tenant.features[key]) {const tag=document.createElement('span');tag.textContent=permissionLabel(key,label);featureList.append(tag);}
       if (!featureList.childNodes.length) featureList.textContent='尚未開放任何功能';
       const footer=document.createElement('footer');
       const managerButton=document.createElement('button');managerButton.type='button';managerButton.className='secondary merchant-operator-entry';
@@ -1350,7 +1356,7 @@
     el('v2ReviewTitle').textContent=(kind==='qualification'?'管理員資格':'商家申請')+'審核';
     el('v2ReviewDescription').textContent=(item.businessName||item.displayName||item.applicantLineUserId||'LINE 管理員')+' · '+({approved:'核准',rejected:'拒絕',suspended:'停用'}[decision]);
     el('v2ReviewGrants').hidden=!approvesMerchant;const list=el('v2ReviewFeatures');list.replaceChildren();
-    if(approvesMerchant)for(const key of visibleFeatureKeys){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.dataset.v2Feature=key;label.append(input,document.createTextNode(state.features[key]||key));list.append(label);}
+    if(approvesMerchant)for(const key of visibleFeatureKeys){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.dataset.v2Feature=key;label.append(input,document.createTextNode(permissionLabel(key,state.features[key])));list.append(label);}
     el('reviewReason').value='';el('reviewReason').required=decision!=='approved';el('v2ReviewMessage').textContent='';el('confirmV2Review').textContent='確認審核';lockV2Review(false);el('v2ReviewDialog').showModal();
     (decision==='approved'?el('confirmV2Review'):el('reviewReason')).focus();
   }
@@ -1507,7 +1513,7 @@
       input.type='checkbox';input.dataset.grantFeature=key;input.checked=key==='technician'
         ? (tenant.features?.technician ?? (tenant.features?.booking===true))
         : tenant.features?.[key]===true;
-      wrap.append(input,document.createTextNode(label));list.append(wrap);
+      wrap.append(input,document.createTextNode(permissionLabel(key,label)));list.append(wrap);
     }
     loadGrantEntitlements(tenant);
     syncGrantDetailAvailability();
@@ -1568,7 +1574,7 @@
         for(const [key,label] of Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key))) {
           const wrap=document.createElement('label'),input=document.createElement('input');
           input.type='checkbox';input.dataset.approveFeature=key;
-          wrap.append(input,document.createTextNode(label));box.append(wrap);
+          wrap.append(input,document.createTextNode(permissionLabel(key,label)));box.append(wrap);
         }
         el('approvalMessage').textContent='';el('confirmApproval').disabled=false;approvalDialog.showModal();
       });card.append(title,info,approve);list.append(card);
@@ -1693,7 +1699,7 @@
     const status=tenant.onboarding;
     const missing=[...(status?.commonMissing||[]),...Object.values(status?.features||{}).flatMap(item=>item.missing)];
     const summary='商家：'+tenant.name+'\n商家代碼：'+tenant.slug+'\nLINE 設定：'+(status?.configurationComplete?'必填資料已保存':status?'尚缺 '+missing.map(key=>lineLabels[key]||key).join('、'):'等待確認')
-      +'\n核准功能：'+Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true).map(([,label])=>label).join('、')
+      +'\n核准功能：'+Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true).map(([key,label])=>permissionLabel(key,label)).join('、')
       +(status?.adminReady?'\n管理業務／用戶端：已開放\n管理入口：'+location.origin+'/admin/?business='+tenant.slug:'\n管理業務／用戶端：尚未開放\n請聯絡總管理員確認申請。');
     try{await navigator.clipboard.writeText(summary);el('copySetupMessage').textContent='開通狀態已複製，可貼給平台聯絡人；不含憑證。';}
     catch{el('copySetupMessage').textContent='無法自動複製，請將本頁顯示的商家代碼與開通狀態提供給平台聯絡人。';}
