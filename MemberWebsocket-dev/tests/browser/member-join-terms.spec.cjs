@@ -134,3 +134,23 @@ test('phone viewport shows member card while the LINE display profile is still p
   expect(actions.filter(action => action === 'user.member.bootstrap')).toHaveLength(1);
   expect(actions.filter(action => action === 'user.member.card.open')).toHaveLength(1);
 });
+
+test('a confirmed enrollment resumes the fixed entry carried by the native LIFF callback',async({page})=>{
+  await page.route(base+'/calendar/',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:'<h1>原活動入口</h1>'}));
+  const query=new URLSearchParams({'active':'1','liff.state':'/?joinFrom=calendar'});
+  await page.goto(base+'/member-join?'+query);
+  await expect(page).toHaveURL(base+'/calendar/');
+  await expect(page.getByRole('heading',{name:'原活動入口'})).toBeVisible();
+});
+
+for(const input of [
+  {joinFrom:'https://invalid.test/'},
+  {'liff.state':'https://invalid.test/?joinFrom=booking'},
+  {joinFrom:'booking','liff.state':'/?joinFrom=event'},
+  {joinFrom:'booking',business:'different-shop'},
+]) test('registration return refuses an untrusted, conflicting or unscoped hint: '+JSON.stringify(input),async({page})=>{
+  const url=base+'/member-join?'+new URLSearchParams({active:'1',...input});
+  await page.goto(url);
+  await expect(page.locator('#memberView')).toBeVisible();
+  await expect(page).toHaveURL(url);
+});

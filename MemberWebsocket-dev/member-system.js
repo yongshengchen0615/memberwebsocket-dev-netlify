@@ -1187,6 +1187,14 @@
       entry.searchParams.set('business', business);
       url = entry.href;
     }
+    // Only carry a fixed first-party entry key, never a URL, LIFF ID, or
+    // the originating page's query string/authentication data.
+    const surface = /^\/(booking|points|event|calendar)(?:\/|\/index\.html)?$/.exec(new URL(window.location.href).pathname)?.[1];
+    if (surface) {
+      const join = new URL(url);
+      join.searchParams.set('joinFrom', surface);
+      url = join.href;
+    }
     if (window.liff && typeof window.liff.openWindow === 'function') {
       window.liff.openWindow({ url, external: false });
       return true;
