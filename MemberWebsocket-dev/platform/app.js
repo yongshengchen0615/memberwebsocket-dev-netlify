@@ -919,6 +919,7 @@
     centralMerchantEpoch++;
     centralMerchantSlug='';centralMerchantTenant=null;
     window.BusinessLineSettings?.clear();
+    if(el('merchantCentralLineMount'))el('merchantCentralLineMount').hidden=true;
     el('merchantCentralSharedLineSettings')?.replaceChildren();
     if(el('merchantUnifiedLineStatus'))el('merchantUnifiedLineStatus').textContent=message;
     if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value='';
@@ -968,9 +969,9 @@
       if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
         throw Object.assign(Error('無法驗證此商家的設定權限。'),{code:'BUSINESS_FORBIDDEN'});
       centralMerchantTenant=tenant;
-      const hiddenRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
-      if(!hiddenRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('共用登入設定元件尚未載入，請重新整理。');
-      window.BusinessLineSettings.mount({root:hiddenRoot,sharedRoot,data:{tenant},
+      const lineRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
+      if(!lineRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('會員端 LINE 設定元件尚未載入，請重新整理。');
+      window.BusinessLineSettings.mount({root:lineRoot,sharedRoot,data:{tenant},
         request:(action,payload)=>request(action,{...payload,business:slug}),
         onUpdate:updated=>{
           if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
@@ -978,7 +979,8 @@
           state.ownerApplications=state.ownerApplications.map(item=>item.slug===slug
             ? {...item,tenant:{...item.tenant,...updated}}:item);
         }});
-      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。此處只變更這間商家的設定。';
+      lineRoot.hidden=false;
+      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
       try {const url=new URL(location.href);url.searchParams.set('settings','shared');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
       if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
@@ -1066,7 +1068,7 @@
       }
       if(configurableMerchant(application)){
         const common=document.createElement('button');
-        common.type='button';common.textContent='綁定與測試管理員通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
+        common.type='button';common.textContent='設定會員端 LINE／綁定管理員通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
         common.addEventListener('click',()=>void selectCentralMerchant(application.slug,{focus:true}));
         actions.append(common);
       }
