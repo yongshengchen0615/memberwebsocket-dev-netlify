@@ -180,9 +180,13 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-item .calendar-booking-times { display: flex; flex: 1 1 auto; flex-wrap: wrap; width: auto; }
 .booking-date-item .calendar-booking-times small { white-space: normal; }
 .booking-date-item .calendar-record-label { margin: 0 0 0 auto; color: var(--theme-text-muted); }
+.booking-date-item .booking-date-technician-available,
 .booking-date-item .booking-date-technician-leave {
   flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 3px 8px; border-radius: 8px;
   background: var(--theme-warning-soft); color: var(--theme-warning-text);
   font-size: 12px; font-weight: 750; line-height: 1.5; white-space: normal; overflow-wrap: anywhere;
+}
+.booking-date-item .booking-date-technician-available {
+  background: var(--theme-accent-soft); color: var(--theme-text);
 }
 #bookingView[data-booking-date-preview] #bookingDateListPhone { display: none !important; }

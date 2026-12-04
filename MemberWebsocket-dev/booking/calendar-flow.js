@@ -33,6 +33,7 @@
     monthErrors: new Set(),
     technicianLeaveMonth: '',
     technicianLeaveByDate: new Map(),
+    bookableTechniciansByDate: new Map(),
     technicianLeaveErrorMonth: '',
   };
 
@@ -328,24 +329,33 @@
     }
     const times = intervals.length ? `，我的預約時間：${intervals.map(item => `${item.startTime} 至 ${item.endTime}`).join('、')}` : '';
     button.dataset.dateLabel = `${formatDate(date)}${times}`;
-    updateTechnicianLeaveBadge(button);
+    updateTechnicianBadges(button);
     button.addEventListener('click', () => openDayModal(date, button));
     return button;
   }
 
-  function updateTechnicianLeaveBadge(button) {
+  function updateTechnicianBadges(button) {
     const names = state.technicianLeaveMonth === state.month ? state.technicianLeaveByDate.get(button.dataset.date) || [] : [];
-    let badge = button.querySelector('.booking-date-technician-leave');
-    if (names.length && !badge) {
-      badge = document.createElement('span');
-      badge.className = 'booking-date-technician-leave';
-      badge.setAttribute('aria-hidden', 'true');
-      button.appendChild(badge);
+    const bookable = state.technicianLeaveMonth === state.month ? state.bookableTechniciansByDate.get(button.dataset.date) || [] : [];
+    const details = [
+      ['booking-date-technician-available', bookable.length ? `可預約技師：${bookable.join('、')}` : ''],
+      ['booking-date-technician-leave', names.length ? `休假技師：${names.join('、')}` : ''],
+    ];
+    for (const [className, label] of details) {
+      let badge = button.querySelector(`.${className}`);
+      if (!label) {
+        badge?.remove();
+        continue;
+      }
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = className;
+        badge.setAttribute('aria-hidden', 'true');
+        button.appendChild(badge);
+      }
+      badge.textContent = label;
     }
-    const details = names.length ? `休假技師：${names.join('、')}` : '';
-    if (details) badge.textContent = details;
-    else badge?.remove();
-    button.setAttribute('aria-label', `${button.dataset.dateLabel}${details ? '，' + details : ''}，可開啟預約`);
+    button.setAttribute('aria-label', [button.dataset.dateLabel, ...details.map(([, label]) => label).filter(Boolean), '可開啟預約'].join('，'));
   }
 
   function renderTechnicianLeaveStatus() {
@@ -602,6 +612,7 @@
     state.monthErrors.clear();
     state.technicianLeaveMonth = '';
     state.technicianLeaveByDate.clear();
+    state.bookableTechniciansByDate.clear();
     state.technicianLeaveErrorMonth = '';
     state.month = (state.today || taipeiDate()).slice(0,7);
     cancelScheduledMonthReload();
@@ -755,10 +766,11 @@
 
       const byDate = new Map();
       const dates = [...els.calendarGrid.querySelectorAll('.booking-date-item')].map(card => card.dataset.date);
+      const safeName = (value) => typeof value === 'string'
+        ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
+        : '';
       for (const row of result.technicianLeave) {
-        const name = typeof row?.displayName === 'string'
-          ? Array.from(row.displayName.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
-          : '';
+        const name = safeName(row?.displayName);
         const { startDate, endDate } = row || {};
         if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(startDate || '') ||
             !/^\d{4}-\d{2}-\d{2}$/.test(endDate || '') || startDate > endDate) continue;
@@ -773,15 +785,20 @@
       }
       state.technicianLeaveMonth = month;
       state.technicianLeaveByDate = byDate;
+      state.bookableTechniciansByDate = new Map(dates.flatMap(date => {
+        const names = result.bookableTechniciansByDate?.[date];
+        return Array.isArray(names) ? [[date, [...new Set(names.map(safeName).filter(Boolean))]]] : [];
+      }));
       state.technicianLeaveErrorMonth = '';
     } catch (_) {
       if (!current()) return;
       state.technicianLeaveMonth = '';
       state.technicianLeaveByDate.clear();
+      state.bookableTechniciansByDate.clear();
       state.technicianLeaveErrorMonth = month;
     }
     // In-place updates preserve the selected card, focus and scroll position.
-    for (const card of els.calendarGrid.querySelectorAll('.booking-date-item')) updateTechnicianLeaveBadge(card);
+    for (const card of els.calendarGrid.querySelectorAll('.booking-date-item')) updateTechnicianBadges(card);
     renderTechnicianLeaveStatus();
   }
 
