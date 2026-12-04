@@ -47,6 +47,7 @@ function entry({merchantEntry, inClient=false, returned=false, rejected=false, l
     clearLoginGate:()=>calls.push(['authorized-ui']),
     refresh:async()=>{calls.push(['refresh-root']);return {profile:{displayName:'測試總管理員'},features:{}};},
     refreshMerchantOperatorReview:async()=>{calls.push(['refresh-operators']);},
+    loadRootDesk:async()=>{calls.push(['load-root-desk']);},
     loadGlobalLogin:async()=>{calls.push(['load-global']);},
     refreshMine:()=>{},
     setInterval:()=>1,clearInterval:()=>{},
@@ -123,6 +124,7 @@ test('AC-PLATFORM-LIFF-001: master uses the new configured root-admin LIFF ID fr
   assert.deepEqual(e.calls.filter(([name])=>name==='init').map(([,value])=>value),[id]);
   assert.ok(names(e).includes('refresh-root'),'authorization still occurs server-side');
   assert.ok(names(e).includes('refresh-operators'),'after root verification the operator status list loads');
+  assert.ok(names(e).indexOf('load-root-desk')>names(e).indexOf('refresh-root'),'default frontdesk config loads only after root is authorized');
   assert.ok(!names(e).includes('gate'));
 });
 

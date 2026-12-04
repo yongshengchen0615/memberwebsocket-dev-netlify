@@ -77,12 +77,25 @@ Deno.test('AC-MOD-003: frontdesk edit event always shows 修改預約, never a n
   assert(!JSON.stringify(created.contents.header).includes('修改預約'), 'new booking must not be mislabelled');
 });
 
-Deno.test('frontdesk review has only its trusted tenant entry; notify-only has no action',()=>{
+Deno.test('frontdesk review opens the merchant queue, while cancellation and permissions stay scoped',()=>{
  const job={id:'11111111-1111-4111-8111-111111111111',recipient:'U'+'a'.repeat(32),message_text:'【預約】\n預約人：測試\n日期：2026/11/18',channel:'frontdesk',attempt_count:1,booking_id:'22222222-2222-4222-8222-222222222222'};
- const read=JSON.stringify(buildBookingFlexMessage({...job,frontdeskCanReview:false}));
- assert(!read.includes('處理預約'),'notify-only must have no management action');
- const review=JSON.stringify(buildBookingFlexMessage({...job,frontdeskCanReview:true,frontdeskUri:'https://liff.line.me/2010999999-desk?business=shop-a&bookingId='+job.booking_id}));
- assert(review.includes('處理預約')&&review.includes('shop-a'),'review must use its actual tenant LIFF');
+ const base='https://liff.line.me/2010999999-desk?business=shop-a';
+ const detail=base+'&bookingId='+job.booking_id;
+ const action=(job: Parameters<typeof buildBookingFlexMessage>[0])=>{
+   const footer=buildBookingFlexMessage(job).contents.footer as {contents?:{action?:{label:string;uri:string}}[]} | undefined;
+   return footer?.contents?.[0]?.action;
+ };
+ for(const [kind,title] of [['created','預約'],['modified:42','修改預約'],['modified:42','預約']]){
+   const pending={...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail};
+   const review=action({...pending,frontdeskCanReview:true});
+   assert(review?.label==='查看所有待審核預約'&&review?.uri===base,'review must use the real tenant LIFF and must not carry bookingId');
+   assert(!action({...pending,frontdeskCanReview:false}),'notify-only must have no management action');
+   assert(!action({...pending,frontdeskCanReview:true,frontdeskUri:'https://example.test/?business=shop-a'}),'non-LIFF routes are rejected');
+ }
+ for(const [kind,title] of [['cancel_requested:42','取消預約申請'],['cancelled:42','取消預約']]){
+   const history=action({...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail,frontdeskCanReview:true});
+   assert(history?.label==='查看／處理預約'&&history?.uri===detail,'specific cancellation records retain their former link');
+ }
 });
 
 Deno.test('AC-FD-001: frontdesk LINE card uses exactly the requested booking fields and start time', () => {

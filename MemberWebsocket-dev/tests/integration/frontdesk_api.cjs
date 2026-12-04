@@ -262,3 +262,74 @@ test('AC-FD-OP-001: approved operators can open and manage only a doubly granted
   assert.deepEqual(privileges,{anon:false,authenticated:false});
  }finally{await h.db.close();}
 });
+
+test('frontdesk queue pages: SQL keyset reaches all pending bookings and preserves grants and detail scope',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const readMigration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const owner='U'+'2'.repeat(32),staff='U'+'4'.repeat(32),channel='2010999999';
+  const t=await h.approve(owner,'desk-queue'),s=t.runtime_schema;
+  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+   '20261109115000_booking_participant_individual_notes.sql','20261118190000_frontdesk_safeupdate_projection.sql',
+   '20261119150000_frontdesk_independent_feature_grant.sql','20261121224500_frontdesk_conflict_history_policy.sql',
+   '20261122133000_frontdesk_history_booking_scope.sql'])await h.db.exec(readMigration(name));
+  const settings=readMigration('20261124120000_frontdesk_configurable_rejection.sql');
+  // This fixture predates the unrelated prerequisites for configurable rejection.
+  // Install the exact defaults and the exact production bookings transformation.
+  await h.db.exec(settings.slice(settings.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),settings.indexOf('-- Add nullable snapshots')));
+  const start=settings.indexOf('do $patch_frontdesk_requests$');
+  const end=settings.indexOf('end $patch_frontdesk_requests$;',start)+'end $patch_frontdesk_requests$;'.length;
+  await h.db.exec(settings.slice(start,end));
+  await h.db.exec(readMigration('20261204185000_frontdesk_pending_queue_pagination.sql'));
+  const call=async(name,args)=>(await h.db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) result`,args)).rows[0].result;
+  const now=()=>new Date().toISOString();
+  await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[t.id]);
+  const admin=(action,body)=>call('platform_frontdesk_admin',[owner,t.id,now(),action,{requestId:crypto.randomUUID(),payloadHash:'a'.repeat(64),...body}]);
+  const req=(action,body={},actor=staff,tid=t.id,aud=channel)=>call('platform_frontdesk_request',[tid,actor,aud,now(),action,body]);
+  await admin('settings.save',{loginChannelId:channel,liffId:channel+'-desk',messagingChannelId:'2010888888',oaId:'@desk',enabled:true,expectedVersion:1,envelope:{version:1,iv:'a'.repeat(16),data:'b'.repeat(48)}});
+  const person=(await req('apply',{displayName:'QA Staff',oaVerified:true,verifiedMessagingChannelId:'2010888888',verifiedConfigRevision:2})).staff;
+  await admin('staff.save',{staffId:person.id,expectedVersion:person.version,status:'approved',permissionMode:'review'});
+  await h.db.exec(`alter table ${s}.bookings add column if not exists rejection_reason text;
+   update ${s}.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00';
+   insert into ${s}.booking_service_types(name) values('FD')`);
+  const member=(await h.db.query(`insert into ${s}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+   values($1,'FD-Q','ABCD123456','active','active',true) returning id`,['U'+'3'.repeat(32)])).rows[0].id;
+  await h.db.query(`update ${s}.members set is_test_account=false where id=$1`,[member]);
+  const service=(await h.db.query(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+   values('FD',30,100,'FD',$1) returning id`,[owner])).rows[0].id;
+  await h.db.query(`select ${s}.create_group_booking_request_v2('FD-QUEUE-TEST-'||n,$1,current_date+3,'10:00',$2,'')
+   from generate_series(1,52) as n`,[member,[{technicianId:null,items:[{serviceId:service,quantity:1}]}]]);
+  // All rows have the same start time: ordering by UUID must break ties consistently.
+  const confirmed=(await h.db.query(`update ${s}.bookings set status='confirmed' where request_id='FD-QUEUE-TEST-52' returning id`)).rows[0].id;
+  const first=await req('bookings'),second=await req('bookings',{cursor:first.nextCursor});
+  assert.equal(first.bookings.length,50);
+  assert.equal(second.bookings.length,1);
+  assert.equal(second.nextCursor,null);
+  const all=[...first.bookings,...second.bookings].map(row=>row.id);
+  assert.deepEqual(all,all.slice().sort());
+  assert.equal(new Set(all).size,51);
+  assert.ok(!all.includes(confirmed));
+  assert.deepEqual((await req('bookings',{bookingId:confirmed})).bookings.map(row=>row.id),[confirmed]);
+  const {createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
+  const api=createFrontdeskHandler({db:{rpc:h.rpc},allowedOrigins:new Set(),verifyIdentity:async()=>({lineUserId:staff,issuedAtMs:Date.now()})});
+  const apiPage=async extra=>api(new Request('https://fixture.test',{method:'POST',body:JSON.stringify({action:'frontdesk.bookings',business:t.slug,idToken:'staff',...extra})}));
+  const ok=await apiPage({cursor:first.nextCursor});
+  assert.equal(ok.status,200);
+  assert.deepEqual((await ok.json()).data.bookings.map(row=>row.id),[all[50]]);
+  assert.equal((await apiPage({cursor:first.nextCursor,bookingId:confirmed})).status,400);
+  assert.equal((await apiPage({cursor:{...first.nextCursor,startAt:'invalid'}})).status,400);
+  await assert.rejects(req('bookings',{cursor:first.nextCursor},owner),/FRONTDESK_REVIEW_REQUIRED/);
+  await assert.rejects(req('bookings',{cursor:first.nextCursor},staff,t.id,'2010000000'),/FRONTDESK_AUTH_INVALID/);
+  const foreignOwner='U'+'5'.repeat(32),foreignChannel='2010999998';
+  const foreign=await h.approve(foreignOwner,'desk-queue-foreign');
+  await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[foreign.id]);
+  await call('platform_frontdesk_admin',[foreignOwner,foreign.id,now(),'settings.save',{
+   loginChannelId:foreignChannel,liffId:foreignChannel+'-desk',messagingChannelId:'2010888887',oaId:'@fdforeign',
+   enabled:true,expectedVersion:1,envelope:{version:1,iv:'a'.repeat(16),data:'b'.repeat(48)},
+   requestId:crypto.randomUUID(),payloadHash:'b'.repeat(64)}]);
+  await assert.rejects(req('bookings',{cursor:first.nextCursor},staff,foreign.id,foreignChannel),/FRONTDESK_REVIEW_REQUIRED/);
+  const current=(await req('bootstrap')).staff;
+  await admin('staff.save',{staffId:current.id,expectedVersion:current.version,status:'approved',permissionMode:'notify_only'});
+  assert.equal((await apiPage({cursor:first.nextCursor})).status,403);
+ }finally{await h.db.close();}
+});

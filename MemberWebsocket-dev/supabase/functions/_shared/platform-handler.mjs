@@ -6,6 +6,7 @@ import { payloadHash, sealCredentials, openCredentials } from './platform-crypto
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
+import { rootFrontdeskDefault } from './frontdesk-default.mjs';
 import { frontdeskAdmin } from './frontdesk-admin.mjs';
 import { checkLineWebhook, lineWebhookEndpoint } from './line-webhook-diagnostics.mjs';
 import { memberOaGuidance } from './member-oa-registration-gate.mjs';
@@ -18,6 +19,7 @@ const SQL_ERRORS = {
   LINE_WEBHOOK_STALE:[409,'LINE 設定已變更，請重新載入並檢查連線。'],
   MERCHANT_SETTING_FORBIDDEN:[403,'此帳號尚未取得此商家的設定權限。'],
   BUSINESS_FORBIDDEN:[403,'此 LINE 帳號沒有此商家的授權，或授權已停用。'],
+  FRONTDESK_TOKEN_REQUIRED:[400,'請提供有效的櫃檯官方帳號 Token。'],
   FRONTDESK_UNAVAILABLE:[403,'此商家的櫃檯設定尚未開放或已停用。'],
   PLATFORM_ADMIN_REQUIRED:[403,'僅總管理員可管理商家。'], PLATFORM_ROOT_LINE_MANAGED:[403,'管理端登入與通知由總管理員管理。'], PLATFORM_CONFLICT:[409,'資料已更新，請重新載入後再試。'],
   PLATFORM_QUALIFICATION_SUSPENDED:[403,'管理員資格已停權，請聯絡總管理員。'],
@@ -172,7 +174,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const frontdeskActions = ['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'];
+      const frontdeskActions = ['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.notification-share.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'];
       const frontdeskAction = frontdeskActions.includes(body.action);
       const technicianAction = isTechnicianAdminAction(body.action);
       const applicantAction = frontdeskAction || technicianAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
@@ -207,7 +209,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.technician.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.default-frontdesk.get','platform.technician.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -1106,6 +1108,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_payload_hash:hash,p_admin_liff_id:body.adminLiffId});
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:result.data});
+      }
+      if(['platform.root.default-frontdesk.get','platform.root.default-frontdesk.save'].includes(body.action)){
+        if(body.business!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','預設櫃檯通知為總管理端設定。');
+        const data=await rootFrontdeskDefault({body,actor,db,encryptionKey,fetchImpl,databaseError});
+        return json({ok:true,data});
       }
       if(body.action==='platform.root.admin-line.assignments'){
         const [result,tenants,recipientLogins]=await Promise.all([

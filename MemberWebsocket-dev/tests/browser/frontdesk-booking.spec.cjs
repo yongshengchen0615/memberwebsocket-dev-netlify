@@ -1383,3 +1383,46 @@ test('FRONTDESK_STAFF_NOTICE_DISABLED — configured off overrides stored notifi
  await expect(page.locator('.frontdesk-notification-detail')).toContainText('個人通知偏好：開啟');
  await expect(page.locator('.frontdesk-staff-metric[data-state="enabled"] strong')).toHaveText('0');
 });
+
+test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filter and paginates only for reviewers',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+  body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff"};'}));
+ const cursor={id:'10000000-0000-4000-8000-000000000050',startAt:'2026-11-20T10:00:00'};
+ const calls=[];let denyNext=false;
+ const booking=(number,name)=>({id:'10000000-0000-4000-8000-'+String(number).padStart(12,'0'),status:'pending',
+  name,startAt:'2026-11-20T10:00:00',endAt:'2026-11-20T11:00:00',updatedAt:'2026-11-18T12:00:00+08:00',services:[]});
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const body=route.request().postDataJSON();
+  calls.push(body);
+  expect(body.business).toBe('shop-a');
+  let data;
+  if(body.action==='frontdesk.public')data={name:'商家 A',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(body.action==='frontdesk.bootstrap')data={staff:{displayName:'櫃檯 A',status:'approved',permissionMode:'review'}};
+  else if(body.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(body.action==='frontdesk.bookings'){
+   expect(body.bookingId).toBeUndefined();
+   if(body.cursor&&denyNext)return route.fulfill({status:403,json:{ok:false,error:{code:'FRONTDESK_REVIEW_REQUIRED',message:'無權審核'}}});
+   if(body.cursor)expect(body.cursor).toEqual(cursor);
+   data=body.cursor?{bookings:[booking(51,'第 51 筆顧客')],nextCursor:null}
+    :{bookings:Array.from({length:50},(_,i)=>booking(i+1,'首頁顧客 '+(i+1))),nextCursor:cursor};
+  }else throw new Error('Unexpected '+body.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ // LINE's LIFF redirect carries the card query in liff.state.
+ await page.goto(base+'/frontdesk/?liff.state='+encodeURIComponent('?business=shop-a'));
+ const cards=page.locator('#bookings .frontdesk-card'),next=page.getByRole('button',{name:'載入更多'});
+ await expect(cards).toHaveCount(50);
+ expect(calls.filter(call=>call.action==='frontdesk.bookings'&&call.cursor)).toHaveLength(0);
+ await next.click();
+ await expect(cards).toHaveCount(1);
+ await expect(cards).toContainText('第 51 筆顧客');
+ await expect(next).toBeHidden();
+ await page.getByRole('button',{name:'上一頁'}).click();
+ await expect(cards).toHaveCount(50);
+ denyNext=true;
+ await next.click();
+ await expect(page.locator('#status')).toContainText('無權審核');
+ await expect(cards).toHaveCount(0);
+ await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
+});
