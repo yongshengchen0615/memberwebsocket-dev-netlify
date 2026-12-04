@@ -371,6 +371,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/booking-risk.cjs
           MemberWebsocket-dev/tests/integration/postgres/feature-dependencies.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone.cjs
+          MemberWebsocket-dev/tests/integration/postgres/booking-roster-contention.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-phone-fallback.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-end-overrun.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-participant-notes.cjs
