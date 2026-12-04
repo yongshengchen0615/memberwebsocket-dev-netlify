@@ -295,13 +295,13 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           }
           verifiedAdminRecipient=bound.data.recipientId;
         }
-        const token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : job.channel === 'frontdesk' ? config.data.LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
+        let token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : job.channel === 'frontdesk' ? config.data.LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
         let deliveryJob = {
           ...(memberPendingDetails ? { ...job, message_text: `${job.message_text}\n\n${memberPendingDetails}` } : job),
           frontdeskDirectCancellation: directFrontdeskCancellationEnabled(businessContext()),
         };
         if(job.channel==='frontdesk'){
-          const current=await db.rpc('platform_frontdesk_delivery',{p_actor:job.recipient});
+          const current=await db.rpc('platform_frontdesk_delivery',{p_actor:job.recipient,p_id:job.id,p_attempt:job.attempt_count});
           if(current.error){failed++;return;}
           if(current.data?.allowed!==true){
             const skippedRow=await db.from('notice_outbox').update({status:'skipped',last_error:'FRONTDESK_ACCESS_REVOKED'}).eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
@@ -309,6 +309,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
           const entry=current.data;
+          // An explicitly selected source never falls back to the tenant's old OA.
+          if(entry.mode)token=entry.token||'';
           const params=new URLSearchParams({business:entry.business,bookingId:job.booking_id});
           deliveryJob={...job,frontdeskCanReview:entry.permissionMode==='review',frontdeskUri:`https://liff.line.me/${entry.liffId}?${params}`};
         }

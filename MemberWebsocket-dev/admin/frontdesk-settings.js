@@ -296,10 +296,12 @@
       rejectionPanel.replaceChildren();
       staffPanel.replaceChildren();
       const cfg = data.frontdesk || {};
+      const source = data.notificationSource || null;
+      const usingDefault = source?.mode === 'default';
       const hasRejectionSettings = Boolean(cfg.rejectionSettings && Array.isArray(cfg.rejectionSettings.reasons));
       tabButtons.get('rejectionSettings').hidden = !hasRejectionSettings;
       if (!hasRejectionSettings && selectedTab === 'rejectionSettings') selectTab('line');
-      const hasSettings = Boolean(cfg.liffId && cfg.messagingChannelId);
+      const hasSettings = Boolean(cfg.liffId && (cfg.messagingChannelId || (usingDefault && source.enabled)));
       const overview = node('div', '', 'frontdesk-settings-overview');
       overview.append(node('strong', cfg.enabled === false ? '櫃檯入口已停用' :
         hasSettings ? '櫃檯已設定 LINE 入口' : '尚待完成櫃檯設定'));
@@ -350,10 +352,25 @@
 
       const notifications = node('fieldset', '', 'frontdesk-setup-card frontdesk-notification-card');
       notifications.append(node('legend', '2. 預約通知'));
-      const summary = node('p', cfg.enabled === false ? '已停用：此櫃檯入口不開放申請及推播通知。'
+      const summary = node('p', usingDefault
+        ? (source.enabled ? '使用總管理員預設通知：' + (source.defaultOaId || '') + '。櫃檯仍需自行驗證好友。'
+          : '預設通知目前未啟用；不會自動改用商家原先的通知。')
+        : cfg.enabled === false ? '已停用：此櫃檯入口不開放申請及推播通知。'
         : hasSettings ? '已驗證獨立 Channel ' + cfg.messagingChannelId + '；Token 已加密保存。'
         : '尚未設定櫃檯官方帳號；完成驗證後才能讓人員申請。', 'business-line-summary');
       notifications.append(summary);
+      const sourceSelect=node('select');
+      sourceSelect.name='notificationSource';
+      if(source){
+        const label=node('label','櫃檯通知來源');
+        const own=node('option','商家自訂');own.value='custom';
+        const preset=node('option','總管理員預設');preset.value='default';
+        preset.disabled=!source.defaultAvailable && !usingDefault;
+        sourceSelect.append(own,preset);
+        sourceSelect.value=usingDefault?'default':'custom';
+        label.append(sourceSelect);notifications.append(label,
+          node('small','選擇預設只共用通知。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider；原櫃檯權限與 Login 不會共用。'));
+      }
       const disableLabel = node('label', '', 'business-notification-toggle frontdesk-notification-toggle');
       const disabled = node('input');
       disabled.type = 'checkbox';
@@ -384,12 +401,15 @@
       function toggleFields() {
         const channelChanged = channel.input.value.trim() !== (cfg.loginChannelId || '');
         const messagingChanged = messaging.input.value.trim() !== (cfg.messagingChannelId || '');
-        token.input.required = !disabled.checked &&
+        const preset=sourceSelect.value==='default';
+        noticeFields.hidden=preset;sharingLabel.hidden=preset;
+        token.input.required = !preset && !disabled.checked &&
           (cfg.enabled === false || !cfg.messagingChannelId || channelChanged || messagingChanged);
-        messaging.input.required = !disabled.checked;
-        if (disabled.checked) token.input.value = '';
+        messaging.input.required = !preset && !disabled.checked;
+        if (disabled.checked || preset) token.input.value = '';
       }
       disabled.addEventListener('change', toggleFields);
+      sourceSelect.addEventListener('change', toggleFields);
       channel.input.addEventListener('input', toggleFields);
       messaging.input.addEventListener('input', toggleFields);
       toggleFields();
@@ -412,8 +432,11 @@
         const loginChanged = Boolean(cfg.loginChannelId && cfg.loginChannelId !== channel.input.value.trim());
         const liffChanged = Boolean(cfg.liffId && cfg.liffId !== liff.input.value.trim());
         const messagingChanged = Boolean(cfg.messagingChannelId && cfg.messagingChannelId !== messaging.input.value.trim());
-        if (loginChanged || liffChanged || messagingChanged) {
-          const warning = loginChanged
+        const preset=sourceSelect.value==='default';
+        if (preset!==usingDefault || loginChanged || liffChanged || (!preset && messagingChanged)) {
+          const warning = preset!==usingDefault
+            ? '切換通知來源不會改變櫃檯人員權限。現有人員須加入新的通知官方帳號並完成驗證；舊通知不會被改寄。確定繼續？'
+            : loginChanged
             ? '更換櫃檯登入 Channel 後，舊登入憑證與人員授權將失效；所有人員必須從新入口重新申請與審核。確定繼續？'
             : messagingChanged
               ? '更換通知 Channel 後，既有櫃檯人員須重新向新官方帳號完成驗證及管理員審核，未送達的舊通知不會自動轉寄。確定繼續？'
@@ -427,9 +450,10 @@
             liffId: liff.input.value.trim(),
             messagingChannelId: messaging.input.value.trim(),
             enabled: !disabled.checked,
+            ...(source ? {notificationSource:preset?'default':'custom'} : {}),
             sharedNotificationOnly: sharedNotificationOnly.checked
           },
-          channelAccessToken: token.input.value.trim()
+          channelAccessToken: preset ? '' : token.input.value.trim()
         }, saveButton);
       });
       content.append(form);
@@ -717,7 +741,7 @@
       // batch edits and keyboard navigation remain predictable.
       const people = [...(data.staff || [])].sort((a, b) =>
         (a.status === 'pending' ? -1 : 0) - (b.status === 'pending' ? -1 : 0));
-      const notificationState = person => person.status !== 'approved' || cfg.enabled === false
+      const notificationState = person => person.status !== 'approved' || cfg.enabled === false || person.notificationVerified === false
         ? 'unavailable' : person.receiveNotifications === false ? 'paused' : 'enabled';
       const counts = {
         pending: people.filter(person => person.status === 'pending').length,

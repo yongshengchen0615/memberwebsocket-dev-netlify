@@ -2,7 +2,7 @@ const {test,expect}=require('playwright/test');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');
 const features={membership:'會員卡',points:'集點卡',events:'活動票券',calendar:'營運日曆',booking:'預約'};
-async function setup(page,{merchant=false}={}){
+async function setup(page,{merchant=false,override=()=>undefined}={}){
  const calls=[],errors=[];let hold=false;const release=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(()=>{
@@ -22,11 +22,11 @@ async function setup(page,{merchant=false}={}){
  await page.route('https://fixture.supabase.co/**',async route=>{
   const input=route.request().postDataJSON();calls.push(input);
   if(hold)await new Promise(resolve=>release.push(resolve));
-  const data=input.action==='platform.admin-login.public'?{adminLiffId:'2010791619-admin',version:1}
+  const data=override(input)??(input.action==='platform.admin-login.public'?{adminLiffId:'2010791619-admin',version:1}
    :input.action==='platform.bootstrap'?{tenants:[],applications:[],features,profile:{displayName:'Root'}}
    :input.action==='platform.qualification.list'?{qualifications:[]}
    :input.action==='platform.qualification.bootstrap'?{qualification:{id:'q-1',status:'approved',version:1,displayName:'Admin'}}
-   :{applications:[]};
+   :{applications:[]});
   return route.fulfill({json:{ok:true,data}});
  });
  // Root/merchant browser fixtures represent completion of their respective LINE LIFF return.
@@ -112,4 +112,22 @@ for(const merchant of [false,true])test(`AC-PERF-003 Chromium: ${merchant?'merch
  await page.evaluate(()=>{window.fixtureOnline=true;window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('online'));});
  await expect.poll(()=>h.calls.length-before).toBe(2);
  expect(h.errors).toEqual([]);
+});
+
+test('root can verify and save default frontdesk OA without exposing its token',async({page})=>{
+ const h=await setup(page,{override:input=>input.action==='platform.root.default-frontdesk.get'
+  ?{version:1,enabled:false,hasChannelAccessToken:false}
+  :input.action==='platform.root.default-frontdesk.save'
+  ?{version:2,enabled:true,messagingChannelId:'2010777777',oaId:'@shared',hasChannelAccessToken:true}:undefined});
+ await expect(page.locator('#rootDefaultFrontdeskSave')).toBeEnabled();
+ await page.locator('#rootDefaultFrontdeskEnabled').check();
+ await page.locator('#rootDefaultFrontdeskChannel').fill('2010777777');
+ await page.locator('#rootDefaultFrontdeskToken').fill('synthetic-browser-token-for-test');
+ await page.locator('#rootDefaultFrontdeskSave').click();
+ await expect(page.locator('#rootDefaultFrontdeskStatus')).toContainText('@shared');
+ await expect(page.locator('#rootDefaultFrontdeskToken')).toHaveValue('');
+ const save=h.calls.filter(i=>i.action==='platform.root.default-frontdesk.save');
+ expect(save).toHaveLength(1);
+ expect(save[0]).toMatchObject({enabled:true,messagingChannelId:'2010777777',expectedVersion:1});
+ expect(save[0].requestId).toMatch(/^[a-z0-9-]{36}$/);
 });

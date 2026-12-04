@@ -634,6 +634,56 @@
     }
     updateMerchantOperatorTenantButtons();
   }
+  const rootDeskForm=el('rootDefaultFrontdeskForm');
+  let rootDeskData=null,rootDeskBusy=false,rootDeskPending=null;
+  function showRootDesk(data){
+    rootDeskData=data;
+    el('rootDefaultFrontdeskEnabled').checked=data.enabled===true;
+    el('rootDefaultFrontdeskChannel').value=data.messagingChannelId||'';
+    el('rootDefaultFrontdeskToken').value='';
+    el('rootDefaultFrontdeskSave').disabled=false;
+    el('rootDefaultFrontdeskStatus').textContent=data.enabled?'已開啟：'+data.oaId:'目前未開啟預設櫃檯通知。';
+  }
+  async function loadRootDesk(){
+    if(!rootDeskForm||rootDeskBusy||rootDeskPending)return;
+    rootDeskBusy=true;
+    try{showRootDesk(await request('platform.root.default-frontdesk.get'));}
+    catch(error){el('rootDefaultFrontdeskStatus').textContent='無法讀取預設櫃檯通知：'+error.message;}
+    finally{rootDeskBusy=false;}
+  }
+  el('rootDefaultFrontdeskReload')?.addEventListener('click',()=>void loadRootDesk());
+  rootDeskForm?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(!rootDeskData||rootDeskBusy||!state.idToken)return;
+    const enabled=el('rootDefaultFrontdeskEnabled'),channel=el('rootDefaultFrontdeskChannel'),token=el('rootDefaultFrontdeskToken');
+    const button=el('rootDefaultFrontdeskSave'),reload=el('rootDefaultFrontdeskReload'),status=el('rootDefaultFrontdeskStatus');
+    if(!rootDeskPending){
+      if(enabled.checked&&!/^[0-9]{5,30}$/.test(channel.value.trim())){status.textContent='請輸入 Messaging API Channel ID。';return;}
+      if(enabled.checked&&(!rootDeskData.hasChannelAccessToken||channel.value.trim()!==rootDeskData.messagingChannelId)&&!token.value.trim()){
+        status.textContent='首次設定或更換 Channel 時，請輸入對應 Token。';return;
+      }
+      if(rootDeskData.enabled&&(!enabled.checked||channel.value.trim()!==rootDeskData.messagingChannelId)&&
+        !confirm('這會暫停原預設通知；換官方帳號後，已選用的商家櫃檯人員需重新驗證。確定繼續？'))return;
+      rootDeskPending={enabled:enabled.checked,messagingChannelId:channel.value.trim(),channelAccessToken:enabled.checked?token.value.trim():'',
+        requestId:crypto.randomUUID(),expectedVersion:rootDeskData.version};
+    }
+    rootDeskBusy=true;
+    for(const input of [enabled,channel,token,button,reload])input.disabled=true;
+    status.textContent='正在驗證並儲存預設通知…';
+    try{
+      const result=await request('platform.root.default-frontdesk.save',rootDeskPending);
+      rootDeskPending=null;showRootDesk(result);
+    }catch(error){
+      status.textContent=error.uncertain?'尚未確認儲存結果，請重試同一次操作。':error.message;
+      if(!error.uncertain)rootDeskPending=null;
+    }finally{
+      rootDeskBusy=false;
+      button.disabled=false;
+      button.textContent=rootDeskPending?'重試相同儲存操作':'儲存預設櫃檯通知';
+      for(const input of [enabled,channel,token,reload])input.disabled=Boolean(rootDeskPending);
+    }
+  });
+
   // The unscoped /admin/ entrance has one ROOT-owned global LIFF.
   // It never modifies a merchant's LINE settings or the Platform root LIFF.
   const globalLoginForm=el('globalAdminLoginForm');
@@ -2101,6 +2151,7 @@
       clearLoginGate();
       for(const [key,label] of Object.entries(data.features).filter(([key])=>visibleFeatureKeys.includes(key))) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
+      void loadRootDesk();
       void loadGlobalLogin().catch(error=>{
         el('globalAdminLoginSave').disabled=true;
         el('globalAdminLoginMessage').textContent='讀取全域共用 LIFF 失敗：'+error.message;

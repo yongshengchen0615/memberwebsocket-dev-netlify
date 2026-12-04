@@ -5,7 +5,7 @@ import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { normalizeRejectionSettings } from './frontdesk-rejection-settings.mjs';
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
 export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl}){
- const action={'platform.frontdesk.get':'get','platform.frontdesk.history.list':'history.list','platform.frontdesk.settings.save':'settings.save','platform.frontdesk.preferences.save':'preferences.save','platform.frontdesk.rejection-settings.save':'rejection-settings.save','platform.frontdesk.staff.save':'staff.save','platform.frontdesk.staff.batch':'staff.batch','platform.frontdesk.staff.delete':'staff.delete'}[body.action];
+ const action={'platform.frontdesk.get':'get','platform.frontdesk.notification-source.get':'notification-source.get','platform.frontdesk.history.list':'history.list','platform.frontdesk.settings.save':'settings.save','platform.frontdesk.preferences.save':'preferences.save','platform.frontdesk.rejection-settings.save':'rejection-settings.save','platform.frontdesk.staff.save':'staff.save','platform.frontdesk.staff.batch':'staff.batch','platform.frontdesk.staff.delete':'staff.delete'}[body.action];
  if(!tenant?.id)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇自己的商家。');
  if(tenant.features?.frontdesk!==true || tenant.features?.booking!==true)
   throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未開通櫃檯設定或預約功能。');
@@ -17,6 +17,23 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
   });
   if(result.error)throw frontdeskDatabaseError(result.error);
   return result.data;
+ }
+ if(action==='notification-source.get'){
+  const result=await db.rpc('platform_frontdesk_notification_details',{p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt});
+  if(result.error)throw frontdeskDatabaseError(result.error);return result.data;
+ }
+ if(action==='settings.save'&&body.settings?.notificationSource==='default'){
+  const {loginChannelId,liffId,enabled}=body.settings;
+  if(!/^[0-9a-f-]{36}$/i.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)||
+     typeof enabled!=='boolean'||!/^\d{5,30}$/.test(loginChannelId||'')||
+     !/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId||'')||!liffId.startsWith(loginChannelId+'-')||body.channelAccessToken)
+   throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認櫃檯自己的 Login Channel / LIFF，預設通知不需輸入 Token。');
+  const hash=await digest({source:'default',loginChannelId,liffId,enabled,expectedVersion:body.expectedVersion});
+  const result=await db.rpc('platform_frontdesk_default_opt_in',{
+   p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_expected_version:body.expectedVersion,
+   p_request_id:body.requestId,p_payload_hash:hash,p_login_channel:loginChannelId,p_liff_id:liffId,p_enabled:enabled
+  });
+  if(result.error)throw frontdeskDatabaseError(result.error);return result.data;
  }
  let input={};
  if(action!=='get'){

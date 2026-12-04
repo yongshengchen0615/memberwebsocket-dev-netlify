@@ -1,5 +1,6 @@
 import { createClient as baseClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction } from './business-policy.mjs';
+import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
 import { resolvePlatformEncryptionKey } from './platform-key.mjs';
 import { tenantExpired, assertTenantIdentity } from './tenant-access.mjs';
@@ -138,7 +139,21 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
       }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
      });
    }
-   if(name==='platform_frontdesk_delivery')return control().rpc(name,{p_tenant_id:current.id,p_actor:params?.p_actor});
+   if(name==='platform_frontdesk_delivery'){
+    const db=control();
+    return db.rpc('platform_frontdesk_notification_claim_route',{
+     p_tenant_id:current.id,p_actor:params?.p_actor,p_id:params?.p_id,p_attempt:params?.p_attempt,
+    }).then(async({data,error}:any)=>{
+     if(error||!data?.allowed||!data.mode)return {data,error};
+     try{
+      const {envelope,...safe}=data;
+      const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+      const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope},key);
+      if(!credentials?.channelAccessToken)throw Error('FRONTDESK_OA_TOKEN_UNAVAILABLE');
+      return {data:{...safe,token:credentials.channelAccessToken},error:null};
+     }catch{return {data:null,error:{message:'FRONTDESK_OA_TOKEN_UNAVAILABLE'}};}
+    });
+   }
    // The tenant is always the verified routing scope, never request JSON.
    if(name==='platform_member_direct_cancel_booking')return control().rpc(name,{
      p_tenant_id:current.id,p_booking_id:params?.p_booking_id,
