@@ -2,7 +2,7 @@
  'use strict';
  const panels={membership:'members',points:'cards',events:'events',calendar:'calendar',booking:'booking'};
  const lineFeatures=['membership','points','events','calendar','booking'];
- let latest=null,grantSignature='';
+ let latest=null,grantSignature='',technicianScope='',technicianAllowed=false;
  // Keep each optional integration with the modules it actually consumes.
  // CSS/inert do not reset forms or overwrite the module's own disabled state.
  const integrations=[
@@ -79,6 +79,41 @@
   }
  }
  function selectLineTab(){selectTab(document.getElementById('lineSettingsTab'));}
+ function revokeTechnicianScope() {
+  if(!technicianScope)return;
+  const root=document.getElementById('technicianReviewRoot');
+  window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root,business:technicianScope}}));
+  technicianScope='';
+ }
+ function syncTechnicianScope(data) {
+  const tab=document.getElementById('technicianTab'),panel=document.getElementById('technicianPanel');
+  const session=window.MemberAdminSession?.get();
+  const candidate=data?.business?.slug||'';
+  const hasBooking=data ? data.features?.booking===true : Boolean(session?.idToken&&session.config?.grantedFeatures?.booking!==false);
+  const scope=hasBooking&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate)?candidate:'';
+  const legacy=hasBooking&&!candidate&&!session?.config?.business&&!window.BusinessContext?.slug;
+  if(technicianScope!==scope)revokeTechnicianScope();
+  technicianScope=scope;technicianAllowed=Boolean(scope||legacy);
+  if(tab){tab.hidden=!technicianAllowed;tab.disabled=!technicianAllowed;tab.dataset.businessAllowed=String(technicianAllowed);}
+  if(!technicianAllowed&&panel){panel.hidden=true;panel.classList.add('hidden');}
+  const notice=document.getElementById('technicianReviewRequiresMerchant');
+  if(notice)notice.hidden=!legacy;
+ }
+ function openTechnicianReview() {
+  const root=document.getElementById('technicianReviewRoot');
+  const tab=document.getElementById('technicianTab');
+  if(!technicianScope||!root||tab?.disabled!==false||tab.getAttribute('aria-selected')!=='true')return;
+  const session=window.MemberAdminSession?.get();
+  if(session?.config?.business!==technicianScope)return;
+  window.dispatchEvent(new CustomEvent('booking-admin:technicians-open',{detail:{root,business:technicianScope}}));
+ }
+ function selectTechnicianTab(){
+  const tab=document.getElementById('technicianTab');
+  if(tab?.disabled!==false)return;
+  selectTab(tab);
+  openTechnicianReview();
+ }
+
 
  function apply(data){
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('');
@@ -94,6 +129,7 @@
    if(tab){tab.hidden=!allowed;tab.disabled=!allowed;tab.dataset.businessAllowed=String(allowed);}
    if(panel){panel.hidden=!allowed;if(!allowed)panel.classList.add('hidden');}
   }
+  syncTechnicianScope(data);
   const lineTab=document.getElementById('lineSettingsTab'),linePanel=document.getElementById('lineSettingsPanel');
   const hasGrants=memberLineScope===data.business?.slug&&memberLineAllowed;
   if(lineTab){lineTab.hidden=!hasGrants;lineTab.disabled=!hasGrants;lineTab.dataset.businessAllowed=String(hasGrants);}
@@ -127,23 +163,33 @@
    const fallback=document.querySelector('#adminView .surface-nav button[data-business-allowed="true"]');
    if(fallback){selectTab(fallback);fallback.click();}
    else selected.setAttribute('aria-selected','false');
+  }else if(selected?.id==='technicianTab'){
+   selectTab(selected);
   }else if(selected===lineTab){
    selectLineTab();
   }
   if(changed)window.dispatchEvent(new CustomEvent('member-admin:features-updated'));
  }
  function select(){
-  if(!latest)return;
-  apply(latest);
   const requested=new URLSearchParams(location.search).get('feature');
-  const chosen=requested&&panels[requested]&&latest.features?.[requested]?document.getElementById(panels[requested]+'Tab'):null;
+  if(!latest){
+   syncTechnicianScope();
+   if(requested==='technician'&&technicianAllowed)document.getElementById('technicianTab')?.click();
+   return;
+  }
+  apply(latest);
+  const chosen=requested==='technician'&&technicianAllowed?document.getElementById('technicianTab')
+   :requested&&panels[requested]&&latest.features?.[requested]?document.getElementById(panels[requested]+'Tab'):null;
   const current=document.querySelector('.surface-nav [aria-selected="true"]:not([hidden]):not(:disabled)');
   (chosen||current||document.querySelector('.surface-nav button[data-business-allowed="true"]'))?.click();
  }
  document.getElementById('lineSettingsTab')?.addEventListener('click',selectLineTab);
+ document.getElementById('technicianTab')?.addEventListener('click',selectTechnicianTab);
+ window.addEventListener('booking-admin:technicians-refresh-requested',openTechnicianReview);
+ window.addEventListener('member-admin-session-ready',()=>{if(!latest)syncTechnicianScope();openTechnicianReview();});
  document.querySelector('#adminView .surface-nav')?.addEventListener('click',event=>{
-  if(event.target.closest('#lineSettingsTab'))return;
-  for(const id of ['lineSettings']){
+  if(event.target.closest('#lineSettingsTab,#technicianTab'))return;
+  for(const id of ['lineSettings','technician']){
    const tab=document.getElementById(id+'Tab'),panel=document.getElementById(id+'Panel');
    if(tab)tab.setAttribute('aria-selected','false');
    if(panel){panel.hidden=true;panel.classList.add('hidden');}

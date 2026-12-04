@@ -206,9 +206,11 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
   const declaration=booking.slice(booking.indexOf('  const PRIMARY_TAB_IDS ='),booking.indexOf('  const NO_SHOW_EARLY_REASON'));
   const begin=booking.indexOf('  function activateBookingPanel() {'),end=booking.indexOf('  async function context() {',begin);
   assert.ok(begin>0&&end>begin);
+  const events=[];
   const context={
     document:{getElementById:id=>nodes[id]||null},
-    window:{BusinessWorkspace:{allows:()=>true}},
+    CustomEvent: class { constructor(type){this.type=type;} },
+    window:{BusinessWorkspace:{allows:()=>true},dispatchEvent:event=>events.push(event.type)},
     els:{bookingTab:nodes.bookingTab,bookingPanel:nodes.bookingPanel},
     state:{loading:true,subtab:'technicians'},
     setSubtab(){},refreshAll(){}
@@ -216,6 +218,7 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
   vm.runInNewContext(declaration+booking.slice(begin,end)+'\nthis.activate = activateBookingPanel; this.deactivate = deactivateBookingPanel;',context);
   nodes.clientPageTitleTab.setAttribute('aria-selected','true');
   context.activate();
+  assert.deepEqual(events,['member-admin:booking-calendar-opened']);
   assert.equal(nodes.clientPageTitleTab.attrs['aria-selected'],'false');
   assert.equal(nodes.clientPageTitleShortcut.classes.has('hidden'),true);
   assert.equal(nodes.bookingTab.attrs['aria-selected'],'true');

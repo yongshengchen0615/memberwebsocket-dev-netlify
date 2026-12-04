@@ -390,7 +390,20 @@
       section.append(entries);
       content.push(section);
     }
-    if (!allDay.length && !timed.length) {
+    const leavesByTechnician = new Map();
+    for (const leave of ui.scope === 'booking' ? (ui.options.technicianLeaves || []) : []) {
+      if (occursOn(leave, ui.date) && !leavesByTechnician.has(leave.technicianId))
+        leavesByTechnician.set(leave.technicianId, leave);
+    }
+    if (leavesByTechnician.size) {
+      const section = node('div', 'calendar-all-day calendar-technician-leave-day');
+      section.append(node('span', 'calendar-time-label', '技師休假'));
+      const entries = node('ul', 'calendar-technician-leave-names');
+      for (const leave of leavesByTechnician.values()) entries.append(node('li', '', leave.displayName));
+      section.append(entries);
+      content.push(section);
+    }
+    if (!allDay.length && !timed.length && !leavesByTechnician.size) {
       const empty = node('p', 'calendar-day-empty', '這一天沒有' + (ui.scope === 'booking' ? '預約或休假安排' : labels[ui.scope]) + '，可點選「＋」新增。');
       empty.setAttribute('role', 'status');
       content.push(empty);

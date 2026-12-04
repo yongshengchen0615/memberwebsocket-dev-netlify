@@ -133,3 +133,36 @@ html[data-theme] #calendarItemVisibilityPolicy {
 #bookingPanel.business-holiday-only .admin-calendar-booking {
   display: none !important;
 }
+
+.calendar-technician-leave-tools:not([hidden]) {
+  display: flex;
+  gap: .5rem;
+  justify-content: flex-end;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-block: .25rem .65rem;
+  color: var(--theme-text-muted);
+  font-size: .875rem;
+}
+.calendar-technician-leave-markers {
+  display: grid;
+  gap: .25rem;
+}
+.calendar-technician-leave-markers span {
+  display: block;
+  padding: .18rem .3rem;
+  border: 1px solid var(--theme-border);
+  border-inline-start: 3px solid var(--theme-accent);
+  border-radius: .4rem;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text);
+  font-size: .75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.calendar-technician-leave-names {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+}

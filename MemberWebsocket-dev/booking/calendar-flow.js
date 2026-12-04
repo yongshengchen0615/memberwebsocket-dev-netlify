@@ -31,6 +31,9 @@
     monthRequests: new Map(),
     confirmedMonths: new Set(),
     monthErrors: new Set(),
+    technicianLeaveMonth: '',
+    technicianLeaveByDate: new Map(),
+    technicianLeaveErrorMonth: '',
   };
 
   const els = {};
@@ -38,7 +41,7 @@
   window.addEventListener('DOMContentLoaded', () => {
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
-      'bookingDateCount', 'bookingDateListStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
+      'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
       'bookingDayModal', 'bookingDayTitle', 'bookingDayHint', 'closeBookingDayButton', 'startDayBookingButton', 'bookingDayHolidayDetails',
@@ -324,9 +327,30 @@
       button.append(record);
     }
     const times = intervals.length ? `，我的預約時間：${intervals.map(item => `${item.startTime} 至 ${item.endTime}`).join('、')}` : '';
-    button.setAttribute('aria-label', `${formatDate(date)}${times}，可開啟預約`);
+    button.dataset.dateLabel = `${formatDate(date)}${times}`;
+    updateTechnicianLeaveBadge(button);
     button.addEventListener('click', () => openDayModal(date, button));
     return button;
+  }
+
+  function updateTechnicianLeaveBadge(button) {
+    const names = state.technicianLeaveMonth === state.month ? state.technicianLeaveByDate.get(button.dataset.date) || [] : [];
+    let badge = button.querySelector('.booking-date-technician-leave');
+    if (names.length && !badge) {
+      badge = document.createElement('span');
+      badge.className = 'booking-date-technician-leave';
+      badge.setAttribute('aria-hidden', 'true');
+      button.appendChild(badge);
+    }
+    const details = names.length ? `休假技師：${names.join('、')}` : '';
+    if (details) badge.textContent = details;
+    else badge?.remove();
+    button.setAttribute('aria-label', `${button.dataset.dateLabel}${details ? '，' + details : ''}，可開啟預約`);
+  }
+
+  function renderTechnicianLeaveStatus() {
+    if (els.bookingTechnicianLeaveStatus) els.bookingTechnicianLeaveStatus.hidden =
+      state.technicianLeaveErrorMonth !== state.month || !state.confirmedMonths.has(state.month);
   }
 
   function renderCalendar() {
@@ -350,6 +374,7 @@
       }
     }
     els.calendarGrid.replaceChildren(...cards);
+    renderTechnicianLeaveStatus();
     if (els.bookingDateCount) {
       els.bookingDateCount.hidden = !confirmed;
       els.bookingDateCount.textContent = confirmed ? String(cards.length) : '';
@@ -376,7 +401,8 @@
     // invalidate older requests before the existing debounced month repaint.
     if (currentStartupCalendar()) return;
     state.occupancyRequestSeq += 1;
-    state.monthRequests.delete(state.month);
+    state.monthRequests.delete(`calendar:${state.month}`);
+    state.monthRequests.delete(`technician-leave:${state.month}`);
     scheduleMonthOccupancyReload();
   }
 
@@ -574,6 +600,9 @@
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
+    state.technicianLeaveMonth = '';
+    state.technicianLeaveByDate.clear();
+    state.technicianLeaveErrorMonth = '';
     state.month = (state.today || taipeiDate()).slice(0,7);
     cancelScheduledMonthReload();
     state.config = null;
@@ -705,6 +734,8 @@
         typeof result.today === 'string' && result.settings && Array.isArray(result.holidays)) {
         window.dispatchEvent(new Event('booking:dates-ready'));
       }
+      if (result.technicianLeaveSupported === true && els.calendarGrid.childElementCount)
+        void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
     } catch (_) {
       if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
       if (startup) startup.failed = true;
@@ -712,6 +743,46 @@
       state.monthErrors.add(month);
       renderCalendar();
     }
+  }
+
+  async function loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope) {
+    const current = () => requestSeq === state.occupancyRequestSeq && month === state.month;
+    try {
+      const result = await requestMonthOnce(config, idToken, testSessionToken, month, 'technician-leave');
+      assertScope?.();
+      if (!current()) return;
+      if (result.month !== month || !Array.isArray(result.technicianLeave)) throw new Error('TECHNICIAN_LEAVE_UNAVAILABLE');
+
+      const byDate = new Map();
+      const dates = [...els.calendarGrid.querySelectorAll('.booking-date-item')].map(card => card.dataset.date);
+      for (const row of result.technicianLeave) {
+        const name = typeof row?.displayName === 'string'
+          ? Array.from(row.displayName.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
+          : '';
+        const { startDate, endDate } = row || {};
+        if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(startDate || '') ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(endDate || '') || startDate > endDate) continue;
+        // Only decorate real selectable date cards. Holidays, dates outside the
+        // booking window and timeslots are not inferred from a person's leave.
+        for (const date of dates) {
+          if (date < startDate || date > endDate) continue;
+          const names = byDate.get(date) || [];
+          if (!names.includes(name)) names.push(name);
+          byDate.set(date, names);
+        }
+      }
+      state.technicianLeaveMonth = month;
+      state.technicianLeaveByDate = byDate;
+      state.technicianLeaveErrorMonth = '';
+    } catch (_) {
+      if (!current()) return;
+      state.technicianLeaveMonth = '';
+      state.technicianLeaveByDate.clear();
+      state.technicianLeaveErrorMonth = month;
+    }
+    // In-place updates preserve the selected card, focus and scroll position.
+    for (const card of els.calendarGrid.querySelectorAll('.booking-date-item')) updateTechnicianLeaveBadge(card);
+    renderTechnicianLeaveStatus();
   }
 
   function addHolidayToMonth(month, raw) {
@@ -741,25 +812,27 @@
     }
   }
 
-  function requestMonthOnce(config, idToken, testSessionToken, month) {
+  function requestMonthOnce(config, idToken, testSessionToken, month, view = 'calendar') {
     const generation = window.BusinessContext?.generation || 0;
-    const existing = state.monthRequests.get(month);
+    const key = `${view}:${month}`;
+    const existing = state.monthRequests.get(key);
     if (existing?.config === config && existing.idToken === idToken &&
       existing.testSessionToken === testSessionToken && existing.generation === generation) return existing.promise;
     const request = { config, idToken, testSessionToken, generation };
-    request.promise = requestCalendar(config, idToken, month).finally(() => {
-      if (state.monthRequests.get(month) === request) state.monthRequests.delete(month);
+    request.promise = requestCalendar(config, idToken, month, view).finally(() => {
+      if (state.monthRequests.get(key) === request) state.monthRequests.delete(key);
     });
-    state.monthRequests.set(month, request);
+    state.monthRequests.set(key, request);
     return request.promise;
   }
 
-  async function requestCalendar(config, idToken, month) {
+  async function requestCalendar(config, idToken, month, view) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 15000);
     try {
       const endpoint = `${String(config.supabaseUrl).replace(/\/$/, '')}/functions/v1/booking-calendar-api`;
-      const body = { action: 'user.booking.calendar', idToken, month };
+      const body = { action: 'user.booking.calendar', idToken, month,
+        ...(view === 'technician-leave' ? { view } : {}) };
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {

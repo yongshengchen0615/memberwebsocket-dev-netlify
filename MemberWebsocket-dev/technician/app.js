@@ -1,0 +1,447 @@
+(() => {
+  'use strict';
+
+  const byId = id => document.getElementById(id);
+  const pageUrl = new URL(location.href);
+  const loginMarker = 'technician_line_reauth';
+  const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+  const liffPattern = /^\d{5,30}-[A-Za-z0-9_-]+$/;
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const applicationStates = {
+    new: ['尚未申請', '請用本人 LINE 帳號送出申請。商家管理員會確認技師身分及排班權限。'],
+    pending: ['待審核', '申請已送出。商家管理員核准後，即可在這裡設定工作時間與休假。'],
+    approved: ['已核准', '你只能管理自己的工作時間與休假。這裡不會顯示顧客或其他技師的資料。'],
+    rejected: ['未通過', '申請未通過。若需確認原因，請聯絡商家管理員。'],
+    suspended: ['已停用', '目前無法調整排班。若需重新開通，請聯絡商家管理員。'],
+  };
+
+  function readBusiness(url) {
+    const direct = url.searchParams.getAll('business');
+    const state = url.searchParams.get('liff.state') || '';
+    const question = state.indexOf('?');
+    const encoded = question < 0 ? state.replace(/^\?/, '') : state.slice(question + 1);
+    const paired = new URLSearchParams(encoded).getAll('business');
+    if (direct.length > 1 || paired.length > 1 ||
+        (direct.length && paired.length && direct[0] !== paired[0])) return '';
+    const selected = direct[0] ?? paired[0] ?? '';
+    return selected.length >= 3 && selected.length <= 40 && slugPattern.test(selected) ? selected : '';
+  }
+
+  const business = readBusiness(pageUrl);
+  const loginStorage = 'technician_line_reauth:' + business;
+  const status = byId('portalStatus');
+  const refresh = byId('refreshPortal');
+  const apply = byId('applyTechnician');
+  const oaLink = byId('technicianOaLink');
+  const workForm = byId('workHoursForm');
+  const leaveForm = byId('vacationForm');
+  const leaveList = byId('vacationList');
+  let config;
+  let endpoint;
+  let idToken = '';
+  let state = null;
+  let busy = false;
+  let epoch = 0;
+  let lifecycle = new AbortController();
+  let unknownWrite = null;
+
+  function setStatus(text, error = false) {
+    status.textContent = text;
+    status.dataset.kind = error ? 'error' : '';
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #refreshPortal, #vacationList button')) {
+      control.disabled = value;
+    }
+  }
+
+  function asError(message, { code = '', denied = false, uncertain = false } = {}) {
+    return Object.assign(new Error(message), { code, denied, uncertain });
+  }
+
+  async function loadConfig() {
+    try {
+      const response = await fetch('../config/config.json', {
+        cache: 'no-store', signal: AbortSignal.timeout(10000), redirect: 'error',
+      });
+      if (!response.ok) throw Error();
+      const json = await response.json();
+      const candidate = new URL(json.supabaseFunctionUrl);
+      const project = new URL(json.supabaseUrl);
+      if (candidate.protocol !== 'https:' || !/^[a-z0-9]+\.supabase\.co$/.test(candidate.hostname) ||
+          candidate.origin !== project.origin || candidate.username || candidate.password ||
+          candidate.search || candidate.hash || candidate.pathname !== '/functions/v1/api' ||
+          typeof json.supabasePublishableKey !== 'string' || !json.supabasePublishableKey)
+        throw Error();
+      candidate.pathname = '/functions/v1/tech-portal-api';
+      return { config: json, endpoint: candidate.href };
+    } catch {
+      throw asError('無法載入商家入口設定，請重新開啟技師頁面。');
+    }
+  }
+
+  async function request(action, details = {}, write = false) {
+    let response;
+    let parsed;
+    const body = { ...details, action, business };
+    if (action !== 'technician.public') {
+      if (!idToken) throw asError('請先使用 LINE 登入。', { denied: true });
+      body.idToken = idToken;
+    }
+    // Bridge page lifecycle and timeout using native AbortController only.
+    const controller = new AbortController();
+    const pageSignal = lifecycle.signal;
+    const timeout = AbortSignal.timeout(15000);
+    const abort = event => controller.abort(event.target.reason);
+    const signals = [pageSignal, timeout];
+    for (const signal of signals) {
+      if (signal.aborted) controller.abort(signal.reason);
+      else signal.addEventListener('abort', abort, { once: true });
+    }
+    try {
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', apikey: config.supabasePublishableKey },
+          body: JSON.stringify(body),
+        });
+        try { parsed = await response.json(); }
+        catch {
+          if (response.ok) throw Error();
+        }
+      } catch {
+        throw asError(write ? '暫時無法確認儲存結果。請先重新整理確認，不要重複送出。' :
+          '暫時無法連線，請稍後重新整理。', { uncertain: write });
+      }
+      if (!response.ok || parsed?.ok !== true) {
+        const code = String(parsed?.error?.code || '');
+        const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '操作尚未完成。';
+        throw asError(message, {
+          code, denied: response.status === 401 || response.status === 403,
+          uncertain: write && (response.status >= 500 || response.ok),
+        });
+      }
+      return parsed.data;
+    } finally {
+      for (const signal of signals) signal.removeEventListener('abort', abort);
+    }
+  }
+
+  function beginLineLogin(sdk, liffId) {
+    const target = new URL(location.href);
+    target.hash = '';
+    target.search = '';
+    target.searchParams.set('business', business);
+    let nonce;
+    try {
+      nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+        byte.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem(loginStorage, JSON.stringify({
+        nonce, business, liffId, pathname: target.pathname, issued: Date.now(),
+      }));
+    } catch {
+      throw asError('此瀏覽器不提供安全的工作階段儲存，請改從 LINE 開啟技師入口。', { denied: true });
+    }
+    target.searchParams.set(loginMarker, nonce);
+    sdk.login({ redirectUri: target.href });
+  }
+
+  function verifyCallback(liffId) {
+    const current = new URL(location.href);
+    const nonce = current.searchParams.get(loginMarker);
+    if (nonce === null) return false;
+    current.searchParams.delete(loginMarker);
+    history.replaceState(null, '', current.pathname + current.search);
+    try {
+      const record = JSON.parse(sessionStorage.getItem(loginStorage) || 'null');
+      sessionStorage.removeItem(loginStorage);
+      const age = Date.now() - Number(record?.issued);
+      if (/^[a-f0-9]{32}$/.test(nonce) && record?.nonce === nonce && record.business === business &&
+          record.liffId === liffId && record.pathname === current.pathname && Number.isFinite(age) &&
+          age >= 0 && age <= 300000) return true;
+    } catch {}
+    throw asError('無法確認這次 LINE 登入，請重新從商家入口開啟。', { denied: true });
+  }
+
+  async function signIn(liffId, stillCurrent) {
+    const sdk = window.liff;
+    if (!sdk?.init) throw asError('LINE 登入元件未載入，請重新開啟商家技師入口。');
+    try { await sdk.init({ liffId }); }
+    catch { throw asError('無法啟動此商家的 LINE 登入，請重新開啟技師入口。'); }
+    if (!stillCurrent()) return '';
+    if (!sdk.isInClient()) {
+      if (!verifyCallback(liffId)) {
+        if (sdk.isLoggedIn()) {
+          sdk.logout();
+          if (sdk.isLoggedIn())
+            throw asError('無法清除上次 LINE 登入。請重新從商家 LINE 官方帳號開啟。', { denied: true });
+        }
+        beginLineLogin(sdk, liffId);
+        return '';
+      }
+    }
+    const token = sdk.isLoggedIn() ? sdk.getIDToken() : null;
+    if (typeof token !== 'string' || !token.trim())
+      throw asError('LINE 登入尚未完成，請重新開啟商家技師入口。', { denied: true });
+    return token;
+  }
+
+  function renderVacations(vacations) {
+    leaveList.replaceChildren();
+    for (const vacation of [...vacations].sort((a, b) => String(a?.startDate).localeCompare(String(b?.startDate)))) {
+      if (!vacation || !datePattern.test(vacation.startDate || '') ||
+          !datePattern.test(vacation.endDate || '') || typeof vacation.id !== 'string') continue;
+      const row = document.createElement('li');
+      row.className = 'vacation-row';
+      const copy = document.createElement('div');
+      const dates = document.createElement('strong');
+      dates.textContent = vacation.startDate === vacation.endDate ? vacation.startDate :
+        vacation.startDate + ' ～ ' + vacation.endDate;
+      copy.append(dates);
+      if (vacation.reason) {
+        const note = document.createElement('p');
+        note.textContent = String(vacation.reason);
+        copy.append(note);
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'secondary';
+      remove.textContent = '移除';
+      remove.setAttribute('aria-label', '移除休假 ' + dates.textContent);
+      remove.addEventListener('click', () => {
+        if (busy || !canEdit(state)) return;
+        if (window.confirm('確定移除 ' + dates.textContent + ' 的休假？'))
+          void mutate('technician.vacation.remove', { vacationId: vacation.id }, '休假已移除。');
+      });
+      row.append(copy, remove);
+      leaveList.append(row);
+    }
+    byId('vacationEmpty').hidden = leaveList.childElementCount > 0;
+  }
+
+  function resetPrivate() {
+    state = null;
+    byId('technicianName').textContent = '';
+    byId('technicianAccount').hidden = true;
+    byId('workHoursPanel').hidden = true;
+    byId('vacationsPanel').hidden = true;
+    workForm.reset();
+    leaveForm.reset();
+    leaveList.replaceChildren();
+  }
+
+  function canReapply(data) {
+    return data?.application?.status === 'suspended' && data.application.canReapply === true;
+  }
+
+  function canApply(data) {
+    return data?.application === null || canReapply(data);
+  }
+
+  function canEdit(data) {
+    return data?.application?.status === 'approved' &&
+      data.application.linked === true && data.schedule != null && typeof data.schedule === 'object';
+  }
+
+  function render(data) {
+    const person = data?.application;
+    const current = person === null ? 'new' : person?.status;
+    if (!Object.hasOwn(applicationStates, current)) {
+      resetPrivate();
+      throw asError('暫時無法確認技師資格，請重新整理。');
+    }
+    const [label, description] = applicationStates[current];
+    state = data;
+    byId('technicianAccount').hidden = false;
+    byId('applicationBadge').textContent = label;
+    byId('applicationBadge').dataset.status = current;
+    const approved = canEdit(data);
+    byId('applicationDescription').textContent = current === 'approved' && !approved
+      ? '尚未分配技師資料，請聯絡商家管理員。完成分配後才能編輯工作時間及休假。'
+      : canReapply(data)
+        ? '商家的技師官方帳號已變更。請先加入新的官方帳號，再驗證並重新送審。'
+        : description;
+    byId('technicianName').hidden = !person?.displayName;
+    byId('technicianName').textContent = person?.displayName || '';
+    byId('applyActions').hidden = !canApply(data);
+    apply.textContent = canReapply(data) ? '重新驗證官方帳號並申請' : '送出技師資格申請';
+    byId('workHoursPanel').hidden = !approved;
+    byId('vacationsPanel').hidden = !approved;
+    if (!approved) {
+      workForm.reset();
+      leaveForm.reset();
+      leaveList.replaceChildren();
+      return;
+    }
+    byId('workStartTime').value = shortTime(data.schedule?.workStartTime);
+    byId('workEndTime').value = shortTime(data.schedule?.workEndTime);
+    renderVacations(Array.isArray(data.vacations) ? data.vacations : []);
+    setBusy(busy);
+  }
+
+  function shortTime(value) {
+    const part = typeof value === 'string' ? value.slice(0, 5) : '';
+    return timePattern.test(part) ? part : '';
+  }
+
+  function fail(error) {
+    if (error.denied) {
+      idToken = '';
+      unknownWrite = null;
+      resetPrivate();
+    }
+    setStatus(error.message || '目前無法完成操作。', true);
+  }
+
+  async function reload({ background = false } = {}) {
+    if (!idToken || busy) return;
+    const marker = epoch;
+    setBusy(true);
+    if (!background) setStatus('正在確認最新的技師資格與排班…');
+    try {
+      const data = await request('technician.bootstrap');
+      if (epoch !== marker) return;
+      render(data);
+      unknownWrite = null;
+      if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
+      return true;
+    } catch (error) {
+      if (epoch === marker && (!background || error.denied)) fail(error);
+    } finally {
+      if (epoch === marker) setBusy(false);
+    }
+  }
+
+  async function mutate(action, details, success) {
+    if (busy || !idToken || !state) return;
+    if (action === 'technician.apply' ? !canApply(state) : !canEdit(state)) return;
+    if (unknownWrite) {
+      setStatus('前一筆操作的結果尚未確認，請先重新整理，再決定是否送出。', true);
+      return;
+    }
+    const marker = epoch;
+    setBusy(true);
+    setStatus(action === 'technician.apply' ? '正在送出技師資格申請…' : '正在儲存…');
+    let committed = false;
+    try {
+      const newest = await request(action, { ...details, requestId: crypto.randomUUID() }, true);
+      committed = true;
+      if (epoch !== marker) return;
+      if (action === 'technician.vacation.add') leaveForm.reset();
+      render(newest);
+      setStatus(success);
+    } catch (error) {
+      if (epoch !== marker) return;
+      if (error.denied) {
+        fail(error);
+      } else if (committed || error.uncertain) {
+        unknownWrite = { action };
+        setStatus(committed ? '已送出，但尚未讀回最新資料。請先重新整理確認。' :
+          '暫時無法確認結果。請先重新整理，不要重複送出。', true);
+      } else {
+        fail(error);
+      }
+    } finally {
+      if (epoch === marker) setBusy(false);
+    }
+  }
+
+  async function start() {
+    const marker = ++epoch;
+    lifecycle.abort();
+    lifecycle = new AbortController();
+    idToken = '';
+    unknownWrite = null;
+    resetPrivate();
+    refresh.hidden = true;
+    oaLink.hidden = true;
+    oaLink.removeAttribute('href');
+    setBusy(true);
+    setStatus('正在確認商家入口…');
+    try {
+      if (!business) throw asError('找不到有效的商家入口。請從商家的 LINE 官方帳號開啟技師連結。');
+      const settings = await loadConfig();
+      if (epoch !== marker) return;
+      ({ config, endpoint } = settings);
+      const merchant = await request('technician.public');
+      if (epoch !== marker) return;
+      if (!merchant?.enabled || merchant.business !== business || !liffPattern.test(merchant.liffId || ''))
+        throw asError('無法確認這個商家的技師入口，請從商家 LINE 官方帳號重新開啟。');
+      byId('businessName').textContent = merchant.name || '技師工作台';
+      const oaId = String(merchant.oaId || '');
+      if (/^@[A-Za-z0-9._-]{3,40}$/.test(oaId)) {
+        oaLink.href = 'https://line.me/R/ti/p/' + encodeURIComponent(oaId);
+        oaLink.hidden = false;
+      }
+      setStatus('正在驗證 LINE 身分…');
+      const verified = await signIn(merchant.liffId, () => epoch === marker);
+      if (epoch !== marker || !verified) return;
+      idToken = verified;
+      refresh.hidden = false;
+      const data = await request('technician.bootstrap');
+      if (epoch !== marker) return;
+      render(data);
+      setStatus('已完成 LINE 身分驗證。');
+    } catch (error) {
+      if (epoch === marker) fail(error);
+    } finally {
+      if (epoch === marker) setBusy(false);
+    }
+  }
+
+  refresh.addEventListener('click', () => {
+    if (busy) return;
+    const workChanged = idToken && canEdit(state) &&
+      (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
+       byId('workEndTime').value !== shortTime(state.schedule?.workEndTime));
+    const leaveNotSaved = [...leaveForm.querySelectorAll('input')].some(input => Boolean(input.value));
+    if (!unknownWrite && (workChanged || leaveNotSaved) &&
+        !window.confirm('重新整理會捨棄未儲存的工作時間與休假表單。確定繼續？')) return;
+    if (idToken) void reload().then(updated => {
+      if (updated === true) leaveForm.reset();
+    });
+    else void start();
+  });
+  apply.addEventListener('click', () => void mutate('technician.apply', {}, '已送出資格申請，請等候管理員審核。'));
+  workForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const workStartTime = byId('workStartTime').value;
+    const workEndTime = byId('workEndTime').value;
+    if (!timePattern.test(workStartTime) || !timePattern.test(workEndTime) || workStartTime === workEndTime) {
+      setStatus('請填寫不同的開始與結束時間。', true);
+      return;
+    }
+    void mutate('technician.schedule.save', { workStartTime, workEndTime }, '工作時間已儲存。');
+  });
+  leaveForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const startDate = byId('vacationStartDate').value;
+    const endDate = byId('vacationEndDate').value;
+    const reason = byId('vacationReason').value.trim();
+    if (!datePattern.test(startDate) || !datePattern.test(endDate) || endDate < startDate) {
+      setStatus('結束日期不能早於開始日期。', true);
+      return;
+    }
+    void mutate('technician.vacation.add', { startDate, endDate, reason }, '休假已新增。');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (state?.application?.status === 'pending' ||
+        (state?.application?.status === 'approved' && !canEdit(state)))
+      void reload({ background: true });
+  });
+  window.addEventListener('pagehide', () => {
+    epoch++;
+    lifecycle.abort();
+    idToken = '';
+    unknownWrite = null;
+    resetPrivate();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void start();
+  });
+  void start();
+})();

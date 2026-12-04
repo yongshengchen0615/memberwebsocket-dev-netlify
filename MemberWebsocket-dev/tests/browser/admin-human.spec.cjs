@@ -1,5 +1,5 @@
 const {test,expect}=require('playwright/test');
-const {startFixture,transport,today,version}=require('./admin-fixture.cjs');
+const {startFixture,fixture,transport,today,version}=require('./admin-fixture.cjs');
 let host;
 test.beforeAll(async()=>{host=await startFixture();});
 test.afterAll(async()=>host.close());
@@ -27,6 +27,13 @@ test.beforeEach(async({page},info)=>{
   await page.route('https://nominatim.openstreetmap.org/**',r=>r.fulfill({json:[{lat:'25.033',lon:'121.5654',display_name:'QA Taipei'}]}));
   // No real member, LINE message, map service or database is reachable.
   await page.route(/https?:\/\/(?!127\.0\.0\.1|fixture\.supabase\.co|nominatim\.openstreetmap\.org)/,r=>r.abort());
+  const scenario=fixture();
+  // Booking resources can load before adminView is visible. Seed existing
+  // service assignments before either the page or its bootstrap requests run.
+  if(info.title.startsWith('BOOKING_SERVICE —')) {
+    scenario.technicians.find(t=>t.technicianId==='tech-1').allowedServiceIds=['service-1'];
+  }
+  host.sessions.set(run,scenario);
   await page.goto(host.base+'/admin/?run='+run);
   await expect(page.locator('#adminView')).toBeVisible();
   info.fixture=host.sessions.get(run);info.browserErrors=errors;
@@ -47,7 +54,11 @@ async function openCard(p){await click(p,'cardsTab');await click(p,'newCardButto
 async function openEvent(p,type='coupon'){await click(p,'eventsTab');await click(p,'newEventTicketButton');await select(p,'eventTicketType',type);for(const [id,value] of Object.entries({eventTicketTitle:'QA event',eventTicketDescription:'QA description',eventTicketUsageMethod:'QA usage',eventTicketUsageInstructions:'QA instructions'}))await fill(p,id,value);await select(p,'eventTicketStatus','draft');}
 async function createOnCalendarDay(p,grid,kind){const workspace=p.locator({adminCalendarGrid:'#calendarPanel .admin-calendar',eventTicketCalendarGrid:'#eventTicketCalendarWorkspace',bookingOverviewCalendarGrid:'#bookingOverviewCalendarWorkspace'}[grid]);await expect(workspace.locator('[data-calendar-day-view]')).toBeVisible();await workspace.locator('[data-calendar-add]').click();await workspace.locator('[data-calendar-create="'+kind+'"]').click();}
 async function openCalendar(p,type='event'){if(type==='holiday'){await click(p,'bookingTab');await p.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]').first().click();await createOnCalendarDay(p,'bookingOverviewCalendarGrid','holiday');}else{await click(p,'calendarTab');await click(p,'newCalendarItemButton');}await expect(p.locator('#calendarItemType')).toHaveValue(type);await fill(p,'calendarItemTitle','QA calendar');await select(p,'calendarItemStatus','draft');await fill(p,'calendarItemStartsOn',today());}
-async function booking(p,tab){await click(p,'bookingTab');await click(p,tab||'bookingAdminServicesSubtab');await expect(p.locator('#bookingAdminSyncStatus')).toContainText('已同步');}
+async function booking(p,tab='bookingAdminServicesSubtab'){
+  const technician=['bookingAdminServicesSubtab','bookingAdminTechniciansSubtab'].includes(tab);
+  await click(p,technician?'technicianTab':'bookingTab');await click(p,tab);
+  await expect(p.locator(technician?'#technicianCatalogStatus':'#bookingAdminSyncStatus')).toContainText('已同步');
+}
 
 test('MEMBER_DIRECTORY — only real-member roster, search, empty results and both pagination directions',async({page:p},info)=>{
   await expect(p.locator('#testMembersSubtab')).toHaveCount(0);
@@ -264,12 +275,12 @@ for(const type of ['holiday','event'])test('CALENDAR_'+type+' — create, date r
   await openCalendar(p,type);await fill(p,'calendarItemEndsOn',today());if(type==='event'){await p.locator('#calendarItemAllowedTiers input[value="general"]').uncheck();await p.locator('#calendarItemAllowedTiers input[value="silver"]').uncheck();await select(p,'calendarItemVisibilityPolicy','higher_preview');await fill(p,'calendarItemLinkLabel','QA link');await fill(p,'calendarItemLinkUrl','https://example.test/qa');}
   await click(p,'saveCalendarItemButton');await expect(p.locator('#calendarItemId')).not.toHaveValue('');await expect(p.locator('#saveCalendarItemButton')).toBeEnabled();await fill(p,'calendarItemTitle','QA calendar edited');await click(p,'saveCalendarItemButton');await expect.poll(()=>info.fixture.calendarItems[0]?.title).toBe('QA calendar edited');expect(info.fixture.calendarItems[0].visibilityPolicy).toBe(type==='event'?'higher_preview':'eligible_only');await click(p,'deleteCalendarItemButton');await expect(p.locator('#calendarItemId')).toHaveValue('');expect(info.fixture.calendarItems).toHaveLength(0);
 });
-test('RETIRED_CENTER — the removed panel is absent and seven top tabs remain ordered',async({page:p},info)=>{
+test('RETIRED_CENTER — the removed panel is absent and eight top tabs remain ordered',async({page:p},info)=>{
   await expect(p.locator('#operationsHubTab, #operationsHubPanel, [data-integration-view-tab], [data-integration-target]')).toHaveCount(0);
   await expect(p.locator('#bookingTab')).toHaveCount(1);
   const order=await p.evaluate(()=>Array.from(document.querySelectorAll('#adminView .surface-nav > button[role="tab"]'),node=>node.id));
   // DOM fixtures run in a separate JS realm; normalize only the array prototype.
-  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab']);
+  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab','technicianTab']);
   expect(calls(info.fixture,'admin.integration-overview')).toHaveLength(0);
 });
 
@@ -538,7 +549,6 @@ test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({
 async function fillService(row,title){await row.locator('[data-field="title"]').fill(title);await row.locator('[data-field="serviceType"]').selectOption('Body');await row.locator('[data-field="durationMinutes"]').fill('45');await row.locator('[data-field="priceAmount"]').fill('350');await row.locator('[data-field="requiresCompanionService"]').check();}
 
 test('BOOKING_SERVICE — create, edit, add-on rule, price, always-open status and delete',async({page:p},info)=>{
-  info.fixture.technicians.find(t=>t.technicianId==='tech-1').allowedServiceIds=['service-1'];
   await booking(p);await click(p,'bookingAdminNewServiceButton');await fillService(p.locator('#bookingAdminCrudModal'),'QA created service');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   const techRow=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
   const choices=p.locator('#bookingAdminTechnicianServices');

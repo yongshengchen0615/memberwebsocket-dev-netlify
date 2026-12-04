@@ -91,6 +91,12 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    const active=scope.getStore();
    if(active && active.id!==c.id)throw Error('CROSS_BUSINESS_SCHEMA');
    const current=active||c;
+   if(name==='platform_booking_technician_leave_calendar')return control().rpc(name,{
+    p_tenant_id:current.id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
+   });
+   if(name==='platform_technician_booking_availability')return control().rpc(name,{
+    p_tenant_id:current.id,p_technician_ids:params?.p_technician_ids,p_date:params?.p_date,
+   });
    if(name==='get_line_messaging_token')return Promise.resolve({data:notificationToken(current,'member')||null,error:null});
    // A single service-only, non-tenant SMS reservation is shared across
    // merchants. Never relax the generic cross-business schema boundary.
@@ -115,6 +121,21 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return control().rpc(name,{
        p_tenant_id:current.id,p_actor:params.p_actor,
        p_messaging_channel_id:adminRoute.channelId
+     });
+   }
+   if(name==='platform_technician_booking_delivery'){
+    // Only the private booking worker asks with its outbox ID + live lease.
+    // SQL derives the recipient through a current same-tenant assignment.
+    const db=control();
+    return db.rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt})
+     .then(async ({data,error}:any)=>{
+      if(error||!data)return {data:null,error};
+      try{
+       const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+       const credential=await openCredentials(current.id+':booking:notify:technician',data.envelope,key);
+       if(!credential?.channelAccessToken)throw Error('TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE');
+       return {data:{recipientId:data.recipientId,startAt:data.startAt,endAt:data.endAt,token:credential.channelAccessToken},error:null};
+      }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
      });
    }
    if(name==='platform_frontdesk_delivery')return control().rpc(name,{p_tenant_id:current.id,p_actor:params?.p_actor});

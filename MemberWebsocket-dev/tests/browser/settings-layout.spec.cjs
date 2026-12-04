@@ -178,6 +178,8 @@ for(const variant of [
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#bookingAdminQueueSubtab')).toHaveAttribute('aria-selected','true');
   await page.keyboard.press('Home');
+  await expect(page.locator('#bookingAdminSettingsSubtab')).toHaveAttribute('aria-selected','true');
+  await page.locator('#technicianTab').click();
   await expect(page.locator('#bookingAdminTechniciansSubtab')).toHaveAttribute('aria-selected','true');
   await page.locator('#bookingAdminTechniciansSubtab').click();
   const policy=page.locator('#bookingAdminPartySizeForm');

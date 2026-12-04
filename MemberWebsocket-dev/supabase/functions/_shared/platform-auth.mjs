@@ -26,6 +26,11 @@ export const verifyFrontdeskIdToken = (options, channelId) => {
   return verifyChannelToken(options, channelId, '櫃檯');
 };
 
+export const verifyTechnicianIdToken = (options, channelId) => {
+  if (!/^\d{5,30}$/.test(channelId || '')) throw new PlatformError(403,'TECHNICIAN_UNAVAILABLE','技師 LINE 入口尚未設定。');
+  return verifyChannelToken(options, channelId, '技師');
+};
+
 function requireIdToken(idToken) {
   if (typeof idToken !== 'string' || !idToken || idToken.length > 10_000) {
     throw new PlatformError(401, 'AUTH_REQUIRED', '請使用總管理員 LINE 帳號登入。');

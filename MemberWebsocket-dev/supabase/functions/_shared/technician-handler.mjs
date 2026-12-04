@@ -1,0 +1,149 @@
+import { PlatformError } from './platform-policy.mjs';
+import { verifyTechnicianIdToken } from './platform-auth.mjs';
+import { openCredentials } from './platform-crypto.mjs';
+import { readRequestBytes } from './request-ingress.mjs';
+
+export const technicianIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const lineId = /^U[0-9a-f]{32}$/;
+const slug = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const time = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+const date = value => {
+  if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
+  const parsed = Date.parse(value+'T00:00:00Z');
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0,10) === value;
+};
+const errors = [
+  ['TECHNICIAN_REAUTH_REQUIRED',401,'技師 LINE 登入已失效，請重新登入。'],
+  ['TECHNICIAN_LINK_REQUIRED',403,'管理員尚未分配技師資料。'],
+  ['TECHNICIAN_REVIEW_REQUIRED',403,'你的技師申請尚未核准或已停用。'],
+  ['TECHNICIAN_OA_REQUIRED',409,'請先加入此商家的技師官方帳號好友，再送出申請。'],
+  ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理再更換配對。'],
+  ['TECHNICIAN_SERVICE_REQUIRED',400,'請至少選擇一項可服務項目。'],
+  ['INVALID_TECHNICIAN_SERVICES',400,'可服務項目已變更，請重新選擇。'],
+  ['DUPLICATE_TECHNICIAN',409,'技師名稱不可重複。'],
+  ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'主要技師不可停用，請先變更主要技師。'],
+  ['TECHNICIAN_NOT_LINKED',403,'管理員尚未分配技師資料。'],
+  ['TECHNICIAN_APPROVAL_REQUIRED',403,'你的技師申請尚未核准或已停用。'],
+  ['TECHNICIAN_AUTH_INVALID',401,'技師登入已失效，請重新登入。'],
+  ['TECHNICIAN_OA_STALE',409,'技師官方帳號設定已更新，請重新開啟後申請。'],
+  ['TECHNICIAN_ROUTE_STALE',409,'技師 LINE 設定已變更，請重新開啟。'],
+  ['TECHNICIAN_BOOKING_CONFLICT',409,'這段時間已有預約，請先聯絡管理員處理。'],
+  ['TECHNICIAN_VACATION_OVERLAP',409,'這段休假已與既有休假重疊。'],
+  ['TECHNICIAN_CHANNEL_CONFLICT',409,'此技師 LINE 通道已綁定其他商家。'],
+  ['TECHNICIAN_ALREADY_LINKED',409,'這位技師已分配資料，請重新整理。'],
+  ['TECHNICIAN_UNAVAILABLE',403,'此商家的技師入口尚未開放或已停用。'],
+  ['TECHNICIAN_NOT_FOUND',404,'找不到這筆技師資料或無權查看。'],
+  ['PLATFORM_IMMUTABLE_IDENTITY',409,'已有技師申請，不能直接更換其 LINE 登入 Channel。'],
+  ['PLATFORM_CREDENTIALS_REQUIRED',400,'請先驗證並儲存技師官方帳號通知資料。'],
+  ['PLATFORM_CONFLICT',409,'資料已更新，請重新整理後再操作。'],
+  ['PLATFORM_INVALID_INPUT',400,'請確認輸入的資料。'],
+  ['TENANT_REAUTH_REQUIRED',401,'登入資格曾變更，請重新登入。'],
+  ['BUSINESS_FORBIDDEN',403,'你沒有此商家的技師設定或管理權限。'],
+  ['MERCHANT_SETTING_FORBIDDEN',403,'你沒有此商家的技師 LINE 設定權限。'],
+  ['PLATFORM_',403,'此帳號未取得商家的技師管理權限。'],
+];
+export const technicianDatabaseError = error => {
+  const hit = errors.find(([code])=>String(error?.message??'').includes(code));
+  return hit ? new PlatformError(hit[1],hit[0],hit[2]) :
+    new PlatformError(503,'TECHNICIAN_DATABASE_UNAVAILABLE','目前無法取得或儲存技師資料，請稍後重試。');
+};
+export async function technicianRpc(db, name, args) {
+  const result = await db.rpc(name,args);
+  if (result.error) throw technicianDatabaseError(result.error);
+  return result.data;
+}
+
+const actions = new Map(Object.entries({
+  'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
+  'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
+  'technician.vacation.remove':'vacation.remove',
+}));
+const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
+function requestData(action, body) {
+  if (action === 'schedule.save') {
+    const {workStartTime,workEndTime}=body;
+    if (typeof workStartTime!=='string' || typeof workEndTime!=='string' || !time.test(workStartTime) || !time.test(workEndTime) || workStartTime===workEndTime) throw invalid();
+    return {workStartTime,workEndTime};
+  }
+  if (action === 'vacation.add') {
+    const {startDate,endDate,reason=''}=body;
+    if (!date(startDate) || !date(endDate) || startDate>endDate || typeof reason!=='string' || Array.from(reason).length>120) throw invalid();
+    return {startDate,endDate,reason:reason.trim()};
+  }
+  if (action === 'vacation.remove') {
+    if (typeof body.vacationId!=='string' || !technicianIdPattern.test(body.vacationId)) throw invalid();
+    return {vacationId:body.vacationId};
+  }
+  return {};
+}
+
+export const technicianCredentialScope = tenantId => tenantId+':booking:notify:technician';
+export async function technicianCredential({db,encryptionKey,tenantId,messagingChannelId,revision}) {
+  if (!Number.isSafeInteger(revision) || !/^[0-9]{5,30}$/.test(messagingChannelId||'')) return null;
+  const stored=await technicianRpc(db,'platform_technician_credentials',{
+    p_tenant_id:tenantId,p_messaging_channel_id:messagingChannelId,p_revision:revision,
+  });
+  return stored?.envelope ? await openCredentials(technicianCredentialScope(tenantId),stored.envelope,await encryptionKey()) : null;
+}
+export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchImpl=fetch,
+  verifyIdentity=(idToken,channel)=>verifyTechnicianIdToken({idToken,fetchImpl},channel)}) {
+  const rate = async (bucket,write,limit) => {
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(bucket))),value=>value.toString(16).padStart(2,'0')).join('');
+    if (!await technicianRpc(db,'consume_api_rate_limit',{p_principal_hash:hash,p_is_write:write,p_cost:1,p_read_limit:limit,p_write_limit:12}))
+      throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+  };
+  return async request => {
+    const origin=request.headers.get('Origin');
+    const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Origin',
+      'Access-Control-Allow-Origin':allowedOrigins.has(origin)?origin:'',
+      'Access-Control-Allow-Headers':'content-type,apikey','Access-Control-Allow-Methods':'POST,OPTIONS'};
+    const json=(data,status)=>new Response(JSON.stringify(data),{status,headers});
+    try {
+      if (origin && !allowedOrigins.has(origin)) throw new PlatformError(403,'ORIGIN_NOT_ALLOWED','此網站來源未被允許。');
+      if (request.method==='OPTIONS') return new Response(null,{status:204,headers});
+      if (request.method!=='POST') throw new PlatformError(405,'METHOD_NOT_ALLOWED','不支援此請求方式。');
+      let body;
+      try { body=JSON.parse(new TextDecoder().decode(await readRequestBytes(request,16000))); }
+      catch (error) { throw new PlatformError(error?.status||400,'INVALID_JSON','請求格式不正確。'); }
+      if (!body || !actions.has(body.action) || typeof body.business!=='string' || body.business.length>40 || !slug.test(body.business))
+        throw new PlatformError(400,'INVALID_ACTION','技師入口或操作不正確。');
+      const action=actions.get(body.action);
+      const input=requestData(action,body);
+      if (typeof body.requestId==='string' && technicianIdPattern.test(body.requestId)) input.requestId=body.requestId;
+      await rate('technician:ingress:'+body.business+':'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false,120);
+      const context=await technicianRpc(db,'platform_technician_public',{p_slug:body.business});
+      if (!context?.enabled) throw new PlatformError(403,'TECHNICIAN_UNAVAILABLE','此商家的技師入口尚未開放或已停用。');
+      if (action==='public') return json({ok:true,data:{business:body.business,name:context.name,enabled:true,liffId:context.liffId,oaId:context.oaId}},200);
+      const identity=await verifyIdentity(body.idToken,context.loginChannelId);
+      if (!lineId.test(identity?.lineUserId||'') || !Number.isFinite(identity.issuedAtMs))
+        throw new PlatformError(401,'AUTH_INVALID','技師 LINE 登入已失效。');
+      await rate('technician:actor:'+context.tenantId+':'+identity.lineUserId,action!=='bootstrap',60);
+      if (action==='apply') {
+        const credentials=await technicianCredential({db,encryptionKey,tenantId:context.tenantId,messagingChannelId:context.messagingChannelId,revision:context.revision});
+        let profile;
+        if (credentials?.channelAccessToken) {
+          try {
+            const response=await fetchImpl('https://api.line.me/v2/bot/profile/'+identity.lineUserId,{
+              headers:{Authorization:'Bearer '+credentials.channelAccessToken},redirect:'error',signal:AbortSignal.timeout(8000),
+            });
+            if (response.status===429 || response.status>=500) throw Error('LINE unavailable');
+            if (response.ok) profile=await response.json();
+          } catch { throw new PlatformError(503,'LINE_AUTH_UNAVAILABLE','LINE 暫時無法確認官方帳號好友狀態，請稍後重試。'); }
+        }
+        if (profile?.userId!==identity.lineUserId)
+          throw new PlatformError(409,'TECHNICIAN_OA_REQUIRED','請先加入此商家的技師官方帳號好友，再送出申請。');
+        const displayName=String(profile.displayName||identity.displayName||'LINE 使用者').replace(/[\u0000-\u001f\u007f-\u009f]/g,'').trim();
+        Object.assign(input,{oaVerified:true,verifiedMessagingChannelId:context.messagingChannelId,
+          verifiedConfigRevision:context.revision,displayName:Array.from(displayName||'LINE 使用者').slice(0,120).join('')});
+      }
+      const data=await technicianRpc(db,'platform_technician_request',{
+        p_tenant_id:context.tenantId,p_actor:identity.lineUserId,p_channel_id:context.loginChannelId,
+        p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:action,p_body:input,
+      });
+      return json({ok:true,data},200);
+    } catch(error) {
+      const known=error instanceof PlatformError?error:new PlatformError(503,'TECHNICIAN_UNAVAILABLE','目前無法讀取技師入口。');
+      return json({ok:false,error:{code:known.code,message:known.message}},known.status);
+    }
+  };
+}

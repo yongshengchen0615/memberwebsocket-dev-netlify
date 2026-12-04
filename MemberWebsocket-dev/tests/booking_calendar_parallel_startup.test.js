@@ -35,3 +35,55 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='or'),['bookings','or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']);
  assert.ok(filters.some(x=>x[0]==='bookings'&&x[1]==='member_id'&&x[2]==='real-member'));
 });
+
+test('staff leave calendar remains a separately authorized minimal projection for one month', async () => {
+ const reads=[];
+ let handler;
+ const ctx={Date,Intl,Request,Response,serveBusiness:(_name,handle)=>{handler=handle;},
+  createClient:()=>db,businessEnv:(name)=>name==='ALLOWED_ORIGINS'?'https://client.test':'synthetic',
+  readJsonObject:req=>req.json(),resolveUserTestIdentity:async()=>null,TestModeAuthError:class extends Error{}};
+ vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
+ ctx.taipeiDate=()=> '2026-12-01';
+ let joined=true,authorized=true,failed=false;
+ const db={rpc:async(name,args)=>{
+  reads.push([name,JSON.parse(JSON.stringify(args))]);
+  return {error:failed?Error('synthetic private error'):null,data:[
+   {technicianId:'private-id',displayName:' 王技師 ',startDate:'2026-11-29',endDate:'2027-01-01',reason:'不要外洩'},
+   {displayName:'不合法日期',startDate:'2026-12-99',endDate:'2026-12-99'},
+   {displayName:'其他月',startDate:'2027-01-01',endDate:'2027-01-04'},
+   {displayName:'',startDate:'2026-12-01',endDate:'2026-12-01'},
+  ]};
+ }};
+ ctx.verifyLineIdToken=async()=>{if(!authorized)throw new ctx.testApiError(401,'AUTH_INVALID','身分無效');return{lineUserId:'user'};};
+ ctx.consumeRateLimit=async()=>{};
+ ctx.requireJoinedMember=async()=>{if(!joined)throw new ctx.testApiError(403,'MEMBERSHIP_REQUIRED','須先加入會員');return{id:'member'};};
+ vm.runInContext('globalThis.testApiError=ApiError',ctx);
+ const call=month=>handler(new Request('https://edge.test',{method:'POST',headers:{Origin:'https://client.test'},body:JSON.stringify({
+  action:'user.booking.calendar',view:'technician-leave',idToken:'synthetic',month,
+  p_tenant_id:'forged',startDate:'2000-01-01',endDate:'2200-12-31',
+ })}));
+ joined=false;
+ assert.equal((await call('2026-12')).status,403);
+ authorized=false;joined=true;
+ assert.equal((await call('2026-12')).status,401);
+ assert.equal(reads.length,0,'no leave read before verified membership');
+ authorized=true;
+ let result=await call('2026-12');
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{ok:true,data:{month:'2026-12',technicianLeave:[
+  {displayName:'王技師',startDate:'2026-12-01',endDate:'2026-12-31'},
+ ]}});
+ assert.deepEqual(reads,[['platform_booking_technician_leave_calendar',{
+  p_start_date:'2026-12-01',p_end_date:'2026-12-31',
+ }]],'ignore caller-supplied tenant and range');
+ const overnight=await call('2026-11');
+ assert.equal(overnight.status,200);
+ assert.deepEqual(reads.at(-1)[1],{p_start_date:'2026-11-30',p_end_date:'2026-11-30'},
+  'an overnight business day may still be in the previous calendar month');
+ assert.deepEqual((await (await call('2026-10')).json()).data,{month:'2026-10',technicianLeave:[]});
+ assert.equal(reads.length,2,'historical months do not read private staff data');
+ failed=true;
+ result=await call('2026-12');
+ assert.equal(result.status,503);
+ assert.equal((await result.json()).error.code,'TECHNICIAN_LEAVE_UNAVAILABLE');
+});

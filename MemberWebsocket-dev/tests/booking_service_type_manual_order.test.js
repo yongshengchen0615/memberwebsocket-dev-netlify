@@ -60,8 +60,8 @@ test('AC-004: arrows only stage locally; save sends exactly one complete version
   assert.match(move, /state\.typeOrderDraftIds = ordered/);
   assert.match(move, /renderTypes\(\)/);
   assert.doesNotMatch(move, /manageRequest|bookingRequest|runPageAction/);
-  assert.match(core, /bookingAdminSaveTypeOrderButton\.addEventListener\('click', saveTypeOrder\)/);
-  assert.match(core, /bookingAdminDiscardTypeOrderButton\.addEventListener\('click', discardTypeOrder\)/);
+  assert.match(core, /bookingAdminSaveTypeOrderButton\?\.addEventListener\('click', saveTypeOrder\)/);
+  assert.match(core, /bookingAdminDiscardTypeOrderButton\?\.addEventListener\('click', discardTypeOrder\)/);
   assert.match(save, /typeOrders = orderedIds\.map/);
   assert.match(save, /expectedUpdatedAt: baseline\.get\(id\)/);
   assert.equal((save.match(/manageRequest\('admin\.booking\.type\.reorder'/g) || []).length, 1);

@@ -16,5 +16,5 @@ test('AC-BUX-007: original booking settings and risk write APIs remain separate'
  assert.match(core,/admin\.booking\.settings\.save/);
  assert.match(core,/admin\.booking\.risk\.'\+action/);
  assert.match(core,/bookingAdminRiskOpenAdvanceSettings\.addEventListener/);
- assert.match(core,/bookingAdminSubtabs\.addEventListener\('keydown'/);
+ assert.match(core,/bindTabKeys\(els\.bookingAdminSubtabs,/);
 });

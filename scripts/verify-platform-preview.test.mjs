@@ -43,12 +43,13 @@ async function fixture(t, mutate = () => {}) {
   return { dist, calls, checks, options: { base, api, commit, dist, fetchImpl, attempts: 2, delayMs: 0, onCheck: check => checks.push(check) } };
 }
 
-test('verifies all ten pages, exact asset bytes, legacy redirect, preflight and authentication', async t => {
+test('verifies every published page, exact asset bytes, legacy redirect, preflight and authentication', async t => {
   const f = await fixture(t);
   const result = await verifyPlatformPreview(f.options);
   assert.equal(result.passedChecks, previewPages.length + previewAssets.length + 3);
   assert.equal(result.commit, commit);
   assert.ok(f.calls.some(x => x.url.endsWith('/booking/admin/')));
+  assert.ok(f.calls.some(x => x.url.endsWith('/technician/')));
   assert.ok(f.checks.every(x => x.ok));
   assert.ok(f.calls.some(x => x.url === api && x.method === 'POST'));
 });
@@ -64,7 +65,7 @@ test('the success summary preserves per-resource diagnostics when added to the s
 });
 
 test('each changed UI script must match exact artifact bytes', async t => {
-  for (const file of ['/admin/business-line-settings.js', '/admin/booking-risk.js', '/points/point-transfer.js', '/member/member-invitations.js', '/member/app.js']) {
+  for (const file of ['/technician/app.js', '/admin/technician-portal-admin.js', '/admin/business-line-settings.js', '/admin/booking-risk.js', '/points/point-transfer.js', '/member/member-invitations.js', '/member/app.js']) {
     const f = await fixture(t, ({ url }) => new URL(url).pathname === file ? new Response('stale UI script') : undefined);
     await assert.rejects(verifyPlatformPreview(f.options), /remote bytes do not match/);
   }

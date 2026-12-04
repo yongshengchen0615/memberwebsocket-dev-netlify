@@ -215,7 +215,7 @@ for(const width of [390,1280])test('LINE_SIMPLE_WORKSPACE_'+width+' — actual a
   await page.locator('#merchantLineSettingsTab').click();
   const host=page.locator('#merchantSimpleLine');
   await expect(host).toBeVisible();await expect(page.locator('#merchantLineForm')).toBeHidden();
-  await expect(host.getByRole('tab')).toHaveCount(2);
+  await expect(host.getByRole('tab')).toHaveText(['會員卡','預約','技師']);
   const form=host.locator('[data-business-line-feature=membership] > form'),status=host.locator('[data-business-line-feature=membership] > [role=status]');
   await expect(form.locator('input:visible')).toHaveCount(2);
   await form.locator('[name=memberLiffId]').fill('https://liff.line.me/2010787602-member');

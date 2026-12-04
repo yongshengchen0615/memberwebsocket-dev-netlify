@@ -234,5 +234,8 @@ test('technician editor retains draft choices when the catalog updates before an
     w.dispatchEvent(new w.Event('member-admin:features-updated'));
     broadcast([old, newService]);
     assert.equal(choice(newService.serviceId), null);
+    assert.equal(choice(old.serviceId), null, 'revoked editors must not retain stale private options even while hidden');
+    assert.equal(d.getElementById('bookingAdminTechnicianName').value, '');
+    assert.ok(d.getElementById('bookingAdminTechnicianModal').classList.contains('hidden'));
   } finally { w.close(); }
 });

@@ -2,8 +2,8 @@
   'use strict';
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
-  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'testModeTab'];
-  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'testModePanel'];
+  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'testModeTab'];
+  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'testModePanel'];
   const NO_SHOW_EARLY_REASON = '服務結束後才能標記無故未到。';
   const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '無故未到' };
   const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -14,7 +14,10 @@
     typeOrderDraftIds: null,
     typeOrderBaseRows: null,
     filter: new URLSearchParams(window.location.search).has('bookingId') ? 'all' : 'pending',
-    subtab: new URLSearchParams(window.location.search).has('bookingId') ? 'queue' : 'technicians',
+    subtab: 'queue',
+    technicianSubtab: 'technicians',
+    catalogRevision: 0,
+    acceptedCatalogRevision: 0,
     queueMode: 'standard',
     selected: new Set(),
     loading: false,
@@ -79,7 +82,7 @@
     panel.setAttribute('aria-labelledby', 'bookingTab');
     panel.innerHTML = `
       <div class="panel-heading booking-admin-heading">
-        <div><p class="kicker">Booking operations</p><h2>預約管理</h2><p>技師、預約項目、預約共用設定、訊息設定與預約處理集中管理。</p></div>
+        <div><p class="kicker">Booking operations</p><h2>預約管理</h2><p>管理用戶預約、預約共用設定、訊息設定與爽約限制。</p></div>
         <div class="heading-actions"><span id="bookingAdminSyncStatus" class="sync-status">尚未同步</span></div>
       </div>
 
@@ -97,12 +100,14 @@
           <button id="bookingOverviewCalendarNextMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆下一個月">›</button>
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+        <div id="bookingCalendarTechnicianLeaveTools" class="calendar-technician-leave-tools" hidden>
+          <span id="bookingCalendarTechnicianLeaveStatus" role="status" aria-live="polite"></span>
+          <button id="bookingCalendarTechnicianLeaveRefresh" type="button" class="text-button">更新技師休假</button>
+        </div>
         <div id="bookingOverviewCalendarGrid" class="admin-calendar-grid" aria-live="polite" aria-label="預約專屬日曆"></div>
       </section>
 
       <nav id="bookingAdminSubtabs" class="booking-admin-filter booking-admin-subtabs" role="tablist" aria-label="預約管理分類">
-        <button id="bookingAdminTechniciansSubtab" class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
-        <button id="bookingAdminServicesSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminServicesPanel">預約項目</button>
         <button id="bookingAdminSettingsSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminSettingsPanel">預約共用設定</button>
         <button id="bookingAdminMessagesSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminMessagesPanel">訊息設定</button>
         <button id="bookingAdminRiskSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminRiskPanel">爽約與預約限制</button>
@@ -110,39 +115,6 @@
       </nav>
 
       <div class="booking-admin-subtab-panels">
-        <section id="bookingAdminTechniciansPanel" class="booking-admin-card" role="tabpanel" aria-labelledby="bookingAdminTechniciansSubtab">
-          <div id="bookingAdminTechnicianMount" class="booking-admin-technician-mount"></div>
-        </section>
-
-        <section id="bookingAdminServicesPanel" class="booking-admin-card hidden" role="tabpanel" aria-labelledby="bookingAdminServicesSubtab">
-          <div class="booking-admin-section-heading"><div><p class="kicker">Booking catalog</p><h3>預約項目</h3><p>項目類型與實際預約項目集中在同一頁管理。</p></div></div>
-          <div class="booking-admin-catalog-section">
-            <div class="booking-admin-list-heading booking-admin-list-heading-first"><strong>項目類型</strong><button id="bookingAdminNewTypeButton" class="button button-outline" type="button">＋ 新增類型</button></div>
-            <div id="bookingAdminTypeMessage" class="form-message hidden" role="status"></div>
-            <div id="bookingAdminTypeList" class="booking-admin-service-list"></div>
-            <div id="bookingAdminTypeEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>尚未建立項目類型</p></div>
-            <div class="booking-admin-type-order-footer" aria-label="項目類型排序設定">
-              <p id="bookingAdminTypeOrderStatus" role="status" aria-live="polite">上下移可先調整類型順序，最後再一鍵儲存。</p>
-              <div class="booking-admin-type-order-buttons">
-                <button id="bookingAdminDiscardTypeOrderButton" class="button button-outline" type="button" disabled>還原排序</button>
-                <button id="bookingAdminSaveTypeOrderButton" class="button button-dark" type="button" disabled>儲存排序</button>
-              </div>
-            </div>
-          </div>
-          <div class="booking-admin-catalog-section booking-admin-catalog-services">
-            <div class="booking-admin-list-heading"><strong>預約項目</strong></div>
-            <div class="booking-admin-actions booking-admin-service-actions">
-              <button id="bookingAdminNewServiceButton" class="button button-dark" type="button">＋ 新增項目</button>
-              <button id="bookingAdminBatchAddButton" class="button button-outline" type="button">批次新增</button>
-              <button id="bookingAdminBatchEditButton" class="button button-outline" type="button" disabled>批次修改</button>
-              <button id="bookingAdminBatchDeleteButton" class="button button-danger" type="button" disabled>批次刪除</button>
-            </div>
-            <div id="bookingAdminServiceMessage" class="form-message hidden" role="status"></div>
-            <div id="bookingAdminServiceList" class="booking-admin-service-list"></div>
-            <div id="bookingAdminServiceEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>尚未建立預約項目</p></div>
-          </div>
-        </section>
-
         <section id="bookingAdminSettingsPanel" class="booking-admin-card booking-admin-settings-panel hidden" role="tabpanel" aria-labelledby="bookingAdminSettingsSubtab">
           <div class="booking-admin-section-heading"><div><p class="kicker">Booking settings</p><h3 id="bookingAdminHoursTitle">預約共用設定</h3><p>集中管理所有預約共同使用的工作時間、可預約日期範圍與服務規則。</p></div></div>
           <form id="bookingAdminSettingsForm" class="booking-admin-form booking-admin-settings-form" novalidate>
@@ -363,12 +335,59 @@
                 <button class="booking-admin-filter-button" data-booking-filter="all" type="button">全部</button>
               </div>
             </div>
+            <p id="bookingAdminQueueMessage" class="form-message hidden" role="status"></p>
             <div id="bookingAdminQueue" class="booking-admin-queue"></div>
             <div id="bookingAdminQueueEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>目前沒有符合條件的一般預約</p></div>
           </section>
         </section>
       </div>`;
     adminView.appendChild(panel);
+
+    const roster = document.getElementById('technicianRosterRoot');
+    if (roster) {
+      roster.innerHTML = `
+        <nav id="bookingAdminTechnicianSubtabs" class="booking-admin-filter booking-admin-subtabs booking-admin-technician-subtabs" role="tablist" aria-label="技師管理分類">
+          <button id="bookingAdminTechniciansSubtab" class="booking-admin-filter-button active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminTechniciansPanel">技師設定</button>
+          <button id="bookingAdminServicesSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminServicesPanel">預約項目</button>
+        </nav>
+        <p id="technicianCatalogStatus" class="sync-status" role="status">尚未同步預約項目</p>
+        <div class="booking-admin-subtab-panels">
+        <section id="bookingAdminTechniciansPanel" class="booking-admin-card" role="tabpanel" aria-labelledby="bookingAdminTechniciansSubtab">
+          <div id="bookingAdminTechnicianMount" class="booking-admin-technician-mount"></div>
+        </section>
+
+        <section id="bookingAdminServicesPanel" class="booking-admin-card hidden" role="tabpanel" aria-labelledby="bookingAdminServicesSubtab">
+          <div class="booking-admin-section-heading"><div><p class="kicker">Booking catalog</p><h3>預約項目</h3><p>項目類型與實際預約項目集中在同一頁管理。</p></div></div>
+          <div class="booking-admin-catalog-section">
+            <div class="booking-admin-list-heading booking-admin-list-heading-first"><strong>項目類型</strong><button id="bookingAdminNewTypeButton" class="button button-outline" type="button">＋ 新增類型</button></div>
+            <div id="bookingAdminTypeMessage" class="form-message hidden" role="status"></div>
+            <div id="bookingAdminTypeList" class="booking-admin-service-list"></div>
+            <div id="bookingAdminTypeEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>尚未建立項目類型</p></div>
+            <div class="booking-admin-type-order-footer" aria-label="項目類型排序設定">
+              <p id="bookingAdminTypeOrderStatus" role="status" aria-live="polite">上下移可先調整類型順序，最後再一鍵儲存。</p>
+              <div class="booking-admin-type-order-buttons">
+                <button id="bookingAdminDiscardTypeOrderButton" class="button button-outline" type="button" disabled>還原排序</button>
+                <button id="bookingAdminSaveTypeOrderButton" class="button button-dark" type="button" disabled>儲存排序</button>
+              </div>
+            </div>
+          </div>
+          <div class="booking-admin-catalog-section booking-admin-catalog-services">
+            <div class="booking-admin-list-heading"><strong>預約項目</strong></div>
+            <div class="booking-admin-actions booking-admin-service-actions">
+              <button id="bookingAdminNewServiceButton" class="button button-dark" type="button">＋ 新增項目</button>
+              <button id="bookingAdminBatchAddButton" class="button button-outline" type="button">批次新增</button>
+              <button id="bookingAdminBatchEditButton" class="button button-outline" type="button" disabled>批次修改</button>
+              <button id="bookingAdminBatchDeleteButton" class="button button-danger" type="button" disabled>批次刪除</button>
+            </div>
+            <div id="bookingAdminServiceMessage" class="form-message hidden" role="status"></div>
+            <div id="bookingAdminServiceList" class="booking-admin-service-list"></div>
+            <div id="bookingAdminServiceEmpty" class="empty-state compact hidden"><span aria-hidden="true">○</span><p>尚未建立預約項目</p></div>
+          </div>
+        </section>
+
+        </div>`;
+    }
+
 
     const modal = document.createElement('div');
     modal.id = 'bookingAdminCrudModal';
@@ -381,6 +400,16 @@
     cacheElements();
     bindEvents();
     setSubtab(state.subtab);
+    if (els.technicianPanel) {
+      let visible = false;
+      const reconcile = () => {
+        const next = !els.technicianPanel.classList.contains('hidden') && !els.technicianPanel.hidden;
+        if (next && !visible) void refreshTechnicianCatalog();
+        visible = next;
+      };
+      new MutationObserver(reconcile).observe(els.technicianPanel, { attributes: true, attributeFilter: ['class', 'hidden'] });
+      reconcile();
+    }
     window.addEventListener('focus', updateNoShowButtons);
     startBookingBadgeSync();
     openInitialBookingPanel();
@@ -402,7 +431,7 @@
     [
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes','bookingAdminSlotInterval','bookingAdminSlotBufferMinutes','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
-      'bookingAdminSubtabs','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
+      'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
@@ -435,11 +464,11 @@
     window.TicketLocationEditors?.snapshot?.init();
     ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval'].forEach((id) => els[id].addEventListener('input', renderHoursPreview));
     els.bookingAdminMaxEndOverrunMinutes.addEventListener('input', renderHoursPreview);
-    els.bookingAdminNewTypeButton.addEventListener('click', () => openTypeModal(null));
-    els.bookingAdminSaveTypeOrderButton.addEventListener('click', saveTypeOrder);
-    els.bookingAdminDiscardTypeOrderButton.addEventListener('click', discardTypeOrder);
-    els.bookingAdminTechniciansSubtab.addEventListener('click', () => setSubtab('technicians'));
-    els.bookingAdminServicesSubtab.addEventListener('click', () => setSubtab('services'));
+    els.bookingAdminNewTypeButton?.addEventListener('click', () => openTypeModal(null));
+    els.bookingAdminSaveTypeOrderButton?.addEventListener('click', saveTypeOrder);
+    els.bookingAdminDiscardTypeOrderButton?.addEventListener('click', discardTypeOrder);
+    els.bookingAdminTechniciansSubtab?.addEventListener('click', () => setTechnicianSubtab('technicians'));
+    els.bookingAdminServicesSubtab?.addEventListener('click', () => setTechnicianSubtab('services'));
     els.bookingAdminSettingsSubtab.addEventListener('click', () => setSubtab('settings'));
     els.bookingAdminMessagesSubtab.addEventListener('click', () => setSubtab('messages'));
     els.bookingAdminRiskSubtab.addEventListener('click', () => setSubtab('risk'));
@@ -447,29 +476,22 @@
       setSubtab('settings');
       els.bookingAdminAdvanceDays.focus();
     });
-    els.bookingAdminSubtabs.addEventListener('keydown', (event) => {
-      const tabs = [els.bookingAdminTechniciansSubtab, els.bookingAdminServicesSubtab, els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab];
-      const index = tabs.indexOf(document.activeElement);
-      if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-        : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      tabs[next].click();
-      tabs[next].focus();
-    });
+    bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab]);
+    bindTabKeys(els.bookingAdminTechnicianSubtabs, [els.bookingAdminTechniciansSubtab, els.bookingAdminServicesSubtab]);
     els.bookingAdminQueueSubtab.addEventListener('click', () => setSubtab('queue'));
     els.bookingAdminPhoneCreateButton.addEventListener('click', openPhoneBookingModal);
     els.bookingAdminStandardMode.addEventListener('click', () => setQueueMode('standard'));
     els.bookingAdminAccessibleMode.addEventListener('click', () => setQueueMode('accessible'));
-    els.bookingAdminNewServiceButton.addEventListener('click', () => openServiceModal(null));
-    els.bookingAdminBatchAddButton.addEventListener('click', () => openBatchModal('create'));
-    els.bookingAdminBatchEditButton.addEventListener('click', () => openBatchModal('update'));
-    els.bookingAdminBatchDeleteButton.addEventListener('click', batchDelete);
+    els.bookingAdminNewServiceButton?.addEventListener('click', () => openServiceModal(null));
+    els.bookingAdminBatchAddButton?.addEventListener('click', () => openBatchModal('create'));
+    els.bookingAdminBatchEditButton?.addEventListener('click', () => openBatchModal('update'));
+    els.bookingAdminBatchDeleteButton?.addEventListener('click', batchDelete);
     els.bookingAdminCrudModalClose.addEventListener('click', closeModal);
     els.bookingAdminCrudModal.addEventListener('click', (event) => { if (event.target === els.bookingAdminCrudModal && window.matchMedia('(max-width:768px)').matches) closeModal(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
     document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => setFilter(button.dataset.bookingFilter || 'pending')));
     window.addEventListener('beforeunload', teardownRealtime);
+    window.addEventListener('beforeunload', clearCatalogPriceRefresh);
     window.addEventListener('beforeunload', (event) => {
       if (!typeOrderChanged()) return;
       event.preventDefault();
@@ -496,12 +518,37 @@
     window.dispatchEvent(new CustomEvent('member-admin:booking-queue-mode-changed',{detail:{mode:state.queueMode}}));
   }
 
-  function setSubtab(subtab) {
-    const allowed = ['technicians', 'services', 'settings', 'messages', 'risk', 'queue'];
-    state.subtab = allowed.includes(subtab) ? subtab : 'technicians';
+  function bindTabKeys(nav, tabs) {
+    nav?.addEventListener('keydown', (event) => {
+      const index = tabs.indexOf(document.activeElement);
+      if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next].click();
+      tabs[next].focus();
+    });
+  }
+
+  function setTechnicianSubtab(subtab) {
+    state.technicianSubtab = subtab;
     const tabs = {
       technicians: [els.bookingAdminTechniciansSubtab, els.bookingAdminTechniciansPanel],
       services: [els.bookingAdminServicesSubtab, els.bookingAdminServicesPanel],
+    };
+    Object.entries(tabs).forEach(([key, [tab, panel]]) => {
+      const active = key === subtab;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      panel.classList.toggle('hidden', !active);
+    });
+  }
+
+  function setSubtab(subtab) {
+    const allowed = ['settings', 'messages', 'risk', 'queue'];
+    state.subtab = allowed.includes(subtab) ? subtab : 'queue';
+    const tabs = {
       settings: [els.bookingAdminSettingsSubtab, els.bookingAdminSettingsPanel],
       messages: [els.bookingAdminMessagesSubtab, els.bookingAdminMessagesPanel],
       risk: [els.bookingAdminRiskSubtab, els.bookingAdminRiskPanel],
@@ -525,6 +572,7 @@
     els.bookingPanel.classList.remove('hidden');
     if (window.BusinessWorkspace?.allows('booking') === false) return; // Calendar-only tenant: holidays only, no booking API calls.
     setSubtab(state.subtab);
+    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (!state.loading) refreshAll(false, true);
   }
 
@@ -672,6 +720,16 @@
   const contactRequest = (action, payload = {}) => requestFunction('booking-contact-api', action, payload, false);
   const groupDetailsRequest = (action, payload = {}) => requestFunction('booking-group-details-api', action, payload, false);
   const resourceRequest = (action, payload = {}) => requestFunction('booking-group-api', action, payload, false);
+  window.MemberAdminBookingTechnicianLeave = Object.freeze({
+    async load({ business, startDate, endDate }) {
+      if (window.BusinessWorkspace?.allows?.('booking') === false) throw clientError('FEATURE_DISABLED', '預約功能未開啟。');
+      const session = await window.MemberAdminSession?.wait?.();
+      if (!business || business !== session?.config?.business ||
+          (window.BusinessContext?.slug && business !== window.BusinessContext.slug))
+        throw clientError('BUSINESS_FORBIDDEN', '已切換商家，請重新載入。');
+      return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate });
+    },
+  });
   function clientError(code, message) { const error = new Error(message); error.code = code; return error; }
 
   function isBackgroundE2ERunner() {
@@ -679,6 +737,77 @@
       const params = new URLSearchParams(window.location.search);
       return params.get('e2eBackgroundRunner') === '1' && Boolean(params.get('e2eRunId'));
     } catch {
+      return false;
+    }
+  }
+
+  function catalogProjection(catalog) {
+    return {
+      serviceTypes: Array.isArray(catalog.serviceTypes) ? catalog.serviceTypes : [],
+      services: Array.isArray(catalog.services) ? catalog.services : [],
+      pointCards: Array.isArray(catalog.pointCards) ? catalog.pointCards : [],
+    };
+  }
+
+  function technicianPanelVisible() {
+    return els.technicianPanel && !els.technicianPanel.hidden && !els.technicianPanel.classList.contains('hidden');
+  }
+
+  function refreshCatalogOrBooking(showSuccess) {
+    return technicianPanelVisible() ? refreshTechnicianCatalog() : refreshAll(showSuccess);
+  }
+
+  function clearCatalogPriceRefresh() {
+    window.clearTimeout(state.priceRefreshTimer);
+    state.priceRefreshTimer = null;
+  }
+
+  function scheduleCatalogPriceRefresh(catalog, services) {
+    clearCatalogPriceRefresh();
+    if (state.config?.pricePublishing !== true) return;
+    const times = services.map(service => Date.parse(service.nextPriceAt || '')).filter(Number.isFinite);
+    if (!times.length) return;
+    const scope = window.BusinessContext?.generation;
+    const delay = Math.max(1000, Math.min(2147483647, Math.min(...times) - (Date.parse(catalog.serverNow || '') || Date.now()) + 150));
+    // timer-policy: deadline; reason=read new catalog prices at the earliest server activation time; cleanup=next catalog, revoked grant or page unload; test=booking_item_price_publishing.test.js
+    state.priceRefreshTimer = window.setTimeout(() => {
+      state.priceRefreshTimer = null;
+      if (scope !== window.BusinessContext?.generation || window.BusinessWorkspace?.allows('booking') === false) return;
+      if (technicianPanelVisible() || !els.bookingPanel?.classList.contains('hidden')) return refreshCatalogOrBooking(false);
+    }, delay);
+  }
+
+  async function refreshTechnicianCatalog() {
+    if (!technicianPanelVisible() || window.BusinessWorkspace?.allows('booking') === false) return false;
+    const revision = ++state.catalogRevision;
+    const scope = window.BusinessContext?.generation;
+    const status = els.technicianCatalogStatus;
+    if (status) status.textContent = '同步預約項目中…';
+    try {
+      const catalog = await manageRequest('admin.booking.manage.bootstrap');
+      if (scope !== window.BusinessContext?.generation || window.BusinessWorkspace?.allows('booking') === false || revision < state.acceptedCatalogRevision) {
+        if (status && scope === window.BusinessContext?.generation && revision < state.acceptedCatalogRevision) status.textContent = '已同步預約項目';
+        return false;
+      }
+      const firstCatalog = state.acceptedCatalogRevision === 0;
+      state.acceptedCatalogRevision = revision;
+      const next = catalogProjection(catalog);
+      const changed = firstCatalog || JSON.stringify(state.catalog) !== JSON.stringify(next);
+      state.catalog = next;
+      scheduleCatalogPriceRefresh(catalog, next.services);
+      state.selected = new Set([...state.selected].filter(id => next.services.some(service => service.serviceId === id)));
+      syncTypeRewardCards();
+      if (changed) {
+        window.dispatchEvent(new CustomEvent('member-admin:booking-services-updated', { detail: { services: next.services } }));
+        renderTypes();
+        renderServices();
+        renderStats();
+      } else updateBatchButtons();
+      if (status) status.textContent = '已同步預約項目';
+      setupRealtime();
+      return true;
+    } catch (error) {
+      if (status && revision >= state.acceptedCatalogRevision && scope === window.BusinessContext?.generation) status.textContent = error?.message || '預約項目同步失敗。';
       return false;
     }
   }
@@ -691,6 +820,8 @@
       return false;
     }
     state.loading = true;
+    const catalogRevision = ++state.catalogRevision;
+    const scope = window.BusinessContext?.generation;
     const finishPending = showSuccess ? window.AdminBookingUX?.begin?.() : null;
     setSyncStatus('同步預約資料中…');
     try {
@@ -723,11 +854,10 @@
         technicians: Array.isArray(resources.technicians) ? resources.technicians : [],
         primaryTechnicianId: String(resources.settings?.primaryTechnicianId || groupData?.primaryTechnicianId || ''),
       };
-      const nextCatalog = {
-        serviceTypes: Array.isArray(catalog.serviceTypes) ? catalog.serviceTypes : [],
-        services: Array.isArray(catalog.services) ? catalog.services : [],
-        pointCards: Array.isArray(catalog.pointCards) ? catalog.pointCards : [],
-      };
+      if (scope !== window.BusinessContext?.generation || window.BusinessWorkspace?.allows('booking') === false) return false;
+      const acceptCatalog = catalogRevision >= state.acceptedCatalogRevision;
+      if (acceptCatalog) state.acceptedCatalogRevision = catalogRevision;
+      const nextCatalog = acceptCatalog ? catalogProjection(catalog) : state.catalog;
       const nextSelected = new Set([...state.selected].filter((id) => nextCatalog.services.some((service) => service.serviceId === id)));
       const settingsChanged = JSON.stringify(state.booking.settings || {}) !== JSON.stringify(nextBooking.settings || {});
       const bookingDataChanged = JSON.stringify({
@@ -748,11 +878,7 @@
       window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
       state.catalog = nextCatalog;
       syncTypeRewardCards();
-      window.clearTimeout(state.priceRefreshTimer);
-      if (state.config?.pricePublishing === true) {
-        const times = nextCatalog.services.map(service => Date.parse(service.nextPriceAt || '')).filter(Number.isFinite);
-        if (times.length) state.priceRefreshTimer = window.setTimeout(() => refreshAll(false), Math.max(1000, Math.min(2147483647, Math.min(...times) - (Date.parse(catalog.serverNow || '') || Date.now()) + 150)));
-      }
+      if (acceptCatalog) scheduleCatalogPriceRefresh(catalog, nextCatalog.services);
 
       state.selected = nextSelected;
       if (catalogChanged) {
@@ -780,7 +906,7 @@
       setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (error) {
       setSyncStatus(error?.message || '預約資料同步失敗', true);
-      showMessage(els.bookingAdminServiceMessage, error?.message || '預約資料同步失敗', 'error');
+      showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
     } finally {
       state.loading = false;
       finishPending?.();
@@ -1045,6 +1171,7 @@
   }
 
   function renderTypes() {
+    if (!els.bookingAdminTypeList) return;
     const rows = typeOrderRows();
     els.bookingAdminTypeList.replaceChildren();
     els.bookingAdminTypeEmpty.classList.toggle('hidden', rows.length > 0);
@@ -1124,13 +1251,13 @@
       }
       state.typeOrderDraftIds = null;
       state.typeOrderBaseRows = null;
-      await refreshAll(false);
+      await refreshCatalogOrBooking(false);
       const matches = orderedIds.join('|') === (state.catalog.serviceTypes || []).map((row) => row.id).join('|');
       showMessage(els.bookingAdminTypeMessage, matches
         ? '排序已儲存；管理端與會員端將依新順序顯示。'
         : '伺服器已確認排序提交，但重新載入的資料尚未核對成功，請重新整理確認。', matches ? 'success' : 'error');
     } catch (error) {
-      if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshAll(false);
+      if (error?.code === 'BOOKING_SERVICE_TYPE_ORDER_CONFLICT') await refreshCatalogOrBooking(false);
       const uncertain = error?.code === 'API_RESPONSE_UNCERTAIN';
       showMessage(els.bookingAdminTypeMessage, uncertain
         ? error.message
@@ -1184,6 +1311,7 @@
   }
 
   function renderServices() {
+    if (!els.bookingAdminServiceList) return;
     const rows = state.catalog.services || [];
     els.bookingAdminServiceList.replaceChildren();
     els.bookingAdminServiceEmpty.classList.toggle('hidden', rows.length > 0);
@@ -1225,7 +1353,7 @@
       left.append(check, text);
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
       actions.append(actionButton('修改', 'button button-outline', () => openServiceModal(service)), actionButton('刪除', 'button button-danger', () => deleteService(service)));
-      if (state.config?.pricePublishing === true) actions.prepend(actionButton('調整價格', 'button button-outline', () => window.BookingPriceEditor.open({ service, request: (action,payload) => manageRequest(action,payload,action !== 'admin.booking.price.catalog'), onSaved: () => refreshAll(false) })));
+      if (state.config?.pricePublishing === true) actions.prepend(actionButton('調整價格', 'button button-outline', () => window.BookingPriceEditor.open({ service, request: (action,payload) => manageRequest(action,payload,action !== 'admin.booking.price.catalog'), onSaved: () => refreshCatalogOrBooking(false) })));
       row.append(left, actions); serviceGroupList.appendChild(row);
       });
       els.bookingAdminServiceList.appendChild(serviceGroup);
@@ -1234,6 +1362,7 @@
   }
 
   function updateBatchButtons() {
+    if (!els.bookingAdminBatchEditButton || !els.bookingAdminBatchDeleteButton) return;
     const count = state.selected.size;
     els.bookingAdminBatchEditButton.disabled = count === 0;
     els.bookingAdminBatchDeleteButton.disabled = count === 0;
@@ -1368,11 +1497,13 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    if (window.BusinessWorkspace?.allows('booking') === false) clearCatalogPriceRefresh();
+    if (technicianPanelVisible() && window.BusinessWorkspace?.allows('booking') !== false) void refreshTechnicianCatalog();
     const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
     const wasAllowed = state.previousPointsGrant;
     state.previousPointsGrant = pointsAllowed;
     if (pointsAllowed && wasAllowed === false && window.BusinessWorkspace?.allows('booking') !== false) {
-      void refreshAll(false);
+      void refreshCatalogOrBooking(false);
     } else {
       syncTypeRewardCards();
     }
@@ -1554,10 +1685,10 @@
       // Keep the modal open until the authoritative catalog is refreshed.
       // Otherwise a user can immediately trigger another batch action while
       // state.busy is still true, causing the next action to be silently ignored.
-      await refreshAll(true);
+      await refreshCatalogOrBooking(true);
       els.bookingAdminCrudModal.classList.add('hidden');
     }
-    catch (error) { if (['BOOKING_CONFLICT','BOOKING_NO_SHOW_NOT_ALLOWED'].includes(error?.code)) await refreshAll(false); showMessage(message, error?.message || '操作失敗。', 'error'); }
+    catch (error) { if (['BOOKING_CONFLICT','BOOKING_NO_SHOW_NOT_ALLOWED'].includes(error?.code)) await refreshCatalogOrBooking(false); showMessage(message, error?.message || '操作失敗。', 'error'); }
     finally { state.busy = false; finishPending?.(); }
   }
 
@@ -1565,7 +1696,7 @@
     if (state.busy) return;
     state.busy = true; clearMessage(messageElement);
     const finishPending = window.AdminBookingUX?.begin?.();
-    try { await fn(); state.selected.clear(); await refreshAll(true); }
+    try { await fn(); state.selected.clear(); await refreshCatalogOrBooking(true); }
     catch (error) { showMessage(messageElement, error?.message || '操作失敗。', 'error'); }
     finally { state.busy = false; finishPending?.(); }
   }
@@ -2844,7 +2975,7 @@
 
   function openNoShow(booking, adminNote) {
     const reason = noShowUnavailableReason(booking, state.booking.noShowRisk?.policy);
-    if (reason) { showMessage(els.bookingAdminServiceMessage, reason, 'error'); return; }
+    if (reason) { showMessage(els.bookingAdminQueueMessage, reason, 'error'); return; }
     els.bookingAdminCrudModalTitle.textContent = '確認標記無故未到';
     const policy = state.booking.noShowRisk?.policy;
     const impact = policy?.enabled ? `爽約會依目前政策計次；服務結束後須經 ${Number(policy.grace_minutes) || 0} 分鐘寬限，達門檻時限制新的線上預約。` : '爽約政策目前停用；保留這筆爽約紀錄，不依政策執行限制。';
@@ -3066,13 +3197,13 @@
 
   async function updateBookingStatus(booking, status, adminNote, rejectionReason = '') {
     if(status==='rejected'&&!state.booking.rejectionSettings?.reasons?.some(item => item.id === rejectionReason && item.enabled !== false)){
-      showMessage(els.bookingAdminServiceMessage,'請先選擇拒絕原因。','error');return;
+      showMessage(els.bookingAdminQueueMessage,'請先選擇拒絕原因。','error');return;
     }
     if (status === 'completed') {
       openCompletionPreview(booking, adminNote);
       return;
     }
-    await runPageAction(els.bookingAdminServiceMessage, async () => {
+    await runPageAction(els.bookingAdminQueueMessage, async () => {
       return bookingRequest('admin.booking.status.update', { bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, status, adminNote, ...(status==='rejected'?{rejectionReason}:{}) }, true);
     });
   }
@@ -3099,7 +3230,7 @@
       const catalogInvalidation = type.startsWith('booking.db.booking_services.')
         || type.startsWith('booking.db.booking_service_types.');
       if (els.bookingPanel?.classList.contains('hidden')) {
-        if (catalogInvalidation) refreshAll(false, false);
+        if (catalogInvalidation) refreshCatalogOrBooking(false);
         else refreshBookingBadge();
       } else refreshAll(false, true);
     }, 500);

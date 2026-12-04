@@ -124,6 +124,10 @@ function element(tag) {
     getAttribute(key) { return this.attributes[key]; },
     appendChild(child) { this.children.push(child); },
     append(...children) { this.children.push(...children); },
+    querySelector(selector) {
+      return this.children.find(child => typeof child.className === 'string' &&
+        child.className.split(/\s+/).some(name => selector === '.' + name)) || null;
+    },
     addEventListener() {},
   };
   return el;

@@ -5,3 +5,7 @@ verify_jwt = false
 # LINE ID tokens are verified against each merchant frontdesk audience in the handler.
 [functions.frontdesk-api]
 verify_jwt = false
+
+# LINE ID tokens are verified against the merchant technician audience.
+[functions.tech-portal-api]
+verify_jwt = false
