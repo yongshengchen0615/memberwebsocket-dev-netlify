@@ -44,6 +44,15 @@ async function configureRootAdminForBrowser(h,slug){
  expect(confirmed.body.data.tenant.line.adminLiffId).toBe('2010791619-admin');
  return confirmed.body.data.tenant;
 }
+test('AC-GLOBAL-LIFF-008 — merchant-browser fixture reads real argument-free global LIFF SQL RPC',async()=>{
+ const h=await setup({origins:[base]});
+ try{
+  const publicLogin=await h.platformCall({action:'platform.admin-login.public'});
+  expect(publicLogin.status).toBe(200,JSON.stringify(publicLogin.body));
+  expect(publicLogin.body.data).toEqual({adminLiffId:'2010791619-vhevCvvD',version:1});
+  expect(h.rpcCalls.filter(c=>c.name==='platform_default_admin_login_get')).toHaveLength(1);
+ }finally{await h.db.close();}
+});
 test('AC-SYNC-004 — real browser keeps root review lists current when another manager submits qualification and merchant',async({page,context})=>{
  test.setTimeout(60000);
  const h=await setup({origins:[base]}),rootPage=await context.newPage();

@@ -276,7 +276,7 @@ test('AC-PROOF-004 ordinary merchant application still owns one deployment LIFF 
  `}));
  await page.route('https://fixture.supabase.co/**',route=>{
   const body=route.request().postDataJSON();calls.push(body);
-  return route.fulfill({json:{ok:true,data:body.action==='platform.qualification.bootstrap'?{qualification:null}:{applications:[]}}});
+  return route.fulfill({json:{ok:true,data:body.action==='platform.admin-login.public'?{adminLiffId:cfg.adminLiffId,version:1}:body.action==='platform.qualification.bootstrap'?{qualification:null}:{applications:[]}}});
  });
  await page.goto(base+'/admin/');
  await expect(page.locator('#qualificationWorkspace')).toBeVisible();
