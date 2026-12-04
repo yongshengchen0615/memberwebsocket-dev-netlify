@@ -641,7 +641,7 @@ async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Pr
   // The business-runtime client binds the verified tenant to the service RPC.
   // The legacy unscoped admin has no merchant technician portal.
   if (!body.business) return { technicianLeaves: [] };
-  const result = await supabase.rpc('platform_booking_technician_leave_calendar', {
+  const result = await supabase.rpc('platform_admin_booking_technician_leave_calendar', {
     p_start_date: startDate, p_end_date: endDate,
   });
   if (result.error || !Array.isArray(result.data))

@@ -239,3 +239,31 @@ test('AC-TECH-CAL: booking calendar displays all leave names read-only, with ind
     expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27','2026-12-27','2026-12-27','2026-12-27']);
   } finally { releaseOld(); releaseClosed(); }
 });
+
+test('AC-TECH-CAL: returning to the booking calendar picks up leave saved in another session', async ({page},info)=>{
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
+  let leaves=[], reads=0;
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseUrl:")});
+  });
+  await page.route(host.base+'/functions/v1/booking-admin-api',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action!=='admin.booking.technician-leave.calendar')return route.fallback();
+    reads++;
+    expect(data.business).toBe('shop-a');
+    return route.fulfill({json:{ok:true,data:{technicianLeaves:leaves}}});
+  });
+  await open(page,info,'bookingTab');
+  const status=page.locator('#bookingCalendarTechnicianLeaveStatus');
+  await expect(status).toContainText('沒有已儲存的技師休假');
+  expect(reads).toBe(1);
+  leaves=[{technicianId:'later',displayName:'休假技師',startDate:'2026-12-06',endDate:'2026-12-06'}];
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  const holiday=page.locator('#bookingOverviewCalendarGrid article[data-booking-calendar-date="2026-12-06"] [data-calendar-technician-leave]');
+  await expect(holiday).toHaveText('技師休假 · 休假技師');
+  expect(reads).toBe(2);
+  await page.locator('#calendarTab').click();
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  expect(reads).toBe(2);
+});

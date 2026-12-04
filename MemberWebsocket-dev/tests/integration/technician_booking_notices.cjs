@@ -7,7 +7,7 @@ const app='30000000-0000-4000-8000-000000000001',app2='30000000-0000-4000-8000-0
 const booking='40000000-0000-4000-8000-000000000001',booking2='40000000-0000-4000-8000-000000000002',booking3='40000000-0000-4000-8000-000000000003';
 const staffA='U'+'b'.repeat(32),staffB='U'+'c'.repeat(32),owner='U'+'a'.repeat(32);
 const schemaA='business_'+'a'.repeat(32),schemaB='business_'+'b'.repeat(32);
-const migration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261204162000_technician_booking_notices.sql'),'utf8');
+const migrations=['20261204162000_technician_booking_notices.sql','20261204192800_technician_notices_without_expiration.sql'].map(name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
 async function setup(db){
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema platform_private;
  create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,expires_at timestamptz,
@@ -21,7 +21,7 @@ async function setup(db){
   from platform_private.technician_routes where tenant_id=p_tenant_id and messaging_channel_id=p_messaging_channel_id
   and config->>'enabled'='true' and to_jsonb(p_revision)=config->'revision'$$;
  insert into platform_private.admin_qualifications values('${owner}','approved');
- insert into platform_private.tenants values('${tenantA}','${schemaA}','active','2099-12-31','${owner}','{"booking":true}'),
+ insert into platform_private.tenants values('${tenantA}','${schemaA}','active',null,'${owner}','{"booking":true}'),
  ('${tenantB}',null,'active','2099-12-31','${owner}','{"booking":true}');`);
  for(const s of [schemaA,schemaB])await db.exec(`create schema ${s};
   create table ${s}.booking_technicians(id uuid primary key,is_active boolean);
@@ -34,7 +34,7 @@ async function setup(db){
    message_text text,status text default 'pending',attempt_count integer default 0,unique(event_key,channel,recipient),
    constraint notice_outbox_channel_check check(channel in ('admin','member','frontdesk')));
   insert into ${s}.booking_technicians values('${tech}',true),('${tech2}',true);`);
- await db.exec(migration);
+ for(const sql of migrations)await db.exec(sql);
  // Parent installer must also run for a merchant provisioned after this migration.
  await db.query('update platform_private.tenants set runtime_schema=$1 where id=$2',[schemaB,tenantB]);
  await db.exec(`insert into platform_private.technician_routes values
@@ -61,6 +61,7 @@ test('confirmed future assignment atomically queues one private notice, with no 
   await db.query(`update ${schemaA}.bookings set status='confirmed' where id=$1`,[booking]);
   await db.query(`update ${schemaA}.bookings set phone='0912345678' where id=$1`,[booking]);
   const [job]=await queue(db,schemaA);
+  assert.ok(job,'confirmed bookings with no merchant expiry do not silently lose notifications');
   assert.deepEqual({...job,id:null},{id:null,booking_id:booking,channel:'technician',recipient:staffA,
    message_text:'技師預約已確認',status:'pending'});
   assert.equal((await queue(db,schemaA)).length,1,'unrelated edits must not replay');
@@ -73,6 +74,9 @@ test('confirmed future assignment atomically queues one private notice, with no 
   await db.query('update platform_private.technician_applications set version=1,line_user_id=$1 where id=$2',[staffA,app]);
   await db.query(`update ${schemaA}.bookings set status='cancelled' where id=$1`,[booking]);
   assert.equal(await delivery(db,tenantA,job.id),null,'cancelled booking is not dispatched');
+  await db.query("update platform_private.tenants set expires_at='2000-01-01' where id=$1",[tenantA]);
+  await insert(db,schemaA,booking2,1,'confirmed');
+  assert.equal((await queue(db,schemaA)).length,1,'expired tenants do not enqueue');
   const acl=(await db.query("select has_function_privilege('anon','public.platform_technician_booking_delivery(uuid,uuid,integer)','execute') AS anon,has_function_privilege('service_role','public.platform_technician_booking_delivery(uuid,uuid,integer)','execute') AS service")).rows[0];
   assert.deepEqual(acl,{anon:false,service:true});
  }finally{await db.close();}

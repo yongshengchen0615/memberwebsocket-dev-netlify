@@ -54,6 +54,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.idToken) {
         void refreshMemberPresence().catch(() => {});
+        refreshVisibleBookingCalendarLeave();
       }
     });
     installSettingsCopy();
@@ -490,6 +491,7 @@
       if (!isBackgroundE2ERunner()) {
         stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
         startMemberPresencePolling();
+        refreshVisibleBookingCalendarLeave();
       } else {
         stopAdminRealtime = null;
         stopMemberPresencePolling();
@@ -519,6 +521,7 @@
       if (!isBackgroundE2ERunner()) {
         stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
         startMemberPresencePolling();
+        refreshVisibleBookingCalendarLeave();
       }
     } catch (error) {
       state.idToken = '';
@@ -2931,6 +2934,13 @@
     });
   }
 
+  function refreshVisibleBookingCalendarLeave() {
+    const panel = document.getElementById('bookingPanel');
+    if (panel && !panel.hidden && !panel.classList.contains('hidden') &&
+        document.documentElement.dataset.memberAdminReady === 'true')
+      renderBookingOverviewCalendar({ reloadLeaves: true });
+  }
+
   function bookingCalendarLeaveOptions(month, reload) {
     const panel = document.getElementById('bookingPanel');
     const tools = document.getElementById('bookingCalendarTechnicianLeaveTools');
@@ -2958,7 +2968,8 @@
     const updateStatus = value => {
       refresh.disabled = value.status === 'loading';
       status.textContent = value.status === 'error' ? '技師休假無法載入；預約和商家休假日仍可查看。' :
-        value.status === 'loading' ? '載入技師休假中…' : '';
+        value.status === 'loading' ? '載入技師休假中…' :
+          value.rows.length ? '' : '這個月的日曆範圍內，沒有已儲存的技師休假。';
     };
     if (existing && (!reload || existing.status === 'loading')) {
       updateStatus(existing);
@@ -2975,7 +2986,8 @@
     };
     void loader({ business, startDate, endDate }).then(data => {
       if (!current()) { discardObsolete(); return; }
-      const rows = Array.isArray(data?.technicianLeaves) ? data.technicianLeaves : [];
+      if (!Array.isArray(data?.technicianLeaves)) throw new Error('Invalid technician leave response');
+      const rows = data.technicianLeaves;
       const valid = window.MemberAdminCalendarScopes.validIsoDate;
       stateRequest.rows = rows.filter(row => row?.technicianId && row.displayName &&
         valid(row.startDate) && valid(row.endDate) && row.startDate <= row.endDate &&
