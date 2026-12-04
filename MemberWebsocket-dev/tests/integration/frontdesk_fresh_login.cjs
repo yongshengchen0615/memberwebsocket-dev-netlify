@@ -31,7 +31,7 @@ async function session({url=entry,storage=new Map(),loggedIn=true,inClient=false
    if(!opts?.body)return{ok:true,json:async()=>({
      supabaseFunctionUrl:'https://db.test/functions/v1/api',supabasePublishableKey:'public'
    })};
-   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken]);
+   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken,input.syncLineName]);
    if(input.action==='frontdesk.bootstrap'&&bootstrapError)return{
      ok:false,status:401,json:async()=>({ok:false,error:{code:bootstrapError,message:'LINE 身分失效'}})
    };
@@ -150,6 +150,15 @@ test('AC-FD-AUTH-007: LINE LIFF browser automatically signs in and server valida
   assert.equal(h.callsNamed('init').length,2,'bfcache resume must freshly initialize LIFF');
   assert.equal(h.calls.filter(x=>x[0]==='request'&&x[1]==='frontdesk.bootstrap').length,2,
     'server must revalidate on bfcache return: '+JSON.stringify({calls:h.calls,status:h.w.document.getElementById('status').textContent}));
+ }finally{h.close();}
+});
+test('AC-LINE-NAME-011: LINE entry and manual refresh both explicitly check for a new display name',async()=>{
+ const h=await session({inClient:true});
+ try{
+  const flags=()=>h.calls.filter(x=>x[0]==='request'&&x[1]==='frontdesk.bootstrap').map(x=>x[3]);
+  assert.deepEqual(flags(),[true]);
+  await h.w.document.getElementById('refresh').onclick();
+  assert.deepEqual(flags(),[true,true]);
  }finally{h.close();}
 });
 test('AC-FD-AUTH-008: LIFF client without signed-in identity is denied without unsupported login',async()=>{

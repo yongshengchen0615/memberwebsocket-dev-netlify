@@ -342,7 +342,7 @@
    if(syncRevision!==revision){
     // Only accept the revision after all authorized booking reads succeed.
     syncRefreshing=true;
-    const reloaded=await load(generation);
+    const reloaded=await load({expectedSyncGeneration:generation});
     if(reloaded&&generation===syncGeneration&&canSync())syncRevision=revision;
    }
    syncFailures=0;
@@ -599,10 +599,10 @@
    return 'sent';
   }catch{return 'failed';}
  }
- async function load(expectedSyncGeneration){
+ async function load({expectedSyncGeneration,syncLineName=false}={}){
   const generation=++epoch;
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
-  const data=await request('frontdesk.bootstrap');if(stale())return false;
+  const data=await request('frontdesk.bootstrap',{syncLineName});if(stale())return false;
   account.replaceChildren();list.replaceChildren();showBookingToolbar(false);
   const history=document.getElementById('frontdeskConflictHistory');
   const person=data.staff;
@@ -720,10 +720,10 @@
    if(!data.frontdesk?.enabled||!data.frontdesk.liffId)throw Error('商家尚未啟用櫃檯入口，請聯絡管理員完成 LINE 設定後再申請。');
    idToken=await authenticateLineOnOpen(data.frontdesk.liffId);
    if(!idToken)return;
-   await load();
+   await load({syncLineName:true});
   }catch(error){failure(error);}finally{finishFeedback?.();lock(false);window.dispatchEvent(new CustomEvent('frontdesk-ready'));}
  }
- refresh.onclick=async()=>{if(busy||pending.size){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load();status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
+ refresh.onclick=async()=>{if(busy||pending.size){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')suspendSync();else resumeSync();});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',resumeSync);

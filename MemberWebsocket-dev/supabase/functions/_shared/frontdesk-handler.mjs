@@ -11,6 +11,14 @@ export function frontdeskDatabaseError(error){
  for(const [code,[status,message]]of Object.entries(messages))if(text.includes(code))return new PlatformError(status,code,message);
  return new PlatformError(503,'FRONTDESK_DATABASE_UNAVAILABLE','目前無法確認櫃檯服務，請稍後重試。');
 }
+// The ID token authenticates the user, but its name is a snapshot from
+// issuance. For existing staff only accept a current, same-subject OA profile.
+function lineDisplayName(value){
+ if(typeof value!=='string')return '';
+ const name=value.trim();
+ return name&&!['LINE 使用者','LINE 管理員'].includes(name)&&!/[\u0000-\u001f\u007f-\u009f]/.test(name)
+  ?Array.from(name).slice(0,120).join(''):'';
+}
 export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToken,channel)=>verifyFrontdeskIdToken({idToken},channel),encryptionKey,fetchImpl=fetch,trackBackground=undefined}){
  return async request=>{
   const origin=request.headers.get('Origin'),headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Vary':'Origin','Access-Control-Allow-Origin':allowedOrigins.has(origin)?origin:'','Access-Control-Allow-Headers':'content-type,apikey','Access-Control-Allow-Methods':'POST,OPTIONS'};
@@ -74,32 +82,31 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));
    if(!await rpc('consume_api_rate_limit',{p_principal_hash:Array.from(new Uint8Array(identityHash),b=>b.toString(16).padStart(2,'0')).join(''),p_is_write:['frontdesk.apply','frontdesk.booking.update','frontdesk.booking.reject-phone','frontdesk.phone.create','frontdesk.notifications.set'].includes(body.action),p_cost:1,p_read_limit:90,p_write_limit:15}))throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
    const input=body.action==='frontdesk.booking.reject-phone'?{bookingId:body.bookingId,status:'rejected',expectedUpdatedAt:body.expectedUpdatedAt,requestId:body.requestId,rejectionReason:body.rejectionReason,...(body.vacationTechnicianIds!==undefined?{vacationTechnicianIds:body.vacationTechnicianIds}:{}),phoneRequestId:body.phoneRequestId,startTime:body.startTime,totalDurationMinutes:body.totalDurationMinutes}:body.action==='frontdesk.booking.update'?{bookingId:body.bookingId,status:body.status,expectedUpdatedAt:body.expectedUpdatedAt,requestId:body.requestId,note:body.note,rejectionReason:body.rejectionReason,...(body.vacationTechnicianIds!==undefined?{vacationTechnicianIds:body.vacationTechnicianIds}:{})}:['frontdesk.bookings','frontdesk.history'].includes(body.action)?{bookingId:body.bookingId}:body.action==='frontdesk.phone.slots'?{bookingDate:body.bookingDate,items:body.items}:body.action==='frontdesk.phone.create'?{requestId:body.requestId,bookingDate:body.bookingDate,startTime:body.startTime,items:body.items,contactSurname:body.contactSurname,contactSalutation:body.contactSalutation,contactPhone:body.contactPhone,adminNote:body.adminNote}:{};
-   if(body.action==='frontdesk.apply'){
+   const fetchStaffProfile=async timeout=>{
     const routes=await rpc('platform_notification_credentials',{p_tenant_id:context.id,p_feature:'booking'}),route=routes?.frontdesk;
-    if(route?.mode!=='custom'||!route.envelope)throw new PlatformError(409,'FRONTDESK_OA_REQUIRED','請先請管理員啟用櫃檯官方帳號。');
+    if(route?.mode!=='custom'||!route.envelope)return undefined;
     const credentials=await openCredentials(context.id+':booking:notify:frontdesk',route.envelope,await encryptionKey());
-    // Verifies this authenticated sub is reachable through the configured bot,
-    // never infers a global Login-to-bot binding from bot/info.
-    let profile;try{const r=await fetchImpl('https://api.line.me/v2/bot/profile/'+identity.lineUserId,{headers:{Authorization:'Bearer '+credentials.channelAccessToken},signal:AbortSignal.timeout(8000)});if(r.ok)profile=await r.json();else if(r.status>=500||r.status===429)throw Error('provider');}
-    catch{throw new PlatformError(503,'LINE_AUTH_UNAVAILABLE','LINE 暫時無法驗證官方帳號好友，請稍後重試。');}
-    if(profile?.userId!==identity.lineUserId)throw new PlatformError(409,'FRONTDESK_OA_REQUIRED','請先加入本商家的櫃檯官方帳號好友，再送出申請。');
-    Object.assign(input,{displayName:identity.displayName,oaVerified:true,verifiedMessagingChannelId:context.frontdesk.messagingChannelId,verifiedConfigRevision:context.frontdesk.revision});
-   }
-   // Sync the current verified LINE nickname without changing permissions or
-   // treating a profile-write outage as a login failure.
-   if(body.action==='frontdesk.bootstrap'){
-    const verifiedLineName=String(identity.displayName||'').trim();
-    if(verifiedLineName&&!['LINE 使用者','LINE 管理員'].includes(verifiedLineName)){
-     try{
-      const sync=await db.rpc('platform_sync_verified_frontdesk_name',{
-       p_tenant_id:context.id,p_actor:identity.lineUserId,
-       p_channel_id:context.frontdesk.loginChannelId,
-       p_issued_at:new Date(identity.issuedAtMs).toISOString(),
-       p_display_name:verifiedLineName
-      });
-      if(sync.error)console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');
-     }catch{console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');}
-    }
+    // Never send an unverified/client-supplied subject or reuse another merchant's token.
+    let profile;
+    try{
+     const response=await fetchImpl('https://api.line.me/v2/bot/profile/'+identity.lineUserId,{
+      headers:{Authorization:'Bearer '+credentials.channelAccessToken},
+      redirect:'error',signal:AbortSignal.timeout(timeout)
+     });
+     if(response.ok)profile=await response.json();
+     else if(response.status>=500||response.status===429)throw Error('provider');
+    }catch{throw new PlatformError(503,'LINE_AUTH_UNAVAILABLE','LINE 暫時無法驗證官方帳號好友，請稍後重試。');}
+    return profile?.userId===identity.lineUserId?profile:null;
+   };
+   if(body.action==='frontdesk.apply'){
+    const profile=await fetchStaffProfile(8000);
+    if(profile===undefined)throw new PlatformError(409,'FRONTDESK_OA_REQUIRED','請先請管理員啟用櫃檯官方帳號。');
+    if(!profile)throw new PlatformError(409,'FRONTDESK_OA_REQUIRED','請先加入本商家的櫃檯官方帳號好友，再送出申請。');
+    Object.assign(input,{
+     displayName:lineDisplayName(profile.displayName)||lineDisplayName(identity.displayName),
+     oaVerified:true,verifiedMessagingChannelId:context.frontdesk.messagingChannelId,
+     verifiedConfigRevision:context.frontdesk.revision
+    });
    }
    // Rejections use the tenant-authoritative wrapper, preserving the existing
    // atomic paired-booking transaction and validating the configured reason.
@@ -107,6 +114,24 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const data=body.action==='frontdesk.notifications.set'
     ?await rpc('platform_frontdesk_notification_preference',{p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_enabled:body.enabled})
     :await rpc(rejectionAction?'platform_frontdesk_rejection_request':'platform_frontdesk_request',{p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:actions.get(body.action),p_body:input});
+   // A booking-only refresh opts out; entering or explicitly refreshing
+   // the staff page checks only this authorized, existing staff member.
+   if(body.action==='frontdesk.bootstrap'&&body.syncLineName!==false&&
+      ['pending','approved'].includes(data?.staff?.status)&&
+      context.frontdesk.messagingChannelId&&Number.isInteger(context.frontdesk.revision)){
+    try{
+     const name=lineDisplayName((await fetchStaffProfile(2500))?.displayName);
+     if(name&&name!==data.staff.displayName){
+      const changed=await rpc('platform_sync_current_frontdesk_name',{
+       p_tenant_id:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,
+       p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_display_name:name,
+       p_expected_name:data.staff.displayName,p_messaging_channel_id:context.frontdesk.messagingChannelId,
+       p_revision:context.frontdesk.revision
+      });
+      if(changed===true)data.staff.displayName=name;
+     }
+    }catch{console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');}
+   }
    if(['frontdesk.booking.update','frontdesk.booking.reject-phone','frontdesk.phone.create'].includes(body.action)){
     // The frontdesk request RPC has already committed its durable outbox.
     // Track the wake after returning the booking result; no untracked async

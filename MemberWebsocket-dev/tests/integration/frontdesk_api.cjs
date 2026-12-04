@@ -7,10 +7,12 @@ test('frontdesk API + real SQL: owner-scoped configuration, encrypted bot, verif
   // management API; the release ledger may replay it. Re-application must be safe.
   await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261126210000_frontdesk_notification_preferences.sql'),'utf8'));
   await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261126224000_frontdesk_staff_batch_permissions.sql'),'utf8'));
+  for(const name of ['20261202184000_verified_line_display_name_sync.sql','20261204152000_current_frontdesk_line_display_name.sql'])
+   await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
   await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[t.id]);
   const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs'),{createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
-  const provider=[];let reachable=true;
-  const fetchImpl=async(url,options)=>{provider.push({url,options});return new Response(JSON.stringify(url.endsWith('/verify')?{client_id:'2010888888',expires_in:3600}:url.endsWith('/bot/info')?{basicId:'@desk',userId:'U'+'a'.repeat(32)}:{userId:reachable?staff:'U'+'f'.repeat(32)}));};
+  const provider=[];let reachable=true,lineName='櫃檯初始名稱';
+  const fetchImpl=async(url,options)=>{provider.push({url,options});return new Response(JSON.stringify(url.endsWith('/verify')?{client_id:'2010888888',expires_in:3600}:url.endsWith('/bot/info')?{basicId:'@desk',userId:'U'+'a'.repeat(32)}:{userId:reachable?staff:'U'+'f'.repeat(32),displayName:lineName}));};
   const allowedOrigins=new Set(['https://allowed.test']),db={rpc:h.rpc};
   const admin=createPlatformHandler({db,allowedOrigins,encryptionKey:()=>key,fetchImpl,verifyApplicantIdentity:async()=>({lineUserId:owner,issuedAtMs:Date.now()}),verifyIdentity:()=>assert.fail('must use merchant audience')});
   const desk=createFrontdeskHandler({db,allowedOrigins,encryptionKey:()=>key,fetchImpl,verifyIdentity:async(token,channel)=>{assert.equal(channel,'2010999999');assert.equal(token,'staff-token');return {lineUserId:staff,displayName:'櫃檯 A',issuedAtMs:Date.now()};}});
@@ -27,6 +29,28 @@ test('frontdesk API + real SQL: owner-scoped configuration, encrypted bot, verif
    'staff applications never use OA-to-user Push; user chat messaging belongs to the LIFF client');
 
   result=await call(admin,{action:'platform.frontdesk.staff.save',staffId:person.id,expectedVersion:person.version,status:'approved',permissionMode:'notify_only',requestId:crypto.randomUUID()});assert.equal(result.status,200,JSON.stringify(result));
+  // AC-LINE-NAME-010: the same old ID-token name does not hide a rename.
+  // Both the existing admin projection and the staff profile reflect the change.
+  const beforeName=(await call(admin,{action:'platform.frontdesk.get'})).body.data.staff.find(x=>x.id===person.id);
+  assert.equal(beforeName.displayName,'櫃檯初始名稱');
+  lineName='櫃檯改名後';
+  const rename=await call(desk,{action:'frontdesk.bootstrap',displayName:'不可信的瀏覽器值'});
+  assert.equal(rename.status,200,JSON.stringify(rename));
+  assert.equal(rename.body.data.staff.displayName,lineName,h.rpc.lastError?.message);
+  const afterName=(await call(admin,{action:'platform.frontdesk.get'})).body.data.staff.find(x=>x.id===person.id);
+  assert.deepEqual(afterName,{...beforeName,displayName:'櫃檯改名後'},'display name must not mutate approval, permission, or optimistic version');
+  const args={p_tenant_id:t.id,p_actor:staff,p_channel_id:'2010999999',p_issued_at:new Date().toISOString(),
+   p_display_name:'錯誤來源名稱',p_expected_name:'櫃檯改名後',p_messaging_channel_id:'2010888888',p_revision:2};
+  const syncName=input=>h.rpc('platform_sync_current_frontdesk_name',{...args,...input});
+  for(const overrides of [{p_revision:3},{p_channel_id:'2010111111'},{p_messaging_channel_id:'2010777777'},
+   {p_actor:owner},{p_expected_name:'櫃檯初始名稱'}]){
+   assert.deepEqual(await syncName(overrides),{data:false,error:null});
+  }
+  const acl=(await h.db.query(`select has_function_privilege('anon',$1,'execute') anon,
+   has_function_privilege('authenticated',$1,'execute') authenticated,
+   has_function_privilege('service_role',$1,'execute') service`,
+  ['public.platform_sync_current_frontdesk_name(uuid,text,text,timestamptz,text,text,text,integer)'])).rows[0];
+  assert.deepEqual(acl,{anon:false,authenticated:false,service:true});
   assert.equal((await call(desk,{action:'frontdesk.bookings'})).status,403);
   // AC-FD-NOTIFY-001..006: real SQL authorization, per-person switch and delivery.
   assert.equal((await call(desk,{action:'frontdesk.notifications.set',enabled:false})).status,403,
