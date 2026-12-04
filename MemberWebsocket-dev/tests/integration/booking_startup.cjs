@@ -54,6 +54,9 @@ async function fixture(mode) {
     calls.push(body.action || 'calendar');
     let data = {};
     if (body.action === 'member.list') data = { cancellationMode: 'approval', requests: [] };
+    if (body.action === 'user.booking.calendar' && mode === 'success') data = {
+      month: body.month, today: base.today, settings: base.settings, holidays: [], recordDates: [], occupiedDates: [],
+    };
     if (body.action === 'user.member.bootstrap') data = { profile: { displayName: '測試', membershipRequired: mode === 'membership-required' } };
     if (body.action === 'user.booking.group.bootstrap') {
       if (mode === 'group-error') return new Response(JSON.stringify({ ok: false, error: { code: 'API_ERROR', message: '多人預約讀取失敗' } }), { status: 503 });
