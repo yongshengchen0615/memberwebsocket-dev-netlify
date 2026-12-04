@@ -544,7 +544,12 @@ jobs:
           grep -q 'id="appointmentPanel" class="booking-selection-modal' MemberWebsocket-dev/booking/index.html
           grep -q 'id="closeAppointmentButton"' MemberWebsocket-dev/booking/index.html
           grep -Fq 'if (!bookingBlockReason(date)) cards.push(dateCard(date))' MemberWebsocket-dev/booking/calendar-flow.js
-          grep -Fq 'id="bookingRecordDateList"' MemberWebsocket-dev/booking/index.html
+          if grep -Eq 'id="bookingRecordDate(Disclosure|List)"' MemberWebsocket-dev/booking/index.html; then
+            echo 'Separate booking record navigator must not render in member booking'
+            exit 1
+          fi
+          grep -Fq 'id="bookingAccessibleToggle"' MemberWebsocket-dev/booking/index.html
+          grep -Fq 'id="bookingSnapshotHistory"' MemberWebsocket-dev/booking/index.html
           ! grep -q 'class="calendar-weekdays"' MemberWebsocket-dev/booking/index.html
           grep -q 'booking:settings-updated' MemberWebsocket-dev/booking/app.js
           grep -q 'booking-calendar-api' MemberWebsocket-dev/booking/calendar-flow.js

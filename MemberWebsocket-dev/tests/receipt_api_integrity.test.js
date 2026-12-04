@@ -52,6 +52,66 @@ test('the member receipt list prefers the submitted snapshot over failed or pend
 });
 
 
+test('AC-SNAPSHOT-READ: standard receipt metadata does not query or return standalone snapshots', async () => {
+  const code=source.slice(source.indexOf('async function memberList('),source.indexOf('async function prepare('));
+  const context=vm.createContext({localTaipeiNowMs:()=>Date.now(),Date,ApiError:class extends Error{}});
+  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  const tables=[];
+  const predicates=[];
+  const q={select(){return q;},eq(...args){predicates.push(args);return q;},or(){return q;},in(){return q;},order(){return q;},limit:async()=>({data:[]}),single:async()=>({data:{snapshot_location_required:false}})};
+  const db={from:table=>{tables.push(table);return q;}};
+  for(const args of [{activeHistory:true,receiptScope:'bookings'},{activeHistory:true},{receiptId:''}]){
+    tables.length=0;
+    predicates.length=0;
+    const result=await context.memberList(db,member,args);
+    assert.deepEqual(tables,['bookings']);
+    assert.ok(predicates.some(([key,value])=>key==='booking_receipts.submission_mode'&&value==='booking'));
+    assert.equal(Object.hasOwn(result,'submissions'),false);
+  }
+});
+
+
+test('AC-SNAPSHOT-SCOPES: mode, GPS check and notification have separate receipt query footprints', async () => {
+  const code=source.slice(source.indexOf('async function memberList('),source.indexOf('async function prepare('));
+  const context=vm.createContext({localTaipeiNowMs:()=>Date.now(),Date,ApiError:class extends Error {
+    constructor(status,code){super(code);this.status=status;this.code=code;}
+  }});
+  vm.runInContext(stripTypeScriptTypes(source.slice(source.indexOf('function effectiveSettlement('),source.indexOf('async function adminList('))+code),context);
+  const receiptId='BR-'+'a'.repeat(32), row={receipt_id:receiptId,status:'bound'};
+  const calls=[];
+  const tableNames=()=>calls.filter(([type])=>type==='from').map(([,name])=>name);
+  const db={from(table){
+    calls.push(['from',table]);
+    const q={};
+    for(const method of ['select','eq','in','order'])q[method]=(...args)=>{calls.push([method,table,...args]);return q;};
+    q.limit=async count=>{calls.push(['limit',table,count]);return {data:[row]};};
+    q.maybeSingle=async()=>({data:row});
+    q.single=async()=>({data:{snapshot_location_required:false}});
+    return q;
+  }};
+  const policy=await context.memberList(db,member,{receiptScope:'snapshot-policy'});
+  assert.equal(policy.snapshotLocationRequired,false);
+  assert.deepEqual(tableNames(),['booking_settings']);
+  calls.length=0;
+  const history=await context.memberList(db,member,{receiptScope:'snapshots'});
+  assert.equal(history.submissions[0].receiptId,receiptId);
+  assert.equal(history.snapshotLocationRequired,false);
+  assert.deepEqual(tableNames().sort(),['booking_receipts','booking_settings']);
+  assert.ok(calls.some(call=>call[0]==='limit'&&call[2]===10));
+  calls.length=0;
+  const linked=await context.memberList(db,member,{receiptScope:'linked-snapshot',receiptId,memberId:'forged-caller'});
+  assert.deepEqual(tableNames(),['booking_receipts']);
+  assert.equal(linked.submissions.length,1);
+  assert.ok(calls.some(([,table,col,value])=>table==='booking_receipts'&&col==='member_id'&&value===member.id));
+  assert.ok(calls.some(([,table,col,value])=>table==='booking_receipts'&&col==='receipt_id'&&value===receiptId));
+  assert.ok(!calls.some(([type])=>type==='limit'),'notification does not query the recent snapshot list');
+  calls.length=0;
+  await assert.rejects(context.memberList(db,member,{receiptScope:'bogus'}),{status:400,code:'INVALID_RECEIPT_SCOPE'});
+  await assert.rejects(context.memberList(db,member,{receiptScope:'linked-snapshot',receiptId:'bad'}),{status:400,code:'INVALID_RECEIPT_ID'});
+  assert.deepEqual(tableNames(),[]);
+});
+
+
 test('bound accessible receipt replay skips consumed benefit validation and reaches idempotent register RPC', async () => {
   const validateCode = source.slice(
     source.indexOf('async function validateAccessibleBenefits('),

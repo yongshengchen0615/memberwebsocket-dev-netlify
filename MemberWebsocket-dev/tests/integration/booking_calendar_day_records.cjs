@@ -162,7 +162,7 @@ test('snapshot date uses Taipei midnight and refresh stays scoped; identity chan
     assert.deepEqual(records(), ['after-midnight']);
     f.click('2026-10-31');
     assert.deepEqual(records(), []);
-    assert.equal(f.el('bookingSnapshotDayEmpty').hidden, false);
+    assert.equal(f.el('bookingSnapshotDayEmpty'), null);
     f.emit('booking:member-loaded', { profile: { lineUserId: 'b' } });
     assert.equal(f.el('bookingDayModal').classList.contains('hidden'), true);
     assert.deepEqual(records(), []);
@@ -226,10 +226,9 @@ test('date dialog hidden empty and holiday elements do not override the native h
     f.emit('booking:receipts-updated', { submissions: [{ receiptId: 'one', createdAt: '2026-10-30T00:00:00Z', status: 'bound' }] });
     f.emit('booking:settings-updated', { settings: { minAdvanceDays: 0 } });
     f.click('2026-10-30');
-    for (const id of ['bookingSnapshotDayEmpty', 'bookingDayHolidayDetails']) {
-      assert.equal(f.el(id).hidden, true);
-      assert.equal(f.w.getComputedStyle(f.el(id)).display, 'none', id);
-    }
+    assert.equal(f.el('bookingSnapshotDayEmpty'), null);
+    assert.equal(f.el('bookingDayHolidayDetails').hidden, true);
+    assert.equal(f.w.getComputedStyle(f.el('bookingDayHolidayDetails')).display, 'none');
   } finally { f.w.close(); }
 });
 

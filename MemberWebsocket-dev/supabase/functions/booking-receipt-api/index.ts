@@ -202,17 +202,39 @@ function localTaipeiNowMs():number{
   return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}+08:00`);
 }
 async function memberList(supabase:SupabaseClient,member:any,body:Json={}):Promise<Json>{
+  const targetId=String(body.receiptId || '').trim();
+  // Cached booking pages send a receiptId field (possibly empty). Keep that
+  // path narrow too; only older explicit QA flows with no scope/additions
+  // retain the combined response during migration.
+  const scope = body.receiptScope ?? (targetId ? "linked-snapshot"
+    : body.activeHistory===true || Object.hasOwn(body,"receiptId") ? "bookings" : "legacy");
+  if(scope==="bookings") return {bookings:await memberBookingReceiptMetadata(supabase,member,true)};
+  if(scope==="snapshot-policy") return await memberSnapshotPolicy(supabase);
+  if(scope==="linked-snapshot") return {submissions:await memberSnapshotSubmissions(supabase,member,targetId)};
+  if(scope==="snapshots"){
+    const [policy,submissions]=await Promise.all([
+      memberSnapshotPolicy(supabase),memberSnapshotSubmissions(supabase,member),
+    ]);
+    return {...policy,submissions};
+  }
+  if(scope!=="legacy"||body.receiptScope!==undefined) throw new ApiError(400,"INVALID_RECEIPT_SCOPE","收據查詢範圍不正確。");
+  const bookings=await memberBookingReceiptMetadata(supabase,member,false);
+  const submissions=await memberSnapshotSubmissions(supabase,member);
+  return {...await memberSnapshotPolicy(supabase),bookings,submissions};
+}
+async function memberBookingReceiptMetadata(supabase:SupabaseClient,member:any,activeOnly:boolean):Promise<Json[]>{
   const query=supabase.from("bookings")
     .select("id,status,updated_at,end_at,booking_date,end_time,starts_next_day,cancellation_requested_at,cancellation_reviewed_at,booking_receipts!booking_receipts_booking_id_fkey(receipt_id,status,created_at,bound_at,failure_reason)")
     .eq("member_id",member.id);
-  const result=await (body.activeHistory===true
+  const result=await (activeOnly
     ? query.eq("status","confirmed").or("cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null")
+      .eq("booking_receipts.submission_mode","booking")
     : query.in("status",["confirmed","completed"]))
     .order("booking_date",{ascending:false})
     .limit(80);
   if(result.error) throw new ApiError(500,"DATABASE_ERROR","預約收據資料暫時無法讀取。");
   const now=localTaipeiNowMs();
-  const bookings=(result.data||[]).map((row:any)=>{
+  return (result.data||[]).map((row:any)=>{
     const receipt=Array.isArray(row.booking_receipts)?row.booking_receipts.filter((item:any)=>["bound","awaiting_review","pending_upload"].includes(item.status)).sort((a:any,b:any)=>{
       const priority=(status:string)=>status==="bound"?0:status==="awaiting_review"?1:2;
       return priority(a.status)-priority(b.status)||String(b.created_at).localeCompare(String(a.created_at));
@@ -236,27 +258,35 @@ async function memberList(supabase:SupabaseClient,member:any,body:Json={}):Promi
       }:null,
     };
   });
-  const submissions=await supabase.from("booking_receipts")
+}
+async function memberSnapshotSubmissions(supabase:SupabaseClient,member:any,targetId?:string):Promise<Json[]>{
+  if(targetId!==undefined&&!/^BR-[a-f0-9]{32}$/i.test(targetId))
+    throw new ApiError(400,"INVALID_RECEIPT_ID","快照識別格式不正確。");
+  const query=supabase.from("booking_receipts")
     .select("receipt_id,booking_id,status,created_at,updated_at,failure_reason,requested_benefits,requested_booking_id,booking_completion_settlements:bookings!booking_receipts_booking_id_fkey(booking_completion_settlements(service_minutes,reward_details),booking_completion_adjustments(after_settlement,created_at,id))")
-    .eq("member_id",member.id).eq("submission_mode","accessible").in("status",["awaiting_review","bound","failed"])
-    .order("updated_at",{ascending:false}).limit(10);
-  if(submissions.error) throw new ApiError(500,"DATABASE_ERROR","收據登記狀態暫時無法讀取。");
-  const targetId=String(body.receiptId || '').trim();
+    .eq("member_id",member.id).eq("submission_mode","accessible").in("status",["awaiting_review","bound","failed"]);
+  const serialize=(r:any)=>({
+    receiptId:r.receipt_id,bookingId:r.booking_id,status:r.status,createdAt:r.created_at,updatedAt:r.updated_at,
+    dismissed:r.failure_reason==="admin-dismissed",cancelled:r.failure_reason==="member-cancelled",
+    requestedBenefits:r.requested_benefits||[],requestedBookingId:r.requested_booking_id||"",
+    settlement:effectiveSettlement(r.booking_completion_settlements),
+  });
   if(targetId){
-    if(!/^BR-[a-f0-9]{32}$/i.test(targetId))throw new ApiError(400,"INVALID_RECEIPT_ID","快照識別格式不正確。");
-    const target=await supabase.from("booking_receipts").select("receipt_id,booking_id,status,created_at,updated_at,failure_reason,requested_benefits,requested_booking_id,booking_completion_settlements:bookings!booking_receipts_booking_id_fkey(booking_completion_settlements(service_minutes,reward_details),booking_completion_adjustments(after_settlement,created_at,id))").eq("receipt_id",targetId).eq("member_id",member.id).eq("submission_mode","accessible").in("status",["awaiting_review","bound","failed"]).maybeSingle();
-    if(target.error)throw new ApiError(500,"DATABASE_ERROR","快照明細暫時無法讀取。");
-    if(!target.data)throw new ApiError(404,"RECEIPT_NOT_FOUND","找不到可查看的快照明細。");
-    if(!(submissions.data || []).some((r:any)=>r.receipt_id===targetId))submissions.data!.unshift(target.data);
+    const target=await query.eq("receipt_id",targetId).maybeSingle();
+    if(target.error) throw new ApiError(500,"DATABASE_ERROR","快照明細暫時無法讀取。");
+    if(!target.data) throw new ApiError(404,"RECEIPT_NOT_FOUND","找不到可查看的快照明細。");
+    return [serialize(target.data)];
   }
-  const settings = await supabase.from("booking_settings").select("snapshot_location_required,snapshot_locations").eq("id",1).single();
+  const submissions=await query.order("updated_at",{ascending:false}).limit(10);
+  if(submissions.error) throw new ApiError(500,"DATABASE_ERROR","收據登記狀態暫時無法讀取。");
+  return (submissions.data||[]).map(serialize);
+}
+async function memberSnapshotPolicy(supabase:SupabaseClient):Promise<Json>{
+  const settings=await supabase.from("booking_settings").select("snapshot_location_required,snapshot_locations").eq("id",1).single();
   if(settings.error) throw new ApiError(503,"SNAPSHOT_POLICY_UNAVAILABLE","目前無法確認快照定位政策，請稍後重試。");
   return {snapshotLocationRequired:settings.data.snapshot_location_required===true,
     snapshotLocations:settings.data.snapshot_location_required===true && Array.isArray(settings.data.snapshot_locations)
-      ? settings.data.snapshot_locations : [],bookings,submissions:(submissions.data||[]).map((r:any)=>({receiptId:r.receipt_id,bookingId:r.booking_id,
-    status:r.status,createdAt:r.created_at,updatedAt:r.updated_at,
-    dismissed:r.failure_reason==="admin-dismissed",cancelled:r.failure_reason==="member-cancelled",requestedBenefits:r.requested_benefits||[],requestedBookingId:r.requested_booking_id||"",
-    settlement:effectiveSettlement(r.booking_completion_settlements)}))};
+      ? settings.data.snapshot_locations : []};
 }
 async function prepare(supabase:SupabaseClient,identity:Identity,member:any,body:Json):Promise<Json>{
   const bookingId=asText(body.bookingId,80);
