@@ -538,8 +538,38 @@ test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({
 async function fillService(row,title){await row.locator('[data-field="title"]').fill(title);await row.locator('[data-field="serviceType"]').selectOption('Body');await row.locator('[data-field="durationMinutes"]').fill('45');await row.locator('[data-field="priceAmount"]').fill('350');await row.locator('[data-field="requiresCompanionService"]').check();}
 
 test('BOOKING_SERVICE — create, edit, add-on rule, price, always-open status and delete',async({page:p},info)=>{
+  info.fixture.technicians.find(t=>t.technicianId==='tech-1').allowedServiceIds=['service-1'];
   await booking(p);await click(p,'bookingAdminNewServiceButton');await fillService(p.locator('#bookingAdminCrudModal'),'QA created service');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
-  const row=p.locator('#bookingAdminServiceList .booking-admin-service-row').filter({hasText:'QA created service'});await row.getByRole('button',{name:'修改'}).click();await p.locator('[data-field="priceAmount"]').fill('500');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.services.find(s=>s.title==='QA created service')).toMatchObject({priceAmount:500,requiresCompanionService:true,isActive:true});await row.getByRole('button',{name:'刪除'}).click();await expect.poll(()=>info.fixture.services.length).toBe(2);
+  const techRow=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
+  const choices=p.locator('#bookingAdminTechnicianServices');
+  const savedService=info.fixture.services.find(s=>s.title==='QA created service');
+  const resourceReads=calls(info.fixture,'admin.booking.resources.bootstrap').length;
+  await click(p,'bookingAdminTechniciansSubtab');
+  await techRow.locator('[data-booking-admin-action="edit-technician"]').click();
+  const syncedChoice=choices.locator(`input[type="checkbox"][value="${savedService.serviceId}"]`);
+  await expect(choices.locator(`label:has(input[value="${savedService.serviceId}"])`)).toContainText('QA created service');
+  await expect(syncedChoice).toBeVisible();
+  await expect(syncedChoice).not.toBeChecked();
+  await syncedChoice.check();
+  await click(p,'bookingAdminSaveTechnicianButton');
+  await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
+  expect(info.fixture.technicians.find(t=>t.name==='QA primary').allowedServiceIds).toContain(savedService.serviceId);
+  expect(calls(info.fixture,'admin.booking.resources.bootstrap')).toHaveLength(resourceReads);
+
+  await click(p,'bookingAdminServicesSubtab');
+  const row=p.locator('#bookingAdminServiceList .booking-admin-service-row').filter({hasText:'QA created service'});
+  await row.getByRole('button',{name:'修改'}).click();
+  await p.locator('[data-field="priceAmount"]').fill('500');
+  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  expect(info.fixture.services.find(s=>s.title==='QA created service')).toMatchObject({priceAmount:500,requiresCompanionService:true,isActive:true});
+  await row.getByRole('button',{name:'刪除'}).click();
+  await expect(row).toHaveCount(0);
+  await expect.poll(()=>info.fixture.services.length).toBe(2);
+  await click(p,'bookingAdminTechniciansSubtab');
+  await techRow.locator('[data-booking-admin-action="edit-technician"]').click();
+  await expect(syncedChoice).toHaveCount(0);
+  await click(p,'bookingAdminTechnicianModalCancel');
 });
 test('BOOKING_SERVICE_BATCH — add/remove rows, persist batch, select, edit and delete',async({page:p},info)=>{
   await booking(p);await click(p,'bookingAdminBatchAddButton');await p.locator('[data-add-row]').click();await p.locator('[data-batch-row]').nth(2).getByRole('button',{name:'移除此列'}).click();await expect(p.locator('[data-batch-row]')).toHaveCount(2);

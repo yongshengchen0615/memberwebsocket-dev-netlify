@@ -5,6 +5,8 @@
     config: null,
     idToken: '',
     data: null,
+    serviceCatalog: [],
+    serviceCatalogRevision: 0,
     loading: false,
     savingSettings: false,
     savingTechnician: false,
@@ -13,6 +15,8 @@
     disablingTechnicianId: '',
     initialized: false,
   };
+
+  const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
 
   function bookingGranted() { return window.BusinessWorkspace?.allows?.('booking') !== false; }
 
@@ -69,8 +73,20 @@
     bind();
     observeBookingPanel();
     window.addEventListener('member-admin:features-updated', () => {
-      if (!bookingGranted()) { state.data = null; return; }
+      if (!bookingGranted()) {
+        state.data = null;
+        state.serviceCatalogRevision += 1;
+        updateTechnicianServiceCatalog([]);
+        return;
+      }
       if (state.idToken && !state.loading) void refresh(false);
+    });
+    // The booking panel already rereads the catalog after a successful save.
+    // Reuse it rather than waiting for a separate resources reload/tab change.
+    window.addEventListener('member-admin:booking-services-updated', (event) => {
+      if (!bookingGranted() || !Array.isArray(event.detail?.services)) return;
+      state.serviceCatalogRevision += 1;
+      updateTechnicianServiceCatalog(event.detail.services.filter(service => service?.isActive === true));
     });
     boot();
     return true;
@@ -305,16 +321,22 @@
     if (!bookingGranted()) { state.data = null; return; }
     if (state.loading) return;
     state.loading = true;
+    const catalogRevision = state.serviceCatalogRevision;
+    const scopeGeneration = window.BusinessContext?.generation;
     const button = document.getElementById('bookingAdminResourceRefreshButton');
     if (button) { button.disabled = true; button.textContent = '更新中…'; }
     try {
       const data = await request('admin.booking.resources.bootstrap');
+      if (scopeGeneration !== window.BusinessContext?.generation) return;
       if (!bookingGranted()) { state.data = null; return; }
       state.data = {
         settings: data.settings || {},
         technicians: Array.isArray(data.technicians) ? data.technicians : [],
-        services: Array.isArray(data.services) ? data.services : [],
       };
+      // A pre-save resource response can arrive after the newer catalog event.
+      if (catalogRevision === state.serviceCatalogRevision && Array.isArray(data.services)) {
+        updateTechnicianServiceCatalog(data.services);
+      }
       document.getElementById(ids.maxPartySize).value = String(Number(state.data.settings.maxPartySize) || 1);
       document.getElementById(ids.requirePrimaryTechnician).checked = state.data.settings.requirePrimaryTechnician !== false;
       renderRequirementHint();
@@ -659,11 +681,28 @@
     showTechnicianModal();
   }
 
+  function updateTechnicianServiceCatalog(services) {
+    const next = services.filter(service => service?.serviceId && service.serviceId !== STORE_SERVICE_ID)
+      .map(({serviceId, title, serviceType}) => ({serviceId, title, serviceType}));
+    if (JSON.stringify(next) === JSON.stringify(state.serviceCatalog)) return;
+    state.serviceCatalog = next;
+    const modal = document.getElementById(ids.technicianModal);
+    const root = document.getElementById(ids.technicianServices);
+    if (!root || !modal || modal.classList.contains('hidden')) return;
+
+    const inputs = [...root.querySelectorAll('input[type="checkbox"]')];
+    const focused = inputs.includes(document.activeElement) ? document.activeElement.value : null;
+    // Keep the unsaved checkboxes and other editor fields; a new item is never
+    // automatically assigned to a technician who is already being edited.
+    renderTechnicianServiceChoices(inputs.filter(input => input.checked).map(input => input.value));
+    if (focused) [...root.querySelectorAll('input[type="checkbox"]')].find(input => input.value === focused)?.focus();
+  }
+
   function renderTechnicianServiceChoices(selectedIds) {
     const root = document.getElementById(ids.technicianServices);
     if (!root) return;
     root.replaceChildren();
-    const services = state.data?.services || [];
+    const services = state.serviceCatalog;
     if (!services.length) {
       const note = document.createElement('small');
       note.textContent = '目前沒有開放的預約項目，請先到「預約項目」設定。';
