@@ -22,7 +22,8 @@ async function setup(page,{merchant=false}={}){
  await page.route('https://fixture.supabase.co/**',async route=>{
   const input=route.request().postDataJSON();calls.push(input);
   if(hold)await new Promise(resolve=>release.push(resolve));
-  const data=input.action==='platform.bootstrap'?{tenants:[],applications:[],features,profile:{displayName:'Root'}}
+  const data=input.action==='platform.admin-login.public'?{adminLiffId:'2010791619-admin',version:1}
+   :input.action==='platform.bootstrap'?{tenants:[],applications:[],features,profile:{displayName:'Root'}}
    :input.action==='platform.qualification.list'?{qualifications:[]}
    :input.action==='platform.qualification.bootstrap'?{qualification:{id:'q-1',status:'approved',version:1,displayName:'Admin'}}
    :{applications:[]};
