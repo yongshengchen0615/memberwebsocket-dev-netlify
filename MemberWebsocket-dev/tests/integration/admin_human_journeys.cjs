@@ -105,7 +105,7 @@ nodeTest('admin human journeys — DOM integration, not Chromium evidence',async
     for(const [index,row]of cases.entries()){
       if(process.env.ADMIN_JOURNEY_FILTER&&!new RegExp(process.env.ADMIN_JOURNEY_FILTER).test(row.title))continue;
       await t.test(row.title,async()=>{
-        const page=new Page();const info={testId:'dom-'+index,attach:async()=>{},setTimeout(){}};
+        const page=new Page();const info={testId:'dom-'+index,title:row.title,attach:async()=>{},setTimeout(){}};
         try{for(const fn of beforeEach)await fn({page},info);await row.fn({page},info);for(const fn of afterEach)await fn({page},info);}
         catch(e){console.error(row.title,e.message,info.browserErrors,info.fixture?.unexpected, page.dom?.window.document.getElementById('errorMessage')?.textContent);throw e;}finally{await page.close();}
       });
