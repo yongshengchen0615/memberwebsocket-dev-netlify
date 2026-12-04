@@ -117,7 +117,7 @@ test('AC-FD-BATCH-001..006: real SQL batch is atomic on stale staff, idempotent 
  }finally{await h.db.close();}
 });
 
-test('AC-FD-OP-001: approved operators can open and manage only a doubly granted frontdesk; SQL fences revocation',async()=>{
+test('AC-FD-OP-001: approved operators can open and manage only a doubly granted frontdesk; SQL fences revocation',{timeout:60000},async t=>{
  const h=await fixture({beforeWebhookMigration:true});
  try{
   const migration=name=>h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
@@ -195,11 +195,27 @@ test('AC-FD-OP-001: approved operators can open and manage only a doubly granted
     :handler(new Request(url,{method:options.method,body:options.body,headers:{Origin:'https://allowed.test'}}));
    // Mount the same editor used on the real page, not a fake access result.
    w.eval(src('admin/frontdesk-settings.js'));
-   w.eval(src('admin/frontdesk-settings/frontdesk-settings-page.js'));
    const section=w.document.getElementById('frontdeskPageContent');
-   for(let i=0;i<80 && section.hidden;i++)await new Promise(r=>setTimeout(r,10));
-   assert.equal(section.hidden,false,w.document.getElementById('frontdeskPageStatus').textContent);
-   assert.ok(w.document.querySelector('[data-frontdesk-settings]'),'the authorized editor mounted');
+   const gate=w.document.getElementById('frontdeskPageGate');
+   const status=w.document.getElementById('frontdeskPageStatus');
+   const root=w.document.getElementById('frontdeskSettingsRoot');
+   let observer, onAbort;
+   const settled=new Promise((resolve,reject)=>{
+    // Finish only when the real page exposes a usable editor or shows denial.
+    observer=new w.MutationObserver(()=>{
+     if((!section.hidden&&root.querySelector('[data-frontdesk-settings]')) || !gate.hidden)resolve();
+    });
+    observer.observe(w.document.getElementById('frontdeskSettingsPage'),
+     {attributes:true,attributeFilter:['hidden'],childList:true,subtree:true});
+    onAbort=()=>reject(t.signal.reason);
+    t.signal.addEventListener('abort',onAbort,{once:true});
+   });
+   try{
+    w.eval(src('admin/frontdesk-settings/frontdesk-settings-page.js'));
+    await settled;
+    assert.equal(section.hidden,false,status.textContent);
+    assert.ok(root.querySelector('[data-frontdesk-settings]'),'the authorized editor mounted');
+   }finally{observer.disconnect();t.signal.removeEventListener('abort',onAbort);}
   }finally{page.window.dispatchEvent(new page.window.Event('pagehide'));page.window.close();}
   const get=await call('platform.frontdesk.get');assert.equal(get.status,200,JSON.stringify(get));
   const save={expectedVersion:get.body.data.version,requestId:crypto.randomUUID(),preferences:{pageTitle:'合成櫃檯'}};
