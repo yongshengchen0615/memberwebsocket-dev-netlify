@@ -1,3 +1,4 @@
+import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
@@ -335,7 +336,8 @@ async function memberDayHistory(s: SupabaseClient, m: any, body: Json) {
   if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
     throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
   }
-  const br = await s.from("bookings").select("id").eq("member_id",m.id).eq("booking_date", date)
+  const query = s.from("bookings").select("id").eq("member_id",m.id).eq("booking_date", date);
+  const br = await (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("start_time",{ascending:false}).order("id",{ascending:false}).limit(101);
   if (br.error) throw mapDbError(br.error);
   const rows = br.data || [];
@@ -346,9 +348,12 @@ async function memberDayHistory(s: SupabaseClient, m: any, body: Json) {
 
 async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const settingsOnly = body.view === "date-first";
+  const query = settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id);
+  const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
+    .order("created_at",{ascending:false}).limit(50);
   const [cfg,techs,br,typesResult] = await Promise.all([
     settings(s), activeTechs(s),
-    settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id).order("created_at",{ascending:false}).limit(50),
+    recent,
     s.from("booking_service_types").select("name,female_requires_female_technician"),
   ]);
   if (br?.error) throw mapDbError(br.error); if (typesResult.error) throw mapDbError(typesResult.error);

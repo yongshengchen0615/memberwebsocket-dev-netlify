@@ -48,7 +48,7 @@
         : payload.view === 'date-first' ? { view: payload.view } : {};
       const [base, group] = await Promise.all([
         originalRequest(config, clientType, idToken, action, payload),
-        groupRequest('user.booking.group.bootstrap', groupView),
+        groupRequest('user.booking.group.bootstrap', payload.activeHistory === true ? {...groupView,activeHistory:true} : groupView),
       ]);
       assertScope?.();
       if (payload.view === 'day-history') {

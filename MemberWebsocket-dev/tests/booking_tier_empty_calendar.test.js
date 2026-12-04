@@ -54,6 +54,7 @@ function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[]
     return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier,minOnlineBookingDays:tierMin},error:null});
   }};
   const fn=vm.runInNewContext(nextMonthHelper+'\n'+implementation+'\nloadCalendar',{
+    activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,
     ApiError,addDays,taipeiDate:()=> '2026-11-29',currentBusinessDate:()=> '2026-11-29',
     ...limits,Intl,Date,Map,Number,String,Array,Promise
   });

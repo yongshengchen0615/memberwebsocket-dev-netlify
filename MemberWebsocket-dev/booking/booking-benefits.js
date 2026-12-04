@@ -289,13 +289,10 @@
 
   function updateReadyMessage(cardCount) {
     if (!cardCount) {
-      state('empty', '目前沒有符合本次預約的可用優惠，仍可正常預約。');
+      state('empty', '本次沒有可用優惠。');
       return;
     }
-    const count = selectionPayload().length;
-    state('ready', count
-      ? `已選擇 ${count} 張票券；服務完成時由管理端重新驗證並核銷。`
-      : `目前有 ${cardCount} 項符合本次預約的優惠，可直接勾選。`);
+    state('ready', '');
   }
 
   function render(items = renderedItems) {
@@ -306,7 +303,7 @@
       const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
-        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「本次可使用優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
+        ? '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於「選擇優惠」視窗勾選「' + String(owned.title || '票卷') + '」，再確認送出預約。實際核銷將於服務完成時由後端再次驗證。'
         : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));
@@ -343,10 +340,7 @@
       const groupTitle = document.createElement('h3');
       groupTitle.className = 'booking-benefit-group-title';
       groupTitle.textContent = kinds[kind];
-      const groupCount = document.createElement('span');
-      groupCount.className = 'booking-benefit-group-count';
-      groupCount.textContent = String(groupItems.length) + ' 項';
-      heading.append(groupTitle, groupCount);
+      heading.append(groupTitle);
 
       const grid = document.createElement('div');
       grid.className = 'booking-benefit-group-grid';

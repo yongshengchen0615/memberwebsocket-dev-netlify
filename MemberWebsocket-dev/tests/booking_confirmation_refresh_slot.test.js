@@ -91,6 +91,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     schedulePriceRefresh: noop, syncServerClock: noop, pruneSelections: noop,
     renderMemberProfile: noop, renderBookingRestriction: noop, renderSettings: noop,
     renderServices: noop, renderBookings: noop, renderSlots: undefined,
+    isActiveBooking: row => ['pending','confirmed'].includes(row.status),
     applySelectionConstraints() {
       state.selectedSlot = null;
       els.slotGrid.replaceChildren();

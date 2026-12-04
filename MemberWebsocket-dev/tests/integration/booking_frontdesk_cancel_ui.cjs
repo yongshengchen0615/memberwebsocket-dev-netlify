@@ -32,7 +32,10 @@ for (const mode of ['direct', 'approval']) {
     w.fetch = async (_url, init) => {
       const body = JSON.parse(init.body);
       calls.push(body);
-      if (body.action === 'user.booking.bootstrap') return new Response(JSON.stringify({ ok: true, data: structuredClone(data) }));
+      if (body.action === 'user.booking.bootstrap') {
+        assert.equal(body.activeHistory,true);
+        return new Response(JSON.stringify({ ok: true, data: { ...structuredClone(data), cancellationMode:mode } }));
+      }
       if (body.action === 'user.booking.slots') return new Response(JSON.stringify({ ok: true, data: { slots: [] } }));
       if (body.action === 'member.list') return new Response(JSON.stringify({
         ok: true, data: { cancellationMode: mode,
@@ -73,6 +76,8 @@ for (const mode of ['direct', 'approval']) {
       button.click();
       await tick(); await tick();
       assert.equal(calls.filter(c => c.action === 'member.request').length, 1);
+      assert.equal(calls.filter(c => c.action === 'member.list').length, 0, 'bootstrap supplies the mode without loading cancellation records');
+      assert.equal(calls.filter(c => c.action === 'user.booking.bootstrap').length, 1, 'acknowledged cancellation does not reload the inactive booking');
       assert.equal(calls.find(c => c.action === 'member.request').bookingId, bookingId);
       assert.equal(w.document.querySelector('#bookingList .booking-item'), null);
       const notice = w.document.getElementById('bookingManagementStatus');

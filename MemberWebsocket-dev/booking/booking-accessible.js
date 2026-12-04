@@ -47,6 +47,10 @@
 
   function setMode(value) {
     enabled = Boolean(value);
+    historyDate = '';
+    const history = el('bookingSnapshotHistory');
+    const host = enabled ? el('bookingAccessiblePanel') : el('bookingDayModal')?.querySelector('.booking-day-records');
+    if (history && host && history.parentElement !== host) host.append(history);
     document.body.classList.toggle('booking-accessible-mode', enabled);
     el('bookingAccessiblePanel')?.classList.toggle('hidden', !enabled);
     const toggle = el('bookingAccessibleToggle');
@@ -57,11 +61,13 @@
     }
     if (enabled) {
       renderLocationState({ status: 'checking' });
-      // Check the administrator policy before accessing device geolocation.
-      void window.BookingReceipts?.beginSnapshotMode?.().catch(() => {});
+      if (el('bookingAccessibleStatus')) el('bookingAccessibleStatus').textContent = '正在載入收據狀態…';
+      historySubmissions = [];
+      if (history) { history.replaceChildren(); history.hidden = true; }
+      // One explicitly scoped read loads history and the GPS policy together.
+      void window.BookingReceipts?.beginSnapshotMode?.({ includeHistory: true }).catch(() => {});
       window.BookingBenefits?.syncNow?.(false);
       renderTickets(window.BookingBenefits?.getItems?.() || []);
-      void window.BookingReceipts?.refresh?.();
     } else {
       window.BookingReceipts?.endSnapshotMode?.();
       renderLocationState();
@@ -191,10 +197,8 @@
     const focusedReceiptId = focused?.matches('summary')
       ? focused.closest('details')?.dataset.receiptId : '';
     historySubmissions = Array.isArray(submissions) ? submissions : [];
-    const rows = historyDate ? historySubmissions.filter(row => snapshotDate(row.createdAt) === historyDate) : historySubmissions;
+    const rows = !enabled && historyDate ? historySubmissions.filter(row => snapshotDate(row.createdAt) === historyDate) : historySubmissions;
     host.hidden = !rows.length;
-    const empty = el('bookingSnapshotDayEmpty');
-    if (empty) empty.hidden = rows.length > 0;
     host.replaceChildren();
     if (!rows.length) {
       window.dispatchEvent(new CustomEvent('booking:snapshot-history-rendered'));
@@ -206,7 +210,7 @@
     heading.id = 'snapshotHistoryTitle';
     host.setAttribute('aria-labelledby', heading.id);
     const groups = new Map(SNAPSHOT_HISTORY_GROUPS.map(group => [group.key, []]));
-    const requestedId = new URLSearchParams(window.location.search).get('receiptId');
+    const requestedId = !enabled && new URLSearchParams(window.location.search).get('receiptId');
     let targetDetails = null;
 
     for (const row of rows) {
@@ -326,7 +330,7 @@
       cancel.addEventListener('click', async () => {
         if (!window.confirm(ticketFeaturesEnabled()?'撤回這次收據與票券登記？尚未核准的票券不會核銷。':'撤回這次收據登記？')) return;
         cancel.disabled=true;
-        try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh(); }
+        try { const session=window.BookingSystem.getSession(); await window.BookingSystem.request(session.config,'booking',session.idToken,'user.booking.receipt.cancel',{receiptId:latest.receiptId,expectedUpdatedAt:latest.updatedAt}); await window.BookingReceipts.refresh({afterWrite:true}); }
         catch(error) {status.textContent=error?.message||'無法撤回，請重新整理後確認狀態。';}
       });
       status.append(cancel);
@@ -373,6 +377,7 @@
     lastScrolledSnapshotId = '';
     historyDate = '';
     historySubmissions = [];
+    lastChatFeedback = null;
     const history = el('bookingSnapshotHistory');
     if (history) {
       history.replaceChildren();
@@ -383,6 +388,8 @@
     // Snapshot is an assisted, opt-in workflow. Always show the calendar on entry.
     setMode(false);
   });
+  window.addEventListener('member:access-ended', () => { lastChatFeedback = null; setMode(false); });
+  window.addEventListener('pagehide', () => { if (enabled) setMode(false); });
   window.addEventListener('booking:benefits-loaded', event => renderTickets(event.detail?.items));
   window.addEventListener('business:features-changed',()=>{
     renderLocationState(lastLocationState);renderStatus(historySubmissions);

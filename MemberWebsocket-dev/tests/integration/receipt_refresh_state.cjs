@@ -67,18 +67,18 @@ test('switching identity discards an old receipt response and permits a new read
   const published = [];
   f.w.addEventListener('booking:receipts-updated', event => published.push(event.detail.submissions));
   try {
-    const first = f.w.BookingReceipts.refresh();
+    const first = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession({ config: {}, idToken: 'fixture-b' });
     f.member('member-b');
-    const second = f.w.BookingReceipts.refresh();
+    const second = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     assert.equal(deferred.length, 2, 'old pending request must not block the new identity');
     deferred[0].resolve({ submissions: pendingRows });
     await first;
     assert.ok(published.every(rows => rows.length === 0), 'old member receipts must never be published');
-    await f.w.BookingReceipts.refresh();
+    const active = f.w.BookingReceipts.refresh();
     assert.equal(deferred.length, 2, 'old finally must not release the new request lock');
-    deferred[1].resolve({ submissions: [{ receiptId: 'receipt-b', status: 'bound' }] });
-    await second;
+    deferred[1].resolve({ snapshotLocationRequired:false, submissions: [{ receiptId: 'receipt-b', status: 'bound' }] });
+    await Promise.all([second,active]);
     assert.equal(f.w.document.querySelectorAll('#bookingSnapshotHistory details').length, 1);
     assert.equal(f.w.document.querySelector('#bookingSnapshotHistory details').dataset.receiptId, 'receipt-b');
   } finally { f.dom.window.close(); }
@@ -95,7 +95,7 @@ test('access termination clears receipt controls and rejects late responses', as
     const control = f.w.document.createElement('button');
     control.dataset.bookingReceiptControl = '1';
     f.w.document.getElementById('bookingList').append(control);
-    const read = f.w.BookingReceipts.refresh();
+    const read = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession(null);
     f.emit('member:access-ended', { code: 'SESSION_REVOKED' });
     assert.equal(f.w.document.querySelectorAll('[data-booking-receipt-control]').length, 0);
@@ -112,7 +112,7 @@ test('an obsolete receipt failure does not replace the new identity status', asy
   let errors = 0;
   f.w.addEventListener('booking:receipt-load-error', () => { errors += 1; });
   try {
-    const read = f.w.BookingReceipts.refresh();
+    const read = f.w.BookingReceipts.beginSnapshotMode({includeHistory:true});
     f.setSession({ config: {}, idToken: 'fixture-b' });
     f.member('member-b');
     reject(new Error('old request failed'));
@@ -129,7 +129,8 @@ test('refreshing the same member does not clear current receipts or duplicate an
     f.render(pendingRows);
     const read = f.w.BookingReceipts.refresh();
     f.member('member-a');
-    await f.w.BookingReceipts.refresh();
+    const duplicate = f.w.BookingReceipts.refresh();
+    assert.equal(duplicate, read, 'an overlapping request reuses the existing promise');
     assert.equal(calls, 1);
     assert.equal(f.w.document.querySelectorAll('#bookingSnapshotHistory details').length, 1);
     resolve({ submissions: pendingRows });

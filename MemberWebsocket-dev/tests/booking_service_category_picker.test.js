@@ -102,7 +102,7 @@ test('AC-004: Escape collapses the category and restores trigger focus', () => {
   assert.equal(stopped, true);
 });
 
-test('AC-005: catalog-only enhancement is wired to both booking renderers with bounded mobile choices', () => {
+test('AC-005: catalog-only enhancement is wired to both booking renderers with mobile choices flowing in the form', () => {
   const app = fs.readFileSync(path.join(bookingDir, 'app.js'), 'utf8');
   const group = fs.readFileSync(path.join(bookingDir, 'group-booking.js'), 'utf8');
   const html = fs.readFileSync(path.join(bookingDir, 'index.html'), 'utf8');
@@ -111,7 +111,9 @@ test('AC-005: catalog-only enhancement is wired to both booking renderers with b
   assert.match(group, /BookingServiceCategoryPicker\?\.enhance\(choices, index\)/);
   assert.match(app, /if \(listClass === 'service-picker'\)/);
   assert.match(group, /if \(listClass === 'service-picker'\)/);
-  assert.match(css, /max-height:\s*min\(42dvh, 340px\)/);
+  const openRule = css.match(/\[data-service-category-open="true"\] > \.service-picker\s*\{([^}]+)\}/)?.[1] || '';
+  assert.match(openRule, /display:\s*grid/);
+  assert.doesNotMatch(openRule, /max-height|overflow-y|overscroll-behavior|-webkit-overflow-scrolling/);
   const helperAt = html.indexOf('service-category-picker.js?v=');
   assert.ok(helperAt >= 0 && helperAt < html.indexOf('group-booking.js?v='));
   assert.ok(helperAt < html.indexOf('./app.js?v='));

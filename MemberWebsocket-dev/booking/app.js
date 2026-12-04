@@ -49,7 +49,7 @@
       'memberName', 'memberProfileName', 'memberCode', 'memberTier', 'workHoursBadge',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
       'bookingDate', 'slotHint', 'slotGrid', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
-      'bookingList', 'bookingEmpty', 'bookingLinkedRecord', 'bookingLinkedRecordContent', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
+      'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
       'useBookingBenefitsButton', 'skipBookingBenefitsButton', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus'
@@ -234,8 +234,8 @@
     // Existing QA probes observe a booking by ID without opening the day; preserve their test-session contract.
     const qa = window.TestModeClient?.getSessionToken?.();
     return !query.has('bookingId') && !query.has('receiptId') && !qa
-      ? { bookingId, view: 'date-first' }
-      : { bookingId };
+      ? { bookingId, view: 'date-first', activeHistory: true }
+      : { bookingId, activeHistory: true };
   }
 
   function resetDayHistory() {
@@ -264,14 +264,14 @@
     renderBookings({recordsOnly: true});
     Promise.resolve()
       .then(() => window.BookingSystem.request(state.config, 'member', request.idToken,
-        'user.booking.bootstrap', {view: 'day-history', bookingDate: date}))
+        'user.booking.bootstrap', {view: 'day-history', bookingDate: date, activeHistory: true}))
       .then(result => {
         if (!isCurrent()) return;
         if (result?.historyDate !== date || !Array.isArray(result.bookings) ||
           result.bookings.some(booking => booking?.bookingDate !== date)) {
           throw new Error('回傳的預約紀錄與選取日期不符。');
         }
-        state.data.bookings = result.bookings;
+        state.data.bookings = result.bookings.filter(isActiveBooking);
         state.data.cancellationMode = result.cancellationMode || 'unavailable';
         state.historyLoadedDate = date;
         state.startupTiming?.('首筆當日紀錄回應');
@@ -314,6 +314,7 @@
       const openDayCancellationMode = state.data.cancellationMode;
       if (!reuseOpenDay && state.data?.historyMode === 'by-date') resetDayHistory();
       state.data = bookingData || state.data;
+      if (Array.isArray(state.data.bookings)) state.data.bookings = state.data.bookings.filter(isActiveBooking);
       if (openDayRows) {
         state.data.bookings = openDayRows;
         state.data.cancellationMode = openDayCancellationMode;
@@ -963,10 +964,7 @@
     const selectedCount = (window.BookingBenefits?.selectionPayload?.() || []).length;
     const hasSelectedBenefits = selectedCount > 0;
     if (els.bookingBenefitSelectionStatus) {
-      els.bookingBenefitSelectionStatus.textContent = hasSelectedBenefits
-        ? `已選 ${selectedCount} 張優惠票券；若選擇不使用優惠，本次將不套用已勾選的票券。`
-        : '尚未選擇優惠；可以直接不使用優惠送出預約。';
-      els.bookingBenefitSelectionStatus.dataset.hasSelection = String(hasSelectedBenefits);
+      els.bookingBenefitSelectionStatus.textContent = hasSelectedBenefits ? `已選 ${selectedCount} 張優惠票券` : '';
     }
     els.useBookingBenefitsButton.disabled = state.submitting || !hasSelectedBenefits;
     els.skipBookingBenefitsButton.disabled = state.submitting;
@@ -1292,21 +1290,14 @@
       ? allBookings.filter(booking => booking.bookingDate === state.historyDate) : allBookings;
     const bookings = dayRecords.filter(isActiveBooking);
     const requestedBooking = new URLSearchParams(window.location.search).get('bookingId');
-    // Preserve the member's exact notification link without putting past or
-    // cancelled records back into the regular management list.
-    const linkedRecord = requestedBooking
-      ? dayRecords.find(booking => String(booking.bookingId) === requestedBooking && !isActiveBooking(booking))
-      : null;
     els.bookingList.replaceChildren();
-    els.bookingLinkedRecordContent?.replaceChildren();
-    if (els.bookingLinkedRecord) els.bookingLinkedRecord.hidden = !linkedRecord;
     els.bookingList.setAttribute('aria-busy', busy ? 'true' : 'false');
     els.bookingEmpty.classList.toggle('hidden', bookings.length > 0 || failed || busy);
     if (els.bookingHistoryState) els.bookingHistoryState.hidden = !busy && !failed;
     if (els.bookingHistoryStatus) els.bookingHistoryStatus.textContent = failed ? state.historyFailure : busy ? '正在載入當日預約紀錄…' : '';
     if (els.retryBookingHistoryButton) els.retryBookingHistoryButton.hidden = !failed;
 
-    for (const booking of linkedRecord ? [...bookings, linkedRecord] : bookings) {
+    for (const booking of bookings) {
       const item = document.createElement('article');
       const statusKey = bookingDisplayStatus(booking);
       item.className = `booking-item member-booking-format-card status-${statusKey}`;
@@ -1422,8 +1413,7 @@
         }
       }
 
-      if (booking === linkedRecord) els.bookingLinkedRecordContent?.appendChild(item);
-      else els.bookingList.appendChild(item);
+      els.bookingList.appendChild(item);
     }
 
     if (!awaitingHistory && (!state.historyOpen || state.data?.historyMode !== 'by-date' || bookings.length > 0)) {
@@ -1572,10 +1562,10 @@
       ? '正在取消預約並更新時段…' : '正在送出取消申請並更新預約…');
     try {
       const result = await window.BookingSystem.request(state.config, 'member', state.idToken, 'user.booking.cancel', {
-        bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt,
+        bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, activeHistory: true,
       });
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
-      state.data.bookings = [result.booking, ...(state.data.bookings || []).filter(item => item.bookingId !== result.booking.bookingId)];
+      state.data.bookings = (state.data.bookings || []).filter(item => item.bookingId !== booking.bookingId);
       renderBookings();
       window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       const message = result.directCancelled === true

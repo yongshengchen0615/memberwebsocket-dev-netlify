@@ -5,10 +5,10 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false}={}){
- const hold=gate(),historyHold=gate(),sdkHold=gate(),calls=[],requests=[],sdkRequests=[];
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false}={}){
+ const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
- const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15';
+ const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  await page.route(fixtureSite+'/**',route=>{
   const p=new URL(route.request().url()).pathname;
   if(p.endsWith('config.json'))return route.fulfill({json:config});
@@ -35,7 +35,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       return r.fulfill({status:503,json:{ok:false,error:{code:'DATABASE_ERROR'}}});
      }
      if(input.bookingDate===open)await historyHold.wait;
-     data={historyDate:input.bookingDate,bookings:input.bookingDate===open?[{
+     data={historyDate:input.bookingDate,cancellationMode:'approval',bookings:input.bookingDate===open?[{
       bookingId:'old-day',bookingDate:open,status:'confirmed',startTime:'13:00',endTime:'14:00',
       totalDurationMinutes:60,totalAmount:0,items:[],
      },{
@@ -43,7 +43,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       totalDurationMinutes:60,totalAmount:0,items:[],
      }]:[]};
     }else{
-     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[]};
+     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[],cancellationMode:'approval'};
      if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
     }
    }
@@ -53,7 +53,16 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
   };
   if(input.action==='member.list')data={requests:[],cancellationMode:'approval'};
-  if(input.action==='user.booking.receipt.list')data={snapshotLocationRequired:false,receipts:[]};
+  if(input.action==='user.booking.receipt.list'){
+    const target='BR-'+'1'.repeat(32), unrelated='BR-'+'2'.repeat(32);
+    const rows=[
+      {receiptId:target,status:'awaiting_review',createdAt:open+'T04:00:00Z',requestedBenefits:[{title:'連結收據票券'}]},
+      {receiptId:unrelated,status:'bound',createdAt:open+'T05:00:00Z',requestedBenefits:[{title:'不應出現在通知中的其他票券'}]},
+    ];
+    if(input.receiptScope==='snapshots'&&holdSnapshotHistory) await snapshotHold.wait;
+    // Deliberately return unrelated history in the fixture to exercise client-side narrowing too.
+    data={snapshotLocationRequired:false,bookings:[],submissions:rows};
+  }
   if(input.action==='user.booking.calendar'){
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
    data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
@@ -63,7 +72,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,sdkRequests,calls,requests,closed,open};
+ return {hold,historyHold,sdkHold,snapshotHold,sdkRequests,calls,requests,closed,open,secondOpen};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -114,11 +123,11 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   await page.locator('#closeBookingDayButton').click();
   await expect(page.locator('#calendarGrid [data-date="'+h.closed+'"]')).toHaveCount(0);
-  await page.locator('#bookingRecordDateDisclosure > summary').click();
-  await page.locator('#bookingRecordDateList [data-record-date="'+h.closed+'"]').click();
+  await expect(page.locator('#bookingRecordDateDisclosure')).toHaveCount(0);
+  await page.locator('#calendarGrid [data-date="'+h.secondOpen+'"]').click();
   await expect(page.locator('#bookingEmpty')).toBeVisible();
   h.historyHold.release();
-  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.closed]);
+  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.secondOpen]);
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveCount(0);
   await page.locator('#closeBookingDayButton').click();
   await firstDay.click();
@@ -126,7 +135,8 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveAttribute('data-participant-details','1');
   await expect(page.locator('#bookingList [data-booking-id="completed-day"]')).toHaveCount(0);
   expect(h.requests.filter(r=>r.action==='user.booking.group.bootstrap'&&r.view==='date-first')).toHaveLength(1);
-  expect(h.requests.filter(r=>r.action==='member.list').every(r=>r.view==='day-history')).toBe(true);
+  expect(h.requests.filter(r=>r.action==='member.list')).toHaveLength(0);
+  expect(h.requests.filter(r=>r.action==='user.booking.bootstrap'||r.action==='user.booking.group.bootstrap').every(r=>r.activeHistory===true)).toBe(true);
   await expect(page.locator('#bookingEmpty')).toBeHidden();
   expect(h.calls).not.toContain('user.booking.slots');
  }finally{h.hold.release();h.historyHold.release();}
@@ -185,4 +195,54 @@ test('the third-party Storage SDK cannot delay booking dates and is only request
   await page.locator('#bookingAccessibleToggle').click();
   expect(h.sdkRequests).toHaveLength(1);
  }finally{h.hold.release();h.sdkHold.release();}
+});
+
+
+test('AC-SNAPSHOT-DEFER: normal booking does not request standalone receipts and snapshot mode reads once on demand',async({page})=>{
+  const h=await fixture(page,{holdSnapshotHistory:true});
+  const reads=()=>h.requests.filter(x=>x.action==='user.booking.receipt.list');
+  const host=page.locator('#bookingSnapshotHistory');
+  const toggle=page.locator('#bookingAccessibleToggle');
+  try {
+    h.hold.release();
+    await expect(page.locator('#bookingView')).toBeVisible();
+    await expect.poll(()=>reads().map(r=>r.receiptScope)).toEqual(['bookings']);
+    await page.locator('[data-date="'+h.open+'"]').click();
+    await expect(page.locator('#bookingDayModal')).toBeVisible();
+    await expect(host).toBeHidden();
+    await expect(host.locator('[data-receipt-id]')).toHaveCount(0);
+    await expect(page.getByText('當天沒有快照紀錄')).toHaveCount(0);
+    await page.locator('#closeBookingDayButton').click();
+    await toggle.click();
+    await expect.poll(()=>reads().map(r=>r.receiptScope)).toEqual(['bookings','snapshots']);
+    await toggle.click();
+    h.snapshotHold.release();
+    await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+    await expect(host.locator('[data-receipt-id]')).toHaveCount(0);
+    expect(reads().map(r=>r.receiptScope)).toEqual(['bookings','snapshots']);
+    await toggle.click();
+    await expect(page.locator('#bookingAccessiblePanel #bookingSnapshotHistory')).toBeVisible();
+    await expect(host.locator('[data-receipt-id]')).toHaveCount(2);
+    expect(reads().map(r=>r.receiptScope)).toEqual(['bookings','snapshots','snapshots']);
+    await expect(page.locator('#bookingAccessibleUpload')).toBeEnabled();
+    await toggle.click();
+    await expect(page.locator('#bookingDayModal #bookingSnapshotHistory')).toBeHidden();
+    await expect(host.locator('[data-receipt-id]')).toHaveCount(0);
+    expect(reads().map(r=>r.receiptScope)).toEqual(['bookings','snapshots','snapshots']);
+  }finally{h.snapshotHold.release();h.hold.release();}
+});
+
+test('AC-SNAPSHOT-LINK: explicit receipt notification requests and renders only its authorized record',async({page})=>{
+  const target='BR-'+'1'.repeat(32);
+  const h=await fixture(page,{querySuffix:'&receiptId='+target});
+  try {
+    h.hold.release();
+    await expect(page.locator('#bookingDayModal')).toBeVisible();
+    const host=page.locator('#bookingDayModal #bookingSnapshotHistory');
+    await expect(host).toBeVisible();
+    await expect(host.locator('details[data-receipt-id]')).toHaveCount(1);
+    await expect(host.locator('details[data-receipt-id="'+target+'"]')).toHaveAttribute('open','');
+    expect(h.requests.filter(x=>x.action==='user.booking.receipt.list').map(r=>[r.receiptScope,r.receiptId]))
+      .toEqual([['linked-snapshot',target]]);
+  }finally{h.hold.release();}
 });

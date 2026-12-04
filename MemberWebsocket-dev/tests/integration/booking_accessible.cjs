@@ -13,7 +13,8 @@ test('accessible mode is opt-in beside user name, exposes tickets and preserves 
   const w = dom.window;
   try {
     let opens=0,refreshes=0;
-    w.BookingReceipts={openAccessible:()=>opens++,refresh:()=>refreshes++,beginSnapshotMode:async()=>{w.dispatchEvent(new w.CustomEvent('booking:snapshot-location-state',{detail:{status:'ready'}}));},endSnapshotMode:()=>{}};
+    const entries=[];
+    w.BookingReceipts={openAccessible:()=>opens++,refresh:()=>refreshes++,beginSnapshotMode:async({includeHistory}={})=>{entries.push(includeHistory);w.dispatchEvent(new w.CustomEvent('booking:snapshot-location-state',{detail:{status:'ready'}}));},endSnapshotMode:()=>{}};
     w.BookingBenefits={getItems:()=>[],syncNow:()=>{}};
     w.eval(read('ui-components.js'));w.eval(read('booking/booking-accessible.js'));
     await tick();
@@ -28,7 +29,8 @@ test('accessible mode is opt-in beside user name, exposes tickets and preserves 
     assert.equal(w.localStorage.getItem('booking-mode:v2:test:member'),null);
     assert.ok(w.document.getElementById('bookingForm'),'Existing form must survive mode switch');
     w.document.getElementById('bookingAccessibleUpload').click();
-    assert.equal(opens,1); assert.ok(refreshes>0);
+    assert.equal(opens,1); assert.deepEqual(entries,[true]);
+    assert.equal(refreshes,0,'mode entry must not issue a second history read beside the policy read');
     w.dispatchEvent(new w.CustomEvent('booking:benefits-loaded',{detail:{items:[
       {kind:'event',selectionId:'EC-ISSUED',selectable:true,title:'<img src=x onerror=alert(1)>',claimRequired:false},
       {kind:'event',selectable:true,title:'未發放不可選',claimRequired:true},

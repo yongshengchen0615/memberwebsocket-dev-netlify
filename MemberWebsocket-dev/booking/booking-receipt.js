@@ -25,7 +25,7 @@
     featureGeneration: 0,
     ticketsLoading: false,
     busy: false,
-    listLoading: false,
+    listReads: new Map(),
     listGeneration: 0,
     listMemberId: '',
   };
@@ -36,6 +36,7 @@
   let modeLocationRequired = null;
   let modeLocationGeneration = 0;
   let modeLocationPending = null;
+  let snapshotModeActive = false;
 
   function freshModeLocation() {
     const fix = modeLocation;
@@ -50,25 +51,33 @@
     }));
   }
 
-  async function loadSnapshotPolicy() {
+  async function loadSnapshotPolicy(withHistory = false) {
     const current = session();
     if (!current) throw new Error('登入狀態已失效，請重新整理。');
-    const policy = await window.BookingSystem.request(current.config, 'booking', current.idToken, 'user.booking.receipt.list');
+    const policy = withHistory ? await refreshListAndDecorate()
+      : await window.BookingSystem.request(current.config, 'booking', current.idToken, 'user.booking.receipt.list',
+        {activeHistory:true,receiptScope:'snapshot-policy'});
+    if (withHistory && !policy) return null; // An obsolete mode read was discarded.
     if (typeof policy?.snapshotLocationRequired !== 'boolean') {
       throw new Error('目前無法確認管理端的快照定位設定，請稍後重試。');
     }
     return policy;
   }
 
-  function beginSnapshotMode() {
+  function beginSnapshotMode({ includeHistory = false } = {}) {
+    if (includeHistory) {
+      snapshotModeActive = true;
+      state.listReads.delete('linked-snapshot');
+    }
     const generation = ++modeLocationGeneration;
     modeLocation = null;
     modeLocationRequired = null;
     reportModeLocation('checking');
     // The administrative setting is authoritative. Never request GPS while OFF.
     const pending = (async () => {
-      const policy = await loadSnapshotPolicy();
+      const policy = await loadSnapshotPolicy(includeHistory);
       if (generation !== modeLocationGeneration) return null;
+      if (!policy) throw new Error('目前無法確認管理端的快照定位設定，請稍後重試。');
       // Prepare the pinned SDK after entering snapshot mode, alongside camera/GPS setup.
       // A network failure here must not block the page; submit can retry it.
       void window.BookingSystem.ensureBookingStorageSdk?.().catch(() => {});
@@ -101,6 +110,11 @@
     modeLocation = null;
     modeLocationRequired = null;
     modeLocationPending = null;
+    if (snapshotModeActive) {
+      snapshotModeActive = false;
+      state.listReads.delete('snapshots');
+      publishSnapshotRecords([]);
+    }
     reportModeLocation('idle');
   }
 
@@ -937,7 +951,7 @@
       [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
       if (retake) retake.disabled = false;
       closeModal();
-      void refreshListAndDecorate();
+      void refreshListAndDecorate({ afterWrite:true });
       return;
     } catch (error) {
       if (error?.code !== 'API_RESPONSE_UNCERTAIN' && error?.code !== 'RECEIPT_UPLOAD_UNAVAILABLE') {
@@ -1010,46 +1024,64 @@
     });
   }
 
-  function invalidateReceiptList() {
-    state.listGeneration += 1;
-    state.listLoading = false;
-    state.metadataByBooking.clear();
-    document.querySelectorAll('[data-booking-receipt-control]').forEach(node => node.remove());
-    window.dispatchEvent(new CustomEvent('booking:receipts-updated', { detail: { submissions: [] } }));
+  function publishSnapshotRecords(submissions) {
+    window.dispatchEvent(new CustomEvent('booking:receipts-updated', { detail: { submissions } }));
   }
 
-  async function refreshListAndDecorate() {
-    if (state.listLoading) return;
-    const currentSession = session();
-    if (!currentSession) return;
-    const generation = state.listGeneration;
-    const isCurrent = () => generation === state.listGeneration
-      && session()?.idToken === currentSession.idToken;
-    state.listLoading = true;
-    try {
-      const data = await window.BookingSystem.request(
-        currentSession.config,
-        'booking',
-        currentSession.idToken,
-        'user.booking.receipt.list',
-        {receiptId:new URLSearchParams(window.location.search).get('receiptId') || ''}
-      );
-      // A response from an ended or replaced session cannot update another member's UI.
-      if (!isCurrent()) return;
-      state.metadataByBooking.clear();
-      (Array.isArray(data.bookings) ? data.bookings : []).forEach((item) => {
-        state.metadataByBooking.set(String(item.bookingId || ''), item);
-      });
-      decorateCards();
-      window.dispatchEvent(new CustomEvent('booking:receipts-updated', { detail: { submissions: Array.isArray(data.submissions) ? data.submissions : [] } }));
-    } catch (error) {
-      if (!isCurrent()) return;
-      console.warn('booking receipt list failed', error);
-      window.dispatchEvent(new CustomEvent('booking:receipt-load-error'));
+  function invalidateReceiptList() {
+    state.listGeneration += 1;
+    state.listReads.clear();
+    state.metadataByBooking.clear();
+    document.querySelectorAll('[data-booking-receipt-control]').forEach(node => node.remove());
+    publishSnapshotRecords([]);
+  }
 
-    } finally {
-      if (generation === state.listGeneration) state.listLoading = false;
-    }
+  function refreshListAndDecorate({ afterWrite = false } = {}) {
+    const currentSession = session();
+    if (!currentSession) return Promise.resolve(null);
+    const targetId = snapshotModeActive ? '' : new URLSearchParams(window.location.search).get('receiptId') || '';
+    const scope = snapshotModeActive ? 'snapshots' : targetId ? 'linked-snapshot' : 'bookings';
+    const generation = state.listGeneration;
+    const businessGeneration = window.BusinessContext?.generation;
+    const pending = state.listReads.get(scope);
+    if (!afterWrite && pending && pending.scope === scope && pending.targetId === targetId &&
+      pending.idToken === currentSession.idToken && pending.businessGeneration === businessGeneration) return pending.promise;
+    const read = {scope,targetId,idToken:currentSession.idToken,businessGeneration,promise:null};
+    const isCurrent = () => state.listReads.get(scope) === read && generation === state.listGeneration
+      && session()?.idToken === currentSession.idToken && window.BusinessContext?.generation === businessGeneration;
+    state.listReads.set(scope, read);
+    read.promise = (async () => {
+      try {
+        const data = await window.BookingSystem.request(
+          currentSession.config,
+          'booking',
+          currentSession.idToken,
+          'user.booking.receipt.list',
+          {activeHistory:true,receiptScope:scope,...(targetId ? {receiptId:targetId} : {})}
+        );
+        // A response from a previous mode, tenant or member cannot update this UI.
+        if (!isCurrent()) return null;
+        if (scope === 'bookings') {
+          state.metadataByBooking.clear();
+          (Array.isArray(data?.bookings) ? data.bookings : []).forEach(item => {
+            state.metadataByBooking.set(String(item.bookingId || ''), item);
+          });
+          decorateCards();
+        } else {
+          const rows = Array.isArray(data?.submissions) ? data.submissions : [];
+          publishSnapshotRecords(targetId ? rows.filter(row => row?.receiptId === targetId) : rows);
+        }
+        return data;
+      } catch (error) {
+        if (!isCurrent()) return null;
+        console.warn('booking receipt list failed', error);
+        if (scope !== 'bookings') window.dispatchEvent(new CustomEvent('booking:receipt-load-error'));
+        return null;
+      } finally {
+        if (state.listReads.get(scope) === read) state.listReads.delete(scope);
+      }
+    })();
+    return read.promise;
   }
 
   window.BookingReceipts = Object.freeze({
@@ -1095,6 +1127,7 @@
     if (!document.getElementById('bookingReceiptModal')?.classList.contains('hidden') && !state.busy) closeModal();
   });
   window.addEventListener('member:access-ended', () => {
+    endSnapshotMode();
     state.listMemberId = '';
     invalidateReceiptList();
     state.busy = false;

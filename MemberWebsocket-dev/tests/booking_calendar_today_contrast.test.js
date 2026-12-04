@@ -69,7 +69,7 @@ test('AC-RANGE-001: closed or out-of-range days do not become date cards', () =>
   assert.match(flow, /if \(!bookingBlockReason\(date\)\) cards\.push\(dateCard\(date\)\)/);
   assert.match(flow, /if \(date < state\.today\) return/);
   assert.match(flow, /if \(holidays\.length\) return/);
-  assert.match(flow, /data-record-date/);
+  assert.doesNotMatch(flow, /data-record-date|bookingRecordDateDisclosure/);
 });
 
 test('AC-RANGE-002: out-of-range holidays use a muted warm holiday surface instead of generic gray, including dark mode', () => {

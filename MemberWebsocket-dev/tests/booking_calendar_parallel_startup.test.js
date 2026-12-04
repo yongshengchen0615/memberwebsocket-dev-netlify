@@ -12,13 +12,13 @@ test('booking calendar starts all independent scoped reads before waiting for se
  const hold=new Promise(r=>{letSettingsComplete=r;});
  const db={rpc:function(name,args){read.push(name);assert.equal(args.p_member_id,'real-member');return Promise.resolve({data:{minOnlineBookingDays:3,maxOnlineBookingDays:12},error:null});},
   from(table){
-   read.push(table);const q={select(){return q;},eq(...args){filters.push([table,...args]);return q;},in(){return q;},lt(){return q;},gte(){return q;},
-    range(){return q;},or(){return q;},order(){return q;},limit(){return q;},
+   read.push(table);let rows=result[table].data;const q={select(){return q;},eq(...args){filters.push([table,...args]);return q;},in(field,values){filters.push([table,field,values]);if(table==='bookings')rows=rows.filter(row=>values.includes(row[field]));return q;},lt(){return q;},gte(){return q;},
+    range(){return q;},or(expression){if(table==='bookings'){filters.push([table,'or',expression]);rows=rows.filter(row=>!row.cancellation_requested_at||row.cancellation_reviewed_at);}return q;},order(){return q;},limit(){return q;},
     maybeSingle(){return table==='booking_settings'?hold.then(()=>result[table]):Promise.resolve(result[table]);},
-    then(a,b){return Promise.resolve(result[table]).then(a,b);}};
+    then(a,b){return Promise.resolve({...result[table],data:rows}).then(a,b);}};
    return q;
   }};
- const ctx={Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
+ const ctx={activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
  const pending=ctx.loadCalendar(db,'2026-12','real-member');
  try{
@@ -30,6 +30,8 @@ test('booking calendar starts all independent scoped reads before waiting for se
  assert.equal(data.latestBookingDate,'2026-12-13');
  assert.equal(data.holidays[0].title,'休假');
  assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13']);
- assert.deepEqual(Array.from(data.recordDates),['2026-12-13','2026-12-14','2026-12-15']);
+ assert.deepEqual(Array.from(data.recordDates),['2026-12-13']);
+ assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='status'),['bookings','status',['pending','confirmed']]);
+ assert.deepEqual(filters.find(x=>x[0]==='bookings'&&x[1]==='or'),['bookings','or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null']);
  assert.ok(filters.some(x=>x[0]==='bookings'&&x[1]==='member_id'&&x[2]==='real-member'));
 });
