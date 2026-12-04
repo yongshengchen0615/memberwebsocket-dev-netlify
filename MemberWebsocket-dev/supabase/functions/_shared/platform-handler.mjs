@@ -15,6 +15,7 @@ const SQL_ERRORS = {
   LINE_CHANNEL_IN_USE:[409,'此 Messaging API Channel 已綁定其他商家。'],
   LINE_DESTINATION_IN_USE:[409,'此官方帳號已綁定其他 Messaging API Channel，請確認 Channel 設定。'],
   LINE_WEBHOOK_STALE:[409,'LINE 設定已變更，請重新載入並檢查連線。'],
+  MERCHANT_SETTING_FORBIDDEN:[403,'此帳號尚未取得此商家的設定權限。'],
   BUSINESS_FORBIDDEN:[403,'此 LINE 帳號沒有此商家的授權，或授權已停用。'],
   PLATFORM_ADMIN_REQUIRED:[403,'僅總管理員可管理商家。'], PLATFORM_ROOT_LINE_MANAGED:[403,'管理端登入與通知由總管理員管理。'], PLATFORM_CONFLICT:[409,'資料已更新，請重新載入後再試。'],
   PLATFORM_QUALIFICATION_SUSPENDED:[403,'管理員資格已停權，請聯絡總管理員。'],
@@ -165,11 +166,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
-      let merchantAdminChannel=null;
+      let merchantAdminChannel=null, scopedMerchantId=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -177,6 +178,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (context.error) throw databaseError(context.error);
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
+        scopedMerchantId=business.id;
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
@@ -196,7 +198,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -295,6 +297,49 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         catch(error) { throw new PlatformError(error.status,error.code,error.message); }
         return {application:application && {...application,tenant:undefined},
           tenant:application?.tenant ? publicTenant(application.tenant) : null};
+      };
+      const scopedSettings = async (tenantId = scopedMerchantId) => {
+        if(!tenantId)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇已授權的商家。');
+        const result=await db.rpc('platform_merchant_setting_context',{
+          p_actor:actor,p_tenant_id:tenantId,p_issued_at:new Date(identity.issuedAtMs).toISOString()
+        });
+        if(result.error)throw databaseError(result.error);
+        if(!result.data?.tenant || (body.business!==undefined && result.data.tenant.slug!==body.business))
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','沒有此商家的設定權限。');
+        return result.data;
+      };
+      // The setting role is separate from operational feature grants. Never
+      // return root Login details, admin routes or any credential to operators.
+      const scopedSettingsView=(row,settings)=>{
+        const tenant=publicTenant(row);
+        if(settings.owner&&settings.permissions.memberLineSettings===true)return tenant;
+        const limited={id:tenant.id,name:tenant.name,slug:tenant.slug,status:tenant.status,expired:tenant.expired,
+          version:tenant.version,...(settings.permissions.clientPageTitle===true?{siteTitle:tenant.siteTitle}:{})};
+        if(settings.permissions.memberLineSettings!==true)return limited;
+        const memberLine=line=>{
+          const {adminChannelId,adminLiffId,...member}=line||{};
+          return member;
+        };
+        return {...limited,features:tenant.features,line:memberLine(tenant.line),credentialsConfigured:tenant.credentialsConfigured,
+          moduleLine:Object.fromEntries(Object.entries(tenant.moduleLine||{}).map(([key,value])=>[key,{...value,
+            line:memberLine(value.line),notifications:value.notifications?.member?{member:value.notifications.member}:{}
+          }]))};
+      };
+      const settingWorkspace=async (permission) => {
+        const settings=await scopedSettings();
+        if(settings.permissions?.[permission]!==true)
+          throw new PlatformError(403,'MERCHANT_SETTING_FORBIDDEN',permission==='clientPageTitle'
+            ?'此帳號尚未取得網頁抬頭權限。':'此帳號尚未取得會員端 LINE 設定權限。');
+        return {application:{status:'approved',qualificationId:true},tenant:publicTenant(settings.tenant),settings};
+      };
+      const workspaceResult=(row,workspace)=>workspace.settings?scopedSettingsView(row,workspace.settings):publicTenant(row);
+      const enforceOwnerSetting=async (workspace,permission) => {
+        if(workspace.tenant && workspace.application?.qualificationId){
+          const settings=await scopedSettings(workspace.tenant.id);
+          if(settings.permissions?.[permission]!==true)
+            throw new PlatformError(403,'MERCHANT_SETTING_FORBIDDEN','此帳號尚未取得此商家的設定權限。');
+        }
+        return workspace;
       };
       const merchantWrite = (name,params,workspace) => db.rpc(
         workspace.application?.qualificationId ? name+'_for_merchant' : name,
@@ -481,8 +526,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
+      if (body.action === 'platform.settings.access') {
+        const settings=await scopedSettings();
+        return json({ok:true,data:{tenant:scopedSettingsView(settings.tenant,settings),permissions:settings.permissions,owner:settings.owner}});
+      }
       if (body.action === 'platform.application.bootstrap') {
-        return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...await mine()}});
+        const workspace=await mine();
+        if(workspace.tenant && workspace.application?.qualificationId && body.business!==undefined){
+          const settings=await scopedSettings(workspace.tenant.id);
+          workspace.tenant.settingsPermissions=settings.permissions;
+        }
+        return json({ok:true,data:{profile:{displayName:identity.displayName},features:FEATURES,...workspace}});
       }
       if(body.action==='platform.assigned-liff.get'){
         const workspace=await mine();
@@ -519,7 +573,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || typeof body.title !== 'string' || Array.from(body.title.trim()).length > 60
           || /[\u0000-\u001f\u007f]/.test(body.title))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','網頁抬頭限 60 字，且不可包含控制字元。');
-        const workspace=await mine(),current=workspace.tenant;
+        const workspace=await settingWorkspace('clientPageTitle'),current=workspace.tenant;
         if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','目前無法修改此商家的網頁抬頭。');
         const title=body.title.trim() || null;
@@ -531,7 +585,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash,p_title:title,
         });
         if(result.error)throw databaseError(result.error);
-        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+        return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
       }
       // This is an authenticated, per-business preflight; it exposes no secrets,
       // friend state or OA identity, and uses the same trusted binding resolver as activation.
@@ -602,7 +656,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (body.action === 'platform.notifications.test') {
         validateNotificationRoute({...body,mode:'inherit'});
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)) throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
-        const workspace=await mine(),current=workspace.tenant;
+        const workspace=body.purpose!=='member'?await mine():body.business===undefined
+          ?await enforceOwnerSetting(await mine(),'memberLineSettings'):await settingWorkspace('memberLineSettings');
+        const current=workspace.tenant;
         if (workspace.application?.status!=='approved'||!current?.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         if (current.features?.[body.feature]!==true) throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
         const route=current.moduleLine?.[body.feature]?.notifications?.[body.purpose];
@@ -634,6 +690,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const credentials=await openCredentials(custom?current.id+':'+body.feature+':notify:'+body.purpose:secret.scope==='module'?current.id+':'+body.feature:current.id,secret.envelope,await encryptionKey());
         const channel=custom?route.channelId:(current.moduleLine?.[body.feature]?.line||current.line)?.messagingChannelId;
         await verifyNotificationToken(credentials.channelAccessToken,channel,fetchImpl);
+        if(body.purpose==='member'){
+          // LINE token verification above is external. Recheck grants and the
+          // route version after it, before pushing any actual test message.
+          const recheck=await merchantWrite('platform_notification_test',args,workspace);
+          if(recheck.error)throw databaseError(recheck.error);
+          if(recheck.data?.state==='accepted')return json({ok:true,data:recheck.data});
+        }
         let remote;
         try { remote=await fetchImpl('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(8000),
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+credentials.channelAccessToken,'X-Line-Retry-Key':body.requestId},
@@ -648,7 +711,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           // Provider needs an independently verified recipient binding; never
           // guess or rewrite the user ID, and never leak LINE response secrets.
           const explanation=unreachable
-            ? 'LINE 未接收測試通知（HTTP '+remote.status+'）。本次使用已綁定的通知收件者 ID。請確認已加入此商家通知官方帳號、未封鎖該帳號，或重新進行收件者驗證。'
+            ? 'LINE 未接收測試通知（HTTP '+remote.status+'）。請確認目前 LINE 帳號已加入該官方帳號、沒有封鎖，並確認登入與通知官方帳號屬於同一 LINE Provider。'
             : 'LINE 未接收測試通知。請檢查官方帳號訊息額度、權杖有效性與 LINE 服務狀態。';
           throw new PlatformError(remote.status>=500||remote.status===429?503:400,'LINE_NOTIFICATION_FAILED',explanation);
         }
@@ -660,7 +723,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         validateNotificationRoute(body);
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1)
           throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
-        const workspace = await mine(), current = workspace.tenant;
+        const workspace=body.business===undefined?await enforceOwnerSetting(await mine(),'memberLineSettings'):await settingWorkspace('memberLineSettings');
+        const current=workspace.tenant;
         if (workspace.application?.status !== 'approved' || !current) throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (!current.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家已停用或使用期限已到。');
         if (current.features?.[body.feature] !== true) throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
@@ -668,7 +732,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           channel:body.mode==='custom'?body.messagingChannelId:null,token:body.mode==='custom'?body.channelAccessToken:null});
         if(body.mode!=='disabled'){
           const replay=await configurationReplay(workspace,body.feature,'notification:'+body.feature+':'+body.purpose,hash);
-          if(replay)return json({ok:true,data:{tenant:publicTenant(replay)}});
+          if(replay)return json({ok:true,data:{tenant:workspaceResult(replay,workspace)}});
         }
         let encrypted = null, inheritedChannel = null;
         if (body.mode === 'inherit') {
@@ -704,7 +768,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash,
           p_channel_id:body.mode==='custom'?body.messagingChannelId:inheritedChannel,p_envelope:encrypted},workspace);
         if (result.error) throw databaseError(result.error);
-        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+        return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
       }
       if (body.action === 'platform.shared-login.save' || body.action === 'platform.shared-login-notification.save') {
         throw new PlatformError(403,'PLATFORM_ROOT_LINE_MANAGED','管理端登入及通知由總管理員設定。');
@@ -774,7 +838,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (body.action === 'platform.line.save') {
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1)
           throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
-        const workspace = await mine();
+        const workspace=body.business!==undefined&&body.feature!==undefined?await settingWorkspace('memberLineSettings')
+          :await enforceOwnerSetting(await mine(),'memberLineSettings');
         if (workspace.application?.status !== 'approved' || !workspace.tenant)
           throw new PlatformError(403,'PLATFORM_APPLICATION_NOT_APPROVED','請先等待總管理員核准。');
         if (workspace.tenant.status === 'suspended')
@@ -807,14 +872,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           const hash=await payloadHash({feature:body.feature,expectedVersion:body.expectedVersion,line:scopedLine,credentials:validated.credentials});
           if(validated.credentials.channelAccessToken){
             const replay=await configurationReplay(workspace,body.feature,'module_line:'+body.feature,hash);
-            if(replay)return json({ok:true,data:{tenant:publicTenant(replay)}});
+            if(replay)return json({ok:true,data:{tenant:workspaceResult(replay,workspace)}});
             await verifyNotificationToken(validated.credentials.channelAccessToken,scopedLine.messagingChannelId,fetchImpl);
           }
           const encrypted=validated.credentials.channelAccessToken?await sealCredentials(current.id+':'+body.feature,validated.credentials,await encryptionKey()):null;
           const result=await merchantWrite('platform_save_module_line',{p_actor:actor,p_feature:body.feature,p_expected_version:body.expectedVersion,
             p_request_id:body.requestId,p_payload_hash:hash,p_line:scopedLine,p_secrets:encrypted},workspace);
           if(result.error)throw databaseError(result.error);
-          return json({ok:true,data:{tenant:publicTenant(result.data)}});
+          return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
         }
         if (body.feature !== undefined) {
           const key = {membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[body.feature];
@@ -844,7 +909,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           p_payload_hash:hash,p_line:validated.line,p_secrets:encrypted,
         },workspace);
         if (result.error) throw databaseError(result.error);
-        return json({ok:true,data:{tenant:publicTenant(result.data)}});
+        return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
       }
       // Platform-only LINE verification succeeded. Persist a pending identity
       // independently of authorization; repeated visits never grant rights.
@@ -906,6 +971,24 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{status:result.data?.status}});
+      }
+      if(body.action==='platform.root.merchant-settings.list'||body.action==='platform.root.merchant-settings.save'){
+        if(!validId(body.tenantId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家。');
+        const params={p_actor:actor,p_tenant_id:body.tenantId};
+        if(body.action==='platform.root.merchant-settings.list'){
+          const result=await db.rpc('platform_root_get_merchant_settings',params);
+          if(result.error)throw databaseError(result.error);
+          return json({ok:true,data:{administrators:result.data||[]}});
+        }
+        if(!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
+          ||![body.expectedVersion,body.accessVersion].every(value=>Number.isSafeInteger(value)&&value>=0&&value<=2147483647)
+          ||typeof body.memberLineSettings!=='boolean'||typeof body.clientPageTitle!=='boolean')
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員、設定權限及版本。');
+        const result=await db.rpc('platform_root_set_merchant_settings',{...params,p_target:body.targetLineUserId,
+          p_expected_version:body.expectedVersion,p_access_version:body.accessVersion,p_member_line:body.memberLineSettings,
+          p_client_title:body.clientPageTitle});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{grants:result.data}});
       }
       if(body.action==='platform.root.merchant-operator.list'){
         const result=await db.rpc('platform_root_merchant_operators',{p_actor:actor});

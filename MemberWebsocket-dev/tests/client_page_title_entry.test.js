@@ -21,13 +21,14 @@ function fixture(responder = null) {
   const requests=[];
   const fetch=async (url,opts)=>{
     const body=JSON.parse(opts.body);requests.push({url,body});
-    const output=responder ? await responder(body,requests.length) : body.action==='platform.application.bootstrap'
-      ? {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,status:'active',expired:false,name:'原商家',siteTitle:null}}}
+    const output=responder ? await responder(body,requests.length) : body.action==='platform.settings.access'
+      ? {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,status:'active',expired:false,name:'原商家',siteTitle:null}}}
       : {ok:true,data:{tenant:{slug:body.business,version:3,status:'active',name:'原商家',siteTitle:body.title||null}}};
     if(output instanceof Error)throw output;
     return {ok:output.ok!==false,status:output.status||200,json:async()=>output};
   };
-  const window={};
+  const events={};
+  const window={addEventListener(name,listener){events[name]=listener;}};
   const document={getElementById:node};
   const crypto={randomUUID:()=> '10000000-0000-4000-8000-000000000001'};
   vm.runInNewContext(read('admin/client-title-shortcut.js'),{
@@ -36,7 +37,7 @@ function fixture(responder = null) {
   const client=window.ClientPageTitleShortcut;
   const config=slug=>({productizedAdmin:true,business:slug,supabaseFunctionUrl:'https://db.example.supabase.co/functions/v1/api',supabasePublishableKey:'public-test-key'});
   const submit=async()=>{await form.listeners.submit({preventDefault(){}});await flush();};
-  return {client,config,fields,input,save,panel,form,requests,flush,submit};
+  return {client,config,fields,input,save,panel,form,requests,flush,submit,events};
 }
 
 test('AC-010: regular admin has a dedicated title tab, preview, save and no redirection',()=>{
@@ -96,9 +97,9 @@ test('AC-012: unscoped, legacy, malformed slug or missing identity cannot read o
 
 test('AC-013: mismatching merchant, suspended or revoked access fail closed',async()=>{
   for(const mode of ['mismatch','suspended','forbidden']){
-    const f=fixture(body => body.action === 'platform.application.bootstrap' ?
+    const f=fixture(body => body.action === 'platform.settings.access' ?
       mode==='forbidden'?{ok:false,status:403,error:{message:'已撤權'}}:
-      {ok:true,data:{application:{status:'approved'},tenant:{slug:mode==='mismatch'?'merchant-b':body.business,version:2,name:'原商家',status:mode==='suspended'?'suspended':'active'}}}:null);
+      {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:mode==='mismatch'?'merchant-b':body.business,version:2,name:'原商家',status:mode==='suspended'?'suspended':'active'}}}:null);
     f.client.sync(f.config('merchant-a'),'token');await f.flush();
     assert.equal(f.input.disabled,true);
     assert.equal(f.save.disabled,true);
@@ -109,8 +110,8 @@ test('AC-013: mismatching merchant, suspended or revoked access fail closed',asy
 test('AC-014: network ambiguity replays exact same requestId, never duplicates operation',async()=>{
   let failed=false;
   const f=fixture((body)=>{
-    if(body.action==='platform.application.bootstrap')
-      return {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}};
+    if(body.action==='platform.settings.access')
+      return {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}};
     if(!failed){failed=true;return new Error('network');}
     return {ok:true,data:{tenant:{slug:body.business,version:3,name:'原商家',status:'active',siteTitle:body.title}}};
   });
@@ -125,8 +126,8 @@ test('AC-014: network ambiguity replays exact same requestId, never duplicates o
 
 test('AC-015: stale version refuses auto-retry and forbidden write clears editor',async()=>{
   for(const code of [409,403]){
-    const f=fixture(body=>body.action==='platform.application.bootstrap'?
-      {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}}
+    const f=fixture(body=>body.action==='platform.settings.access'?
+      {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}}
       :{ok:false,status:code,error:{message:'操作已拒絕'}});
     f.client.sync(f.config('merchant-a'),'token');await f.flush();
     f.input.value='測試';await f.submit();
@@ -223,4 +224,38 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
   context.deactivate();
   assert.equal(nodes.bookingTab.attrs['aria-selected'],'false');
   assert.equal(nodes.bookingPanel.classes.has('hidden'),true);
+});
+
+
+test('AC-SETTINGS-GRANT-005: title drafts survive a focus outage and keep their original expected version',async()=>{
+  let state='initial';
+  const f=fixture(body=>{
+    if(body.action==='platform.settings.access'){
+      if(state==='offline')return Error('synthetic network outage');
+      if(state==='unavailable')return {ok:false,status:503,error:{message:'系統忙線'}};
+      if(state==='revoked')return {ok:true,data:{permissions:{clientPageTitle:false},
+        tenant:{slug:body.business,version:3,status:'active',name:'原商家',siteTitle:'其他變更'}}};
+      return {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,
+        version:state==='initial'?2:3,status:'active',name:'原商家',siteTitle:state==='initial'?'已保存':'其他變更'}}};
+    }
+    return {ok:false,status:409,error:{message:'其他工作階段已變更'}};
+  });
+  f.client.sync(f.config('merchant-a'),'verified-token');await f.flush();
+  f.input.value='未儲存的草稿';f.input.listeners.input();
+  for(const error of ['offline','unavailable']){
+    state=error;f.events.focus();await f.flush();
+    assert.equal(f.input.value,'未儲存的草稿');
+    assert.equal(f.fields.clientPageTitleTab.hidden,false);
+    assert.equal(f.save.disabled,true,'wait for current authorization before retrying a write');
+    await f.submit();
+    assert.ok(f.requests.every(r=>r.body.action==='platform.settings.access'));
+  }
+  const before=f.requests.length;
+  state='recovered';f.events.focus();await f.flush();
+  assert.equal(f.requests.length,before+1,'focus can retry using the existing scoped session');
+  assert.equal(f.input.value,'未儲存的草稿');assert.equal(f.save.disabled,false);
+  await f.submit();
+  assert.equal(f.requests.at(-1).body.expectedVersion,2,'do not overwrite newest settings with a stale draft');
+  state='revoked';f.events.focus();await f.flush();
+  assert.equal(f.input.value,'');assert.equal(f.fields.clientPageTitleTab.hidden,true);
 });

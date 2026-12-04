@@ -94,7 +94,9 @@ test('#124 LIFF-only SQL preserves merchant scope, version and replay fences inc
   assert.equal((await h.save('calendar',lineFor('calendar'),{requestId,business:other.slug})).body.error.code,'PLATFORM_REQUEST_CONFLICT');
   assert.equal((await h.save('calendar')).body.error.code,'PLATFORM_CONFLICT');
   const foreign=await h.approve('U'+'3'.repeat(32),'foreign-liff-shop',features);
-  assert.equal((await h.save('calendar',lineFor('calendar'),{business:foreign.slug})).body.error.code,'PLATFORM_APPLICATION_NOT_FOUND');
+  const denied=await h.save('calendar',lineFor('calendar'),{business:foreign.slug});
+  assert.equal(denied.status,403);
+  assert.equal(denied.body.error.code,'BUSINESS_FORBIDDEN');
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','false') where id=$1",[h.tenant.id]);
   assert.equal((await h.save('calendar',lineFor('calendar'),{requestId})).body.error.code,'FEATURE_DISABLED');
   await h.db.query("update platform_private.tenants set status='suspended' where id=$1",[h.tenant.id]);

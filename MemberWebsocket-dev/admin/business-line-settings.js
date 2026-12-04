@@ -21,9 +21,10 @@
     booking: '線上預約入口：設定預約 LIFF；預約管理員通知與會員通知可分開設定。',
   };
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
-  let adapter = null, generation = 0, shared = null;
+  let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
   const views = new Map();
-  const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
+  let ownerFeatureFence = null;
+  const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
   const contentNode = () => adapter ? adapter.root.querySelector('[data-line-feature-content]') : find('businessLineFeatureContent');
@@ -44,29 +45,61 @@
     for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.testPending=null;route.dirty=false;}
     view.section.remove();
   }
-  function clear() {
-    generation++;
+  function syncAdminNoticeShortcut(business,owner) {
+    const status=document.getElementById('businessWorkspaceStatus');
+    let link=status?.querySelector('[data-personal-admin-notice-link]');
+    if(!status||!owner||!business){link?.remove();return;}
+    if(!link){
+      link=node('a','管理員通知｜綁定與測試','button button-outline');
+      link.dataset.personalAdminNoticeLink='true';
+      link.dataset.businessSwitch='true';
+      status.append(link);
+    }
+    link.href='/admin/?'+new URLSearchParams({settings:'shared',merchant:business});
+  }
+  function ownerFeatures(scope,version,snapshot) {
+    // This is tenant feature state, not the personal settings ACL. Hiding
+    // the editor must never erase a known module revocation.
+    if(!ownerFeatureFence||ownerFeatureFence.scope!==scope||version>ownerFeatureFence.version){
+      ownerFeatureFence={scope,version,features:{...snapshot}};
+    }else if(version===ownerFeatureFence.version){
+      ownerFeatureFence.features=Object.fromEntries(Object.entries(ownerFeatureFence.features)
+        .map(([key,value])=>[key,value===true&&snapshot[key]===true]));
+    }
+    return {...ownerFeatureFence.features};
+  }
+  function clear({preserveAdminNotice=false,preserveLookup=false}={}) {
+    generation++;settingsApproved=false;
+    if(!preserveAdminNotice)syncAdminNoticeShortcut('',false);
+    if(!adapter && tenant?.slug)window.BusinessWorkspace?.setLineSettingsAccess?.(tenant.slug,false);
     for(const view of views.values())discard(view);views.clear();
-    window.MerchantNotificationRecipients?.clear?.();
+    if(!preserveAdminNotice){
+      window.MerchantNotificationRecipients?.clear?.();
+      document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
+    }
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
-    document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
-    navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
+    navNode()?.replaceChildren();grants={};activeFeature=null;navSignature='';saving=false;loading=false;
+    if(!preserveLookup){tenant=null;adapter=null;delegated=false;ownerFeatureFence=null;}
   }
   function revoke(error) {
     if(!revokedCodes.has(error.code))return false;
     const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
-    const ownerRequired=!adapter&&['PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED'].includes(error.code);
-    const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();clear();
-    const message=ownerRequired?'此帳號沒有會員端 LINE 設定權限。請由商家擁有者設定會員端 LINE。'
-      : error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。';
+    const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();
+    const settingOnly=['MERCHANT_SETTING_FORBIDDEN','FEATURE_DISABLED'].includes(error.code);
+    clear({preserveAdminNotice:settingOnly,preserveLookup:settingOnly});
+    const message=error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。';
     if(status){status.textContent=message;return true;}
     const alert=node('p',message);alert.setAttribute('role','alert');target?.append(alert);return true;
   }
   function mount(options) {
     if(!options?.root || typeof options.request!=='function' || !options.data?.tenant)throw Error('LINE 設定缺少商家內容。');
     const next=options.data.tenant;
-    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug || Object.keys(grants).some(key=>grants[key]===true&&next.features?.[key]!==true))clear();
-    adapter={...options,business:next.slug};grants={...next.features};tenant=next;
+    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug)
+      clear({preserveAdminNotice:Boolean(options.centralizedSharedSettings)});
+    adapter={...options,business:next.slug};
+    settingsApproved=next.settingsPermissions?.memberLineSettings!==false;
+    const available=ownerFeatures(next.slug,Number(next.version),next.features||{});
+    grants=settingsApproved?available:{};tenant=next;
     if(next.status==='suspended'||next.expired){revoke({code:'BUSINESS_FORBIDDEN',message:'此商家的 LINE 設定權限尚未開放。'});return;}
     const created=render();for(const view of views.values())if(!created.has(view))update(view);lock();
   }
@@ -191,7 +224,7 @@
   }
   function renderShared() {
     const container=adapter?.sharedRoot||contentNode();
-    if(!container)return;
+    if(!container||delegated)return;
     // Root manages the Login LIFF, admin Messaging Channel and recipient-login LIFF.
     // This merchant-facing view is strictly for the signed-in user's binding/test.
     if(shared){shared.section.remove();shared=null;}
@@ -609,7 +642,7 @@
     const created=new Set(),container = contentNode();
     if (!container) return created;
     for (const [feature, [panelName, label, path, key]] of Object.entries(modules)) {
-      const allowed = grants[feature] === true && tenant?.features?.[feature] === true;
+      const allowed = settingsApproved && grants[feature] === true && tenant?.features?.[feature] === true;
       if (!allowed || !path) { if(views.has(feature))discard(views.get(feature)); views.delete(feature); continue; }
       if (views.has(feature)) continue;
       const section = node('section', '', 'business-line-settings'); section.dataset.businessLineFeature = feature;
@@ -635,7 +668,8 @@
     }
     renderShared();renderNav();
     const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
-    if(tenant && status)status.textContent=views.size?'':'目前沒有核准可設定 LINE 的會員端功能。';
+    if(tenant && status)status.textContent=!settingsApproved?'此帳號尚未取得會員端 LINE 設定權限。'
+      :views.size?'':'目前沒有核准可設定 LINE 的會員端功能。';
     return created;
   }
   async function load(force = false, source = null) {
@@ -643,23 +677,21 @@
     const epoch=generation,business=adapter?.business||window.MemberAdminSession?.get()?.config.business;if(!business)return;
     loading = true;
     try {
-      const result = await request('platform.application.bootstrap');
-      if (!result.tenant || result.tenant.slug !== business || result.application?.status !== 'approved' || (result.tenant.status === 'suspended' || result.tenant.expired)) throw Object.assign(Error('此商家的 LINE 設定權限尚未開放。'),{code:'BUSINESS_FORBIDDEN'});
-      // A newer server tenant version can unlock a newly approved module.
-      // At the same/older version, keep local revocations fail-closed, since a
-      // bootstrap may have raced a more recent workspace permission update.
-      const serverVersion = Number(result.tenant.version);
-      const localVersion = Number(tenant?.version);
-      const serverIsNewer = Boolean(tenant) && Number.isFinite(serverVersion)
-        && Number.isFinite(localVersion) && serverVersion > localVersion;
-      const nextGrants = Object.fromEntries(Object.entries(result.tenant.features)
-        .map(([key, enabled]) => [key, enabled === true && (serverIsNewer || grants[key] === true)]));
-      const grantsChanged = JSON.stringify(grants) !== JSON.stringify(nextGrants);
-      tenant = result.tenant;
-      grants = nextGrants;
-      if (grantsChanged) {
-        // Reconcile merchant tabs with the same authoritative tenant snapshot.
-        window.BusinessWorkspace?.apply({ business: tenant, features: grants });
+      const result = await request('platform.settings.access');
+      if (!result.tenant || result.tenant.slug !== business || result.tenant.status!=='active' || result.tenant.expired)
+        throw Object.assign(Error('此商家的 LINE 設定權限尚未開放。'),{code:'BUSINESS_FORBIDDEN'});
+      const priorVersion=Number(tenant?.version),serverVersion=Number(result.tenant.version);
+      settingsApproved=result.permissions?.memberLineSettings===true;
+      delegated=result.owner!==true;
+      if(delegated)ownerFeatureFence=null;
+      grants=!settingsApproved?{}:delegated?{...result.tenant.features}
+        :ownerFeatures(business,serverVersion,result.tenant.features||{});
+      tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
+      if(!adapter){
+        window.BusinessWorkspace?.setLineSettingsAccess?.(business,
+          settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));
+        // Recipient binding/test is not a member-facing configuration right.
+        syncAdminNoticeShortcut(business,result.owner===true);
       }
       if(force && !source){
         shared?.dirty.clear();shared?.derived.clear();
@@ -685,10 +717,19 @@
     } finally { if(epoch===generation)loading=false; }
   }
   function apply(data) {
-    if(tenant&&(data.business?.slug&&data.business.slug!==tenant.slug || Object.keys(grants).some(key=>grants[key]===true&&data.features?.[key]!==true)))clear();
-    const changed = JSON.stringify(grants) !== JSON.stringify(data.features);
-    grants = {...data.features}; render();
-    if (!tenant || changed) return load();
+    if(tenant && data.business?.slug && data.business.slug!==tenant.slug)clear();
+    // Operational grants and configuration grants are separate for invited
+    // admins. For the owner only, runtime exposes the tenant’s own enabled
+    // features: apply revocations immediately, but never grant from this path.
+    if(!tenant&&!adapter)return load();
+    const scope=data.business?.slug||window.MemberAdminSession?.get()?.config.business;
+    if(!adapter&&!delegated&&scope===tenant?.slug&&data.features){
+      const tightened=ownerFeatures(scope,Number(tenant.version),data.features);
+      if(settingsApproved&&JSON.stringify(tightened)!==JSON.stringify(grants)){
+        grants=tightened;render();
+        window.BusinessWorkspace?.setLineSettingsAccess?.(scope,Object.keys(modules).some(key=>grants[key]===true));
+      }
+    }
   }
   window.addEventListener('member-admin-ready', () => void load());
   // Legacy /admin/ has no merchant-side heartbeat. Revalidate on resumed use

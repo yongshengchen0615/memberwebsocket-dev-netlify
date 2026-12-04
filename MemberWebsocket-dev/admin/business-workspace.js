@@ -95,7 +95,7 @@
    if(panel){panel.hidden=!allowed;if(!allowed)panel.classList.add('hidden');}
   }
   const lineTab=document.getElementById('lineSettingsTab'),linePanel=document.getElementById('lineSettingsPanel');
-  const hasGrants=lineFeatures.some(key=>data.features?.[key]===true);
+  const hasGrants=memberLineScope===data.business?.slug&&memberLineAllowed;
   if(lineTab){lineTab.hidden=!hasGrants;lineTab.disabled=!hasGrants;lineTab.dataset.businessAllowed=String(hasGrants);}
   if(!hasGrants && linePanel){linePanel.hidden=true;linePanel.classList.add('hidden');}
   const usage=document.getElementById('memberUsageTab');if(usage){usage.hidden=!data.features.membership;usage.disabled=!data.features.membership;usage.dataset.businessAllowed=String(!!data.features.membership);}
@@ -155,5 +155,12 @@
  applyIntegrations();
  const integrationObserver=new MutationObserver(applyIntegrations);
  integrationObserver.observe(document.body,{childList:true,subtree:true});
- window.BusinessWorkspace=Object.freeze({apply,allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
+ let memberLineScope='',memberLineAllowed=false;
+ function setLineSettingsAccess(scope,allowed) {
+  if(!scope || scope!==latest?.business?.slug)return;
+  if(memberLineScope===scope&&memberLineAllowed===allowed)return;
+  memberLineScope=scope;memberLineAllowed=allowed;
+  apply(latest);
+ }
+ window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

@@ -8,7 +8,7 @@ const until=async check=>{for(let i=0;i<150;i++){if(check())return;await new Pro
 test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, module credentials and scoped links',async()=>{
  const h=await fixture();let dom;try{
   const t=await h.approve(owner,'inline-shop',features);
-  dom=new JSDOM('<section id="businessWorkspaceStatus"></section><nav id="businessLineFeatureNav" role="tablist"></nav><div id="businessLineFeatureContent"></div><section id="membersPanel"></section><section id="cardsPanel"></section><section id="eventsPanel"></section>',{url:'https://allowed.test/admin/?business=inline-shop',runScripts:'outside-only'});
+  dom=new JSDOM('<section id="businessWorkspaceStatus"></section><nav id="businessLineFeatureNav" role="tablist"></nav><div id="businessLineFeatureContent"></div><section id="membersPanel"></section><section id="cardsPanel"></section><section id="eventsPanel"></section>',{url:'https://allowed.test/admin/?business=inline-shop',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;w.AbortSignal=AbortSignal;
   w.MemberAdminSession={get:()=>({config:{business:t.slug,supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'},idToken:'manager'})};
   let loseFirstSave=true;const calls=[];w.fetch=async(url,options)=>{const input=JSON.parse(options.body);calls.push(input);const response=await h.handler(new Request(url,{...options,headers:{...options.headers,Origin:'https://allowed.test'}}));if(input.action==='platform.line.save'&&loseFirstSave){loseFirstSave=false;throw Error('synthetic lost response after committed SQL');}return response;};
@@ -63,7 +63,11 @@ test('AC-302/303/304: LINE settings tab owns module forms, isolated saves, modul
   assert.equal(saved.points.line.memberChannelId,'2099999999','points can use its own member Login Channel');
   assert.equal(saved.membership.line.memberChannelId,line.memberChannelId,'membership Login Channel must remain isolated');
   assert.deepEqual(calls.filter(c=>c.action==='platform.line.save').at(-1).credentials,{channelAccessToken:'',channelSecret:''});
-  await w.BusinessLineSettings.apply({features:{...features,membership:false},business:{slug:t.slug}});
+  const now=(await h.call({action:'platform.application.bootstrap',business:t.slug},'manager')).body.data.tenant;
+  assert.equal((await h.call({action:'platform.tenant.features.save',tenantId:t.id,
+    features:{...features,membership:false},expectedVersion:now.version,requestId:crypto.randomUUID()})).status,200);
+  w.dispatchEvent(new w.Event('focus'));
+  await until(()=>d.querySelector('[data-business-line-feature="membership"]')===null);
   assert.equal(d.querySelector('[data-business-line-feature="membership"]'),null);
   assert.equal(d.querySelector('#businessLineFeatureTab-membership'),null);
   assert.equal(d.querySelectorAll('#businessLineFeatureNav button').length,1);
@@ -74,7 +78,7 @@ test('AC-303/305: real handler + SQL reject revoked, cross-business, cross-modul
  const h=await fixture();try{
   const t=await h.approve(owner,'scoped-shop',features),other=await h.approve('U'+'3'.repeat(32),'other-shop',features);
   const save=(body={})=>h.call({action:'platform.line.save',business:t.slug,feature:'membership',expectedVersion:1,requestId:crypto.randomUUID(),line,credentials,...body},'manager');
-  const foreign=await save({business:other.slug});assert.equal(foreign.status,404);assert.equal(foreign.body.error.code,'PLATFORM_APPLICATION_NOT_FOUND');
+  const foreign=await save({business:other.slug});assert.equal(foreign.status,403);assert.equal(foreign.body.error.code,'BUSINESS_FORBIDDEN');
   assert.equal((await save({feature:'events'})).body.error.code,'FEATURE_DISABLED');
   assert.equal((await save({line:{...line,pointsLiffId:'2010787602-forged'}})).body.error.code,'LINE_FEATURE_SCOPE');
   assert.equal((await save()).status,200);
@@ -486,23 +490,30 @@ test('AC-ROOT-UI-003: no notification Channel or admin credentials may be edited
  }finally{dom.window.close();}
 });
 
-test('AC-LINE-OPERATOR-001: a staff operator without owner-level LINE access sees a useful notice inside LINE settings, not editable credentials',async()=>{
+test('AC-LINE-OPERATOR-001: approved staff without independent LINE access sees a useful notice, not editable credentials',async()=>{
  const dom=new JSDOM('<div id="businessWorkspaceStatus"></div><section id="lineSettingsPanel"><nav id="businessLineFeatureNav"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus" role="status"></p></section>',{url:'https://allowed.test/admin/?business=operator-shop',runScripts:'outside-only'});
  const w=dom.window,d=w.document;
  try{
   w.AbortSignal=AbortSignal;
   w.MemberAdminSession={get:()=>({config:{business:'operator-shop',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'},idToken:'operator'})};
-  let requests=0;
+  let requests=0;let owner=false;
   w.fetch=async(url,options)=>{
-   assert.equal(JSON.parse(options.body).action,'platform.application.bootstrap');
+   assert.equal(JSON.parse(options.body).action,'platform.settings.access');
    requests++;
-   return Response.json({ok:false,error:{code:'PLATFORM_APPLICATION_NOT_FOUND',message:'找不到商家申請'}},{status:404});
+   return Response.json({ok:true,data:{tenant:{id:'operator-test',slug:'operator-shop',status:'active',version:3},owner,permissions:{memberLineSettings:false,clientPageTitle:false}}});
   };
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
   await w.BusinessLineSettings.apply({features,business:{slug:'operator-shop'}});
   assert.equal(requests,1);
-  assert.match(d.getElementById('businessLineLoadStatus').textContent,/請由商家擁有者設定會員端 LINE/);
+  assert.match(d.getElementById('businessLineLoadStatus').textContent,/尚未取得會員端 LINE 設定權限/);
   assert.equal(d.querySelector('#businessWorkspaceStatus [role=alert]'),null,'error belongs to settings, not an unrelated tab');
   assert.equal(d.querySelectorAll('#lineSettingsPanel form').length,0);
+  assert.equal(d.querySelector('[data-personal-admin-notice-link]'),null);
+  w.BusinessLineSettings.clear();owner=true;
+  await w.BusinessLineSettings.apply({features,business:{slug:'operator-shop'}});
+  assert.equal(d.querySelectorAll('#lineSettingsPanel form').length,0,'owner cannot edit LINE while own grant is off');
+  const shortcut=d.querySelector('#businessWorkspaceStatus [data-personal-admin-notice-link]');
+  assert.equal(shortcut.getAttribute('href'),'/admin/?settings=shared&merchant=operator-shop');
+  assert.equal(shortcut.dataset.businessSwitch,'true');
  }finally{dom.window.close();}
 });

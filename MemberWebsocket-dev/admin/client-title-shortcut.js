@@ -10,7 +10,7 @@
   const tab = el('clientPageTitleTab');
   const panel = el('clientPageTitleShortcut');
   let generation = 0, config = null, token = '', tenant = null, pending = null, saving = false;
-  let fallback = '';
+  let fallback = '', validating = false, accessCurrent = false;
 
   function status(message) { if (el('clientPageTitleStatus')) el('clientPageTitleStatus').textContent = message; }
   function preview() {
@@ -20,7 +20,7 @@
   function clear() {
     generation += 1;
     config = null; token = ''; tenant = null; pending = null; saving = false;
-    fallback = '';
+    fallback = ''; validating = false; accessCurrent = false;
     if (form) form.reset();
     if (input) { input.disabled = true; input.placeholder = '請先選擇已授權的商家'; }
     if (save) { save.disabled = true; save.textContent = '儲存網頁抬頭'; }
@@ -47,7 +47,7 @@
       });
       let body;
       try { body = await response.json(); }
-      catch { throw Object.assign(new Error('無法確認伺服器回應。'), {uncertain: true}); }
+      catch { throw Object.assign(new Error('無法確認伺服器回應。'), {uncertain: true,status:response.status}); }
       if (!response.ok || body?.ok !== true) {
         throw Object.assign(new Error(body?.error?.message || '無法完成設定。'), {
           status: response.status, code: body?.error?.code,
@@ -56,15 +56,26 @@
       return body.data;
     } finally { clearTimeout(timer); }
   }
-  async function load(scope, epoch) {
+  async function load(scope, epoch, initial=true) {
+    if(validating)return;
+    validating=true;
     try {
-      const result = await request('platform.application.bootstrap', {}, scope);
+      const result = await request('platform.settings.access', {}, scope);
       if (generation !== epoch) return;
       const found = result?.tenant;
-      if (result?.application?.status !== 'approved' || found?.slug !== scope ||
-          found?.status !== 'active' || found?.expired === true ||
-          !Number.isSafeInteger(found.version) || found.version < 1)
-        throw new Error('目前沒有此商家的網頁抬頭修改權限。');
+      if (result?.permissions?.clientPageTitle === false || (found && (found.slug!==scope || found.status!=='active' || found.expired===true)))
+        throw Object.assign(new Error('目前沒有此商家的網頁抬頭修改權限。'),{denied:true});
+      if(result?.permissions?.clientPageTitle!==true||!found||!Number.isSafeInteger(found.version)||found.version<1)
+        throw new Error('無法確認此商家的網頁抬頭設定。');
+      accessCurrent=true;
+      // A write can start while a non-blocking recheck is in flight.
+      if(!initial&&(saving||pending))return;
+      if(!initial&&tenant&&input.value.trim()!==(tenant.siteTitle||'')){
+        input.disabled=false;save.disabled=false;
+        // Keep unsaved edits with their original version, never turn stale
+        // drafts into writes against a more recent server snapshot.
+        return;
+      }
       tenant = found;
       fallback = found.name || '會員系統';
       input.value = found.siteTitle || '';
@@ -76,12 +87,19 @@
       status('已讀取商家目前設定。');
     } catch (error) {
       if (generation !== epoch) return;
-      tenant = null;
-      input.disabled = true;
-      save.disabled = true;
-      if (tab) { tab.hidden = true; tab.disabled = true; tab.dataset.businessAllowed = 'false'; }
-      if (panel) { panel.hidden = true; panel.classList.add('hidden'); }
-      status(error.message || '無法讀取網頁抬頭設定。');
+      if(error.denied||[401,403,404].includes(error.status)){
+        clear();
+        status(error.message || '目前沒有此商家的網頁抬頭修改權限。');
+      }else{
+        // A temporary transport or upstream failure is not revocation.
+        // Preserve the saved snapshot and unsaved text; retry on focus/reconnect.
+        accessCurrent=false;
+        save.disabled=true;
+        status(tenant?'暫時無法確認網頁抬頭權限，草稿已保留，恢復連線後請再試。'
+          :'暫時無法讀取網頁抬頭設定，恢復連線後請再試。');
+      }
+    } finally {
+      if(generation===epoch)validating=false;
     }
   }
   function sync(nextConfig, idToken) {
@@ -94,6 +112,11 @@
     status('正在讀取商家網頁抬頭…');
     void load(scope, epoch);
   }
+  const retrySettings=()=>{
+    if(!document.hidden&&config?.business&&!saving&&!pending)void load(config.business,generation,false);
+  };
+  window.addEventListener('focus',retrySettings);
+  window.addEventListener('online',retrySettings);
   input?.addEventListener('input', () => {
     if (saving || pending || !tenant) return;
     preview();
@@ -101,7 +124,7 @@
   });
   form?.addEventListener('submit', async event => {
     event.preventDefault();
-    if (saving || !tenant || !config || !token) return;
+    if (saving || !tenant || !config || !token || (!accessCurrent&&!pending)) return;
     if (!pending) {
       if (!form.reportValidity()) return;
       const title = input.value.trim();
@@ -143,7 +166,7 @@
     } finally {
       if (generation === epoch) {
         saving = false; input.disabled = !tenant;
-        save.disabled = !tenant; if (!pending) save.textContent = '儲存網頁抬頭';
+        save.disabled = !tenant || (!accessCurrent&&!pending); if (!pending) save.textContent = '儲存網頁抬頭';
       }
     }
   });
