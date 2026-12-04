@@ -139,7 +139,17 @@ for (const {width, height} of [
       await page.locator('#bookingTab').click();
       await expect(page.locator('#bookingPanel')).toBeVisible();
     }else await expect(page.locator('#adminNavScrollHint')).toBeHidden();
-    const regions=['#adminView > .topbar','#adminView > .stats-row'];
+    const stats=page.locator('#adminView > .stats-row');
+    if(width<=760){
+      const bounds=await stats.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(-1);
+      expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+1);
+    }else{
+      await expect(page.locator('#adminStatsScrollHint')).toBeHidden();
+      await fits(stats);
+      expect(await stats.evaluate(el=>getComputedStyle(el).display)).toBe('grid');
+    }
+    const regions=['#adminView > .topbar'];
     for(const region of regions)await fits(page.locator(region));
     // Swipeable navigation may overflow internally, but must stay inside the viewport.
     const navBounds=await nav.boundingBox();
@@ -170,6 +180,43 @@ for (const {width, height} of [
     }
     expect(admin.sessions.get(info.testId).unexpected).toEqual([]);
     expect(errors).toEqual([]);
+  });
+}
+
+// AC-001: the stats themselves respond to a touch swipe, not only the management tabs.
+for(const [width,theme] of [[320,'light'],[390,'dark']]) {
+  test.describe('operations stats touch '+width+' '+theme,()=>{
+    test.use({viewport:{width,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+    test('swipe from 會員總數 to 今日新增點數 and back',async({page},info)=>{
+      await page.route('https://**',route=>route.abort());
+      await page.goto(admin.base+'/admin/?run='+info.testId);
+      await expect(page.locator('#syncStatus')).toContainText('已完整同步');
+      await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      const row=page.locator('#adminView > .stats-row');
+      await expect(row.locator('.stat-label')).toHaveText(['會員總數','啟用會員','進行中集點卡','進行中活動票券','今日新增點數']);
+      await expect(row.locator('#memberCount')).toHaveText('3');
+      await expect(row.locator('#activeCardCount')).toHaveText('2');
+      await expect(row.locator('#memberCount')).toBeInViewport();
+      await expect(row.locator('#todayEntryCount')).not.toBeInViewport();
+      await expect(page.locator('#adminStatsScrollHint')).toBeVisible();
+      await row.scrollIntoViewIfNeeded();
+      const bounds=await row.boundingBox(), client=await page.context().newCDPSession(page);
+      async function swipe(from,to) {
+        const y=Math.floor(bounds.y+bounds.height/2);
+        const point=x=>({touchPoints:[{x:Math.floor(x),y}]});
+        await client.send('Input.dispatchTouchEvent',{type:'touchStart',...point(from)});
+        for(let step=1;step<=10;step++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',...point(from+(to-from)*step/10)});
+        await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      }
+      const left=bounds.x+20,right=bounds.x+bounds.width-20;
+      for(let i=0;i<4;i++)await swipe(right,left);
+      await expect(row.locator('#todayEntryCount')).toBeInViewport({ratio:1});
+      await expect(row.locator('#memberCount')).not.toBeInViewport();
+      for(let i=0;i<4;i++)await swipe(left,right);
+      await expect(row.locator('#memberCount')).toBeInViewport({ratio:1});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+      await expect(page.locator('#membersTab')).toHaveAttribute('aria-selected','true');
+    });
   });
 }
 

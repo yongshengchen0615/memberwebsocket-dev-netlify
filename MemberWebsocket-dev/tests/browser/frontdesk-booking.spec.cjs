@@ -1264,6 +1264,44 @@ for(const width of [390,1280])test('AC-FD-BATCH browser: staff-only tab retains 
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
+// AC-003: the staff metrics have a native touch scroll independent of the tabs.
+test.describe('frontdesk staff metrics touch',()=>{
+ test.use({viewport:{width:390,height:850},hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+ test('swipe between 申請總數 and 通知暫停',async({page})=>{
+  await page.goto(base+'/frontdesk/');
+  await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css"><main id="root"></main>');
+  await page.evaluate(()=>{document.documentElement.dataset.frontdeskPage='true';document.documentElement.dataset.theme='dark';});
+  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.evaluate(()=>window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',
+   request:async()=>({version:1,frontdesk:{enabled:true},staff:[]})}));
+  await page.locator('summary').click();
+  const staffTab=page.getByRole('tab',{name:'櫃檯人員申請與權限'});
+  await staffTab.click();
+  const row=page.locator('.frontdesk-staff-metrics');
+  await expect(row.locator('span')).toHaveText(['申請總數','待審核','通知開啟','通知暫停']);
+  expect(await row.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeGreaterThan(0);
+  await expect(page.locator('#frontdeskStaffMetricsHint')).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  const bounds=await row.boundingBox(), client=await page.context().newCDPSession(page);
+  const left=bounds.x+20,right=bounds.x+bounds.width-20,y=Math.floor(bounds.y+bounds.height/2);
+  async function swipe(from,to) {
+   for(let step=0;step<=10;step++){
+    const x=Math.floor(from+(to-from)*step/10);
+    await client.send('Input.dispatchTouchEvent',{type:step===0?'touchStart':'touchMove',touchPoints:[{x,y}]});
+   }
+   await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await swipe(right,left);
+  await expect(row.locator('[data-state="paused"] span')).toBeInViewport({ratio:1});
+  await expect.poll(()=>row.evaluate(e=>e.scrollLeft)).toBeGreaterThan(0);
+  await swipe(left,right);
+  await expect(row.locator('[data-state="total"] span')).toBeInViewport({ratio:1});
+  await expect.poll(()=>row.evaluate(e=>e.scrollLeft)).toBe(0);
+  await expect(staffTab).toHaveAttribute('aria-selected','true');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+ });
+});
+
 for (const width of [390, 1280]) test('FRONTDESK_STAFF_NOTICE_UI_'+width+' — server-backed notice status, filter, and unsaved draft',async({page},info)=>{
  await page.setViewportSize({width,height:850});
  await page.goto(base+'/frontdesk/');
@@ -1291,6 +1329,11 @@ for (const width of [390, 1280]) test('FRONTDESK_STAFF_NOTICE_UI_'+width+' — s
  await page.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
  const list=page.locator('.frontdesk-staff-list');
  await expect(list.locator('.frontdesk-person')).toHaveCount(4);
+ if(width===1280){
+  const row=page.locator('.frontdesk-staff-metrics');
+  expect(await row.evaluate(e=>({display:getComputedStyle(e).display,scroll:e.scrollWidth-e.clientWidth}))).toEqual({display:'grid',scroll:0});
+  await expect(page.locator('#frontdeskStaffMetricsHint')).toBeHidden();
+ }
  await expect(page.locator('.frontdesk-staff-metric[data-state="pending"] strong')).toHaveText('1');
  await expect(page.locator('.frontdesk-staff-metric[data-state="enabled"] strong')).toHaveText('1');
  await expect(page.locator('.frontdesk-staff-metric[data-state="paused"] strong')).toHaveText('1');
