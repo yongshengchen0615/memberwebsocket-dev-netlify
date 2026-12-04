@@ -36,7 +36,7 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     },
     requireJoinedMember: async () => ({ id: 'member-1', display_name: '會員' }),
     businessContext: () => ({}), bookingRisk: () => (calls.push('restriction'), restriction),
-    asText: String, currentBusinessDate: () => '2026-12-03', taipeiDate: () => '', taipeiMinutes: () => 0,
+    asText: String, currentBusinessDate: () => '2026-12-03', taipeiDate: () => '2026-12-04', taipeiMinutes: () => 0,
     settingsClient: row => ({ maxAdvanceDays: row.max_advance_days }),
     serviceClient: row => row, hydrateBookings: async (_db, rows) => rows,
   };
@@ -48,11 +48,15 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     releaseSettings({ max_advance_days: 14 });
     releaseRestriction({ restricted: true });
     const result = await ctx.result;
+    assert.equal(result.today, '2026-12-03');
     assert.equal(result.settings.maxAdvanceDays, 7);
     assert.equal(result.settings.usableTicketsPerBooking, 2);
     assert.equal(result.bookingRestriction.restricted, true);
     assert.equal(result.bookings[0].adminNote, '');
     assert.equal(result.services[0].id, 'service');
+    ctx.bookingSettings=async()=>({technician_hours_enabled:true,work_start_time:'18:00',work_end_time:'02:00'});
+    const rosterResult=await runInNewContext('result = route(db, { displayName: "會員" }, "member", "user.booking.bootstrap", { bookingId: "linked" });', ctx);
+    assert.equal(rosterResult.today, '2026-12-04');
   } finally {
     releaseSettings({ max_advance_days: 14 });
     releaseRestriction({ restricted: true });

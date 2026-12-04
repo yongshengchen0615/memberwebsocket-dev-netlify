@@ -1,0 +1,68 @@
+import type { SupabaseClient } from './business-runtime.ts';
+import { assignBookingRoster, rosterShiftStarts } from './booking-roster-slot-plan.mjs';
+import { buildTechnicianAvailability } from './technician-availability.mjs';
+import { bookingTechnicianViolation } from './booking-technician-eligibility.mjs';
+import { clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from './booking-hours.ts';
+
+type SlotError = new(status:number,code:string,message:string)=>Error;
+function addDays(date:string, days:number) {
+  const d=new Date(date+'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate()+days);
+  return d.toISOString().slice(0,10);
+}
+// This read candidate is gated on the coordinated tenant write contract.
+// Never expose the new clock until the database can enforce the same plan.
+export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,excluded:string,slotBufferMinutes:number,
+  defaultInterval:number,ErrorType:SlotError,errorFromDb:(error:any)=>Error) {
+  const ids=g.activeTechnicians.map((row:any)=>String(row.id));
+  if (!ids.length) return [];
+  const padding=occupiedDatePaddingDays(slotBufferMinutes);
+  const bounds={from:addDays(date,-padding),to:addDays(date,padding)};
+  const [shiftResult,individual,legacy,phone]=await Promise.all([
+    s.rpc("platform_technician_booking_availability",{p_technician_ids:ids,p_date:date}),
+    s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at")
+      .gte("booking_date",bounds.from).lte("booking_date",bounds.to).in("technician_id",ids).eq("is_active",true).limit(1000),
+    s.from("bookings").select("id,technician_id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
+      .in("technician_id",ids).eq("party_size",1).in("status",["pending","confirmed"]).limit(1000),
+    s.from("bookings").select("id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
+      .like("request_id","PHONE-%").in("status",["pending","confirmed"]).limit(1000),
+  ]);
+  if (shiftResult.error) throw new ErrorType(503,"TECHNICIAN_AVAILABILITY_UNAVAILABLE","暫時無法確認技師上班及休假時間，請稍後重試。");
+  if (individual.error) throw errorFromDb(individual.error);
+  if (legacy.error) throw errorFromDb(legacy.error);
+  if (phone.error) throw errorFromDb(phone.error);
+  if ([individual.data,legacy.data,phone.data].some(rows=>(rows?.length??0)>=1000))
+    throw new ErrorType(503,"BOOKING_AVAILABILITY_RESULT_LIMIT","當日預約時段過多，請聯絡店家確認。");
+  const phoneOccupied=(phone.data||[]).filter((row:any)=>row.id!==excluded).map(occupiedRange);
+  const occupiedByTech=new Map<string,any[]>();
+  const staffed=new Set((individual.data||[]).map((row:any)=>row.booking_id+":"+row.technician_id));
+  const record=(row:any)=>{
+    const list=occupiedByTech.get(row.technician_id)||[];
+    list.push(occupiedRange(row));occupiedByTech.set(row.technician_id,list);
+  };
+  for (const row of individual.data||[]) if(row.booking_id!==excluded) record(row);
+  for (const row of legacy.data||[]) if(row.id!==excluded&&!staffed.has(row.id+":"+row.technician_id)) record(row);
+  const shiftCalendar=buildTechnicianAvailability(shiftResult.data,{requireShift:true});
+  const primaryRequired=g.cfg.require_primary_technician!==false;
+  const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryRequired||row.technicianId===g.primaryId);
+  const out:Record<string,unknown>[]=[];
+  const midnight=localRange(date,0,1).start;
+  for (const start of rosterShiftStarts(source,date,Number(g.cfg.slot_interval_minutes||defaultInterval))) {
+    const cursor=(start-midnight)/60_000;
+    if (slotHasPassed(date,cursor)) continue;
+    const groupRange={start,end:start+g.duration*60_000};
+    if (phoneOccupied.some(range=>overlapsWithBookingBuffer(groupRange,range,slotBufferMinutes))) continue;
+    const assigned=assignBookingRoster(g.staffParticipants,g.activeTechnicians,start,{
+      primaryId:g.primaryId,requirePrimary:primaryRequired,
+      eligible:(p:any,t:any)=>!bookingTechnicianViolation({...p,technicianId:t.id},t,p.services),
+      available:(id:string,range:{start:number;end:number})=>shiftCalendar(id,range)&&
+        !(occupiedByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(range,occupied,slotBufferMinutes)),
+    });
+    if (!assigned) continue;
+    const finish=cursor+g.duration;
+    out.push({startTime:clockTime(cursor),endTime:clockTime(finish),startAt:timeOnBusinessDate(date,cursor),
+      endAt:timeOnBusinessDate(date,finish),available:true});
+  }
+  return out;
+}
+

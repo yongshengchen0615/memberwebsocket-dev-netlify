@@ -141,6 +141,7 @@ async function consumeRateLimit(supabase: SupabaseClient, identity: Identity, is
 }
 function settingsClient(row: any, storeService?: any): Json {
   return {
+    technicianHoursEnabled: row?.technician_hours_enabled === true,
     workStartTime: String(row?.work_start_time || "09:00:00").slice(0, 5),
     workEndTime: String(row?.work_end_time || "17:00:00").slice(0, 5),
     allowEndOverrun: row?.allow_end_overrun === true,
@@ -341,17 +342,19 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
 }
 
 async function settingsSave(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
-  const workStartTime = normalizeTime(body.workStartTime);
-  const workEndTime = normalizeTime(body.workEndTime);
+  const legacyReminder = await supabase.from("booking_settings")
+    .select("*").eq("id",1).single();
+  if (legacyReminder.error) throw mapDatabaseError(legacyReminder.error);
+  const usesRoster = legacyReminder.data.technician_hours_enabled === true;
+  const workStartTime = usesRoster ? String(legacyReminder.data.work_start_time).slice(0,5) : normalizeTime(body.workStartTime);
+  const workEndTime = usesRoster ? String(legacyReminder.data.work_end_time).slice(0,5) : normalizeTime(body.workEndTime);
   if (body.maxEndOverrunMinutes !== undefined && (!Number.isInteger(body.maxEndOverrunMinutes)
     || Number(body.maxEndOverrunMinutes) < 0 || Number(body.maxEndOverrunMinutes) > 1439)) {
     throw new ApiError(400, "INVALID_BOOKING_END_OVERRUN_MINUTES", "最多超過工作結束時間必須介於 0–1439 分鐘。");
   }
   let slotIntervalMinutes = Number(body.slotIntervalMinutes);
   if (body.slotIntervalMinutes === undefined) {
-    const current = await supabase.from("booking_settings").select("slot_interval_minutes").eq("id", 1).single();
-    if (current.error) throw mapDatabaseError(current.error);
-    slotIntervalMinutes = Number(current.data.slot_interval_minutes);
+    slotIntervalMinutes = Number(legacyReminder.data.slot_interval_minutes);
   }
   const minAdvanceDays = Number(body.minAdvanceDays);
   const maxAdvanceDays = Number(body.maxAdvanceDays);
@@ -359,13 +362,10 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   const phoneBookingNumber = body.phoneBookingNumber === undefined ? null : String(body.phoneBookingNumber ?? "").trim();
   // Existing clients may still submit bookingNotice. New shared settings saves
   // preserve the current notice without requiring the message editor in this tab.
-  const legacyReminder = await supabase.from("booking_settings")
-    .select("reminder_enabled,reminder_time,booking_notice").eq("id", 1).single();
-  if (legacyReminder.error) throw mapDatabaseError(legacyReminder.error);
   const bookingNotice = body.bookingNotice === undefined
     ? String(legacyReminder.data.booking_notice || "")
     : preserveText(body.bookingNotice, 2001);
-  if (workStartTime === workEndTime || workWindow(workStartTime, workEndTime).end - timeToMinutes(workStartTime) < 5) throw new ApiError(400, "INVALID_WORK_HOURS", "工作時段不可為零長度。" );
+  if (!usesRoster && (workStartTime === workEndTime || workWindow(workStartTime, workEndTime).end - timeToMinutes(workStartTime) < 5)) throw new ApiError(400, "INVALID_WORK_HOURS", "工作時段不可為零長度。" );
   if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) throw new ApiError(400, "INVALID_SLOT_INTERVAL", "切分間隔須為 5–120 分鐘的 5 分鐘倍數。" );
   if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365) throw new ApiError(400, "INVALID_ADVANCE_DAYS", "提前預約天數必須介於 0–365 天。" );
   if (!Number.isInteger(maxAdvanceDays) || maxAdvanceDays < 0 || maxAdvanceDays > 365) throw new ApiError(400, "INVALID_MAX_ADVANCE_DAYS", "最遠可預約天數必須介於 0–365 天；0 代表不限制。" );
@@ -413,6 +413,7 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   });
   if (result.error) throw mapDatabaseError(result.error);
   const settings = settingsClient(result.data, { duration_minutes: storeServiceMinutes });
+  if (usesRoster) return {settings,preview:null};
   const previewDate = taipeiDateText();
   const window = workWindow(workStartTime, workEndTime);
   return { settings, preview: { businessDate: previewDate, startAt: timeOnBusinessDate(previewDate, window.start), endAt: timeOnBusinessDate(previewDate, window.end), firstSlots: Array.from({ length: Math.min(4, Math.ceil((window.end - window.start) / slotIntervalMinutes)) }, (_, n) => clockTime(window.start + n * slotIntervalMinutes)) } };

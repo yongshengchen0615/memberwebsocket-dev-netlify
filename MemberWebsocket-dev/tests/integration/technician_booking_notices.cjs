@@ -99,3 +99,32 @@ test('group reservations project only assigned dates, stale route and test-membe
   assert.equal((await queue(db,schemaB)).length,1,'synthetic test booking excluded');
  }finally{await db.close();}
 });
+test('roster-held capacity does not notify before the desk confirms and stale allocations drop after reassignment',async()=>{
+ const db=new PGlite();try{
+  await setup(db);
+  await db.query(`insert into platform_private.technician_applications
+    values(gen_random_uuid(),$1,$2,'123455',$3,'approved',1,1,'123456')`,[tenantA,tech2,staffB]);
+  await insert(db,schemaA,booking);
+  await db.exec(`alter table ${schemaA}.bookings add column roster_civil_date boolean not null default false;`);
+  await db.query(`update ${schemaA}.bookings set roster_civil_date=true,technician_id=null where id=$1`,[booking]);
+  const hold=(worker)=>db.query(`insert into ${schemaA}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,'2099-04-01 23:30','2099-04-02 00:30')`,[booking,worker]);
+  await hold(tech);
+  assert.deepEqual(await queue(db,schemaA),[],'a private capacity hold is not company confirmation');
+  await db.query(`update ${schemaA}.bookings set status='confirmed' where id=$1`,[booking]);
+  const [first]=await queue(db,schemaA);
+  await claim(db,schemaA,first.id);
+  assert.equal((await delivery(db,tenantA,first.id)).recipientId,staffA);
+  await db.transaction(async tx=>{
+   await tx.query(`delete from ${schemaA}.booking_participant_reservations where booking_id=$1`,[booking]);
+   await tx.query(`insert into ${schemaA}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+     values($1,$2,true,'2099-04-01 23:30','2099-04-02 00:30')`,[booking,tech2]);
+  });
+  assert.equal(await delivery(db,tenantA,first.id),null,'previous recipients cannot get the superseded assignment');
+  const second=(await queue(db,schemaA)).find(job=>job.recipient===staffB);
+  await claim(db,schemaA,second.id);
+  assert.equal((await delivery(db,tenantA,second.id)).recipientId,staffB);
+  await db.query(`update ${schemaA}.bookings set status='cancelled' where id=$1`,[booking]);
+  assert.equal(await delivery(db,tenantA,second.id),null);
+ }finally{await db.close();}
+});

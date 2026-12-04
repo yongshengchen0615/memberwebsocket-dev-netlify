@@ -6,7 +6,7 @@ const minutes = value => {
   const pair = /^([01][0-9]|2[0-3]):([0-5][0-9])(?:[:][0-5][0-9])?$/.exec(value||'');
   return pair ? Number(pair[1])*60+Number(pair[2]) : null;
 };
-export function buildTechnicianAvailability(data) {
+export function buildTechnicianAvailability(data, {requireShift=false} = {}) {
   const shifts = new Map();
   const leaves = new Map();
   for (const row of data?.schedules||[]) {
@@ -21,10 +21,10 @@ export function buildTechnicianAvailability(data) {
     leaves.get(row.technicianId).push({start,end});
   }
   return (technicianId,range) => {
-    if (!technicianId || range.end<=range.start) return true;
+    if (!technicianId || range.end<=range.start) return !requireShift;
     if ((leaves.get(technicianId)||[]).some(leave=>range.start<leave.end && range.end>leave.start)) return false;
     const shift=shifts.get(technicianId);
-    if (!shift) return true;
+    if (!shift) return !requireShift;
     const date=Math.floor(range.start/DAY)*DAY;
     return [date,date-DAY].some(day=>range.start>=day+shift.start && range.end<=day+shift.end);
   };

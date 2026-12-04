@@ -426,13 +426,14 @@
 
   function renderSettings() {
     const settings = state.data.settings || {};
-    const hours = settings.workStartTime && settings.workEndTime
+    const rosterHours = settings.technicianHoursEnabled === true;
+    const hours = rosterHours ? '依技師上班時間開放' : settings.workStartTime && settings.workEndTime
       ? `${settings.workStartTime}–${settings.workEndTime}`
       : '上班時間未設定';
     const advanceDays = Number(settings.minAdvanceDays || 0);
     const maxAdvanceDays = Number(settings.maxAdvanceDays || 0);
     const labels = [hours];
-    if (settings.workStartTime && settings.workEndTime && settings.workEndTime < settings.workStartTime) labels.push('隔日結束');
+    if (!rosterHours && settings.workStartTime && settings.workEndTime && settings.workEndTime < settings.workStartTime) labels.push('隔日結束');
     if (advanceDays > 0) labels.push(`提前 ${advanceDays} 天`);
     if (maxAdvanceDays > 0) labels.push(`可預約 ${maxAdvanceDays} 天內`);
     els.workHoursBadge.textContent = labels.join(' · ');

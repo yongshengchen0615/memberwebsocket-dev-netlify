@@ -46,3 +46,18 @@ test('AC-003: the explanation shows hours, lead time and maximum advance days', 
   assert.match(app, /可預約 \$\{maxAdvanceDays\} 天內/);
   assert.match(app, /els\.workHoursBadge\.textContent = labels\.join/);
 });
+
+
+test('AC-004: roster scheduling does not show legacy shop hours; older merchants retain them', () => {
+  const vm = require('node:vm');
+  const source = app.slice(app.indexOf('  function renderSettings()'), app.indexOf('  function renderServices()'));
+  const settings = {workStartTime:'18:00',workEndTime:'02:00',minAdvanceDays:1,maxAdvanceDays:7};
+  const rendered = (enabled) => {
+    const els = {workHoursBadge:{textContent:''}};
+    vm.runInNewContext(source+'\nrenderSettings()', {els,state:{data:{settings:{...settings,technicianHoursEnabled:enabled}}}});
+    return els.workHoursBadge.textContent;
+  };
+  assert.equal(rendered(false),'18:00–02:00 · 隔日結束 · 提前 1 天 · 可預約 7 天內');
+  assert.equal(rendered(true),'依技師上班時間開放 · 提前 1 天 · 可預約 7 天內');
+  assert.match(html, /&roster-hours=20261204-1/);
+});

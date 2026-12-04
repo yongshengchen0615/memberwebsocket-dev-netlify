@@ -127,8 +127,8 @@
                   <span class="booking-admin-settings-badge">每日共用</span>
                 </div>
                 <div class="booking-admin-form-grid booking-admin-global-settings-grid booking-admin-time-grid">
-                  <label class="booking-admin-settings-field"><span>開始工作時間</span><input id="bookingAdminStartTime" type="time" step="300" value="09:00" required><small>會員端可選擇的第一個開始時段。</small></label>
-                  <label class="booking-admin-settings-field"><span>結束工作時間</span><input id="bookingAdminEndTime" type="time" step="300" value="17:00" required><small>早於開始時間代表隔日結束，例如 14:00–02:00。</small></label>
+                  <label class="booking-admin-settings-field" data-legacy-booking-hours><span>開始工作時間</span><input id="bookingAdminStartTime" type="time" step="300" value="09:00" required><small>會員端可選擇的第一個開始時段。</small></label>
+                  <label class="booking-admin-settings-field" data-legacy-booking-hours><span>結束工作時間</span><input id="bookingAdminEndTime" type="time" step="300" value="17:00" required><small>早於開始時間代表隔日結束，例如 14:00–02:00。</small></label>
                   <label class="booking-admin-settings-field"><span>時段切分間隔</span><div class="booking-admin-number-field"><input id="bookingAdminSlotInterval" type="number" min="5" max="120" step="5" value="30" required><span aria-hidden="true">分鐘</span></div><small>可設 5–120 分鐘，服務長度仍依各項目計算。</small></label>
                    <label class="booking-admin-settings-field"><span>預約緩衝時間</span><div class="booking-admin-number-field"><input id="bookingAdminSlotBufferMinutes" type="number" min="0" max="120" step="1" value="0" required><span aria-hidden="true">分鐘</span></div><small>兩筆預約之間至少保留這段時間；只影響會員端可選時段，不延長服務或預約紀錄。0 代表不限制。</small></label>
                 </div>
@@ -1098,6 +1098,7 @@
       updateSettingsDraft();
       return;
     }
+    for (const field of els.bookingAdminSettingsForm.querySelectorAll('[data-legacy-booking-hours]')) field.hidden = settings.technicianHoursEnabled === true;
     els.bookingAdminStartTime.value = String(settings.workStartTime || '09:00');
     els.bookingAdminEndTime.value = String(settings.workEndTime || '17:00');
     els.bookingAdminMaxEndOverrunMinutes.value = String(settings.maxEndOverrunMinutes ?? 0);
@@ -1116,6 +1117,10 @@
     updateSettingsDraft();
   }
   function renderHoursPreview() {
+    if (state.booking.settings?.technicianHoursEnabled === true) {
+      els.bookingAdminHoursPreview.textContent = '設為必須預約主要技師時依主要技師班表；非必選時依可服務技師的班表。可到「技師」確認排班。';
+      return;
+    }
     const start = els.bookingAdminStartTime.value;
     const end = els.bookingAdminEndTime.value;
     const step = Number(els.bookingAdminSlotInterval.value);
@@ -1452,7 +1457,7 @@
     if (maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays) return showMessage(els.bookingAdminSettingsMessage, '最遠可預約天數不可小於需要提前的天數。', 'error');
     if (phoneBookingNumber && (phoneBookingNumber.length > 25 || !/^[+]?[0-9][0-9 ()-]{4,24}$/.test(phoneBookingNumber) || (phoneBookingNumber.match(/[0-9]/g) || []).length < 6 || (phoneBookingNumber.match(/[0-9]/g) || []).length > 15)) return showMessage(els.bookingAdminSettingsMessage, '店家電話格式錯誤，請使用 6–15 位數字，可搭配 +、空格、括號或連字號。', 'error');
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
-    if (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0)) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
+    if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
     if (els.bookingAdminSlotBufferMinutes.value === '' || !Number.isInteger(slotBufferMinutes) || slotBufferMinutes < 0 || slotBufferMinutes > 120) return showMessage(els.bookingAdminSettingsMessage, '預約緩衝時間必須介於 0–120 分鐘。', 'error');
     if (els.bookingAdminMaxEndOverrunMinutes.value === '' || !Number.isInteger(maxEndOverrunMinutes) || maxEndOverrunMinutes < 0 || maxEndOverrunMinutes > 1439) return showMessage(els.bookingAdminSettingsMessage, '最多超過結束工作時間必須介於 0–1439 分鐘。', 'error');
@@ -1468,8 +1473,10 @@
     els.bookingAdminDraftStatus.textContent = '正在儲存，請勿重複送出。';
     try {
       const result = await manageRequest('admin.booking.settings.save', {
-        workStartTime: els.bookingAdminStartTime.value,
-        workEndTime: els.bookingAdminEndTime.value,
+        ...(state.booking.settings?.technicianHoursEnabled === true ? {} : {
+          workStartTime: els.bookingAdminStartTime.value,
+          workEndTime: els.bookingAdminEndTime.value,
+        }),
         maxEndOverrunMinutes,
         slotIntervalMinutes,
         slotBufferMinutes,
