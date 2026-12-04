@@ -5,6 +5,12 @@ export function operatorFeatureScope(tenantFeatures,operatorGrants){
    ||!operatorGrants||typeof operatorGrants!=='object'||Array.isArray(operatorGrants))return null;
  const scoped=Object.create(null);
  for(const [feature,enabled] of Object.entries(tenantFeatures)){
+  if(feature==='technician'){
+   // Merchant-level revocation follows the operator into the booking workspace,
+   // but is not itself a grant of operator or booking access.
+   if(enabled===false)scoped[feature]=false;
+   continue;
+  }
   scoped[feature]=enabled===true&&Object.hasOwn(operatorGrants,feature)
     &&operatorGrants[feature]===true;
  }

@@ -57,7 +57,7 @@ export function databaseError(error) {
   return new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法儲存或讀取商家設定。');
 }
 // Compatible with legacy eight-feature clients; a missing new grant is always denied.
-const coreFeatures = Object.keys(FEATURES).filter(key => key !== 'frontdesk');
+const coreFeatures = Object.keys(FEATURES).filter(key => !['frontdesk','technician'].includes(key));
 const normalizeGrantInput = value => {
   if(!value || typeof value !== 'object' || Array.isArray(value)
     || Object.keys(value).some(key=>!Object.hasOwn(FEATURES,key) || typeof value[key] !== 'boolean')
@@ -66,6 +66,7 @@ const normalizeGrantInput = value => {
   // Old eight-grant database versions stay compatible until the new migration;
   // omitting the ninth grant is still an explicit server-side deny.
   if(value.frontdesk===true)grants.frontdesk=true;
+  if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
 export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {

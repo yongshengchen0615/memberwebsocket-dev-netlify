@@ -12,7 +12,7 @@
     return;
   }
   // Preserve the legacy API contract while retiring these management features.
-  const featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk'];
+  const featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk','technician'];
   const visibleFeatureKeys=featureKeys.filter(key=>key!=='integrations'&&key!=='testing'&&key!=='usage');
   const isV2=()=>state.config?.merchantApprovalVersion===2;
   const isAccount=()=>merchantEntry&&isV2()&&!selectedBusiness;
@@ -1504,7 +1504,9 @@
     const list=el('grantFeatures');list.replaceChildren();
     for(const [key,label] of Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key))) {
       const wrap=document.createElement('label'),input=document.createElement('input');
-      input.type='checkbox';input.dataset.grantFeature=key;input.checked=tenant.features?.[key]===true;
+      input.type='checkbox';input.dataset.grantFeature=key;input.checked=key==='technician'
+        ? (tenant.features?.technician ?? (tenant.features?.booking===true))
+        : tenant.features?.[key]===true;
       wrap.append(input,document.createTextNode(label));list.append(wrap);
     }
     loadGrantEntitlements(tenant);
@@ -1646,6 +1648,10 @@
     const missing=status?.commonMissing;
     row('商家管理端登入（由總管理員設定）',!status?'設定狀態尚未同步，請重新整理。':missing.length?'總管理員尚未完成管理端登入：'+missing.map(key=>lineLabels[key]||key).join('、')+'。一般管理員無須填寫。':'總管理員已設定管理端登入。請於「我的商家」綁定自己的通知 LINE。',null);
     for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true) {
+      if(key==='technician'){
+        row(label,tenant.features.booking===true?'由總管理員開放。請到管理端「技師」審核、配對與管理班表。':'須先開通預約功能才能使用技師功能。',tenant.features.booking===true?'technician':null);
+        continue;
+      }
       if(key==='frontdesk'){
         row(label,tenant.features.booking===true?'請至獨立櫃檯設定頁面完成 LINE 入口、官方帳號與人員審核。':'須先由總管理員開通預約功能才能使用。',tenant.features.booking===true?'frontdesk':null);
         continue;
