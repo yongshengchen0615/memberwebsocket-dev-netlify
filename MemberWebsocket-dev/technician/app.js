@@ -37,6 +37,12 @@
   const workForm = byId('workHoursForm');
   const leaveForm = byId('vacationForm');
   const leaveList = byId('vacationList');
+  const leaveCalendar = byId('vacationCalendar');
+  const selectedDates = new Set();
+  const maxSelectedDates = 62;
+  const tpeDay = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Taipei', year:'numeric', month:'2-digit', day:'2-digit'});
+  const monthTitle = new Intl.DateTimeFormat('zh-Hant-TW', {timeZone:'UTC', year:'numeric', month:'long'});
+  let leaveMonth = '';
   let config;
   let endpoint;
   let idToken = '';
@@ -56,6 +62,7 @@
     for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #refreshPortal, #vacationList button')) {
       control.disabled = value;
     }
+    syncVacationControls();
   }
 
   function asError(message, { code = '', denied = false, uncertain = false } = {}) {
@@ -189,6 +196,73 @@
     return token;
   }
 
+  function todayTaipei() {
+    const parts = Object.fromEntries(tpeDay.formatToParts().map(part => [part.type, part.value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
+  }
+
+  const isoDay = date => date.toISOString().slice(0, 10);
+  const dayUtc = day => new Date(day + 'T00:00:00Z');
+  const shiftDate = (day, days) => isoDay(new Date(dayUtc(day).getTime() + days * 86_400_000));
+  function monthAfter(month, step) {
+    const value = dayUtc(month);
+    value.setUTCMonth(value.getUTCMonth() + step);
+    return isoDay(value);
+  }
+
+  function syncVacationControls() {
+    const today = todayTaipei();
+    const last = shiftDate(today, 730);
+    const canSelect = !busy && !unknownWrite && canEdit(state);
+    byId('vacationPreviousMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) <= today.slice(0, 7);
+    byId('vacationNextMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) >= last.slice(0, 7);
+    byId('vacationClearSelection').disabled = !canSelect || !selectedDates.size;
+    byId('saveVacation').disabled = !canSelect || !selectedDates.size;
+    byId('vacationSelection').textContent = selectedDates.size ? '已選 ' + selectedDates.size + ' 天（含其他月份）' : '尚未選擇日期';
+    for (const button of leaveCalendar.querySelectorAll('button[data-vacation-date]'))
+      button.disabled = !canSelect || button.dataset.unavailable === 'true';
+  }
+
+  function paintVacationCalendar(vacations) {
+    const today = todayTaipei();
+    const last = shiftDate(today, 730);
+    const fromMonth = today.slice(0, 7) + '-01';
+    if (!leaveMonth || leaveMonth < fromMonth) leaveMonth = fromMonth;
+    const month = dayUtc(leaveMonth);
+    byId('vacationMonthLabel').textContent = monthTitle.format(month);
+    const saved = day => vacations.some(v => v?.startDate <= day && day <= v?.endDate);
+    for (const day of selectedDates) if (day < today || day > last || saved(day)) selectedDates.delete(day);
+    const cells = Array.from({length:month.getUTCDay()}, () => {
+      const blank = document.createElement('span');
+      blank.setAttribute('aria-hidden', 'true');
+      return blank;
+    });
+    const next = monthAfter(leaveMonth, 1);
+    for (let day = leaveMonth; day < next; day = shiftDate(day, 1)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.vacationDate = day;
+      button.dataset.saved = String(saved(day));
+      button.dataset.unavailable = String(saved(day) || day < today || day > last);
+      button.setAttribute('aria-label', day + (saved(day) ? '（已儲存休假）' : ''));
+      button.setAttribute('aria-pressed', String(saved(day) || selectedDates.has(day)));
+      if (day === today) button.setAttribute('aria-current','date');
+      button.textContent = String(Number(day.slice(8)));
+      cells.push(button);
+    }
+    const focused = leaveCalendar.contains(document.activeElement) ? document.activeElement.dataset.vacationDate : '';
+    leaveCalendar.replaceChildren(...cells);
+    syncVacationControls();
+    if (focused) leaveCalendar.querySelector('[data-vacation-date="' + focused + '"]')?.focus({preventScroll:true});
+  }
+
+  function resetVacationDraft() {
+    selectedDates.clear();
+    leaveMonth = '';
+    leaveCalendar.replaceChildren();
+    leaveForm.reset();
+  }
+
   function renderVacations(vacations) {
     leaveList.replaceChildren();
     for (const vacation of [...vacations].sort((a, b) => String(a?.startDate).localeCompare(String(b?.startDate)))) {
@@ -229,7 +303,7 @@
     byId('workHoursPanel').hidden = true;
     byId('vacationsPanel').hidden = true;
     workForm.reset();
-    leaveForm.reset();
+    resetVacationDraft();
     leaveList.replaceChildren();
   }
 
@@ -272,13 +346,15 @@
     byId('vacationsPanel').hidden = !approved;
     if (!approved) {
       workForm.reset();
-      leaveForm.reset();
+      resetVacationDraft();
       leaveList.replaceChildren();
       return;
     }
     byId('workStartTime').value = shortTime(data.schedule?.workStartTime);
     byId('workEndTime').value = shortTime(data.schedule?.workEndTime);
-    renderVacations(Array.isArray(data.vacations) ? data.vacations : []);
+    const vacations = Array.isArray(data.vacations) ? data.vacations : [];
+    renderVacations(vacations);
+    paintVacationCalendar(vacations);
     setBusy(busy);
   }
 
@@ -330,7 +406,10 @@
       const newest = await request(action, { ...details, requestId: crypto.randomUUID() }, true);
       committed = true;
       if (epoch !== marker) return;
-      if (action === 'technician.vacation.add') leaveForm.reset();
+      if (action === 'technician.vacation.save') {
+        selectedDates.clear();
+        leaveForm.reset();
+      }
       render(newest);
       setStatus(success);
     } catch (error) {
@@ -397,11 +476,15 @@
     const workChanged = idToken && canEdit(state) &&
       (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
        byId('workEndTime').value !== shortTime(state.schedule?.workEndTime));
-    const leaveNotSaved = [...leaveForm.querySelectorAll('input')].some(input => Boolean(input.value));
-    if (!unknownWrite && (workChanged || leaveNotSaved) &&
+    const leaveNotSaved = selectedDates.size>0 || Boolean(byId('vacationReason').value.trim());
+    const resolvingUnknownWrite = Boolean(unknownWrite);
+    if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
         !window.confirm('重新整理會捨棄未儲存的工作時間與休假表單。確定繼續？')) return;
     if (idToken) void reload().then(updated => {
-      if (updated === true) leaveForm.reset();
+      if (updated !== true || !canEdit(state)) return;
+      if (!resolvingUnknownWrite) selectedDates.clear();
+      if (!selectedDates.size) leaveForm.reset();
+      paintVacationCalendar(currentVacations());
     });
     else void start();
   });
@@ -416,16 +499,35 @@
     }
     void mutate('technician.schedule.save', { workStartTime, workEndTime }, '工作時間已儲存。');
   });
+  const currentVacations = () => Array.isArray(state?.vacations) ? state.vacations : [];
+  for (const [id, step] of [['vacationPreviousMonth',-1],['vacationNextMonth',1]]) {
+    byId(id).addEventListener('click', () => {
+      if (busy || unknownWrite || !canEdit(state) || byId(id).disabled) return;
+      leaveMonth = monthAfter(leaveMonth, step);
+      paintVacationCalendar(currentVacations());
+    });
+  }
+  leaveCalendar.addEventListener('click', event => {
+    const button = event.target.closest('button[data-vacation-date]');
+    if (!button || button.disabled || busy || unknownWrite || !canEdit(state)) return;
+    const day = button.dataset.vacationDate;
+    if (selectedDates.has(day)) selectedDates.delete(day);
+    else if (selectedDates.size < maxSelectedDates) selectedDates.add(day);
+    else { setStatus('每次最多儲存 ' + maxSelectedDates + ' 天，可先儲存這批日期。', true); return; }
+    button.setAttribute('aria-pressed', String(selectedDates.has(day)));
+    syncVacationControls();
+  });
+  byId('vacationClearSelection').addEventListener('click', () => {
+    if (busy || unknownWrite || !canEdit(state)) return;
+    selectedDates.clear();
+    paintVacationCalendar(currentVacations());
+  });
   leaveForm.addEventListener('submit', event => {
     event.preventDefault();
-    const startDate = byId('vacationStartDate').value;
-    const endDate = byId('vacationEndDate').value;
+    if (!selectedDates.size) return;
+    const dates = [...selectedDates].sort();
     const reason = byId('vacationReason').value.trim();
-    if (!datePattern.test(startDate) || !datePattern.test(endDate) || endDate < startDate) {
-      setStatus('結束日期不能早於開始日期。', true);
-      return;
-    }
-    void mutate('technician.vacation.add', { startDate, endDate, reason }, '休假已新增。');
+    void mutate('technician.vacation.save', { dates, reason }, '已儲存 ' + dates.length + ' 天休假。');
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

@@ -57,7 +57,7 @@ export async function technicianRpc(db, name, args) {
 const actions = new Map(Object.entries({
   'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
-  'technician.vacation.remove':'vacation.remove',
+  'technician.vacation.remove':'vacation.remove','technician.vacation.save':'vacation.save',
 }));
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
 function requestData(action, body) {
@@ -70,6 +70,12 @@ function requestData(action, body) {
     const {startDate,endDate,reason=''}=body;
     if (!date(startDate) || !date(endDate) || startDate>endDate || typeof reason!=='string' || Array.from(reason).length>120) throw invalid();
     return {startDate,endDate,reason:reason.trim()};
+  }
+  if (action === 'vacation.save') {
+    const {dates,reason=''}=body;
+    if (!Array.isArray(dates) || dates.length<1 || dates.length>62 || !dates.every(date) ||
+        new Set(dates).size!==dates.length || typeof reason!=='string' || Array.from(reason).length>120) throw invalid();
+    return {dates:[...dates].sort(),reason:reason.trim()};
   }
   if (action === 'vacation.remove') {
     if (typeof body.vacationId!=='string' || !technicianIdPattern.test(body.vacationId)) throw invalid();
@@ -137,10 +143,13 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
         Object.assign(input,{oaVerified:true,verifiedMessagingChannelId:context.messagingChannelId,
           verifiedConfigRevision:context.revision,displayName:Array.from(displayName||'LINE 使用者').slice(0,120).join('')});
       }
-      const data=await technicianRpc(db,'platform_technician_request',{
+      const args={
         p_tenant_id:context.tenantId,p_actor:identity.lineUserId,p_channel_id:context.loginChannelId,
-        p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_action:action,p_body:input,
-      });
+        p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_body:input,
+      };
+      const data=action==='vacation.save'
+        ? await technicianRpc(db,'platform_technician_vacations_add_batch',args)
+        : await technicianRpc(db,'platform_technician_request',{...args,p_action:action});
       return json({ok:true,data},200);
     } catch(error) {
       const known=error instanceof PlatformError?error:new PlatformError(503,'TECHNICIAN_UNAVAILABLE','目前無法讀取技師入口。');

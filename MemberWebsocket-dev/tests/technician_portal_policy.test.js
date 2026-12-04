@@ -79,6 +79,24 @@ test('TECH-003 write validates explicit dates and only forwards authorized self-
   assert.deepEqual(writes[0].p_body,{vacationId});
 });
 
+test('TECH-BATCH-001 only verified scope and validated distinct dates enter one batch RPC',async()=>{
+  const {createTechnicianHandler}=await imports(),writes=[];
+  const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,verifyIdentity:async()=>identity,
+    db:{rpc:async(name,args)=>{
+      if(name==='platform_technician_public')return {data:context};
+      if(name==='consume_api_rate_limit')return {data:true};
+      assert.equal(name,'platform_technician_vacations_add_batch');writes.push(args);return {data:{vacations:[]}};
+    }},fetchImpl:async()=>assert.fail('not an OA operation')});
+  for(const dates of [[],['2030-02-30'],['2030-02-02','2030-02-02'],Array(63).fill('2030-02-02')])
+    assert.equal((await handle(memberWrite('technician.vacation.save',{dates}))).status,400);
+  assert.equal(writes.length,0);
+  assert.equal((await handle(memberWrite('technician.vacation.save',{
+    dates:['2030-03-02','2030-02-02'],reason:'  休假  ',technicianId:techId,tenantId:'forged',actor:'forged'
+  }))).status,200);
+  assert.deepEqual(writes,[{p_actor:lineUserId,p_tenant_id:tenantId,p_channel_id:context.loginChannelId,
+    p_issued_at:new Date(issuedAtMs).toISOString(),p_body:{dates:['2030-02-02','2030-03-02'],reason:'休假'}}]);
+});
+
 test('TECH-004 admin credential save is permission-gated before provider requests and encrypts a verified merchant token',async()=>{
   const {technicianAdmin,openCredentials,technicianCredentialScope}=await imports();
   let permitted=false,saved,fetches=0;
