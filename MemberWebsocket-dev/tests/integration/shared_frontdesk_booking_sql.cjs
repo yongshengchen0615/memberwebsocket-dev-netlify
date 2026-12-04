@@ -1,0 +1,192 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const path=require('node:path');
+const fixture=require('./business-platform-fixture.cjs');
+const sql=name=>readFileSync(path.join(__dirname,'../../supabase/migrations',name),'utf8');
+const user=c=>'U'+c.repeat(32);
+const iat=()=>new Date(Date.now()+300).toISOString();
+const issuer='https://access.line.me';
+const channel='2010900000';
+const storeService='00000000-0000-4000-8000-000000000010';
+
+async function install(h){
+ for(const migration of [
+  '20261026050904_line_webhook.sql',
+  '20261118122150_frontdesk_booking_access.sql',
+  '20261118190000_frontdesk_safeupdate_projection.sql',
+  '20261119150000_frontdesk_independent_feature_grant.sql',
+  '20261120114500_frontdesk_line_booking_details.sql',
+  '20261120143000_frontdesk_sync_admin_confirmation.sql',
+  '20261120170000_frontdesk_confirm_line_individual_totals.sql',
+  '20261120223000_booking_rejection_reason_notices.sql',
+  '20261121120000_frontdesk_rejection_line_details.sql',
+  '20261121134000_frontdesk_paired_immediate_confirmation.sql',
+  '20261121134500_frontdesk_paired_audit_timestamp.sql',
+  '20261121151000_frontdesk_rejection_notice_repair.sql',
+  '20261121221000_frontdesk_direct_duration.sql',
+  '20261121221500_frontdesk_direct_duration_bundle_guard.sql',
+  '20261121222000_frontdesk_direct_duration_provisioning_template.sql',
+  '20261121224500_frontdesk_conflict_history_policy.sql',
+  '20261122133000_frontdesk_history_booking_scope.sql',
+  '20261122150000_frontdesk_overlap_guard.sql',
+  '20261122160000_admin_walkin_conflict_reject.sql',
+  '20261122163500_walkin_original_window_inclusive.sql',
+  '20261122183000_admin_rejection_frontdesk_line_scope.sql',
+  '20261124120000_frontdesk_configurable_rejection.sql',
+  '20261124134500_frontdesk_vacation_technicians.sql',
+  '20261124162000_frontdesk_booking_only_vacation_candidates.sql',
+  '20261124163000_rejection_reason_removal.sql',
+  '20261124163500_rejection_reasons_saved_or_removed.sql',
+  '20261124171000_frontdesk_vacation_member_booking_time.sql',
+  '20261124233000_frontdesk_modification_review_and_rejection_reasons.sql',
+  '20261204190000_shared_frontdesk_operations_foundation.sql',
+  '20261204191000_shared_frontdesk_booking_operations.sql',
+ ]){
+  try {
+   const source=sql(migration);
+   if(migration==='20261120223000_booking_rejection_reason_notices.sql'){
+    // Existing synthetic tenants don't run the unrelated reminder/cron
+    // provisioner. Install the exact rejection hooks it would have used.
+    await h.db.exec(source.slice(0,source.indexOf('-- Every newly provisioned tenant')));
+    await h.db.exec('select platform_private.install_booking_rejection(runtime_schema) from platform_private.tenants where runtime_schema is not null');
+   } else if(migration==='20261121134000_frontdesk_paired_immediate_confirmation.sql'){
+    await h.db.exec(source.slice(source.indexOf('do $helper$')));
+   } else if(migration==='20261121221000_frontdesk_direct_duration.sql'){
+    // Use the canonical writer. The next bootstrap migration installs a
+    // later complete booking entrypoint rather than intermediate patches.
+    await h.db.exec(source.slice(0,source.indexOf('do $patch$')));
+   } else await h.db.exec(source);
+  }
+  catch(error){ throw Error(`${migration}: ${error.message}`,{cause:error}); }
+ }
+}
+
+test('shared switched store: validated consent, own pending queue, independently scoped review and atomic paired rejection',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const owner=user('2'),ownerB=user('3'),memberId=user('5'),staff=user('7'),merchantAdmin=user('8');
+  const a=await h.approve(owner,'shared-book-a'),b=await h.approve(ownerB,'shared-book-b');
+  for(const tenant of [a,b]){
+   await h.db.exec(`alter table ${tenant.runtime_schema}.booking_participants add column if not exists member_note text not null default ''`);
+   await h.db.exec(`create or replace function ${tenant.runtime_schema}.booking_price_context_time() returns void language sql as $$select null::void$$`);
+  }
+  await install(h);
+  await h.db.query('update platform_private.tenants set features=features||\'{"frontdesk":true}\'::jsonb where id=any($1::uuid[])',[[a.id,b.id]]);
+  const rpc=async(name,args,error)=>{
+   const r=await h.rpc(name,args);
+   if(error){assert.match(r.error?.message||JSON.stringify(r.data),new RegExp(error));return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const toTenant=(tenant,query,args=[])=>h.db.query(query.replaceAll('SHOP.',tenant.runtime_schema+'.'),args);
+  const root=(p_action,p_body={})=>rpc('platform_root_shared_frontdesk',{p_actor:h.root,p_action,p_body});
+  const mutate=async(action,body={})=>root(action,{...body,expectedVersion:(await root('get')).version,requestId:crypto.randomUUID()});
+  const consent=(tenant,actor,enabled)=>rpc('platform_shared_frontdesk_merchant_consent',{
+   p_actor:actor,p_tenant_id:tenant.id,p_issued_at:iat(),p_action:'save',p_enabled:enabled
+  });
+  const identity={p_actor:staff,p_channel_id:channel,p_issuer:issuer};
+  const bootstrap=(error)=>rpc('platform_shared_frontdesk_bootstrap',{...identity,p_issued_at:iat()},error);
+  const call=(tenant,p_action,p_body={},error,p_issued_at=iat())=>rpc('platform_shared_frontdesk_request',{
+   p_actor:staff,p_channel_id:channel,p_issued_at,p_slug:tenant.slug,p_action,p_body
+  },error);
+  await mutate('portal.save',{enabled:true,loginChannelId:channel,liffId:channel+'-shared'});
+  assert.deepEqual(await bootstrap(),{staff:null,stores:[]});
+  await rpc('platform_shared_frontdesk_apply',{...identity,p_issued_at:iat(),p_display_name:'共用同仁'});
+  assert.deepEqual(await bootstrap(),{staff:{status:'pending',displayName:'共用同仁'},stores:[]});
+  const person=(await root('get')).staff[0];
+  await mutate('staff.review',{staffId:person.id,staffVersion:person.version,status:'approved'});
+  const aPolicy={tenantId:a.id,enabled:true,shareStaffRoster:true,shareRejectionPolicy:true,allowConfirm:true,allowReject:false,allowNotify:false};
+  await mutate('store.save',aPolicy);
+  await mutate('store.save',{...aPolicy,tenantId:b.id});
+  await mutate('grant.save',{tenantId:a.id,staffId:person.id,canReview:true,canNotify:false});
+  await call(a,'bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await consent(a,owner,true);await consent(b,ownerB,true);
+  assert.deepEqual((await bootstrap()).stores,[{business:a.slug,name:a.name,canConfirm:true,canReject:false,canNotify:false}]);
+  await call(b,'bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await call(a,'phone.create',{},'PLATFORM_INVALID_INPUT');
+
+  const plus=(n)=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+  const day=plus(7),another=plus(8);
+  const service=new Map();
+  for(const tenant of [a,b]){
+   const actor=tenant===a?owner:ownerB;
+   const query=(q,args)=>toTenant(tenant,q,args);
+   await query("update SHOP.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00'");
+   await query("insert into SHOP.booking_service_types(name) values('測試服務')");
+   const serviceId=(await query("insert into SHOP.booking_services(title,duration_minutes,price_amount,is_active,created_by,service_type) values ('測試',30,500,true,$1,'測試服務') returning id",[actor])).rows[0].id;
+   const member=(await query("insert into SHOP.members(line_user_id,member_code,display_name) values($1,'TMP-SHARED','僅供測試') returning id",[memberId])).rows[0].id;
+   await query("insert into SHOP.admins(line_user_id,display_name,role,status) values($1,'測試管理員','admin','active')",[merchantAdmin]);
+   service.set(tenant.id,{serviceId,member});
+  }
+  const booking=(tenant,date,start,end)=>h.db.transaction(async tx=>{
+   const q=(s,args)=>tx.query(s.replaceAll('SHOP.',tenant.runtime_schema+'.'),args);
+   const {serviceId,member}=service.get(tenant.id);
+   const row=(await q(`insert into SHOP.bookings
+    (request_id,service_id,member_id,booking_date,start_time,end_time,total_duration_minutes,status,technician_id)
+    values($1,$2,$3,$4,$5,$6,30,'pending',null) returning id,updated_at::text as version`,
+   [crypto.randomUUID(),serviceId,member,date,start,end])).rows[0];
+   await q(`insert into SHOP.booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+    values($1,$2,'測試',30,500,1)`,[row.id,serviceId]);
+   await q(`insert into SHOP.booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+    select $1,id,title,duration_minutes,price_amount,1 from SHOP.booking_services where id=$2`,[row.id,storeService]);
+   return {id:row.id,version:row.version};
+  });
+  const x=await booking(a,day,'13:00','13:30'),y=await booking(a,day,'14:00','14:30');
+  const z=await booking(a,another,'13:00','13:30'),foreign=await booking(b,day,'13:00','13:30');
+  const queue=await call(a,'bookings',{date:day});
+  assert.deepEqual(queue.bookings.map(x=>x.id),[x.id,y.id]);assert.equal(queue.rejectionSettings,undefined);
+  assert.deepEqual((await call(a,'bookings',{date:day,bookingId:foreign.id})).bookings,[]);
+  assert.deepEqual((await call(a,'bookings',{date:day,bookingId:z.id})).bookings,[]);
+  const pageDay=plus(9);
+  for(let i=0;i<51;i++)await booking(a,pageDay,'13:00','13:30');
+  const firstPage=await call(a,'bookings',{date:pageDay});
+  assert.equal(firstPage.bookings.length,50);
+  assert.equal(firstPage.nextCursor.id,firstPage.bookings[49].id);
+  const lastPage=await call(a,'bookings',{date:pageDay,cursor:firstPage.nextCursor});
+  assert.equal(lastPage.bookings.length,1);assert.equal(lastPage.nextCursor,null);
+  assert.ok(!firstPage.bookings.some(r=>r.id===lastPage.bookings[0].id));
+  await call(a,'bookings',{bookingId:x.id,cursor:firstPage.nextCursor},'PLATFORM_INVALID_INPUT');
+  const body=(row,status)=>({bookingId:row.id,expectedUpdatedAt:row.version,requestId:crypto.randomUUID(),status});
+  const confirm=body(x,'confirmed');
+  await call(a,'booking.update',{...body(y,'rejected'),rejectionReason:'technician_leave'},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await call(b,'booking.update',body(foreign,'confirmed'),'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await call(a,'booking.update',body(foreign,'confirmed'),'FRONTDESK_NOT_FOUND');
+  await call(a,'booking.update',{...confirm,dispatchTenantId:b.id},'PLATFORM_INVALID_INPUT');
+  const done=await call(a,'booking.update',confirm);
+  assert.equal(done.booking.status,'confirmed');assert.equal(done.dispatchTenantId,a.id);
+  assert.equal((await call(a,'booking.update',confirm)).alreadyApplied,true);
+  assert.deepEqual((await call(a,'bookings',{bookingId:x.id})).bookings,[],'shared pending queue cannot be repurposed to read handled rows');
+  const confirmation=(await toTenant(a,"select metadata from SHOP.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'",[x.id])).rows;
+  assert.equal(confirmation.length,1);assert.equal(confirmation[0].metadata.authority,'shared');
+  const sent=(await toTenant(a,"select channel,count(*)::int n from SHOP.notice_outbox where booking_id=$1 and event_key like 'frontdesk.confirmed:%' and recipient=$2 group by channel",[x.id,merchantAdmin])).rows;
+  assert.ok(sent.some(row=>row.channel==='admin'&&row.n===1),JSON.stringify(sent));
+
+  const preset=(await root('get')).rejectionPolicy;
+  preset.reasons.find(r=>r.id==='technician_leave').label='共用櫃檯的普通拒絕';
+  await mutate('rejection-policy.save',{rejectionPolicy:preset});
+  await mutate('store.save',{...aPolicy,allowConfirm:false,allowReject:true});
+  const deny=body(y,'rejected');
+  await call(a,'booking.update',{...deny,rejectionReason:'technician_leave',rejectionReasonLabel:'forged'},'PLATFORM_INVALID_INPUT');
+  assert.equal((await call(a,'bookings',{date:day})).rejectionSettings.reasons[0].label,'共用櫃檯的普通拒絕');
+  const reject=await call(a,'booking.update',{...deny,rejectionReason:'technician_leave'});
+  assert.equal(reject.booking.rejectionReasonLabel,'共用櫃檯的普通拒絕');
+  const pair={...body(z,'rejected'),rejectionReason:'unrecorded_phone_booking',
+   phoneRequestId:'PHONE-'+crypto.randomUUID(),startTime:'13:10',totalDurationMinutes:30};
+  await call(a,'booking.reject_phone',pair,'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  assert.equal((await toTenant(a,'select status from SHOP.bookings where id=$1',[z.id])).rows[0].status,'pending');
+  await mutate('store.save',{...aPolicy,allowReject:true});
+  const prior=new Date().toISOString();
+  await call(a,'booking.reject_phone',{...pair,startTime:'12:00'},'FRONTDESK_NOT_OVERLAPPING');
+  assert.equal((await toTenant(a,'select status from SHOP.bookings where id=$1',[z.id])).rows[0].status,'pending');
+  const paired=await call(a,'booking.reject_phone',pair);
+  assert.equal(paired.booking.status,'rejected');assert.equal(paired.phoneBookingStatus,'confirmed');
+  assert.equal((await call(a,'booking.reject_phone',pair)).phoneBookingId,paired.phoneBookingId);
+  assert.equal((await call(a,'history',{bookingId:z.id})).items[0].booking.id,z.id);
+  await consent(a,owner,false);
+  await call(a,'booking.reject_phone',pair,'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await consent(a,owner,true);
+  await call(a,'booking.reject_phone',pair,'SHARED_FRONTDESK_AUTH_INVALID',prior);
+  assert.equal((await toTenant(b,'select status from SHOP.bookings where id=$1',[foreign.id])).rows[0].status,'pending');
+ }finally{await h.db.close();}
+});

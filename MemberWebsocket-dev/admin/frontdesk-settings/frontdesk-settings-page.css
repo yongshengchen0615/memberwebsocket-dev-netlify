@@ -1072,3 +1072,26 @@ html[data-frontdesk-page] .frontdesk-modification-rejection-settings .frontdesk-
     line-height: 1.4;
   }
 }
+
+html[data-frontdesk-page] .frontdesk-shared-ops {
+  margin: 16px 0;
+  padding: clamp(14px, 2.5vw, 22px);
+  border: 1px solid var(--fd-border);
+  border-radius: 14px;
+  background: var(--fd-card);
+}
+html[data-frontdesk-page] .frontdesk-shared-ops h3 { margin-top: 0; }
+html[data-frontdesk-page] .frontdesk-shared-ops select {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  margin-block: 4px 8px;
+  padding-inline: 10px;
+  border: 1px solid var(--fd-border);
+  border-radius: 8px;
+  color: var(--fd-text);
+  background: var(--fd-card);
+  font: inherit;
+}
+html[data-frontdesk-page] .frontdesk-shared-ops button { margin: 4px 4px 0 0; }

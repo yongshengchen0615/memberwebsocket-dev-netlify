@@ -1,0 +1,128 @@
+const {test,expect}=require('playwright/test');
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..');
+let server,base;
+
+test.beforeAll(async()=>{
+ server=http.createServer((request,response)=>{
+  const pathname=new URL(request.url,'http://127.0.0.1').pathname;
+  const send=(type,body)=>{response.setHeader('Content-Type',type);response.end(body);};
+  if(pathname==='/config/config.json')return send('application/json',JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'}));
+  if(pathname==='/business-context.js')return send('text/javascript',"window.BusinessContext={slug:new URLSearchParams(location.search).get('business'),configure:async base=>({...base,adminLiffId:'2010999999-admin'})}");
+  if(pathname==='/member-system.js')return send('text/javascript','window.MemberSystem={validateConfig(){}}');
+  const file=path.resolve(root,'.'+pathname+(pathname.endsWith('/')?'index.html':''));
+  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){response.writeHead(404);return response.end();}
+  return send(file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',fs.readFileSync(file));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ base='http://127.0.0.1:'+server.address().port;
+});
+test.afterAll(async()=>new Promise(resolve=>server.close(resolve)));
+
+async function visit(page,{operator=false,holdGet}={}){
+ const calls=[];
+ let enabled=false,rootEnabled=false,rootConfigured=false,granted=true,lostSave=false;
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>"verified-admin"};'}));
+ const model=()=>({enabled,rootConfigured,rootEnabled,active:enabled&&rootConfigured&&rootEnabled,sharedLiffId:enabled&&rootConfigured&&rootEnabled?'2010999998-shared':null});
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const input=route.request().postDataJSON();
+  expect(input.business).toBe('shop-a');
+  expect(input.idToken).toBe('verified-admin');
+  calls.push(input);
+  let data;
+  switch(input.action){
+   case 'platform.frontdesk.access':
+    data={application:{status:'approved'},tenant:{name:'商家 A',slug:'shop-a',status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:granted}}};
+    break;
+   case 'platform.frontdesk.shared-ops.get':
+    if(holdGet)await holdGet;
+    if(operator==='denied')return route.fulfill({status:403,json:{ok:false,error:{code:'FRONTDESK_SHARED_OPS_OWNER_REQUIRED'}}});
+    data=operator?{canManage:false}:model();break;
+   case 'platform.frontdesk.shared-ops.save':
+    expect(operator).toBe(false);
+    expect(Object.keys(input).sort()).toEqual(['action','business','enabled','idToken']);
+    enabled=input.enabled;
+    if(lostSave){lostSave=false;return route.fulfill({status:503,json:{ok:false,error:{code:'NETWORK_UNCERTAIN'}}});}
+    data=model();
+    break;
+   case 'platform.frontdesk.get':
+    data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',liffId:'2010999999-local',messagingChannelId:'2010999997'},staff:[]};
+    break;
+   default: throw Error('Unexpected '+input.action);
+  }
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/admin/frontdesk-settings/?business=shop-a');
+ await expect(page.locator('#frontdeskSettingsRoot .frontdesk-config-form')).toBeVisible();
+ return {calls,configure:(settings)=>{if('rootEnabled' in settings)rootEnabled=settings.rootEnabled;
+  if('rootConfigured' in settings)rootConfigured=settings.rootConfigured;
+  if('granted' in settings)granted=settings.granted;
+  if('lostSave' in settings)lostSave=settings.lostSave;}};
+}
+
+test('merchant owner explicitly opts into shared operations, sees readiness, opts back out and preserves the local LINE form',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const scenario=await visit(page);
+ const ops=page.locator('#frontdeskSharedOpsRoot'),mode=ops.getByLabel('作業模式');
+ const save=ops.getByRole('button',{name:'儲存作業模式'});
+ const entry=ops.getByRole('link',{name:'開啟共用櫃檯入口'});
+ await expect(mode).toHaveValue('local');
+ await expect(save).toBeDisabled();
+ await mode.selectOption('shared');
+ await expect(entry).toBeHidden();
+ expect(scenario.calls.filter(call=>call.action.endsWith('.save'))).toHaveLength(0);
+ await save.click();
+ await expect(ops.getByRole('status')).toContainText('總管理端尚未完成共用櫃檯設定');
+ await expect(entry).toBeHidden();
+ scenario.configure({rootConfigured:true});
+ await ops.getByRole('button',{name:'重新讀取目前設定'}).click();
+ await expect(ops.getByRole('status')).toContainText('等總管理端為此商家開啟');
+ await expect(entry).toBeHidden();
+ scenario.configure({rootEnabled:true});
+ await ops.getByRole('button',{name:'重新讀取目前設定'}).click();
+ await expect(entry).toHaveAttribute('href','https://liff.line.me/2010999998-shared');
+ await mode.selectOption('local');
+ scenario.configure({lostSave:true});
+ await save.click();
+ await expect(ops.getByRole('status')).toContainText('無法確認是否已儲存');
+ await expect(entry).toBeVisible();
+ await ops.getByRole('button',{name:'重新讀取目前設定'}).click();
+ await expect(mode).toHaveValue('local');
+ await expect(entry).toBeHidden();
+ await expect(page.locator('[name=liffId]')).toHaveValue('2010999999-local');
+ expect(scenario.calls.filter(call=>call.action.endsWith('.save')).map(call=>[call.action,call.enabled]))
+  .toEqual([['platform.frontdesk.shared-ops.save',true],['platform.frontdesk.shared-ops.save',false]]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ scenario.configure({granted:false});
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(ops).toBeHidden();
+ await expect(ops.locator('select')).toHaveCount(0);
+});
+
+for(const operator of [true,'denied'])test('delegated local settings operator remains signed in without opt-in controls ('+operator+')',async({page})=>{
+ const scenario=await visit(page,{operator});
+ await expect.poll(()=>scenario.calls.filter(call=>call.action==='platform.frontdesk.shared-ops.get').length).toBe(1);
+ await expect(page.locator('#frontdeskSharedOpsRoot')).toBeHidden();
+ await expect(page.locator('#frontdeskSharedOpsRoot select')).toHaveCount(0);
+ await expect(page.locator('#frontdeskPageGate')).toBeHidden();
+ await expect(page.locator('[name=liffId]')).toHaveValue('2010999999-local');
+});
+
+test('revoking settings access discards an old in-flight owner response',async({page})=>{
+ let release;
+ const holdGet=new Promise(resolve=>{release=resolve;});
+ const scenario=await visit(page,{holdGet});
+ try {
+  const ops=page.locator('#frontdeskSharedOpsRoot');
+  await expect.poll(()=>scenario.calls.filter(call=>call.action==='platform.frontdesk.shared-ops.get').length).toBe(1);
+  await expect(ops).toBeHidden();
+  scenario.configure({granted:false});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#frontdeskPageGate')).toBeVisible();
+  const received=page.waitForResponse(response=>response.request().postDataJSON()?.action==='platform.frontdesk.shared-ops.get');
+  release();
+  await received;
+  await expect(ops).toBeHidden();
+  await expect(ops.locator('select')).toHaveCount(0);
+ }finally{release();}
+});

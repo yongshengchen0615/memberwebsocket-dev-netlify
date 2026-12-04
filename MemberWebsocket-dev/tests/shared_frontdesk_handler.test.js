@@ -1,0 +1,119 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const origin='https://app.example',user='U'+'a'.repeat(32),channel='32101';
+const tenant='c37c3a8a-0c18-4dac-8d47-02e508cec964',booking='3030de04-77f0-40eb-804b-a3a53ec9e846';
+const issued=Date.now();
+const {createSharedFrontdeskHandler}=require('../supabase/functions/_shared/shared-frontdesk-handler.mjs');
+const {sharedFrontdeskRoot,sharedFrontdeskMerchant}=require('../supabase/functions/_shared/shared-frontdesk-platform.mjs');
+const request=(action,fields={},site=origin)=>new Request('https://edge.example/frontdesk-shared-api',{method:'POST',
+ headers:{Origin:site,'Content-Type':'application/json'},body:JSON.stringify({action,...fields})});
+const setup=(invoke,verify=async (token,audience)=>{
+ assert.equal(token,'verified-fixture');assert.equal(audience,channel);return {lineUserId:user,issuedAtMs:issued,displayName:'Test staff'};
+})=>{
+ const calls=[];
+ const handler=createSharedFrontdeskHandler({db:{rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='platform_shared_frontdesk_public')return {data:{enabled:true,liffId:channel+'-shared',loginChannelId:channel}};
+  if(name==='consume_api_rate_limit')return {data:true};
+  return invoke(name,args);
+ }},allowedOrigins:new Set([origin]),verifyIdentity:verify});
+ return {handler,calls};
+};
+test('shared portal projects safe settings and does not authenticate public visitors',async()=>{
+ const {handler,calls}=setup(async()=>assert.fail('unexpected RPC'),async()=>assert.fail('public needs no token'));
+ assert.equal((await handler(request('shared-frontdesk.public',{},'https://evil.example'))).status,403);
+ assert.equal(calls.length,0);
+ assert.deepEqual((await (await handler(request('shared-frontdesk.public'))).json()).data,{enabled:true,liffId:channel+'-shared'});
+});
+test('shared apply uses only verified current LINE identity and does not grant stores',async()=>{
+ const {handler}=setup(async(name,args)=>{
+  assert.equal(name,'platform_shared_frontdesk_apply');
+  assert.deepEqual(args,{p_actor:user,p_channel_id:channel,p_issuer:'https://access.line.me',
+   p_display_name:'Test staff',p_issued_at:new Date(issued).toISOString()});
+  return {data:{status:'pending',displayName:'Test staff'}};
+ });
+ const dto=await (await handler(request('shared-frontdesk.apply',{idToken:'verified-fixture',actor:'spoof',tenantId:tenant,status:'approved',canReview:true}))).json();
+ assert.deepEqual(dto.data,{status:'pending',displayName:'Test staff'});
+});
+test('shared bookings and writes pass explicit slug plus server-selected actor; revoked store cannot mutate',async()=>{
+ let permitted=false;
+ const {handler,calls}=setup(async(name,args)=>{
+  if(name==='platform_dispatch_booking'){assert.deepEqual(args,{p_tenant_id:tenant});return {data:true};}
+  assert.equal(name,'platform_shared_frontdesk_request');
+  assert.equal(args.p_slug,'shop-a');
+  assert.equal(args.p_actor,user);
+  assert.equal(args.p_channel_id,channel);
+  assert.equal(Object.hasOwn(args,'p_tenant_id'),false);
+  assert.equal(Object.hasOwn(args.p_body,'tenantId'),false);
+  assert.equal(Object.hasOwn(args.p_body,'canConfirm'),false);
+  if (!permitted) return {error:{message:'SHARED_FRONTDESK_STORE_FORBIDDEN'}};
+  return {data:{booking:{id:booking},dispatchTenantId:tenant}};
+ });
+ const input={idToken:'verified-fixture',business:'shop-a',bookingId:booking,requestId:tenant,expectedUpdatedAt:new Date(issued).toISOString(),status:'confirmed',tenantId:'forged',canConfirm:true};
+ const denied=await handler(request('shared-frontdesk.booking.update',input));
+ assert.equal(denied.status,403);
+ assert.equal(calls.some(x=>x.name==='platform_dispatch_booking'),false);
+ permitted=true;
+ const ok=await handler(request('shared-frontdesk.booking.update',input));
+ assert.deepEqual((await ok.json()).data,{booking:{id:booking}});
+ assert.equal(calls.filter(x=>x.name==='platform_dispatch_booking').length,1);
+});
+test('shared root configuration exposes only allowed input and merchant delegated accounts cannot set consent',async()=>{
+ let calls=0;
+ const db={rpc:async(name,args)=>{
+  calls++;
+  if (name==='platform_root_shared_frontdesk'){
+   assert.deepEqual(args.p_body,{requestId:tenant,expectedVersion:1,loginChannelId:channel,liffId:channel+'-shared',enabled:true});
+   return {error:{message:'PLATFORM_ROOT_REQUIRED'}};
+  }
+  assert.equal(name,'platform_shared_frontdesk_merchant_consent');
+  assert.equal(args.p_tenant_id,tenant);
+  assert.equal(args.p_enabled,true);
+  return {data:{enabled:true,rootConfigured:true}};
+ }};
+ await assert.rejects(sharedFrontdeskRoot({db,actor:user,body:{action:'platform.root.frontdesk-shared.portal.save',
+   requestId:tenant,expectedVersion:1,loginChannelId:channel,liffId:channel+'-shared',enabled:true,channelAccessToken:'never forward'}}),
+   e=>e.status===403);
+ const workspace={id:tenant,ownerLineUserId:user,features:{booking:true,frontdesk:true},capabilities:{dataPlaneVerified:true}};
+ const actor='U'+'b'.repeat(32);
+ assert.deepEqual(await sharedFrontdeskMerchant({db,actor,tenant:workspace,body:{action:'platform.frontdesk.shared-ops.get'}}),{canManage:false});
+ await assert.rejects(sharedFrontdeskMerchant({db,actor,tenant:workspace,body:{action:'platform.frontdesk.shared-ops.save',enabled:true}}),e=>e.status===403);
+ assert.deepEqual(await sharedFrontdeskMerchant({db,actor:user,tenant:workspace,body:{action:'platform.frontdesk.shared-ops.save',enabled:true}}),{canManage:true,enabled:true,rootConfigured:true});
+ assert.equal(calls,2);
+});
+test('shared notification verification binds the own LINE subject and current route without projecting credentials',async()=>{
+ let matching=false;
+ const calls=[];
+ const handle=createSharedFrontdeskHandler({allowedOrigins:new Set([origin]),
+  verifyIdentity:async()=>({lineUserId:user,issuedAtMs:issued}),
+  openNotificationCredentials:async(id,route)=>{assert.equal(id,tenant);assert.equal(route.key,'root:7');return {channelAccessToken:'sealed-token-only'};},
+  fetchImpl:async(url,options)=>{
+   assert.equal(url,'https://api.line.me/v2/bot/profile/'+user);
+   assert.equal(options.headers.Authorization,'Bearer sealed-token-only');
+   return Response.json({userId:matching?user:'U'+'b'.repeat(32)});
+  },
+  db:{rpc:async(name,args)=>{
+   calls.push(name);
+   if(name==='consume_api_rate_limit')return {data:true};
+   if(name==='platform_shared_frontdesk_public')return {data:{enabled:true,liffId:'32101-shared',loginChannelId:channel}};
+   assert.equal(args.p_actor,user);
+   assert.equal(args.p_slug,'shop-a');
+   assert.equal(args.p_issuer,'https://access.line.me');
+   if(name==='platform_shared_frontdesk_notification_route')
+    return {data:{enabled:true,tenantId:tenant,recipientId:user,key:'root:7',oaId:'@frontdesk',envelope:{opaque:true}}};
+   assert.equal(name,'platform_shared_frontdesk_notification_verify');
+   assert.equal(args.p_source_key,'root:7');
+   assert.equal(args.p_profile_user_id,user);
+   return {data:{verified:true}};
+  }},
+ });
+ const input={idToken:'verified-fixture',business:'shop-a',recipientId:'forged',key:'forged'};
+ const denied=await (await handle(request('shared-frontdesk.notifications.verify',input))).json();
+ assert.equal(denied.data.verified,false);
+ assert.equal(denied.data.oaId,'@frontdesk');
+ assert.equal(calls.includes('platform_shared_frontdesk_notification_verify'),false);
+ matching=true;
+ const success=await (await handle(request('shared-frontdesk.notifications.verify',input))).json();
+ assert.deepEqual(success.data,{verified:true});
+ assert.equal(JSON.stringify(success).includes('sealed-token-only'),false);
+});

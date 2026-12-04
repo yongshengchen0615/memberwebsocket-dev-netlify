@@ -1,4 +1,5 @@
 import { buildBookingFlexMessage, deliver } from './delivery.ts';
+import { sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { scope, memberSystemFooter } from '../_shared/business-scope.ts';
 
 
@@ -1026,4 +1027,19 @@ Deno.test('AC-LINE-GENDER-011: LINE push preview includes first participant gend
       .replace('現場安排女技師','10技師')});
   assert(!unchanged.altText.includes('現場安排女技師'),
     'never claim onsite female when the notification specifies an assigned therapist');
+});
+
+
+Deno.test('shared operations notice discards any queued details and links only to the authorized merchant',()=>{
+ const job={id:'11111111-1111-4111-8111-111111111111',attempt_count:1,recipient:'untrusted',
+   message_text:'PRIVATE CONTACT DETAILS',booking_id:'PRIVATE_BOOKING'};
+ const verified={recipientId:'U'+'a'.repeat(32),liffId:'2010123456-shared',business:'shop-a'};
+ const notice=sharedFrontdeskOperationsNotice(job,verified);
+ assert(notice!==null,'valid trusted delivery context');
+ if (!notice) throw Error('missing notice');
+ const flex=JSON.stringify(buildBookingFlexMessage(notice));
+ assert(flex.includes('開啟共用櫃檯')&&flex.includes('https://liff.line.me/2010123456-shared?business=shop-a'),'generic scoped link');
+ assert(!flex.includes('bookingId')&&!flex.includes('PRIVATE')&&!flex.includes('untrusted'),'no queued details passed through');
+ assert(notice.recipient===verified.recipientId,'exact provider-proved recipient');
+ assert(sharedFrontdeskOperationsNotice(job,{...verified,business:'shop-a&business=shop-b'})===null,'invalid business link rejected');
 });

@@ -50,6 +50,7 @@
   }
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
     state.idToken='';
+    window.RootSharedFrontdeskSettings?.clear();
     rootRevision++;
     rootSnapshot='';
     rootManualQueued=false;
@@ -2152,6 +2153,7 @@
       for(const [key,label] of Object.entries(data.features).filter(([key])=>visibleFeatureKeys.includes(key))) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
       void loadRootDesk();
+      if(isV2()) window.RootSharedFrontdeskSettings?.mount(el('rootSharedFrontdeskSettings'),request);
       void loadGlobalLogin().catch(error=>{
         el('globalAdminLoginSave').disabled=true;
         el('globalAdminLoginMessage').textContent='讀取全域共用 LIFF 失敗：'+error.message;

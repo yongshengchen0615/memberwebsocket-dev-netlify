@@ -216,7 +216,7 @@ async function adminList(supabase: SupabaseClient): Promise<Json> {
           .in("booking_id", bookingIds)
           .order("created_at", { ascending: true }),
         supabase.from("booking_participants")
-          .select("id,booking_id,position,technician_id,booking_technicians(name)")
+          .select("id,booking_id,position,technician_id,gender,booking_technicians(name)")
           .in("booking_id", bookingIds)
           .order("position", { ascending: true }),
       ])
@@ -266,6 +266,7 @@ async function adminList(supabase: SupabaseClient): Promise<Json> {
     list.push({
       position: Number(participant.position || list.length + 1),
       technicianId: participant.technician_id || "",
+      gender: participant.gender || "",
       technicianName: (participant.booking_technicians as any)?.name || "現場安排",
       items: itemsByParticipant.get(participant.id) || [],
     });
@@ -304,6 +305,7 @@ async function adminList(supabase: SupabaseClient): Promise<Json> {
       contactSource: source,
       contactSurname,
       contactSalutation,
+      recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase(),
       contactPhone,
       partySize: Math.max(1, Number(row.party_size || participants.length || 1)),
       totalDurationMinutes: Number(row.total_duration_minutes || 0),

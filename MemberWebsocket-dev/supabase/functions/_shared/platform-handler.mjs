@@ -7,6 +7,7 @@ import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
 import { rootFrontdeskDefault } from './frontdesk-default.mjs';
+import { sharedFrontdeskRootAction, sharedFrontdeskMerchantAction, sharedFrontdeskRoot, sharedFrontdeskMerchant } from './shared-frontdesk-platform.mjs';
 import { frontdeskAdmin } from './frontdesk-admin.mjs';
 import { checkLineWebhook, lineWebhookEndpoint } from './line-webhook-diagnostics.mjs';
 import { memberOaGuidance } from './member-oa-registration-gate.mjs';
@@ -177,7 +178,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const frontdeskActions = ['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.notification-share.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'];
       const frontdeskAction = frontdeskActions.includes(body.action);
       const technicianAction = isTechnicianAdminAction(body.action);
-      const applicantAction = frontdeskAction || technicianAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const merchantSharedFrontdeskAction = sharedFrontdeskMerchantAction(body.action);
+      const applicantAction = frontdeskAction || technicianAction || merchantSharedFrontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
         'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save'].includes(body.action);
@@ -209,7 +211,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.default-frontdesk.get','platform.technician.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -659,6 +661,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{...summary,endpoint}});
       }
+      if (merchantSharedFrontdeskAction) {
+        if(!scopedBusiness)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請從欲設定的商家管理端開啟。');
+        try { assertTenantIdentity({access_revoked_before:scopedBusiness.accessRevokedBefore},identity); }
+        catch(error) { throw new PlatformError(error.status,error.code,error.message); }
+        return json({ok:true,data:await sharedFrontdeskMerchant({db,actor,issuedAt:new Date(identity.issuedAtMs).toISOString(),
+          tenant:scopedBusiness,body})});
+      }
       if (technicianAction) {
         if (!scopedBusiness?.id || scopedBusiness.status!=='active' || scopedBusiness.expired ||
             scopedBusiness.onboarding?.adminReady!==true)
@@ -952,6 +961,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      if (sharedFrontdeskRootAction(body.action))
+        return json({ok:true,data:await sharedFrontdeskRoot({db,actor,body})});
       // Root-reviewed merchant operators are independent from notification-only
       // bindings. Every decision is performed transactionally in PostgreSQL.
       if(body.action==='platform.root.merchant.remove'){

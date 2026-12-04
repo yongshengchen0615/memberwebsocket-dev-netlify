@@ -402,6 +402,7 @@
     article.dataset.bookingStartAt = String(row.startAt || '');
     article.dataset.bookingEndAt = String(row.endAt || '');
     article.dataset.bookingCopyContactName = bookingContactName(row);
+    article.dataset.bookingCopyContactSalutation = String(row.recordedContactSalutation || '');
     article.dataset.bookingCopyPhone = String(row.contactPhone || '—');
     article.dataset.bookingCopyGroup = JSON.stringify({ partySize: row.partySize || row.participants?.length || 1, participants: row.participants?.length ? row.participants : Number(row.partySize || 1) === 1 ? [{ position: 1, technicianName: row.technicianName || '現場安排', items: row.items || [] }] : [] });
     article.dataset.bookingCopyItems = JSON.stringify(row.items || []);
@@ -447,6 +448,12 @@
     phone.className = 'booking-received-phone';
     phone.textContent = `電話：${String(row.contactPhone || '—')}`;
     summary.appendChild(phone);
+
+    const gender = document.createElement('p');
+    gender.className = 'booking-received-contact-gender';
+    gender.dataset.recordedContactSalutation = String(row.recordedContactSalutation || '');
+    gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(row.recordedContactSalutation) || '未填'}`;
+    summary.appendChild(gender);
 
     appendParticipants(summary, row.participants || []);
 
@@ -521,7 +528,11 @@
       items.textContent = `預約項目：${participantItemsLabel(participant.items)}`;
       const technician = document.createElement('p');
       technician.textContent = `預約技師：${String(participant.technicianName || '現場安排').replace(/（主要技師）/g, '').trim() || '現場安排'}`;
-      block.append(heading, items, technician);
+      const gender = document.createElement('p');
+      gender.className = 'booking-participant-gender';
+      gender.dataset.gender = String(participant.gender || '');
+      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`;
+      block.append(heading, gender, items, technician);
       box.appendChild(block);
     });
     container.appendChild(box);
@@ -571,9 +582,13 @@
       bookingDateTime(booking),
       bookingContactName(booking),
       `電話：${String(booking.contactPhone || '—')}`,
-      '服務項目：',
+      `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(booking.recordedContactSalutation) || '未填'}`,
     ];
     const participants = Array.isArray(booking.participants) ? booking.participants : [];
+    participants.forEach((participant, index) => {
+      lines.push(`${participantLabel(Number(participant.position || index + 1) - 1)}｜性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`);
+    });
+    lines.push('服務項目：');
     const items = participants.length
       ? participants.flatMap((participant) => Array.isArray(participant.items) ? participant.items : [])
       : Array.isArray(booking.items) ? booking.items : [];

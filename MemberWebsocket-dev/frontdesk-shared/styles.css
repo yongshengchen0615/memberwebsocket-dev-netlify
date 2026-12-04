@@ -1,0 +1,87 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; color: var(--theme-text); background: var(--theme-bg);
+  font: 16px/1.5 system-ui, 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+}
+.shared-shell {
+  width: min(100%, 760px); margin-inline: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(30px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.shared-header, .shared-status, .shared-card-heading {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+}
+.shared-header > div, .shared-status > p { min-width: 0; }
+.shared-header h1 { margin: 2px 0 5px; font-size: clamp(24px, 6vw, 34px); }
+.shared-header .eyebrow { color: var(--theme-link); font-size: .85rem; font-weight: 750; }
+.shared-header p, .shared-status p, .shared-card p, #reviewDialog p { margin: 0; overflow-wrap: anywhere; }
+.shared-header p, .muted, .shared-status p { color: var(--theme-text-muted); }
+.shared-status { align-items: center; margin-block: 16px 12px; }
+[data-kind="error"], .shared-status p[data-kind="error"], .muted[data-kind="error"] { color: var(--theme-danger-text); }
+.shared-card {
+  display: grid; gap: 10px; margin: 0 0 12px; min-width: 0; padding: 14px;
+  border-radius: 14px; border: 1px solid var(--theme-border); background: var(--theme-surface);
+}
+h2, h3, h4 { margin: 0; }
+h2 { font-size: 1.18rem; } h3 { font-size: 1.03rem; } h4 { font-size: .95rem; }
+.shared-badge {
+  border-radius: 999px; padding: 3px 9px; background: var(--theme-surface-muted);
+  font-size: .84rem; font-weight: 750; white-space: nowrap;
+}
+.shared-badge[data-status="approved"], .shared-badge[data-status="confirmed"] {
+  background: var(--theme-positive-soft); color: var(--theme-positive-text);
+}
+.shared-badge[data-status="pending"] { background: var(--theme-warning-soft); color: var(--theme-warning-text); }
+button, select, textarea, summary { font: inherit; }
+button, select, summary { min-height: 46px; }
+button {
+  border: 1px solid transparent; border-radius: 10px; padding: 7px 11px;
+  color: var(--theme-bg); background: var(--theme-text); cursor: pointer; font-weight: 700;
+}
+button.secondary { color: var(--theme-text); background: var(--theme-surface-raised); border-color: var(--theme-border-strong); }
+button.danger { color: var(--theme-danger-text); background: var(--theme-danger-soft); border-color: var(--theme-border-strong); }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 3px solid var(--theme-focus-ring); outline-offset: 2px;
+}
+.shared-header button, .shared-status button { flex-shrink: 0; }
+label { display: grid; gap: 5px; min-width: 0; font-weight: 650; }
+select, textarea {
+  width: 100%; min-width: 0; border: 1px solid var(--theme-border-strong); border-radius: 9px;
+  padding: 6px 9px; color: var(--theme-text); background: var(--theme-surface-raised); font-size: 16px;
+}
+a { color: var(--theme-link); }
+.booking-list, .booking-details, #reviewDialog form { display: grid; gap: 8px; }
+.booking-list { margin: 8px 0 12px; }
+.booking-card { margin: 0; }
+.booking-card .shared-card-heading { flex-wrap: wrap; }
+.booking-contact { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.booking-details > section {
+  border-inline-start: 3px solid var(--theme-border-strong); padding-inline-start: 8px; overflow-wrap: anywhere;
+}
+.booking-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.booking-actions > button { flex: 0 1 auto; }
+#historyPanel summary { cursor: pointer; padding: 10px 0; font-weight: 750; }
+#historyPanel[open] > *:not(summary) { margin-top: 8px; }
+#reviewDialog {
+  width: min(500px, calc(100% - 24px)); max-height: min(88dvh, 720px); overflow: auto;
+  padding: 16px; border-radius: 14px; border: 1px solid var(--theme-border); background: var(--theme-surface);
+  color: var(--theme-text);
+}
+#reviewDialog::backdrop { background: var(--theme-overlay); }
+#reviewDialog fieldset { margin: 0; padding: 8px; border: 1px solid var(--theme-border-strong); min-width: 0; }
+#reviewDialog input[type="checkbox"] { width: 20px; height: 20px; }
+#reviewDialog .vacation-option { display: flex; align-items: center; min-height: 44px; }
+
+.notification-panel {
+  display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--theme-border);
+}
+.notification-panel a {
+  display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere;
+}
+.notification-panel p:empty { display: none; }
+
+.booking-pagination {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 9px; margin-bottom: 12px;
+}

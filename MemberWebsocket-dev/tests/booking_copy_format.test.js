@@ -67,8 +67,10 @@ test('clipboard copy shows labeled date, start time and contact without end time
     '時間：11:30',
     '預約人：Chen先生',
     '電話：+886912345678',
+    '預約人性別：未填',
     '預約人數：1 位',
     '第一位預約',
+    '性別：未填',
     '預約項目：a11',
     '預約技師：10技師',
   ].join('\n'));
@@ -95,6 +97,7 @@ test('clipboard and LINE formats keep optional notes attached to the correct par
   assert.ok(copy.indexOf('個別備註：力道輕一點') > second);
   assert.ok(copy.endsWith('管理端說明：櫃檯已確認'));
   assert.ok(context.BookingCopyText.format(payload).includes('個別備註：力道輕一點'));
+  assert.doesNotMatch(context.BookingCopyText.format({...payload, recordedContactSalutation:'mr', participants:[{gender:'female'}]}), /性別：/);
   const empty = context.BookingCopyText.formatClipboard({ ...payload, participants:payload.participants.map(p=>({...p,memberNote:''})), adminNote:'' });
   assert.doesNotMatch(empty,/個別備註：|管理端說明：/);
 });

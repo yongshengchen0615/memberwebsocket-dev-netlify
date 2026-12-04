@@ -1,0 +1,23 @@
+.root-shared-frontdesk {
+  margin-block: 1rem;
+  border: 1px solid var(--line, #8b978d);
+  border-radius: 1rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.root-shared-frontdesk > summary { cursor: pointer; font-weight: 700; }
+.root-shared-frontdesk :is(select, input:not([type="checkbox"]), textarea) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.root-shared-frontdesk [data-shared-frontdesk-editor] { display: grid; gap: 1rem; }
+.root-shared-frontdesk :is(form, .shared-frontdesk-reasons) { display: grid; gap: .75rem; }
+.root-shared-frontdesk fieldset { min-width: 0; display: grid; gap: .5rem; }
+.root-shared-frontdesk .shared-frontdesk-check {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+}
+.root-shared-frontdesk .shared-frontdesk-check input { width: auto; }
+.root-shared-frontdesk .form-actions { display: flex; flex-wrap: wrap; gap: .5rem; }

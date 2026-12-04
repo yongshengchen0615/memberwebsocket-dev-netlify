@@ -118,6 +118,8 @@
     return window.BookingCopyText.formatClipboard({
       bookingDate:card.dataset.bookingDate,startAt:card.dataset.bookingStartAt,endAt:card.dataset.bookingEndAt,
       startTime:startTime(card),endTime:card.dataset.bookingEndTime,name:contactName(card),phone:contactPhone(card),
+      recordedContactSalutation:card.dataset.bookingCopyContactSalutation
+        || card.querySelector('.booking-received-contact-gender')?.dataset.recordedContactSalutation,
       partySize:group?.partySize,participants:normalizedParticipants(card,group),
       adminNote:card.dataset.bookingCopyAdminNote || '',
       omitContact:card.dataset.bookingFrontdeskReplacement === 'true',
@@ -127,6 +129,7 @@
   function normalizedParticipants(card, group) {
     if (Array.isArray(group?.participants) && group.participants.length) {
       return group.participants.map((participant, index) => ({
+        gender: participant?.gender,
         memberNote: String(participant?.memberNote || (index === 0 ? card.dataset.bookingCopyMemberNote || '' : '')).trim(),
         technicianName: String(participant?.technicianName || '現場安排'),
         items: Array.isArray(participant?.items) ? participant.items : [],
@@ -165,6 +168,7 @@
       const parsed = JSON.parse(String(card.dataset.bookingCopyGroup || ''));
       if (!parsed || !Array.isArray(parsed.participants) || !parsed.participants.length) return null;
       const participants = parsed.participants.map((participant) => ({
+        gender: participant?.gender,
         memberNote: String(participant?.memberNote || ''),
         technicianName: String(participant?.technicianName || '現場安排'),
         items: Array.isArray(participant?.items) ? participant.items.map((item) => ({
@@ -190,6 +194,7 @@
       const technicianName = rows.find((text) => text.startsWith('預約技師：'))?.slice('預約技師：'.length) || '現場安排';
       const memberNote = rows.find((text) => text.startsWith('個別備註：'))?.slice('個別備註：'.length) || '';
       return {
+        gender: block.querySelector('.booking-participant-gender')?.dataset.gender,
         technicianName: technicianName.replace(/（主要技師）/g, '').trim() || '現場安排',
         memberNote,
         items: itemText.split('、').map((text) => ({

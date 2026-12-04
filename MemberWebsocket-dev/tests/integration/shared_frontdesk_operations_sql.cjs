@@ -1,0 +1,181 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const path=require('node:path');
+const fixture=require('./business-platform-fixture.cjs');
+const sql=(name)=>readFileSync(path.join(__dirname,'../../supabase/migrations',name),'utf8');
+const user=(value)=>'U'+value.repeat(32);
+const issued=()=>new Date(Date.now()+300).toISOString();
+const issuer='https://access.line.me';
+const channel='2010111222',rotated='2010111333';
+
+test('shared frontdesk foundation: root-only explicit grants, current Login identity, per-merchant scope and disabled operations',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const owner=user('2'),ownerB=user('3'),staff=user('4'),operator=user('8');
+  const a=await h.approve(owner,'frontdesk-shared-a'),b=await h.approve(ownerB,'frontdesk-shared-b');
+  // Exact historical frontdesk eligibility and rejection function definitions
+  // are used without unrelated history/workflow DDL from those migrations.
+  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+    '20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql'])await h.db.exec(sql(name));
+  const regular=sql('20261124120000_frontdesk_configurable_rejection.sql');
+  await h.db.exec(regular.slice(regular.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),
+   regular.indexOf('-- Add nullable snapshots')));
+  const vacation=sql('20261124134500_frontdesk_vacation_technicians.sql');
+  await h.db.exec(vacation.slice(vacation.indexOf('do $rejection_policy_field$'),
+   vacation.indexOf('-- Service-role only.')));
+  await h.db.exec(sql('20261124163000_rejection_reason_removal.sql'));
+  const simpler=sql('20261124163500_rejection_reasons_saved_or_removed.sql');
+  await h.db.exec(simpler.slice(simpler.indexOf('do $simplify_policy$'),
+   simpler.indexOf('do $simplify_rejection_selection$')));
+  const modification=sql('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql');
+  await h.db.exec(modification.slice(modification.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),
+   modification.indexOf('-- Preserve existing merchant policy exactly')));
+  const sentinel={booking:{frontdesk:{enabled:true,loginChannelId:'2010111999',liffId:'2010111999-local',
+   messagingChannelId:'2010222333',sharedOutboundOnly:true,rejectionSettings:{sentinel:'merchant-owned'}}}};
+  await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
+   module_line=$1 where id=any($2::uuid[])`,[sentinel,[a.id,b.id]]);
+  await h.db.exec(sql('20261204190000_shared_frontdesk_operations_foundation.sql'));
+  const call=async(name,args={},error)=>{
+   const r=await h.rpc(name,args);
+   if(error){assert.match(r.error?.message||JSON.stringify(r.data),new RegExp(error));return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const rootCall=(p_action,p_body={},p_actor=h.root,error)=>call('platform_root_shared_frontdesk',{p_action,p_body,p_actor},error);
+  const mutate=async(action,body={},version=null,actor=h.root,error)=>{
+   const expectedVersion=version??(await rootCall('get')).version;
+   return rootCall(action,{...body,expectedVersion,requestId:crypto.randomUUID()},actor,error);
+  };
+  const idArgs=(override={})=>({p_actor:staff,p_channel_id:channel,p_issuer:issuer,p_issued_at:issued(),...override});
+  const apply=(override={},error)=>call('platform_shared_frontdesk_apply',{...idArgs(override),p_display_name:'共用櫃檯同仁'},error);
+  const stores=(override={},error)=>call('platform_shared_frontdesk_stores',idArgs(override),error);
+  const resolve=(tenant=a,scope='read',override={},error)=>call('platform_shared_frontdesk_resolve',
+   {...idArgs(override),p_tenant_id:tenant.id,p_scope:scope},error);
+  const consent=(tenant=a,actor=owner,enabled=null,error)=>call('platform_shared_frontdesk_merchant_consent',{
+   p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issued(),p_action:enabled===null?'get':'save',p_enabled:enabled
+  },error);
+  assert.deepEqual(await call('platform_shared_frontdesk_public'),{enabled:false});
+  assert.deepEqual((await rootCall('get')).stores.map(x=>x.enabled),[false,false]);
+  assert.deepEqual((await rootCall('get')).staff,[]);
+  assert.deepEqual(await consent(),{enabled:false,rootConfigured:false,rootEnabled:false,active:false,sharedLiffId:null});
+  await apply({},'SHARED_FRONTDESK_UNAVAILABLE');
+
+  await h.db.query('select public.platform_record_access_request($1,$2)',[operator,'平台管理操作員']);
+  await h.db.query('update platform_private.super_admins set enabled=true where line_user_id=$1',[operator]);
+  assert.equal((await h.db.query('select public.platform_is_super_admin($1) allowed',[operator])).rows[0].allowed,true);
+  await rootCall('get',{},operator,'PLATFORM_ROOT_REQUIRED');
+  await rootCall('get',{},owner,'PLATFORM_ROOT_REQUIRED');
+  const start={enabled:true,loginChannelId:channel,liffId:channel+'-shared'};
+  await mutate('portal.save',start,null,owner,'PLATFORM_ROOT_REQUIRED');
+  await mutate('portal.save',start);
+  assert.deepEqual(await call('platform_shared_frontdesk_public'),{enabled:true,liffId:start.liffId,loginChannelId:channel});
+  await apply({p_issuer:'https://untrusted.example'},'SHARED_FRONTDESK_AUTH_INVALID');
+  await apply({p_channel_id:'2010111999'},'SHARED_FRONTDESK_AUTH_INVALID');
+  assert.deepEqual(await apply(),{status:'pending',displayName:'共用櫃檯同仁'});
+  await stores({},'SHARED_FRONTDESK_STAFF_NOT_APPROVED');
+  const person=(await rootCall('get')).staff[0];
+  assert.equal(person.status,'pending');assert.equal(person.lineUserId,undefined);
+  const storePolicy={tenantId:a.id,enabled:true,shareStaffRoster:true,shareRejectionPolicy:true,
+   allowConfirm:true,allowReject:true,allowNotify:true};
+  const grant={tenantId:a.id,staffId:person.id,canReview:true,canNotify:false};
+  await mutate('grant.save',grant,null,h.root,'SHARED_FRONTDESK_STORE_NOT_OPTED_IN');
+  const storeCommit=await mutate('store.save',storePolicy);
+  assert.equal(storeCommit.tenantId,a.id);
+  await mutate('grant.save',grant,null,h.root,'SHARED_FRONTDESK_STAFF_NOT_APPROVED');
+  const rootVersion=(await rootCall('get')).version;
+  const approval={staffId:person.id,staffVersion:person.version,status:'approved',
+   expectedVersion:rootVersion,requestId:crypto.randomUUID()};
+  const approved=await rootCall('staff.review',approval);
+  assert.deepEqual(await rootCall('staff.review',approval),approved);
+  await rootCall('staff.review',{...approval,status:'rejected'},h.root,'PLATFORM_REQUEST_CONFLICT');
+  assert.deepEqual(await stores(),{stores:[]},'shared OA, shared staff status and store opt-in do not grant access separately');
+  await resolve(a,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await mutate('grant.save',grant);
+  assert.deepEqual(await stores(),{stores:[]},'even root opt-in and a staff grant cannot bypass merchant consent');
+  await resolve(a,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await consent(a,h.root,true,'PLATFORM_QUALIFICATION_REQUIRED');
+  await consent(a,ownerB,true,'PLATFORM_TENANT_NOT_FOUND');
+  assert.deepEqual(await consent(a,owner,true),{enabled:true,rootConfigured:true,rootEnabled:true,active:true,sharedLiffId:start.liffId});
+  assert.equal((await rootCall('get')).stores.find(x=>x.tenantId===a.id).merchantOptedIn,true);
+  assert.deepEqual(await stores(),{stores:[{business:a.slug,name:a.name,canConfirm:true,canReject:true,canNotify:false}]});
+  assert.deepEqual(await resolve(a,'confirm'),{business:a.slug,name:a.name,scope:'confirm'});
+  await resolve(a,'notify',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await resolve(b,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await resolve(a,'confirm',{p_actor:owner},'SHARED_FRONTDESK_STAFF_NOT_APPROVED');
+  // Even approved shared users with merchant grants cannot call the existing
+  // local operation with the shared LINE audience. No booking execution is wired.
+  await call('platform_frontdesk_request',{
+   p_actor:staff,p_channel_id:channel,p_issued_at:issued(),
+   p_tenant_id:a.id,p_action:'bookings',p_body:{}
+  },'FRONTDESK_AUTH_INVALID');
+  const reasons=(await rootCall('get')).rejectionPolicy;
+  reasons.dropdownTitle='共用拒絕原因';
+  reasons.modification.dropdownTitle='共用改期拒絕原因';
+  await mutate('rejection-policy.save',{rejectionPolicy:reasons},null,operator,'PLATFORM_ROOT_REQUIRED');
+  await mutate('rejection-policy.save',{rejectionPolicy:reasons});
+  const rejection=await resolve(a,'reject');
+  assert.equal(rejection.sharedRejectionPolicy.dropdownTitle,reasons.dropdownTitle);
+  assert.equal(rejection.sharedRejectionPolicy.modification.dropdownTitle,reasons.modification.dropdownTitle);
+  assert.equal((await resolve(a,'read')).sharedRejectionPolicy,undefined);
+
+  // Re-enabling an entitlement must not revive old LINE sessions, including
+  // merchants that only have a shared portal (no local frontdesk config).
+  for (const feature of ['booking','frontdesk']) {
+   const beforeDisable=new Date().toISOString();
+   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'false'),module_line='{}' where id=$1",[a.id,feature]);
+   assert.deepEqual(await stores(),{stores:[]});
+   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'true') where id=$1",[a.id,feature]);
+   assert.deepEqual(await stores({p_issued_at:beforeDisable}),{stores:[]});
+   await resolve(a,'confirm',{p_issued_at:beforeDisable},'SHARED_FRONTDESK_AUTH_INVALID');
+   assert.equal((await resolve(a,'confirm')).business,a.slug);
+  }
+  await h.db.query("update platform_private.tenants set module_line=$2 where id=$1",[a.id,sentinel]);
+
+  // Operations scoped to a store and permission bit; store deletion/revocation
+  // cannot be bypassed via an old list response, an old token or another OA.
+  const oldToken=new Date().toISOString();
+  await consent(a,owner,false);
+  assert.deepEqual(await stores(),{stores:[]});
+  await resolve(a,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await consent(a,owner,true);
+  await resolve(a,'confirm',{p_issued_at:oldToken},'SHARED_FRONTDESK_AUTH_INVALID');
+  assert.equal((await resolve(a,'confirm')).business,a.slug);
+  await mutate('grant.save',{...grant,canReview:false,canNotify:true});
+  assert.deepEqual(await stores(),{stores:[{business:a.slug,name:a.name,canConfirm:false,canReject:false,canNotify:true}]});
+  await resolve(a,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  assert.deepEqual(await resolve(a,'notify'),{business:a.slug,name:a.name,scope:'notify'});
+  await mutate('grant.save',grant);
+  await resolve(a,'confirm',{p_issued_at:oldToken},'SHARED_FRONTDESK_AUTH_INVALID');
+  await mutate('store.save',{...storePolicy,allowConfirm:false});
+  await resolve(a,'confirm',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  assert.equal((await resolve(a,'reject')).business,a.slug);
+  await mutate('store.save',{...storePolicy,enabled:false});
+  assert.deepEqual(await stores(),{stores:[]});
+  await resolve(a,'reject',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await mutate('store.save',storePolicy);
+  const oldStaff=(await rootCall('get')).staff[0];
+  await mutate('staff.review',{staffId:person.id,staffVersion:oldStaff.version,status:'suspended'});
+  await stores({},'SHARED_FRONTDESK_STAFF_NOT_APPROVED');
+  await mutate('staff.review',{staffId:person.id,staffVersion:oldStaff.version+1,status:'approved'});
+  assert.equal((await resolve(a,'confirm')).business,a.slug);
+  await resolve(a,'confirm',{p_issued_at:oldToken},'SHARED_FRONTDESK_AUTH_INVALID');
+  await h.db.query("update platform_private.tenants set status='suspended' where id=$1",[a.id]);
+  assert.deepEqual(await stores(),{stores:[]});
+  await resolve(a,'confirm',{},'FRONTDESK_UNAVAILABLE');
+  await h.db.query("update platform_private.tenants set status='active' where id=$1",[a.id]);
+  await mutate('portal.save',{enabled:true,loginChannelId:rotated,liffId:rotated+'-shared'});
+  await stores({},'SHARED_FRONTDESK_AUTH_INVALID');
+  await mutate('portal.save',start);
+  await stores({},'SHARED_FRONTDESK_STAFF_NOT_APPROVED','rotating back cannot revive shared staff proof or grants');
+  assert.deepEqual(await apply(),{status:'pending',displayName:'共用櫃檯同仁'});
+  assert.notEqual((await rootCall('get')).staff[0].id,person.id);
+
+  const current=(await h.db.query('select module_line from platform_private.tenants where id=any($1::uuid[])',[[a.id,b.id]])).rows;
+  assert.deepEqual(current.map(x=>x.module_line),[sentinel,sentinel]);
+  for(const role of ['anon','authenticated','service_role']){
+   assert.equal((await h.db.query("select has_table_privilege($1,'platform_private.shared_frontdesk_grants','SELECT') allowed",[role])).rows[0].allowed,false);
+   assert.equal((await h.db.query("select has_function_privilege($1,'public.platform_shared_frontdesk_public()','EXECUTE') allowed",[role])).rows[0].allowed,role==='service_role');
+  }
+ }finally{await h.db.close();}
+});

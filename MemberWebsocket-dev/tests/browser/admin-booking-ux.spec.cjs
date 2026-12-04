@@ -202,3 +202,82 @@ test('AC-MOB-001/002/003 Chromium: phone booking queue is compact without hiding
     await expect(page.getByRole('button', { name: '複製編號' })).toBeVisible();
   }
 });
+
+test('recorded booking gender is shown per participant and copied with existing booking details', async ({ page }) => {
+  const fs = require('node:fs');
+  const core = fs.readFileSync(path.join(root, 'admin/booking-panel-core.js'), 'utf8');
+  const section = (start, end) => core.slice(core.indexOf(start), core.indexOf(end));
+  await page.route('https://fixture.test/booking-gender', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><body></body>' }));
+  await page.goto('https://fixture.test/booking-gender');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedText = text; } } });
+  });
+  await page.addScriptTag({ path: path.join(root, 'booking-copy-text.js') });
+  await page.addScriptTag({ path: path.join(root, 'booking-copy-format.js') });
+  await page.addScriptTag({ content: `
+    (() => {
+      const participantLabel = index => ['第一位預約', '第二位預約', '第三位預約'][index];
+      const participantItemsLabel = items => items[0].serviceTitle + " × " + items[0].quantity;
+      const isPhoneBooking = () => false, isFrontdeskReplacement = () => false;
+      const bookingContactName = () => '測試先生';
+      const bookingReminderSummary = () => '未設定';
+      const formatMoney = n => 'NT$' + n;
+      const formatBookingDateSummary = date => date;
+      ${section('  function renderBookingSummary(', '  function openParticipantItemsEditor(')}
+      const booking = { bookingId: 'G-1', contactSalutation: 'mr', recordedContactSalutation: 'ms', bookingDate: '2026-12-04', startTime: '10:00', contactPhone: '0912345678' };
+      const group = { partySize: 3, participants: ['female', 'male', 'not recorded'].map((gender, index) => ({
+        gender, memberNote:'個別備註' + index, technicianName: '現場安排', items:[{serviceTitle:'腳底',quantity:2}],
+      })) };
+      const card = document.createElement('article');
+      card.className = 'booking-admin-booking';
+      Object.assign(card.dataset, {bookingId:'G-1',bookingDate:booking.bookingDate,bookingStartTime:booking.startTime,bookingCopyContactName:'測試先生',bookingCopyPhone:booking.contactPhone,bookingCopyAdminNote:'保留原內容'});
+      card.append(renderBookingSummary(booking, group, false));
+      document.body.append(card);
+    })();
+  ` });
+  await expect(page.locator('.booking-group-admin-participant p').filter({ hasText: /^性別：/ })).toHaveText(['性別：女', '性別：男', '性別：未填']);
+  await expect(page.locator('.booking-received-summary')).toContainText('預約人性別：女');
+  await page.getByText('複製預約內容').click();
+  await expect(page.getByText('已複製')).toBeVisible();
+  const copy = await page.evaluate(() => window.copiedText);
+  expect(copy).toContain('預約人性別：女');
+  expect(copy).toContain('第一位預約\n性別：女\n預約項目：腳底 × 2');
+  expect(copy).toContain('第二位預約\n性別：男');
+  expect(copy).toContain('第三位預約\n性別：未填');
+  expect(copy).toContain('電話：0912345678');
+  expect(copy).toContain('個別備註：個別備註0');
+  expect(copy).toContain('管理端說明：保留原內容');
+});
+
+test('cancellation review copies recorded gender without inferring it from the displayed contact', async ({ page }) => {
+  const fs = require('node:fs');
+  const source = fs.readFileSync(path.join(root, 'admin/booking-cancellation-sync.js'), 'utf8');
+  const functions = source.slice(source.indexOf('  function bookingCard('), source.indexOf('  async function review('));
+  await page.route('https://fixture.test/cancellation-gender', route => route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><body></body>' }));
+  await page.goto('https://fixture.test/cancellation-gender');
+  await page.addScriptTag({ path: path.join(root, 'booking-copy-text.js') });
+  await page.addScriptTag({ path: path.join(root, 'booking-copy-format.js') });
+  await page.addScriptTag({ content: `
+    (() => {
+      const formatMoney = () => 'NT$0';
+      const bookingDateTime = () => '2026-12-04 10:00';
+      ${functions}
+      document.body.append(bookingCard({
+        bookingId: 'C-1', bookingDate: '2026-12-04', startTime: '10:00', partySize: 2,
+        contactSurname: '王', contactSalutation: 'mr', contactPhone: '0912345678',
+        participants: [{ position: 1, gender: 'male', items: [{serviceTitle:'指壓'}] },
+          { position: 2, items: [{serviceTitle:'腳底'}] }],
+      }, { badgeClass: 'status-pending', badgeText: '取消待確認', actions: true }));
+    })();
+  ` });
+  await expect(page.locator('.booking-received-name')).toHaveText('王先生');
+  await expect(page.locator('.booking-received-contact-gender')).toHaveText('預約人性別：未填');
+  await expect(page.locator('.booking-participant-gender')).toHaveText(['性別：男', '性別：未填']);
+  await expect(page.getByText('確認取消')).toBeVisible();
+  await page.getByText('複製預約內容').click();
+  await expect(page.getByText('已複製')).toBeVisible();
+  const copy = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copy).toContain('預約人：王先生\n電話：0912345678\n預約人性別：未填');
+  expect(copy).toContain('第一位預約\n性別：男\n預約項目：指壓');
+  expect(copy).toContain('第二位預約\n性別：未填\n預約項目：腳底');
+});

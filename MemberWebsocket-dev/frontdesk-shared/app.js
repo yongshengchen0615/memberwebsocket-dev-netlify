@@ -1,0 +1,856 @@
+(() => {
+  'use strict';
+
+  const byId = id => document.getElementById(id);
+  const slug = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+  const validSlug = value => typeof value === 'string' && value.length >= 3 && value.length <= 40 && slug.test(value);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const liffPattern = /^\d{5,30}-[A-Za-z0-9_-]+$/;
+  const reasonPattern = /^[a-z][a-z0-9_-]{0,90}$/;
+  const loginMarker = 'shared_frontdesk_line_reauth';
+  const loginStorage = 'shared_frontdesk_line_reauth';
+  const portalStatus = byId('portalStatus'), refreshPortal = byId('refreshPortal'), applyButton = byId('applyButton');
+  const storePicker = byId('storePicker'), bookingPanel = byId('bookingPanel'), bookingList = byId('bookingList');
+  const historyPanel = byId('historyPanel'), historyList = byId('historyList'), reviewDialog = byId('reviewDialog');
+  const notificationPanel = byId('notificationPanel'), notificationStatus = byId('notificationStatus');
+  const verifyNotificationButton = byId('verifyNotification'), notificationOaLink = byId('notificationOaLink');
+  const pagination = byId('bookingPagination'), previousBookings = byId('previousBookings'), nextBookings = byId('nextBookings');
+  const portalStates = {
+    new: ['尚未申請', '先用本人 LINE 帳號送審。總管理員核准、開放指定商家且該商家同意後，才可使用。'],
+    pending: ['待審核', '申請已送出，請等待總管理員審核。'],
+    approved: ['已核准', '僅顯示已授權的商家。每家商家的通知、確認與拒絕權限互相獨立。'],
+    rejected: ['未通過', '請聯絡總管理員確認資格。'],
+    suspended: ['已停用', '目前無法查看商家資料，請聯絡總管理員。'],
+  };
+  const params = new URLSearchParams(location.search);
+  const nested = (params.get('liff.state') || '').split('?').at(-1) || '';
+  const directBusiness = params.get('business'), nestedBusiness = new URLSearchParams(nested).get('business');
+  const preferredBusiness = directBusiness && nestedBusiness && directBusiness !== nestedBusiness ? '' :
+    validSlug(directBusiness || nestedBusiness || '') ? directBusiness || nestedBusiness : '';
+
+  let config, endpoint, idToken = '', staff = null;
+  let portalEpoch = 0, portalBusy = false, portalSignal = new AbortController();
+  let stores = new Map(), scope = null;
+  // Pending writes survive switching merchants so a lost response never causes
+  // a replay with a new request ID or a different decision.
+  const pending = new Map();
+
+  const node = (tag, text) => {
+    const element = document.createElement(tag);
+    if (text != null) element.textContent = String(text);
+    return element;
+  };
+  function message(surface, text, isError = false) {
+    surface.textContent = text;
+    surface.dataset.kind = isError ? 'error' : '';
+  }
+  const asError = (text, options = {}) => Object.assign(new Error(text), options);
+  const canRead = store => store?.canConfirm === true || store?.canReject === true;
+  const mayWrite = (store, status) => status === 'confirmed' ? store?.canConfirm === true :
+    status === 'rejected' && store?.canReject === true;
+  const current = active => active != null && scope === active && !active.controller.signal.aborted;
+  const recordKey = (active, id) => active.store.business + ':' + id;
+
+  async function loadConfig() {
+    try {
+      const response = await fetch('../config/config.json', {
+        cache: 'no-store', signal: AbortSignal.timeout(10000), redirect: 'error',
+      });
+      if (!response.ok) throw Error();
+      const json = await response.json();
+      const candidate = new URL(json.supabaseFunctionUrl);
+      const project = new URL(json.supabaseUrl);
+      if (candidate.protocol !== 'https:' || !/^[a-z0-9]+\.supabase\.co$/.test(candidate.hostname) ||
+          candidate.origin !== project.origin || candidate.username || candidate.password ||
+          candidate.search || candidate.hash || candidate.pathname !== '/functions/v1/api' ||
+          typeof json.supabasePublishableKey !== 'string' || !json.supabasePublishableKey)
+        throw Error();
+      candidate.pathname = '/functions/v1/frontdesk-shared-api';
+      return { config: json, endpoint: candidate.href };
+    } catch {
+      throw asError('無法載入共用櫃檯入口設定，請重新開啟櫃檯頁面。');
+    }
+  }
+
+  function beginLineLogin(sdk, liffId) {
+    const target = new URL(location.href);
+    target.hash = '';
+    target.search = '';
+    if (preferredBusiness) target.searchParams.set('business', preferredBusiness);
+    let nonce;
+    try {
+      nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+        byte.toString(16).padStart(2, '0')).join('');
+      sessionStorage.setItem(loginStorage, JSON.stringify({
+        nonce, business: preferredBusiness, liffId, pathname: target.pathname, issued: Date.now(),
+      }));
+    } catch {
+      throw asError('此瀏覽器不提供安全的工作階段儲存，請改從 LINE 開啟共用櫃檯入口。', { denied: true });
+    }
+    target.searchParams.set(loginMarker, nonce);
+    sdk.login({ redirectUri: target.href });
+  }
+
+  function verifyCallback(liffId) {
+    const current = new URL(location.href);
+    const nonce = current.searchParams.get(loginMarker);
+    if (nonce === null) return false;
+    current.searchParams.delete(loginMarker);
+    history.replaceState(null, '', current.pathname + current.search);
+    try {
+      const record = JSON.parse(sessionStorage.getItem(loginStorage) || 'null');
+      sessionStorage.removeItem(loginStorage);
+      const age = Date.now() - Number(record?.issued);
+      if (/^[a-f0-9]{32}$/.test(nonce) && record?.nonce === nonce && record.business === preferredBusiness &&
+          record.liffId === liffId && record.pathname === current.pathname && Number.isFinite(age) &&
+          age >= 0 && age <= 300000) return true;
+    } catch {}
+    throw asError('無法確認這次 LINE 登入，請重新從商家入口開啟。', { denied: true });
+  }
+
+  async function signIn(liffId, stillCurrent) {
+    const sdk = window.liff;
+    if (!sdk?.init) throw asError('LINE 登入元件未載入，請重新開啟商家共用櫃檯入口。');
+    try { await sdk.init({ liffId }); }
+    catch { throw asError('無法啟動此商家的 LINE 登入，請重新開啟共用櫃檯入口。'); }
+    if (!stillCurrent()) return '';
+    if (!sdk.isInClient()) {
+      if (!verifyCallback(liffId)) {
+        if (sdk.isLoggedIn()) {
+          sdk.logout();
+          if (sdk.isLoggedIn())
+            throw asError('無法清除上次 LINE 登入。請重新從商家 LINE 官方帳號開啟。', { denied: true });
+        }
+        beginLineLogin(sdk, liffId);
+        return '';
+      }
+    }
+    const token = sdk.isLoggedIn() ? sdk.getIDToken() : null;
+    if (typeof token !== 'string' || !token.trim())
+      throw asError('LINE 登入尚未完成，請重新開啟商家共用櫃檯入口。', { denied: true });
+    return token;
+  }
+
+  async function request(action, { active = null, details = {}, write = false } = {}) {
+    const body = { ...details, action };
+    if (action !== 'shared-frontdesk.public') {
+      if (!idToken) throw asError('請先使用 LINE 登入。', { status: 401 });
+      body.idToken = idToken;
+    }
+    if (active) {
+      const notification = action === 'shared-frontdesk.notifications.verify';
+      if (!current(active) || (notification ? active.store.canNotify !== true : !canRead(active.store)))
+        throw asError(notification ? '目前沒有此商家的通知權限。' : '目前沒有此商家的預約權限。', { status: 403 });
+      body.business = active.store.business;
+    }
+    const controller = new AbortController();
+    const signals = [portalSignal.signal, AbortSignal.timeout(15000), ...(active ? [active.controller.signal] : [])];
+    const abort = event => controller.abort(event.target.reason);
+    for (const signal of signals) {
+      if (signal.aborted) controller.abort(signal.reason);
+      else signal.addEventListener('abort', abort, { once: true });
+    }
+    try {
+      let response, payload;
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST', cache: 'no-store', redirect: 'error', credentials: 'omit',
+          headers: { 'Content-Type': 'application/json', apikey: String(config.supabasePublishableKey) },
+          body: JSON.stringify(body), signal: controller.signal,
+        });
+        try { payload = await response.json(); } catch { if (response.ok) throw Error(); }
+      } catch {
+        throw asError(write ? '暫時無法確認結果，請重試相同操作。' : '暫時無法連線，請重新整理。', { uncertain: write });
+      }
+      if (!response.ok || payload?.ok !== true)
+        throw asError(String(payload?.error?.message || '操作尚未完成。'), {
+          status: response.status, code: String(payload?.error?.code || ''),
+          uncertain: write && (response.status >= 500 || response.ok),
+          ...(action === 'shared-frontdesk.notifications.verify' ? { oaId: payload?.error?.details?.oaId } : {}),
+        });
+      return payload.data;
+    } finally {
+      for (const signal of signals) signal.removeEventListener('abort', abort);
+    }
+  }
+
+  function closeReview() {
+    if (reviewDialog.open) reviewDialog.close();
+    reviewDialog.replaceChildren();
+  }
+
+  function setNotificationOa(oaId) {
+    const valid = typeof oaId === 'string' && /^@[A-Za-z0-9._-]{3,40}$/.test(oaId);
+    notificationOaLink.hidden = !valid;
+    if (valid) notificationOaLink.href = 'https://line.me/R/ti/p/' + encodeURIComponent(oaId);
+    else notificationOaLink.removeAttribute('href');
+  }
+
+  async function verifyNotifications(active) {
+    if (!current(active) || active.store.canNotify !== true || active.verifyingNotification) return;
+    active.verifyingNotification = true;
+    verifyNotificationButton.disabled = true;
+    message(notificationStatus, '正在確認 ' + active.store.name + ' 的 LINE 通知身分…');
+    try {
+      const result = await request('shared-frontdesk.notifications.verify', { active, write: true });
+      if (!current(active)) return;
+      if (result?.oaId) setNotificationOa(result.oaId);
+      if (result?.verified !== true) throw asError(typeof result?.message === 'string' && result.message ?
+        result.message.slice(0, 300) : '尚未能確認通知身分，請加入官方帳號後再試。');
+      message(notificationStatus, '已驗證 ' + active.store.name + ' 的 LINE 通知接收身分。');
+    } catch (error) {
+      if (!current(active)) return;
+      if (error.status === 401 || error.status === 403) handleScopeError(error, active, notificationStatus);
+      else {
+        if (error.oaId) setNotificationOa(error.oaId);
+        message(notificationStatus, error.uncertain ? '尚未確認通知驗證結果，請稍後重新驗證。' :
+          error.message || '目前無法驗證通知。', true);
+      }
+    } finally {
+      if (current(active)) {
+        active.verifyingNotification = false;
+        verifyNotificationButton.disabled = false;
+      }
+    }
+  }
+
+  function clearScope() {
+    scope?.controller.abort();
+    scope = null;
+    closeReview();
+    bookingPanel.hidden = true;
+    bookingList.replaceChildren();
+    pagination.hidden = true;
+    previousBookings.disabled = true;
+    nextBookings.disabled = true;
+    historyPanel.open = false;
+    historyPanel.hidden = true;
+    historyList.replaceChildren();
+    byId('bookingStatus').textContent = '';
+    byId('historyStatus').textContent = '';
+    byId('refreshBookings').disabled = false;
+    byId('refreshHistory').disabled = false;
+    byId('storePermissions').hidden = true;
+    byId('storePermissions').textContent = '';
+    notificationPanel.hidden = true;
+    message(notificationStatus, '');
+    verifyNotificationButton.disabled = false;
+    setNotificationOa(null);
+  }
+
+  function clearPortal() {
+    clearScope();
+    staff = null;
+    stores = new Map();
+    storePicker.replaceChildren();
+    byId('staffPanel').hidden = true;
+    byId('staffName').textContent = '';
+    byId('staffBadge').textContent = '';
+    byId('storesPanel').hidden = true;
+    applyButton.hidden = true;
+  }
+
+  function handlePortalError(error) {
+    if (error.status === 401 || error.status === 403 || error.denied) {
+      idToken = '';
+      pending.clear();
+      clearPortal();
+    }
+    message(portalStatus, error.message || '暫時無法確認共用櫃檯權限。', true);
+  }
+
+  function normalizeStores(input) {
+    const result = new Map(), duplicates = new Set();
+    for (const raw of Array.isArray(input) ? input : []) {
+      if (!raw || typeof raw.business !== 'string' || !validSlug(raw.business) || duplicates.has(raw.business)) continue;
+      if (result.has(raw.business)) {
+        result.delete(raw.business); duplicates.add(raw.business); continue;
+      }
+      const store = {
+        business: raw.business, name: String(raw.name || raw.business).slice(0, 120),
+        canConfirm: raw.canConfirm === true, canReject: raw.canReject === true, canNotify: raw.canNotify === true,
+        oaId: typeof raw.oaId === 'string' ? raw.oaId : '',
+      };
+      if (store.canConfirm || store.canReject || store.canNotify) result.set(store.business, store);
+    }
+    return result;
+  }
+
+  function renderPortal(data, selection = '') {
+    const status = data?.staff === null ? 'new' : data?.staff?.status;
+    if (!Object.hasOwn(portalStates, status)) {
+      clearPortal();
+      throw asError('目前無法確認共用櫃檯資格，請重新整理。');
+    }
+    const [label, help] = portalStates[status];
+    staff = data.staff;
+    byId('staffPanel').hidden = false;
+    byId('staffBadge').textContent = label;
+    byId('staffBadge').dataset.status = status;
+    byId('staffHelp').textContent = help;
+    byId('staffName').textContent = data.staff?.displayName || '';
+    byId('staffName').hidden = !data.staff?.displayName;
+    applyButton.hidden = status !== 'new';
+    applyButton.disabled = false;
+    stores = status === 'approved' ? normalizeStores(data.stores) : new Map();
+    const first = node('option', '請選擇一家商家');
+    first.value = '';
+    storePicker.replaceChildren(first);
+    for (const store of stores.values()) {
+      const option = node('option', store.name);
+      option.value = store.business;
+      storePicker.appendChild(option);
+    }
+    byId('storesPanel').hidden = status !== 'approved';
+    byId('storeHelp').textContent = stores.size ? '切換商家時會先清除上一家商家的資料。' :
+      '目前沒有可使用的商家。請確認總管理員已授權此商家，且該商家已開啟共用櫃檯。';
+    storePicker.disabled = stores.size === 0;
+    // Grants, never a link or locally cached merchant, determine usable stores.
+    if (stores.has(selection)) {
+      storePicker.value = selection;
+      selectStore(selection);
+    } else if (selection) {
+      message(portalStatus, '這家商家目前沒有授權，請改選已開放的商家。', true);
+    }
+  }
+
+  function selectStore(business) {
+    clearScope();
+    const store = stores.get(business);
+    if (!store || staff?.status !== 'approved') return;
+    const permissions = [
+      store.canConfirm && '可確認預約', store.canReject && '可拒絕預約', store.canNotify && '接收預約通知',
+    ].filter(Boolean);
+    const scopeNote = byId('storePermissions');
+    scopeNote.hidden = false;
+    scopeNote.textContent = store.name + '：' + permissions.join('、') +
+      (canRead(store) ? '。' : '，不開放查看或處理預約。');
+    const active = { store, controller: new AbortController(), readSeq: 0, historySeq: 0,
+      rejectionSettings: {}, writes: new Set(), verifyingNotification: false,
+      page: { index: 0, cursors: [null], next: null, loading: false } };
+    scope = active;
+    if (store.canNotify) {
+      notificationPanel.hidden = false;
+      setNotificationOa(store.oaId);
+    }
+    if (!canRead(store)) return;
+    bookingPanel.hidden = false;
+    historyPanel.hidden = !store.canReject;
+    byId('bookingHeading').textContent = store.name + '｜待處理預約';
+    void loadBookings(active);
+  }
+
+  async function refreshAccess({ selection = scope?.store.business || storePicker.value || '', preserveStatus = false } = {}) {
+    if (portalBusy) return;
+    if (!idToken) { await start(); return; }
+    const marker = portalEpoch;
+    portalBusy = true;
+    refreshPortal.disabled = true;
+    clearPortal();
+    if (!preserveStatus) message(portalStatus, '正在確認共用櫃檯資格及商家權限…');
+    try {
+      const data = await request('shared-frontdesk.bootstrap');
+      if (marker !== portalEpoch) return;
+      if (!preserveStatus) message(portalStatus, '已更新共用櫃檯資格與商家權限。');
+      renderPortal(data, selection);
+    } catch (error) {
+      if (marker === portalEpoch) handlePortalError(error);
+    } finally {
+      if (marker === portalEpoch) {
+        portalBusy = false;
+        refreshPortal.disabled = false;
+      }
+    }
+  }
+
+  function handleScopeError(error, active, surface) {
+    if (!current(active)) return;
+    if (error.status === 401) {
+      handlePortalError(error);
+    } else if (error.status === 403) {
+      const deniedBusiness = active.store.business;
+      for (const key of pending.keys()) if (key.startsWith(deniedBusiness + ':')) pending.delete(key);
+      clearScope();
+      message(portalStatus, error.message || '此商家的權限已變更。', true);
+      void refreshAccess({ selection: '', preserveStatus: true });
+    } else message(surface, error.message || '暫時無法載入資料。', true);
+  }
+
+  async function start() {
+    const marker = ++portalEpoch;
+    portalSignal.abort();
+    portalSignal = new AbortController();
+    idToken = '';
+    pending.clear();
+    clearPortal();
+    portalBusy = true;
+    refreshPortal.disabled = true;
+    refreshPortal.hidden = false;
+    message(portalStatus, '正在確認共用櫃檯入口…');
+    try {
+      const settings = await loadConfig();
+      if (marker !== portalEpoch) return;
+      ({ config, endpoint } = settings);
+      const info = await request('shared-frontdesk.public');
+      if (marker !== portalEpoch) return;
+      if (!info?.enabled || !liffPattern.test(info.liffId || ''))
+        throw asError('目前未開放共用櫃檯，請聯絡總管理員。');
+      const verified = await signIn(info.liffId, () => marker === portalEpoch);
+      if (marker !== portalEpoch || !verified) return;
+      idToken = verified;
+      const data = await request('shared-frontdesk.bootstrap');
+      if (marker !== portalEpoch) return;
+      message(portalStatus, '已確認 LINE 身分。');
+      renderPortal(data, preferredBusiness);
+    } catch (error) {
+      if (marker === portalEpoch) handlePortalError(error);
+    } finally {
+      if (marker === portalEpoch) {
+        portalBusy = false;
+        refreshPortal.disabled = false;
+      }
+    }
+  }
+
+  async function apply() {
+    if (!idToken || portalBusy || staff !== null || applyButton.hidden) return;
+    const marker = portalEpoch;
+    portalBusy = true;
+    applyButton.disabled = true;
+    refreshPortal.disabled = true;
+    message(portalStatus, '正在送出共用櫃檯資格申請…');
+    let committed = false;
+    try {
+      await request('shared-frontdesk.apply', { write: true });
+      committed = true;
+      if (marker !== portalEpoch) return;
+      const data = await request('shared-frontdesk.bootstrap');
+      if (marker !== portalEpoch) return;
+      renderPortal(data, preferredBusiness);
+      message(portalStatus, '已送出申請，請等待總管理員審核。');
+    } catch (error) {
+      if (marker === portalEpoch) {
+        if ((committed || error.uncertain) && error.status !== 401 && error.status !== 403) {
+          applyButton.hidden = true;
+          message(portalStatus, '尚未讀回申請結果。請重新整理權限確認，勿重複送審。', true);
+        } else handlePortalError(error);
+      }
+    } finally {
+      if (marker === portalEpoch) {
+        portalBusy = false;
+        applyButton.disabled = false;
+        refreshPortal.disabled = false;
+      }
+    }
+  }
+
+  function reviewKind(booking) { return booking.reviewKind === 'modification' ? 'modification' : 'new'; }
+  function reviewLabel(booking, status) {
+    return (status === 'confirmed' ? '確認' : '拒絕') + (reviewKind(booking) === 'modification' ? '修改預約' : '預約');
+  }
+
+  const dayOf = value => /^\d{4}-\d{2}-\d{2}/.test(value || '') ? String(value).slice(0, 10) : '';
+  const clockOf = value => /^\d{2}:\d{2}/.test(value || '') ? String(value).slice(0, 5) : '';
+  function bookingTime(booking) {
+    const day = dayOf(booking.bookingDate) || dayOf(booking.startAt);
+    const start = clockOf(booking.startTime) || clockOf(String(booking.startAt || '').slice(11));
+    const end = clockOf(booking.endTime) || clockOf(String(booking.endAt || '').slice(11));
+    const nextStart = day && dayOf(booking.startAt) > day;
+    const nextEnd = day && dayOf(booking.endAt) > (dayOf(booking.startAt) || day);
+    return (day || '日期待確認') + ' ' + (nextStart ? '隔日 ' : '') + (start || '時間待確認') +
+      (end ? ' ～ ' + end + (nextEnd ? '（跨夜）' : '') : '');
+  }
+
+  function serviceList(items) {
+    return (Array.isArray(items) ? items : []).map(item => String(item?.title || '未命名項目') +
+      (Number(item?.quantity) > 1 ? ' × ' + item.quantity : '')).join('、');
+  }
+
+  function bookingContent(booking, { includeContact = true } = {}) {
+    const details = node('div');
+    details.className = 'booking-details';
+    if (includeContact) {
+      details.append(node('h3', '預約人：' + (booking.name || '未提供')));
+      const contact = node('div'); contact.className = 'booking-contact';
+      const phone = String(booking.phone || '').trim();
+      const dial = phone.replace(/[^\d+]/g, '');
+      const phoneField = node('p', '電話：');
+      if (/^\+?\d{6,15}$/.test(dial)) {
+        const link = node('a', phone);
+        link.href = 'tel:' + dial;
+        phoneField.append(link);
+      } else phoneField.append(node('span', phone || '未提供'));
+      contact.append(phoneField, node('p', '預約人數：' + (booking.partySize || 1) + ' 位'));
+      details.append(contact);
+    }
+    const people = Array.isArray(booking.participants) && booking.participants.length ? booking.participants :
+      [{ services: booking.services, technician: booking.fallbackTechnician }];
+    for (const [index, person] of people.entries()) {
+      if (!person) continue;
+      const participant = node('section');
+      participant.append(node('h4', '第 ' + (Number(person.position) || index + 1) + ' 位'),
+        node('p', '預約項目：' + (serviceList(person.services) || '未提供')),
+        node('p', '預約技師：' + (person.technician || '現場安排')));
+      if (person.note) participant.append(node('p', '個別備註：' + person.note));
+      details.append(participant);
+    }
+    if (booking.note && !people.some(person => person?.note === booking.note)) details.append(node('p', '會員備註：' + booking.note));
+    if (booking.adminNote) details.append(node('p', '管理端說明：' + booking.adminNote));
+    return details;
+  }
+
+  function renderBookings(active, result) {
+    if (!current(active)) return;
+    active.rejectionSettings = result?.rejectionSettings || {};
+    bookingList.replaceChildren();
+    const bookings = (Array.isArray(result?.bookings) ? result.bookings : []).filter(booking =>
+      booking && uuid.test(booking.id || '') && booking.status === 'pending');
+    const currentIds = new Set(bookings.map(booking => recordKey(active, booking.id)));
+    // Only a complete single-page queue tells us a pending row is absent.
+    // A different page must not discard a previous delivery's frozen request.
+    if (active.page.index === 0 && !active.page.next) {
+      for (const key of pending.keys()) {
+        if (key.startsWith(active.store.business + ':') && !currentIds.has(key) && !active.writes.has(key)) pending.delete(key);
+      }
+    }
+    for (const booking of bookings) {
+      const card = node('article'); card.className = 'shared-card booking-card';
+      card.dataset.bookingId = booking.id;
+      const head = node('div'); head.className = 'shared-card-heading';
+      const badge = node('span', booking.cancellationPending ? '取消待審核' : reviewKind(booking) === 'modification' ? '修改待確認' : '待確認');
+      badge.className = 'shared-badge'; badge.dataset.status = 'pending';
+      head.append(node('strong', bookingTime(booking)), badge);
+      card.append(head, bookingContent(booking));
+      if (booking.cancellationPending) card.append(node('p', '取消申請請交由商家管理員處理。'));
+      else if (typeof booking.updatedAt === 'string' && booking.updatedAt) {
+        const actions = node('div'); actions.className = 'booking-actions';
+        const frozen = pending.get(recordKey(active, booking.id));
+        for (const status of ['confirmed', 'rejected']) {
+          if (!mayWrite(active.store, status) || (frozen && (frozen.details.status !== status ||
+              (frozen.action === 'shared-frontdesk.booking.reject-phone' && !active.store.canConfirm)))) continue;
+          const button = node('button', frozen ? '重試相同操作' : reviewLabel(booking, status));
+          button.type = 'button';
+          button.dataset.reviewStatus = status;
+          button.className = status === 'rejected' ? 'danger' : '';
+          button.addEventListener('click', () => openReview(active, booking, status, button));
+          actions.append(button);
+        }
+        if (actions.childElementCount) card.append(actions);
+      }
+      bookingList.append(card);
+    }
+    message(byId('bookingStatus'), bookings.length ? '共 ' + bookings.length + ' 筆待處理預約。' : '目前沒有待處理的預約。');
+  }
+
+  function queueCursor(value) {
+    if (!value || typeof value.id !== 'string' || !uuid.test(value.id) ||
+        typeof value.startAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(value.startAt))
+      return null;
+    return { id: value.id, startAt: value.startAt };
+  }
+
+  function updateBookingPagination(active) {
+    if (!current(active)) return;
+    const { index, next, loading } = active.page;
+    pagination.hidden = index === 0 && !next;
+    previousBookings.disabled = loading || index === 0;
+    nextBookings.disabled = loading || !next;
+    byId('bookingPageLabel').textContent = '第 ' + (index + 1) + ' 頁';
+  }
+
+  function changeBookingPage(direction) {
+    const active = scope;
+    if (!current(active) || !canRead(active.store) || active.page.loading) return;
+    const { index, next, cursors } = active.page;
+    if (direction > 0 && next) void loadBookings(active, '', { index: index + 1, cursor: next });
+    if (direction < 0 && index > 0) void loadBookings(active, '', { index: index - 1, cursor: cursors[index - 1] });
+  }
+
+  async function loadBookings(active, success = '', navigation = null) {
+    if (!current(active) || !canRead(active.store)) return;
+    const seq = ++active.readSeq;
+    const page = active.page;
+    const index = navigation ? navigation.index : page.index;
+    const cursor = navigation ? navigation.cursor : page.cursors[index];
+    const status = byId('bookingStatus');
+    message(status, '正在載入 ' + active.store.name + ' 的預約…');
+    byId('refreshBookings').disabled = true;
+    page.loading = true;
+    updateBookingPagination(active);
+    try {
+      const data = await request('shared-frontdesk.bookings', { active, details: cursor ? { cursor } : {} });
+      if (current(active) && seq === active.readSeq) {
+        page.index = index;
+        page.cursors = [...page.cursors.slice(0, index), cursor || null];
+        const next = queueCursor(data?.nextCursor);
+        page.next = next && !page.cursors.some(prior => prior?.id === next.id && prior.startAt === next.startAt) ? next : null;
+        renderBookings(active, data);
+        if (success) message(status, success + ' ' + status.textContent);
+      }
+    } catch (error) {
+      if (current(active) && seq === active.readSeq) handleScopeError(error, active, status);
+    } finally {
+      if (current(active) && seq === active.readSeq) {
+        byId('refreshBookings').disabled = false;
+        page.loading = false;
+        updateBookingPagination(active);
+      }
+    }
+  }
+
+  async function loadHistory(active) {
+    if (!current(active) || active.store.canReject !== true || !historyPanel.open) return;
+    const seq = ++active.historySeq;
+    const status = byId('historyStatus');
+    historyList.replaceChildren();
+    message(status, '正在載入 ' + active.store.name + ' 的處理紀錄…');
+    byId('refreshHistory').disabled = true;
+    try {
+      const data = await request('shared-frontdesk.history', { active });
+      if (!current(active) || !historyPanel.open || seq !== active.historySeq) return;
+      const records = Array.isArray(data?.items) ? data.items : [];
+      for (const record of records) {
+        if (!record?.booking && !record?.phoneBooking) continue;
+        const card = node('article');
+        card.className = 'shared-card';
+        if (record.booking) card.append(node('h3', '原預約：' + bookingTime(record.booking)), bookingContent(record.booking));
+        if (record.phoneBooking) card.append(node('h3', '電話／現場預約：' + bookingTime(record.phoneBooking)),
+          bookingContent(record.phoneBooking, { includeContact: false }));
+        historyList.append(card);
+      }
+      message(status, historyList.childElementCount ? '僅顯示目前商家的衝突處理紀錄。' : '目前沒有衝突處理紀錄。');
+    } catch (error) {
+      if (current(active) && seq === active.historySeq) handleScopeError(error, active, status);
+    } finally {
+      if (current(active) && seq === active.historySeq) byId('refreshHistory').disabled = false;
+    }
+  }
+
+  function conflictStarts(booking) {
+    const day = dayOf(booking.bookingDate || booking.startAt);
+    const startDay = dayOf(booking.startAt) || day;
+    const endDay = dayOf(booking.endAt);
+    const toMinutes = clock => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock)
+      ? Number(clock.slice(0,2)) * 60 + Number(clock.slice(3,5)) : null;
+    const start = toMinutes(clockOf(booking.startTime) || clockOf(String(booking.startAt || '').slice(11)));
+    const end = toMinutes(clockOf(booking.endTime) || clockOf(String(booking.endAt || '').slice(11)));
+    if (!day || start === null) return [];
+    const startOffset = startDay > day ? 1440 : 0;
+    const lower = start + startOffset;
+    const minutes = Number(booking.totalDurationMinutes);
+    const crossesMidnight = endDay ? endDay > startDay : end <= start;
+    const upper = Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? lower + minutes :
+      end === null ? null : end + startOffset + (crossesMidnight ? 1440 : 0);
+    if (upper === null || upper < lower || upper - lower > 1440) return [];
+    const options = [];
+    for (let minute = Math.ceil(lower / 10) * 10; minute <= upper; minute += 10) {
+      const time = String(Math.floor((minute % 1440) / 60)).padStart(2,'0') + ':' + String(minute % 60).padStart(2,'0');
+      if (!options.some(option => option.value === time)) options.push({ value: time, label: (minute >= 1440 ? '隔日 ' : '') + time });
+    }
+    return options;
+  }
+
+  function selectField(label, values) {
+    const wrapper = node('label', label), select = node('select');
+    for (const item of values) {
+      const option = node('option', item.label);
+      option.value = item.value;
+      select.append(option);
+    }
+    wrapper.append(select);
+    return { wrapper, select };
+  }
+
+  function rejectionReasonSettings(active, booking) {
+    const base = active.rejectionSettings;
+    const policy = reviewKind(booking) === 'modification' ? base.modification || base : base;
+    return {
+      label: String(policy.dropdownTitle || '拒絕原因'),
+      reasons: (Array.isArray(policy.reasons) ? policy.reasons : []).filter(row =>
+        row && reasonPattern.test(row.id || '') && row.enabled !== false &&
+        (row.requiresConflictTime !== true || (active.store.canConfirm && active.store.canReject))),
+    };
+  }
+
+  function openReview(active, booking, status, trigger) {
+    if (!current(active) || active.page.loading || !mayWrite(active.store, status) ||
+        booking.status !== 'pending' || booking.cancellationPending) return;
+    const key = recordKey(active, booking.id);
+    if (active.writes.has(key)) return;
+    const saved = pending.get(key);
+    if (saved && (saved.details.status !== status ||
+      (saved.action === 'shared-frontdesk.booking.reject-phone' && !active.store.canConfirm))) return;
+    closeReview();
+    const form = node('form');
+    form.noValidate = true;
+    const title = node('h2', reviewLabel(booking, status));
+    title.id = 'reviewTitle';
+    form.append(title, node('p', active.store.name + '｜' + bookingTime(booking)),
+      node('p', '預約人：' + (booking.name || '未提供')));
+    const feedback = node('p');
+    feedback.setAttribute('role', 'status');
+    const actions = node('div');
+    actions.className = 'booking-actions';
+    const cancel = node('button', '取消'); cancel.type = 'button'; cancel.className = 'secondary';
+    const submit = node('button', '送出'); submit.type = 'submit'; submit.className = status === 'rejected' ? 'danger' : '';
+    cancel.addEventListener('click', () => { closeReview(); if (trigger.isConnected) trigger.focus(); });
+    actions.append(cancel, submit);
+
+    let rejectionFields = null;
+    let frozen = saved || null;
+    if (status === 'rejected') {
+      const policy = rejectionReasonSettings(active, booking);
+      const reasonOptions = policy.reasons.map(row => ({ value: row.id, label: String(row.label || row.id) }));
+      if (frozen && !reasonOptions.some(row => row.value === frozen.details.rejectionReason))
+        reasonOptions.push({ value: frozen.details.rejectionReason, label: '已送出的拒絕原因' });
+      const reason = selectField(policy.label, [{ value: '', label: reasonOptions.length ?
+        '請選擇拒絕原因' : '目前沒有可用的拒絕原因' }, ...reasonOptions]);
+      if (!active.store.canConfirm) {
+        form.append(node('p', '登記衝突預約會同時拒絕原預約並確認現場預約，須同時具備確認與拒絕權限。'));
+      }
+      const vacation = node('fieldset'), conflict = node('fieldset');
+      vacation.append(node('legend', '休假技師（至少勾選一位）'));
+      conflict.append(node('legend', '登記電話／現場預約'),
+        node('p', '這個原因會拒絕原預約並登記現場預約。只可選原預約區間內的開始時間。'));
+      const technicians = new Map();
+      for (const item of Array.isArray(booking.vacationTechnicians) ? booking.vacationTechnicians : []) {
+        if (item && uuid.test(item.id || '') && !technicians.has(item.id)) technicians.set(item.id, item.name || '未命名技師');
+      }
+      for (const id of frozen?.details.vacationTechnicianIds || [])
+        if (!technicians.has(id)) technicians.set(id, '原選擇技師（名單已更新）');
+      if (!technicians.size) vacation.append(node('p', '原預約沒有可選的休假技師。'));
+      const boxes = [];
+      for (const [id, name] of technicians) {
+        const label = node('label'); label.className = 'vacation-option';
+        const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.value = id;
+        checkbox.checked = frozen?.details.vacationTechnicianIds?.includes(id) === true;
+        label.append(checkbox, node('span', name)); vacation.append(label); boxes.push(checkbox);
+      }
+      const starts = conflictStarts(booking);
+      if (frozen?.details.startTime && !starts.some(row => row.value === frozen.details.startTime))
+        starts.push({ value: frozen.details.startTime, label: '原選擇：' + frozen.details.startTime });
+      const clock = selectField('衝突預約時間', [{ value: '', label: '請選擇開始時間' }, ...starts]);
+      const duration = selectField('衝突預約總時長', [{ value: '', label: '請選擇總時長' },
+        ...Array.from({ length: 143 }, (_, index) => ({ value: String((index + 1) * 10), label: (index + 1) * 10 + ' 分鐘' }))]);
+      conflict.append(clock.wrapper, duration.wrapper);
+      reason.select.value = frozen?.details.rejectionReason || '';
+      clock.select.value = frozen?.details.startTime || '';
+      duration.select.value = String(frozen?.details.totalDurationMinutes || '');
+      form.append(reason.wrapper, vacation, conflict);
+      rejectionFields = { policy, reason: reason.select, vacation, conflict, boxes, clock: clock.select, duration: duration.select };
+    }
+    form.append(feedback, actions);
+    reviewDialog.append(form);
+
+    const chosenPolicy = () => rejectionFields?.policy.reasons.find(item => item.id === rejectionFields.reason.value);
+    const selectedVacations = () => rejectionFields?.boxes.filter(checkbox => checkbox.checked).map(checkbox => checkbox.value) || [];
+    const requiresConflict = () => frozen ? frozen.action === 'shared-frontdesk.booking.reject-phone' : chosenPolicy()?.requiresConflictTime === true;
+    const requiresVacations = () => frozen ? Boolean(frozen.details.vacationTechnicianIds?.length) : chosenPolicy()?.hasVacationTechnicians === true;
+    const canSubmit = () => {
+      if (!current(active) || !mayWrite(active.store, status) || active.writes.has(key)) return false;
+      if (frozen || status === 'confirmed') return true;
+      if (!chosenPolicy()) return false;
+      const selected = selectedVacations();
+      if (requiresVacations() && (!selected.length || selected.length > 10)) return false;
+      return !requiresConflict() ||
+        (Boolean(rejectionFields.clock.value) && Number(rejectionFields.duration.value) > 0);
+    };
+    const update = () => {
+      if (rejectionFields) {
+        rejectionFields.conflict.hidden = !requiresConflict();
+        rejectionFields.vacation.hidden = !requiresVacations();
+      }
+      const saving = active.writes.has(key);
+      for (const control of form.querySelectorAll('select,input')) control.disabled = saving || Boolean(frozen);
+      submit.textContent = saving ? '正在送出…' : frozen ? '重試相同操作' :
+        requiresConflict() ? '確認拒絕並登記現場預約' : '送出' + reviewLabel(booking, status);
+      submit.disabled = !canSubmit();
+    };
+    form.addEventListener('change', update);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!canSubmit()) return;
+      if (!frozen) {
+        const details = { bookingId: booking.id, status, expectedUpdatedAt: booking.updatedAt, requestId: crypto.randomUUID() };
+        if (status === 'rejected') details.rejectionReason = rejectionFields.reason.value;
+        if (requiresVacations()) details.vacationTechnicianIds = selectedVacations();
+        let action = 'shared-frontdesk.booking.update';
+        if (requiresConflict()) {
+          action = 'shared-frontdesk.booking.reject-phone';
+          details.phoneRequestId = 'PHONE-' + crypto.randomUUID();
+          details.startTime = rejectionFields.clock.value;
+          details.totalDurationMinutes = Number(rejectionFields.duration.value);
+        }
+        frozen = { action, details };
+      }
+      pending.set(key, frozen);
+      active.writes.add(key);
+      // Ignore a booking list that was requested before this decision.
+      active.readSeq++;
+      update();
+      message(feedback, '');
+      try {
+        await request(frozen.action, { active, details: frozen.details, write: true });
+        pending.delete(key);
+        if (!current(active)) return;
+        closeReview();
+        if (historyPanel.open) void loadHistory(active);
+        void loadBookings(active, reviewLabel(booking, status) + '已完成。');
+      } catch (error) {
+        if (!current(active)) return;
+        if (error.status === 401 || error.status === 403) {
+          pending.delete(key);
+          handleScopeError(error, active, feedback);
+        } else if (error.uncertain) {
+          if (trigger.isConnected) {
+            trigger.textContent = '重試相同操作';
+            for (const button of trigger.parentElement.querySelectorAll('button[data-review-status]'))
+              if (button !== trigger) button.hidden = true;
+          }
+          message(feedback, '結果尚未確認。可使用「重試相同操作」，不會改用另一個操作識別碼。', true);
+        } else {
+          pending.delete(key);
+          frozen = null;
+          message(feedback, error.message || '操作尚未完成。', true);
+        }
+      } finally {
+        active.writes.delete(key);
+        if (reviewDialog.contains(form) && current(active)) update();
+      }
+    });
+    reviewDialog.showModal();
+    update();
+    if (rejectionFields && !frozen) rejectionFields.reason.focus();
+    else cancel.focus();
+  }
+
+  refreshPortal.addEventListener('click', () => void refreshAccess());
+  applyButton.addEventListener('click', () => void apply());
+  storePicker.addEventListener('change', () => selectStore(storePicker.value));
+  verifyNotificationButton.addEventListener('click', () => { if (scope) void verifyNotifications(scope); });
+  previousBookings.addEventListener('click', () => changeBookingPage(-1));
+  nextBookings.addEventListener('click', () => changeBookingPage(1));
+  byId('refreshBookings').addEventListener('click', () => { if (scope) void loadBookings(scope); });
+  byId('refreshHistory').addEventListener('click', () => { if (scope) void loadHistory(scope); });
+  historyPanel.addEventListener('toggle', () => {
+    if (scope && historyPanel.open) void loadHistory(scope);
+    else historyList.replaceChildren();
+  });
+  reviewDialog.addEventListener('cancel', event => { event.preventDefault(); closeReview(); });
+  window.addEventListener('pagehide', () => {
+    portalEpoch++;
+    portalSignal.abort();
+    idToken = '';
+    pending.clear();
+    clearPortal();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void start();
+  });
+  // Reconcile pending sign-up and previously loaded grants when returning to
+  // the page, without polling or copying protected data to shared storage.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && idToken) void refreshAccess();
+  });
+  void start();
+})();

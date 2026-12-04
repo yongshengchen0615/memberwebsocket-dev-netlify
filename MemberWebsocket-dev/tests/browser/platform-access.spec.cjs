@@ -45,6 +45,7 @@ test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Edit
   const manager=await open('manager');
   await expect(manager.locator('#platformAuthorizationNotice')).toBeVisible();
   await expect(manager.locator('#platformWorkspace')).toBeHidden();
+  await expect(manager.locator('#rootSharedFrontdeskSettings')).toBeHidden();
   await expect(manager.locator('#platformAuthorizationNotice')).toHaveText('總管理員權限尚未核准');
   await expect(manager.locator('#platformStatus')).toBeHidden();
   await expect(manager.locator('#platformHeader')).toBeHidden();
@@ -106,4 +107,121 @@ test('AC-GLOBAL-LIFF-005: root edits unscoped admin LIFF, keeps merchant and roo
   await expect(page.locator('#globalAdminLoginId')).toHaveValue('2012905119-globalNew');
   expect(errors).toEqual([]);
  }finally{await h.db.close();}
+});
+
+test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and failed writes retry the same request', async ({page}) => {
+ const h=await businessFixture();
+ const calls=[];
+ const person={id:'staff-1',version:3,displayName:'共用人員',status:'approved'};
+ const stores=[
+  {tenantId:'store-a',name:'本地店',business:'local-store',merchantOptedIn:false,enabled:true,allowConfirm:true},
+  {tenantId:'store-b',name:'共用店',business:'shared-store',merchantOptedIn:true,enabled:true,allowConfirm:true,allowNotify:true}
+ ];
+ let state={version:7,portal:{enabled:false,liffId:'',loginChannelId:''},staff:[person],stores,grants:[],
+  rejectionPolicy:{dropdownTitle:'新預約拒絕原因',reasons:[],modification:{dropdownTitle:'改約拒絕原因',reasons:[]}}};
+ let failPortal=true, revoked=false;
+ const prefix='platform.root.frontdesk-shared.';
+ page.on('dialog',dialog=>dialog.accept());
+ await page.setViewportSize({width:390,height:844});
+ h.allowedOrigins.add(base);
+ try {
+  await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
+  await page.route('**/config.json',route=>route.fulfill({json:{
+   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+   platformLiffId:'2012065297-VunxFBj8',merchantApprovalVersion:2
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+   body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'root'};"}));
+  await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
+   const body=route.request().postDataJSON();
+   const headers=new Headers(route.request().headers());headers.set('Origin',base);
+   if (!body.action.startsWith(prefix)) {
+    const response=await h.handler(new Request(route.request().url(),{method:'POST',headers,body:JSON.stringify(body)}));
+    return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+   }
+   calls.push(body);
+   const fulfill=(status,json)=>route.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json});
+   if (body.action===prefix+'get') return revoked
+    ? fulfill(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}})
+    : fulfill(200,{ok:true,data:state});
+   if (body.action===prefix+'portal.save' && failPortal) {
+    failPortal=false;
+    return fulfill(503,{ok:false,error:{code:'PLATFORM_UNAVAILABLE'}});
+   }
+   if (body.action===prefix+'portal.save') state.portal={enabled:body.enabled,loginChannelId:body.loginChannelId,liffId:body.liffId};
+   if (body.action===prefix+'store.save') {
+    Object.assign(stores[0],{enabled:body.enabled,shareStaffRoster:body.shareStaffRoster,
+     shareRejectionPolicy:body.shareRejectionPolicy,allowConfirm:body.allowConfirm,
+     allowReject:body.allowReject,allowNotify:body.allowNotify});
+   }
+   if (body.action===prefix+'grant.save') state.grants=[{tenantId:body.tenantId,staffId:body.staffId,canReview:body.canReview,canNotify:body.canNotify}];
+   if (body.action===prefix+'rejection-policy.save') state.rejectionPolicy=body.rejectionPolicy;
+   if (body.action===prefix+'staff.review') return fulfill(409,{ok:false,error:{code:'PLATFORM_CONFLICT'}});
+   return fulfill(200,{ok:true,data:{version:++state.version}});
+  });
+  await page.goto(base+'/platform/');
+  const ui=page.locator('#rootSharedFrontdeskSettings');
+  await expect(ui).toBeVisible();
+  expect(calls).toHaveLength(0);
+  await ui.locator('summary').click();
+  await expect(ui.getByText(/共用入口目前未開放/)).toBeVisible();
+  await expect(ui.getByText(base+'/frontdesk-shared/', {exact:true})).toBeVisible();
+  await ui.getByLabel('共用入口 LINE Login Channel ID').fill('2012065297');
+  await ui.getByLabel('共用入口 LIFF ID').fill('2012065297-desk-LIFF');
+  await ui.getByLabel('啟用共用櫃檯入口').check();
+  await ui.getByRole('button',{name:'儲存共用入口'}).click();
+  await expect(ui.getByRole('status')).toContainText('儲存結果尚未確認');
+  await ui.getByRole('button',{name:'重試同一筆儲存'}).click();
+  await expect(ui.getByRole('status')).toContainText('設定已儲存');
+  const portals=calls.filter(call=>call.action===prefix+'portal.save');
+  expect(portals[0]).toEqual(portals[1]);
+  expect(portals[0]).toMatchObject({expectedVersion:7,enabled:true, liffId:'2012065297-desk-LIFF'});
+  await ui.getByLabel('設定分類').selectOption('grants');
+  await expect(ui.getByText(/商家目前使用本地櫃檯/)).toBeVisible();
+  await expect(ui.getByRole('button',{name:'儲存此商家的人員權限'})).toBeDisabled();
+  await ui.getByLabel('商家',{exact:true}).selectOption('store-b');
+  await expect(ui.getByText(/商家已選擇共用櫃檯/)).toBeVisible();
+  await ui.getByLabel('可依此商家的確認／拒絕設定處理預約').check();
+  await ui.getByRole('button',{name:'儲存此商家的人員權限'}).click();
+  await expect(ui.getByRole('status')).toContainText('設定已儲存');
+  expect(calls.find(call=>call.action===prefix+'grant.save')).toMatchObject({
+   tenantId:'store-b',staffId:'staff-1',canReview:true,canNotify:false,expectedVersion:8
+  });
+  await ui.getByLabel('設定分類').selectOption('policy');
+  const mod=ui.getByRole('group',{name:'拒絕修改預約',exact:true});
+  await mod.getByRole('button',{name:'新增原因'}).click();
+  await mod.getByLabel('櫃檯端選項名稱').fill('改約當天已滿');
+  await mod.getByLabel('會員端拒絕原因說明').fill('請再選其他日期。');
+  await ui.getByRole('button',{name:'儲存兩類拒絕原因'}).click();
+  await expect(ui.getByRole('status')).toContainText('設定已儲存');
+  expect(calls.find(call=>call.action===prefix+'rejection-policy.save').rejectionPolicy).toMatchObject({
+   reasons:[],modification:{reasons:[{label:'改約當天已滿',memberDescription:'請再選其他日期。'}]}
+  });
+  await ui.getByLabel('設定分類').selectOption('staff');
+  await ui.getByLabel('審核結果').selectOption('suspended');
+  await ui.getByRole('button',{name:'儲存審核結果'}).click();
+  await expect(ui.getByRole('status')).toContainText('已被其他總管理員更新');
+  await expect(ui.getByLabel('審核結果')).toBeDisabled();
+  expect(calls.find(call=>call.action===prefix+'staff.review')).toMatchObject({
+   staffVersion:3,staffId:'staff-1',status:'suspended',expectedVersion:10
+  });
+  await ui.getByRole('button',{name:'重新讀取設定'}).click();
+  await expect(ui.getByLabel('審核結果')).toBeEnabled();
+  await ui.getByLabel('設定分類').selectOption('stores');
+  await ui.getByLabel('商家',{exact:true}).selectOption('store-a');
+  await ui.getByLabel('採用共用拒絕預約設定').check();
+  await ui.getByRole('button',{name:'儲存商家範圍'}).click();
+  await expect(ui.getByRole('status')).toContainText('設定已儲存');
+  await expect(ui.getByText(/商家目前使用本地櫃檯/)).toBeVisible();
+  const storeSave=calls.find(call=>call.action===prefix+'store.save');
+  expect(storeSave).toMatchObject({tenantId:'store-a',shareRejectionPolicy:true,expectedVersion:10});
+  expect(storeSave).not.toHaveProperty('merchantOptedIn');
+  expect(await ui.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await ui.evaluate(el=>el.clientWidth+1));
+  revoked=true;
+  await ui.getByRole('button',{name:'重新讀取設定'}).click();
+  await expect(page.locator('#platformAuthorizationNotice')).toBeVisible();
+  await expect(ui).toBeHidden();
+  await expect(ui.locator('[data-shared-frontdesk-editor]')).toBeEmpty();
+ } finally {await h.db.close();}
 });

@@ -333,6 +333,7 @@
     "event-ticket-links",
     "fixed-ticket-automation",
     "frontdesk-api",
+    "frontdesk-shared-api",
     "grant-automation",
     "line-webhook",
     "member-calendar-api",
