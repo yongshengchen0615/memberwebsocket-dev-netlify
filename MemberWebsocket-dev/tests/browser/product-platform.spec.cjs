@@ -205,7 +205,7 @@ test('PLATFORM_APPLY — admin entry reads status without applying; explicit sub
   await expect(page.locator('#applicationForm')).toBeVisible();
   await expect(page.locator('#applicationProgress')).toBeHidden();
   await expect(page.locator('#merchantWorkspace')).toBeHidden();
-  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-admin');
+  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-vhevCvvD');
   expect((await h.db.query('select count(*)::int n from platform_private.applications')).rows[0].n).toBe(0);
   await page.reload();
   await expect(page.locator('#applicationForm')).toBeVisible();
@@ -305,7 +305,7 @@ test('ADMIN_STALE_BUSINESS — missing merchant entry returns to unscoped LINE a
   await expect(page).toHaveURL(base+'/admin/?feature=membership');
   await expect(page.locator('#applicationForm')).toBeVisible();
   await expect(page.locator('#merchantWorkspace')).toBeHidden();
-  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-admin');
+  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-vhevCvvD');
   expect(missingLookups).toBe(1);
   expect((await h.db.query('select count(*)::int n from platform_private.applications')).rows[0].n).toBe(0);
   expect((await h.db.query('select count(*)::int n from platform_private.tenants')).rows[0].n).toBe(0);
@@ -368,7 +368,7 @@ test('ADMIN_INCLIENT_RECOVERY — automatic LIFF reinit restores login without m
  const h=await setup(page,'manager',{entry:'admin',inClient:true,loggedIn:false});try{
   await expect(page.locator('#applicationForm')).toBeVisible();
   await expect(page.locator('#applicationProgress')).toBeHidden();
-  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-admin');
+  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-vhevCvvD');
   expect(await page.evaluate(()=>sessionStorage.getItem('admin-line-auto-attempt-v1'))).toBeNull();
   expect(await page.evaluate(()=>window.loginCalls)).toEqual([]);
   expect(h.providerCalls.length).toBeGreaterThan(0);
@@ -384,7 +384,7 @@ test('ADMIN_EXTERNAL_UNAUTH — external visitor launches LINE login, callback a
   await page.evaluate(()=>sessionStorage.setItem('qaLoggedIn','1'));
   await page.reload();
   await expect(page.locator('#applicationForm')).toBeVisible();
-  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-admin');
+  expect(await page.evaluate(()=>window.initializedLiffId)).toBe('2010791619-vhevCvvD');
   expect(await page.evaluate(()=>sessionStorage.getItem('admin-line-auto-attempt-v1'))).toBeNull();
   expect((await h.db.query('select count(*)::int n from platform_private.applications')).rows[0].n).toBe(0);
   expect(h.errors).toEqual([]);
