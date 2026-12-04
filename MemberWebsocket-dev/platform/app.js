@@ -1661,7 +1661,9 @@
   function renderMerchantNav(tenant) {
     const simple=el('merchantSimpleLine'),modern=hasFeatureLine(tenant);
     if(tenant.settingsPermissions?.memberLineSettings===false){
-      window.BusinessLineSettings?.clear();
+      // The independently authorized recipient panel belongs to the merchant
+      // workspace, not to its optional member LINE editor.
+      window.BusinessLineSettings?.clear({preserveAdminNotice:true});
       if(simple){simple.hidden=true;delete simple.dataset.mounted;}
       el('merchantFeatureNav').hidden=true;merchantForm.hidden=true;return;
     }

@@ -27,7 +27,8 @@ function fixture(responder = null) {
     if(output instanceof Error)throw output;
     return {ok:output.ok!==false,status:output.status||200,json:async()=>output};
   };
-  const window={addEventListener(){}};
+  const events={};
+  const window={addEventListener(name,listener){events[name]=listener;}};
   const document={getElementById:node};
   const crypto={randomUUID:()=> '10000000-0000-4000-8000-000000000001'};
   vm.runInNewContext(read('admin/client-title-shortcut.js'),{
@@ -36,7 +37,7 @@ function fixture(responder = null) {
   const client=window.ClientPageTitleShortcut;
   const config=slug=>({productizedAdmin:true,business:slug,supabaseFunctionUrl:'https://db.example.supabase.co/functions/v1/api',supabasePublishableKey:'public-test-key'});
   const submit=async()=>{await form.listeners.submit({preventDefault(){}});await flush();};
-  return {client,config,fields,input,save,panel,form,requests,flush,submit};
+  return {client,config,fields,input,save,panel,form,requests,flush,submit,events};
 }
 
 test('AC-010: regular admin has a dedicated title tab, preview, save and no redirection',()=>{
@@ -223,4 +224,38 @@ test('AC-018: booking and title tabs are mutually exclusive in both directions',
   context.deactivate();
   assert.equal(nodes.bookingTab.attrs['aria-selected'],'false');
   assert.equal(nodes.bookingPanel.classes.has('hidden'),true);
+});
+
+
+test('AC-SETTINGS-GRANT-005: title drafts survive a focus outage and keep their original expected version',async()=>{
+  let state='initial';
+  const f=fixture(body=>{
+    if(body.action==='platform.settings.access'){
+      if(state==='offline')return Error('synthetic network outage');
+      if(state==='unavailable')return {ok:false,status:503,error:{message:'系統忙線'}};
+      if(state==='revoked')return {ok:true,data:{permissions:{clientPageTitle:false},
+        tenant:{slug:body.business,version:3,status:'active',name:'原商家',siteTitle:'其他變更'}}};
+      return {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,
+        version:state==='initial'?2:3,status:'active',name:'原商家',siteTitle:state==='initial'?'已保存':'其他變更'}}};
+    }
+    return {ok:false,status:409,error:{message:'其他工作階段已變更'}};
+  });
+  f.client.sync(f.config('merchant-a'),'verified-token');await f.flush();
+  f.input.value='未儲存的草稿';f.input.listeners.input();
+  for(const error of ['offline','unavailable']){
+    state=error;f.events.focus();await f.flush();
+    assert.equal(f.input.value,'未儲存的草稿');
+    assert.equal(f.fields.clientPageTitleTab.hidden,false);
+    assert.equal(f.save.disabled,true,'wait for current authorization before retrying a write');
+    await f.submit();
+    assert.ok(f.requests.every(r=>r.body.action==='platform.settings.access'));
+  }
+  const before=f.requests.length;
+  state='recovered';f.events.focus();await f.flush();
+  assert.equal(f.requests.length,before+1,'focus can retry using the existing scoped session');
+  assert.equal(f.input.value,'未儲存的草稿');assert.equal(f.save.disabled,false);
+  await f.submit();
+  assert.equal(f.requests.at(-1).body.expectedVersion,2,'do not overwrite newest settings with a stale draft');
+  state='revoked';f.events.focus();await f.flush();
+  assert.equal(f.input.value,'');assert.equal(f.fields.clientPageTitleTab.hidden,true);
 });

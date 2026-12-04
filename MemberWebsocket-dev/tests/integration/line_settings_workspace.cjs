@@ -12,6 +12,7 @@ async function mount(h,tenant){
   const input=JSON.parse(options.body);calls.push(input);return h.handler(new Request(String(url),{...options,headers:{...options.headers,Origin:'https://allowed.test'}}));
  };
  w.addEventListener('error',e=>errors.push(e.message));w.eval(fs.readFileSync(path.join(root,'business-context.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'admin/merchant-notification-recipients.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'admin/business-line-settings.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'platform/expiry-term.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'platform/app.js'),'utf8'));
  await until(()=>!w.document.querySelector('#merchantWorkspace').hidden);w.document.querySelector('#merchantLineSettingsTab').click();
@@ -236,4 +237,26 @@ test('AC-SETTINGS-GRANT-002: granted operator edits and tests a member route, no
   assert.equal(allowed.status,200,JSON.stringify(allowed.body));assert.equal(allowed.body.data.tenant.siteTitle,'新抬頭');
   assert.equal(allowed.body.data.tenant.moduleLine,undefined,'title-only settings responses cannot retrieve LINE configuration');
  }finally{await h.db.close();}
+});
+
+
+test('AC-SETTINGS-GRANT-006: selected merchant retains personal admin recipient binding with member LINE off',async()=>{
+ const h=await fixture();let ui;
+ try{
+  const tenant=await h.approve(owner,'member-line-off-admin-notice',features);
+  const configured=await h.call({action:'platform.root.admin-line.save',tenantId:tenant.id,expectedVersion:tenant.version,
+   requestId:crypto.randomUUID(),adminChannelId:'2012345678',notificationMode:'custom',notificationChannelId:'2010123456',
+   channelAccessToken:'synthetic-root-notice-abcdefghijklm-12345678'},'root');
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  const denied=await h.call({action:'platform.root.merchant-settings.save',tenantId:tenant.id,targetLineUserId:owner,
+   expectedVersion:0,accessVersion:0,memberLineSettings:false,clientPageTitle:true},'root');
+  assert.equal(denied.status,200,JSON.stringify(denied.body));
+  ui=await mount(h,tenant);
+  assert.equal(ui.d.querySelectorAll('#merchantSimpleLine form').length,0);
+  assert.equal(ui.d.querySelector('#merchantSimpleLine').hidden,true);
+  const personal=ui.d.querySelector('#merchantAdminNoticeTest [data-merchant-recipient-binding]');
+  assert.ok(personal,'independent personal binding panel must not be cleared with member settings');
+  assert.equal(ui.d.querySelector('#merchantAdminNoticeTest [data-admin-notification-test-send]').disabled,false);
+  assert.equal(personal.querySelector('[name=channelAccessToken], [name=adminLiffId]'),null);
+ }finally{ui?.close();await h.db.close();}
 });

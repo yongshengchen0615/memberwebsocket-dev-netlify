@@ -62,9 +62,11 @@
     if(!adapter && tenant?.slug)window.BusinessWorkspace?.setLineSettingsAccess?.(tenant.slug,false);
     settingsApproved=false;delegated=false;
     for(const view of views.values())discard(view);views.clear();
-    window.MerchantNotificationRecipients?.clear?.();
+    if(!preserveAdminNotice){
+      window.MerchantNotificationRecipients?.clear?.();
+      document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
+    }
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
-    document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
     navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
   }
   function revoke(error) {
@@ -79,7 +81,8 @@
   function mount(options) {
     if(!options?.root || typeof options.request!=='function' || !options.data?.tenant)throw Error('LINE 設定缺少商家內容。');
     const next=options.data.tenant;
-    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug || Object.keys(grants).some(key=>grants[key]===true&&next.features?.[key]!==true))clear();
+    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug || Object.keys(grants).some(key=>grants[key]===true&&next.features?.[key]!==true))
+      clear({preserveAdminNotice:Boolean(options.centralizedSharedSettings)});
     adapter={...options,business:next.slug};
     settingsApproved=next.settingsPermissions?.memberLineSettings!==false;
     grants=settingsApproved?{...next.features}:{};tenant=next;
