@@ -61,7 +61,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     where n.nspname='public' and p.proname=$1`,[name])).rows;
    const candidate=candidates.find(c=>Object.keys(p).every(k=>c.proargnames?.includes(k)));
    if(!candidate)return{data:null,error:{message:'FIXTURE_RPC_NOT_FOUND'}};
-   try{const rows=await h.rows(name,candidate.proargnames.map(k=>p[k]??null));return{data:candidate.proretset?rows.map(r=>r.result):rows[0]?.result,error:null};}
+   try{const rows=await h.rows(name,(candidate.proargnames||[]).map(k=>p[k]??null));return{data:candidate.proretset?rows.map(r=>r.result):rows[0]?.result,error:null};}
    catch(error){return{data:null,error};}
   };
   h.rpc=rpc;h.features=features;h.root=root;h.owner=owner;h.other=other;
