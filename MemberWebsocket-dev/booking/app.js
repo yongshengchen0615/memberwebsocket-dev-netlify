@@ -347,6 +347,7 @@
         })) },
       }));
       if (!loadDayHistory()) renderBookings();
+      window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       applySelectionConstraints(false);
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       if (selectedItems().length && els.bookingDate.value) {
@@ -400,12 +401,17 @@
   }
 
   function renderSettings() {
-    const earliest = globalMinimumDate();
-    const latest = globalMaximumDate();
-    const format = window.BookingSystem.formatDate;
-    els.workHoursBadge.textContent = latest
-      ? earliest > latest ? '目前未開放預約' : `${format(earliest)} 至 ${format(latest)}`
-      : `${format(earliest)} 起`;
+    const settings = state.data.settings || {};
+    const hours = settings.workStartTime && settings.workEndTime
+      ? `${settings.workStartTime}–${settings.workEndTime}`
+      : '上班時間未設定';
+    const advanceDays = Number(settings.minAdvanceDays || 0);
+    const maxAdvanceDays = Number(settings.maxAdvanceDays || 0);
+    const labels = [hours];
+    if (settings.workStartTime && settings.workEndTime && settings.workEndTime < settings.workStartTime) labels.push('隔日結束');
+    if (advanceDays > 0) labels.push(`提前 ${advanceDays} 天`);
+    if (maxAdvanceDays > 0) labels.push(`可預約 ${maxAdvanceDays} 天內`);
+    els.workHoursBadge.textContent = labels.join(' · ');
   }
 
   function renderServices() {
@@ -1571,6 +1577,7 @@
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = [result.booking, ...(state.data.bookings || []).filter(item => item.bookingId !== result.booking.bookingId)];
       renderBookings();
+      window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       const message = result.directCancelled === true
         ? '預約已取消，原時段已釋出；取消通知將依商家櫃檯設定發送。'
         : '已送出取消申請，等待管理端確認；確認前原預約時段仍會保留。';

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://static.line-scdn.net" crossorigin>
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
  <link rel="stylesheet" href="./styles.css?v=lumen-design-system-20260924-1&booking-hours-banner=20261130-2&booking-cards=20261204-1">
-  <link rel="stylesheet" href="./calendar-flow.css?v=phone-booking-day-modal-20261107-1&phone-service-reference=20261125-2&holiday-notice=20261127-1&date-preview=20261203-1&out-of-range-notice=20261128-1">
+  <link rel="stylesheet" href="./calendar-flow.css?v=phone-booking-day-modal-20261107-1&phone-service-reference=20261125-2&holiday-notice=20261127-1&date-preview=20261203-1&out-of-range-notice=20261128-1&date-list=20261204-2">
   <link rel="stylesheet" href="./calendar-holiday-theme.css?v=booking-calendar-holiday-theme-20260916-2-ui-20261007-1&holiday-contrast=20261127-2&holiday-range=20261128-1">
   <link rel="stylesheet" href="./membership-progress.css?v=booking-tier-style-20260910-1">
   <link rel="stylesheet" href="../member/monthly-tier-benefits.css?v=20261129-current-tier-heading-1">
@@ -31,7 +31,7 @@
   <script src="./contact-phone.js?v=booking-tw-mobile-09-20261125-1" defer></script>
   <script src="./contact-details.js?v=test-mode-20260920-1&phone-local=20261125-1&auto-contact=20261130-1&day-history=20261203-1" defer></script>
   <script src="./service-type-color.js?v=booking-shared-type-color-map-20260918-4" defer></script>
-  <script src="./service-price-sort.js?v=member-service-price-asc-20261125-1&type-order=20261201-1" defer></script>
+  <script src="./service-price-sort.js?v=member-service-price-asc-20261125-1&type-order=20261201-1&record-revalidation=20261204-1" defer></script>
   <script src="./service-category-picker.js?v=mobile-type-picker-20261203-1" defer></script>
   <script src="./group-booking.js?v=async-architecture-20260921-1-ticket-service-requirements-20261002-1-test-data-20261009-1-accessible-1-ticket-source-20261004-1-booking-settings-20261006-2-p2-20261006-1-item-prices-20261105-1-single-participant-accordion-20261108-1&mobile-category=20261203-1&day-history=20261203-1&grants=20261107-1-individual-notes-20261109-1&amount=20261110-1&api=canonical-20261110-1&transport=20261111-1&phone-local=20261125-1&participant-guidance=20261125-1&slot-incomplete-hint=20261125-1&offer-review=20261127-1&friend-placement=20261129-1&auto-contact=20261130-1&primary-tech-hint=20261130-1&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1" defer></script>
   <script src="./liff-fresh-login.js?v=member-presence-20260920-1-p1-secure-20261008-1-booking-session-20261013-3&startup-presence=20261203-1" defer></script>
@@ -41,11 +41,11 @@
   <script src="./booking-benefits.js?v=ticket-service-requirements-20261002-1-accessible-1-ticket-source-20261004-1-ui-20261007-1-point-card-ticket-style-20261007-1-availability-style-20261007-1-ongoing-20261008-1-release-20261008-2-booking-no-gps-20261012-1-event-claim-exclusivity-20261015-1-booking-group-visibility-20261030-1&lazy-benefits=20261203-1&grants=20261107-1&amount=20261110-&amount-label=20261110-2&activity-cards=20261123-1&issue=automatic-only-20261123-2&offer-review=20261127-1&booking-guide=20261123-3&party-rule=20261127-1&tier-ticket-limit=20261129-1&tier-palette=20261130-1&palette-parity=20261130-2&compact-offers=20261203-1" defer></script>
   <script src="../async-action-feedback.js?v=20261125-2" defer></script>
   <script src="./onsite-edit-policy.js?v=onsite-edit-cutoff-20261125-1" defer></script>
-  <script src="./app.js?v=booking-member-chat-20261003-1-loading-20261123-1-ticket-source-20261004-1-ticket-card-ui-20261004-1-ticket-booking-20261006-1-booking-settings-20261006-1-p2-20261006-1-ui-20261007-1-release-20261014-1-single-accordion-20261014-1-booking-risk-20261021-1-individual-notes-20261109-1-calendar-member-times-20261021-1-day-records-20261030-1-member-grants-20261107-1-booking-notice-20261107-2-official-pending-20261120-1-amount-20261110-1-rejection-settings-20261124-1-frontdesk-direct-cancel-20261124-1-reminder-time-regex-20261031-2-item-prices-20261105-1&startup-presence=20261203-1&date-preview=20261203-1&day-history=20261203-1&mobile-category=20261203-1&slot-incomplete-hint=20261125-1&phone-service-reference=20261125-2&service-price-order=20261125-1&offer-review=20261127-1&benefit-ux=20261127-1&booking-cards=20261204-1&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1" defer></script>
+  <script src="./app.js?v=booking-member-chat-20261003-1-loading-20261123-1-ticket-source-20261004-1-ticket-card-ui-20261004-1-ticket-booking-20261006-1-booking-settings-20261006-1-p2-20261006-1-ui-20261007-1-release-20261014-1-single-accordion-20261014-1-booking-risk-20261021-1-individual-notes-20261109-1-calendar-member-times-20261021-1-day-records-20261030-1-member-grants-20261107-1-booking-notice-20261107-2-official-pending-20261120-1-amount-20261110-1-rejection-settings-20261124-1-frontdesk-direct-cancel-20261124-1-reminder-time-regex-20261031-2-item-prices-20261105-1&startup-presence=20261203-1&date-preview=20261203-1&day-history=20261203-1&mobile-category=20261203-1&slot-incomplete-hint=20261125-1&phone-service-reference=20261125-2&service-price-order=20261125-1&offer-review=20261127-1&benefit-ux=20261127-1&booking-cards=20261204-1&hours-copy=20261204-1&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1" defer></script>
   <script src="./booking-receipt.js?v=accessible-e2e-snapshot-20261005-1-snapshot-policy-optional-gps-20261014-1-release-20261014-1-snapshot-ticket-ui-20261010-1-snapshot-layout-20261012-1-snapshot-mode-entry-gps-20261012-1-snapshot-line-chat-20261012-1-event-claim-20261012-1-point-limits-20261012-1-refresh-state-20261014-1-event-claim-exclusivity-20261015-1-day-records-20261030-1-hide-camera-after-photo-20261102-1&grants=20261107-1&loading=20261123-1&lazy-storage-sdk=20261203-1&issue=automatic-only-20261123-2" defer></script>
   <script src="./booking-accessible.js?v=calendar-first-snapshot-header-20261203-1&lazy-benefits=20261203-1&snapshot-policy-optional-gps-20261014-1-release-20261014-1-snapshot-limits-20261012-1-snapshot-mode-entry-gps-20261012-1-snapshot-layout-20261012-1-snapshot-line-chat-20261012-1-snapshot-surplus-20261014-1-history-tabs-20261014-1-refresh-state-20261014-1-day-records-20261030-1&grants=20261107-1&issue=automatic-only-20261123-2" defer></script>
   <script src="../user-tour.js?v=participant-state-isolation-20261004-1-p2-20261006-1-tier-offers-tour-20261129-1" defer></script>
-  <script src="./calendar-flow.js?v=phone-booking-day-modal-20261107-1-booking-notice-20261107-2-phone-fallback-exclusive-20261110-1&phone-service-reference=20261125-3&holiday-notice=20261127-1&out-of-range-notice=20261128-2&holiday-range=20261128-1&date-preview=20261203-1&day-history=20261203-1&calendar-load=20261203-1&booking-cards=20261204-2" defer></script>
+  <script src="./calendar-flow.js?v=phone-booking-day-modal-20261107-1-booking-notice-20261107-2-phone-fallback-exclusive-20261110-1&phone-service-reference=20261125-3&holiday-notice=20261127-1&out-of-range-notice=20261128-2&holiday-range=20261128-1&date-preview=20261203-1&day-history=20261203-1&calendar-load=20261203-1&booking-cards=20261204-2&date-list=20261204-2&record-revalidation=20261204-1" defer></script>
   <link rel="stylesheet" href="./reminder-choice.css?v=20261031-1">
   <link rel="stylesheet" href="./booking-benefits.css?v=booking-review-benefits-20261127-1&benefit-ux=20261130-tier-palette-1&palette-parity=20261130-2&compact-offers=20261203-1">
   <link rel="stylesheet" href="./booking-typography.css?v=booking-typography-20260919-contact-render-1">
@@ -133,31 +133,43 @@
       </aside>
       <section class="booking-card" data-booking-standard aria-labelledby="bookingTitle">
         <div class="section-heading">
-          <div><p class="kicker">My calendar</p><h2 id="bookingTitle">預約日曆</h2><p>點選日期查看當日紀錄與可用預約方式；按「線上預約」選擇項目與時間。反灰日期仍可點選查看紀錄。</p></div>
+          <div><p class="kicker">My calendar</p><h2 id="bookingTitle">預約</h2><p>選擇日期後，再挑服務和可預約的時段。</p></div>
 
         </div>
 
         <div id="bookingNotice" class="service-info" role="note" aria-live="polite"><strong>預約說明：</strong><span>正在載入…</span></div>
 
-        <div class="booking-availability-banner" role="note" aria-label="線上可預約日期範圍">
-          <strong class="booking-availability-title">線上可預約日期範圍</strong>
+        <div class="booking-availability-banner" role="note" aria-label="預約時間與開放範圍">
+          <strong class="booking-availability-title">預約時間與開放範圍</strong>
           <span id="workHoursBadge" class="booking-availability-details" aria-live="polite">載入中</span>
         </div>
         <p id="bookingDatePreviewStatus" class="service-info booking-date-preview-status" role="status">已可先查看日期。服務、資格和當日紀錄仍在載入；可選日期不代表當天一定有空位。</p>
-        <section class="calendar-shell" aria-label="預約日期日曆">
-          <div class="calendar-toolbar">
-            <button id="previousMonthButton" class="calendar-nav-button" type="button" aria-label="上一個月">‹</button>
+        <section class="calendar-shell" id="bookingDateList" aria-labelledby="bookingDateListTitle">
+          <div class="booking-date-list-heading">
+            <h3 id="bookingDateListTitle">可預約日期</h3>
+            <output id="bookingDateCount" aria-label="本批日期筆數" hidden></output>
+          </div>
+          <div class="calendar-toolbar booking-date-pagination">
+            <button id="previousMonthButton" class="calendar-nav-button" type="button" aria-label="上一批日期" hidden>‹</button>
             <strong id="calendarMonthLabel" aria-live="polite">載入中</strong>
-            <button id="nextMonthButton" class="calendar-nav-button" type="button" aria-label="下一個月">›</button>
+            <button id="nextMonthButton" class="calendar-nav-button" type="button" aria-label="下一批日期" hidden>›</button>
           </div>
-          <div class="calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
-          <div id="calendarGrid" class="calendar-grid" role="grid" aria-label="預約與紀錄日期"></div>
-          <div class="calendar-legend" aria-label="日曆圖例">
-            <span><i class="legend-dot today-dot" aria-hidden="true"></i>今天</span>
-            <span><i class="legend-dot booking-dot" aria-hidden="true"></i>我的預約時段</span>
-            <span><i class="legend-dot disabled-dot" aria-hidden="true"></i>不可預約（過去／未達提前天數）</span>
-          </div>
+          <p id="bookingDateListStatus" class="booking-date-list-status" role="status">正在載入可預約日期…</p>
+          <button id="retryBookingDateListButton" type="button" class="button button-light" hidden>重新載入日期</button>
+          <div id="calendarGrid" class="booking-date-cards" role="group" aria-labelledby="bookingDateListTitle"></div>
+          <a id="bookingDateListPhone" class="button button-light" hidden>較早日期請致電店家洽詢</a>
         </section>
+        <details id="bookingRecordDateDisclosure" class="booking-record-date-disclosure" hidden>
+          <summary>我的預約與快照紀錄</summary>
+          <div class="calendar-toolbar booking-record-pagination">
+            <button id="previousBookingRecordMonth" class="calendar-nav-button" type="button" aria-label="上個紀錄月份">‹</button>
+            <strong id="bookingRecordMonthLabel" aria-live="polite">最近的紀錄</strong>
+            <button id="nextBookingRecordMonth" class="calendar-nav-button" type="button" aria-label="下個紀錄月份">›</button>
+          </div>
+          <p id="bookingRecordMonthStatus" class="booking-date-list-status" role="status"></p>
+          <button id="retryBookingRecordMonth" class="button button-light" type="button" hidden>重新載入紀錄日期</button>
+          <div id="bookingRecordDateList" class="booking-date-cards"></div>
+        </details>
 
         <form id="bookingForm" novalidate>
           <input id="bookingDate" type="hidden" disabled>

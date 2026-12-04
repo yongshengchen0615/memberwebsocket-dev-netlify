@@ -28,7 +28,7 @@ assert.match(groupBooking, /最遠可預約/);
 
 assert.match(calendarFlow, /maxAdvanceDays: 0/);
 assert.match(calendarFlow, /maximumDate: ''/);
-assert.match(calendarFlow, /date > maximumDate/);
+assert.match(calendarFlow, /date > state\.maximumDate/);
 assert.match(calendarFlow, /超過可預約範圍/);
 assert.match(calendarFlow, /latestBookingDate/);
 

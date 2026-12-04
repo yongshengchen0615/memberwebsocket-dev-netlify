@@ -44,7 +44,7 @@ test('AC-004 phone respects merchant horizon and holidays, not online-only lead 
   assert.match(calendar,/els\.startDayBookingButton\.hidden = Boolean\(reason\)/);
   assert.match(calendar,/els\.bookingPhoneFallback\.hidden = Boolean\(isHoliday \|\| !phoneAllowed\)/);
   assert.match(calendar,/els\.bookingDayHolidayNotice\.hidden = !isHoliday/);
-  assert.match(calendar,/const phoneAllowed = Boolean\(phone && date && reason && !phoneBookingBlockReason\(date\)\)/);
+  assert.match(calendar,/const phoneAllowed = Boolean\(phone && date && confirmed && reason && !phoneBookingBlockReason\(date\)\)/);
   assert.match(calendar,/if \(date < state\.minimumDate\) return/);
   assert.match(calendar,/if \(state\.maximumDate && date > state\.maximumDate\) return/);
   assert.match(calendar,/if \(date < state\.today\) return/);

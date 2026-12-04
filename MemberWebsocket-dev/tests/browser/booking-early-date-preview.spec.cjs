@@ -57,7 +57,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(input.action==='user.booking.calendar'){
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
    data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
-    occupiedDates:[],...(lazyHistory?{recordDates:[open]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
+    occupiedDates:[],...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
   if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
   return r.fulfill({json:{ok:true,data}});
@@ -72,7 +72,7 @@ test('booking shows authenticated date choices before service/history bootstrap 
   await expect(page.locator('#bookingView')).toBeVisible({timeout:4400});
   await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible();
   const holiday=page.locator('#calendarGrid [data-date="'+h.closed+'"]');
-  await expect(holiday).toHaveAttribute('aria-label',/休假/);
+  await expect(holiday).toHaveCount(0);
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await expect(page.locator('#bookingDayModal')).toBeVisible();
   await expect(page.locator('#startDayBookingButton')).toBeDisabled();
@@ -113,7 +113,9 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#bookingEmpty')).toBeHidden();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   await page.locator('#closeBookingDayButton').click();
-  await page.locator('#calendarGrid [data-date="'+h.closed+'"]').click();
+  await expect(page.locator('#calendarGrid [data-date="'+h.closed+'"]')).toHaveCount(0);
+  await page.locator('#bookingRecordDateDisclosure > summary').click();
+  await page.locator('#bookingRecordDateList [data-record-date="'+h.closed+'"]').click();
   await expect(page.locator('#bookingEmpty')).toBeVisible();
   h.historyHold.release();
   await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.closed]);
