@@ -192,6 +192,22 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   await expect(day('2026-12-03')).toBeDisabled();
   await expect(day('2026-12-06')).toBeDisabled();
   await expect(day('2026-12-06')).toHaveAttribute('aria-pressed','true');
+  const normal=await day('2026-12-05').evaluate(node=>getComputedStyle(node).backgroundColor);
+  const red=await day('2026-12-05').evaluate(node=>{
+    const probe=document.createElement('span');
+    probe.style.backgroundColor='var(--theme-danger-soft)';
+    node.parentNode.append(probe);
+    const color=getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  expect(red).not.toBe(normal);
+  await day('2026-12-05').click();
+  await expect(day('2026-12-05')).toHaveCSS('background-color',red);
+  await day('2026-12-05').click();
+  await expect(day('2026-12-05')).toHaveCSS('background-color',normal);
+  await expect(save).toBeDisabled();
+  expect(calls()).toHaveLength(0);
   await day('2026-12-05').click();
   await day('2026-12-08').click();
   await page.getByRole('button',{name:'下一個月'}).click();

@@ -137,9 +137,9 @@ input {
 }
 .vacation-calendar button[aria-current="date"] { border-color: var(--theme-accent); }
 .vacation-calendar button[aria-pressed="true"] {
-  color: var(--theme-positive-text);
-  background: var(--theme-positive-soft);
-  border-color: var(--theme-positive);
+  color: var(--theme-danger-text);
+  background: var(--theme-danger-soft);
+  border-color: var(--theme-danger);
 }
 .vacation-calendar button[data-saved="true"] {
   opacity: 1;
