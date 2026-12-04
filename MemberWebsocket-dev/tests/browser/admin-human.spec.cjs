@@ -53,7 +53,7 @@ async function openMember(p){await openMember360(p);await p.getByRole('button',{
 async function openCard(p){await click(p,'cardsTab');await click(p,'newCardButton');await fill(p,'cardTitle','QA new card');await select(p,'cardStatus','draft');await p.locator('#rewardRows [data-field="ticketTemplateId"]').selectOption('ticket-1');}
 async function openEvent(p,type='coupon'){await click(p,'eventsTab');await click(p,'newEventTicketButton');await select(p,'eventTicketType',type);for(const [id,value] of Object.entries({eventTicketTitle:'QA event',eventTicketDescription:'QA description',eventTicketUsageMethod:'QA usage',eventTicketUsageInstructions:'QA instructions'}))await fill(p,id,value);await select(p,'eventTicketStatus','draft');}
 async function createOnCalendarDay(p,grid,kind){const workspace=p.locator({adminCalendarGrid:'#calendarPanel .admin-calendar',eventTicketCalendarGrid:'#eventTicketCalendarWorkspace',bookingOverviewCalendarGrid:'#bookingOverviewCalendarWorkspace'}[grid]);await expect(workspace.locator('[data-calendar-day-view]')).toBeVisible();await workspace.locator('[data-calendar-add]').click();await workspace.locator('[data-calendar-create="'+kind+'"]').click();}
-async function openCalendar(p,type='event'){if(type==='holiday'){await click(p,'bookingTab');await p.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]').first().click();await createOnCalendarDay(p,'bookingOverviewCalendarGrid','holiday');}else{await click(p,'calendarTab');await click(p,'newCalendarItemButton');}await expect(p.locator('#calendarItemType')).toHaveValue(type);await fill(p,'calendarItemTitle','QA calendar');await select(p,'calendarItemStatus','draft');await fill(p,'calendarItemStartsOn',today());}
+async function openCalendar(p,type='event'){await click(p,'calendarTab');await click(p,'newCalendarItemButton');await expect(p.locator('#calendarItemType')).toHaveValue(type);await fill(p,'calendarItemTitle','QA calendar');await select(p,'calendarItemStatus','draft');await fill(p,'calendarItemStartsOn',today());}
 async function booking(p,tab='bookingAdminServicesSubtab'){
   const technician=['bookingAdminServicesSubtab','bookingAdminTechniciansSubtab'].includes(tab);
   await click(p,technician?'technicianTab':'bookingTab');await click(p,tab);
@@ -1120,13 +1120,14 @@ test('CALENDAR_BONUS — retired controls absent; activities and holidays still 
   await p.locator('[data-admin-calendar-item-id="'+id+'"]').first().click();
   await expect(retired).toHaveCount(0);
   await p.locator('#calendarEditorModal .editor-modal-close').click();
-  await openCalendar(p,'holiday');
+  info.fixture.calendarItems.push({calendarItemId:'legacy-holiday-bonus',itemType:'holiday',title:'QA 店休',status:'active',startsOn:today(),endsOn:today()});
+  await p.reload();
+  await expect(p.locator('#adminView')).toBeVisible();
+  await click(p,'bookingTab');
+  await p.locator('#bookingStoreHolidays summary').click();
+  await p.locator('[data-booking-calendar-holiday-id="legacy-holiday-bonus"]').click();
   await expect(retired).toHaveCount(0);
   await expect(p.locator('#calendarEditorModal')).not.toContainText('活動加贈點數');
-  await click(p,'saveCalendarItemButton');
-  await expect(p.locator('#saveCalendarItemButton')).toBeEnabled();
-  await expect.poll(()=>String(info.fixture.calendarItems.find(item=>item.itemType==='holiday')?.calendarItemId||'').length).toBeGreaterThan(0);
-  expect(info.fixture.calendarItems.find(item=>item.itemType==='holiday')?.bonusPointsEnabled).not.toBe(true);
 });
 test('EVENT_CALENDAR_SYNC — ticket stays in ticket calendar and not member activities; unlink retains source ticket',async({page:p},info)=>{
   await openEvent(p);

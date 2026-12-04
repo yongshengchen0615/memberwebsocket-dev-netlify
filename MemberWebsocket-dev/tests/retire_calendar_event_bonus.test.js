@@ -11,8 +11,8 @@ const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261125093000_
 const templateSql = fs.readFileSync(path.join(root, 'supabase/migrations/20261125093500_retire_calendar_event_bonus_provisioning.sql'), 'utf8');
 
 test('AC-001: booking holiday settings and existing booking rewards remain available', () => {
-  assert.match(admin, /休假日請至「預約」日曆設定/);
-  assert.match(app, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
+  assert.match(admin, /既有商家休假日可在「預約」查看/);
+  assert.doesNotMatch(app, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
   assert.match(api, /sourceType:"booking"/);
   assert.doesNotMatch(sql, /\bDELETE\s+FROM\s+(?:\S+\.)?(?:point_entries|point_balances|bookings)\b/i);
 });
@@ -55,6 +55,6 @@ test('AC-005: retired calendar event bonus section is absent from admin DOM and 
   assert.equal(workspace.includes("['#calendarBonusPointsControls'"), false);
   assert.equal(workspace.includes("getElementById('calendarBonusPointsControls')?.remove()"), true);
   assert.match(admin, /id="calendarItemTitle"/);
-  assert.match(admin, /休假日請至「預約」日曆設定/);
+  assert.match(admin, /既有商家休假日可在「預約」查看/);
   assert.equal(admin.includes('business-workspace.js?') && admin.includes('retired-bonus=20261125-1'), true);
 });

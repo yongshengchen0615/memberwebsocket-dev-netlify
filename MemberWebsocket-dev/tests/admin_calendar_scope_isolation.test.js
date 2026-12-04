@@ -112,14 +112,14 @@ test('AC-010: member calendar excludes per-member fixed issues and never invents
 });
 
 
-test('AC-011: holiday management belongs to booking; day tile is an entire clickable target', () => {
-  assert.match(adminHtml, /休假日請至「預約」日曆設定/);
+test('AC-011: booking calendar retains only existing holiday editing; day tile is an entire clickable target', () => {
+  assert.match(adminHtml, /既有商家休假日可在「預約」查看/);
   assert.match(adminHtml, /id="newCalendarItemButton"[^>]*>＋ 新增會員活動/);
   assert.match(adminHtml, /class="hidden">類型<select id="calendarItemType"/);
   assert.match(adminApp, /cell\.dataset\.adminCalendarDate = date/);
   assert.match(adminApp, /const dateKey = \{ticket:'ticketCalendarDate', booking:'bookingCalendarDate', technician:'technicianCalendarDate'\}/);
   assert.match(adminApp, /cell\.dataset\[dateKey\] = date/);
-  assert.match(adminApp, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
+  assert.doesNotMatch(adminApp, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
   assert.match(adminApp, /data-booking-calendar-holiday-id/);
   assert.match(adminApp, /renderBookingOverviewCalendar\(\);/);
 });

@@ -16,7 +16,7 @@ async function createOnDay(page, gridId, kind) {
   await workspace.locator('[data-calendar-create="' + kind + '"]').click();
 }
 
-test('AC-014: entire blank day tile opens its day view and scoped create menu in all three admin calendars', async ({ page }) => {
+test('AC-014: entire blank day tile opens its day view with creation limited to activity and ticket calendars', async ({ page }) => {
   await page.locator('#calendarTab').click();
   await expect(page.locator('#adminCalendarGrid')).toBeVisible();
   const memberDay = page.locator('#adminCalendarGrid .admin-calendar-day[data-admin-calendar-date]').first();
@@ -41,26 +41,20 @@ test('AC-014: entire blank day tile opens its day view and scoped create menu in
 
   await page.locator('#bookingTab').click();
   const bookingDay = page.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]').first();
-  const holidayDate = await bookingDay.getAttribute('data-booking-calendar-date');
   await bookingDay.click({ position: { x: 16, y: 70 } });
-  await createOnDay(page, 'bookingOverviewCalendarGrid', 'holiday');
-  await expect(page.locator('#calendarEditorModal')).toBeVisible();
-  await expect(page.locator('#calendarItemType')).toHaveValue('holiday');
-  await expect(page.locator('#calendarItemStartsOn')).toHaveValue(holidayDate);
-  await expect(page.locator('#calendarItemAllowedTiers')).toBeHidden();
+  await expect(page.locator('#bookingOverviewCalendarWorkspace [data-calendar-day-view]')).toBeVisible();
+  await expect(page.locator('#bookingPanel [data-calendar-add], #bookingStoreHolidayCreate')).toHaveCount(0);
+  await expect(page.locator('#calendarEditorModal')).toBeHidden();
 });
 
 test('AC-015: store holidays remain editable separately and stay out of both item calendars', async ({ page }, info) => {
+  const date = new Date().toISOString().slice(0,10);
+  const stored = {calendarItemId:'legacy-holiday',itemType:'holiday',title:'QA 店休日',status:'active',startsOn:date,endsOn:date};
+  host.sessions.get(info.testId).calendarItems.push(stored);
+  await page.reload();
+  await expect(page.locator('#adminView')).toBeVisible();
   await page.locator('#bookingTab').click();
-  await page.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]:not(.is-outside-month)').first().click({ position: { x: 16, y: 70 } });
-  await createOnDay(page, 'bookingOverviewCalendarGrid', 'holiday');
-  await page.locator('#calendarItemTitle').fill('QA 店休日');
-  await page.locator('#calendarItemStatus').selectOption('draft');
-  await page.locator('#saveCalendarItemButton').click();
-  await expect.poll(() => host.sessions.get(info.testId).calendarItems.length).toBe(1);
-  const stored = host.sessions.get(info.testId).calendarItems[0];
-  expect(stored.itemType).toBe('holiday');
-  await page.locator('#calendarEditorModal .editor-modal-close').click();
+  await page.locator('#bookingOverviewCalendarWorkspace [data-calendar-month-picker]').fill(date.slice(0,7));
   await expect(page.locator('#bookingOverviewCalendarWorkspace [data-calendar-entry="' + stored.calendarItemId + '"]')).toHaveCount(0);
   await expect(page.locator('#bookingOverviewCalendarWorkspace')).not.toContainText('QA 店休日');
   await page.locator('#bookingStoreHolidays summary').click();

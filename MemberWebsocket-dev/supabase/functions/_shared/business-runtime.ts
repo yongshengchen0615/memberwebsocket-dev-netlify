@@ -92,7 +92,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    const active=scope.getStore();
    if(active && active.id!==c.id)throw Error('CROSS_BUSINESS_SCHEMA');
    const current=active||c;
-   if(name==='platform_member_booking_date_technicians'||name==='platform_booking_technician_leave_calendar'||name==='platform_admin_booking_technician_leave_calendar')return control().rpc(name,{
+   if(name==='platform_member_booking_date_technicians'||name==='platform_booking_technician_leave_calendar'||name==='platform_admin_booking_technician_leave_calendar'||name==='platform_admin_booking_primary_technician_leave_calendar')return control().rpc(name,{
     p_tenant_id:current.id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
    });
    if(name==='platform_technician_booking_availability')return control().rpc(name,{
