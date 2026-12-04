@@ -354,7 +354,10 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal(jobs.length,1);assert.equal(jobs[0].recipient,staff);assert.equal(jobs[0].message_text,'櫃檯預約通知');
   const id=jobs[0].id;
   assert.equal((await claim(id)).data,null,'not claimed yet');
-  await h.db.query(`update ${s}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[id]);
+  await h.db.query(`update ${s}.notice_config set enabled=true`);
+  const claimed=(await h.db.query(`select * from ${s}.claim_booking_notifications(20)`)).rows.find(row=>row.id===id);
+  assert.equal(claimed?.channel,'shared_frontdesk','existing durable claim accepts the distinct purpose');
+  assert.equal(claimed?.attempt_count,1);
   const result=await claim(id);
   assert.equal(result.error,null);
   assert.deepEqual(result.data,{recipientId:staff,liffId:sharedLogin+'-shared',business:a.slug,mode:'custom',envelope,credentialTenantId:null});
