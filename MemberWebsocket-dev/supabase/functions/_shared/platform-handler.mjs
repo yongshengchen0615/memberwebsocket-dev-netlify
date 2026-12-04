@@ -17,6 +17,7 @@ const SQL_ERRORS = {
   LINE_WEBHOOK_STALE:[409,'LINE 設定已變更，請重新載入並檢查連線。'],
   MERCHANT_SETTING_FORBIDDEN:[403,'此帳號尚未取得此商家的設定權限。'],
   BUSINESS_FORBIDDEN:[403,'此 LINE 帳號沒有此商家的授權，或授權已停用。'],
+  FRONTDESK_UNAVAILABLE:[403,'此商家的櫃檯設定尚未開放或已停用。'],
   PLATFORM_ADMIN_REQUIRED:[403,'僅總管理員可管理商家。'], PLATFORM_ROOT_LINE_MANAGED:[403,'管理端登入與通知由總管理員管理。'], PLATFORM_CONFLICT:[409,'資料已更新，請重新載入後再試。'],
   PLATFORM_QUALIFICATION_SUSPENDED:[403,'管理員資格已停權，請聯絡總管理員。'],
   PLATFORM_QUALIFICATION_REQUIRED:[403,'請先取得一般管理員資格。'],
@@ -166,11 +167,13 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
-      const applicantAction = ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
+      const frontdeskActions = ['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'];
+      const frontdeskAction = frontdeskActions.includes(body.action);
+      const applicantAction = frontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
-        'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action);
-      let merchantAdminChannel=null, scopedMerchantId=null;
+        'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save'].includes(body.action);
+      let merchantAdminChannel=null, scopedMerchantId=null, scopedBusiness=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
           throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
@@ -178,7 +181,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if (context.error) throw databaseError(context.error);
         if (!context.data) throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法存取此商家設定。');
         const business = publicTenant(context.data);
-        scopedMerchantId=business.id;
+        scopedMerchantId=business.id;scopedBusiness=business;
         if (!business.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         // Trusted tenant record chooses the merchant Login audience.
         // A forged request body cannot select a Channel or grant an owner ID.
@@ -198,7 +201,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -648,9 +651,25 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         }
         return json({ok:true,data:{...summary,endpoint}});
       }
-      if (['platform.frontdesk.get','platform.frontdesk.history.list','platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save','platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete'].includes(body.action)) {
-        const workspace=await mine();
-        const data=await frontdeskAdmin({db,body,actor,issuedAt:new Date(identity.issuedAtMs).toISOString(),tenant:workspace.tenant,encryptionKey,fetchImpl});
+      if (frontdeskAction) {
+        const tenant=scopedBusiness || (body.action!=='platform.frontdesk.access' && body.business===undefined ? (await mine()).tenant : null);
+        if(!tenant?.id || tenant.status!=='active' || tenant.expired || tenant.onboarding?.adminReady!==true)
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放櫃檯設定或已停用。');
+        if(tenant.features?.booking!==true || tenant.features?.frontdesk!==true)
+          throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未開通櫃檯設定或預約功能。');
+        const issuedAt=new Date(identity.issuedAtMs).toISOString();
+        if(scopedBusiness){
+          try { assertTenantIdentity({access_revoked_before:tenant.accessRevokedBefore},identity); }
+          catch(error) { throw new PlatformError(error.status,error.code,error.message); }
+        }
+        if(body.action==='platform.frontdesk.access'){
+          const access=await db.rpc('platform_frontdesk_settings_access',{p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt});
+          if(access.error)throw databaseError(access.error);
+          if(access.data!==true)throw new PlatformError(403,'BUSINESS_FORBIDDEN','此帳號未取得此商家的櫃檯設定權限。');
+          const {name,slug,status,expired}=tenant;
+          return json({ok:true,data:{application:{status:'approved'},tenant:{name,slug,status,expired,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}}}});
+        }
+        const data=await frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl});
         return json({ok:true,data});
       }
       if (body.action === 'platform.notifications.test') {

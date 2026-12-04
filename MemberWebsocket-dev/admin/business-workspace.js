@@ -109,6 +109,17 @@
     if(terms){const button=document.createElement('button');button.type='button';button.className='button button-outline';button.textContent='設定會員加入條款';button.onclick=()=>{terms.hidden=false;terms.classList.toggle('hidden');window.dispatchEvent(new CustomEvent('member-workspace-selected',{detail:{workspace:'terms'}}));};status.append(button,terms);}
    }
   }
+  const status=document.getElementById('businessWorkspaceStatus');
+  if(status){
+   let frontdesk=status.querySelector('[data-frontdesk-settings-entry]');
+   if(data.features?.booking===true && data.features?.frontdesk===true && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(data.business?.slug||'')){
+    if(!frontdesk){
+     frontdesk=document.createElement('a');frontdesk.dataset.frontdeskSettingsEntry='true';
+     frontdesk.className='button button-outline';frontdesk.textContent='櫃檯設定';status.append(frontdesk);
+    }
+    frontdesk.href='/admin/frontdesk-settings/?business='+encodeURIComponent(data.business.slug);
+   }else frontdesk?.remove();
+  }
   window.BusinessLineSettings?.apply(data);
   applyIntegrations();
   const selected=document.querySelector('#adminView .surface-nav [aria-selected="true"]');
