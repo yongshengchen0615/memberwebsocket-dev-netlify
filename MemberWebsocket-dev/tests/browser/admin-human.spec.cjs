@@ -546,7 +546,8 @@ test('BOOKING_SERVICE — create, edit, add-on rule, price, always-open status a
   const resourceReads=calls(info.fixture,'admin.booking.resources.bootstrap').length;
   await click(p,'bookingAdminTechniciansSubtab');
   await techRow.locator('[data-booking-admin-action="edit-technician"]').click();
-  const syncedChoice=choices.getByRole('checkbox',{name:'QA created service',exact:true});
+  const syncedChoice=choices.locator(`input[type="checkbox"][value="${savedService.serviceId}"]`);
+  await expect(choices.locator(`label:has(input[value="${savedService.serviceId}"])`)).toContainText('QA created service');
   await expect(syncedChoice).toBeVisible();
   await expect(syncedChoice).not.toBeChecked();
   await syncedChoice.check();
