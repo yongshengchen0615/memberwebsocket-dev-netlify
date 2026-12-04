@@ -610,7 +610,7 @@ function assertOriginalBookingOnlineEditable(original: any, settings: any): void
   const today = original.roster_civil_date === true ? taipeiDate()
     : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time);
   const earliest = addDays(today, Number(settings.min_advance_days || 0));
-  const startsAt = Date.parse(settings.technician_hours_enabled === true
+  const startsAt = Date.parse(original.roster_civil_date === true || settings.technician_hours_enabled === true
     ? localTimestamp(original.start_at) : String(original.start_at || ''));
   if (String(original.booking_date || '') < earliest || !Number.isFinite(startsAt) || startsAt <= Date.now()) {
     throw new ApiError(409, "BOOKING_ONSITE_EDIT_REQUIRED",
@@ -996,7 +996,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   const originalQuery = supabase.from("bookings");
   const original = await (settings.technician_hours_enabled === true
     ? originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date,party_size,service_recipient_member_id,contact_source")
-    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at"))
+    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date"))
     .eq("id", bookingId).eq("member_id", member.id).maybeSingle();
   if (original.error) throw mapDatabaseError(original.error);
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");

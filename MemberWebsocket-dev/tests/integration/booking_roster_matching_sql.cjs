@@ -77,6 +77,13 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   assert.deepEqual(await plan([p('male'),p('female')]),[a,b]);
   assert.deepEqual(await locked([p('male'),p('female')]),[a,b]);
   assert.equal(await plan([p('female')],'2026-12-05T19:00',null,0,tenant,[a]),null);
+  await db.exec(`update ${s}.booking_services set is_active=false where id='${svc}'`);
+  const saved=[{...p('female',b),items:[{serviceId:svc,quantity:1,unitDurationMinutes:60}]}];
+  assert.equal(await plan(saved),null);
+  assert.deepEqual((await db.query(
+    "select platform_private.booking_roster_candidate_plan($1,'2026-12-05T19:00',$2,null,0,null,true,0) v",
+    [tenant,JSON.stringify(saved)])).rows[0].v,[b]);
+  await db.exec(`update ${s}.booking_services set is_active=true where id='${svc}'`);
   assert.deepEqual(await plan([p('female')],'2026-12-05T19:00',null,0,tenant,[b]),[b]);
   assert.equal((await db.query("select has_function_privilege('service_role','platform_private.booking_roster_lock_plan(uuid,timestamp,jsonb,uuid,boolean,integer)','execute') v")).rows[0].v,false);
   await assert.rejects(locked([p('male')],null,other),/BOOKING_TECHNICIAN_UNAVAILABLE/);
@@ -89,6 +96,14 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   await db.exec(`insert into ${s}.bookings values
     ('${booked}','${b}',1,'confirmed','2026-12-05T20:00','2026-12-05T21:00','BOOK-test')`);
   assert.deepEqual(await plan([p('female')]),[b]);
+  await db.exec(`update ${s}.bookings set end_at='2026-12-05T21:30';
+    insert into ${s}.booking_participant_reservations values ('${booked}','${b}',true,'2026-12-05T20:00','2026-12-05T21:00');`);
+  assert.equal(await plan([p('female',b)],'2026-12-05T21:00'),null);
+  const fullHeader=(await db.query(
+    "select platform_private.booking_roster_candidate_plan($1,'2026-12-05T19:00',$2,null,0,null,false,30) v",
+    [tenant,JSON.stringify([p('female',b)])])).rows[0].v;
+  assert.equal(fullHeader,null);
+  await db.exec(`delete from ${s}.booking_participant_reservations`);
   assert.equal(await plan([p('female')],'2026-12-05T19:00',null,10),null);
   assert.deepEqual(await plan([p('female')],'2026-12-05T19:00',booked,10),[b]);
   await db.exec(`alter table ${s}.booking_settings add column slot_buffer_minutes int not null default 10;`);
@@ -366,6 +381,10 @@ test('private group clock variants use the living tenant contract without changi
   const grandfathered=await replan('technicians',[{position:1,technicianId:tech}]);
   assert.deepEqual(grandfathered.technician_plan,[tech]);
   assert.equal(grandfathered.selections[0].items[0].unitDurationMinutes,frozen.minutes);
+  await query(`update ${s}.booking_services set is_active=false where id=$1`,[service]);
+  assert.deepEqual((await replan('technicians',[{position:1,technicianId:tech}])).technician_plan,[tech]);
+  await assert.rejects(replan('items',[{position:1,items:[{serviceId:service,quantity:1}]}]),/BOOKING_SERVICE_DISABLED|BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await query(`update ${s}.booking_services set is_active=true where id=$1`,[service]);
   await assert.rejects(replan('items',[{position:1,items:[{serviceId:service,quantity:1}]}]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
   await query(`update ${s}.booking_services set duration_minutes=$2 where id=$1`,[service,frozen.minutes]);
   await assert.rejects(replan('technicians',[{position:2,technicianId:tech}]),/INVALID_BOOKING_PARTICIPANTS/);
@@ -393,7 +412,9 @@ test('private group clock variants use the living tenant contract without changi
     from ${s}.admin_update_booking_participant_${kind}_request($1,$2,$3,$4) b`,
     [friendBooking.id,expected,actor,JSON.stringify(edits)]);
   await assert.rejects(adminWrite('technicians',user,version,[{position:1,technicianId:null}]),/ADMIN_REQUIRED/);
+  await query(`update ${s}.booking_services set is_active=false where id=$1`,[service]);
   const edited=await adminWrite('technicians',t.owner_line_user_id,version,[{position:1,technicianId:null}]);
+  await query(`update ${s}.booking_services set is_active=true where id=$1`,[service]);
   assert.equal(edited.technician_id,null);
   const heldAfterEdit=()=>one(`select p.technician_id selected,r.technician_id allocated
     from ${s}.booking_participants p join ${s}.booking_participant_reservations r on r.participant_id=p.id

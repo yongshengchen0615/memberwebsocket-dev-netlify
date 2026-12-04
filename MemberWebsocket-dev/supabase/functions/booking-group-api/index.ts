@@ -321,9 +321,10 @@ function assertOriginalBookingOnlineEditable(original: any, cfg: any) {
       || (original.cancellation_requested_at && !original.cancellation_reviewed_at)) {
     throw new ApiError(409,"BOOKING_NOT_EDITABLE","此預約目前無法修改。");
   }
-  const today=cfg.technician_hours_enabled===true ? taipeiDate() : currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time);
+  const today=original.roster_civil_date===true ? taipeiDate() : currentBusinessDate(taipeiDate(),taipeiMinutes(),cfg.work_start_time,cfg.work_end_time);
   const earliest=addDays(today,Number(cfg.min_advance_days||0));
-  const startsAt=Date.parse(String(original.start_at||''));
+  const startsAt=Date.parse(original.roster_civil_date===true || cfg.technician_hours_enabled===true
+    ? localTimestamp(original.start_at) : String(original.start_at||''));
   if (String(original.booking_date||'')<earliest || !Number.isFinite(startsAt) || startsAt<=Date.now()) {
     throw new ApiError(409,"BOOKING_ONSITE_EDIT_REQUIRED",
       String(cfg.onsite_edit_message||'此預約已超過線上可修改時間，請至現場洽詢修改預約。'));
@@ -511,7 +512,7 @@ async function createBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
 async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json) {
   const bookingId=uuid(body.bookingId,"預約"), expected=asText(body.expectedUpdatedAt,80), bookingDate=dateValue(body.bookingDate);
   if (!expected || !Number.isFinite(Date.parse(expected))) throw new ApiError(400,"INVALID_INPUT","缺少預約版本，請重新整理。");
-  const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
+  const existing=await s.from("bookings").select("service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date").eq("id",bookingId).eq("member_id",m.id).maybeSingle();
   if(existing.error)throw mapDbError(existing.error);
   if(!existing.data)throw new ApiError(404,"BOOKING_NOT_EDITABLE","找不到可修改的預約。");
   // Legacy delegated bookings could contain the creator's custom details.

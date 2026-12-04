@@ -52,3 +52,22 @@ test('gated Edge preview uses civil-date starts and honors unassigned phone rese
  await assert.rejects(readBookingRosterSlots({...client,rpc:async()=>({error:new Error()})},
   g,date,'',0,30,class extends Error{constructor(a,code){super(code);}},Error),/TECHNICIAN_AVAILABILITY_UNAVAILABLE/);
 });
+
+test('named one-person booking cannot overlap the existing parent store-service period',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const date='2098-02-04',ts=time=>date+'T'+time+':00';
+ const parent={id:'first',technician_id:'A',start_at:ts('10:00'),end_at:ts('11:30')};
+ const staff={booking_id:'first',technician_id:'A',start_at:ts('10:00'),end_at:ts('11:00')};
+ const client={
+  rpc:async()=>({data:{schedules:[{technicianId:'A',workStartTime:'08:00',workEndTime:'17:00'}],vacations:[]}}),
+  from:table=>{const q={data:table==='bookings'?[parent]:[staff]};for(const k of ['select','gte','lte','in','eq','limit'])q[k]=()=>q;
+    q.like=()=>{q.data=[];return q;};return q;},
+ };
+ const g={cfg:{require_primary_technician:false,slot_interval_minutes:30},duration:90,
+  staffParticipants:[{technicianId:'A',durationMinutes:60,services:[{}]}],activeTechnicians:[{id:'A'}]};
+ const starts=async(excluded='')=>(await readBookingRosterSlots(client,g,date,excluded,0,30,Error,Error)).map(s=>s.startTime);
+ const available=await starts();
+ assert.ok(available.includes('08:30')&&available.includes('11:30'));
+ assert.ok(!available.includes('09:00')&&!available.includes('11:00'));
+ assert.ok((await starts('first')).includes('11:00'));
+});

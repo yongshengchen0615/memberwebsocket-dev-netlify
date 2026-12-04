@@ -35,13 +35,15 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
     throw new ErrorType(503,"BOOKING_AVAILABILITY_RESULT_LIMIT","當日預約時段過多，請聯絡店家確認。");
   const phoneOccupied=(phone.data||[]).filter((row:any)=>row.id!==excluded).map(occupiedRange);
   const occupiedByTech=new Map<string,any[]>();
-  const staffed=new Set((individual.data||[]).map((row:any)=>row.booking_id+":"+row.technician_id));
-  const record=(row:any)=>{
-    const list=occupiedByTech.get(row.technician_id)||[];
-    list.push(occupiedRange(row));occupiedByTech.set(row.technician_id,list);
+  const parentsByTech=new Map<string,any[]>();
+  const record=(index:Map<string,any[]>,row:any)=>{
+    const list=index.get(row.technician_id)||[];
+    list.push(occupiedRange(row));index.set(row.technician_id,list);
   };
-  for (const row of individual.data||[]) if(row.booking_id!==excluded) record(row);
-  for (const row of legacy.data||[]) if(row.id!==excluded&&!staffed.has(row.id+":"+row.technician_id)) record(row);
+  for (const row of individual.data||[]) if(row.booking_id!==excluded) record(occupiedByTech,row);
+  // A named one-person parent still owns its full range in the DB exclusion.
+  for (const row of legacy.data||[]) if(row.id!==excluded) record(parentsByTech,row);
+  const namedSingle=g.staffParticipants.length===1 ? g.staffParticipants[0].technicianId : null;
   const shiftCalendar=buildTechnicianAvailability(shiftResult.data,{requireShift:true});
   const primaryRequired=g.cfg.require_primary_technician!==false;
   const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryRequired||row.technicianId===g.primaryId);
@@ -56,7 +58,9 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
       primaryId:g.primaryId,requirePrimary:primaryRequired,
       eligible:(p:any,t:any)=>!bookingTechnicianViolation({...p,technicianId:t.id},t,p.services),
       available:(id:string,range:{start:number;end:number})=>shiftCalendar(id,range)&&
-        !(occupiedByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(range,occupied,slotBufferMinutes)),
+        !(occupiedByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(range,occupied,slotBufferMinutes))&&
+        !(parentsByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(
+          namedSingle===id ? groupRange : range,occupied,slotBufferMinutes)),
     });
     if (!assigned) continue;
     const finish=cursor+g.duration;

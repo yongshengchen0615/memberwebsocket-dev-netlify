@@ -28,7 +28,7 @@ begin
    ), requested_services as (
      select g.pos,g.requested,g.gender,
        array_agg(svc.id) ids,
-       bool_and(svc.id is not null and svc.is_active and coalesce(i->>'quantity' in ('1','2'),false))
+       bool_and(svc.id is not null and ($7 or svc.is_active) and coalesce(i->>'quantity' in ('1','2'),false))
          and count(*)=count(distinct svc.id) and count(*)<=20 valid,
        bool_or(svc.female_requires_female_technician) requires_female,
        sum((case when $7 then (i->>'unitDurationMinutes')::integer else svc.duration_minutes end) * (i->>'quantity')::integer)::int duration
@@ -65,9 +65,10 @@ begin
        and not exists (
          select 1 from %1$I.bookings b
          where b.technician_id=t.id and b.party_size=1 and b.status in ('pending','confirmed') and b.id is distinct from $4
-          and tsrange(b.start_at,b.end_at,'[)') && tsrange($2-make_interval(mins=>$5),clock.ends+make_interval(mins=>$5),'[)')
-          and not exists(select 1 from %1$I.booking_participant_reservations p
-                          where p.booking_id=b.id and p.technician_id=t.id and p.is_active)
+          and tsrange(b.start_at,b.end_at,'[)') && tsrange($2-make_interval(mins=>$5),clock.ends+make_interval(mins=>$5+
+            case when jsonb_array_length($3)=1 and r.requested=t.id then coalesce($8,(
+              select duration_minutes from %1$I.booking_services
+              where id='00000000-0000-4000-8000-000000000010'::uuid),0) else 0 end),'[)')
        )
    ), choices as (
      select g.pos,coalesce(jsonb_agg(e.id order by e.id) filter(where e.id is not null),'[]'::jsonb) tech
