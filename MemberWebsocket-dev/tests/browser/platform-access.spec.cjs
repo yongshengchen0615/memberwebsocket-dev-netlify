@@ -167,8 +167,19 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
   await ui.locator('summary').click();
   await expect(ui.getByText(/共用入口目前未開放/)).toBeVisible();
   await expect(ui.getByText(base+'/frontdesk-shared/', {exact:true})).toBeVisible();
-  await ui.getByLabel('共用入口 LINE Login Channel ID').fill('2012065297');
-  await ui.getByLabel('共用入口 LIFF ID').fill('2012065297-desk-LIFF');
+  const panel=page.getByRole('region',{name:'預設櫃檯通知'});
+  const token=panel.getByLabel('通知用 Channel access token');
+  await expect(token).toHaveAttribute('type','password');
+  await expect(panel.getByLabel('通知用 Messaging API Channel ID')).toBeVisible();
+  await ui.getByRole('button',{name:'複製 Endpoint URL'}).click();
+  await expect(ui.getByRole('status')).toContainText('已複製 Endpoint URL');
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(base+'/frontdesk-shared/');
+  await ui.getByLabel('登入 Channel ID').fill('2012065297');
+  const liff=ui.getByLabel('櫃檯 LIFF ID／入口網址');
+  await liff.fill('https://liff.line.me.example/2012065297-desk-LIFF');
+  await ui.getByRole('button',{name:'儲存共用入口'}).click();
+  expect(calls.filter(call=>call.action===prefix+'portal.save')).toHaveLength(0);
+  await liff.fill('https://liff.line.me/2012065297-desk-LIFF');
   await ui.getByLabel('啟用共用櫃檯入口').check();
   await ui.getByRole('button',{name:'儲存共用入口'}).click();
   await expect(ui.getByRole('status')).toContainText('儲存結果尚未確認');
@@ -218,10 +229,12 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
   expect(storeSave).toMatchObject({tenantId:'store-a',shareRejectionPolicy:true,expectedVersion:10});
   expect(storeSave).not.toHaveProperty('merchantOptedIn');
   expect(await ui.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await ui.evaluate(el=>el.clientWidth+1));
+  await token.fill('synthetic-token-unsaved');
   revoked=true;
   await ui.getByRole('button',{name:'重新讀取設定'}).click();
   await expect(page.locator('#platformAuthorizationNotice')).toBeVisible();
   await expect(ui).toBeHidden();
   await expect(ui.locator('[data-shared-frontdesk-editor]')).toBeEmpty();
+  await expect(page.locator('#rootDefaultFrontdeskToken')).toHaveValue('');
  } finally {await h.db.close();}
 });

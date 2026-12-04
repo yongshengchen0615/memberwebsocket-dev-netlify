@@ -133,14 +133,18 @@
     function portal() {
       const cfg = data.portal;
       const enabled = checkbox('啟用共用櫃檯入口', cfg.enabled);
-      const channel = field('共用入口 LINE Login Channel ID', 'input',
+      const channel = field('登入 Channel ID', 'input',
         {value:cfg.loginChannelId || '', pattern:'[0-9]{5,30}', required:true, maxLength:30, autocomplete:'off', inputMode:'numeric'});
-      const liff = field('共用入口 LIFF ID', 'input',
-        {value:cfg.liffId || '', pattern:'[0-9]{5,30}-[A-Za-z0-9_\\-]{1,80}', required:true, maxLength:111, autocomplete:'off'});
+      const liff = field('櫃檯 LIFF ID／入口網址', 'input',
+        {value:cfg.liffId || '', required:true, maxLength:132, autocomplete:'off', spellcheck:false});
+      liff.control.autocapitalize = 'none';
+      liff.control.placeholder = '例如 2012345678-abc123 或 https://liff.line.me/…';
       const f = form('portal.save', '儲存共用入口', () => {
-        const loginChannelId = channel.control.value.trim(), liffId = liff.control.value.trim();
-        if (!liffId.startsWith(loginChannelId + '-')) {
-          liff.control.setCustomValidity('LIFF ID 必須隸屬於此 LINE Login Channel。');
+        const loginChannelId = channel.control.value.trim();
+        const input = liff.control.value.trim();
+        const liffId = /^(?:https:\/\/liff\.line\.me\/)?([0-9]{5,30}-[A-Za-z0-9_-]{1,80})\/?$/.exec(input)?.[1];
+        if (!liffId || !liffId.startsWith(loginChannelId + '-')) {
+          liff.control.setCustomValidity('請輸入屬於此登入 Channel 的 LIFF ID 或 https://liff.line.me/ 入口網址。');
           liff.control.reportValidity();
           return;
         }
@@ -149,11 +153,20 @@
         return {enabled:enabled.control.checked,loginChannelId,liffId};
       });
       for (const input of [channel.control,liff.control]) input.addEventListener('input', () => liff.control.setCustomValidity(''));
-      const endpoint = node('p', 'LINE Developers → LIFF → Endpoint URL（開啟 openid）：');
-      endpoint.append(node('code', new URL('/frontdesk-shared/', location.origin).href));
+      const endpointUrl = new URL('/frontdesk-shared/', location.origin).href;
+      const endpoint = node('div');
+      endpoint.className = 'frontdesk-endpoint';
+      const endpointCopy = button('複製 Endpoint URL', async () => {
+        try {
+          await navigator.clipboard.writeText(endpointUrl);
+          if (alive) say('已複製 Endpoint URL。');
+        } catch {
+          if (alive) say('無法使用剪貼簿，請手動選取並複製 Endpoint URL。');
+        }
+      });
+      endpoint.append(node('strong', 'Endpoint URL'), node('code', endpointUrl), endpointCopy);
       f.result.append(node('p', cfg.enabled && cfg.liffId ? '共用入口目前已啟用。' : '共用入口目前未開放，需完成 LINE 設定並啟用。'),
-        node('p', '此處只設定登入 LIFF，不變更通知用 LINE 官方帳號。'),
-        endpoint, channel.wrap, liff.wrap, enabled.wrap);
+        liff.wrap, channel.wrap, endpoint, node('p', '將此網址貼到 LINE Developers 的 LIFF Endpoint URL，並開啟 openid。'), enabled.wrap);
       if (/^[0-9]{5,30}-[A-Za-z0-9_-]{1,80}$/.test(cfg.liffId || '') && cfg.enabled) {
         const link = node('a', '開啟共用櫃檯 LINE 入口');
         link.href = 'https://liff.line.me/' + cfg.liffId;
