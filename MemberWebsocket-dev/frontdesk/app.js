@@ -2,6 +2,8 @@
  'use strict';
  const params=new URLSearchParams(location.search),nested=new URLSearchParams((params.get('liff.state')||'').split('?').pop());
  const business=params.get('business')||nested.get('business'),bookingId=params.get('bookingId')||nested.get('bookingId');
+ const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
+ let pageCursors=[null],nextCursor=null;
  const status=document.getElementById('status'),account=document.getElementById('account'),list=document.getElementById('bookings'),refresh=document.getElementById('refresh');
  let config,idToken,busy=false,epoch=0,historyEpoch=0,historyLoaded=false,frontdeskPolicy={};const pending=new Map();
  const legacyRejectionReasons=[
@@ -95,7 +97,7 @@
    progress.append(step);
   }
  }
- function showBookingToolbar(visible){if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ function showBookingToolbar(visible){if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
@@ -146,7 +148,7 @@
   const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();list.replaceChildren();showBookingToolbar(false);
+   epoch++;stopSync();list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -173,10 +175,47 @@
   catch(error){if(generation!==epoch)return;let refreshed=false;if(!error.uncertain){pending.delete(key);try{await load();refreshed=true;}catch{}}else button.textContent='重試相同操作';failure(error,refreshed);}
   finally{finishFeedback?.();lock(false);}
  }
+ function renderBookingPage(result){
+  if(result.rejectionSettings&&Array.isArray(result.rejectionSettings.reasons)){
+   rejectionSettings=result.rejectionSettings;
+  }else{
+   rejectionSettings={dropdownTitle:'請選擇拒絕原因',reasons:legacyRejectionReasons};
+  }
+  nextCursor=bookingId?null:result.nextCursor||null;
+  renderBookings(result.bookings||[]);
+  if(pages){
+   const visible=pageCursors.length>1||Boolean(nextCursor);
+   pages.hidden=!visible;
+   previousPage.hidden=pageCursors.length===1;
+   nextPage.hidden=!nextCursor;
+   document.getElementById('frontdeskBookingPageNumber').textContent='第 '+pageCursors.length+' 頁';
+  }
+ }
+ async function moveBookingPage(forward){
+  if(bookingId||!idToken||busy||pending.size||!syncEnabled)return;
+  if(forward?!nextCursor:pageCursors.length<2)return;
+  const next=forward?[...pageCursors,nextCursor]:pageCursors.slice(0,-1);
+  const cursor=next.at(-1),generation=++epoch;
+  lock(true);
+  const finish=window.AsyncActionFeedback?.begin('正在載入待審核預約…');
+  try{
+   const result=await request('frontdesk.bookings',cursor?{cursor}:{});
+   if(generation!==epoch||!idToken||!syncEnabled)return;
+   pageCursors=next;
+   renderBookingPage(result);
+  }catch(error){
+   if(generation===epoch)failure(error);
+  }finally{
+   finish?.();lock(false);
+  }
+ }
+ if(previousPage)previousPage.onclick=()=>void moveBookingPage(false);
+ if(nextPage)nextPage.onclick=()=>void moveBookingPage(true);
+
  function renderBookings(bookings){
   list.replaceChildren();
   const summary=document.getElementById('bookingSummary');
-  if(summary)summary.textContent=bookings.length?`共 ${bookings.length} 筆預約，請依狀態處理。`:'目前沒有需要處理的預約';
+  if(summary)summary.textContent=bookings.length?`${pageCursors.length>1||nextCursor?'本頁':'共'} ${bookings.length} 筆預約，請依狀態處理。`:'目前沒有需要處理的預約';
   if(!bookings.length){
    const empty=node('div');empty.className='frontdesk-empty';
    empty.append(node('h3','目前沒有待處理的預約'),node('p','新預約送達後會顯示在這裡。'));
@@ -586,7 +625,7 @@
    '我已送出櫃檯使用權限申請，請協助審核。'].join('\n');
  }
  async function sendFrontdeskApplicationFromCurrentChat(person){
-  if(frontdeskPolicy?.notificationSource==='default')return 'default-notification-only';
+  if(['default','borrowed'].includes(frontdeskPolicy?.notificationSource))return 'default-notification-only';
   if(person?.status!=='pending'||!/^@[A-Za-z0-9._-]{3,40}$/.test(String(frontdeskPolicy?.oaId||'')))return 'unavailable';
   const sdk=window.liff;
   if(!sdk?.isInClient?.()||typeof sdk.getContext!=='function'||typeof sdk.sendMessages!=='function')return 'unavailable';
@@ -631,15 +670,16 @@
   // Authorized booking sync is not a logout: keep already loaded history visible.
   // Permission downgrade is a privacy boundary and always purges history.
   if(!person||person.status!=='approved'||person.permissionMode!=='review'){
-   clearPrivateHistory();
+   clearPrivateHistory();pageCursors=[null];nextCursor=null;
   }
    if(!person||person.status!=='approved'||person.permissionMode!=='review')stopSync();
   if(!person){
    showProgress(1);
    account.append(node('h2','申請櫃檯人員資格'));
-   if(frontdeskPolicy?.notificationSource==='default')renderNoticeVerificationHelp();
+   if(['default','borrowed'].includes(frontdeskPolicy?.notificationSource))renderNoticeVerificationHelp();
    else account.append(node('p','請從商家的 LINE 官方帳號一對一聊天室開啟櫃檯入口，再提出申請。申請建立後會嘗試在目前聊天室自動發送訊息，不需再按 LINE 傳送。核准前無法查看或處理預約。'));
    const b=node('button','送出櫃檯人員申請');b.type='button';b.className='frontdesk-primary';
+   if(frontdeskPolicy?.notificationReady===false)b.disabled=true;
    b.onclick=async()=>{if(busy)return;lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在送出櫃檯資格申請…');try{
      const result=await request('frontdesk.apply');
      const delivery=await sendFrontdeskApplicationFromCurrentChat(result.staff);
@@ -649,7 +689,7 @@
       delivery==='failed'?'申請已建立，但 LINE 自動傳訊失敗；請從商家官方帳號聊天室重新進入並聯絡管理員確認申請。':
       '申請已建立，但目前不是具備聊天發訊授權的 LINE 一對一 LIFF 聊天室，無法自動傳送；請從商家官方帳號聊天室進入。';
     }catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
-   account.append(b);status.textContent='尚未申請櫃檯資格。';
+   account.append(b);status.textContent=frontdeskPolicy?.notificationReady===false?'通知官方帳號目前不可用，請聯絡此商家管理員。':'尚未申請櫃檯資格。';
    return;
   }
   const state={pending:'等待商家管理員審核',approved:person.permissionMode==='review'?'可確認／拒絕預約':'僅接收預約訊息',rejected:'申請未通過，請聯絡商家管理員',suspended:'櫃檯權限已停用，請聯絡商家管理員'}[person.status];
@@ -720,13 +760,9 @@
   if(person.permissionMode==='review'){
    showBookingToolbar(true);
    if(history)history.hidden=false;
-   const result=await request('frontdesk.bookings',bookingId?{bookingId}:{});if(stale())return false;
-   if(result.rejectionSettings&&Array.isArray(result.rejectionSettings.reasons)){
-     rejectionSettings=result.rejectionSettings;
-    }else{
-     rejectionSettings={dropdownTitle:'請選擇拒絕原因',reasons:legacyRejectionReasons};
-    }
-    renderBookings(result.bookings||[]);
+   const cursor=pageCursors.at(-1);
+   const result=await request('frontdesk.bookings',bookingId?{bookingId}:cursor?{cursor}:{});if(stale())return false;
+   renderBookingPage(result);
    if(bookingId&&!historyLoaded){historyLoaded=true;void loadConflictHistory();}
     startSync();
    status.textContent='審核已通過，可處理目前商家的待確認預約。';
@@ -738,7 +774,7 @@
  }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;idToken=null;historyLoaded=false;clearPrivateHistory();
+   stopSync();epoch++;idToken=null;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
@@ -757,6 +793,6 @@
  window.addEventListener('online',resumeSync);
  window.addEventListener('focus',resumeSync);
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopSync();epoch++;idToken=null;list.replaceChildren();clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{stopSync();epoch++;idToken=null;list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

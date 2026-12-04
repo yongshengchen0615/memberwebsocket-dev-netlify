@@ -148,7 +148,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      try{
       const {envelope,...safe}=data;
       const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
-      const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope},key);
+      const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope,credentialTenantId:data.credentialTenantId},key);
       if(!credentials?.channelAccessToken)throw Error('FRONTDESK_OA_TOKEN_UNAVAILABLE');
       return {data:{...safe,token:credentials.channelAccessToken},error:null};
      }catch{return {data:null,error:{message:'FRONTDESK_OA_TOKEN_UNAVAILABLE'}};}

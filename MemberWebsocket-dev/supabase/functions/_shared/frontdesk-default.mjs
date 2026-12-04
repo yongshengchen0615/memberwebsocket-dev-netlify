@@ -44,5 +44,8 @@ export async function rootFrontdeskDefault({body,actor,db,encryptionKey,fetchImp
 }
 
 export function frontdeskRouteCredentials(tenantId,route,key){
- return openCredentials(route.mode==='default'?FRONTDESK_DEFAULT_SCOPE:tenantId+':booking:notify:frontdesk',route.envelope,key);
+ if(route.mode==='borrowed'&&!uuid.test(route.credentialTenantId||''))
+  throw new PlatformError(503,'FRONTDESK_SHARE_UNAVAILABLE','目前無法確認共用來源。');
+ const credentialTenant=route.mode==='borrowed'?route.credentialTenantId:tenantId;
+ return openCredentials(route.mode==='default'?FRONTDESK_DEFAULT_SCOPE:credentialTenant+':booking:notify:frontdesk',route.envelope,key);
 }

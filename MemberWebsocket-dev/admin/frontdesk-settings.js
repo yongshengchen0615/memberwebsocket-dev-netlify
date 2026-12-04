@@ -242,7 +242,7 @@
         pending = null;
         dirty = false;
         mutationEpoch++;
-        snapshot = JSON.stringify([result.version, result.frontdesk, result.staff]);
+        snapshot = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource]);
         data = result;
         render();
         if (action === 'platform.frontdesk.rejection-settings.save') {
@@ -298,10 +298,12 @@
       const cfg = data.frontdesk || {};
       const source = data.notificationSource || null;
       const usingDefault = source?.mode === 'default';
+      const usingBorrowed = source?.mode === 'borrowed';
+      const currentSource = usingBorrowed?'borrowed:'+(source.borrowedSourceTenantId || ''):usingDefault?'default':'custom';
       const hasRejectionSettings = Boolean(cfg.rejectionSettings && Array.isArray(cfg.rejectionSettings.reasons));
       tabButtons.get('rejectionSettings').hidden = !hasRejectionSettings;
       if (!hasRejectionSettings && selectedTab === 'rejectionSettings') selectTab('line');
-      const hasSettings = Boolean(cfg.liffId && (cfg.messagingChannelId || (usingDefault && source.enabled)));
+      const hasSettings = Boolean(cfg.liffId && (cfg.messagingChannelId || ((usingDefault || usingBorrowed) && source.enabled)));
       const overview = node('div', '', 'frontdesk-settings-overview');
       overview.append(node('strong', cfg.enabled === false ? '櫃檯入口已停用' :
         hasSettings ? '櫃檯已設定 LINE 入口' : '尚待完成櫃檯設定'));
@@ -352,7 +354,10 @@
 
       const notifications = node('fieldset', '', 'frontdesk-setup-card frontdesk-notification-card');
       notifications.append(node('legend', '2. 預約通知'));
-      const summary = node('p', usingDefault
+      const summary = node('p', usingBorrowed
+        ? (source.enabled ? '使用 '+source.borrowedSourceName+' 提供的通知官方帳號：'+source.borrowedOaId
+          : '原商家提供的共用通知已暫停。未選擇其他來源前，不會改用商家原先的通知。')
+        : usingDefault
         ? (source.enabled ? '使用總管理員預設通知：' + (source.defaultOaId || '') + '。櫃檯仍需自行驗證好友。'
           : '預設通知目前未啟用；不會自動改用商家原先的通知。')
         : cfg.enabled === false ? '已停用：此櫃檯入口不開放申請及推播通知。'
@@ -367,7 +372,15 @@
         const preset=node('option','總管理員預設');preset.value='default';
         preset.disabled=!source.defaultAvailable && !usingDefault;
         sourceSelect.append(own,preset);
-        sourceSelect.value=usingDefault?'default':'custom';
+        for(const share of source.offeredShares || []){
+          const opt=node('option','商家共用：'+share.sourceName+'（'+share.oaId+'）');
+          opt.value='borrowed:'+share.sourceTenantId;sourceSelect.append(opt);
+        }
+        if(usingBorrowed && !Array.from(sourceSelect.options).some(opt=>opt.value===currentSource)){
+          const unavailable=node('option','先前的商家共用通知（目前不可用）');
+          unavailable.value=currentSource;sourceSelect.append(unavailable);
+        }
+        sourceSelect.value=currentSource;
         label.append(sourceSelect);notifications.append(label,
           node('small','選擇預設只共用通知。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider；原櫃檯權限與 Login 不會共用。'));
       }
@@ -401,7 +414,7 @@
       function toggleFields() {
         const channelChanged = channel.input.value.trim() !== (cfg.loginChannelId || '');
         const messagingChanged = messaging.input.value.trim() !== (cfg.messagingChannelId || '');
-        const preset=sourceSelect.value==='default';
+        const preset=Boolean(source && sourceSelect.value!=='custom');
         noticeFields.hidden=preset;sharingLabel.hidden=preset;
         token.input.required = !preset && !disabled.checked &&
           (cfg.enabled === false || !cfg.messagingChannelId || channelChanged || messagingChanged);
@@ -432,9 +445,9 @@
         const loginChanged = Boolean(cfg.loginChannelId && cfg.loginChannelId !== channel.input.value.trim());
         const liffChanged = Boolean(cfg.liffId && cfg.liffId !== liff.input.value.trim());
         const messagingChanged = Boolean(cfg.messagingChannelId && cfg.messagingChannelId !== messaging.input.value.trim());
-        const preset=sourceSelect.value==='default';
-        if (preset!==usingDefault || loginChanged || liffChanged || (!preset && messagingChanged)) {
-          const warning = preset!==usingDefault
+        const preset=Boolean(source && sourceSelect.value!=='custom');
+        if ((source && sourceSelect.value!==currentSource) || loginChanged || liffChanged || (!preset && messagingChanged)) {
+          const warning = source && sourceSelect.value!==currentSource
             ? '切換通知來源不會改變櫃檯人員權限。現有人員須加入新的通知官方帳號並完成驗證；舊通知不會被改寄。確定繼續？'
             : loginChanged
             ? '更換櫃檯登入 Channel 後，舊登入憑證與人員授權將失效；所有人員必須從新入口重新申請與審核。確定繼續？'
@@ -450,13 +463,48 @@
             liffId: liff.input.value.trim(),
             messagingChannelId: messaging.input.value.trim(),
             enabled: !disabled.checked,
-            ...(source ? {notificationSource:preset?'default':'custom'} : {}),
+            ...(source ? (sourceSelect.value.startsWith('borrowed:')
+              ?{notificationSource:'borrowed',sourceTenantId:sourceSelect.value.slice('borrowed:'.length)||null}
+              :{notificationSource:sourceSelect.value}) : {}),
             sharedNotificationOnly: sharedNotificationOnly.checked
           },
           channelAccessToken: preset ? '' : token.input.value.trim()
         }, saveButton);
       });
       content.append(form);
+      if(source?.canShare===true || source?.outgoingShares?.length){
+        const shareForm=node('form','','frontdesk-setup-card frontdesk-share-form');
+        shareForm.append(node('h3','分享本商家的自訂櫃檯通知'),
+          node('p','只授權指定商家選用此官方帳號寄送通知，不分享 Token、登入、櫃檯人員權限或預約資料。對方仍須自行選用，且同屬一個 LINE Provider。'));
+        if(source.canShare===true){
+          const label=node('label','要授權的商家代碼'),target=node('input');
+          target.name='recipientSlug';target.required=true;target.maxLength=40;
+          target.pattern='[a-z][a-z0-9]*(?:-[a-z0-9]+)*';target.autocomplete='off';
+          label.append(target);shareForm.append(label);
+          const grant=node('button','授權此商家使用通知','button button-outline');grant.type='submit';
+          shareForm.append(grant);
+          shareForm.addEventListener('submit',event=>{
+            event.preventDefault();
+            if(pending){if(pending.action==='platform.frontdesk.notification-share.save')void save(pending.action,pending.body,grant);return;}
+            if(dirty){status.textContent='請先儲存或捨棄尚未儲存的櫃檯設定。';return;}
+            if(!shareForm.reportValidity()||!window.confirm('確定允許這家商家選用本商家的通知官方帳號？'))return;
+            void save('platform.frontdesk.notification-share.save',{recipientSlug:target.value.trim(),active:true},grant);
+          });
+        }
+        for(const recipient of source.outgoingShares || []){
+          const row=node('div','','form-actions');
+          row.append(node('span',recipient.recipientSlug));
+          const revoke=node('button','撤銷共用','button button-outline');revoke.type='button';
+          row.append(revoke);shareForm.append(row);
+          revoke.addEventListener('click',()=>{
+            if(pending){if(pending.action==='platform.frontdesk.notification-share.save')void save(pending.action,pending.body,revoke);return;}
+            if(dirty){status.textContent='請先儲存或捨棄尚未儲存的櫃檯設定。';return;}
+            if(window.confirm('撤銷後對方不再能使用此通知，確定撤銷？'))
+              void save('platform.frontdesk.notification-share.save',{recipientSlug:recipient.recipientSlug,active:false},revoke);
+          });
+        }
+        content.append(shareForm);
+      }
 
       // The conflict start window is derived from each original booking; only
       // the staff-facing page title remains a merchant preference.
@@ -969,7 +1017,7 @@
         const result = await request('platform.frontdesk.get');
         if (!alive() || readMutationEpoch !== mutationEpoch ||
             (background && (busy || pending))) return;
-        const next = JSON.stringify([result.version, result.frontdesk, result.staff]);
+        const next = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource]);
         const changed = force || next !== snapshot;
         if (changed) {
           const focusedEditor = details.contains(document.activeElement) &&
