@@ -66,13 +66,12 @@
       const name = field('櫃檯端選項名稱', 'input', {required:true, maxLength:120, value:reason.label || ''});
       const description = field('會員端拒絕原因說明', 'textarea',
         {required:true, maxLength:400, rows:3, value:reason.memberDescription || ''});
-      const enabled = checkbox('啟用此原因', reason.enabled !== false);
       const conflict = checkbox('需要設定衝突時間並登記現場預約', reason.requiresConflictTime);
       const vacation = checkbox('有休假技師（自動產生會員端說明）', reason.hasVacationTechnicians);
       const read = () => ({id:reason.id,label:name.control.value.trim(),memberDescription:description.control.value.trim(),
-        enabled:enabled.control.checked,requiresConflictTime:conflict.control.checked,hasVacationTechnicians:vacation.control.checked});
+        enabled:true,requiresConflictTime:conflict.control.checked,hasVacationTechnicians:vacation.control.checked});
       rows.push(read);
-      row.append(name.wrap, description.wrap, enabled.wrap, conflict.wrap, vacation.wrap,
+      row.append(name.wrap, description.wrap, conflict.wrap, vacation.wrap,
         button('移除此原因', () => {
           rows.splice(rows.indexOf(read), 1);
           row.remove();

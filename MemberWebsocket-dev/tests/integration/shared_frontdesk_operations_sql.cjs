@@ -119,6 +119,19 @@ test('shared frontdesk foundation: root-only explicit grants, current Login iden
   assert.equal(rejection.sharedRejectionPolicy.modification.dropdownTitle,reasons.modification.dropdownTitle);
   assert.equal((await resolve(a,'read')).sharedRejectionPolicy,undefined);
 
+  // Re-enabling an entitlement must not revive old LINE sessions, including
+  // merchants that only have a shared portal (no local frontdesk config).
+  for (const feature of ['booking','frontdesk']) {
+   const beforeDisable=new Date().toISOString();
+   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'false'),module_line='{}' where id=$1",[a.id,feature]);
+   assert.deepEqual(await stores(),{stores:[]});
+   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'true') where id=$1",[a.id,feature]);
+   assert.deepEqual(await stores({p_issued_at:beforeDisable}),{stores:[]});
+   await resolve(a,'confirm',{p_issued_at:beforeDisable},'SHARED_FRONTDESK_AUTH_INVALID');
+   assert.equal((await resolve(a,'confirm')).business,a.slug);
+  }
+  await h.db.query("update platform_private.tenants set module_line=$2 where id=$1",[a.id,sentinel]);
+
   // Operations scoped to a store and permission bit; store deletion/revocation
   // cannot be bypassed via an old list response, an old token or another OA.
   const oldToken=new Date().toISOString();

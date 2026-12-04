@@ -107,7 +107,9 @@ async function setup(page, options = {}) {
         rejectionSettings: fixture.policies[input.business] || {},
       });
     }
-    if (input.action === 'shared-frontdesk.history') return ok({ items: fixture.history[input.business] || [] });
+    if (input.action === 'shared-frontdesk.history')
+      return store.canReject ? ok({items: fixture.history[input.business] || []})
+        : fail(403, 'SHARED_FRONTDESK_STORE_FORBIDDEN');
     if (!['shared-frontdesk.booking.update','shared-frontdesk.booking.reject-phone'].includes(input.action))
       return fail(400, 'INVALID_ACTION', '不合法操作。');
     if (input.status === 'confirmed' ? !store.canConfirm : !store.canReject)
@@ -144,6 +146,8 @@ test('AC-SHARED-STAFF-001: signup cannot open stores before approval, approved s
   await expect(page.locator('#bookingList')).toContainText('甲客戶');
   await expect(page.getByRole('button', { name: '確認預約', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '拒絕預約', exact: true })).toBeHidden();
+  await expect(page.locator('#historyPanel')).toBeHidden();
+  expect(fixture.requests.some(input => input.action === 'shared-frontdesk.history')).toBe(false);
   expect(fixture.requests.filter(input => input.action === 'shared-frontdesk.bookings').map(input=>input.business)).toEqual(['shop-a']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
 });
