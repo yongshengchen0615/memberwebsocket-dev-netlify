@@ -120,7 +120,7 @@
   width: 100%;
   max-height: min(52vh, 520px);
   aspect-ratio: 3 / 4;
-  object-fit: cover;
+  object-fit: contain;
   border: 1px solid var(--theme-border, rgba(24, 36, 31, .12));
   border-radius: 18px;
   background: #0b0f0d;
