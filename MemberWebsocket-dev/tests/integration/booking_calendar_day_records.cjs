@@ -439,3 +439,24 @@ test('initial calendar reuses the authenticated config and skips the already sch
     assert.equal(requests.length, 3, 'ending access must cancel a queued reload');
   } finally { w.close(); }
 });
+
+test('scope loss or member changes clear linked notification details and do not reopen stale cards', async () => {
+  const f = await fixture();
+  try {
+    f.emit('booking:member-loaded', { profile: { lineUserId: 'member-a' } });
+    const section = f.el('bookingLinkedRecord');
+    const content = f.el('bookingLinkedRecordContent');
+    for (const changeScope of [
+      () => f.emit('booking:member-loaded', { profile: { lineUserId: 'member-b' } }),
+      () => f.emit('member:access-ended'),
+    ]) {
+      section.hidden = false;
+      content.innerHTML = '<article class="booking-detail-target" data-booking-date="2026-10-31">前一位的通知紀錄</article>';
+      changeScope();
+      assert.equal(section.hidden, true);
+      assert.equal(content.childElementCount, 0);
+      f.emit('booking:bookings-rendered', { bookings: [] });
+      assert.equal(f.el('bookingDayModal').classList.contains('hidden'), true);
+    }
+  } finally { f.w.close(); }
+});

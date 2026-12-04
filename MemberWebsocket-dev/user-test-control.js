@@ -1157,7 +1157,7 @@
         caseDef('日曆寫入權限邊界', 'Mutation QA', () => mutationQaCase('CALENDAR_READ_ONLY'), 'CALENDAR_SERVER_BOUNDARY')
       ],
       booking: [
-        caseDef('我的預約：全部分類、筆數與切換', 'Human E2E', bookingHistoryTabsCase, 'BOOKING_HISTORY_TABS'),
+        caseDef('我的預約：待審核與已確認卡片', 'Human E2E', bookingHistoryTabsCase, 'BOOKING_HISTORY_TABS'),
         caseDef('快照明細：全部分類、筆數與切換', 'Human E2E', bookingSnapshotHistoryTabsCase, 'BOOKING_SNAPSHOT_HISTORY_TABS'),
         caseDef('快照模式切換、票券與狀態同步', 'Human E2E', bookingAccessibleModeCase, 'BOOKING_ACCESSIBLE_MODE'),
         caseDef('快照收據：錯誤格式與大小拒絕', 'Security', bookingAccessibleReceiptBoundaryCase, 'BOOKING_ACCESSIBLE_RECEIPT_BOUNDARY'),
@@ -2738,8 +2738,11 @@
   }
 
   async function verifyBookingCancellation(bookingId, timeoutMs = 7000) {
-    const rendered = () => /取消待確認/.test(Array.from(document.querySelectorAll('#bookingList .booking-item'))
-      .find(card => card.dataset.bookingId === bookingId)?.querySelector('.status-badge')?.textContent || '');
+    const rendered = () => {
+      const active = document.getElementById('bookingList');
+      return Boolean(active && active.getAttribute('aria-busy') !== 'true'
+        && !Array.from(active.querySelectorAll('.booking-item')).some(card => card.dataset.bookingId === bookingId));
+    };
     let uiPending = Boolean(await waitFor(rendered, timeoutMs));
     const config = await loadConfig();
     const data = await window.BookingSystem.request(config, 'member', '', 'user.booking.bootstrap', {});
@@ -3140,8 +3143,20 @@
   }
 
   async function bookingHistoryTabsCase() {
-    return historyTabsCase({rootId:'bookingList',attribute:'data-booking-tab',
-      keys:['reserved','completed','cancelled','no_show'],prefix:'bookingHistoryPanel-',rowSelector:'.booking-item'});
+    const root = document.getElementById('bookingList');
+    if (!root || root.getAttribute('aria-busy') === 'true') return skip('請先開啟已載入的當日預約。');
+    const rows = [...root.querySelectorAll('.booking-item')];
+    if (!rows.length) return skip('請先建立或選擇有待審核、已確認預約的日期。');
+    const activeOnly = rows.every(row => row.matches('.status-pending,.status-confirmed'))
+      && !root.querySelector('[role="tablist"]');
+    const summary = rows[0].querySelector('details.booking-history-native > summary');
+    const before = summary?.parentElement.open;
+    summary?.click();
+    const toggled = Boolean(summary) && summary.parentElement.open !== before;
+    summary?.click();
+    return activeOnly && toggled && summary.parentElement.open === before
+      ? pass('只顯示可管理的預約；卡片可以展開和收合。', {activeOnly:true,disclosure:true})
+      : fail('預約狀態篩選或卡片展開行為不一致。', {activeOnly:true,disclosure:true}, {activeOnly,toggled});
   }
 
   async function bookingSnapshotHistoryTabsCase() {

@@ -64,6 +64,7 @@ for (const mode of ['direct', 'approval']) {
       w.eval(fs.readFileSync(path.join(root, 'booking/member-ui.js'), 'utf8'));
       w.eval(fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8'));
       await tick(); await tick();
+      w.dispatchEvent(new w.CustomEvent('booking:history-date-selected', { detail: { date: booking.bookingDate } }));
       const expectedLabel = mode === 'direct' ? '取消預約' : '申請取消';
       const button = [...w.document.querySelectorAll('.booking-item button')]
         .find(b => b.textContent.trim() === expectedLabel);
@@ -73,13 +74,15 @@ for (const mode of ['direct', 'approval']) {
       await tick(); await tick();
       assert.equal(calls.filter(c => c.action === 'member.request').length, 1);
       assert.equal(calls.find(c => c.action === 'member.request').bookingId, bookingId);
+      assert.equal(w.document.querySelector('#bookingList .booking-item'), null);
+      const notice = w.document.getElementById('bookingManagementStatus');
+      assert.equal(notice.hidden, false, 'the cancellation outcome remains visible in the open day dialog');
       if (mode === 'direct') {
         assert.equal(booking.status, 'cancelled');
-        assert.match(w.document.getElementById('bookingList').textContent, /已取消/);
-        assert.doesNotMatch(w.document.getElementById('bookingList').textContent, /取消待確認/);
+        assert.match(notice.textContent, /預約已取消/);
       } else {
         assert.equal(booking.status, 'confirmed');
-        assert.match(w.document.getElementById('bookingList').textContent, /取消待確認/);
+        assert.match(notice.textContent, /已送出取消申請.*原預約時段仍會保留/);
       }
     } finally { w.close(); }
   });

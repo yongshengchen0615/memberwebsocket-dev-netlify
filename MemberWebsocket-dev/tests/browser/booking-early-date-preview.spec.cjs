@@ -36,7 +36,10 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
      }
      if(input.bookingDate===open)await historyHold.wait;
      data={historyDate:input.bookingDate,bookings:input.bookingDate===open?[{
-      bookingId:'old-day',bookingDate:open,status:'completed',startTime:'13:00',endTime:'14:00',
+      bookingId:'old-day',bookingDate:open,status:'confirmed',startTime:'13:00',endTime:'14:00',
+      totalDurationMinutes:60,totalAmount:0,items:[],
+     },{
+      bookingId:'completed-day',bookingDate:open,status:'completed',startTime:'14:00',endTime:'15:00',
       totalDurationMinutes:60,totalAmount:0,items:[],
      }]:[]};
     }else{
@@ -117,9 +120,9 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveCount(0);
   await page.locator('#closeBookingDayButton').click();
   await firstDay.click();
-  await page.getByRole('tab',{name:/已完成的服務/}).click();
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toBeVisible();
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveAttribute('data-participant-details','1');
+  await expect(page.locator('#bookingList [data-booking-id="completed-day"]')).toHaveCount(0);
   expect(h.requests.filter(r=>r.action==='user.booking.group.bootstrap'&&r.view==='date-first')).toHaveLength(1);
   expect(h.requests.filter(r=>r.action==='member.list').every(r=>r.view==='day-history')).toBe(true);
   await expect(page.locator('#bookingEmpty')).toBeHidden();
@@ -140,7 +143,8 @@ test('failed day records can be retried without disabling the online booking act
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   h.historyHold.release();
   await page.locator('#retryBookingHistoryButton').click();
-  await expect(page.getByRole('tab',{name:/已完成的服務，共 1 筆/})).toBeVisible();
+  await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toBeVisible();
+  await expect(page.locator('#bookingList [data-booking-id="completed-day"]')).toHaveCount(0);
   await expect(page.locator('#retryBookingHistoryButton')).toBeHidden();
   expect(h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history')).toHaveLength(2);
  }finally{h.hold.release();h.historyHold.release();}

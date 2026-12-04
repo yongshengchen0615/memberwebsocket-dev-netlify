@@ -77,7 +77,7 @@ test('AC-005: phone reservation uses member-equivalent service duration and grey
 test('AC-006: member single and group availability include active phone reservations', () => {
   assert.match(api, /\.in\("status", \["pending", "confirmed"\]\)/);
   assert.match(api, /const occupied = \(bookings\.data \|\| \[\]\)/);
-  assert.match(memberUi, /button\.disabled = !slot\.available/);
+  assert.match(memberUi, /slots\.filter\(\(slot\) => slot\.available === true\)/);
   assert.match(groupSlots, /\.like\("request_id", "PHONE-%"\)/);
   assert.match(groupSlots, /const phoneOverlap = phoneOccupied\.some/);
   assert.match(groupSlots, /available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !passed/);

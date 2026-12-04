@@ -18,7 +18,7 @@ test('AC-001: booking hours are directly below the booking notice, before the ca
   const calendar = html.indexOf('class="calendar-shell"', badge);
   assert.ok(start >= 0 && start < notice && notice < banner && banner < badge && badge < calendar);
   assert.equal(html.split('id="workHoursBadge"').length - 1, 1, 'renderSettings must still have one unique target');
-  assert.match(html.slice(notice, calendar), /<strong class="booking-availability-title">預約時間與開放範圍<\/strong>/);
+  assert.match(html.slice(notice, calendar), /<strong class="booking-availability-title">線上可預約日期範圍<\/strong>/);
   assert.match(html.slice(notice, calendar), /id="workHoursBadge"[^>]*aria-live="polite"/);
 });
 
@@ -39,9 +39,9 @@ test('AC-002: compact summary uses neutral theme colors and wraps on small scree
   assert.match(html, /styles\.css\?v=[^"']+booking-hours-banner=20261130-2/);
 });
 
-test('AC-003: existing hours and advance-day calculations remain intact', () => {
-  assert.match(app, /settings\.workStartTime && settings\.workEndTime/);
-  assert.match(app, /if \(advanceDays > 0\) labels\.push\(`提前 \$\{advanceDays\} 天`\)/);
-  assert.match(app, /if \(maxAdvanceDays > 0\) labels\.push\(`可預約 \$\{maxAdvanceDays\} 天內`\)/);
-  assert.match(app, /els\.workHoursBadge\.textContent = labels\.join\(' · '\)/);
+test('AC-003: the card reuses the same earliest and latest dates as booking selection', () => {
+  assert.match(app, /const earliest = globalMinimumDate\(\)/);
+  assert.match(app, /const latest = globalMaximumDate\(\)/);
+  assert.match(app, /\$\{format\(earliest\)\} 至 \$\{format\(latest\)\}/);
+  assert.match(app, /目前未開放預約/);
 });

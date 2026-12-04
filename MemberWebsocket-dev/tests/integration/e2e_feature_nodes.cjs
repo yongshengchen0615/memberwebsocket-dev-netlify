@@ -211,13 +211,13 @@ test('cancellation verification requires matching server state and UI, recoverin
     w.document.getElementById('bookingList').innerHTML='<article class="booking-item" data-booking-id="qa-booking"><span class="status-badge">等待確認</span></article>';
     let serverPending=true,refreshes=0;
     w.BookingSystem={request:async()=>({bookings:[{bookingId:id,status:'pending',cancellationRequestedAt:serverPending?'2026-10-04T00:00:00Z':null}]})};
-    w.MemberClientQaHooks={surface:'booking',refresh:async()=>{refreshes++;w.document.querySelector('.status-badge').textContent='取消待確認';}};
+    w.MemberClientQaHooks={surface:'booking',refresh:async()=>{refreshes++;w.document.querySelector('#bookingList .booking-item').remove();}};
     const node=userProbe(w);
     const recovered=await node.verifyBookingCancellation(id,10);
     assert.equal(recovered.serverPending,true);assert.equal(recovered.uiPending,true);assert.equal(refreshes,1);
     serverPending=false;
     assert.equal((await node.verifyBookingCancellation(id,10)).serverPending,false);
-    serverPending=true;w.document.querySelector('.status-badge').textContent='等待確認';
+    serverPending=true;w.document.getElementById('bookingList').innerHTML='<article class="booking-item" data-booking-id="qa-booking"><span class="status-badge">等待確認</span></article>';
     w.MemberClientQaHooks.refresh=async()=>{};
     assert.equal((await node.verifyBookingCancellation(id,10)).uiPending,false);
     assert.equal((await node.verifyBookingCancellation('other-booking',10)).serverPending,false);

@@ -7,40 +7,22 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 
-test('my bookings has four mutually exclusive status tabs with live counts', () => {
+test('my bookings keeps only pending and confirmed cards, while notification details stay separate', () => {
+  const app = read('booking/app.js');
   const ui = read('booking/member-ui.js');
   const page = read('booking/index.html');
-  const css = read('booking/booking-history.css');
-
-  for (const key of ['reserved', 'completed', 'cancelled', 'no_show']) {
-    assert.match(ui, new RegExp("key: '" + key + "'"));
-    assert.ok(ui.includes('bookingHistoryTab-') && ui.includes('bookingHistoryPanel-'));
-  }
-  assert.match(ui, /status-no_show/);
-  assert.match(ui, /status-cancelled.*status-rejected/);
-  assert.match(ui, /grouped\.get\(group\.key\)\.length/);
-  assert.match(ui, /badge\.textContent =/);
-  assert.match(ui, /role', 'tablist'/);
-  assert.match(ui, /role', 'tabpanel'/);
-  assert.match(ui, /aria-selected/);
-  assert.match(ui, /aria-controls/);
-  assert.match(ui, /panel\.hidden = !selected/);
-  assert.match(ui, /bookingGroupManuallySelected/);
-  assert.match(ui, /booking-history-tabs'\)\)\) \{/);
-  assert.match(ui, /booking-detail-target/);
-  assert.match(ui, /handleBookingTabKeydown/);
-  assert.match(css, /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
-  assert.match(css, /booking-service-group\[role="tabpanel"\]\[hidden\]/);
-  assert.match(page, /booking-history-status-tabs-20261014-1/);
-  assert.match(page, /依狀態切換預約紀錄/);
+  assert.match(app, /dayRecords\.filter\(isActiveBooking\)/);
+  assert.match(app, /return status === 'pending' \|\| status === 'confirmed'/);
+  assert.match(app, /bookingId\) === requestedBooking && !isActiveBooking\(booking\)/);
+  assert.doesNotMatch(ui, /bookingHistoryTab-|bookingHistoryPanel-/);
+  assert.match(page, /只顯示當天待審核和已確認的預約/);
+  assert.match(page, /id="bookingLinkedRecord"[^>]*hidden/);
 });
-
-test('tab refactor keeps booking cancellation and card accordion interfaces intact', () => {
+test('active booking view keeps booking cancellation and card accordion interfaces intact', () => {
   const app = read('booking/app.js');
   const ui = read('booking/member-ui.js');
   const qa = read('user-test-control.js');
-  assert.match(qa, /const disclosure = summary.closest\('details'\) \|\| row/);
-  assert.match(qa, /disclosure.open !== before/);
+  assert.match(qa, /bookingHistoryTabsCase/);
   assert.match(app, /BookingMemberUI\?\.organizeBookingHistory\?\.\(\)/);
   assert.match(app, /cancelBooking\(booking, cancelButton\)/);
   assert.match(app, /editBooking\(booking\)/);

@@ -38,7 +38,7 @@
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
-      'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
+      'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingLinkedRecord', 'bookingLinkedRecordContent', 'bookingConfirmModal',
       'bookingDayModal', 'bookingDayTitle', 'bookingDayHint', 'closeBookingDayButton', 'startDayBookingButton', 'bookingDayHolidayDetails',
       'bookingPhoneFallback', 'bookingPhoneDial', 'bookingPhoneServiceReference', 'bookingPhoneServiceList', 'bookingDayHolidayNotice', 'bookingDayOutOfRangeNotice'
     ].forEach((id) => { els[id] = document.getElementById(id); });
@@ -616,12 +616,14 @@
     state.monthlyRecordDates.clear();
     state.snapshotDates.clear();
     els.bookingList?.replaceChildren();
+    els.bookingLinkedRecordContent?.replaceChildren();
+    if (els.bookingLinkedRecord) els.bookingLinkedRecord.hidden = true;
     renderCalendar();
   }
 
   function revealLinkedRecord() {
     if (state.linkedRecordOpened) return;
-    const target = document.querySelector('#bookingList .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
+    const target = document.querySelector('#bookingList .booking-detail-target, #bookingLinkedRecord .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
     const date = target?.dataset.bookingDate || target?.dataset.recordDate;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
     state.linkedRecordOpened = true;

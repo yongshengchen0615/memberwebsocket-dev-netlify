@@ -49,7 +49,7 @@
       'memberName', 'memberProfileName', 'memberCode', 'memberTier', 'workHoursBadge',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
       'bookingDate', 'slotHint', 'slotGrid', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
-      'bookingList', 'bookingEmpty', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
+      'bookingList', 'bookingEmpty', 'bookingLinkedRecord', 'bookingLinkedRecordContent', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
       'useBookingBenefitsButton', 'skipBookingBenefitsButton', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus'
@@ -242,6 +242,10 @@
     state.historyRequest = null;
     state.historyLoadedDate = '';
     state.historyFailure = '';
+    if (els.bookingManagementStatus) {
+      els.bookingManagementStatus.textContent = '';
+      els.bookingManagementStatus.hidden = true;
+    }
   }
 
   // Fetch a single date after the member opens its record dialog. A fast date switch
@@ -396,17 +400,12 @@
   }
 
   function renderSettings() {
-    const settings = state.data.settings || {};
-    const hours = settings.workStartTime && settings.workEndTime
-      ? `${settings.workStartTime}–${settings.workEndTime}`
-      : '上班時間未設定';
-    const advanceDays = Number(settings.minAdvanceDays || 0);
-    const maxAdvanceDays = Number(settings.maxAdvanceDays || 0);
-    const labels = [hours];
-    if (settings.workStartTime && settings.workEndTime && settings.workEndTime < settings.workStartTime) labels.push('隔日結束');
-    if (advanceDays > 0) labels.push(`提前 ${advanceDays} 天`);
-    if (maxAdvanceDays > 0) labels.push(`可預約 ${maxAdvanceDays} 天內`);
-    els.workHoursBadge.textContent = labels.join(' · ');
+    const earliest = globalMinimumDate();
+    const latest = globalMaximumDate();
+    const format = window.BookingSystem.formatDate;
+    els.workHoursBadge.textContent = latest
+      ? earliest > latest ? '目前未開放預約' : `${format(earliest)} 至 ${format(latest)}`
+      : `${format(earliest)} 起`;
   }
 
   function renderServices() {
@@ -826,11 +825,11 @@
 
   function renderSlots(slots, previouslySelected, totalDuration) {
     els.slotGrid.replaceChildren();
-    const availableCount = slots.filter((slot) => slot.available).length;
-    const bufferMinutes = Number(state.data.settings?.slotBufferMinutes ?? 0);
+    const availableSlots = slots.filter((slot) => slot.available === true);
+    const availableCount = availableSlots.length;
     els.slotHint.textContent = slots.length
       ? availableCount
-        ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。${bufferMinutes > 0 ? `前後預留 ${bufferMinutes} 分鐘緩衝，過近時段不可選。` : '已被其他預約重疊的時間不可選。'}`
+        ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
         : '這一天目前沒有可容納完整服務時間的時段。'
       : '這一天沒有可預約時段。';
 
@@ -842,17 +841,15 @@
       els.slotHint.textContent = '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。';
     }
 
-    for (const slot of slots) {
+    for (const slot of availableSlots) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'slot-button';
       button.textContent = `${slot.startAt?.slice(0, 10) !== els.bookingDate.value ? '隔日 ' : ''}${slot.startTime}–${slot.endTime}${slot.endAt?.slice(0, 10) !== els.bookingDate.value ? '（隔日結束）' : ''}`;
-      button.disabled = !slot.available;
       button.setAttribute('aria-pressed', 'false');
-      if (!slot.available) button.title = bufferMinutes > 0 ? '此時段可能與其他預約或緩衝時間衝突，也可能已經過期' : '這段時間與其他預約重疊、已經過期或超出上班時間';
       button.addEventListener('click', () => selectSlot(button, slot));
       els.slotGrid.appendChild(button);
-      if (slot.available && slot.startTime === previouslySelected) selectSlot(button, slot);
+      if (slot.startTime === previouslySelected) selectSlot(button, slot);
     }
   }
 
@@ -1285,18 +1282,28 @@
     );
     const failed = Boolean(state.historyOpen && state.historyFailure);
     const busy = !failed && (awaitingHistory || Boolean(state.historyRequest));
-    const bookings = awaitingHistory ? [] : state.historyDate
+    const dayRecords = awaitingHistory ? [] : state.historyDate
       ? allBookings.filter(booking => booking.bookingDate === state.historyDate) : allBookings;
+    const bookings = dayRecords.filter(isActiveBooking);
+    const requestedBooking = new URLSearchParams(window.location.search).get('bookingId');
+    // Preserve the member's exact notification link without putting past or
+    // cancelled records back into the regular management list.
+    const linkedRecord = requestedBooking
+      ? dayRecords.find(booking => String(booking.bookingId) === requestedBooking && !isActiveBooking(booking))
+      : null;
     els.bookingList.replaceChildren();
+    els.bookingLinkedRecordContent?.replaceChildren();
+    if (els.bookingLinkedRecord) els.bookingLinkedRecord.hidden = !linkedRecord;
     els.bookingList.setAttribute('aria-busy', busy ? 'true' : 'false');
     els.bookingEmpty.classList.toggle('hidden', bookings.length > 0 || failed || busy);
     if (els.bookingHistoryState) els.bookingHistoryState.hidden = !busy && !failed;
     if (els.bookingHistoryStatus) els.bookingHistoryStatus.textContent = failed ? state.historyFailure : busy ? '正在載入當日預約紀錄…' : '';
     if (els.retryBookingHistoryButton) els.retryBookingHistoryButton.hidden = !failed;
 
-    for (const booking of bookings) {
+    for (const booking of linkedRecord ? [...bookings, linkedRecord] : bookings) {
       const item = document.createElement('article');
-      item.className = `booking-item member-booking-format-card status-${booking.status}`;
+      const statusKey = bookingDisplayStatus(booking);
+      item.className = `booking-item member-booking-format-card status-${statusKey}`;
       item.dataset.bookingId = String(booking.bookingId || '');
       item.dataset.bookingDate = String(booking.bookingDate || '');
       const hasParticipantDetails = Array.isArray(booking.participants) && booking.participants.length > 0;
@@ -1310,7 +1317,6 @@
         summaryRow('時間', `${booking.startAt?.slice(0, 10) || booking.bookingDate} ${booking.startTime}–${booking.endAt?.slice(0, 10) || booking.bookingDate} ${booking.endTime}`),
       );
 
-      const statusKey = bookingDisplayStatus(booking);
       const status = document.createElement('span');
       status.className = `status-badge status-${statusKey}`;
       status.textContent = STATUS_LABELS[statusKey] || statusKey;
@@ -1375,7 +1381,6 @@
         item.appendChild(adminNote);
       }
 
-      const requestedBooking = new URLSearchParams(window.location.search).get('bookingId');
       if (requestedBooking === String(booking.bookingId)) item.classList.add('booking-detail-target');
 
       if (canCancel(booking)) {
@@ -1411,7 +1416,8 @@
         }
       }
 
-      els.bookingList.appendChild(item);
+      if (booking === linkedRecord) els.bookingLinkedRecordContent?.appendChild(item);
+      else els.bookingList.appendChild(item);
     }
 
     if (!awaitingHistory && (!state.historyOpen || state.data?.historyMode !== 'by-date' || bookings.length > 0)) {
@@ -1462,6 +1468,11 @@
   function bookingDisplayStatus(booking) {
     const cancellationPending = Boolean(booking?.cancellationRequestedAt && !booking?.cancellationReviewedAt);
     return cancellationPending ? 'cancel_requested' : String(booking?.status || '');
+  }
+
+  function isActiveBooking(booking) {
+    const status = bookingDisplayStatus(booking);
+    return status === 'pending' || status === 'confirmed';
   }
 
   function onsiteEditMessage() {
@@ -1545,6 +1556,8 @@
 
   async function cancelBooking(booking, button) {
     if (!window.confirm(`確定取消 ${bookingDisplayTitle(booking)} ${booking.startAt?.slice(0, 10) || booking.bookingDate} ${booking.startTime}–${booking.endAt?.slice(0, 10) || booking.bookingDate} ${booking.endTime} 的預約嗎？`)) return;
+    const managementStatus = els.bookingManagementStatus;
+    if (managementStatus) { managementStatus.textContent = ''; managementStatus.hidden = true; }
     button.disabled = true;
     const originalLabel = button.textContent;
     const directMode = state.data.cancellationMode === 'direct';
@@ -1558,14 +1571,26 @@
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = [result.booking, ...(state.data.bookings || []).filter(item => item.bookingId !== result.booking.bookingId)];
       renderBookings();
-      showFormMessage(result.directCancelled === true
+      const message = result.directCancelled === true
         ? '預約已取消，原時段已釋出；取消通知將依商家櫃檯設定發送。'
-        : '已送出取消申請，等待管理端確認；確認前原預約時段仍會保留。', 'success');
+        : '已送出取消申請，等待管理端確認；確認前原預約時段仍會保留。';
+      showFormMessage(message, 'success');
+      if (managementStatus && state.historyDate === booking.bookingDate) {
+        managementStatus.className = 'form-message success';
+        managementStatus.textContent = message;
+        managementStatus.hidden = false;
+      }
       if (selectedItems().length && els.bookingDate.value === booking.bookingDate) await loadSlots();
     } catch (error) {
       button.disabled = false;
       button.textContent = originalLabel;
-      showFormMessage(error?.message || '目前無法取消預約。', 'error');
+      const message = error?.message || '目前無法取消預約。';
+      showFormMessage(message, 'error');
+      if (managementStatus && state.historyDate === booking.bookingDate) {
+        managementStatus.className = 'form-message error';
+        managementStatus.textContent = message;
+        managementStatus.hidden = false;
+      }
     } finally { finishFeedback?.(); }
   }
 
