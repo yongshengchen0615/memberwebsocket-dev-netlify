@@ -1002,7 +1002,8 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   assertOriginalBookingOnlineEditable(original.data, settings);
   if (settings.technician_hours_enabled === true && (!("party_size" in original.data) || Number(original.data.party_size) !== 1
-      || original.data.service_recipient_member_id || original.data.contact_source !== "member")) {
+      || !("service_recipient_member_id" in original.data) || original.data.service_recipient_member_id
+      || !("contact_source" in original.data) || original.data.contact_source !== "member")) {
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約請從多人／好友預約頁面修改。");
   }
   const items = await normalizeRequestedItems(supabase, body);
