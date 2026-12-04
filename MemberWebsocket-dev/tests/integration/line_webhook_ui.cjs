@@ -10,12 +10,13 @@ test('AC-601: approved LINE settings have no Webhook diagnostic controls or auto
  const dom=new JSDOM('<nav id="businessLineFeatureNav"></nav><div id="businessLineFeatureContent"></div>',{url:'https://fixture.test/admin/?business=synthetic',runScripts:'outside-only'}),w=dom.window,calls=[];
  try{
   w.AbortSignal=AbortSignal;w.MemberAdminSession={get:()=>({config:{business:'synthetic',supabaseFunctionUrl:'https://fixture.test/functions/v1/api'},idToken:'synthetic'})};
-  w.fetch=async(_url,options)=>{const action=JSON.parse(options.body).action;calls.push(action);return{ok:true,json:async()=>({ok:true,data:{application:{status:'approved'},tenant:{slug:'synthetic',version:1,features:{booking:true},line:{},moduleLine:{}}}})};};
+  w.fetch=async(_url,options)=>{const action=JSON.parse(options.body).action;calls.push(action);return{ok:true,json:async()=>({ok:true,data:{owner:true,permissions:{memberLineSettings:true},tenant:{slug:'synthetic',status:'active',version:1,features:{booking:true},line:{},moduleLine:{}}}})};};
   w.eval(script);await w.BusinessLineSettings.apply({features:{booking:true}});
   assertNoDiagnostics(w.document);
   const form=w.document.querySelector('#businessLine-booking');assert.ok(form,'booking LIFF form must remain');
   form.elements.bookingLiffId.value='2010787602-synthetic';form.elements.bookingLiffId.dispatchEvent(new w.Event('input',{bubbles:true}));
   assertNoDiagnostics(w.document);
+  assert.deepEqual(calls,['platform.settings.access']);
   assert.equal(calls.some(action=>action.startsWith('platform.webhook.')),false,'frontend must not call removed diagnostic actions');
  }finally{w.close();}
 });
@@ -31,6 +32,7 @@ test('AC-602: real platform handler and SQL keep merchant LINE configuration ava
   assert.equal(w.document.querySelector('#businessLineSharedForm'),null,'root-only shared administrator Login must not render');
   assert.ok(w.document.querySelector('#notification-booking-member'),'member notification settings must remain');
   assert.equal(h.provider.length,0,'rendering LINE settings must not contact the LINE provider');
+  assert.deepEqual(calls,['platform.settings.access']);
   assert.equal(calls.some(action=>action.startsWith('platform.webhook.')),false);
  }finally{dom?.window.close();await h.db.close();}
 });

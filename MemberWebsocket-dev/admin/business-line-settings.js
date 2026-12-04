@@ -663,10 +663,19 @@
       const result = await request('platform.settings.access');
       if (!result.tenant || result.tenant.slug !== business || result.tenant.status!=='active' || result.tenant.expired)
         throw Object.assign(Error('此商家的 LINE 設定權限尚未開放。'),{code:'BUSINESS_FORBIDDEN'});
+      const wasOwner=Boolean(tenant)&&settingsApproved&&!delegated;
+      const priorVersion=Number(tenant?.version),serverVersion=Number(result.tenant.version);
+      const newer=Number.isSafeInteger(serverVersion)&&serverVersion>priorVersion;
       settingsApproved=result.permissions?.memberLineSettings===true;
       delegated=result.owner===false;
-      tenant={...result.tenant,settingsPermissions:result.permissions};
-      grants=settingsApproved?{...tenant.features}:{};
+      const enabled=settingsApproved?{...result.tenant.features}:{};
+      // An owner’s known tenant feature revocation must not be undone by an
+      // older settings response. The delegated role has its own independent
+      // ACL; never intersect it with the operator’s operational subset.
+      grants=wasOwner&&!delegated&&!newer
+        ?Object.fromEntries(Object.entries(enabled).map(([key,value])=>[key,value===true&&grants[key]===true]))
+        :enabled;
+      tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
       if(!adapter){
         window.BusinessWorkspace?.setLineSettingsAccess?.(business,
           settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));
@@ -698,9 +707,19 @@
   }
   function apply(data) {
     if(tenant && data.business?.slug && data.business.slug!==tenant.slug)clear();
-    // Operational grants and configuration grants are separate, especially
-    // for invited admins. Async settings access must not mutate workspace grants.
+    // Operational grants and configuration grants are separate for invited
+    // admins. For the owner only, runtime exposes the tenant’s own enabled
+    // features: apply revocations immediately, but never grant from this path.
     if(!tenant&&!adapter)return load();
+    const scope=data.business?.slug||window.MemberAdminSession?.get()?.config.business;
+    if(!adapter&&!delegated&&settingsApproved&&scope===tenant?.slug&&data.features){
+      const tightened=Object.fromEntries(Object.entries(grants)
+        .map(([key,value])=>[key,value===true&&data.features[key]===true]));
+      if(JSON.stringify(tightened)!==JSON.stringify(grants)){
+        grants=tightened;render();
+        window.BusinessWorkspace?.setLineSettingsAccess?.(scope,Object.keys(modules).some(key=>grants[key]===true));
+      }
+    }
   }
   window.addEventListener('member-admin-ready', () => void load());
   // Legacy /admin/ has no merchant-side heartbeat. Revalidate on resumed use
