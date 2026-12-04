@@ -96,7 +96,7 @@
       <section id="bookingOverviewCalendarWorkspace" class="admin-calendar" aria-labelledby="bookingOverviewCalendarMonthTitle">
         <div class="admin-calendar-toolbar">
           <button id="bookingOverviewCalendarPreviousMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆上一個月">‹</button>
-          <div><h3 id="bookingOverviewCalendarMonthTitle">預約日曆</h3><p id="bookingOverviewCalendarSummary" class="booking-calendar-summary">僅顯示預約；點選預約可直接前往處理。</p><button id="bookingOverviewCalendarTodayButton" class="text-button admin-calendar-today-button" type="button">回到本月</button></div>
+          <div><h3 id="bookingOverviewCalendarMonthTitle">預約日曆</h3><p id="bookingOverviewCalendarSummary" class="booking-calendar-summary">顯示預約與已配對的主要技師休假。</p><button id="bookingOverviewCalendarTodayButton" class="text-button admin-calendar-today-button" type="button">回到本月</button></div>
           <button id="bookingOverviewCalendarNextMonthButton" class="admin-calendar-month-button" type="button" aria-label="預約日曆下一個月">›</button>
         </div>
         <div class="admin-calendar-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
@@ -106,7 +106,6 @@
       <details id="bookingStoreHolidays" class="booking-store-holidays" data-business-requires="calendar">
         <summary>商家休假日設定</summary>
         <p>下方是目前所選月份的商家休假日，不列入預約日曆。</p>
-        <button id="bookingStoreHolidayCreate" type="button" class="text-button">＋ 新增商家休假日</button>
         <div id="bookingStoreHolidayList"></div>
       </details>
 
@@ -573,9 +572,12 @@
   }
 
   function activateBookingPanel() {
+    if (els.bookingTab.disabled || els.bookingTab.hidden) return;
     PRIMARY_TAB_IDS.forEach((id) => document.getElementById(id)?.setAttribute('aria-selected', 'false'));
     PRIMARY_PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.add('hidden'));
     els.bookingTab.setAttribute('aria-selected', 'true');
+    // Shared navigation also sets the hidden attribute when switching panels.
+    els.bookingPanel.hidden = false;
     els.bookingPanel.classList.remove('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     if (window.BusinessWorkspace?.allows('booking') === false) return; // Calendar-only tenant: holidays only, no booking API calls.
@@ -586,6 +588,7 @@
   function deactivateBookingPanel() {
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
+    window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
   }
 
   async function context() {
@@ -728,13 +731,13 @@
   const groupDetailsRequest = (action, payload = {}) => requestFunction('booking-group-details-api', action, payload, false);
   const resourceRequest = (action, payload = {}) => requestFunction('booking-group-api', action, payload, false);
   window.MemberAdminBookingTechnicianLeave = Object.freeze({
-    async load({ business, startDate, endDate }) {
+    async load({ business, startDate, endDate, scope }) {
       if (window.BusinessWorkspace?.allows?.('booking') === false) throw clientError('FEATURE_DISABLED', '預約功能未開啟。');
       const session = await window.MemberAdminSession?.wait?.();
       if (!business || business !== session?.config?.business ||
           (window.BusinessContext?.slug && business !== window.BusinessContext.slug))
         throw clientError('BUSINESS_FORBIDDEN', '已切換商家，請重新載入。');
-      return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate });
+      return manageRequest('admin.booking.technician-leave.calendar', { business, startDate, endDate, ...(scope === 'primary' ? {scope} : {}) });
     },
   });
   function clientError(code, message) { const error = new Error(message); error.code = code; return error; }

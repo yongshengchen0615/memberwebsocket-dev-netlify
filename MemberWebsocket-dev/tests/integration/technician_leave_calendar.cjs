@@ -95,3 +95,46 @@ test('date-card names require an active approved pairing, overlapping work and n
   assert.equal(result.rows[0].allowed,false);
  }finally{await db.close();}
 });
+
+test('booking calendar returns only the approved pairing of the configured primary on the authorized merchant',async()=>{
+ const db=new PGlite();
+ const tenant='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+ const s='business_'+tenant.replaceAll('-','');
+ const first='33333333-3333-4333-8333-333333333331',second='33333333-3333-4333-8333-333333333332';
+ const get=async(id=tenant)=>(await db.query("select platform_admin_booking_primary_technician_leave_calendar($1,'2030-01-04','2030-01-06') as l",[id])).rows[0].l;
+ try {
+  await db.exec(`create role anon;create role authenticated;create role service_role;
+   create schema platform_private;create schema ${s};
+   create table platform_private.tenants(id uuid,runtime_schema text,status text,expires_at timestamptz,owner_line_user_id text,features jsonb);
+   create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz,reason text);
+   create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text);
+   create table ${s}.booking_technicians(id uuid,name text,sort_order int,removed_at timestamptz);
+   create table ${s}.booking_settings(id int,primary_technician_id uuid,require_primary_technician boolean);
+   insert into platform_private.tenants values
+     ('${tenant}','${s}','active',null,'owner','{"booking":true}'),
+     ('${other}','${s}','active',null,'owner','{"booking":true}');
+   insert into platform_private.admin_qualifications values('owner','approved');
+   insert into ${s}.booking_technicians values('${first}','主要技師',1,null),('${second}','其他技師',2,null);
+   insert into ${s}.booking_settings values (1,'${first}',false);
+   insert into platform_private.technician_applications values ('${tenant}','${first}','approved'),('${tenant}','${second}','approved'),('${other}','${first}','approved');
+   insert into platform_private.technician_vacations values
+     ('${tenant}','${first}','2030-01-03','2030-01-04',null,'private'),
+     ('${tenant}','${first}','2030-01-05','2030-01-05','2030-01-01','retired'),
+     ('${tenant}','${second}','2030-01-06','2030-01-06',null,'other tech'),
+     ('${other}','${first}','2030-01-06','2030-01-06',null,'other shop');
+  `);
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261204203500_booking_primary_technician_calendar.sql'),'utf8'));
+  assert.deepEqual(await get(),[{technicianId:first,displayName:'主要技師',startDate:'2030-01-03',endDate:'2030-01-04'}]);
+  assert.deepEqual(await get(other),[]);
+  await db.exec(`update platform_private.technician_applications set status='pending' where tenant_id='${tenant}' and technician_id='${first}'`);
+  assert.deepEqual(await get(),[]);
+  await db.exec(`update ${s}.booking_settings set primary_technician_id='${second}'`);
+  assert.equal((await get())[0].displayName,'其他技師');
+  await db.exec(`update platform_private.technician_applications set technician_id=null where tenant_id='${tenant}' and technician_id='${second}'`);
+  assert.deepEqual(await get(),[]);
+  await db.exec(`update ${s}.booking_settings set primary_technician_id=null`);
+  assert.deepEqual(await get(),[]);
+  assert.equal((await db.query("select has_function_privilege('authenticated','public.platform_admin_booking_primary_technician_leave_calendar(uuid,date,date)','execute') as v")).rows[0].v,false);
+ }finally{await db.close();}
+});

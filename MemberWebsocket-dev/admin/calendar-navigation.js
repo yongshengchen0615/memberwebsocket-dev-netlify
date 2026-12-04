@@ -160,8 +160,8 @@
     ui.menu.id = grid.id + 'CreateMenu';
     ui.menu.hidden = true;
     ui.menu.setAttribute('data-calendar-create-menu', '');
-    const action = scope === 'booking' ? 'holiday' : scope;
-    const create = button(scope === 'booking' ? '設定休假日' : '新增' + labels[scope], 'data-calendar-create');
+    const action = scope;
+    const create = button('新增' + labels[scope], 'data-calendar-create');
     create.setAttribute('data-calendar-create', action);
     ui.menu.append(create);
     ui.add = button('', 'data-calendar-add', labels[scope] + '新增選單');
@@ -170,7 +170,7 @@
     ui.add.setAttribute('aria-expanded', 'false');
     ui.add.setAttribute('aria-controls', ui.menu.id);
     createArea.append(ui.menu, ui.add);
-    if (scope !== 'technician') toolbar.prepend(createArea);
+    if (scope === 'activity' || scope === 'ticket') toolbar.prepend(createArea);
 
     ui.monthPicker.addEventListener('change', () => selectMonth(ui, ui.monthPicker.value + '-01'));
     workspace.addEventListener('click', event => {
@@ -391,13 +391,13 @@
       content.push(section);
     }
     const leavesByTechnician = new Map();
-    for (const leave of ui.scope === 'technician' ? (ui.options.technicianLeaves || []) : []) {
+    for (const leave of (ui.scope === 'technician' || ui.scope === 'booking') ? (ui.options.technicianLeaves || []) : []) {
       if (occursOn(leave, ui.date) && !leavesByTechnician.has(leave.technicianId))
         leavesByTechnician.set(leave.technicianId, leave);
     }
     if (leavesByTechnician.size) {
       const section = node('div', 'calendar-all-day calendar-technician-leave-day');
-      section.append(node('span', 'calendar-time-label', '技師休假'));
+      section.append(node('span', 'calendar-time-label', ui.scope === 'booking' ? '主要技師休假' : '技師休假'));
       const entries = node('ul', 'calendar-technician-leave-names');
       for (const leave of leavesByTechnician.values()) entries.append(node('li', '', leave.displayName));
       section.append(entries);

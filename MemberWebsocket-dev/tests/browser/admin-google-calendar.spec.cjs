@@ -13,7 +13,7 @@ async function open(page, info) {
   await expect(page.locator('#adminView')).toBeVisible();
 }
 
-test('Google AC-005: unavailable navigation asset preserves admin startup and all three original editors', async ({ page }, info) => {
+test('Google AC-005: unavailable navigation asset preserves admin startup and activity and ticket editors and read-only booking calendar', async ({ page }, info) => {
   await page.clock.setFixedTime(new Date('2026-11-30T04:00:00Z'));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -32,10 +32,13 @@ test('Google AC-005: unavailable navigation asset preserves admin startup and al
     await date.click();
     const ticket = tab === 'eventsTab';
     const modal = page.locator(ticket?'#eventTicketEditorModal':'#calendarEditorModal');
-    await expect(modal).toBeVisible();
-    await expect(page.locator(ticket?'#eventTicketStartsOn':'#calendarItemStartsOn')).toHaveValue(value);
-    if (!ticket) await expect(page.locator('#calendarItemType')).toHaveValue(tab === 'bookingTab'?'holiday':'event');
-    await modal.locator('.editor-modal-close').click();
+    if (tab === 'bookingTab') await expect(modal).toBeHidden();
+    else {
+      await expect(modal).toBeVisible();
+      await expect(page.locator(ticket?'#eventTicketStartsOn':'#calendarItemStartsOn')).toHaveValue(value);
+      if (!ticket) await expect(page.locator('#calendarItemType')).toHaveValue('event');
+      await modal.locator('.editor-modal-close').click();
+    }
     const workspace = page.locator(selector);
     if (tab !== 'bookingTab') {
       const cell = workspace.locator('.admin-calendar-day[data-'+attr+'="2026-11-30"]');

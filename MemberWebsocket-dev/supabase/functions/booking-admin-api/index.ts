@@ -641,12 +641,14 @@ async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Pr
   // The business-runtime client binds the verified tenant to the service RPC.
   // The legacy unscoped admin has no merchant technician portal.
   if (!body.business) return { technicianLeaves: [] };
-  const result = await supabase.rpc('platform_admin_booking_technician_leave_calendar', {
-    p_start_date: startDate, p_end_date: endDate,
-  });
+  const primaryOnly = body.scope === 'primary';
+  const range = { p_start_date: startDate, p_end_date: endDate };
+  const result = await supabase.rpc(primaryOnly
+    ? 'platform_admin_booking_primary_technician_leave_calendar'
+    : 'platform_admin_booking_technician_leave_calendar', range);
   if (result.error || !Array.isArray(result.data))
     throw new ApiError(503, 'TECHNICIAN_LEAVE_CALENDAR_UNAVAILABLE', '暫時無法載入技師休假標記。');
-  return { technicianLeaves: result.data.map(row => ({
+  return { ...(primaryOnly ? {scope: 'primary'} : {}), technicianLeaves: result.data.map(row => ({
     technicianId: String(row?.technicianId || ''),
     displayName: String(row?.displayName || '').slice(0, 120),
     startDate: String(row?.startDate || ''),

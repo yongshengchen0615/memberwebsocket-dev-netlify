@@ -15,7 +15,7 @@ test('admin technician leave calendar is a booking-only, scoped and bounded read
  assert.match(leave,/end - start > 365 \* 86_400_000/);
  assert.match(leave,/date\.toISOString\(\)\.slice\(0, 10\) === text/);
  assert.match(leave,/if \(!body\.business\) return \{ technicianLeaves: \[\] \}/);
- assert.match(leave,/supabase\.rpc\('platform_admin_booking_technician_leave_calendar', \{\s*p_start_date: startDate, p_end_date: endDate,\s*\}\)/);
+ assert.match(leave,/supabase\.rpc\(primaryOnly[\s\S]*platform_admin_booking_primary_technician_leave_calendar[\s\S]*platform_admin_booking_technician_leave_calendar/);
  assert.doesNotMatch(leave,/p_tenant_id|reason|lineUserId|recipient/i);
  const router=source('supabase/functions/_shared/business-runtime.ts');
  assert.match(router,/calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar'/);
@@ -27,10 +27,12 @@ test('technician leave is a separate read-only calendar; booking rows stay indep
  assert.match(app,/technicianLeaveCalendarRequest === stateRequest && state\.idToken === token && state\.config\?\.business === business/);
  assert.match(app,/if \(existing && \(!reload \|\| existing\.status === 'loading'\)\)/);
  assert.match(app,/if \(target\.closest\('\[data-calendar-technician-leave\]'\)\) return;/);
- assert.match(navigation,/ui\.scope === 'technician' \? \(ui\.options\.technicianLeaves \|\| \[\]\) : \[\]/);
+ assert.match(navigation,/ui\.scope === 'technician' \|\| ui\.scope === 'booking'/);
  assert.match(app,/allowsTechnicianCalendar\?\.\(business\) === true/);
- const booking = app.slice(app.indexOf('  function renderBookingOverviewCalendar()'),app.indexOf('  function renderBookingStoreHolidays('));
- assert.doesNotMatch(booking,/technicianLeave|state\.calendarItems/);
- assert.match(navigation,/if \(scope !== 'technician'\) toolbar\.prepend\(createArea\)/);
+ const booking = app.slice(app.indexOf('  function renderBookingOverviewCalendar('),app.indexOf('  function renderBookingStoreHolidays('));
+ assert.match(booking,/technicianLeaves: primaryLeaveCalendarRows/);
+ assert.match(app,/data\?\.scope === 'primary'/);
+ assert.doesNotMatch(app,/bookingStoreHolidayCreate|openCalendarDateEditor\(date, bookingDate/);
+ assert.match(navigation,/if \(scope === 'activity' \|\| scope === 'ticket'\) toolbar\.prepend\(createArea\)/);
  assert.match(navigation,/entries\.append\(node\('li', '', leave\.displayName\)\)/);
 });
