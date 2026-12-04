@@ -758,6 +758,26 @@ html[data-frontdesk-page] .frontdesk-settings-tab:focus-visible {
   outline: 3px solid var(--theme-focus-ring, #b64f39);
   outline-offset: 2px;
 }
+@media (max-width: 760px) {
+  html[data-frontdesk-page] .frontdesk-settings-tabs {
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 6px 9px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-border-strong) transparent;
+  }
+  html[data-frontdesk-page] .frontdesk-settings-tabs > .frontdesk-settings-tab {
+    flex: 0 0 auto;
+    padding-inline: 14px;
+    white-space: nowrap;
+  }
+}
 html[data-frontdesk-page] .frontdesk-history-panel {
   grid-area: content;
   display: grid;

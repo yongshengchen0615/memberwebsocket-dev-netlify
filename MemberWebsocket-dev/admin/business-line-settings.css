@@ -50,7 +50,23 @@ html[data-workspace="merchant"]:not([data-theme]){
 .business-line-feature-nav button[aria-selected="true"]{background:var(--theme-positive);color:var(--theme-bg);border-color:var(--theme-positive)}
 .business-line-feature-nav button:focus-visible,.business-line-settings :is(input,select,button):focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}
 #businessLineFeatureContent > [hidden],#lineSettingsPanel[hidden]{display:none!important}
-@media(max-width:650px){.business-line-feature-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width: 760px) {
+  .business-line-feature-nav {
+    display:flex;
+    flex-wrap:nowrap;
+    min-width:0;
+    max-width:100%;
+    box-sizing:border-box;
+    overflow-x:auto;
+    overflow-y:hidden;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+    padding:6px 6px 9px;
+    scrollbar-width:thin;
+    scrollbar-color:var(--theme-border-strong) transparent;
+  }
+  .business-line-feature-nav > button { flex:0 0 auto; white-space:nowrap; }
+}
 
 /* Shared merchant Login identity is always readable, independent of feature tabs. */
 .business-line-shared{border-inline-start:4px solid var(--theme-positive)}
