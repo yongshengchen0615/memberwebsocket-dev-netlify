@@ -617,3 +617,8 @@
   .booking-admin-technician-modal-actions { grid-template-columns: minmax(0, 1fr); }
 }
 
+
+.booking-admin-technician-lifecycle{grid-column:1/-1;min-width:0}
+.booking-admin-technician-lifecycle div:not([hidden]){padding:.5rem 0}
+.booking-admin-technician-lifecycle p{margin:.25rem 0 .5rem}
+.booking-admin-technician-lifecycle button+button{margin-inline-start:.5rem}
