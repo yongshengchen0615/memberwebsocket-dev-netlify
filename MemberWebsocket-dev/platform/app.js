@@ -220,59 +220,90 @@
     feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
     const list=document.createElement('div');list.id='merchantOperatorReviewList';
     list.className='merchant-operator-person-list';
-    const settingsPanel=document.createElement('section');settingsPanel.className='merchant-operator-group';
-    const settingsHeading=document.createElement('h3');settingsHeading.textContent='獨立設定權限';
-    const settingsHelp=document.createElement('p');settingsHelp.className='hint';
-    settingsHelp.textContent='會員端 LINE 設定與用戶端網頁抬頭分開授權。管理員登入與管理通知通道仍由總管理員設定。';
-    const settingsRows=document.createElement('div');settingsRows.dataset.merchantSettingsGrants='true';
-    settingsPanel.append(settingsHeading,settingsHelp,settingsRows);
-    body.append(tip,controls,counts,feedback,settingsPanel,list);
+    const settingsFeedback=document.createElement('p');settingsFeedback.className='hint';
+    settingsFeedback.setAttribute('role','status');
+    body.append(tip,controls,counts,feedback,settingsFeedback,list);
     panel.append(header,body);
     el('platformWorkspace')?.append(panel);
-    let busy=false,operators=[],selectedTenantId='';
+    let busy=false,operators=[],selectedTenantId='',selectedOwnerId='';
     const pendingPurges=new Map();
     let settingsEpoch=0;
+    const settingsForms=new Map(),settingsMounts=new Map();
+    const permissionHeading='此管理員獨立功能權限';
+    function createPermissionGroup(){
+      const group=document.createElement('div');group.setAttribute('role','group');
+      group.setAttribute('aria-label',permissionHeading);
+      const heading=document.createElement('p');heading.className='merchant-operator-feature-heading';
+      heading.textContent=permissionHeading;group.append(heading);
+      return group;
+    }
+    function mountSettings(group,lineUserId,accessVersion){
+      const host=document.createElement('div');host.hidden=true;
+      settingsMounts.set(lineUserId,{host,accessVersion});group.append(host);
+    }
+    function syncSettingsForms(){
+      for(const [lineUserId,{host,accessVersion}] of settingsMounts){
+        const entry=settingsForms.get(lineUserId);
+        const form=entry?.accessVersion===accessVersion?entry.form:null;
+        if(host.firstChild!==form)host.replaceChildren(...(form?[form]:[]));
+        host.hidden=!form;
+      }
+    }
+    function createSettingsForm(item,tenantId,current){
+      const fields=document.createElement('fieldset');fields.className='merchant-operator-settings';
+      const legend=document.createElement('legend');legend.textContent='設定權限';fields.append(legend);
+      const choices=document.createElement('div');choices.className='features merchant-operator-settings-choices';
+      const inputs={};
+      for(const [key,label] of [['memberLineSettings','會員端 LINE 設定與測試'],['clientPageTitle','用戶端網頁抬頭']]){
+        const wrap=document.createElement('label'),input=document.createElement('input');
+        input.type='checkbox';input.name=key;input.checked=item.grants?.[key]===true;
+        inputs[key]=input;wrap.append(input,document.createTextNode(label));choices.append(wrap);
+      }
+      const save=document.createElement('button');save.type='button';save.className='secondary';
+      save.textContent='儲存設定權限';
+      const status=document.createElement('p');status.className='merchant-operator-action-note';status.setAttribute('role','status');
+      fields.append(choices,save,status);
+      save.addEventListener('click',async()=>{
+        if(!current()||busy||!fields.isConnected)return;
+        busy=true;fields.disabled=true;
+        status.textContent='正在儲存設定權限…';
+        try{
+          const answer=await request('platform.root.merchant-settings.save',{tenantId,targetLineUserId:item.lineUserId,
+            expectedVersion:item.grants.version,accessVersion:item.accessVersion,memberLineSettings:inputs.memberLineSettings.checked,
+            clientPageTitle:inputs.clientPageTitle.checked});
+          if(!current())return;
+          item.grants=answer.grants;
+          status.textContent='設定權限已儲存。';
+        }catch(error){
+          if(!current())return;
+          if(error.status===409){
+            await refresh(true);
+            if(panel.open&&selectedTenantId===tenantId)feedback.textContent='權限版本有變，請核對最新權限。';
+          }else status.textContent=error.message||'無法儲存設定權限。';
+        }finally{busy=false;fields.disabled=false;}
+      });
+      return fields;
+    }
+    function clearSettingsForms(){
+      settingsEpoch++;settingsForms.clear();syncSettingsForms();
+      settingsFeedback.textContent='';
+    }
     async function refreshSettingsGrants(tenantId){
-      const epoch=++settingsEpoch;
+      clearSettingsForms();
       if(!tenantId||!panel.open||!state.idToken)return;
-      settingsRows.textContent='正在讀取設定權限…';
-      const current=()=>state.idToken&&panel.open&&selectedTenantId===tenantId&&settingsEpoch===epoch;
+      const epoch=settingsEpoch,token=state.idToken;
+      const current=()=>state.idToken===token&&panel.open&&selectedTenantId===tenantId&&settingsEpoch===epoch;
+      settingsFeedback.textContent='正在讀取設定權限…';
       try{
         const result=await request('platform.root.merchant-settings.list',{tenantId});
         if(!current())return;
-        settingsRows.replaceChildren();
-        if(!result?.administrators?.length){settingsRows.textContent='沒有可設定的商家管理員。';return;}
-        for(const item of result.administrators){
-          const fields=document.createElement('fieldset');
-          const name=document.createElement('legend');
-          name.textContent=item.displayName+' · 識別末四碼 '+String(item.lineUserId||'').slice(-4);fields.append(name);
-          const inputs={};
-          for(const [key,label] of [['memberLineSettings','會員端 LINE 設定與測試'],['clientPageTitle','用戶端網頁抬頭']]){
-            const wrap=document.createElement('label'),input=document.createElement('input');
-            input.type='checkbox';input.name=key;input.checked=item.grants?.[key]===true;
-            inputs[key]=input;wrap.append(input,document.createTextNode(label));fields.append(wrap);
-          }
-          const save=document.createElement('button');save.type='button';save.textContent='儲存設定權限';
-          const status=document.createElement('p');status.setAttribute('role','status');
-          fields.append(save,status);settingsRows.append(fields);
-          save.addEventListener('click',async()=>{
-            if(!current()||busy)return;
-            busy=true;fields.disabled=true;
-            try{
-              const answer=await request('platform.root.merchant-settings.save',{tenantId,targetLineUserId:item.lineUserId,
-                expectedVersion:item.grants.version,accessVersion:item.accessVersion,memberLineSettings:inputs.memberLineSettings.checked,
-                clientPageTitle:inputs.clientPageTitle.checked});
-              if(!current())return;
-              item.grants=answer.grants;
-              status.textContent='設定權限已儲存。';
-            }catch(error){
-              if(!current())return;
-              if(error.status===409){await refreshSettingsGrants(tenantId);feedback.textContent='權限版本有變，請核對最新權限。';}
-              else status.textContent=error.message||'無法儲存設定權限。';
-            }finally{busy=false;fields.disabled=false;}
-          });
+        const administrators=Array.isArray(result?.administrators)?result.administrators:[];
+        for(const item of administrators){
+          settingsForms.set(item.lineUserId,{form:createSettingsForm(item,tenantId,current),accessVersion:item.accessVersion});
         }
-      }catch(error){if(current())settingsRows.textContent=error.message||'無法讀取設定權限。';}
+        syncSettingsForms();
+        settingsFeedback.textContent='';
+      }catch(error){if(current())settingsFeedback.textContent=error.message||'無法讀取設定權限。';}
     }
     function updateTenantButtons(){
       for(const button of el('tenantList')?.querySelectorAll('[data-merchant-operator-open]')||[]){
@@ -284,7 +315,7 @@
       }
     }
     function render(){
-      list.replaceChildren();
+      list.replaceChildren();settingsMounts.clear();
       if(!selectedTenantId)return;
       const mine=operators.filter(item=>item.tenantId===selectedTenantId);
       counts.textContent='待審核 '+mine.filter(o=>o.status==='pending').length
@@ -292,13 +323,26 @@
         +' · 已停權 '+mine.filter(o=>o.status==='suspended').length
         +' · 已移除 '+mine.filter(o=>o.status==='removed').length;
       const rows=mine.filter(item=>filter.value==='all'||(filter.value==='current'?item.status!=='removed':item.status===filter.value));
-      if(!rows.length){
+      const showOwner=selectedOwnerId&&['all','current','active'].includes(filter.value);
+      if(!rows.length&&!showOwner){
         const empty=document.createElement('p');empty.className='merchant-operator-empty';
         empty.textContent=mine.length===0?'此商家目前沒有一般管理員申請紀錄。':'此商家在所選狀態下沒有管理員。';
         list.append(empty);return;
       }
       const section=document.createElement('section');section.dataset.merchantOperatorTenant=selectedTenantId;
       section.className='merchant-operator-group';list.append(section);
+      if(showOwner&&!rows.some(item=>item.lineUserId===selectedOwnerId)){
+        const card=document.createElement('details');card.className='merchant-operator-person';
+        card.dataset.merchantOwnerLineUserId=selectedOwnerId;
+        const summary=document.createElement('summary');
+        const identity=document.createElement('span');identity.className='merchant-operator-identity';
+        const person=document.createElement('strong');person.textContent='原申請商家管理員';
+        const id=document.createElement('small');id.textContent='識別末四碼 '+selectedOwnerId.slice(-4);
+        identity.append(person,id);summary.append(identity);
+        const content=document.createElement('div');content.className='merchant-operator-person-body';
+        const permissions=createPermissionGroup();mountSettings(permissions,selectedOwnerId,0);content.append(permissions);
+        card.append(summary,content);section.append(card);
+      }
       // The composite merchant + LINE user is authoritative; never review by display name.
       for(const item of rows){
         const card=document.createElement('details');card.className='merchant-operator-person';
@@ -317,8 +361,7 @@
         const requested=document.createElement('p');requested.className='hint';
         requested.textContent='申請：'+(item.requestedAt?new Date(item.requestedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—')
           +' · 審核：'+(item.approvedAt?new Date(item.approvedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—');
-        const grantsHint=document.createElement('p');grantsHint.className='merchant-operator-feature-heading';
-        grantsHint.textContent='此管理員獨立功能權限';
+        const permissions=createPermissionGroup();
         const features=document.createElement('div');features.className='features merchant-operator-features';
         features.dataset.operatorGrantOwner=item.lineUserId;
         for(const [key,label] of Object.entries(featureLabels)){
@@ -353,6 +396,7 @@
             if(result?.status!=='removed')throw uncertainError();
             pendingPurges.delete(key);
             operators=operators.filter(row=>row.tenantId!==item.tenantId||row.lineUserId!==item.lineUserId);
+            if(item.lineUserId!==selectedOwnerId)settingsForms.delete(item.lineUserId);
             render();updateTenantButtons();
             feedback.textContent='已永久移除此商家的管理員資料。';
           }catch(error){
@@ -402,9 +446,16 @@
           actions.append(removed);
         }
         actions.append(remove);
-        content.append(requested,grantsHint,features,actions,note);
+        permissions.append(features);
+        if(item.lineUserId===selectedOwnerId){
+          if(showOwner)mountSettings(permissions,item.lineUserId,0);
+        }else if(item.status==='active'&&item.role==='operator_admin'){
+          mountSettings(permissions,item.lineUserId,item.version);
+        }
+        content.append(requested,permissions,actions,note);
         card.append(summary,content);section.append(card);
       }
+      syncSettingsForms();
     }
     async function refresh(force=false){
       if((busy&&!force)||!state.idToken)return;
@@ -414,14 +465,15 @@
         if(!state.idToken){operators=[];list.replaceChildren();return;}
         operators=Array.isArray(result.operators)?result.operators:[];
         updateTenantButtons();
-        if(panel.open){render();void refreshSettingsGrants(selectedTenantId);}
+        if(panel.open){clearSettingsForms();render();void refreshSettingsGrants(selectedTenantId);}
         feedback.textContent='已更新管理員名單。';
       }catch(error){feedback.textContent=error.message||'無法讀取一般管理員審核紀錄。';}
       finally{busy=false;reload.disabled=false;}
     }
     openMerchantOperatorReview=tenant=>{
       if(!state.idToken||!tenant?.id||panel.open)return;
-      selectedTenantId=tenant.id;
+      selectedTenantId=tenant.id;selectedOwnerId=tenant.ownerLineUserId||'';
+      clearSettingsForms();
       merchantName.textContent=tenant.name+' · 僅管理此商家的申請與權限';
       filter.value='current';
       feedback.textContent='';
@@ -431,7 +483,7 @@
     };
     close.addEventListener('click',()=>{if(!busy)panel.close();});
     panel.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-    panel.addEventListener('close',()=>{selectedTenantId='';feedback.textContent='';});
+    panel.addEventListener('close',()=>{if(panel.open)return;selectedTenantId='';selectedOwnerId='';clearSettingsForms();feedback.textContent='';});
     filter.addEventListener('change',render);
     reload.addEventListener('click',()=>void refresh());
     refreshMerchantOperatorReview=refresh;
