@@ -94,7 +94,7 @@ test('TECH-BATCH-001 only verified scope and validated distinct dates enter one 
     dates:['2030-03-02','2030-02-02'],reason:'  休假  ',technicianId:techId,tenantId:'forged',actor:'forged'
   }))).status,200);
   assert.deepEqual(writes,[{p_actor:lineUserId,p_tenant_id:tenantId,p_channel_id:context.loginChannelId,
-    p_issued_at:new Date(issuedAtMs).toISOString(),p_body:{dates:['2030-02-02','2030-03-02'],reason:'休假'}}]);
+    p_issued_at:new Date(issuedAtMs).toISOString(),p_body:{dates:['2030-02-02','2030-03-02']}}]);
 });
 
 test('TECH-004 admin credential save is permission-gated before provider requests and encrypts a verified merchant token',async()=>{

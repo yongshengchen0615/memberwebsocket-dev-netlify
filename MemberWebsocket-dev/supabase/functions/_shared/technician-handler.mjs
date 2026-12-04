@@ -72,10 +72,10 @@ function requestData(action, body) {
     return {startDate,endDate,reason:reason.trim()};
   }
   if (action === 'vacation.save') {
-    const {dates,reason=''}=body;
+    const {dates}=body;
     if (!Array.isArray(dates) || dates.length<1 || dates.length>62 || !dates.every(date) ||
-        new Set(dates).size!==dates.length || typeof reason!=='string' || Array.from(reason).length>120) throw invalid();
-    return {dates:[...dates].sort(),reason:reason.trim()};
+        new Set(dates).size!==dates.length) throw invalid();
+    return {dates:[...dates].sort()};
   }
   if (action === 'vacation.remove') {
     if (typeof body.vacationId!=='string' || !technicianIdPattern.test(body.vacationId)) throw invalid();

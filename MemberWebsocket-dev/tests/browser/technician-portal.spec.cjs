@@ -109,7 +109,7 @@ async function mockPortal(page, overrides = {}) {
     } else if (input.action === 'technician.vacation.save') {
       fixture.vacations.push(...input.dates.map((date,index)=>({
         id:'10000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
-        startDate:date,endDate:date,reason:input.reason
+        startDate:date,endDate:date
       })));
     } else if (input.action === 'technician.vacation.remove') {
       fixture.vacations = fixture.vacations.filter(vacation => vacation.id !== input.vacationId);
@@ -182,7 +182,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
   const fixture = await mockPortal(page, { width: 320 });
   fixture.application = { status: 'approved', linked: true, displayName: '測試技師' };
-  fixture.vacations = [{id:'existing',startDate:'2026-12-06',endDate:'2026-12-06',reason:null}];
+  fixture.vacations = [{id:'existing',startDate:'2026-12-06',endDate:'2026-12-06',reason:'<img src=x onerror=alert(1)>'}];
   await page.goto(origin + '/technician/?business=shop-a');
   await expect(page.getByRole('heading', { name:'休假設定' })).toBeVisible();
   const day = iso=>page.locator('[data-vacation-date="'+iso+'"]');
@@ -200,7 +200,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   await page.getByRole('button',{name:'上一個月'}).click();
   await expect(day('2026-12-05')).toHaveAttribute('aria-pressed','true');
   await day('2026-12-08').click();
-  await page.locator('#vacationReason').fill('<img src=x onerror=alert(1)>');
+  await expect(page.locator('#vacationForm input[type=text]')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   expect(calls()).toHaveLength(0);
   fixture.error = { action:'technician.vacation.save', status:409, code:'TECHNICIAN_BOOKING_CONFLICT', message:'這段時間已有預約' };
@@ -216,12 +216,12 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   await page.getByRole('button',{name:'重新整理'}).click();
   await expect(save).toBeEnabled();
   await expect(page.locator('#vacationSelection')).toContainText('已選 2 天');
-  await expect(page.locator('#vacationReason')).toHaveValue('<img src=x onerror=alert(1)>');
   await save.click();
   await expect(page.locator('#portalStatus')).toContainText('已儲存 2 天');
   await expect(save).toBeDisabled();
   expect(calls()).toHaveLength(3);
   expect(calls()[2].dates).toEqual(['2026-12-05','2027-01-07']);
+  expect(calls()[2]).not.toHaveProperty('reason');
   await expect(day('2026-12-05')).toBeDisabled();
   await expect(page.locator('#vacationList')).toContainText('<img src=x onerror=alert(1)>');
   await expect(page.locator('#vacationList img')).toHaveCount(0);

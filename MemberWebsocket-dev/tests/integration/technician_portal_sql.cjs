@@ -255,7 +255,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const {a:batchA,b:batchB,c:batchC}=future.rows[0];
   const firstBatch=await batch([batchC,batchB,batchA]);
   assert.deepEqual(await batch([batchA,batchC,batchB]),firstBatch,'an exact replay does not duplicate a range');
-  const batchRows=firstBatch.vacations.filter(row=>row.reason==='批次休假');
+  const batchRows=firstBatch.vacations.filter(row=>[batchA,batchC].includes(row.startDate));
+  assert.ok(batchRows.every(row=>row.reason===''),'batch dates do not store a reason even if supplied');
   assert.deepEqual(batchRows.map(row=>[row.startDate,row.endDate]),[[batchA,batchB],[batchC,batchC]]);
   for(const row of batchRows)await self('vacation.remove',{vacationId:row.id});
 

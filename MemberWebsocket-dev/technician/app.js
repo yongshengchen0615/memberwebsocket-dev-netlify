@@ -476,7 +476,7 @@
     const workChanged = idToken && canEdit(state) &&
       (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
        byId('workEndTime').value !== shortTime(state.schedule?.workEndTime));
-    const leaveNotSaved = selectedDates.size>0 || Boolean(byId('vacationReason').value.trim());
+    const leaveNotSaved = selectedDates.size > 0;
     const resolvingUnknownWrite = Boolean(unknownWrite);
     if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
         !window.confirm('重新整理會捨棄未儲存的工作時間與休假表單。確定繼續？')) return;
@@ -526,8 +526,7 @@
     event.preventDefault();
     if (!selectedDates.size) return;
     const dates = [...selectedDates].sort();
-    const reason = byId('vacationReason').value.trim();
-    void mutate('technician.vacation.save', { dates, reason }, '已儲存 ' + dates.length + ' 天休假。');
+    void mutate('technician.vacation.save', { dates }, '已儲存 ' + dates.length + ' 天休假。');
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
