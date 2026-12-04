@@ -141,6 +141,7 @@
   outline-offset: 3px;
 }
 
+#technicianRosterRoot .booking-admin-policy-toggle > input,
 #bookingPanel .booking-admin-policy-toggle > input {
   min-width: 20px;
   min-height: 20px;

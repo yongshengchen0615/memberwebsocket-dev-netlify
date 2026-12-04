@@ -1,0 +1,281 @@
+const { test, expect } = require('playwright/test');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '../..');
+const merchantConfig = {
+  supabaseUrl: 'https://fixturetest.supabase.co',
+  supabaseFunctionUrl: 'https://fixturetest.supabase.co/functions/v1/api',
+  supabasePublishableKey: 'synthetic-publishable-key',
+};
+const endpoint = merchantConfig.supabaseUrl + '/functions/v1/tech-portal-api';
+const staffToken = 'synthetic-technician-id-token';
+const publicData = { business: 'shop-a', name: '測試按摩商家', enabled: true, liffId: '2010888888-fixture', oaId: '@qa-desk' };
+const defaultSchedule = { workStartTime: '09:00', workEndTime: '18:00' };
+let server;
+let origin;
+
+test.beforeAll(async () => {
+  const assets = new Map([
+    ['/technician/', ['technician/index.html', 'text/html; charset=utf-8']],
+    ['/technician/styles.css', ['technician/styles.css', 'text/css']],
+    ['/technician/app.js', ['technician/app.js', 'application/javascript']],
+    ['/theme.js', ['theme.js', 'application/javascript']],
+    ['/theme.css', ['theme.css', 'text/css']],
+  ]);
+  server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (pathname === '/config/config.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(merchantConfig));
+      return;
+    }
+    const asset = assets.get(pathname);
+    if (!asset) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': asset[1] });
+    res.end(fs.readFileSync(path.join(root, asset[0])));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = 'http://127.0.0.1:' + server.address().port;
+});
+test.afterAll(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+});
+
+async function mockPortal(page, overrides = {}) {
+  const options = { inClient: true, loggedIn: true, ...overrides };
+  const fixture = {
+    requests: [], application: null, schedule: { ...defaultSchedule }, vacations: [], enabled: true, error: null,
+  };
+  await page.setViewportSize({ width: options.width || 390, height: 844 });
+  await page.route('https://static.line-scdn.net/**', route => route.fulfill({ body: '' }));
+  await page.addInitScript(({ inClient, loggedIn, staffToken }) => {
+    let signedIn = loggedIn;
+    window.lineActions = [];
+    window.liff = {
+      async init(input) { lineActions.push(['init', input.liffId]); },
+      isInClient: () => inClient,
+      isLoggedIn: () => signedIn,
+      login({ redirectUri }) { lineActions.push(['login', redirectUri]); },
+      logout() { lineActions.push(['logout']); signedIn = false; },
+      getIDToken() { lineActions.push(['token']); return staffToken; },
+    };
+  }, { inClient: options.inClient, loggedIn: options.loggedIn, staffToken });
+  await page.route(endpoint, async route => {
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers: {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Headers': 'content-type,apikey',
+        'Access-Control-Allow-Methods': 'POST',
+      } });
+    const input = route.request().postDataJSON();
+    fixture.requests.push(input);
+    const reply = (status, data) => route.fulfill({
+      status, headers: { 'Access-Control-Allow-Origin': origin }, json: data,
+    });
+    const fail = (status, code, message) => reply(status, { ok: false, error: { code, message } });
+    if (input.business !== 'shop-a' ||
+        route.request().headers().apikey !== merchantConfig.supabasePublishableKey)
+      return fail(403, 'WRONG_SCOPE', '測試商家不符。');
+    if (input.action === 'technician.public')
+      return fixture.enabled
+        ? reply(200, { ok: true, data: publicData })
+        : fail(403, 'TECHNICIAN_UNAVAILABLE', '此商家尚未開放技師入口。');
+    if (input.idToken !== staffToken) return fail(401, 'AUTH_INVALID', 'LINE 登入已失效。');
+    if (fixture.error?.action === input.action) {
+      const error = fixture.error;
+      fixture.error = null;
+      return fail(error.status, error.code, error.message);
+    }
+    const output = () => ({
+      application: fixture.application,
+      schedule: fixture.application?.linked ? fixture.schedule : null,
+      vacations: fixture.application?.linked ? fixture.vacations : [],
+    });
+    if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
+    if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
+      fixture.application = { status: 'pending', displayName: '測試技師', linked: false };
+      return reply(200, { ok: true, data: output() });
+    }
+    if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
+      return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
+    if (input.action === 'technician.schedule.save') {
+      fixture.schedule = { workStartTime: input.workStartTime, workEndTime: input.workEndTime };
+    } else if (input.action === 'technician.vacation.add') {
+      fixture.vacations.push({ id: '10000000-0000-4000-8000-000000000001',
+        startDate: input.startDate, endDate: input.endDate, reason: input.reason });
+    } else if (input.action === 'technician.vacation.remove') {
+      fixture.vacations = fixture.vacations.filter(vacation => vacation.id !== input.vacationId);
+    } else return fail(400, 'UNEXPECTED_ACTION', '測試路由沒有此操作。');
+    return reply(200, { ok: true, data: output() });
+  });
+  return fixture;
+}
+
+test('AC-TECH-UI-001: tenant LIFF entry applies, shows pending and unlocks only after approval plus roster linkage', async ({ page }) => {
+  const fixture = await mockPortal(page, { width: 320 });
+  const nested = new URLSearchParams({ 'liff.state': '/?business=shop-a' });
+  await page.goto(origin + '/technician/?' + nested);
+  await expect(page.getByRole('heading', { name: publicData.name })).toBeVisible();
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  expect(await page.evaluate(() => lineActions)).toEqual([['init', publicData.liffId], ['token']]);
+  expect(fixture.requests.slice(0, 2)).toEqual([
+    { action: 'technician.public', business: 'shop-a' },
+    { action: 'technician.bootstrap', business: 'shop-a', idToken: staffToken },
+  ]);
+  await expect(page.getByRole('link', { name: '開啟商家 LINE 官方帳號' })).toHaveAttribute('href', 'https://line.me/R/ti/p/%40qa-desk');
+  await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: '送出技師資格申請' }).click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(page.locator('#technicianName')).toHaveText('測試技師');
+  await expect(page.getByRole('button', { name: '送出技師資格申請' })).toBeHidden();
+  await expect(page.getByRole('heading', { name: '休假設定' })).toBeHidden();
+  const applyRequest = fixture.requests.find(input => input.action === 'technician.apply');
+  expect(Object.keys(applyRequest).sort()).toEqual(['action', 'business', 'idToken', 'requestId']);
+  expect(applyRequest.requestId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(fixture.requests.map(input => input.action)).toEqual(['technician.public','technician.bootstrap','technician.apply']);
+  fixture.application = { ...fixture.application, status: 'approved' };
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.locator('#applicationBadge')).toHaveText('已核准');
+  await expect(page.locator('#applicationDescription')).toContainText('尚未分配技師資料');
+  await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
+  fixture.application.linked = true;
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '休假設定' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+});
+
+test('AC-TECH-UI-002: approved own schedule supports overnight, rejects equal times and respects committed/conflict results', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  fixture.application = { status: 'approved', linked: true, displayName: '測試技師' };
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.getByLabel('開始時間')).toHaveValue('09:00');
+  await expect(page.getByLabel('結束時間')).toHaveValue('18:00');
+  await expect(page.locator('#workHoursHelp')).toContainText('不會自動取消');
+  await page.getByLabel('開始時間').fill('18:00');
+  await page.getByRole('button', { name: '儲存工作時間' }).click();
+  await expect(page.locator('#portalStatus')).toHaveText('請填寫不同的開始與結束時間。');
+  expect(fixture.requests.filter(input => input.action === 'technician.schedule.save')).toHaveLength(0);
+  await page.getByLabel('結束時間').fill('02:00');
+  await page.getByRole('button', { name: '儲存工作時間' }).click();
+  await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
+  expect(fixture.schedule).toEqual({ workStartTime: '18:00', workEndTime: '02:00' });
+  const saved = fixture.requests.find(input => input.action === 'technician.schedule.save');
+  expect(Object.keys(saved).sort()).toEqual(['action', 'business', 'idToken', 'requestId', 'workEndTime', 'workStartTime']);
+  fixture.error = { action: 'technician.schedule.save', status: 409, code: 'TECHNICIAN_BOOKING_CONFLICT', message: '已有預約與新工時衝突。' };
+  await page.getByLabel('開始時間').fill('20:00');
+  await page.getByRole('button', { name: '儲存工作時間' }).click();
+  await expect(page.locator('#portalStatus')).toHaveText('已有預約與新工時衝突。');
+  await expect(page.getByLabel('開始時間')).toHaveValue('20:00');
+  expect(fixture.schedule.workStartTime).toBe('18:00');
+});
+
+test('AC-TECH-UI-003: add and remove one vacation, escape custom text and never repeat an uncertain write', async ({ page }) => {
+  const fixture = await mockPortal(page, { width: 320 });
+  fixture.application = { status: 'approved', linked: true, displayName: '測試技師' };
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.getByRole('heading', { name: '休假設定' })).toBeVisible();
+  await page.getByLabel('開始日期').fill('2099-12-05');
+  await page.getByLabel('結束日期').fill('2099-12-04');
+  await page.getByRole('button', { name: '新增休假' }).click();
+  await expect(page.locator('#portalStatus')).toHaveText('結束日期不能早於開始日期。');
+  expect(fixture.requests.filter(input => input.action === 'technician.vacation.add')).toHaveLength(0);
+  await page.getByLabel('結束日期').fill('2099-12-05');
+  await page.getByLabel('備註（選填）').fill('<img src=x onerror=alert(1)>');
+  fixture.error = { action: 'technician.vacation.add', status: 503, code: 'UNAVAILABLE', message: '讀取逾時' };
+  await page.getByRole('button', { name: '新增休假' }).click();
+  await expect(page.locator('#portalStatus')).toContainText('請先重新整理');
+  await page.getByRole('button', { name: '新增休假' }).click();
+  await expect(page.locator('#portalStatus')).toContainText('前一筆操作');
+  expect(fixture.requests.filter(input => input.action === 'technician.vacation.add')).toHaveLength(1);
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.getByLabel('開始日期')).toHaveValue('');
+  await page.getByLabel('開始日期').fill('2099-12-05');
+  await page.getByLabel('結束日期').fill('2099-12-05');
+  await page.getByLabel('備註（選填）').fill('<img src=x onerror=alert(1)>');
+  await page.getByRole('button', { name: '新增休假' }).click();
+  await expect(page.locator('#vacationList')).toContainText('<img src=x onerror=alert(1)>');
+  await expect(page.locator('#vacationList img')).toHaveCount(0);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '移除休假 2099-12-05' }).click();
+  await expect(page.locator('#vacationEmpty')).toBeVisible();
+  expect(fixture.vacations).toEqual([]);
+  expect(fixture.requests.find(input => input.action === 'technician.vacation.remove').vacationId)
+    .toBe('10000000-0000-4000-8000-000000000001');
+});
+
+test('AC-TECH-UI-004: revocation clears private content and never falls back to other portal identities', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  fixture.application = { status: 'approved', linked: true, displayName: '只限本人姓名' };
+  fixture.vacations.push({ id: 'vacation-1', startDate: '2099-12-01', endDate: '2099-12-01', reason: '僅限本人' });
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#vacationList')).toContainText('僅限本人');
+  fixture.error = { action: 'technician.bootstrap', status: 403, code: 'TECHNICIAN_SUSPENDED', message: '目前沒有權限。' };
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.locator('#portalStatus')).toHaveText('目前沒有權限。');
+  await expect(page.locator('#vacationList')).toBeEmpty();
+  await expect(page.locator('#technicianName')).toBeEmpty();
+  await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
+  await expect(page.getByLabel('開始時間')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '送出技師資格申請' })).toBeHidden();
+});
+
+test('AC-TECH-UI-005: external browsers discard cached identity, use one bound callback, and reject merchant mismatch', async ({ page }) => {
+  const fixture = await mockPortal(page, { inClient: false });
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect.poll(() => page.evaluate(() => lineActions.map(item => item[0]))).toEqual(['init', 'logout', 'login']);
+  expect(fixture.requests.map(input => input.action)).toEqual(['technician.public']);
+  const callback = await page.evaluate(() => lineActions.at(-1)[1]);
+  const parsed = new URL(callback);
+  expect(parsed.origin).toBe(origin);
+  expect(parsed.searchParams.get('business')).toBe('shop-a');
+  expect(parsed.searchParams.get('technician_line_reauth')).toMatch(/^[a-f0-9]{32}$/);
+  await page.goto(callback);
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  expect(await page.evaluate(() => lineActions.map(item => item[0]))).toEqual(['init','token']);
+  expect(new URL(page.url()).searchParams.has('technician_line_reauth')).toBe(false);
+  await page.goto(callback);
+  await expect(page.locator('#portalStatus')).toContainText('無法確認這次 LINE 登入');
+  expect(fixture.requests.filter(input => input.action === 'technician.bootstrap')).toHaveLength(1);
+  await page.goto(origin + '/technician/?business=shop-a&liff.state=' + encodeURIComponent('/?business=other-shop'));
+  await expect(page.locator('#portalStatus')).toContainText('找不到有效的商家入口');
+  expect(await page.evaluate(() => lineActions)).toEqual([]);
+});
+
+test('AC-TECH-UI-006: unconfigured merchant never starts LIFF or displays a work form', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  fixture.enabled = false;
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#portalStatus')).toContainText('尚未開放技師入口');
+  expect(await page.evaluate(() => lineActions)).toEqual([]);
+  expect(fixture.requests).toEqual([{ action: 'technician.public', business: 'shop-a' }]);
+  await expect(page.locator('#technicianAccount')).toBeHidden();
+});
+
+test('AC-TECH-UI-007: a suspended staff member only sees OA reapplication with explicit server permission', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  fixture.application = { status: 'suspended', linked: false, displayName: '測試技師', canReapply: false };
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#applicationBadge')).toHaveText('已停用');
+  const reapply = page.getByRole('button', { name: '重新驗證官方帳號並申請' });
+  await expect(reapply).toBeHidden();
+  await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
+  fixture.application.canReapply = 'true';
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.locator('#portalStatus')).toContainText('已更新');
+  await expect(reapply).toBeHidden();
+  fixture.application.canReapply = true;
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(reapply).toBeVisible();
+  await expect(page.getByRole('link', { name: '開啟商家 LINE 官方帳號' })).toBeVisible();
+  await reapply.click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(reapply).toBeHidden();
+  await expect(page.getByRole('heading', { name: '休假設定' })).toBeHidden();
+});

@@ -80,7 +80,7 @@ test('AC-006: member single and group availability include active phone reservat
   assert.match(memberUi, /if \(slot\.available !== true\) continue/);
   assert.match(groupSlots, /\.like\("request_id", "PHONE-%"\)/);
   assert.match(groupSlots, /const phoneOverlap = phoneOccupied\.some/);
-  assert.match(groupSlots, /available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !passed/);
+  assert.match(groupSlots, /available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !technicianAway && !passed/);
 });
 
 test('AC-004: browser source stays syntactically valid', () => {

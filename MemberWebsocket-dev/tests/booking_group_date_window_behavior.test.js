@@ -6,6 +6,7 @@ const fs = require('./helpers/edge-test-fs.cjs');
 const path = require('node:path');
 const vm = require('node:vm');
 const hours = require('../supabase/functions/_shared/booking-hours.ts');
+const { buildTechnicianAvailability } = require('../supabase/functions/_shared/technician-availability.mjs');
 
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/booking-group-slots-api/index.ts'), 'utf8');
 const slotSource = stripTypeScriptTypes(source.slice(
@@ -23,6 +24,7 @@ const group = {
 function buildSlots(holiday = false, configuredGroup = group) {
   const context = {
     normalizeGroup: async () => configuredGroup,
+    buildTechnicianAvailability,
     TextEncoder, ReadableStream, Response, cors: () => ({}),
     SLOT_INTERVAL: 30,
     dateValue: (value) => String(value),
@@ -60,9 +62,13 @@ function buildSlots(holiday = false, configuredGroup = group) {
     const actor=member||{id:'member-1'};
     const client=Object.assign(Object.create(db||{}),{
       async rpc(name,args) {
-        assert.equal(name,'member_booking_tier_privileges');
-        assert.equal(args.p_member_id,actor.id);
-        return {data:{maxOnlineBookingDays:0,minOnlineBookingDays:null},error:null};
+        if (name === 'member_booking_tier_privileges') {
+          assert.deepEqual(Object.entries(args), [['p_member_id', actor.id]]);
+          return {data:{maxOnlineBookingDays:0,minOnlineBookingDays:null},error:null};
+        }
+        assert.equal(name, 'platform_technician_booking_availability');
+        assert.ok(db?.rpc, 'tests without an assigned technician must never query staff availability');
+        return db.rpc(name, args);
       }
     });
     return actual(client,actor,body,origin);
@@ -226,28 +232,36 @@ const assignedGroup = {
 };
 const bookingDate = '2026-10-01';
 const member = { id: 'member-1' };
-const readKinds = ['legacy', 'phone', 'participant'];
+const readKinds = ['legacy', 'phone', 'participant', 'availability'];
 
 function occupancyDatabase(results = {}) {
   const requests = [];
-  return { requests, from(table) {
-    const filters = [];
-    let kind = table === 'booking_participant_reservations' ? 'participant' : 'legacy';
-    const query = {
-      select() { return this; },
-      eq(field, value) { filters.push([field, value]); return this; },
-      gte(field, value) { filters.push([field, value]); return this; },
-      lte(field, value) { filters.push([field, value]); return this; },
-      in(field, value) { filters.push([field, Array.from(value)]); return this; },
-      like(field, value) { kind = 'phone'; filters.push([field, value]); return this; },
-      maybeSingle() { kind = 'edit'; return this; },
-      then(resolve, reject) {
-        requests.push({ kind, filters });
-        return Promise.resolve(results[kind] ?? { data: [], error: null }).then(resolve, reject);
-      },
-    };
-    return query;
-  } };
+  return { requests,
+    rpc(name, args) {
+      assert.equal(name, 'platform_technician_booking_availability');
+      requests.push({ kind: 'availability', filters: Object.entries(args).map(([key, value]) =>
+        [key, Array.isArray(value) ? Array.from(value) : value]) });
+      return Promise.resolve(results.availability ?? { data: { schedules: [], vacations: [] }, error: null });
+    },
+    from(table) {
+      const filters = [];
+      let kind = table === 'booking_participant_reservations' ? 'participant' : 'legacy';
+      const query = {
+        select() { return this; },
+        eq(field, value) { filters.push([field, value]); return this; },
+        gte(field, value) { filters.push([field, value]); return this; },
+        lte(field, value) { filters.push([field, value]); return this; },
+        in(field, value) { filters.push([field, Array.from(value)]); return this; },
+        like(field, value) { kind = 'phone'; filters.push([field, value]); return this; },
+        maybeSingle() { kind = 'edit'; return this; },
+        then(resolve, reject) {
+          requests.push({ kind, filters });
+          return Promise.resolve(results[kind] ?? { data: [], error: null }).then(resolve, reject);
+        },
+      };
+      return query;
+    },
+  };
 }
 
 function occupiedAt(id, start, end, extra = {}) {
@@ -266,14 +280,15 @@ test('AC-001: group availability starts all independent occupancy reads before a
   const startedBeforeAnyResponse = db.requests.map(({ kind }) => kind).sort();
   pending.phone.resolve({ data: [occupiedAt('phone', '09:30', '10:00')], error: null });
   pending.participant.resolve({ data: [], error: null });
+  pending.legacy.resolve({ data: [], error: null });
   await nextTurn();
   const respondedBeforeLastRead = responded;
-  pending.legacy.resolve({ data: [], error: null });
+  pending.availability.resolve({ data: { schedules: [], vacations: [] }, error: null });
   const result = await operation;
 
   assert.deepEqual(startedBeforeAnyResponse, [...readKinds].sort());
   assert.equal(respondedBeforeLastRead, false);
-  assert.equal(db.requests.length, 3);
+  assert.equal(db.requests.length, 4);
   assert.equal(result.slots.find((slot) => slot.startTime === '09:30').available, false);
 });
 
@@ -297,6 +312,7 @@ test('AC-002: group availability preserves each occupancy filter and excludes on
       case 'legacy': assert.deepEqual(filters, [...dateFilters, ['technician_id', [group.primaryId]], ['party_size', 1], activeStatus]); break;
       case 'phone': assert.deepEqual(filters, [...dateFilters, ['request_id', 'PHONE-%'], activeStatus]); break;
       case 'participant': assert.deepEqual(filters, [...dateFilters, ['is_active', true], ['technician_id', [group.primaryId]]]); break;
+      case 'availability': assert.deepEqual(filters, [['p_technician_ids', [group.primaryId]], ['p_date', bookingDate]]); break;
       default: assert.fail(`Unexpected query: ${kind}`);
     }
   }
@@ -335,6 +351,44 @@ test('AC-003: each occupancy lookup failure preserves the database error and blo
   ]) {
     const db = occupancyDatabase({ [kind]: { data: null, error: { message: 'database unavailable' } } });
     await assert.rejects(buildSlots(false, assignedGroup)(db, member, { bookingDate }), { status: 500, code: 'DATABASE_ERROR', message });
+  }
+});
+
+test('technician shift and leave use only assigned profiles and agree in legacy JSON and NDJSON', async () => {
+  const schedule = { technicianId: group.primaryId, workStartTime: '09:30', workEndTime: '11:00' };
+  const unrelatedLeave = { technicianId: 'different-technician', startDate: bookingDate, endDate: bookingDate };
+  const db = occupancyDatabase({
+    availability: { data: { schedules: [schedule], vacations: [unrelatedLeave] }, error: null },
+  });
+  const invoke = buildSlots(false, assignedGroup);
+  const json = await invoke(db, member, { bookingDate });
+  const stream = await invoke(db, member, { bookingDate, slotStream: 1 }, null);
+  const frames = (await stream.text()).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    frames.filter(frame => frame.type === 'batch').flatMap(frame => frame.slots),
+    JSON.parse(JSON.stringify(json.slots)),
+  );
+  assert.deepEqual(Array.from(json.slots, slot => [slot.startTime, slot.available, slot.unavailableReason]), [
+    ['09:00', false, 'technician_unavailable'], ['09:30', true, null],
+    ['10:00', true, null], ['10:30', true, null], ['11:00', false, 'technician_unavailable'],
+  ]);
+  assert.deepEqual(db.requests.filter(read => read.kind === 'availability').map(read => read.filters),
+    Array.from({ length: 2 }, () => [['p_technician_ids', [group.primaryId]], ['p_date', bookingDate]]));
+  const closed = occupancyDatabase({
+    availability: { data: { schedules: [schedule], vacations: [{...unrelatedLeave, technicianId: group.primaryId}] }, error: null },
+  });
+  const onLeave = await invoke(closed, member, { bookingDate });
+  assert.ok(onLeave.slots.length > 0 && onLeave.slots.every(slot =>
+    !slot.available && slot.unavailableReason === 'technician_unavailable'));
+});
+
+test('a failed technician availability read never yields slots, including a partial stream', async () => {
+  for (const slotStream of [0, 1]) {
+    const db = occupancyDatabase({ availability: { data: null, error: { message: 'database unavailable' } } });
+    await assert.rejects(buildSlots(false, assignedGroup)(db, member, { bookingDate, slotStream }, null), {
+      status: 503, code: 'TECHNICIAN_AVAILABILITY_UNAVAILABLE',
+      message: '暫時無法確認技師上班及休假時間，請稍後重試。',
+    });
   }
 });
 

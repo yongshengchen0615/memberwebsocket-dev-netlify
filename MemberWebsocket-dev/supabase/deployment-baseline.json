@@ -341,6 +341,7 @@
     "platform-api",
     "point-ticket-batch-api",
     "pointcard-extension-api",
-    "scheduled-grant-messages"
+    "scheduled-grant-messages",
+    "tech-portal-api"
   ]
 }

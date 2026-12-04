@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="theme-color" content="#f9fbf9">
+ <meta name="robots" content="noindex,nofollow">
+ <meta name="referrer" content="no-referrer">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
+ <title>技師｜工作時間與休假</title>
+ <link rel="stylesheet" href="../theme.css">
+ <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1">
+ <script src="../theme.js" defer></script>
+ <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+ <script src="./app.js?v=technician-portal-20261204-1" defer></script>
+</head>
+<body>
+ <main class="technician-shell">
+  <header class="portal-heading">
+   <div>
+    <p class="eyebrow">技師專用入口</p>
+    <h1 id="businessName">技師工作台</h1>
+    <p>查看資格進度，核准後管理自己的工作時間與休假。</p>
+   </div>
+   <button id="themeToggleButton" class="secondary" type="button" aria-label="切換為暗色調" aria-pressed="false">☾ 暗色</button>
+  </header>
+
+  <div class="portal-status">
+   <p id="portalStatus" role="status" aria-live="polite">正在確認商家入口…</p>
+   <button id="refreshPortal" class="secondary" type="button" hidden>重新整理</button>
+  </div>
+
+  <section id="technicianAccount" class="portal-card" aria-labelledby="accountHeading" hidden>
+   <div class="card-heading">
+    <h2 id="accountHeading">技師資格</h2>
+    <span id="applicationBadge" class="application-badge"></span>
+   </div>
+   <p id="technicianName" class="account-name" hidden></p>
+   <p id="applicationDescription" class="help"></p>
+   <div id="applyActions" class="apply-actions" hidden>
+    <button id="applyTechnician" type="button">送出技師資格申請</button>
+    <a id="technicianOaLink" class="secondary" hidden>開啟商家 LINE 官方帳號</a>
+   </div>
+  </section>
+
+  <section id="workHoursPanel" class="portal-card" aria-labelledby="workHoursHeading" hidden>
+   <h2 id="workHoursHeading">工作時間</h2>
+   <p id="workHoursHelp" class="help">以台灣時間為準。結束時間早於開始時間時，視為隔日下班。變更不會自動取消已有的預約。</p>
+   <form id="workHoursForm" aria-describedby="workHoursHelp">
+    <div class="form-pair">
+     <label for="workStartTime">開始時間<input id="workStartTime" name="workStartTime" type="time" required></label>
+     <label for="workEndTime">結束時間<input id="workEndTime" name="workEndTime" type="time" required></label>
+    </div>
+    <button type="submit">儲存工作時間</button>
+   </form>
+  </section>
+
+  <section id="vacationsPanel" class="portal-card" aria-labelledby="vacationsHeading" hidden>
+   <h2 id="vacationsHeading">休假設定</h2>
+   <p id="vacationHelp" class="help">單日休假請填相同日期。開始和結束日期都包含在休假期間，不會自動取消已有的預約。</p>
+   <form id="vacationForm" aria-describedby="vacationHelp">
+    <div class="form-pair">
+     <label for="vacationStartDate">開始日期<input id="vacationStartDate" name="startDate" type="date" required></label>
+     <label for="vacationEndDate">結束日期<input id="vacationEndDate" name="endDate" type="date" required></label>
+    </div>
+    <label for="vacationReason">備註（選填）<input id="vacationReason" name="reason" type="text" maxlength="120" placeholder="不必填寫私人原因"></label>
+    <button type="submit">新增休假</button>
+   </form>
+   <h3 id="vacationListHeading">已設定的休假</h3>
+   <ul id="vacationList" class="vacation-list" aria-labelledby="vacationListHeading"></ul>
+   <p id="vacationEmpty" class="help">目前沒有休假設定。</p>
+  </section>
+ </main>
+</body>
+</html>

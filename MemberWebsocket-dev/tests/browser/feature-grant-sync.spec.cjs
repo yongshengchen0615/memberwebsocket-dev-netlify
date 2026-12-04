@@ -47,7 +47,7 @@ for(const width of [390,1280])test(`AC-SYNC-001..005_${width}: root SQL grant ch
    }catch(e){if(action==='admin.sync.status')errors.push({action,code:e.code||'',message:e.message||'',status:e.status||400});return route.fulfill({status:e.status||400,json:{ok:false,error:{code:e.code,message:e.message}}});}
   });
   await page.goto(base+'/admin/?business='+t.slug);await expect(page.locator('#adminView')).toBeVisible();
-  await page.locator('#bookingTab').click();await page.locator('#bookingAdminServicesSubtab').click();await page.locator('#bookingAdminNewTypeButton').click();
+  await page.locator('#technicianTab').click();await page.locator('#bookingAdminServicesSubtab').click();await page.locator('#bookingAdminNewTypeButton').click();
   const reward=page.locator('[data-type-reward-enabled]');await expect(reward).toBeVisible();
   await page.locator('[data-type-name]').fill('尚未儲存的類型');await reward.check();await page.locator('[data-type-reward-minutes]').fill('75');
   await expect.poll(()=>calls.filter(a=>a==='admin.sync.status').length).toBeGreaterThan(0);
@@ -109,6 +109,7 @@ for(const width of [390,1280])test(`AC-SYNC-001..005_${width}: root SQL grant ch
    await syncAfterGrant(all);await expect(page.locator('#'+name+'Tab')).toBeVisible();
    if(feature==='booking'){
     await expect(page.locator('#bookingPanel')).not.toHaveClass(/business-holiday-only/);
+    await page.locator('#technicianTab').click();
     await expect(page.locator('#bookingAdminServicesSubtab')).toBeVisible();
    }
   }

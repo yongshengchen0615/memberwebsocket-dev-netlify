@@ -1,3 +1,4 @@
+import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
@@ -299,7 +300,14 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
     .eq("is_active", true)
     .in("technician_id", technicianIds) : { data: [], error: null };
 
-  const [primaryRows, phoneResult, reservationResult] = await Promise.all([primaryQuery, phoneQuery, reservationQuery]);
+  const availabilityQuery = technicianIds.length
+    ? supabase.rpc("platform_technician_booking_availability",{p_technician_ids:technicianIds,p_date:bookingDate})
+    : {data:null,error:null};
+  const [primaryRows, phoneResult, reservationResult, availabilityResult] =
+    await Promise.all([primaryQuery, phoneQuery, reservationQuery, availabilityQuery]);
+  if (availabilityResult.error)
+    throw new ApiError(503,"TECHNICIAN_AVAILABILITY_UNAVAILABLE","暫時無法確認技師上班及休假時間，請稍後重試。");
+  const technicianAvailable = buildTechnicianAvailability(availabilityResult.data);
   if (primaryRows.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取主要技師時段。");
   if (phoneResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認電話預約佔用時段。");
   if (reservationResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取技師預約時段。");
@@ -338,13 +346,15 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
         return (occupiedByTechnician.get(String(assignment.technicianId)) || [])
           .some((occupied: any) => overlapsWithBookingBuffer({ start: candidate.start, end: participantEnd }, occupied, slotBufferMinutes));
       });
+      const technicianAway = group.assignments.some((assignment:any)=>!
+        technicianAvailable(String(assignment.technicianId),localRange(bookingDate,start,Number(assignment.durationMinutes||0))));
       const phoneOverlap = phoneOccupied.some((occupied: any) => overlapsWithBookingBuffer(candidate, occupied, slotBufferMinutes));
       const passed = slotHasPassed(bookingDate, start, generatedAt);
       yield {
         startTime: clockTime(start), endTime: clockTime(groupEnd),
         startAt: timeOnBusinessDate(bookingDate, start), endAt: timeOnBusinessDate(bookingDate, groupEnd),
-        available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !passed,
-        unavailableReason: phoneOverlap ? "occupied" : (primaryOverlap || assignmentOverlap) ? "occupied" : passed ? "past" : null,
+        available: !primaryOverlap && !assignmentOverlap && !phoneOverlap && !technicianAway && !passed,
+        unavailableReason: technicianAway ? "technician_unavailable" : (phoneOverlap || primaryOverlap || assignmentOverlap) ? "occupied" : passed ? "past" : null,
       };
     }
   }

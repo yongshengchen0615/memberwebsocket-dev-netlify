@@ -6,6 +6,7 @@ import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBooki
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
+import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
 import {
   isUsableEventClaim,
@@ -180,6 +181,27 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     // Bounded parallel work finishes comfortably inside the two-minute claim lease.
     for (let offset = 0; offset < jobs.length; offset += 5) {
       await Promise.all(jobs.slice(offset, offset + 5).map(async (job: any) => {
+        // Technician notices are a separate, fail-closed purpose. Keep this
+        // before ALL customer detail reads, tokens and rich-card rendering.
+        if (job.channel==='technician') {
+          const current=await db.rpc('platform_technician_booking_delivery',{p_id:job.id,p_attempt:job.attempt_count});
+          if (current.error) { failed++; return; } // Keep the lease retryable.
+          if (!current.data) {
+            const dropped=await db.from('notice_outbox').update({status:'skipped',last_error:'TECHNICIAN_ASSIGNMENT_OR_ROUTE_CHANGED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if (dropped.error || dropped.data?.length!==1) failed++;
+            else skipped++;
+            return;
+          }
+          const result=await deliverTechnicianBookingNotice(job.id,current.data);
+          const finish=await db.rpc('finish_booking_notification',{
+            p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+            p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+          });
+          if (result.accepted && !finish.error && finish.data) accepted++;
+          else failed++;
+          return;
+        }
         if (job.channel === 'admin' ? config.data.ADMIN_NOTIFICATIONS_DISABLED : job.channel === 'frontdesk' ? config.data.FRONTDESK_NOTIFICATIONS_DISABLED : config.data.MEMBER_NOTIFICATIONS_DISABLED) {
           const suppressed = await db.from('notice_outbox').update({status:'skipped',last_error:'NOTIFICATIONS_DISABLED'})
             .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');

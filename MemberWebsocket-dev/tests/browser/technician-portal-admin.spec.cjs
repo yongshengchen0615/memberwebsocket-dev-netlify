@@ -1,0 +1,174 @@
+const {test,expect}=require('playwright/test');
+const fs=require('node:fs'),path=require('node:path');
+const read=file=>fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8');
+const shell='<main id="merchant"><nav role="tablist" data-line-feature-nav></nav><div data-line-feature-content></div><p data-line-feature-status></p></main><div id="review"></div>';
+const features={membership:true,points:true,events:true,calendar:true,booking:true};
+const config={supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic',business:'shop-a'};
+async function prepare(page){
+ await page.route('https://fixture.test/',route=>route.fulfill({contentType:'text/html',body:shell}));
+ await page.goto('https://fixture.test/');
+ await page.addStyleTag({content:read('theme.css')});
+ await page.addStyleTag({content:read('admin/business-line-settings.css')});
+ await page.addScriptTag({content:read('admin/technician-portal-admin.js')});
+ await page.addScriptTag({content:read('admin/business-line-settings.js')});
+}
+async function adapt(page,features){
+ await page.evaluate(features=>{
+  window.lineRequests=[];
+  const state={version:8,canEditSettings:true,technician:{enabled:true,liffId:'2010999999-tech',
+   loginChannelId:'2010999999',messagingChannelId:'2010888888',oaId:'@desktech',hasChannelAccessToken:true}};
+  window.techSettingsState=state;
+  window.BusinessLineSettings.mount({root:document.querySelector('#merchant'),centralizedSharedSettings:true,data:{tenant:{
+   id:'merchant-a',slug:'shop-a',status:'active',version:1,line:{},features,settingsPermissions:{memberLineSettings:true}
+  }},request:async(action,payload)=>{
+   lineRequests.push({action,payload});
+   if(action==='platform.technician.get')return state;
+   if(action==='platform.technician.settings.save'){
+    Object.assign(state.technician,payload.settings,{hasChannelAccessToken:true});state.version++;
+   }
+   return state;
+  }});
+ },features);
+}
+test('AC-TA-001 merchant LINE tab is independent, lazy, validates Channel, and never shows saved token',async({page})=>{
+ await page.setViewportSize({width:390,height:850});await prepare(page);await adapt(page,features);
+ await expect(page.getByRole('tab')).toHaveText(['會員卡','集點卡','活動票券','活動日曆','預約','技師']);
+ expect(await page.evaluate(()=>lineRequests)).toEqual([]);
+ await page.getByRole('tab',{name:'技師',exact:true}).click();
+ const panel=page.getByRole('tabpanel',{name:'技師'});
+ await expect(panel.getByRole('heading',{name:'技師｜LINE 設定'})).toBeVisible();
+ await expect(panel.locator('input[name=channelAccessToken]')).toHaveValue('');
+ await expect(panel.getByRole('link',{name:'開啟技師申請入口'})).toHaveAttribute('href','https://liff.line.me/2010999999-tech?business=shop-a');
+ await expect(panel.locator('code').first()).toHaveText('https://fixture.test/technician/?business=shop-a');
+ await panel.getByRole('textbox',{name:'通知 Messaging API Channel ID'}).fill('2010777777');
+ await panel.getByRole('button',{name:'驗證並儲存技師 LINE 設定'}).click();
+ await expect(panel.getByRole('status')).toContainText('需要已驗證');
+ expect(await page.evaluate(()=>lineRequests.map(x=>x.action))).toEqual(['platform.technician.get']);
+ await panel.locator('input[name=channelAccessToken]').fill('new-synthetic-credential');
+ await panel.getByRole('button',{name:'驗證並儲存技師 LINE 設定'}).click();
+ await expect(panel.getByRole('status')).toHaveText('已儲存技師 LINE 設定。');
+ await expect(panel.locator('input[name=channelAccessToken]')).toHaveValue('');
+ expect(await page.evaluate(()=>lineRequests[1])).toEqual({action:'platform.technician.settings.save',payload:{
+  channelAccessToken:'new-synthetic-credential',expectedVersion:8,settings:{enabled:true,liffId:'2010999999-tech',
+   loginChannelId:'2010999999',messagingChannelId:'2010777777',oaId:'@desktech'}
+ }});
+});
+test('AC-TA-002 booking grant is needed and delegated LINE read does not expose owner controls',async({page})=>{
+ await prepare(page);await adapt(page,{...features,booking:false});
+ await expect(page.getByRole('tab',{name:'技師',exact:true})).toHaveCount(0);
+ await page.evaluate(()=>window.BusinessLineSettings.clear({preserveAdminNotice:true}));
+ await adapt(page,features);
+ await page.evaluate(()=>{techSettingsState.canEditSettings=false;});
+ await page.getByRole('tab',{name:'技師',exact:true}).click();
+ await expect(page.getByText('只有商家負責人可以修改技師 LINE 入口與通知憑證。')).toBeVisible();
+ await expect(page.locator('#merchant-businessLineSection-technician input')).toHaveCount(0);
+});
+test('AC-TA-003 nested booking review approves without a roster write; scoped candidates clear on revocation',async({page})=>{
+ await prepare(page);
+ let status='pending';const requests=[];
+ await page.route('https://fixture.supabase.co/functions/v1/platform-api',route=>{
+  const body=route.request().postDataJSON();requests.push(body);
+  if(body.action==='platform.technician.review')status=body.status;
+  return route.fulfill({json:{ok:true,data:{version:2,canReview:true,technicians:[],
+   applications:[{id:'pending-row',displayName:'技師小江',status,version:1,technicianId:null}]}}});
+ });
+ await page.evaluate(config=>{
+  window.MemberAdminSession={get:()=>({idToken:'synthetic',config})};
+  window.applicantEvents=[];
+  document.addEventListener('technician-applications-updated',e=>applicantEvents.push(e.detail));
+  window.dispatchEvent(new CustomEvent('booking-admin:technicians-open',{detail:{root:document.getElementById('review'),business:'shop-a'}}));
+ },config);
+ const review=page.locator('#review');
+ await expect(review.getByText('審核狀態：待審核')).toBeVisible();
+ await review.getByRole('button',{name:'核准',exact:true}).click();
+ await expect(review.getByText('審核狀態：已核准')).toBeVisible();
+ expect(requests.map(r=>r.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
+ expect(requests[1]).toEqual({action:'platform.technician.review',idToken:'synthetic',business:'shop-a',
+  applicationId:'pending-row',expectedVersion:1,status:'approved',requestId:expect.any(String)});
+ expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[{id:'pending-row',displayName:'技師小江',status:'approved',technicianId:null}]});
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root:document.getElementById('review')}})));
+ await expect(review).toBeEmpty();
+ expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[]});
+});
+test('AC-TA-004 a late read cannot restore applicant names after booking access is revoked',async({page})=>{
+ await prepare(page);
+ let response;
+ await page.route('https://fixture.supabase.co/functions/v1/platform-api',route=>{
+  return new Promise(resolve=>{response=()=>{resolve(route.fulfill({json:{ok:true,data:{version:1,canReview:true,
+    applications:[{id:'old',displayName:'不可重現的人員',status:'approved',version:1}],technicians:[]}}}));};});
+ });
+ await page.evaluate(config=>{
+  window.MemberAdminSession={get:()=>({idToken:'synthetic',config})};
+  window.dispatchEvent(new CustomEvent('booking-admin:technicians-open',{detail:{root:document.getElementById('review'),business:'shop-a'}}));
+ },config);
+ await expect.poll(()=>typeof response).toBe('function');
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke')));
+ const done=page.waitForResponse('https://fixture.supabase.co/functions/v1/platform-api');
+ response(); await done;
+ await expect(page.locator('#review')).toBeEmpty();
+});
+test('AC-TA-005 root technician page is next to other admin tabs and closes/clears on scope change',async({page})=>{
+ await prepare(page);
+ await page.evaluate(({html,config})=>{
+  const source=new DOMParser().parseFromString(html,'text/html');
+  function copy(selector){return document.importNode(source.querySelector(selector),true);}
+  const admin=document.createElement('main');admin.id='adminView';
+  admin.append(copy('.surface-nav'),copy('#technicianPanel'),copy('#lineSettingsPanel'),copy('#clientPageTitleShortcut'));
+  const members=document.createElement('section');members.id='membersPanel';members.className='panel';members.setAttribute('role','tabpanel');
+  admin.append(members);document.body.replaceChildren(admin);
+  window.MemberAdminSession={get:()=>({idToken:'synthetic',config})};
+  window.techEvents=[];
+  window.addEventListener('booking-admin:technicians-open',event=>techEvents.push(['open',event.detail.business,event.detail.root.id]));
+  window.addEventListener('booking-admin:technicians-revoke',event=>techEvents.push(['revoke',event.detail.business,event.detail.root.id]));
+  window.history.replaceState({},'', '/?feature=technician');
+ },{html:read('admin/index.html'),config});
+ let calls=0;
+ await page.route('https://fixture.supabase.co/functions/v1/platform-api',route=>{
+  if(route.request().postDataJSON()?.action==='platform.technician.get')calls++;
+  return route.fulfill({json:{ok:true,data:{version:2,canReview:true,technicians:[],
+   applications:[{id:'pending-row',displayName:'技師甲',status:'pending',version:1,technicianId:null}]}}});
+ });
+ await page.addScriptTag({content:read('admin/business-workspace.js')});
+ await expect(page.locator('#technicianTab')).toBeHidden();
+ await page.evaluate(features=>{
+  window.BusinessLineSettings=undefined;
+  window.BusinessWorkspace.apply({features,business:{slug:'shop-a',name:'甲'}});
+  window.dispatchEvent(new Event('member-admin-ready'));
+ },features);
+ const tab=page.getByRole('tab',{name:'技師',exact:true});
+ await expect(tab).toHaveAttribute('aria-selected','true');
+ await expect(page.getByRole('tabpanel',{name:'技師',exact:true})).toBeVisible();
+ await expect(page.getByRole('tabpanel',{name:'技師',exact:true}).locator('#technicianRosterRoot')).toHaveCount(1);
+ await expect(page.getByText('技師甲')).toBeVisible();
+ expect(calls).toBe(1);
+ await page.getByRole('tab',{name:'會員卡',exact:true}).click();
+ await expect(page.locator('#technicianPanel')).toBeHidden();
+ await page.evaluate(()=>window.dispatchEvent(new Event('booking-admin:technicians-refresh-requested')));
+ expect(calls).toBe(1);
+ await tab.click();await expect(page.locator('#technicianPanel')).toBeVisible();
+ await page.evaluate(features=>window.BusinessWorkspace.apply({features:{...features,booking:false},business:{slug:'shop-a',name:'甲'}}),features);
+ await expect(page.locator('#technicianTab')).toBeHidden();
+ await expect(page.locator('#technicianPanel')).toBeHidden();
+ await expect(page.locator('#technicianReviewRoot')).toBeEmpty();
+ expect(await page.evaluate(()=>techEvents.at(-1))).toEqual(['revoke','shop-a','technicianReviewRoot']);
+});
+test('AC-TA-006 legacy admin keeps access to the technician roster without reading applicants',async({page})=>{
+ await prepare(page);
+ await page.evaluate(html=>{
+  const source=new DOMParser().parseFromString(html,'text/html');
+  const admin=document.createElement('main');admin.id='adminView';
+  admin.append(document.importNode(source.querySelector('.surface-nav'),true),document.importNode(source.querySelector('#technicianPanel'),true));
+  document.body.replaceChildren(admin);
+  window.MemberAdminSession={get:()=>({idToken:'legacy',config:{}})};
+  window.legacyReviewRequests=0;
+  window.addEventListener('booking-admin:technicians-open',()=>legacyReviewRequests++);
+ },read('admin/index.html'));
+ await page.addScriptTag({content:read('admin/business-workspace.js')});
+ await page.evaluate(()=>window.dispatchEvent(new Event('member-admin-ready')));
+ await page.getByRole('tab',{name:'技師',exact:true}).click();
+ const panel=page.getByRole('tabpanel',{name:'技師',exact:true});
+ await expect(panel).toBeVisible();
+ await expect(panel.getByText('切換至已核准商家後',{exact:false})).toBeVisible();
+ await expect(panel.locator('#technicianRosterRoot')).toHaveCount(1);
+ expect(await page.evaluate(()=>legacyReviewRequests)).toBe(0);
+});

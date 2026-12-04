@@ -47,7 +47,11 @@ async function openCard(p){await click(p,'cardsTab');await click(p,'newCardButto
 async function openEvent(p,type='coupon'){await click(p,'eventsTab');await click(p,'newEventTicketButton');await select(p,'eventTicketType',type);for(const [id,value] of Object.entries({eventTicketTitle:'QA event',eventTicketDescription:'QA description',eventTicketUsageMethod:'QA usage',eventTicketUsageInstructions:'QA instructions'}))await fill(p,id,value);await select(p,'eventTicketStatus','draft');}
 async function createOnCalendarDay(p,grid,kind){const workspace=p.locator({adminCalendarGrid:'#calendarPanel .admin-calendar',eventTicketCalendarGrid:'#eventTicketCalendarWorkspace',bookingOverviewCalendarGrid:'#bookingOverviewCalendarWorkspace'}[grid]);await expect(workspace.locator('[data-calendar-day-view]')).toBeVisible();await workspace.locator('[data-calendar-add]').click();await workspace.locator('[data-calendar-create="'+kind+'"]').click();}
 async function openCalendar(p,type='event'){if(type==='holiday'){await click(p,'bookingTab');await p.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]').first().click();await createOnCalendarDay(p,'bookingOverviewCalendarGrid','holiday');}else{await click(p,'calendarTab');await click(p,'newCalendarItemButton');}await expect(p.locator('#calendarItemType')).toHaveValue(type);await fill(p,'calendarItemTitle','QA calendar');await select(p,'calendarItemStatus','draft');await fill(p,'calendarItemStartsOn',today());}
-async function booking(p,tab){await click(p,'bookingTab');await click(p,tab||'bookingAdminServicesSubtab');await expect(p.locator('#bookingAdminSyncStatus')).toContainText('已同步');}
+async function booking(p,tab='bookingAdminServicesSubtab'){
+  const technician=['bookingAdminServicesSubtab','bookingAdminTechniciansSubtab'].includes(tab);
+  await click(p,technician?'technicianTab':'bookingTab');await click(p,tab);
+  await expect(p.locator(technician?'#technicianCatalogStatus':'#bookingAdminSyncStatus')).toContainText('已同步');
+}
 
 test('MEMBER_DIRECTORY — only real-member roster, search, empty results and both pagination directions',async({page:p},info)=>{
   await expect(p.locator('#testMembersSubtab')).toHaveCount(0);
@@ -264,12 +268,12 @@ for(const type of ['holiday','event'])test('CALENDAR_'+type+' — create, date r
   await openCalendar(p,type);await fill(p,'calendarItemEndsOn',today());if(type==='event'){await p.locator('#calendarItemAllowedTiers input[value="general"]').uncheck();await p.locator('#calendarItemAllowedTiers input[value="silver"]').uncheck();await select(p,'calendarItemVisibilityPolicy','higher_preview');await fill(p,'calendarItemLinkLabel','QA link');await fill(p,'calendarItemLinkUrl','https://example.test/qa');}
   await click(p,'saveCalendarItemButton');await expect(p.locator('#calendarItemId')).not.toHaveValue('');await expect(p.locator('#saveCalendarItemButton')).toBeEnabled();await fill(p,'calendarItemTitle','QA calendar edited');await click(p,'saveCalendarItemButton');await expect.poll(()=>info.fixture.calendarItems[0]?.title).toBe('QA calendar edited');expect(info.fixture.calendarItems[0].visibilityPolicy).toBe(type==='event'?'higher_preview':'eligible_only');await click(p,'deleteCalendarItemButton');await expect(p.locator('#calendarItemId')).toHaveValue('');expect(info.fixture.calendarItems).toHaveLength(0);
 });
-test('RETIRED_CENTER — the removed panel is absent and seven top tabs remain ordered',async({page:p},info)=>{
+test('RETIRED_CENTER — the removed panel is absent and eight top tabs remain ordered',async({page:p},info)=>{
   await expect(p.locator('#operationsHubTab, #operationsHubPanel, [data-integration-view-tab], [data-integration-target]')).toHaveCount(0);
   await expect(p.locator('#bookingTab')).toHaveCount(1);
   const order=await p.evaluate(()=>Array.from(document.querySelectorAll('#adminView .surface-nav > button[role="tab"]'),node=>node.id));
   // DOM fixtures run in a separate JS realm; normalize only the array prototype.
-  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab']);
+  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab','technicianTab']);
   expect(calls(info.fixture,'admin.integration-overview')).toHaveLength(0);
 });
 

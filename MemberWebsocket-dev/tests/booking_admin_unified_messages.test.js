@@ -20,7 +20,7 @@ test('AC-BMSG-001: message settings is a separate accessible booking subtab', ()
   assert.ok(messagePanelStart > 0 && riskPanelStart > messagePanelStart);
   assert.match(ui, /id="bookingAdminMessagesSubtab"[^>]+role="tab"[^>]+aria-controls="bookingAdminMessagesPanel"/);
   assert.match(messagePanel, /id="bookingAdminMessagesPanel"[^>]+role="tabpanel"[^>]+aria-labelledby="bookingAdminMessagesSubtab"/);
-  assert.match(ui, /const allowed = \['technicians', 'services', 'settings', 'messages', 'risk', 'queue'\]/);
+  assert.match(ui, /const allowed = \['settings', 'messages', 'risk', 'queue'\]/);
   assert.match(ui, /messages: \[els\.bookingAdminMessagesSubtab, els\.bookingAdminMessagesPanel\]/);
   assert.match(css, /booking-admin-messages-layout/);
 });

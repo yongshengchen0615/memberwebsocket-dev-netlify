@@ -6,6 +6,7 @@
     events: ['events', '活動票券', 'event', 'eventLiffId'],
     calendar: ['calendar', '活動日曆', 'calendar', 'calendarLiffId'],
     booking: ['booking', '預約', 'booking', 'bookingLiffId'],
+    technician: ['technician', '技師', 'technician', null],
   };
   // The shared admin panel displays the booking admin-notification route.
   // Auth and notification credentials continue to use separate, protected writes.
@@ -19,6 +20,7 @@
     events: '活動與票券入口：設定活動票券 LIFF；需要票券通知時再設定通知通道。',
     calendar: '活動日曆入口：設定日曆 LIFF。目前沒有自動 LINE 推播事件，不必另外設定通知接收用途。',
     booking: '線上預約入口：設定預約 LIFF；預約管理員通知與會員通知可分開設定。',
+    technician: '技師申請入口：設定專用 LIFF、技師申請官方帳號與通知通道。',
   };
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
   let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
@@ -40,6 +42,7 @@
     return false;
   };
   function discard(view) {
+    view.technician?.dispose();
     for(const input of view.section.querySelectorAll('input'))input.value='';
     view.pending=null;view.dirty.clear();
     for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.dirty=false;}
@@ -115,11 +118,15 @@
     return switching && error?.code==='AUTH_INVALID'
       && ['platform.shared-login.save','platform.shared-login-notification.save'].includes(action);
   }
+  function revokeForAction(action,error){
+    if(action.startsWith('platform.technician.')&&['MERCHANT_SETTING_FORBIDDEN','FEATURE_DISABLED'].includes(error.code))return;
+    if(!preserveRecoveryForAuthFailure(action,error))revoke(error);
+  }
   async function request(action, payload = {}) {
     const epoch=generation,currentAdapter=adapter;
     if(currentAdapter){
       try{const result=await currentAdapter.request(action,payload);if(epoch!==generation)throw {stale:true};return result;}
-      catch(error){if(epoch!==generation)throw {stale:true};if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
+      catch(error){if(epoch!==generation)throw {stale:true};revokeForAction(action,error);throw error;}
     }
     const session = window.MemberAdminSession?.get();
     if (!session) {const error=Object.assign(Error('登入狀態已失效，請重新登入。'),{code:'AUTH_REQUIRED'});revoke(error);throw error;}
@@ -135,7 +142,7 @@
     try { body = await response.json(); }
     catch { throw Object.assign(Error('無法確認伺服器回應，請重試相同操作。'), {uncertain:true}); }
     if(epoch!==generation)throw {stale:true};
-    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});if(!preserveRecoveryForAuthFailure(action,error))revoke(error);throw error;}
+    if (!response.ok || !body.ok) {const error=Object.assign(Error(body.error?.message || '無法取得 LINE 設定。'), {code:body.error?.code,uncertain:response.status>=500});revokeForAction(action,error);throw error;}
     if(epoch!==generation)throw {stale:true};return body.data;
   }
   function noticeDraftChanged(view, route) {
@@ -154,7 +161,7 @@
         input.disabled = blocked;
       }
       if (view.save) { view.save.disabled = saving || (blocked && !view.pending); view.save.textContent = view.pending ? '重試相同儲存操作' : '儲存' + view.label + '入口設定'; }
-      view.reload.disabled = blocked;
+      if(view.reload)view.reload.disabled = blocked;
       for (const route of view.routes?.values() || []) {
         for (const input of route.form.querySelectorAll('input,select,button')) input.disabled = blocked;
         if (!saving && route.pending && route.save) route.save.disabled = false;
@@ -294,7 +301,7 @@
     label.append(input, help); form.append(label); return input;
   }
   function update(view, reset = false) {
-    if (!tenant) return;
+    if (!tenant || view.technician) return;
     for (const [purpose, route] of view.routes || []) {
       const saved = tenant.moduleLine?.[view.feature]?.notifications?.[purpose];
       if (!route.dirty && !route.pending) {
@@ -575,6 +582,7 @@
     for (const [name, view] of views) {
       const selected = name === activeFeature;
       view.section.hidden = !selected;
+      if(selected)void view.technician?.load();
       const button = find(domId('businessLineFeatureTab-' + name));
       if (button) {button.setAttribute('aria-selected',String(selected));button.tabIndex = selected ? 0 : -1;}
     }
@@ -609,7 +617,9 @@
     const created=new Set(),container = contentNode();
     if (!container) return created;
     for (const [feature, [panelName, label, path, key]] of Object.entries(modules)) {
-      const allowed = settingsApproved && grants[feature] === true && tenant?.features?.[feature] === true;
+      const required = feature==='technician' ? 'booking' : feature;
+      const allowed = settingsApproved && grants[required] === true && tenant?.features?.[required] === true
+        && (feature!=='technician'||window.TechnicianPortalAdmin);
       if (!allowed || !path) { if(views.has(feature))discard(views.get(feature)); views.delete(feature); continue; }
       if (views.has(feature)) continue;
       const section = node('section', '', 'business-line-settings'); section.dataset.businessLineFeature = feature;
@@ -618,6 +628,11 @@
       section.append(node('p', featureGuides[feature]));
       const status = node('p'); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
       const view = {feature, label, path, key, section, status, dirty:new Set(),derived:new Set(), links:node('div','','business-client-links')};
+      if(feature==='technician'){
+        container.append(section); views.set(feature,view);created.add(view);
+        view.technician=window.TechnicianPortalAdmin.mount(section,{mode:'line',business:tenant.slug,request});
+        continue;
+      }
       const reload = node('button','載入最新 LINE 設定','button button-outline'); reload.type = 'button'; view.reload = reload;
       reload.onclick = () => void load(true, view);
       if (path) {
@@ -708,7 +723,7 @@
   window.addEventListener('online', refreshOnResume);
   document.addEventListener('visibilitychange', refreshOnResume);
   const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || pendingOperation()
-    || [...views.values()].some(view=>view.dirty.size>0 || view.derived.size>0
+    || [...views.values()].some(view=>view.technician?.hasUnsaved() || view.dirty.size>0 || view.derived.size>0
       || [...(view.routes?.values()||[])].some(route=>route.dirty)));
   window.BusinessLineSettings = Object.freeze({apply,select:selectFeature,mount,clear,hasUnsaved});
 })();

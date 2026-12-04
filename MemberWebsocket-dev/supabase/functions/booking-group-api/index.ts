@@ -1,3 +1,4 @@
+import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -53,6 +54,7 @@ function mapDbError(error: any): ApiError {
   const priceError = bookingPriceError(error); if (priceError) return new ApiError(priceError.status, priceError.code, priceError.message);
   const text = `${error?.message || ""} ${error?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
+    ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["FRIEND_NOT_FOUND",404,"FRIEND_NOT_FOUND","受服務好友目前無法預約。"],
     ["FRIEND_ACCEPTED_REQUIRED",403,"FRIEND_ACCEPTED_REQUIRED","好友需要接受邀請後才能代約。"],
     ["FRIEND_SINGLE_RECIPIENT_REQUIRED",400,"FRIEND_SINGLE_RECIPIENT_REQUIRED","代好友預約請選擇單人服務。"],
@@ -383,6 +385,9 @@ async function slots(s: SupabaseClient, m: any, body: Json) {
     const rr=await s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at").gte("booking_date",addDays(date,-occupiedPaddingDays)).lte("booking_date",addDays(date,occupiedPaddingDays)).eq("is_active",true).in("technician_id",techIds);
     if (rr.error) throw mapDbError(rr.error); reservationRows=(rr.data||[]).filter((x:any)=>x.booking_id!==excluded);
   }
+  const availabilityResult=techIds.length?await s.rpc("platform_technician_booking_availability",{p_technician_ids:techIds,p_date:date}):{data:null,error:null};
+  if (availabilityResult.error) throw new ApiError(503,"TECHNICIAN_AVAILABILITY_UNAVAILABLE","暫時無法確認技師上班及休假時間，請稍後重試。");
+  const technicianAvailable=buildTechnicianAvailability(availabilityResult.data);
   const occupiedByTech=new Map<string,any[]>();
   for (const row of reservationRows) { const a=occupiedByTech.get(row.technician_id)||[]; a.push(occupiedRange(row)); occupiedByTech.set(row.technician_id,a); }
 
@@ -393,7 +398,8 @@ async function slots(s: SupabaseClient, m: any, body: Json) {
     const mainOverlap=primaryOccupied.some((x:any)=>overlapsWithBookingBuffer(candidate,x,slotBufferMinutes));
     const assignmentOverlap=g.assignments.some((a:any)=>(occupiedByTech.get(a.technicianId)||[]).some((x:any)=>overlapsWithBookingBuffer({start:candidate.start,end:localRange(date,cursor,Number(a.durationMinutes||0)).end},x,slotBufferMinutes)));
     const passed=slotHasPassed(date,cursor);
-    out.push({startTime:clockTime(cursor),endTime:clockTime(groupEnd),startAt:timeOnBusinessDate(date,cursor),endAt:timeOnBusinessDate(date,groupEnd),available:!mainOverlap&&!assignmentOverlap&&!passed});
+    const technicianAway=g.assignments.some((a:any)=>!technicianAvailable(a.technicianId,localRange(date,cursor,Number(a.durationMinutes||0))));
+    out.push({startTime:clockTime(cursor),endTime:clockTime(groupEnd),startAt:timeOnBusinessDate(date,cursor),endAt:timeOnBusinessDate(date,groupEnd),available:!mainOverlap&&!assignmentOverlap&&!technicianAway&&!passed});
   }
   return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max,slotBufferMinutes}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:out };
 }

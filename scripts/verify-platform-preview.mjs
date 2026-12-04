@@ -9,13 +9,14 @@ export const previewPages = [
   ['/admin/workspace.html', 'admin/workspace.html'], ['/member/', 'member/index.html'],
   ['/points/', 'points/index.html'], ['/event/', 'event/index.html'],
   ['/calendar/', 'calendar/index.html'], ['/booking/', 'booking/index.html'],
-  ['/booking/admin/', 'booking/admin/index.html'],
+  ['/booking/admin/', 'booking/admin/index.html'], ['/technician/', 'technician/index.html'],
 ];
 export const previewAssets = [
   ['/platform/app.js', 'platform/app.js'], ['/config.json', 'config.json'],
   ['/config/config.json', 'config/config.json'],
   ['/booking/calendar-flow.js', 'booking/calendar-flow.js'],
   ['/booking/member-ui.js', 'booking/member-ui.js'], ['/version-badge.css', 'version-badge.css'],
+  ['/technician/app.js', 'technician/app.js'], ['/admin/technician-portal-admin.js', 'admin/technician-portal-admin.js'],
   ['/admin/business-line-settings.js', 'admin/business-line-settings.js'],
   ['/admin/booking-risk.js', 'admin/booking-risk.js'], ['/points/point-transfer.js', 'points/point-transfer.js'],
   ['/member-system.js', 'member-system.js'],

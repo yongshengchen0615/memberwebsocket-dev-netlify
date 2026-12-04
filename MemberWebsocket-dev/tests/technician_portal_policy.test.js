@@ -1,0 +1,137 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const tenantId='11111111-1111-4111-8111-111111111111';
+const techId='22222222-2222-4222-8222-222222222222';
+const vacationId='33333333-3333-4333-8333-333333333333';
+const lineUserId='U'+'a'.repeat(32);
+const origin='https://testing.example';
+const key=Buffer.alloc(32,7).toString('base64');
+const issuedAtMs=Date.now();
+const context={enabled:true,tenantId,loginChannelId:'20001',messagingChannelId:'20002',liffId:'20001-Liff',oaId:'@technician',name:'Fixture',revision:2};
+const token='fixture-credential-only-not-a-real-token';
+const identity={lineUserId,issuedAtMs,displayName:'Old LINE name'};
+const imports=async()=>({
+  ...await import('../supabase/functions/_shared/technician-handler.mjs'),
+  ...await import('../supabase/functions/_shared/technician-admin.mjs'),
+  ...await import('../supabase/functions/_shared/technician-availability.mjs'),
+  ...await import('../supabase/functions/_shared/platform-crypto.mjs'),
+  ...await import('../supabase/functions/_shared/platform-policy.mjs'),
+});
+const req=(body,reqOrigin=origin)=>new Request('https://edge.example/tech-portal-api',{
+  method:'POST',headers:{'Content-Type':'application/json',Origin:reqOrigin},body:JSON.stringify({business:'shop-a',...body}),
+});
+const memberWrite=(action,body)=>req({action,idToken:'fixture',...body});
+const tenant={id:tenantId,features:{booking:true}};
+
+test('TECH-001 public only emits technician LIFF/OA and validates origin before any access',async()=>{
+  const {createTechnicianHandler}=await imports();
+  let calls=0;
+  const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,
+    db:{rpc:async name=>{calls++;return {data:name==='platform_technician_public'?context:true};}},
+    verifyIdentity:async()=>assert.fail('public does not verify an ID token')});
+  assert.equal((await handle(req({action:'technician.public'},'https://elsewhere.example'))).status,403);
+  assert.equal(calls,0);
+  const res=await handle(req({action:'technician.public'}));
+  assert.equal(res.status,200);
+  assert.deepEqual((await res.json()).data,{business:'shop-a',name:'Fixture',enabled:true,liffId:'20001-Liff',oaId:'@technician'});
+  assert.equal(calls,2);
+});
+
+test('TECH-002 application uses current merchant OA proof; rejects wrong subject and ignores client identity/config',async()=>{
+  const {createTechnicianHandler,sealCredentials,technicianCredentialScope}=await imports();
+  const envelope=await sealCredentials(technicianCredentialScope(tenantId),{channelAccessToken:token},key);
+  const writes=[];let matching=false;
+  const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,
+    db:{rpc:async(name,args)=>{
+      if(name==='platform_technician_public')return {data:context};
+      if(name==='platform_technician_credentials'){assert.deepEqual(args,{p_tenant_id:tenantId,p_messaging_channel_id:'20002',p_revision:2});return {data:{envelope}};}
+      if(name==='platform_technician_request'){writes.push(args);return {data:{application:{status:'pending'}}};}
+      assert.equal(name,'consume_api_rate_limit');return {data:true};
+    }},
+    verifyIdentity:async(idToken,expected)=>{assert.equal(expected,context.loginChannelId);assert.equal(idToken,'fixture');return identity;},
+    fetchImpl:async(url,opts)=>{
+      assert.equal(url,'https://api.line.me/v2/bot/profile/'+lineUserId);
+      assert.equal(opts.headers.Authorization,'Bearer '+token);
+      return Response.json({userId:matching?lineUserId:'U'+'b'.repeat(32),displayName:'Verified technician'});
+    },
+  });
+  assert.equal((await handle(memberWrite('technician.apply'))).status,409);assert.equal(writes.length,0);
+  matching=true;
+  const response=await handle(memberWrite('technician.apply',{displayName:'forged',lineUserId:'forged',verifiedConfigRevision:999,technicianId:techId}));
+  assert.equal(response.status,200);
+  assert.deepEqual(writes[0],{p_actor:lineUserId,p_tenant_id:tenantId,p_channel_id:'20001',p_issued_at:new Date(issuedAtMs).toISOString(),
+    p_action:'apply',p_body:{displayName:'Verified technician',oaVerified:true,verifiedMessagingChannelId:'20002',verifiedConfigRevision:2}});
+});
+
+test('TECH-003 write validates explicit dates and only forwards authorized self-service fields',async()=>{
+  const {createTechnicianHandler}=await imports();const writes=[];
+  const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,verifyIdentity:async()=>identity,
+    db:{rpc:async(name,args)=>{
+      if(name==='platform_technician_public')return {data:context};
+      if(name==='platform_technician_request'){writes.push(args);return {error:{message:'TECHNICIAN_LINK_REQUIRED'}};}
+      return {data:true};
+    }},fetchImpl:async()=>assert.fail('not an OA operation')});
+  assert.equal((await handle(memberWrite('technician.vacation.add',{startDate:'2030-02-30',endDate:'2030-03-04'}))).status,400);
+  assert.equal((await handle(memberWrite('technician.schedule.save',{workStartTime:'19:30',workEndTime:'19:30'}))).status,400);
+  const forbidden=await handle(memberWrite('technician.vacation.remove',{vacationId,technicianId:techId}));
+  assert.equal(forbidden.status,403);
+  assert.equal((await forbidden.json()).error.code,'TECHNICIAN_LINK_REQUIRED');
+  assert.deepEqual(writes[0].p_body,{vacationId});
+});
+
+test('TECH-004 admin credential save is permission-gated before provider requests and encrypts a verified merchant token',async()=>{
+  const {technicianAdmin,openCredentials,technicianCredentialScope}=await imports();
+  let permitted=false,saved,fetches=0;
+  const common={tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),encryptionKey:()=>key,
+    body:{action:'platform.technician.settings.save',expectedVersion:2,settings:context,channelAccessToken:token},
+    db:{rpc:async(name,args)=>{
+      assert.equal(name,'platform_technician_admin');assert.equal(args.p_tenant_id,tenantId);
+      if(args.p_action==='get')return {data:{canEditSettings:permitted,version:2}};
+      saved=args.p_body;
+      return {data:{version:3,technician:{oaId:'@technician',hasChannelAccessToken:true}}};
+    }},
+    fetchImpl:async url=>{
+      fetches++;
+      if(url.endsWith('/oauth/verify'))return Response.json({client_id:'20002',expires_in:999});
+      return Response.json({basicId:'@technician',userId:lineUserId});
+    },
+  };
+  await assert.rejects(technicianAdmin(common),e=>e.status===403);
+  assert.equal(fetches,0);
+  permitted=true;
+  const returned=await technicianAdmin(common);
+  assert.equal(fetches,2);
+  assert.equal(JSON.stringify(returned).includes(token),false);
+  assert.equal(JSON.stringify(saved).includes(token),false);
+  assert.deepEqual(await openCredentials(technicianCredentialScope(tenantId),saved.envelope,key),{channelAccessToken:token});
+});
+
+test('TECH-005 review response never leaks LINE recipient and booking rebind delegates conflict checks',async()=>{
+  const {technicianAdmin}=await imports();
+  const calls=[];
+  const fn=body=>technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),body,encryptionKey:()=>key,
+    db:{rpc:async(name,args)=>{
+      calls.push([name,args]);
+      if(name==='platform_technician_credentials')return {data:null};
+      if(args.p_action==='review')return {data:{version:2,notification:{recipientId:lineUserId,status:'approved',eventId:vacationId,messagingChannelId:'20002',revision:2}}};
+      return {error:{message:'TECHNICIAN_PAIRING_BOOKING_CONFLICT'}};
+    }},fetchImpl:async()=>assert.fail('no active credentials means no push')});
+  const result=await fn({action:'platform.technician.review',applicationId:techId,expectedVersion:1,status:'approved'});
+  assert.deepEqual(result,{version:2,notificationStatus:'not_sent'});
+  await assert.rejects(fn({action:'platform.technician.roster.update',technicianId:techId,expectedUpdatedAt:new Date(issuedAtMs).toISOString(),
+    name:'Fixture',sortOrder:0,isActive:true,applicantId:vacationId,requestId:vacationId,gender:'unspecified',allowedServiceIds:[vacationId]}),e=>e.status===409);
+  assert.equal(calls.at(-1)[1].p_action,'roster.update');
+  assert.deepEqual(calls.at(-1)[1].p_body.serviceIds,[vacationId]);
+});
+
+test('TECH-006 technician vacation and overnight shift use whole civil timestamp ranges without affecting unassigned staff',async()=>{
+  const {buildTechnicianAvailability}=await imports();
+  const available=buildTechnicianAvailability({schedules:[{technicianId:techId,workStartTime:'21:00',workEndTime:'03:00'}],
+    vacations:[{technicianId:techId,startDate:'2032-07-06',endDate:'2032-07-07'}]});
+  const range=(start,end,tech=techId)=>available(tech,{start:Date.parse(start+'Z'),end:Date.parse(end+'Z')});
+  assert.equal(range('2032-07-05T22:00','2032-07-06T00:00'),true);
+  assert.equal(range('2032-07-05T22:00','2032-07-06T00:01'),false);
+  assert.equal(range('2032-07-08T01:00','2032-07-08T03:00'),true);
+  assert.equal(range('2032-07-08T01:00','2032-07-08T03:01'),false);
+  assert.equal(range('2032-07-06T22:00','2032-07-07T01:00','another-technician'),true);
+});

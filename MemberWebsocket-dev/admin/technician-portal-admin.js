@@ -1,0 +1,253 @@
+(() => {
+  'use strict';
+
+  const liffIdPattern = /^\d{5,30}-[A-Za-z0-9_-]{1,80}$/;
+  const businessPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+  const states = { pending:'待審核', approved:'已核准', rejected:'已拒絕', suspended:'已停用' };
+  const accessErrors = new Set(['AUTH_REQUIRED','AUTH_INVALID','BUSINESS_FORBIDDEN','FEATURE_DISABLED',
+    'MERCHANT_SETTING_FORBIDDEN','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED',
+    'PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_QUALIFICATION_SUSPENDED','TECHNICIAN_MANAGE_FORBIDDEN']);
+  const el = (tag,text='',cls='') => {
+    const node = document.createElement(tag);
+    if(text) node.textContent=text;
+    if(cls) node.className=cls;
+    return node;
+  };
+  const button = (text, primary=false) => {
+    const node=el('button',text,'button '+(primary?'button-dark':'button-outline'));
+    node.type='button'; return node;
+  };
+  function input(form, name, caption, type='text') {
+    const label=el('label',caption), node=el('input');
+    node.type=type; node.name=name;
+    node.maxLength=type==='password'?4000:120;
+    if(type==='password') { node.autocomplete='new-password'; node.spellcheck=false; }
+    label.append(node); form.append(label); return node;
+  }
+  function liffId(value) {
+    const compact=value.trim();
+    if(liffIdPattern.test(compact))return compact;
+    const id=/^https:\/\/liff\.line\.me\/(\d{5,30}-[A-Za-z0-9_-]{1,80})\/?$/.exec(compact)?.[1];
+    return id || '';
+  }
+  function localError(error) {
+    return (typeof error?.message==='string'&&error.message) || '無法取得技師資料，請稍後再試。';
+  }
+  function entryLinks(container, data, business, notify) {
+    container.replaceChildren();
+    if(!businessPattern.test(business))return;
+    const endpoint=new URL('/technician/',location.origin);
+    endpoint.searchParams.set('business',business);
+    const id=liffId(data?.liffId||'');
+    const invite=data?.enabled===true&&id ? new URL('https://liff.line.me/'+id) : null;
+    const copy = (caption, value) => {
+      const node=button(caption);
+      node.onclick=async()=>{try{await navigator.clipboard.writeText(value);notify('已複製連結。');}
+        catch{notify('請手動複製下方的連結。');}};
+      const code=el('code',value);
+      container.append(node,code);
+    };
+    copy('複製技師 Endpoint URL',endpoint.href);
+    if(invite){
+      // The merchant is part of the invitation even if one LIFF URL is shared by more than one merchant.
+      invite.searchParams.set('business',business);
+      const open=el('a','開啟技師申請入口','button button-outline');
+      open.href=invite.href;open.target='_blank';open.rel='noopener noreferrer';
+      container.append(open);
+      copy('複製技師申請連結',invite.href);
+    }
+  }
+  function mount(root,{mode,business,request}) {
+    const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const reload=button('重新載入技師資料'), content=el('div');
+    root.append(status,reload,content);
+    let version=null, busy=false, disposed=false, loaded=false, dirty=false, epoch=0;
+    const active = count=>!disposed&&root.isConnected&&epoch===count;
+    const notify = message=>{if(!disposed)status.textContent=message;};
+    function block(value) {
+      busy=value;
+      reload.disabled=value;
+      for(const control of content.querySelectorAll('input,select,button'))control.disabled=value;
+    }
+    function clear({revoke=false}={}) {
+      if(revoke&&mode==='review')root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,applicants:[]}}));
+      for(const secret of content.querySelectorAll('input[type="password"]'))secret.value='';
+      content.replaceChildren();version=null;loaded=false;dirty=false;
+    }
+    function renderSettings(reply) {
+      const cfg=reply?.technician || {};
+      const safe=reply?.canEditSettings===true;
+      const links=el('div','','business-client-links');
+      links.append(el('p','在 LINE Developers 的技師 LIFF 設定貼上 Endpoint URL；將技師申請連結放到該商家技師官方帳號的圖文選單。'));
+      const urls=el('div','','business-client-links');
+      entryLinks(urls,cfg,business,notify);links.append(urls);
+      if(!safe){
+        content.append(el('p','只有商家負責人可以修改技師 LINE 入口與通知憑證。'));
+        if(cfg.enabled)content.append(links);
+        return;
+      }
+      const form=el('form');
+      const enabled=input(form,'enabled','啟用技師申請入口','checkbox');
+      const liff=input(form,'liffId','技師 LIFF ID 或 LINE 入口網址');
+      const login=input(form,'loginChannelId','技師 LINE Login Channel ID');
+      const messaging=input(form,'messagingChannelId','通知 Messaging API Channel ID');
+      const oa=input(form,'oaId','技師申請官方帳號 ID（例如 @example）');
+      const token=input(form,'channelAccessToken','通知 Channel access token','password');
+      enabled.checked=cfg.enabled===true;
+      liff.value=cfg.liffId||'';login.value=cfg.loginChannelId||'';
+      messaging.value=cfg.messagingChannelId||'';oa.value=cfg.oaId||'';
+      login.inputMode=messaging.inputMode='numeric';
+      login.pattern=messaging.pattern='[0-9]{5,30}';
+      token.placeholder=cfg.hasChannelAccessToken?'留空沿用已儲存憑證':'輸入通知憑證';
+      form.append(el('p','更換通知 Channel 時請填入新 Token；Token 儲存後不回填。','field-help'));
+      const save=button('驗證並儲存技師 LINE 設定',true);save.type='submit';form.append(save);
+      liff.addEventListener('change',()=>{
+        const id=liffId(liff.value);
+        if(!id)return;
+        liff.value=id;
+        if(!login.value.trim())login.value=id.split('-')[0];
+      });
+      form.addEventListener('input',()=>{dirty=true; notify('技師 LINE 設定尚未儲存。');});
+      form.addEventListener('submit',event=>{
+        event.preventDefault();
+        if(busy||!Number.isInteger(version))return;
+        const cleanLiff=liffId(liff.value), loginId=login.value.trim(), messageId=messaging.value.trim();
+        if(!cleanLiff||!loginId||!cleanLiff.startsWith(loginId+'-')){
+          notify('請確認技師 LIFF ID 與 LINE Login Channel ID 相符。'); liff.focus();return;
+        }
+        const nextToken=token.value.trim();
+        if(!messageId||loginId===messageId){
+          notify('技師 LINE Login Channel 與通知 Messaging API Channel 必須分開。');messaging.focus();return;
+        }
+        if(nextToken&&(nextToken.length<20||/\s/.test(nextToken))){
+          notify('請輸入完整的通知 Channel access token。');token.focus();return;
+        }
+        if(enabled.checked&&(!messageId||(!nextToken&&(!cfg.hasChannelAccessToken||messageId!==cfg.messagingChannelId)))){
+          notify('啟用入口需要已驗證的通知 Channel 與 Token。');(messageId?token:messaging).focus();return;
+        }
+        const data={expectedVersion:version,settings:{enabled:enabled.checked,liffId:cleanLiff,loginChannelId:loginId,
+          messagingChannelId:messageId,oaId:oa.value.trim()}};
+        if(nextToken)data.channelAccessToken=nextToken;
+        void mutate('platform.technician.settings.save',data,'已儲存技師 LINE 設定。');
+      });
+      content.append(form,links);
+    }
+    function renderReviews(reply) {
+      if(reply?.canReview===false||!Array.isArray(reply?.applications)||!Array.isArray(reply.technicians)){
+        clear({revoke:true});
+        content.append(el('p','目前沒有此商家的技師審核權限。'));return;
+      }
+      content.append(el('p','核准後可在下方技師設定新增名冊技師、選擇要綁定的人員，並分配可服務項目。審核與名冊綁定是兩個步驟。'));
+      root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
+        applicants:reply.applications.filter(a=>typeof a.id==='string'&&(a.status==='approved'||a.technicianId))
+          .map(({id,displayName,status,technicianId})=>({id,displayName,status,technicianId:technicianId||null}))}}));
+      if(!reply.applications.length){content.append(el('p','目前沒有技師申請。'));return;}
+      const list=el('div','','business-line-settings'); content.append(list);
+      const sorted=[...reply.applications].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending'));
+      for(const row of sorted){
+        if(!Object.hasOwn(states,row.status)||typeof row.id!=='string')continue;
+        const article=el('article','','business-line-settings');
+        article.dataset.technicianApplication=row.id;
+        article.append(el('h3',row.displayName||'LINE 使用者'),el('p','審核狀態：'+states[row.status]));
+        const bound=reply.technicians.find(t=>t.id===row.technicianId);
+        if(bound)article.append(el('p','綁定技師：'+bound.name));
+        else if(row.status==='approved')article.append(el('p','尚未綁定預約技師。'));
+        const form=el('form');
+        const run=state=>{
+          if(busy||!Number.isInteger(row.version))return;
+          const data={applicationId:row.id,expectedVersion:row.version,status:state,requestId:crypto.randomUUID()};
+          void mutate('platform.technician.review',data,'已更新技師審核狀態。');
+        };
+        if(row.status!=='approved'){
+          const approve=button('核准',true);approve.onclick=()=>run('approved');form.append(approve);
+        }
+        if(row.status==='pending'){
+          const reject=button('拒絕申請');reject.onclick=()=>run('rejected');form.append(reject);
+        }else if(row.status==='approved'){
+          const suspend=button('停用技師入口');
+          suspend.onclick=()=>{if(window.confirm('確定停用這位技師的入口？此操作不會刪除既有預約或技師資料。'))run('suspended');};
+          form.append(suspend);
+        }
+        article.append(form);list.append(article);
+      }
+    }
+    function render(reply) {
+      clear();version=Number.isInteger(reply?.version)?reply.version:null;
+      if(mode==='line')renderSettings(reply);else renderReviews(reply);
+      loaded=true;
+    }
+    async function load({force=false,message=''}={}) {
+      if(disposed||busy||(!force&&loaded))return;
+      const stamp=++epoch;
+      block(true);notify('正在載入技師資料…');
+      try {
+        const result=await request('platform.technician.get');
+        if(active(stamp)){render(result);notify(message);}
+      }catch(error){
+        if(active(stamp)){if(accessErrors.has(error?.code))clear({revoke:true});notify(localError(error));}
+      }finally{if(active(stamp))block(false);}
+    }
+    async function mutate(action,data,message) {
+      if(disposed||busy)return;
+      const stamp=++epoch;
+      block(true);notify('正在儲存…');
+      try{
+        const result=await request(action,data);
+        if(!active(stamp))return;
+        const delivery=result?.notificationStatus;
+        if(action==='platform.technician.review'&&delivery==='accepted')message+='LINE 已接受審核通知。';
+        else if(action==='platform.technician.review'&&['not_sent','unconfirmed'].includes(delivery))
+          message+='LINE 通知未確認送達，人員仍可從技師入口查看結果。';
+        // Never trust the write response as an authorization or projection.
+        // Drop the saved secret immediately even if the follow-up read fails.
+        clear();block(false);
+        await load({force:true,message});
+      }catch(error){
+        if(active(stamp)){
+          if(accessErrors.has(error?.code))clear({revoke:true});
+          notify(localError(error));
+        }
+      }finally{if(active(stamp))block(false);}
+    }
+    reload.onclick=()=>{if(!dirty||window.confirm('重新載入會捨棄未儲存的技師 LINE 設定，確定繼續？'))void load({force:true});};
+    return {load,hasUnsaved:()=>dirty||busy,dispose:()=>{disposed=true;epoch++;clear({revoke:true});}};
+  }
+  function managerRequest(business) {
+    return async (action,payload={})=>{
+      const session=window.MemberAdminSession?.get();
+      if(!session||session.config.business!==business||!businessPattern.test(business))
+        throw Object.assign(Error('登入商家已變更，請重新開啟技師管理。'),{code:'AUTH_REQUIRED'});
+      const {config,idToken}=session,url=new URL(config.supabaseFunctionUrl);
+      if(!/\/api\/?$/.test(url.pathname))throw Error('無法識別商家管理 API。');
+      url.pathname=url.pathname.replace(/\/api\/?$/,'/platform-api');
+      const response=await fetch(url.href,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),
+        headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
+        body:JSON.stringify({action,...payload,business,idToken})});
+      const result=await response.json();
+      if(!response.ok||!result?.ok)throw Object.assign(Error(result?.error?.message||'無法取得技師資料。'),{code:result?.error?.code});
+      if(window.MemberAdminSession?.get()?.config.business!==business)
+        throw Object.assign(Error('登入商家已變更。'),{code:'AUTH_REQUIRED'});
+      return result.data;
+    };
+  }
+  let review=null;
+  function disposeReview(){
+    if(!review)return;
+    review.instance.dispose();
+    review.root.replaceChildren();
+    review=null;
+  }
+  window.addEventListener('booking-admin:technicians-open',event=>{
+    const {root,business}=event.detail||{};
+    if(!root?.isConnected||!businessPattern.test(business||''))return;
+    if(review?.root!==root||review?.business!==business){
+      disposeReview();
+      review={root,business,instance:mount(root,{mode:'review',business,request:managerRequest(business)})};
+    }
+    void review.instance.load({force:true});
+  });
+  window.addEventListener('booking-admin:technicians-revoke',event=>{
+    if(review && (!event.detail?.root||event.detail.root===review.root))disposeReview();
+  });
+  window.TechnicianPortalAdmin=Object.freeze({mount,managerRequest});
+})();

@@ -1,0 +1,114 @@
+import { PlatformError } from './platform-policy.mjs';
+import { sealCredentials } from './platform-crypto.mjs';
+import { verifyNotificationToken } from './notification-routes.mjs';
+import { technicianCredential, technicianCredentialScope, technicianIdPattern, technicianRpc } from './technician-handler.mjs';
+
+const actions = new Map(Object.entries({
+  'platform.technician.get':'get',
+  'platform.technician.settings.save':'settings.save',
+  'platform.technician.review':'review',
+  'platform.technician.roster.create':'roster.create',
+  'platform.technician.roster.update':'roster.update',
+}));
+export const isTechnicianAdminAction = action => actions.has(action);
+const channel = /^[0-9]{5,30}$/;
+const lineId = /^U[0-9a-f]{32}$/;
+const officialId = /^@[a-zA-Z0-9._-]{2,80}$/;
+const invalid = message => new PlatformError(400,'PLATFORM_INVALID_INPUT',message);
+const id = value => typeof value==='string' && technicianIdPattern.test(value);
+
+export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl}) {
+  const action=actions.get(body.action);
+  if (!tenant?.id || tenant.features?.booking!==true) throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家未開通預約與技師功能。');
+  const request=(p_action,p_body={})=>technicianRpc(db,'platform_technician_admin',{
+    p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action,p_body,
+  });
+  let input={};
+  if (action==='settings.save') {
+    const raw=body.settings;
+    const token=body.channelAccessToken??'';
+    if (!raw || typeof raw.enabled!=='boolean' || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion<0 ||
+        typeof raw.loginChannelId!=='string' || !channel.test(raw.loginChannelId) ||
+        typeof raw.messagingChannelId!=='string' || !channel.test(raw.messagingChannelId) ||
+        raw.loginChannelId===raw.messagingChannelId ||
+        typeof raw.liffId!=='string' || !/^[0-9]{5,30}-[a-zA-Z0-9_-]{1,80}$/.test(raw.liffId) || !raw.liffId.startsWith(raw.loginChannelId+'-') ||
+        typeof token!=='string' || token.length>4000 || /\s/.test(token) || (token && token.length<20))
+      throw invalid('請輸入正確的技師 LIFF、Login Channel 與 Messaging API Channel 資料。');
+    const current=await request('get');
+    if (current?.canEditSettings!==true) throw new PlatformError(403,'MERCHANT_SETTING_FORBIDDEN','你沒有修改技師 LINE 設定的權限。');
+    if (current.version!==body.expectedVersion) throw new PlatformError(409,'PLATFORM_CONFLICT','設定已更新，請重新整理。');
+    const settings={enabled:raw.enabled,loginChannelId:raw.loginChannelId,messagingChannelId:raw.messagingChannelId,liffId:raw.liffId,
+      oaId:typeof raw.oaId==='string'?raw.oaId.trim():''};
+    if (settings.oaId && !officialId.test(settings.oaId)) throw invalid('官方帳號 ID 應以 @ 開頭。');
+    input={expectedVersion:body.expectedVersion,settings};
+    if (token) {
+      await verifyNotificationToken(token,settings.messagingChannelId,(url,options)=>fetchImpl(url,{...options,redirect:'error'}));
+      let bot;
+      try {
+        const response=await fetchImpl('https://api.line.me/v2/bot/info',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)});
+        if (!response.ok) throw Error('OA unavailable');
+        bot=await response.json();
+      } catch { throw new PlatformError(503,'LINE_AUTH_UNAVAILABLE','目前無法確認技師官方帳號。'); }
+      const canonical=bot?.premiumId||bot?.basicId;
+      if (typeof canonical!=='string' || !officialId.test(canonical) || !lineId.test(bot?.userId||'') ||
+          (settings.oaId && ![bot.basicId,bot.premiumId].includes(settings.oaId)))
+        throw invalid('官方帳號 ID 與已驗證的 Messaging API Channel 不一致。');
+      settings.oaId=canonical;
+      input.botUserId=bot.userId;
+      input.envelope=await sealCredentials(technicianCredentialScope(tenant.id),{channelAccessToken:token},await encryptionKey());
+    } else if (raw.enabled) {
+      if (current.technician?.hasChannelAccessToken!==true || current.technician.messagingChannelId!==raw.messagingChannelId ||
+          (settings.oaId && settings.oaId!==current.technician.oaId))
+        throw invalid('首次啟用或更換通知 Channel 時，請輸入對應的 Channel access token。');
+      settings.oaId=current.technician.oaId;
+    }
+  }
+  if (action==='review') {
+    const {applicationId,expectedVersion,status}=body;
+    if (!id(applicationId) || !Number.isSafeInteger(expectedVersion) || expectedVersion<0 ||
+        !['approved','rejected','suspended'].includes(status))
+      throw invalid('請選擇要審核的技師申請及審核結果。');
+    input={applicationId,expectedVersion,status,...(id(body.requestId)?{requestId:body.requestId}:{})};
+  }
+  if (action==='roster.create' || action==='roster.update') {
+    const {applicantId,name,sortOrder,gender,allowedServiceIds,isActive,requestId,technicianId,expectedUpdatedAt}=body;
+    if (action==='roster.update' && (!id(technicianId) || !Object.hasOwn(body,'applicantId') ||
+        typeof expectedUpdatedAt!=='string' || !Number.isFinite(Date.parse(expectedUpdatedAt))))
+      throw invalid('技師資料已變更，請重新整理後再配對。');
+    if ((applicantId!=null&&!id(applicantId)) || !id(requestId) || typeof name!=='string' || !name.trim() || name.length>80 ||
+        !Number.isSafeInteger(sortOrder) || sortOrder<0 || sortOrder>9999 ||
+        !Array.isArray(allowedServiceIds) || allowedServiceIds.length>200 ||
+        !allowedServiceIds.every(id) || new Set(allowedServiceIds).size!==allowedServiceIds.length ||
+        !['','unspecified','male','female'].includes(gender||'') || typeof isActive!=='boolean')
+      throw invalid('請確認技師資料、已核准申請與可服務項目。');
+    input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender:gender||'unspecified',
+      serviceIds:allowedServiceIds,isActive,requestId,
+      ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{})};
+  }
+  const result=await request(action,input);
+  if (action!=='review' || !result?.notification) return result;
+  // LINE IDs and route revisions are returned to this service role only; the
+  // approved transition is committed even if LINE cannot accept an alert.
+  const {notification,...projection}=result;
+  const {recipientId,status,eventId,messagingChannelId,revision}=notification;
+  let notificationStatus='not_sent';
+  try {
+    const messages={approved:'你的技師資格已核准。請從此商家的技師入口查看資料；完成技師建檔連結後即可管理自己的上班時間及休假。',rejected:'你的技師申請未通過。如有疑問，請聯絡此商家。'};
+    if (lineId.test(recipientId||'') && id(eventId) && Object.hasOwn(messages,status)) {
+      const credentials=await technicianCredential({db,encryptionKey,tenantId:tenant.id,messagingChannelId,revision});
+      if (credentials?.channelAccessToken) {
+        const response=await fetchImpl('https://api.line.me/v2/bot/message/push',{
+          method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
+          headers:{Authorization:'Bearer '+credentials.channelAccessToken,'Content-Type':'application/json','X-Line-Retry-Key':eventId},
+          body:JSON.stringify({to:recipientId,messages:[{type:'text',text:messages[status]}]}),
+        });
+        if (response.ok || (response.status===409 && response.headers.get('x-line-accepted-request-id'))) notificationStatus='accepted';
+      }
+    }
+  } catch {
+    // An ambiguous provider result must never pretend the review itself failed
+    // (or cause an unauthorized follow-up delivery).
+    notificationStatus='unconfirmed';
+  }
+  return {...projection,notificationStatus};
+}
