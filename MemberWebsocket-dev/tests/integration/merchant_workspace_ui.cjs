@@ -266,7 +266,8 @@ test('v2 approved qualification keeps all merchants visible and only ready activ
   const common=h.d.querySelector('[data-application-id="a"] [data-merchant-shared-settings]');
   assert.ok(common,'the second action enters the merchant-scoped shared settings page');
   assert.equal(common.tagName,'BUTTON','centralized settings open in the general-admin page');
-  assert.equal(common.textContent,'綁定與測試管理員通知');
+  assert.match(common.textContent,/設定會員端 LINE/);
+  assert.match(common.textContent,/綁定管理員通知/);
   for(const slug of ['b','c','d','e'])assert.equal(
     h.d.querySelector('[data-application-id="'+slug+'"] [data-merchant-shared-settings]'),null,
     'pending, rejected, suspended and expired merchants cannot enter shared settings'

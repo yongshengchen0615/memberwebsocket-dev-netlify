@@ -54,8 +54,13 @@
   }
   function revoke(error) {
     if(!revokedCodes.has(error.code))return false;
+    const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
+    const ownerRequired=!adapter&&['PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED'].includes(error.code);
     const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();clear();
-    const alert=node('p',error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。');alert.setAttribute('role','alert');target?.append(alert);return true;
+    const message=ownerRequired?'此帳號沒有會員端 LINE 設定權限。請由商家擁有者設定會員端 LINE。'
+      : error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。';
+    if(status){status.textContent=message;return true;}
+    const alert=node('p',message);alert.setAttribute('role','alert');target?.append(alert);return true;
   }
   function mount(options) {
     if(!options?.root || typeof options.request!=='function' || !options.data?.tenant)throw Error('LINE 設定缺少商家內容。');
@@ -629,6 +634,8 @@
       section.append(view.links, reload); container.append(section); views.set(feature,view);created.add(view);update(view);
     }
     renderShared();renderNav();
+    const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
+    if(tenant && status)status.textContent=views.size?'':'目前沒有核准可設定 LINE 的會員端功能。';
     return created;
   }
   async function load(force = false, source = null) {
@@ -692,6 +699,8 @@
   window.addEventListener('focus', refreshOnResume);
   window.addEventListener('online', refreshOnResume);
   document.addEventListener('visibilitychange', refreshOnResume);
-  const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || views.get('booking')?.routes?.get('admin')?.dirty);
+  const hasUnsaved=()=>Boolean(shared?.dirty.size || shared?.pending || pendingOperation()
+    || [...views.values()].some(view=>view.dirty.size>0 || view.derived.size>0
+      || [...(view.routes?.values()||[])].some(route=>route.dirty)));
   window.BusinessLineSettings = Object.freeze({apply,select:selectFeature,mount,clear,hasUnsaved});
 })();
