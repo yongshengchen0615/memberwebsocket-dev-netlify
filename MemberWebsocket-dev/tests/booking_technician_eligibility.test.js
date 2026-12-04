@@ -8,9 +8,10 @@ const member = fs.readFileSync('MemberWebsocket-dev/booking/group-booking.js', '
 const admin = fs.readFileSync('MemberWebsocket-dev/admin/booking-resources.js', 'utf8');
 const typesUi = fs.readFileSync('MemberWebsocket-dev/admin/booking-panel-core.js', 'utf8');
 const typeApi = fs.readFileSync('MemberWebsocket-dev/supabase/functions/booking-admin-api/index.ts', 'utf8');
+const itemMigration = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261204180000_booking_item_female_technician_policy.sql', 'utf8');
 const schema = fs.readFileSync('MemberWebsocket-dev/supabase/migrations/20261201103000_booking_service_type_gender_and_technician_eligibility.sql', 'utf8');
 
-test('explicit service-type flag, not item name, drives female-technician restriction', async () => {
+test('explicit service item flag, not item name, drives female-technician restriction', async () => {
   const { bookingTechnicianViolation: check, requiresFemaleTechnicianForFemaleClient: restricted } =
     await import('../../MemberWebsocket-dev/supabase/functions/_shared/booking-technician-eligibility.mjs');
   const oilNameOnly = { id:'oil', title:'傳統油壓', female_requires_female_technician:false };
@@ -19,7 +20,8 @@ test('explicit service-type flag, not item name, drives female-technician restri
   const woman = { gender:'female', allowed_service_ids:['oil','restricted','feet'] };
   const man = { gender:'male', allowed_service_ids:['oil','feet','restricted'] };
   assert.equal(restricted(oilNameOnly), false, 'service title alone must never enforce gender');
-  assert.equal(restricted(restrictedType), true, 'type flag must enforce even if name does not mention oil massage');
+  assert.equal(restricted({...oilNameOnly,femaleRequiresFemaleTechnician:true}),false,'explicit false survives a conflicting old projection');
+  assert.equal(restricted(restrictedType), true, 'item flag must enforce even if name does not mention oil massage');
   assert.equal(check({gender:'female',technicianId:'m'},man,[oilNameOnly]),null);
   assert.equal(check({gender:'female',technicianId:'m'},man,[restrictedType]).code,'BOOKING_FEMALE_TECHNICIAN_REQUIRED');
   assert.equal(check({gender:'female',technicianId:null},null,[restrictedType]),null,'onsite assignment must preserve the female-service constraint without fixing a technician');
@@ -48,31 +50,28 @@ test('user can change each participant gender and filter incompatible male techn
   assert.match(member,/state\.participantGenders = participants\.map/);
 });
 
-test('type editor owns policy, both Edge endpoints load the same type-level rule and validate', () => {
-  assert.match(typesUi,/data-type-female-tech-required/);
-  assert.match(typesUi,/femaleRequiresFemaleTechnician/);
-  assert.match(typeApi,/save_booking_service_type_with_gender/);
-  assert.match(typeApi,/p_female_requires_female_technician/);
+test('item editor owns policy and Edge uses only the selected service rows', () => {
+  assert.doesNotMatch(typesUi,/data-type-female-tech-required/);
+  assert.match(typesUi,/data-field="femaleRequiresFemaleTechnician"/);
+  assert.match(typeApi,/BOOKING_SERVICE_GENDER_RULE_MOVED/);
   for (const src of [groupApi,slotsApi]) {
     assert.match(src,/bookingTechnicianViolation/);
-    assert.match(src,/booking_service_types/);
-    assert.match(src,/female_requires_female_technician/);
+    assert.match(src,/booking_services/);
+    assert.doesNotMatch(src,/booking_service_types.*female_requires_female_technician/);
   }
-  assert.match(groupApi,/serviceTypeRules:/);
+  assert.match(slotsApi,/female_requires_female_technician/);
   assert.match(admin,/technicianGender/);
   assert.match(admin,/allowedServiceIds/);
-  assert.match(schema,/validate_group_booking_eligibility/);
   assert.match(schema,/booking_technicians_gender_values/);
   assert.match(schema,/booking_participants_gender_values/);
-  assert.match(schema,/business_templates/);
+  assert.match(itemMigration,/business_templates/);
+  assert.match(itemMigration,/v_service\.female_requires_female_technician/);
   assert.doesNotMatch(fs.readFileSync('MemberWebsocket-dev/supabase/functions/_shared/booking-technician-eligibility.mjs','utf8'),/includes\(['"]油壓['"]\)/);
 });
 
-
-test('legacy admin clients preserve existing type restrictions and grandfathered technician capabilities', () => {
-  assert.match(typeApi,/femaleRule === undefined/);
-  assert.match(typeApi,/existing\.data\.female_requires_female_technician === true/);
-  assert.match(typeApi,/p_female_requires_female_technician: femaleRule/);
+test('legacy admin omit-field edits retain item policy and technician permissions', () => {
+  assert.match(typeApi,/femaleRule === undefined \? \{\}/);
+  assert.match(itemMigration,/coalesce\(v_female_rule,female_requires_female_technician\)/);
   assert.match(groupApi,/allowedServiceIds !== undefined && !allowedServiceIds\.length/);
   assert.match(groupApi,/allowed_service_ids:allowedServiceIds/);
 });

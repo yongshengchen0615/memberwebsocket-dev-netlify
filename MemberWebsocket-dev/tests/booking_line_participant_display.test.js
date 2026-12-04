@@ -92,27 +92,28 @@ test('AC-LINE-GENDER-005: original frontdesk booking gender is not copied into r
   assert.match(replacement,/預約技師：其他技師/);
 });
 
-test('AC-LINE-GENDER-006: service-type policy, not title, drives the onsite qualifier', async () => {
+test('AC-LINE-GENDER-006: item policy rather than category, drives the onsite qualifier', async () => {
   const {loadBookingLineParticipantDisplay: load,renderBookingLineParticipantDisplay: render} = await import(moduleUrl);
   const fixture=mockDb({
     booking_participants:[participant(1,'female',null),participant(2,'male',null),
-      participant(3,'female','female-tech')],
+      participant(3,'female','female-tech'),participant(4,'female',null)],
     booking_participant_items:[
       {participant_id:'p1',service_id:'s1'},
       {participant_id:'p2',service_id:'s1'},
-      {participant_id:'p3',service_id:'s1'}],
-    booking_services:[{id:'s1',service_type:'舒壓服務'}],
-    booking_service_types:[{name:'舒壓服務',female_requires_female_technician:true}],
+      {participant_id:'p3',service_id:'s1'},{participant_id:'p4',service_id:'s2'}],
+    booking_services:[{id:'s1',service_type:'舒壓服務',female_requires_female_technician:true},
+      {id:'s2',service_type:'舒壓服務',female_requires_female_technician:false}],
   });
   const people=await load(fixture.db,'booking-a');
   assert.equal(people[0].female_technician_required,true);
   assert.equal(people[1].female_technician_required,false);
   assert.equal(people[2].female_technician_required,false);
+  assert.equal(people[3].female_technician_required,false);
   assert.match(render('【預約】\n第一位預約\n預約技師：現場安排',people),/現場安排女技師/);
   assert.deepEqual(fixture.reads.map(x=>x.table),['booking_participants','booking_participant_items',
-    'booking_services','booking_service_types']);
-  assert.deepEqual(fixture.reads[1].participant_id,['p1']);
-  assert.equal(fixture.reads[3].female_requires_female_technician,true);
+    'booking_services']);
+  assert.deepEqual(fixture.reads[1].participant_id,['p1','p4']);
+  assert.deepEqual(fixture.reads[2].id,['s1','s2']);
 });
 
 test('AC-LINE-GENDER-007: assigned technicians need only one tenant read', async () => {
@@ -130,8 +131,7 @@ test('AC-LINE-GENDER-008: failed tenant reads do not silently send incomplete bo
   for(const failed of ['booking_participants','booking_participant_items','booking_services']){
     await assert.rejects(load(mockDb(fixture,failed).db,'booking-id'),/LINE_.*UNAVAILABLE/);
   }
-  await assert.rejects(load(mockDb({...fixture,booking_services:[{id:'s1',service_type:'保養'}]},
-    'booking_service_types').db,'booking-id'),/LINE_FEMALE_TECHNICIAN_POLICY_UNAVAILABLE/);
+  await assert.rejects(load(mockDb(fixture,'booking_services').db,'booking-id'),/LINE_FEMALE_TECHNICIAN_POLICY_UNAVAILABLE/);
 });
 
 test('AC-LINE-GENDER-009: worker enriches after recipient authorization and before push', () => {

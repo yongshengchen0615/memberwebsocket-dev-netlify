@@ -166,14 +166,13 @@ function settingsClient(row: any, storeService?: any): Json {
   };
 }
 function serviceClient(row: any): Json {
-  return { serviceId: row.id, title: row.title, serviceType: row.service_type || "", durationMinutes: Number(row.duration_minutes || 30), priceAmount: Number(row.price_amount || 0), priceVersion: row.price_version || null, nextPriceAt: row.next_price_at || null, requiresCompanionService: Boolean(row.requires_companion_service), isActive: Boolean(row.is_active), createdAt: row.created_at, updatedAt: row.updated_at };
+  return { serviceId: row.id, title: row.title, serviceType: row.service_type || "", durationMinutes: Number(row.duration_minutes || 30), priceAmount: Number(row.price_amount || 0), priceVersion: row.price_version || null, nextPriceAt: row.next_price_at || null, requiresCompanionService: Boolean(row.requires_companion_service), ...(typeof row.female_requires_female_technician === "boolean" ? {femaleRequiresFemaleTechnician:row.female_requires_female_technician} : {}), isActive: Boolean(row.is_active), createdAt: row.created_at, updatedAt: row.updated_at };
 }
 function typeClient(row: any, reward?: any, card?: any): Json {
   return {
     id: row.id,
     name: row.name,
     sortOrder: Number(row.sort_order || 0),
-    femaleRequiresFemaleTechnician: row.female_requires_female_technician === true,
     rewardMinutesPerPoint: reward ? Number(reward.minutes_per_point || 0) : null,
     rewardPointCardId: reward?.point_card_id || null,
     rewardPointCardTitle: card?.title || "",
@@ -437,38 +436,27 @@ function normalizeRewardRule(body: Json): { provided: boolean; minutes: number |
 }
 
 async function typeCreate(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
+  if (Object.hasOwn(body,"femaleRequiresFemaleTechnician")) throw new ApiError(409,"BOOKING_SERVICE_GENDER_RULE_MOVED","女性顧客服務限制已移至個別預約項目，請重新整理後設定。");
   const name = asText(body.name, 80);
-  const femaleRule = body.femaleRequiresFemaleTechnician === undefined ? false : body.femaleRequiresFemaleTechnician;
-  if (typeof femaleRule !== 'boolean') throw new ApiError(400,'INVALID_SERVICE_TYPE_GENDER_RULE','請確認項目類型性別設定。');
   if (!name) throw new ApiError(400, "INVALID_SERVICE_TYPE_NAME", "項目類型名稱必須是 1–80 字。" );
   const reward = normalizeRewardRule(body);
-  const result = await supabase.rpc("save_booking_service_type_with_gender", {
+  const result = await supabase.rpc("save_booking_service_type", {
     p_type_id: null,
     p_name: name,
-    p_female_requires_female_technician: femaleRule,
     p_reward_minutes_per_point: reward.minutes,
     p_reward_point_card_id: reward.pointCardId,
     p_actor: identity.lineUserId,
   });
   if (result.error) throw mapDatabaseError(result.error);
   await audit(supabase, identity, "BOOKING_SERVICE_TYPE_CREATED", "booking_service_type", String(result.data?.id || ""), {
-    name, femaleRequiresFemaleTechnician: femaleRule, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
+    name, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
   });
   return await bootstrap(supabase);
 }
 
 async function typeUpdate(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
+  if (Object.hasOwn(body,"femaleRequiresFemaleTechnician")) throw new ApiError(409,"BOOKING_SERVICE_GENDER_RULE_MOVED","女性顧客服務限制已移至個別預約項目，請重新整理後設定。");
   const typeId = requireUuid(body.typeId, "項目類型");
-  let femaleRule = body.femaleRequiresFemaleTechnician;
-  if (femaleRule === undefined) {
-    // Legacy admin tabs omit the new field. Preserve the existing policy
-    // instead of failing the edit or silently switching it off.
-    const existing = await supabase.from("booking_service_types").select("female_requires_female_technician").eq("id",typeId).maybeSingle();
-    if (existing.error) throw mapDatabaseError(existing.error);
-    if (!existing.data) throw new ApiError(404,"BOOKING_SERVICE_TYPE_NOT_FOUND","找不到這個項目類型。");
-    femaleRule = existing.data.female_requires_female_technician === true;
-  }
-  if (typeof femaleRule !== 'boolean') throw new ApiError(400,'INVALID_SERVICE_TYPE_GENDER_RULE','請確認項目類型性別設定。');
   const name = asText(body.name, 80);
   if (!name) throw new ApiError(400, "INVALID_SERVICE_TYPE_NAME", "項目類型名稱必須是 1–80 字。" );
 
@@ -486,17 +474,16 @@ async function typeUpdate(supabase: SupabaseClient, identity: Identity, body: Js
     };
   }
 
-  const result = await supabase.rpc("save_booking_service_type_with_gender", {
+  const result = await supabase.rpc("save_booking_service_type", {
     p_type_id: typeId,
     p_name: name,
-    p_female_requires_female_technician: femaleRule,
     p_reward_minutes_per_point: reward.minutes,
     p_reward_point_card_id: reward.pointCardId,
     p_actor: identity.lineUserId,
   });
   if (result.error) throw mapDatabaseError(result.error);
   await audit(supabase, identity, "BOOKING_SERVICE_TYPE_UPDATED", "booking_service_type", typeId, {
-    name, femaleRequiresFemaleTechnician: femaleRule, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
+    name, rewardMinutesPerPoint: reward.minutes, rewardPointCardId: reward.pointCardId,
   });
   return await bootstrap(supabase);
 }
@@ -543,6 +530,10 @@ async function serviceSave(supabase: SupabaseClient, identity: Identity, body: J
   const typeInput = asText(body.serviceType, 80);
   const durationMinutes = Number(body.durationMinutes);
   const priceAmount = Number(body.priceAmount);
+  const femaleRule = body.femaleRequiresFemaleTechnician;
+  if (femaleRule !== undefined && typeof femaleRule !== "boolean") throw new ApiError(400,"INVALID_SERVICE_GENDER_RULE","請確認預約項目的性別限制。");
+  // An omitted field from an older admin must not reset a rule during edit.
+  const genderPatch = femaleRule === undefined ? {} : { female_requires_female_technician: femaleRule };
   const requiresCompanionProvided = Object.prototype.hasOwnProperty.call(body, "requiresCompanionService");
   const requestedRequiresCompanionService = body.requiresCompanionService === true;
   let requiresCompanionService = requestedRequiresCompanionService;
@@ -562,7 +553,7 @@ async function serviceSave(supabase: SupabaseClient, identity: Identity, body: J
     const expected = asText(body.expectedUpdatedAt, 80);
     if (expected && new Date(current.data.updated_at).getTime() !== new Date(expected).getTime()) throw new ApiError(409, "BOOKING_SERVICE_CONFLICT", "預約項目已被其他操作更新，請重新整理後再試。" );
     requiresCompanionService = requiresCompanionProvided ? requestedRequiresCompanionService : Boolean(current.data.requires_companion_service);
-    const patch = { title, description: `__TYPE__:${serviceType}`, service_type: serviceType, duration_minutes: durationMinutes, price_amount: priceAmount, requires_companion_service: requiresCompanionService, is_active: isActive, counts_toward_membership: true };
+    const patch = { title, description: `__TYPE__:${serviceType}`, service_type: serviceType, duration_minutes: durationMinutes, price_amount: priceAmount, requires_companion_service: requiresCompanionService, is_active: isActive, counts_toward_membership: true, ...genderPatch };
     const updated = await supabase.from("booking_services").update(patch)
       .eq("id", serviceId)
       .is("deleted_at", null)
@@ -572,13 +563,13 @@ async function serviceSave(supabase: SupabaseClient, identity: Identity, body: J
     if (updated.error) throw mapDatabaseError(updated.error);
     if (!updated.data) throw new ApiError(409, "BOOKING_SERVICE_CONFLICT", "預約項目已被其他操作更新，請重新整理後再試。" );
     saved = updated.data;
-    await audit(supabase, identity, "BOOKING_SERVICE_UPDATED", "booking_service", serviceId, { durationMinutes, priceAmount, serviceType, requiresCompanionService });
+    await audit(supabase, identity, "BOOKING_SERVICE_UPDATED", "booking_service", serviceId, { durationMinutes, priceAmount, serviceType, requiresCompanionService, ...(femaleRule !== undefined ? {femaleRequiresFemaleTechnician:femaleRule} : {}) });
   } else {
-    const patch = { title, description: `__TYPE__:${serviceType}`, service_type: serviceType, duration_minutes: durationMinutes, price_amount: priceAmount, requires_companion_service: requiresCompanionService, is_active: isActive, counts_toward_membership: true };
+    const patch = { title, description: `__TYPE__:${serviceType}`, service_type: serviceType, duration_minutes: durationMinutes, price_amount: priceAmount, requires_companion_service: requiresCompanionService, is_active: isActive, counts_toward_membership: true, ...genderPatch };
     const inserted = await supabase.from("booking_services").insert({ ...patch, created_by: identity.lineUserId }).select("*").single();
     if (inserted.error) throw mapDatabaseError(inserted.error);
     saved = inserted.data;
-    await audit(supabase, identity, "BOOKING_SERVICE_CREATED", "booking_service", String(saved.id), { durationMinutes, priceAmount, serviceType, requiresCompanionService });
+    await audit(supabase, identity, "BOOKING_SERVICE_CREATED", "booking_service", String(saved.id), { durationMinutes, priceAmount, serviceType, requiresCompanionService, ...(femaleRule !== undefined ? {femaleRequiresFemaleTechnician:femaleRule} : {}) });
   }
   return { service: serviceClient(saved) };
 }
@@ -593,6 +584,10 @@ async function serviceDelete(supabase: SupabaseClient, identity: Identity, body:
 async function servicesBatch(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
   const operations = Array.isArray(body.operations) ? body.operations : [];
   if (!operations.length || operations.length > 100) throw new ApiError(400, "INVALID_BATCH_OPERATIONS", "批次操作必須包含 1–100 筆資料。" );
+  if (operations.some((operation:any) => operation && Object.hasOwn(operation,"femaleRequiresFemaleTechnician")
+      && typeof operation.femaleRequiresFemaleTechnician !== "boolean")) {
+    throw new ApiError(400,"INVALID_SERVICE_GENDER_RULE","請確認每個預約項目的性別限制。");
+  }
   const result = await supabase.rpc("apply_booking_service_batch", { p_operations: operations, p_actor: identity.lineUserId });
   if (result.error) throw mapDatabaseError(result.error);
   await audit(supabase, identity, "BOOKING_SERVICES_BATCH_APPLIED", "booking_service_batch", crypto.randomUUID(), { count: operations.length, summary: result.data as Json });

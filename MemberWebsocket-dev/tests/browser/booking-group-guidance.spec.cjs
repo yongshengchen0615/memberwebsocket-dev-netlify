@@ -318,7 +318,8 @@ for (const width of [390, 1280]) {
               ],
               serviceTypeRules:[{serviceType:'Care',femaleRequiresFemaleTechnician:true}],bookingGroups:{}}
           : {settings:{},bookings:[],services:[
-              {serviceId:'care-1',serviceType:'Care',title:'保養',durationMinutes:60,priceAmount:800,isActive:true},
+              {serviceId:'care-1',serviceType:'Care',title:'保養',durationMinutes:60,priceAmount:800,isActive:true,femaleRequiresFemaleTechnician:true},
+              {serviceId:'care-2',serviceType:'Care',title:'同類型不限技師項目',durationMinutes:60,priceAmount:800,isActive:true,femaleRequiresFemaleTechnician:false},
             ]},
         showNotice:()=>{},
       };
@@ -345,6 +346,17 @@ for (const width of [390, 1280]) {
     await expect(card.locator('.participant-technician-field select')).toHaveValue('');
     expect(await page.evaluate(() => BookingGroupUI.missingItemsHint())).toBe('');
     await expect(page.locator('#selectionSummary')).toContainText('預約技師：現場安排女技師');
+
+    // Two services in the same category can now differ. An explicit
+    // unrestricted item overrides legacy payload category rules during rollout.
+    const selectPrimaryItem=serviceId=>page.evaluate(serviceId=>window.dispatchEvent(new CustomEvent('booking:selection-changed',
+      {detail:{items:[{serviceId,quantity:1}]}})),serviceId);
+    await selectPrimaryItem('care-2');
+    await expect(card.locator('.participant-technician-field option[value="tech-m"]')).toHaveCount(1);
+    await expect(onsite).toHaveText('現場安排');
+    await selectPrimaryItem('care-1');
+    await expect(card.locator('.participant-technician-field option[value="tech-m"]')).toHaveCount(0);
+    await expect(onsite).toHaveText('現場安排女技師');
 
     // The second participant used to be blocked with 「請選擇可服務的女性技師」.
     await page.locator('.participant-add-button').click();

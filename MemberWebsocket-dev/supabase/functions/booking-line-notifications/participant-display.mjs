@@ -119,17 +119,10 @@ export async function loadBookingLineParticipantDisplay(db, bookingId) {
   const items = (selected.data || []).filter(item => item.service_id && key(item.service_id) !== STORE_SERVICE);
   if (!items.length) return people;
   const ids = [...new Set(items.map(item => item.service_id))];
-  const services = await db.from('booking_services').select('id,service_type').in('id', ids);
-  if (services.error) throw new Error('LINE_PARTICIPANT_TYPES_UNAVAILABLE');
-  const serviceTypes = new Map((services.data || []).map(service => [key(service.id), key(service.service_type)]));
-  if (!serviceTypes.size) return people;
-  const rules = await db.from('booking_service_types')
-    .select('name,female_requires_female_technician')
-    .eq('female_requires_female_technician', true);
-  if (rules.error) throw new Error('LINE_FEMALE_TECHNICIAN_POLICY_UNAVAILABLE');
-  const restricted = new Set((rules.data || []).filter(rule => rule.female_requires_female_technician === true)
-    .map(rule => key(rule.name)));
-  const required = new Set(items.filter(item => restricted.has(serviceTypes.get(key(item.service_id))))
+  const services = await db.from('booking_services').select('id,female_requires_female_technician').in('id', ids);
+  if (services.error) throw new Error('LINE_FEMALE_TECHNICIAN_POLICY_UNAVAILABLE');
+  const restricted = new Set((services.data || []).filter(row => row.female_requires_female_technician === true).map(row => key(row.id)));
+  const required = new Set(items.filter(item => restricted.has(key(item.service_id)))
     .map(item => String(item.participant_id)));
   return people.map(person => ({
     ...person, female_technician_required: required.has(String(person.id)),

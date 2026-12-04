@@ -90,7 +90,7 @@ test('AC-005: admin entry and loader bust stale CSS and renderer caches', () => 
   const loader = fs.readFileSync(path.join(root, 'admin/booking-panel.js'), 'utf8');
   assert.match(html, /booking-panel\.css\?v=[^"']+type-price-20261125-1/);
   assert.match(html, /booking-panel\.js\?v=[^"']+type-price-20261125-1/);
-  assert.match(loader, /load\('booking-panel-core\.js', '[^']+type-price-20261125-1-onsite-edit-notice-20261125-1-booking-id-20261125-1-member-reminder-20261125-1-holiday-notice-20261127-1-out-of-range-notice-20261128-1-slot-buffer-20261130-1-admin-rejection-sync-20261130-1-gender-eligibility-20261201-1-grant-catalog-20261201-1-type-order-20261201-1-batch-save-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-technician-calendar-20261204-1'\)/);
+  assert.match(loader, /load\('booking-panel-core\.js', '[^']+type-price-20261125-1-onsite-edit-notice-20261125-1-booking-id-20261125-1-member-reminder-20261125-1-holiday-notice-20261127-1-out-of-range-notice-20261128-1-slot-buffer-20261130-1-admin-rejection-sync-20261130-1-gender-eligibility-20261201-1-grant-catalog-20261201-1-type-order-20261201-1-batch-save-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-technician-calendar-20261204-1-item-gender-20261204-1'\)/);
 });
 
 test('AC-006: real renderer creates one DOM block per type with sorted rows and keeps checkbox actions', () => {
