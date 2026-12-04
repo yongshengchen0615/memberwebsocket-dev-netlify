@@ -1031,6 +1031,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_SETTINGS_EDITOR_'+width+
   const result=()=>({version,frontdesk:{rejectionSettings:structuredClone(rejectionSettings)},staff:[]});
   window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',
    request:async(action,body)=>{
+    if(action==='platform.frontdesk.history.list')return {items:[]};
     if(action==='platform.frontdesk.get')return result();
     if(action!=='platform.frontdesk.rejection-settings.save')throw Error('unexpected action '+action);
     window.rejectionWrites.push(structuredClone(body));
@@ -1046,6 +1047,18 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_SETTINGS_EDITOR_'+width+
  const form=page.locator('[data-frontdesk-rejection-settings]');
  const rejectionTab=page.getByRole('tab',{name:'拒絕預約設定'});
  await expect(rejectionTab).toBeVisible();
+ const settingsNav=page.getByRole('tablist',{name:'櫃檯設定分類'});
+ const dimensions=await settingsNav.evaluate(el=>({x:getComputedStyle(el).overflowX,wrap:getComputedStyle(el).flexWrap,max:el.scrollWidth-el.clientWidth}));
+ if(width===390){
+  expect(dimensions).toMatchObject({x:'auto',wrap:'nowrap'});
+  expect(dimensions.max).toBeGreaterThan(0);
+  await settingsNav.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'instant'}));
+  await expect.poll(()=>settingsNav.evaluate(el=>Math.round(el.scrollLeft))).toBe(dimensions.max);
+  const last=settingsNav.getByRole('tab',{name:'拒絕預約',exact:true});
+  await last.click();
+  await expect(last).toHaveAttribute('aria-selected','true');
+ }else expect(dimensions).toMatchObject({x:'visible',wrap:'wrap',max:0});
+
  await expect(form).toBeHidden();
  await rejectionTab.click();
  await expect(rejectionTab).toHaveAttribute('aria-selected','true');
@@ -1088,7 +1101,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_SETTINGS_EDITOR_'+width+
  await expect(form.getByRole('button',{name:'重試相同儲存操作'})).toBeEnabled();
  await expect(form.locator('textarea').first()).toBeDisabled();
  await form.getByRole('button',{name:'重試相同儲存操作'}).click();
- await expect(page.locator('[role=status]')).toContainText('拒絕預約與拒絕修改原因已一起儲存');
+ await expect(page.locator('.frontdesk-settings-body > [role=status]')).toContainText('拒絕預約與拒絕修改原因已一起儲存');
  const writes=await page.evaluate(()=>window.rejectionWrites);
  expect(writes).toHaveLength(2);
  expect(writes[0]).toEqual(writes[1]);

@@ -133,7 +133,11 @@ for (const {width, height} of [
     if(width<=1100)expect(scroll.x).toBe('auto');
     if(width<=760){
       await expect(page.locator('#adminNavScrollHint')).toBeVisible();
-      expect(scroll.full).toBeGreaterThanOrEqual(scroll.visible);
+      expect(scroll.full).toBeGreaterThan(scroll.visible);
+      await nav.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'instant'}));
+      await expect.poll(()=>nav.evaluate(el=>Math.round(el.scrollLeft))).toBe(scroll.full-scroll.visible);
+      await page.locator('#bookingTab').click();
+      await expect(page.locator('#bookingPanel')).toBeVisible();
     }else await expect(page.locator('#adminNavScrollHint')).toBeHidden();
     const regions=['#adminView > .topbar','#adminView > .stats-row'];
     for(const region of regions)await fits(page.locator(region));

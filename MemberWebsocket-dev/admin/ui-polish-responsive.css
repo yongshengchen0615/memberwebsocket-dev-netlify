@@ -61,14 +61,16 @@
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
+    min-width: 0;
     max-width: 100%;
+    box-sizing: border-box;
     gap: 8px;
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    scroll-snap-type: x proximity;
+    scroll-padding-inline: 6px;
   }
 
   #adminView > .surface-nav::-webkit-scrollbar { display: none; }
@@ -78,10 +80,10 @@
     flex: 0 0 auto;
     width: auto;
     min-width: 96px;
+    min-height: 44px;
     max-width: none;
     grid-column: auto;
     white-space: nowrap;
-    scroll-snap-align: start;
   }
 }
 
