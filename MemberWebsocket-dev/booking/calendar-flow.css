@@ -178,3 +178,8 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-record-date-disclosure summary { min-height: 44px; padding: 10px 4px; font-weight: 750; cursor: pointer; }
 #bookingView[data-booking-date-preview] .booking-record-date-disclosure,
 #bookingView[data-booking-date-preview] #bookingDateListPhone { display: none !important; }
+
+.booking-record-pagination { margin-block: 8px; }
+.booking-record-pagination strong { font-size: 14px; }
+#bookingRecordMonthStatus:not(:empty) { margin-bottom: 8px; }
+#retryBookingRecordMonth[hidden] { display: none !important; }

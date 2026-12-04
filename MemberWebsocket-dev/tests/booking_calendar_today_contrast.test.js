@@ -88,5 +88,5 @@ test('AC-RANGE-003: holiday range updates reach cached mobile clients and explai
   assert.match(flow, /休假日，無法預約/);
   assert.match(flow, /超過可預約範圍/);
   assert.match(page, /calendar-holiday-theme\.css\?v=[^"']+holiday-range=20261128-1/);
-  assert.match(page, /calendar-flow\.js\?v=[^"']+date-list=20261204-1/);
+  assert.match(page, /calendar-flow\.js\?v=[^"']+date-list=20261204-2/);
 });

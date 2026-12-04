@@ -504,3 +504,43 @@ test('date list only renders confirmed open dates, leaving blocked record dates 
     assert.equal(records.hidden,true);
   } finally { f.w.close(); }
 });
+
+test('record months can be loaded on demand without moving or adding cards to the availability list', async () => {
+  const f=await fixture('',false);
+  try {
+    const {w,el,emit}=f;
+    const requests=[];
+    w.liff={isLoggedIn:()=>true,getIDToken:()=> 'fixture-token'};
+    w.BookingSystem.loadConfig=async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+    w.fetch=async (_url,init)=>{
+      const month=JSON.parse(init.body).month; requests.push(month);
+      return {ok:true,json:async()=>({ok:true,data:{month,today:'2026-10-30',settings:{minAdvanceDays:1,maxAdvanceDays:5},holidays:[],recordDates:month==='2026-09'?['2026-09-21']:[]}})};
+    };
+    emit('booking:view-shown');
+    await new Promise(setImmediate);
+    const dates=()=>[...el('calendarGrid').querySelectorAll('[data-date]')].map(n=>n.dataset.date);
+    assert.deepEqual(dates(),['2026-10-31']);
+    assert.deepEqual(requests,['2026-10']);
+    const disclosure=el('bookingRecordDateDisclosure');
+    assert.equal(disclosure.hidden,false,'a previous month can contain records even when the current month is empty');
+    disclosure.open=true;
+    el('previousBookingRecordMonth').click();
+    await new Promise(setImmediate);
+    assert.deepEqual(requests,['2026-10','2026-09']);
+    assert.deepEqual(dates(),['2026-10-31']);
+    assert.match(el('bookingRecordMonthLabel').textContent,/2026.*9/);
+    assert.ok(el('bookingRecordDateList').querySelector('[data-record-date="2026-09-21"]'));
+    f.click('2026-09-21');
+    assert.equal(el('startDayBookingButton').hidden,true);
+    let finishOldRequest;
+    w.fetch=()=>new Promise(resolve=>{finishOldRequest=resolve;});
+    el('previousBookingRecordMonth').click();
+    await new Promise(setImmediate);
+    assert.ok(finishOldRequest);
+    emit('member:access-ended');
+    finishOldRequest({ok:true,json:async()=>({ok:true,data:{month:'2026-08',recordDates:['2026-08-01']}})});
+    await new Promise(setImmediate);
+    assert.equal(el('bookingRecordDateList').childElementCount,0);
+    assert.equal(disclosure.hidden,true);
+  } finally {f.w.close();}
+});
