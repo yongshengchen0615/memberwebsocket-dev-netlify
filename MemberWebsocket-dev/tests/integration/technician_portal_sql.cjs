@@ -356,3 +356,57 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   }
  }finally{await h.db.close();}
 });
+
+test('merchant can create and link a complete technician in one approval transaction',async()=>{
+ const h=await fixture();
+ try{
+  const t=await h.approve(owner,'one-step-tech');
+  const other=await h.approve(user('3'),'one-step-other');
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
+    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  for(const file of [sqlPath,'20261204200000_technician_roster_lifecycle.sql',
+    '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql'])await executeMigration(h.db,file);
+  const params=(p_action,p_body={},p_actor=owner,p_tenant_id=t.id)=>
+    ({p_actor,p_tenant_id,p_issued_at:tokenTime(),p_action,p_body});
+  const rpc=async(name,args,error)=>{
+   const r=await h.rpc(name,args);
+   if(error){assert.match(r.error?.message||'missing expected error',error);return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const legacy=(a,b)=>rpc('platform_technician_admin',params(a,b));
+  const setup=(a,b,actor,tenant,err)=>rpc('platform_technician_review_provisioning',params(a,b,actor,tenant),err);
+  await legacy('settings.save',{expectedVersion:1,settings:route,envelope,botUserId:botId});
+  const self=(p_action,p_body={})=>rpc('platform_technician_request',{
+    ...params(p_action,p_body,worker),p_channel_id:route.loginChannelId});
+  await self('apply',{displayName:'新申請人',oaVerified:true,verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:2});
+  await h.db.exec(`insert into ${t.runtime_schema}.booking_service_types(name) values('核准項目類型')`);
+  const {id:serviceId}=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,created_by,service_type)
+     values('核准服務',$1,'核准項目類型') returning id`,[owner])).rows[0];
+  const current=await setup('get');
+  const a=current.applications[0];
+  assert.deepEqual(current.reviewServices,[{id:serviceId,name:'核准服務'}]);
+  const input={applicationId:a.id,expectedVersion:a.version,requestId:crypto.randomUUID(),status:'approved',
+    roster:{name:'已建檔技師',gender:'female',sortOrder:12,serviceIds:[serviceId]}};
+  await setup('approve',input,stranger,t.id,/BUSINESS_FORBIDDEN/);
+  await setup('approve',input,owner,other.id,/BUSINESS_FORBIDDEN/);
+  await setup('approve',{...input,expectedVersion:99},owner,t.id,/PLATFORM_CONFLICT/);
+  await setup('approve',{...input,roster:{...input.roster,serviceIds:[crypto.randomUUID()]}},owner,t.id,/INVALID_TECHNICIAN_SERVICES/);
+  assert.equal((await setup('get')).applications[0].status,'pending','bad input must roll back approval');
+  assert.equal((await h.db.query(`select count(*)::int n from ${t.runtime_schema}.booking_technicians`)).rows[0].n,0);
+  const result=await setup('approve',input);
+  assert.equal(result.notification.recipientId,worker);
+  assert.deepEqual(await setup('approve',input),{createdTechnicianId:result.createdTechnicianId});
+  await setup('approve',{...input,roster:{...input.roster,name:'不同'}},owner,t.id,/PLATFORM_CONFLICT/);
+  const stored=(await h.db.query(`select id,name,gender,sort_order,allowed_service_ids from ${t.runtime_schema}.booking_technicians`)).rows;
+  assert.deepEqual(stored,[{id:result.createdTechnicianId,name:'已建檔技師',gender:'female',sort_order:12,allowed_service_ids:[serviceId]}]);
+  assert.equal((await self('bootstrap')).application.linked,true);
+  assert.equal((await self('schedule.save',{workStartTime:'09:00',workEndTime:'12:00'})).schedule.workStartTime,'09:00');
+  const linked=(await setup('get')).applications[0];
+  await setup('approve',{...input,expectedVersion:linked.version,requestId:crypto.randomUUID()},owner,t.id,/TECHNICIAN_ALREADY_LINKED/);
+  const {anon,service_role}=(await h.db.query(`select
+    has_function_privilege('anon','public.platform_technician_review_provisioning(text,uuid,timestamptz,text,jsonb)','execute') anon,
+    has_function_privilege('service_role','public.platform_technician_review_provisioning(text,uuid,timestamptz,text,jsonb)','execute') service_role`)).rows[0];
+  assert.equal(anon,false);assert.equal(service_role,true);
+ }finally{await h.db.close();}
+});

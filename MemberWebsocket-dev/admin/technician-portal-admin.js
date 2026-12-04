@@ -137,7 +137,8 @@
         clear({revoke:true});
         content.append(el('p','目前沒有此商家的技師審核權限。'));return;
       }
-      content.append(el('p','核准後可在下方技師設定新增名冊技師、選擇要綁定的人員，並分配可服務項目。審核與名冊綁定是兩個步驟。'));
+      content.append(el('p','在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。'));
+      const services=Array.isArray(reply.reviewServices) ? reply.reviewServices.filter(row=>typeof row?.id==='string'&&typeof row.name==='string') : [];
       root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
         applicants:reply.applications.filter(a=>typeof a.id==='string'&&(a.status==='approved'||a.technicianId))
           .map(({id,displayName,status,technicianId})=>({id,displayName,status,technicianId:technicianId||null}))}}));
@@ -151,14 +152,49 @@
         article.append(el('h3',row.displayName||'LINE 使用者'),el('p','審核狀態：'+states[row.status]));
         const bound=reply.technicians.find(t=>t.id===row.technicianId);
         if(bound)article.append(el('p','綁定技師：'+bound.name));
-        else if(row.status==='approved')article.append(el('p','尚未綁定預約技師。'));
+        else if(row.status==='approved')article.append(el('p','這是舊有申請，尚未建檔。可直接在此補齊資料並建立技師。'));
         const form=el('form');
-        const run=state=>{
+        let attempt=null;
+        const run=(state,roster)=>{
           if(busy||!Number.isInteger(row.version))return;
-          const data={applicationId:row.id,expectedVersion:row.version,status:state,requestId:crypto.randomUUID()};
-          void mutate('platform.technician.review',data,'已更新技師審核狀態。');
+          const payload={applicationId:row.id,expectedVersion:row.version,status:state,...(roster?{roster}:{})};
+          const signature=JSON.stringify(payload);
+          if(attempt?.signature!==signature)attempt={signature,requestId:crypto.randomUUID()};
+          void mutate('platform.technician.review',{...payload,requestId:attempt.requestId},
+            roster?'已建立技師並連結 LINE。':'已更新技師審核狀態。');
         };
-        if(row.status!=='approved'){
+        if(!row.technicianId && row.status!=='rejected'){
+          if(!services.length){
+            form.append(el('p','目前沒有可服務的預約項目，請先開放至少一項，再重新載入。'));
+          }else{
+            const name=input(form,'technicianName','技師名稱');
+            name.maxLength=80;name.required=true;name.value=String(row.displayName||'').slice(0,80);
+            const genderLabel=el('label','技師性別'), gender=el('select');
+            gender.name='technicianGender';gender.required=true;
+            const genderOptions=[['','請選擇'],['male','男性技師'],['female','女性技師'],['unspecified','未指定']];
+            for(const [value,text] of genderOptions)gender.add(new Option(text,value));
+            genderLabel.append(gender);form.append(genderLabel);
+            const order=input(form,'technicianSortOrder','顯示排序','number');
+            order.min='0';order.max='9999';order.step='1';order.value='0';order.required=true;
+            const fieldset=el('fieldset');
+            fieldset.append(el('legend','可服務項目'));
+            for(const item of services){
+              const checkbox=input(fieldset,'technicianService',item.name,'checkbox');
+              checkbox.value=item.id;
+            }
+            form.append(fieldset);
+            const approve=button(row.status==='approved'?'建立並連結技師':'核准並建立技師',true);
+            approve.type='submit';form.append(approve);
+            form.addEventListener('input',()=>{dirty=true;});
+            form.addEventListener('submit',event=>{
+              event.preventDefault();
+              const allowedServiceIds=[...fieldset.querySelectorAll('input:checked')].map(node=>node.value).sort();
+              if(!name.value.trim()){notify('請輸入技師名稱。');name.focus();return;}
+              if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');fieldset.querySelector('input')?.focus();return;}
+              run('approved',{name:name.value.trim(),gender:gender.value,sortOrder:Number(order.value),allowedServiceIds});
+            });
+          }
+        }else if(row.technicianId && ['pending','suspended'].includes(row.status)){
           const approve=button('核准',true);approve.onclick=()=>run('approved');form.append(approve);
         }
         if(row.status==='pending'){
@@ -181,7 +217,7 @@
       const stamp=++epoch;
       block(true);notify('正在載入技師資料…');
       try {
-        const result=await request('platform.technician.get');
+        const result=await request('platform.technician.get',mode==='review'?{includeReviewServices:true}:{});
         if(active(stamp)){render(result);notify(message);}
       }catch(error){
         if(active(stamp)){if(accessErrors.has(error?.code))clear({revoke:true});notify(localError(error));}
@@ -194,6 +230,8 @@
       try{
         const result=await request(action,data);
         if(!active(stamp))return;
+        if(data.roster && !result?.createdTechnicianId)throw Error('無法確認技師建立結果，請以相同資料再試。');
+        if(result?.createdTechnicianId)window.dispatchEvent(new CustomEvent('booking-admin:technician-provisioned',{detail:{business}}));
         const delivery=result?.notificationStatus;
         if(action==='platform.technician.review'&&delivery==='accepted')message+='LINE 已接受審核通知。';
         else if(action==='platform.technician.review'&&['not_sent','unconfirmed'].includes(delivery))
@@ -209,7 +247,7 @@
         }
       }finally{if(active(stamp))block(false);}
     }
-    reload.onclick=()=>{if(!dirty||window.confirm('重新載入會捨棄未儲存的技師 LINE 設定，確定繼續？'))void load({force:true});};
+    reload.onclick=()=>{if(!dirty||window.confirm('重新載入會捨棄未儲存的技師資料，確定繼續？'))void load({force:true});};
     return {load,hasUnsaved:()=>dirty||busy,dispose:()=>{disposed=true;epoch++;clear({revoke:true});}};
   }
   function managerRequest(business) {
@@ -244,7 +282,7 @@
       disposeReview();
       review={root,business,instance:mount(root,{mode:'review',business,request:managerRequest(business)})};
     }
-    void review.instance.load({force:true});
+    if(!review.instance.hasUnsaved())void review.instance.load({force:true});
   });
   window.addEventListener('booking-admin:technicians-revoke',event=>{
     if(review && (!event.detail?.root||event.detail.root===review.root))disposeReview();

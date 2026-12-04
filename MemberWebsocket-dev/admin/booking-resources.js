@@ -16,12 +16,14 @@
     initialized: false,
     applicants: [],
     applicantsScope: '',
-    rosterAttempt: null,
+    refreshAfterProvision: false,
     lifecycleAttempt: null,
     lifecycleBusy: false,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
+
+  const merchantBooking = () => Boolean(window.BusinessContext?.slug || state.config?.business);
 
   function bookingGranted() { return window.BusinessWorkspace?.allows?.('booking') !== false; }
 
@@ -35,7 +37,6 @@
     settingsSave: 'bookingAdminSavePartySizeButton',
     technicianForm: 'bookingAdminTechnicianForm',
     technicianId: 'bookingAdminTechnicianId',
-    applicant: 'bookingAdminTechnicianApplicant',
     technicianExpectedUpdatedAt: 'bookingAdminTechnicianExpectedUpdatedAt',
     technicianName: 'bookingAdminTechnicianName',
     technicianSortOrder: 'bookingAdminTechnicianSortOrder',
@@ -90,7 +91,13 @@
       if (!bookingGranted() || !business || detail?.business !== business || !Array.isArray(detail.applicants)) return;
       state.applicantsScope = business;
       state.applicants = detail.applicants.filter(applicant => typeof applicant?.id === 'string' && applicant.id && typeof applicant.displayName === 'string');
-      renderApplicantChoices();
+      renderLinkedTechnician();
+    });
+    window.addEventListener('booking-admin:technician-provisioned',({detail})=>{
+      const business=String(window.BusinessContext?.slug || state.config?.business || '');
+      if(!bookingGranted()||!business||detail?.business!==business)return;
+      if(state.loading)state.refreshAfterProvision=true;
+      else if(state.idToken)void refresh(false);
     });
     // The booking panel already rereads the catalog after a successful save.
     // Reuse it rather than waiting for a separate resources reload/tab change.
@@ -156,7 +163,7 @@
       <div id="${ids.message}" class="form-message hidden" role="status" aria-live="polite"></div>
       <div class="booking-admin-resource-list-heading">
         <div><strong>技師清單</strong></div>
-        <button id="${ids.technicianNew}" class="button button-dark" type="button">＋ 新增技師</button>
+        <button id="${ids.technicianNew}" class="button button-dark hidden" type="button" hidden>＋ 新增技師</button>
       </div>
       <div class="booking-admin-technician-tabs" role="tablist" aria-label="技師狀態">
         <button id="${ids.technicianActiveTab}" class="booking-admin-technician-tab active" type="button" role="tab" aria-selected="true" data-tab="active">
@@ -204,10 +211,6 @@
                   <small>數字越小，顯示越前面。</small>
                 </label>
               </div>
-              <label id="bookingAdminTechnicianApplicantField" class="hidden" hidden>分配已核准的 LINE 技師
-                <select id="${ids.applicant}"></select>
-                <small>可分配已核准且尚未分配的人員。選擇後請確認下方的可服務項目。</small>
-              </label>
               <div id="bookingAdminTechnicianUnlink" hidden></div>
               <label class="booking-admin-technician-gender-field">技師性別
                 <select id="${ids.technicianGender}" required>
@@ -364,6 +367,10 @@
     } finally {
       state.loading = false;
       if (button) { button.disabled = state.savingSettings; button.textContent = '更新設定'; }
+      if(state.refreshAfterProvision){
+        state.refreshAfterProvision=false;
+        if(bookingGranted()&&scopeGeneration===window.BusinessContext?.generation)void refresh(false);
+      }
     }
   }
 
@@ -448,7 +455,7 @@
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showMessage('技師排序必須是 0–9999 的整數。', 'error');
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
-    const applicantId = document.getElementById(ids.applicant)?.value || '';
+    if (!technicianId && merchantBooking()) return showTechnicianModalMessage('請在技師申請審核建立技師。', 'error');
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
@@ -460,32 +467,6 @@
     setButtonBusy(button, true, '儲存中…');
     try {
       const fields = { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
-      if (applicantId) {
-        const managerRequest = window.TechnicianPortalAdmin?.managerRequest?.(business);
-        if (!managerRequest) throw clientError('TECHNICIAN_SETTINGS_UNAVAILABLE', '無法取得技師申請設定，請重新整理後再試。');
-        const action = technicianId ? 'platform.technician.roster.update' : 'platform.technician.roster.create';
-        const payload = { applicantId, ...(technicianId ? { technicianId, expectedUpdatedAt } : {}), ...fields };
-        const signature = JSON.stringify([business, action, payload]);
-        const eligible = business === state.applicantsScope && state.applicants.some(applicant =>
-          applicant.id === applicantId && applicant.status === 'approved' && !applicant.technicianId);
-        // On a lost response, replay the same request ID even if the committed
-        // assignment has already disappeared from the available choices.
-        if (!eligible && state.rosterAttempt?.signature !== signature)
-          throw clientError('TECHNICIAN_APPLICANT_UNAVAILABLE', '這位申請人已不在可分配清單。請重新選擇。');
-        if (state.rosterAttempt?.signature !== signature) state.rosterAttempt = { signature, requestId: crypto.randomUUID() };
-        const result = await managerRequest(action, { ...payload, requestId: state.rosterAttempt.requestId });
-        if (!stillCurrent()) return;
-        if (!(result?.createdTechnicianId || result?.updatedTechnicianId || result?.technicianId || result?.technician?.technicianId)) throw clientError('API_RESPONSE_ERROR', '無法確認技師分配結果，請以相同資料再試。');
-        state.rosterAttempt = null;
-        state.applicants = state.applicants.filter(applicant => applicant.id !== applicantId);
-        closeTechnicianModal(true);
-        await refresh(false);
-        if (stillCurrent()) {
-          window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
-          showMessage('技師資料與可服務項目已儲存，LINE 人員已分配。', 'success');
-        }
-        return;
-      }
       const result = await request('admin.booking.resources.technician.save', {
         technicianId,
         expectedUpdatedAt,
@@ -519,6 +500,11 @@
   function renderTechnicians() {
     const list = document.getElementById(ids.technicianList);
     if (!list) return;
+    const add=document.getElementById(ids.technicianNew);
+    if(add){
+      add.hidden=!state.idToken||merchantBooking();
+      add.classList.toggle('hidden',add.hidden);
+    }
 
     const allRows = Array.isArray(state.data?.technicians) ? state.data.technicians.slice().sort(sortTechnicians) : [];
     const activeRows = allRows.filter((item) => item.isActive);
@@ -678,13 +664,13 @@
         const updated = state.data?.technicians?.find(a=>a.technicianId === technicianId);
         if (updated) updated.updatedAt = result.updatedAt;
         document.getElementById(ids.technicianExpectedUpdatedAt).value = result.updatedAt;
-        renderApplicantChoices();
+        renderLinkedTechnician();
       }
       message(remove ? '技師已從名冊移除，歷史預約仍保留。' : '已取消分配並移除原上班時間與休假。','success');
       window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
       if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
-      else document.getElementById(ids.applicant)?.focus();
+      else document.getElementById(ids.technicianName)?.focus();
     } catch (error) {
       if (current()) message(error?.message || '目前無法確認操作結果，請再試。','error');
       if (current() && error?.code === 'PLATFORM_CONFLICT') {
@@ -803,7 +789,7 @@
     if (!form || !technician) return;
     form.reset();
     document.getElementById(ids.technicianId).value = String(technician.technicianId || '');
-    openApplicantChooser();
+    renderLinkedTechnician();
     document.getElementById(ids.technicianExpectedUpdatedAt).value = String(technician.updatedAt || '');
     document.getElementById(ids.technicianName).value = String(technician.name || '');
     document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
@@ -816,11 +802,12 @@
   }
 
   function openNewTechnicianModal() {
+    if(merchantBooking())return;
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
     form.reset();
     document.getElementById(ids.technicianId).value = '';
-    openApplicantChooser();
+    renderLinkedTechnician();
     document.getElementById(ids.technicianExpectedUpdatedAt).value = '';
     document.getElementById(ids.technicianSortOrder).value = '0';
     document.getElementById(ids.technicianActive).checked = true;
@@ -831,32 +818,11 @@
     showTechnicianModal();
   }
 
-  function openApplicantChooser() {
-    const available = Boolean((window.BusinessContext?.slug || state.config?.business) && window.TechnicianPortalAdmin);
-    const field = document.getElementById('bookingAdminTechnicianApplicantField');
-    field.hidden = !available;
-    field.classList.toggle('hidden', !available);
-    document.getElementById(ids.applicant).value = '';
-    renderApplicantChoices();
-    if (available) window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
-  }
-
-  function renderApplicantChoices() {
-    const select = document.getElementById(ids.applicant);
-    if (!select) return;
-    const previous = select.value;
+  function renderLinkedTechnician() {
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
-    const rows = business && business === state.applicantsScope ? state.applicants : [];
     const technicianId = document.getElementById(ids.technicianId)?.value || '';
-    const current = technicianId && rows.find(row => row.technicianId === technicianId);
-    const keep = current ? `維持目前分配（${current.displayName || 'LINE 使用者'}）` : '維持目前分配，不變更';
-    select.replaceChildren(new Option(technicianId ? keep : '不分配，手動新增技師', ''));
-    const options = rows.filter(row => row.status === 'approved' && !row.technicianId);
-    options.forEach(applicant => select.add(new Option(applicant.displayName || 'LINE 使用者', applicant.id)));
-    if (previous && !options.some(row => row.id === previous)) {
-      select.add(new Option('原選擇已無法分配，請重新選擇', previous));
-    }
-    select.value = previous;
+    const current = business && business===state.applicantsScope && technicianId &&
+      state.applicants.find(row=>row.technicianId===technicianId);
     const unlink = document.getElementById('bookingAdminTechnicianUnlink');
     if (!unlink) return;
     const row = state.data?.technicians?.find(row => row.technicianId === technicianId);
@@ -954,11 +920,11 @@
     state.data = null;
     state.applicants = [];
     state.applicantsScope = '';
-    state.rosterAttempt = null;
+    state.refreshAfterProvision = false;
     state.serviceCatalogRevision += 1;
     state.serviceCatalog = [];
     document.getElementById(ids.technicianForm)?.reset();
-    document.getElementById(ids.applicant)?.replaceChildren();
+    renderLinkedTechnician();
     renderTechnicianServiceChoices([]);
     renderPrimaryOptions();
     renderTechnicians();

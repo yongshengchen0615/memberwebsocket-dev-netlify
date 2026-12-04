@@ -4,14 +4,14 @@ let host;
 test.beforeAll(async()=>{host=await startFixture();});
 test.afterAll(async()=>host.close());
 
-test('TECH-ROSTER-001: one top-level technician workspace can save a service and assign or reassign approved personnel',async({page},info)=>{
+test('TECH-ROSTER-001: one top-level technician workspace can approve and provision in one form and preserve legacy unlink/remove safeguards',async({page},info)=>{
   await page.setViewportSize({width:390,height:844});
   const run=String(info.testId);
   const writes=[];
   let assignments=[
     {id:'app-approved',displayName:'已核准一號',status:'approved',technicianId:null},
     {id:'app-replacement',displayName:'已核准二號',status:'approved',technicianId:null},
-    {id:'app-pending',displayName:'待審核人員',status:'pending',technicianId:null},
+    {id:'app-pending',displayName:'待審核人員',status:'pending',technicianId:null,version:1},
     {id:'app-bound',displayName:'他人已分配',status:'approved',technicianId:'tech-2'},
   ];
   await page.route('https://**',route=>route.abort());
@@ -24,11 +24,16 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
     const {action,business,idToken,...payload}=route.request().postDataJSON();
     expect(business).toBe('shop-a');
     expect(idToken).toBe('local-fixture');
-    if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:assignments}}});
+    if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:assignments,reviewServices:[{id:'service-1',name:'QA service'}]}}});
     const f=host.sessions.get(run), id=payload.technicianId||'new-line-tech';
     writes.push({action,...payload});
-    if(action.endsWith('.update')&&writes.filter(w=>w.action===action).length===1)
-      return route.fulfill({status:409,json:{ok:false,error:{message:'此技師尚有未完成的預約，暫時不能更換分配。',code:'TECHNICIAN_BOOKING_CONFLICT'}}});
+    if(action==='platform.technician.review'){
+      if(writes.filter(w=>w.action===action).length===1)
+        return route.fulfill({status:503,json:{ok:false,error:{message:'暫未確認，請重試。'}}});
+      f.technicians.push({technicianId:id,...payload.roster,isActive:true,updatedAt:version});
+      assignments=assignments.map(a=>a.id===payload.applicationId?{...a,technicianId:id,status:'approved'}:a);
+      return route.fulfill({json:{ok:true,data:{createdTechnicianId:id}}});
+    }
     if(action.endsWith('.unlink')) {
       assignments=assignments.map(a=>a.technicianId===id?{...a,technicianId:null}:a);
       return route.fulfill({json:{ok:true,data:{technicianId:id,unlinked:true,updatedAt:version}}});
@@ -63,42 +68,35 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
   await page.locator('#bookingAdminServicesSubtab').click();
   await expect(page.locator('#technicianPanel #bookingAdminServiceList')).toContainText('QA service');
   await page.locator('#bookingAdminTechniciansSubtab').click();
-  await page.locator('#bookingAdminNewTechnicianButton').click();
-  const chooser=page.locator('#bookingAdminTechnicianApplicant');
-  await expect(chooser.locator('option')).toHaveText(['不分配，手動新增技師','已核准一號','已核准二號']);
-  await chooser.selectOption('app-approved');
-  await page.locator('#bookingAdminTechnicianName').fill('新技師');
-  await page.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();
-  await page.locator('#bookingAdminSaveTechnicianButton').click();
-  await expect(page.locator('#bookingAdminTechnicianModal')).toBeHidden();
-  expect(writes[0]).toMatchObject({action:'platform.technician.roster.create',applicantId:'app-approved',allowedServiceIds:['service-1'],name:'新技師',isActive:true});
-  await page.locator('.booking-admin-technician-row').filter({hasText:'新技師'}).locator('[data-booking-admin-action="edit-technician"]').click();
-  await expect(chooser.locator('option')).toHaveText(['維持目前分配（已核准一號）','已核准二號']);
-  await expect(chooser).toHaveValue('');
-  await chooser.selectOption('app-replacement');
-  await page.locator('#bookingAdminSaveTechnicianButton').click();
-  await expect(page.locator('#bookingAdminTechnicianModalMessage')).toContainText('暫時不能更換分配');
-  await expect(chooser).toHaveValue('app-replacement');
-  await expect(page.locator('#bookingAdminTechnicianServices input[value="service-1"]')).toBeChecked();
-  await page.locator('#bookingAdminSaveTechnicianButton').click();
-  await expect(page.locator('#bookingAdminTechnicianModal')).toBeHidden();
-  expect(writes[1]).toMatchObject({action:'platform.technician.roster.update',technicianId:'new-line-tech',expectedUpdatedAt:version,applicantId:'app-replacement',allowedServiceIds:['service-1']});
-  expect(writes[2]).toEqual(writes[1]);
+  await expect(page.locator('#bookingAdminNewTechnicianButton')).toBeHidden();
+  const review=page.locator('[data-technician-application="app-pending"]');
+  await review.getByLabel('技師名稱').fill('新技師');
+  await review.getByLabel('技師性別').selectOption('female');
+  await review.getByRole('checkbox',{name:'QA service'}).check();
+  await review.getByRole('button',{name:'核准並建立技師'}).click();
+  await expect(page.locator('#technicianReviewRoot').getByRole('status')).toContainText('暫未確認');
+  await expect(review.getByLabel('技師名稱')).toHaveValue('新技師');
+  await review.getByRole('button',{name:'核准並建立技師'}).click();
+  await expect(review.getByText('審核狀態：已核准')).toBeVisible();
+  expect(writes[0]).toMatchObject({action:'platform.technician.review',applicationId:'app-pending',
+    expectedVersion:1,status:'approved',roster:{name:'新技師',gender:'female',sortOrder:0,allowedServiceIds:['service-1']}});
+  expect(writes[1]).toEqual(writes[0]);
   expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(0);
   const rosterRow=page.locator('.booking-admin-technician-row').filter({hasText:'新技師'});
   await expect(rosterRow.getByRole('button',{name:'移除',exact:true})).toHaveCount(0);
   await rosterRow.locator('[data-booking-admin-action="edit-technician"]').click();
   const modal=page.locator('#bookingAdminTechnicianModal');
+  await expect(modal.locator('#bookingAdminTechnicianApplicant')).toHaveCount(0);
   const unlink=modal.getByRole('button',{name:'取消分配',exact:true});
   await unlink.click();
   await expect(modal.getByText('原本設定的上班時間與休假會移除',{exact:false})).toBeVisible();
   await modal.getByRole('button',{name:'返回',exact:true}).click();
-  expect(writes).toHaveLength(3);
+  expect(writes).toHaveLength(2);
   await unlink.click();
   await modal.getByRole('button',{name:'確定取消分配',exact:true}).click();
   await expect(modal.getByText('已取消分配並移除原上班時間與休假。')).toBeVisible();
-  expect(writes[3]).toMatchObject({action:'platform.technician.roster.unlink',technicianId:'new-line-tech',
-    expectedApplicationId:'app-replacement',expectedUpdatedAt:version});
+  expect(writes[2]).toMatchObject({action:'platform.technician.roster.unlink',technicianId:'new-line-tech',
+    expectedApplicationId:'app-pending',expectedUpdatedAt:version});
   await page.keyboard.press('Escape');
   await expect(modal).toBeHidden();
   await rosterRow.getByRole('button',{name:'停用',exact:true}).click();
@@ -107,7 +105,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
   await expect(rosterRow.getByText('歷史預約會保留',{exact:false})).toBeVisible();
   await rosterRow.getByRole('button',{name:'確定移除',exact:true}).click();
   await expect(rosterRow).toHaveCount(0);
-  expect(writes[4]).toMatchObject({action:'platform.technician.roster.remove',technicianId:'new-line-tech'});
+  expect(writes[3]).toMatchObject({action:'platform.technician.roster.remove',technicianId:'new-line-tech'});
   await page.locator('#bookingTab').click();
   await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
   await expect(page.locator('#technicianPanel')).toBeHidden();
