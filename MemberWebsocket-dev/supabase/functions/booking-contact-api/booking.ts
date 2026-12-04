@@ -155,7 +155,10 @@ export async function contactsForIds(supabase: SupabaseClient, bookingIds: strin
   if (memberId) query = query.eq("member_id", memberId);
   const result = await query;
   if (result.error) throw mapDbError(result.error);
-  return (result.data || []).map((row: any) => contactClient(row, Boolean(memberId)));
+  return (result.data || []).map((row: any) => ({
+    ...contactClient(row, Boolean(memberId)),
+    ...(!memberId ? { recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase() } : {}),
+  }));
 }
 
 export function requestContact(body: Json): Json {

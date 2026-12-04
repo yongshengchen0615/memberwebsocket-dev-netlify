@@ -9,3 +9,7 @@ verify_jwt = false
 # LINE ID tokens are verified against the merchant technician audience.
 [functions.tech-portal-api]
 verify_jwt = false
+
+# Shared desk validates LINE identity and store grants in its own handler.
+[functions.frontdesk-shared-api]
+verify_jwt = false

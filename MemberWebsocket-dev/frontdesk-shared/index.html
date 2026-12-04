@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="theme-color" content="#f9fbf9">
+ <meta name="robots" content="noindex,nofollow">
+ <meta name="referrer" content="no-referrer">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
+ <title>共用櫃檯｜商家預約工作台</title>
+ <link rel="stylesheet" href="../theme.css">
+ <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-20261204-2">
+ <script src="../theme.js" defer></script>
+ <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+ <script src="./app.js?v=shared-frontdesk-20261204-2" defer></script>
+</head>
+<body>
+ <main class="shared-shell">
+  <header class="shared-header">
+   <div><p class="eyebrow">櫃檯人員專用</p><h1>共用櫃檯</h1><p>一次處理一家商家的預約，各商家的資料與權限分開。</p></div>
+   <button id="themeToggleButton" class="secondary" type="button" aria-label="切換為暗色調" aria-pressed="false">☾ 暗色</button>
+  </header>
+  <div class="shared-status">
+   <p id="portalStatus" role="status" aria-live="polite">正在確認共用櫃檯入口…</p>
+   <button id="refreshPortal" class="secondary" type="button" hidden>重新整理權限</button>
+  </div>
+  <section id="staffPanel" class="shared-card" aria-labelledby="staffHeading" hidden>
+   <div class="shared-card-heading"><h2 id="staffHeading">共用櫃檯資格</h2><span id="staffBadge" class="shared-badge"></span></div>
+   <p id="staffName" hidden></p><p id="staffHelp" class="muted"></p>
+   <button id="applyButton" type="button" hidden>送出共用櫃檯申請</button>
+  </section>
+  <section id="storesPanel" class="shared-card" aria-labelledby="storesHeading" hidden>
+   <h2 id="storesHeading">選擇要處理的商家</h2>
+   <p id="storeHelp" class="muted"></p>
+   <label for="storePicker">商家<select id="storePicker"></select></label>
+   <p id="storePermissions" class="muted" hidden></p>
+   <section id="notificationPanel" class="notification-panel" aria-labelledby="notificationHeading" hidden>
+    <h3 id="notificationHeading">此商家的 LINE 通知</h3>
+    <p class="muted">先加入此商家的通知官方帳號，再驗證接收身分。若官方帳號更換，請重新驗證。</p>
+    <a id="notificationOaLink" hidden>加入商家的 LINE 通知官方帳號</a>
+    <button id="verifyNotification" class="secondary" type="button">驗證通知</button>
+    <p id="notificationStatus" class="muted" role="status" aria-live="polite"></p>
+   </section>
+  </section>
+  <section id="bookingPanel" aria-labelledby="bookingHeading" hidden>
+   <div class="shared-card-heading">
+    <h2 id="bookingHeading">待處理預約</h2>
+    <button id="refreshBookings" class="secondary" type="button">更新預約</button>
+   </div>
+   <p id="bookingStatus" class="muted" role="status" aria-live="polite"></p>
+   <div id="bookingList" class="booking-list"></div>
+   <div id="bookingPagination" class="booking-pagination" role="group" aria-label="待處理預約分頁" hidden>
+    <button id="previousBookings" class="secondary" type="button">上一頁</button>
+    <span id="bookingPageLabel" aria-live="polite"></span>
+    <button id="nextBookings" class="secondary" type="button">下一頁</button>
+   </div>
+   <details id="historyPanel" class="shared-card">
+    <summary>衝突預約處理紀錄</summary>
+    <button id="refreshHistory" class="secondary" type="button">更新紀錄</button>
+    <p id="historyStatus" class="muted" role="status" aria-live="polite"></p>
+    <div id="historyList" class="booking-list"></div>
+   </details>
+  </section>
+ </main>
+ <dialog id="reviewDialog" aria-labelledby="reviewTitle"></dialog>
+</body>
+</html>

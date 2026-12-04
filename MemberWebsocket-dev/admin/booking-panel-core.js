@@ -2328,6 +2328,7 @@
       card.dataset.bookingCopyGroup = JSON.stringify({
         partySize: Math.max(1, Number(group?.partySize || group?.participants?.length || 1)),
         participants: (group?.participants || []).map((participant) => ({
+          gender: participant?.gender,
           technicianName: String(participant?.technicianName || '現場安排'),
           memberNote: String(participant?.memberNote || ''),
           items: Array.isArray(participant?.items) ? participant.items.map((item) => ({
@@ -2337,6 +2338,7 @@
         })),
       });
       card.dataset.bookingCopyContactName = isFrontdeskReplacement(booking) ? '櫃檯人員' : bookingContactName(booking);
+      card.dataset.bookingCopyContactSalutation = String(booking.recordedContactSalutation || '');
       card.dataset.bookingCopyPhone = isFrontdeskReplacement(booking) ? '' : String(booking.contactPhone || '—');
       card.dataset.bookingFrontdeskReplacement = String(isFrontdeskReplacement(booking));
       card.dataset.bookingCopyMemberNote = String(booking.memberNote || '');
@@ -2525,6 +2527,12 @@
       phone.className = 'booking-received-phone';
       phone.textContent = `電話：${String(booking.contactPhone || '—')}`;
       summary.appendChild(phone);
+
+      const gender = document.createElement('p');
+      gender.className = 'booking-received-contact-gender';
+      gender.dataset.recordedContactSalutation = String(booking.recordedContactSalutation || '');
+      gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(booking.recordedContactSalutation) || '未填'}`;
+      summary.appendChild(gender);
     }
 
     summary.appendChild(renderParticipantDetails(booking, group, hasStoredParticipants));
@@ -2576,7 +2584,11 @@
       const tech = document.createElement('p');
       const techName = String(participant.technicianName || '現場安排').replace(/（主要技師）/g, '').trim() || '現場安排';
       tech.textContent = `預約技師：${techName}`;
-      block.append(heading, items, tech);
+      const gender = document.createElement('p');
+      gender.className = 'booking-participant-gender';
+      gender.dataset.gender = String(participant.gender || '');
+      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`;
+      block.append(heading, gender, items, tech);
       if (participant.memberNote) {
         const note = document.createElement('p');
         note.textContent = `個別備註：${participant.memberNote}`;
@@ -2811,6 +2823,7 @@
       totalAmount += personAmount;
       return {
         label: participantLabel(index),
+        gender: person.gender,
         technicianName: String(person.technicianName || '現場安排'),
         isPrimary, items, personMinutes, personAmount, eligibleMinutes,
         storeServiceMinutes: Math.max(0, Number(person.storeServiceMinutes || 0)),
@@ -2866,7 +2879,7 @@
       return `<section class="booking-completion-preview-person" aria-label="${escapeHtml(person.label)}的預約項目">
         <header class="booking-completion-preview-person-heading">
           <span class="booking-completion-preview-person-index" aria-hidden="true">${index + 1}</span>
-          <div><h4>${escapeHtml(person.label)}</h4><p>技師：${escapeHtml(person.technicianName)}</p></div>
+          <div><h4>${escapeHtml(person.label)}</h4><p>技師：${escapeHtml(person.technicianName)}</p><p>性別：${globalThis.BookingCopyText?.genderLabel(person.gender) || '未填'}</p></div>
           ${person.isPrimary ? '<span class="booking-completion-preview-primary">主要技師</span>' : ''}
         </header>
         ${person.memberNote ? `<div class="booking-completion-preview-person-note"><strong>個別備註</strong><p>${escapeHtml(person.memberNote)}</p></div>` : ''}

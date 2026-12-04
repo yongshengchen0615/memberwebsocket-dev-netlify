@@ -23,6 +23,7 @@ export type Job = {
   copyText?: string;
   bookingStatus?: string;
   frontdeskCanReview?: boolean;
+  sharedFrontdeskPortal?: boolean;
   frontdeskUri?: string;
   frontdeskDirectCancellation?: boolean;
   redactFriendPhone?: boolean;
@@ -743,11 +744,15 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   }
 
   const footerActions: Array<Record<string, unknown>> = [];
-  if (job.channel === 'frontdesk' && job.frontdeskCanReview === true && /^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(job.frontdeskUri || '')) {
+  if (job.channel === 'frontdesk' && (job.frontdeskCanReview === true || job.sharedFrontdeskPortal === true) && /^https:\/\/liff\.line\.me\/\d{5,30}-[A-Za-z0-9_-]+\?/.test(job.frontdeskUri || '')) {
     const entry = new URL(job.frontdeskUri!);
     const merchant = entry.searchParams.get('business');
     const pendingReview = ['預約', '預約申請', '修改預約'].includes(displayTitle);
-    if (pendingReview && merchant) {
+    if (job.sharedFrontdeskPortal === true && merchant) {
+      entry.search = new URLSearchParams({business:merchant}).toString();
+      entry.hash = '';
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'開啟共用櫃檯',uri:entry.toString()}});
+    } else if (pendingReview && merchant) {
       // Reuse the trusted LIFF and merchant from delivery authorization, but
       // discard the per-booking filter and any other state from the button.
       entry.search = new URLSearchParams({business:merchant}).toString();

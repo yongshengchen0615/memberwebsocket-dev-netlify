@@ -139,6 +139,20 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
       }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
      });
    }
+   if(name==='platform_shared_frontdesk_notice_delivery'){
+    const db=control();
+    return db.rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt})
+     .then(async({data,error}:any)=>{
+      if(error||!data)return {data:null,error};
+      try{
+       const {envelope,...safe}=data;
+       const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+       const credentials=await frontdeskRouteCredentials(current.id,{mode:data.mode,envelope,credentialTenantId:data.credentialTenantId},key);
+       if(!credentials?.channelAccessToken)throw Error('SHARED_FRONTDESK_OA_TOKEN_UNAVAILABLE');
+       return {data:{...safe,token:credentials.channelAccessToken},error:null};
+      }catch{return {data:null,error:{message:'SHARED_FRONTDESK_OA_TOKEN_UNAVAILABLE'}};}
+     });
+   }
    if(name==='platform_frontdesk_delivery'){
     const db=control();
     return db.rpc('platform_frontdesk_notification_claim_route',{

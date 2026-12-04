@@ -1,0 +1,381 @@
+const { test, expect } = require('playwright/test');
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
+
+const root = path.resolve(__dirname, '../..');
+const project = 'https://fixturetest.supabase.co';
+const endpoint = project + '/functions/v1/frontdesk-shared-api';
+const config = { supabaseUrl: project, supabaseFunctionUrl: project + '/functions/v1/api', supabasePublishableKey: 'public' };
+const liffId = '2010111111-shared-fixture', token = 'synthetic-shared-staff-token';
+const bookingA = '10000000-0000-4000-8000-000000000001', bookingB = '10000000-0000-4000-8000-000000000002';
+const vacationTech = '10000000-0000-4000-8000-000000000003';
+const conflictId = 'custom_10000000-0000-4000-8000-000000000004';
+const stores = [
+  { business: 'shop-a', name: '甲商家', canConfirm: true, canReject: false, canNotify: true },
+  { business: 'shop-b', name: '乙商家', canConfirm: false, canReject: true, canNotify: false },
+  { business: 'shop-c', name: '丙商家', canConfirm: false, canReject: false, canNotify: true },
+];
+const booking = (id, name, overrides = {}) => ({
+  id, name, status: 'pending', updatedAt: '2026-12-04T09:00:00+08:00', phone: '0912345678', partySize: 1,
+  bookingDate: '2026-12-05', startAt: '2026-12-05T09:00:00+08:00', endAt: '2026-12-05T10:00:00+08:00',
+  services: [{ title: '腳底放鬆', quantity: 1 }], ...overrides,
+});
+let server;
+let origin;
+test.beforeAll(async () => {
+  const assets = {
+    '/frontdesk-shared/': ['frontdesk-shared/index.html', 'text/html; charset=utf-8'],
+    '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
+    '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
+    '/theme.js': ['theme.js', 'application/javascript'],
+    '/theme.css': ['theme.css', 'text/css'],
+  };
+  server = http.createServer((req,res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/config/config.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(config));
+      return;
+    }
+    const asset = assets[url.pathname];
+    if (!asset) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': asset[1] });
+    res.end(fs.readFileSync(path.join(root,asset[0])));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = 'http://127.0.0.1:' + server.address().port;
+});
+test.afterAll(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
+
+async function setup(page, options = {}) {
+  const fixture = {
+    requests: [], staff: Object.hasOwn(options,'staff') ? options.staff : { status: 'approved', displayName: '測試人員' },
+    stores: structuredClone(stores), bookings: { 'shop-a': [booking(bookingA, '甲客戶')], 'shop-b': [booking(bookingB, '乙客戶')] },
+    history: {}, policies: {}, hold: null, error: null, enabled: true, notificationResults: {}, bookingPages: {},
+  };
+  await page.setViewportSize({ width: options.width || 390, height: 844 });
+  await page.route('https://static.line-scdn.net/**', route => route.fulfill({ body: '' }));
+  await page.addInitScript(({ token, inClient }) => {
+    let loggedIn = true;
+    window.lineCalls = [];
+    window.liff = {
+      async init(input) { lineCalls.push(['init', input.liffId]); },
+      isInClient: () => inClient,
+      isLoggedIn: () => loggedIn,
+      logout() { loggedIn = false; lineCalls.push(['logout']); },
+      login(input) { lineCalls.push(['login', input.redirectUri]); },
+      getIDToken() { lineCalls.push(['token']); return token; },
+    };
+  }, { token, inClient: options.inClient !== false });
+  await page.route(endpoint, async route => {
+    const headers = {
+      'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'content-type,apikey',
+      'Access-Control-Allow-Methods': 'POST,OPTIONS',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const input = route.request().postDataJSON();
+    fixture.requests.push(input);
+    const ok = data => route.fulfill({ status: 200, headers, json: { ok: true, data } });
+    const fail = (status, code, message, details) => route.fulfill({ status, headers, json: { ok: false, error: { code, message, details } } });
+    if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId });
+    if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
+    if (input.action === 'shared-frontdesk.bootstrap')
+      return ok({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [] });
+    if (input.action === 'shared-frontdesk.apply') {
+      fixture.staff = { status: 'pending', displayName: '測試人員' };
+      return ok(fixture.staff);
+    }
+    const store = fixture.stores.find(item => item.business === input.business);
+    const verify = input.action === 'shared-frontdesk.notifications.verify';
+    if (!store || fixture.staff?.status !== 'approved' || (verify ? !store.canNotify : !store.canConfirm && !store.canReject))
+      return fail(403, 'BUSINESS_FORBIDDEN', '此商家沒有操作權限。');
+    if (fixture.hold?.action === input.action && fixture.hold.business === input.business) {
+      const hold = fixture.hold;
+      fixture.hold = null;
+      hold.started.resolve();
+      await hold.released.promise;
+    }
+    if (fixture.error?.action === input.action && fixture.error.business === input.business) {
+      const error = fixture.error;
+      fixture.error = null;
+      return fail(error.status, error.code || 'FIXTURE_ERROR', error.message, error.details);
+    }
+    if (verify) return ok(fixture.notificationResults[input.business] || { verified: true });
+    if (input.action === 'shared-frontdesk.bookings') {
+      const page = fixture.bookingPages[input.business]?.[input.cursor?.id || 'first'];
+      return ok({
+        bookings: page?.bookings || fixture.bookings[input.business], nextCursor: page?.nextCursor || null,
+        rejectionSettings: fixture.policies[input.business] || {},
+      });
+    }
+    if (input.action === 'shared-frontdesk.history') return ok({ items: fixture.history[input.business] || [] });
+    if (!['shared-frontdesk.booking.update','shared-frontdesk.booking.reject-phone'].includes(input.action))
+      return fail(400, 'INVALID_ACTION', '不合法操作。');
+    if (input.status === 'confirmed' ? !store.canConfirm : !store.canReject)
+      return fail(403, 'BUSINESS_FORBIDDEN', '此商家沒有該操作權限。');
+    fixture.bookings[input.business] = (fixture.bookings[input.business] || []).filter(row => row.id !== input.bookingId);
+    return ok({ bookingId: input.bookingId, status: input.status });
+  });
+  return fixture;
+}
+
+test('AC-SHARED-STAFF-001: signup cannot open stores before approval, approved staff chooses only one opted-in store', async ({ page }) => {
+  const fixture = await setup(page, { staff: null, width: 320 });
+  await page.goto(origin + '/frontdesk-shared/');
+  await expect(page.locator('#staffBadge')).toHaveText('尚未申請');
+  expect(fixture.requests).toEqual([
+    { action: 'shared-frontdesk.public' }, { action: 'shared-frontdesk.bootstrap', idToken: token },
+  ]);
+  expect(await page.evaluate(() => lineCalls)).toEqual([['init', liffId], ['token']]);
+  await expect(page.getByRole('combobox', { name: '商家', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: '送出共用櫃檯申請' }).click();
+  await expect(page.locator('#staffBadge')).toHaveText('待審核');
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  fixture.staff.status = 'approved';
+  await page.getByRole('button', { name: '重新整理權限' }).click();
+  await expect(page.locator('#staffBadge')).toHaveText('已核准');
+  const picker = page.getByRole('combobox', { name: '商家', exact: true });
+  await expect(picker.locator('option')).toHaveText(['請選擇一家商家','甲商家','乙商家','丙商家']);
+  expect(fixture.requests.some(input => input.action === 'shared-frontdesk.bookings')).toBe(false);
+  await picker.selectOption('shop-c');
+  await expect(page.locator('#storePermissions')).toContainText('不開放查看或處理預約');
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  expect(fixture.requests.some(input => 'business' in input)).toBe(false);
+  await picker.selectOption('shop-a');
+  await expect(page.locator('#bookingList')).toContainText('甲客戶');
+  await expect(page.getByRole('button', { name: '確認預約', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '拒絕預約', exact: true })).toBeHidden();
+  expect(fixture.requests.filter(input => input.action === 'shared-frontdesk.bookings').map(input=>input.business)).toEqual(['shop-a']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+});
+
+test('AC-SHARED-STAFF-002: merchant switch aborts stale reads, history and booking data are never merged', async ({ page }) => {
+  const fixture = await setup(page);
+  const hold = { action: 'shared-frontdesk.bookings', business: 'shop-a', started: Promise.withResolvers(), released: Promise.withResolvers() };
+  fixture.hold = hold;
+  fixture.history['shop-b'] = [{ booking: booking(bookingB, '乙歷史客戶'), phoneBooking: booking(bookingA,'電話私人姓名') }];
+  await page.goto(origin + '/frontdesk-shared/?business=shop-a');
+  try {
+    await hold.started.promise;
+    const picker = page.getByRole('combobox', { name: '商家', exact: true });
+    await picker.selectOption('shop-b');
+    await expect(page.locator('#bookingList')).toContainText('乙客戶');
+    await expect(page.getByRole('button', { name: '拒絕預約', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '確認預約', exact: true })).toBeHidden();
+    await page.getByText('衝突預約處理紀錄', { exact: true }).click();
+    await expect(page.locator('#historyList')).toContainText('乙歷史客戶');
+    await expect(page.locator('#historyList')).not.toContainText('電話私人姓名');
+    expect(fixture.requests.find(x => x.action === 'shared-frontdesk.history').business).toBe('shop-b');
+    await picker.selectOption('shop-c');
+    await expect(page.locator('#bookingPanel')).toBeHidden();
+    await expect(page.locator('#historyList')).toBeEmpty();
+    await expect(page.locator('#bookingList')).toBeEmpty();
+  } finally { hold.released.resolve(); }
+  await expect(page.locator('#storePermissions')).toContainText('不開放查看或處理預約');
+  await expect(page.locator('#bookingList')).toBeEmpty();
+});
+
+test('AC-SHARED-STAFF-003: scoped confirm, uncertain retries retain operation ID, and revoked stores immediately clear', async ({ page }) => {
+  const fixture = await setup(page);
+  fixture.error = { action:'shared-frontdesk.booking.update', business:'shop-a', status:503, message:'網路中斷' };
+  await page.goto(origin + '/frontdesk-shared/?business=shop-a');
+  await expect(page.locator('#bookingList')).toContainText('甲客戶');
+  await page.getByRole('button', { name:'確認預約', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '確認預約', exact: true });
+  await expect(dialog).toContainText('甲商家');
+  await dialog.getByRole('button', { name:'送出確認預約' }).click();
+  await expect(dialog).toContainText('結果尚未確認');
+  await dialog.getByRole('button', { name:'重試相同操作' }).click();
+  await expect(page.locator('#bookingStatus')).toContainText('確認預約已完成');
+  const writes = fixture.requests.filter(input => input.action === 'shared-frontdesk.booking.update');
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0]).toEqual(expect.objectContaining({
+    business: 'shop-a', bookingId: bookingA, status: 'confirmed', expectedUpdatedAt: '2026-12-04T09:00:00+08:00',
+  }));
+  await page.getByRole('combobox', { name: '商家', exact: true }).selectOption('shop-b');
+  await expect(page.locator('#bookingList')).toContainText('乙客戶');
+  fixture.stores = fixture.stores.filter(store => store.business !== 'shop-b');
+  await page.getByRole('button', { name:'更新預約' }).click();
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  await expect(page.locator('#bookingList')).toBeEmpty();
+  await expect(page.getByRole('combobox',{name:'商家',exact:true}).locator('option')).toHaveText(['請選擇一家商家','甲商家','丙商家']);
+});
+
+test('AC-SHARED-STAFF-004: tenant policy requires real booked vacation technician and the paired overnight conflict payload', async ({ page }) => {
+  const fixture = await setup(page);
+  fixture.bookings['shop-b'] = [
+    booking(bookingB,'乙修改客戶',{
+      reviewKind:'modification', startAt:'2026-12-06T00:10:00+08:00', endAt:'2026-12-06T00:50:00+08:00',
+      totalDurationMinutes:40, vacationTechnicians:[{id:vacationTech,name:'休假的乙技師'}],
+    }),
+  ];
+  fixture.policies['shop-b'] = { reasons: [{ id:'technician_leave',label:'不可用的一般預約理由' }],
+    modification:{reasons:[
+      { id: conflictId, label: '現場衝突及技師休假', enabled:true, hasVacationTechnicians:true, requiresConflictTime:true },
+    ]} };
+  await page.goto(origin + '/frontdesk-shared/?liff.state=' + encodeURIComponent('/?business=shop-b'));
+  await page.getByRole('button',{name:'拒絕修改預約',exact:true}).click();
+  const dialog = page.getByRole('dialog',{name:'拒絕修改預約'});
+  await expect(dialog.getByRole('combobox',{name:'拒絕原因',exact:true}).locator('option')).toHaveText(['目前沒有可用的拒絕原因']);
+  await expect(dialog).toContainText('須同時具備確認與拒絕權限');
+  await dialog.getByRole('button',{name:'取消'}).click();
+  fixture.stores.find(store => store.business === 'shop-b').canConfirm = true;
+  await page.getByRole('button',{name:'重新整理權限'}).click();
+  await expect(page.getByRole('button',{name:'確認修改預約',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'拒絕修改預約',exact:true}).click();
+  await expect(dialog.getByRole('combobox',{name:'拒絕原因',exact:true}).locator('option')).toHaveText(['請選擇拒絕原因','現場衝突及技師休假']);
+  await dialog.getByRole('combobox',{name:'拒絕原因',exact:true}).selectOption(conflictId);
+  const submit = dialog.getByRole('button',{name:'確認拒絕並登記現場預約'});
+  await expect(submit).toBeDisabled();
+  await expect(dialog.getByRole('combobox',{name:'衝突預約時間',exact:true}).locator('option')).toHaveText([
+    '請選擇開始時間','隔日 00:10','隔日 00:20','隔日 00:30','隔日 00:40','隔日 00:50',
+  ]);
+  await dialog.getByRole('combobox',{name:'衝突預約時間',exact:true}).selectOption('00:50');
+  await dialog.getByRole('combobox',{name:'衝突預約總時長',exact:true}).selectOption('30');
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('checkbox',{name:'休假的乙技師'}).check();
+  await submit.click();
+  await expect(page.locator('#bookingStatus')).toContainText('拒絕修改預約已完成');
+  const request = fixture.requests.find(input => input.action === 'shared-frontdesk.booking.reject-phone');
+  expect(request).toEqual({ action: 'shared-frontdesk.booking.reject-phone', idToken:token, business:'shop-b',
+    bookingId:bookingB,status:'rejected',expectedUpdatedAt:'2026-12-04T09:00:00+08:00',requestId:expect.any(String),
+    rejectionReason:conflictId,vacationTechnicianIds:[vacationTech],phoneRequestId:expect.stringMatching(/^PHONE-[a-f0-9-]{36}$/),
+    startTime:'00:50',totalDurationMinutes:30 });
+});
+
+test('AC-SHARED-STAFF-005: forged merchant link never fetches queue; stale external login requires a one-use callback', async ({ page }) => {
+  const fixture = await setup(page,{inClient:false});
+  await page.goto(origin + '/frontdesk-shared/?business=forged-shop');
+  await expect.poll(() => page.evaluate(() => lineCalls.map(call => call[0]))).toEqual(['init','logout','login']);
+  const callback = await page.evaluate(() => lineCalls.at(-1)[1]);
+  expect(fixture.requests).toEqual([{action:'shared-frontdesk.public'}]);
+  await page.goto(callback);
+  await expect(page.locator('#staffBadge')).toHaveText('已核准');
+  await expect(page.locator('#portalStatus')).toContainText('這家商家目前沒有授權');
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  await page.goto(callback);
+  await expect(page.locator('#portalStatus')).toContainText('無法確認這次 LINE 登入');
+  expect(fixture.requests.filter(input => input.action === 'shared-frontdesk.bootstrap')).toHaveLength(1);
+  expect(fixture.requests.some(input => 'business' in input)).toBe(false);
+});
+
+test('AC-SHARED-STAFF-006: reject-only grant can reject by ordinary reason without touching paired booking', async ({ page }) => {
+  const fixture = await setup(page);
+  fixture.policies['shop-b'] = { reasons: [
+    { id: 'technician_leave', label: '休假，請重新預約', enabled: true },
+    { id: conflictId, label: '需要同步確認新預約', enabled: true, requiresConflictTime: true },
+  ] };
+  await page.goto(origin + '/frontdesk-shared/?business=shop-b');
+  await page.getByRole('button', { name: '拒絕預約', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '拒絕預約', exact: true });
+  const reasons = dialog.getByRole('combobox', { name: '拒絕原因', exact: true });
+  await expect(reasons.locator('option')).toHaveText(['請選擇拒絕原因','休假，請重新預約']);
+  await reasons.selectOption('technician_leave');
+  await dialog.getByRole('button', { name:'送出拒絕預約' }).click();
+  await expect(page.locator('#bookingStatus')).toContainText('拒絕預約已完成');
+  const writes = fixture.requests.filter(input => input.action.startsWith('shared-frontdesk.booking.'));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toEqual({
+    action:'shared-frontdesk.booking.update', idToken:token, business:'shop-b',
+    bookingId:bookingB,status:'rejected',expectedUpdatedAt:'2026-12-04T09:00:00+08:00',
+    requestId:expect.any(String),rejectionReason:'technician_leave',
+  });
+});
+
+test('AC-SHARED-STAFF-007: disabled portal never initializes LIFF or sends a private request', async ({ page }) => {
+  const fixture = await setup(page);
+  fixture.enabled = false;
+  await page.goto(origin + '/frontdesk-shared/?business=shop-a');
+  await expect(page.locator('#portalStatus')).toContainText('目前未開放共用櫃檯');
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  await expect(page.locator('#staffPanel')).toBeHidden();
+  expect(fixture.requests).toEqual([{action:'shared-frontdesk.public'}]);
+  expect(await page.evaluate(() => lineCalls)).toEqual([]);
+});
+
+test('AC-SHARED-STAFF-008: notify-only can verify that merchant, with a validated OA link but no booking reads', async ({ page }) => {
+  const fixture = await setup(page, {width:320});
+  fixture.notificationResults['shop-c']={verified:false,oaId:'@shopc',message:'請先加入丙商家的官方帳號。'};
+  await page.goto(origin + '/frontdesk-shared/?business=shop-c');
+  const verify = page.getByRole('button',{name:'驗證通知',exact:true});
+  await expect(verify).toBeVisible();
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  const link = page.getByRole('link',{name:'加入商家的 LINE 通知官方帳號'});
+  await expect(link).toBeHidden();
+  await verify.click();
+  await expect(page.locator('#notificationStatus')).toHaveText('請先加入丙商家的官方帳號。');
+  await expect(link).toHaveAttribute('href','https://line.me/R/ti/p/%40shopc');
+  fixture.notificationResults['shop-c']={verified:true};
+  await verify.click();
+  await expect(page.locator('#notificationStatus')).toContainText('已驗證 丙商家');
+  expect(fixture.requests.filter(input => input.business)).toEqual(Array.from({length:2},() => ({
+    action:'shared-frontdesk.notifications.verify',business:'shop-c',idToken:token,
+  })));
+  await page.getByRole('combobox',{name:'商家',exact:true}).selectOption('shop-b');
+  await expect(verify).toBeHidden();
+  await expect(page.locator('#notificationStatus')).toBeEmpty();
+  await expect(page.locator('#notificationOaLink')).not.toHaveAttribute('href',/./);
+  await expect(page.locator('#bookingList')).toContainText('乙客戶');
+});
+
+test('AC-SHARED-STAFF-009: switching merchant discards late notification verification and a hostile OA URL', async ({ page }) => {
+  const fixture = await setup(page);
+  fixture.stores.find(store => store.business==='shop-a').oaId='javascript:alert(1)';
+  fixture.notificationResults['shop-c']={verified:true,oaId:'@oldshop'};
+  const hold={action:'shared-frontdesk.notifications.verify',business:'shop-c',started:Promise.withResolvers(),
+    released:Promise.withResolvers()};
+  fixture.hold=hold;
+  await page.goto(origin+'/frontdesk-shared/?business=shop-c');
+  const verify=page.getByRole('button',{name:'驗證通知',exact:true});
+  try {
+    await verify.click();
+    await hold.started.promise;
+    await expect(verify).toBeDisabled();
+    await page.getByRole('combobox',{name:'商家',exact:true}).selectOption('shop-a');
+    await expect(page.locator('#bookingList')).toContainText('甲客戶');
+  } finally {hold.released.resolve();}
+  await expect(verify).toBeEnabled();
+  await expect(page.locator('#notificationStatus')).toBeEmpty();
+  await expect(page.locator('#notificationOaLink')).not.toHaveAttribute('href',/./);
+  expect(fixture.requests.filter(input=>input.action==='shared-frontdesk.bookings').map(input=>input.business)).toEqual(['shop-a']);
+});
+
+test('AC-SHARED-STAFF-010: pending pages are loaded manually with a tenant-scoped cursor and never mixed', async ({page}) => {
+  const fixture=await setup(page);
+  const cursor={id:bookingA,startAt:'2026-12-05T09:00:00.123456'};
+  fixture.bookingPages['shop-a']={
+    first:{bookings:[booking(bookingA,'甲商家第一頁客戶')],nextCursor:cursor},
+    [bookingA]:{bookings:[booking(bookingB,'甲商家第二頁客戶')],nextCursor:null},
+  };
+  await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+  const previous=page.getByRole('button',{name:'上一頁',exact:true}), next=page.getByRole('button',{name:'下一頁',exact:true});
+  const pageLabel=page.locator('#bookingPageLabel'), list=page.locator('#bookingList');
+  const reads=()=>fixture.requests.filter(input=>input.action==='shared-frontdesk.bookings');
+  await expect(list).toContainText('甲商家第一頁客戶');
+  await expect(pageLabel).toHaveText('第 1 頁');
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+  expect(reads()).toEqual([{action:'shared-frontdesk.bookings',business:'shop-a',idToken:token}]);
+  await next.click();
+  await expect(pageLabel).toHaveText('第 2 頁');
+  await expect(list).toContainText('甲商家第二頁客戶');
+  await expect(list).not.toContainText('甲商家第一頁客戶');
+  await expect(next).toBeDisabled();
+  await expect(previous).toBeEnabled();
+  expect(reads()[1]).toEqual({action:'shared-frontdesk.bookings',business:'shop-a',idToken:token,cursor});
+  await previous.click();
+  await expect(list).toContainText('甲商家第一頁客戶');
+  expect(reads()[2]).not.toHaveProperty('cursor');
+  const hold={action:'shared-frontdesk.bookings',business:'shop-a',started:Promise.withResolvers(),
+    released:Promise.withResolvers()};
+  fixture.hold=hold;
+  try {
+    await next.click();
+    await hold.started.promise;
+    await page.getByRole('combobox',{name:'商家',exact:true}).selectOption('shop-b');
+    await expect(list).toContainText('乙客戶');
+    await expect(page.locator('#bookingPagination')).toBeHidden();
+  } finally {hold.released.resolve();}
+  expect(reads().at(-1)).toEqual({action:'shared-frontdesk.bookings',business:'shop-b',idToken:token});
+  await expect(list).not.toContainText('甲商家第二頁客戶');
+});

@@ -299,3 +299,98 @@ test('borrowed selector submits only offered source ID and preserves own Login f
   assert.match(root.querySelector('.frontdesk-notification-card').textContent,/@source/);
  }finally{w.FrontdeskSettings?.clear(root);w.close();}
 });
+
+test('shared operations notices: same-subject proof, route rotation, current lease, local dedupe and merchant consent',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const a=await h.approve(ownerA,'shared-desk-notice-a'),b=await h.approve(ownerB,'shared-desk-notice-b'),s=a.runtime_schema;
+  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+   '20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql',
+   '20261119230000_frontdesk_staff_delete.sql','20261121180000_frontdesk_review_history.sql',
+   '20261126210000_frontdesk_notification_preferences.sql'])await h.db.exec(migration(name));
+  const defaults=migration('20261124120000_frontdesk_configurable_rejection.sql');
+  await h.db.exec(defaults.slice(defaults.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),defaults.indexOf('-- Add nullable snapshots')));
+  for(const name of ['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
+   '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql',
+   '20261204184000_merchant_share_frontdesk_oa.sql','20261204184200_frontdesk_shared_legacy_fallback_guard.sql',
+   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql'])await h.db.exec(migration(name));
+  for(const [t,channel] of [[a,loginA],[b,loginB]]){
+   await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
+    module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',
+    jsonb_build_object('enabled',true,'loginChannelId',$2::text,'liffId',$2::text||'-local','oaId','@local','revision',1))) where id=$1`,[t.id,channel]);
+  }
+  const envelope={version:1,iv:'a'.repeat(16),data:'b'.repeat(48)};
+  await h.db.query(`insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
+   values($1,'booking','frontdesk','custom',$2,$3,now())`,[a.id,custom,envelope]);
+  const sharedLogin='2010123456';
+  await h.db.query("update platform_private.shared_frontdesk_portal set enabled=true,login_channel_id=$1,liff_id=$1||'-shared' where singleton",[sharedLogin]);
+  const staffRow=(await h.db.query(`insert into platform_private.shared_frontdesk_staff(login_channel_id,identity_generation,line_user_id,display_name,status)
+    values($1,1,$2,'Shared staff','approved') returning id`,[sharedLogin,staff])).rows[0].id;
+  await h.db.query("insert into platform_private.shared_frontdesk_stores(tenant_id,enabled,allow_notify) values($1,true,true)",[a.id]);
+  await h.db.query("insert into platform_private.shared_frontdesk_merchant_consents(tenant_id,enabled) values($1,true)",[a.id]);
+  await h.db.query("insert into platform_private.shared_frontdesk_grants(tenant_id,staff_id,can_notify) values($1,$2,true)",[a.id,staffRow]);
+  const args=(slug=a.slug)=>({p_slug:slug,p_actor:staff,p_channel_id:sharedLogin,p_issuer:'https://access.line.me',p_issued_at:new Date().toISOString()});
+  const route=(slug)=>h.rpc('platform_shared_frontdesk_notification_route',args(slug));
+  const verify=(source,actor=staff)=>h.rpc('platform_shared_frontdesk_notification_verify',{...args(),p_source_key:source,p_profile_user_id:actor});
+  const claim=(id,tenant=a,attempt=1)=>h.rpc('platform_shared_frontdesk_notice_delivery',{p_tenant_id:tenant.id,p_id:id,p_attempt:attempt});
+  const r=await route();
+  assert.equal(r.error,null);assert.equal(r.data.mode,'custom');assert.equal(r.data.recipientId,staff);
+  assert.match((await route(b.slug)).error.message,/STORE_FORBIDDEN/);
+  assert.match((await verify(r.data.key,ownerA)).error.message,/OA_REQUIRED/);
+  await h.db.exec(`update ${s}.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00';
+    insert into ${s}.booking_service_types(name) values('FD')`);
+  const member=(await h.db.query(`insert into ${s}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+    values($1,'FD-N','ABCD123456','active','active',true) returning id`,['U'+'9'.repeat(32)])).rows[0].id;
+  await h.db.query(`update ${s}.members set is_test_account=false where id=$1`,[member]);
+  const service=(await h.db.query(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+    values('private-service',30,100,'FD',$1) returning id`,[ownerA])).rows[0].id;
+  const make=async()=>(await h.db.query(`select (${s}.create_group_booking_request_v2($1,$2,current_date+3,'10:00',$3,'PRIVATE_NOTE')).id id`,
+    ['FD-SHARED-'+crypto.randomUUID(),member,[{technicianId:null,items:[{serviceId:service,quantity:1}]}]])).rows[0].id;
+  const outbox=async id=>(await h.db.query(`select * from ${s}.notice_outbox where booking_id=$1 and channel='shared_frontdesk'`,[id])).rows;
+  assert.deepEqual(await outbox(await make()),[],'an assignment alone must not send notifications');
+  assert.deepEqual((await verify(r.data.key)).data,{verified:true});
+  const booking=await make(),jobs=await outbox(booking);
+  assert.equal(jobs.length,1);assert.equal(jobs[0].recipient,staff);assert.equal(jobs[0].message_text,'櫃檯預約通知');
+  const id=jobs[0].id;
+  assert.equal((await claim(id)).data,null,'not claimed yet');
+  await h.db.query(`update ${s}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[id]);
+  const result=await claim(id);
+  assert.equal(result.error,null);
+  assert.deepEqual(result.data,{recipientId:staff,liffId:sharedLogin+'-shared',business:a.slug,mode:'custom',envelope,credentialTenantId:null});
+  assert.equal((await claim(id,b)).data,null);
+  assert.equal((await claim(id,a,2)).data,null);
+  await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
+    values($1,$2,$3,'Local staff',now(),'approved')`,[a.id,loginA,staff]);
+  assert.equal((await claim(id)).data,null,'current independently authorized local delivery suppresses a second message');
+  assert.deepEqual(await outbox(await make()),[],'local staff must not create both recipient jobs');
+  await h.db.query('delete from platform_private.frontdesk_staff where tenant_id=$1 and line_user_id=$2',[a.id,staff]);
+  await h.db.query("update platform_private.shared_frontdesk_merchant_consents set enabled=false,access_revoked_before=clock_timestamp() where tenant_id=$1",[a.id]);
+  assert.equal((await claim(id)).data,null);
+  assert.match((await verify(r.data.key)).error.message,/STORE_FORBIDDEN/);
+  await h.db.query("update platform_private.shared_frontdesk_merchant_consents set enabled=true where tenant_id=$1",[a.id]);
+  assert.equal((await claim(id)).data,null,'re-enable must not backfill an old notice');
+  await h.db.query('update platform_private.module_notification_routes set envelope=$2 where tenant_id=$1 and purpose=\'frontdesk\'',[a.id,{...envelope,data:'c'.repeat(48)}]);
+  assert.match((await verify(r.data.key)).error.message,/OA_STALE/);
+  assert.equal((await claim(id)).data,null,'old proof cannot route to a rotated OA');
+  const nextRoute=(await route()).data;
+  assert.notEqual(nextRoute.key,r.data.key);
+  assert.deepEqual((await verify(nextRoute.key)).data,{verified:true});
+  assert.equal((await claim(id)).data,null,'new proof only applies to future queue events');
+  // Tenant-owned custom, root default, and allowed borrowed sources all route
+  // through the same explicit proof contract, with original credential scope.
+  await h.db.query(`update platform_private.default_frontdesk_notification set enabled=true,channel_id=$1,
+    oa_id='@default',bot_user_id=$2,envelope=$3 where singleton`,[preset,ownerA,envelope]);
+  await h.db.query(`insert into platform_private.frontdesk_notification_source(tenant_id,mode,version) values($1,'default',1)`,[a.id]);
+  const rootRoute=(await route()).data;
+  assert.equal(rootRoute.mode,'default');assert.notEqual(rootRoute.key,nextRoute.key);
+  await h.db.query(`insert into platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
+   values($1,'booking','frontdesk','custom',$2,$3,now())`,[b.id,rotated,envelope]);
+  await h.db.query(`insert into platform_private.frontdesk_notification_shares(source_tenant_id,recipient_tenant_id) values($1,$2)`,[b.id,a.id]);
+  await h.db.query("update platform_private.frontdesk_notification_source set mode='borrowed',source_tenant_id=$2 where tenant_id=$1",[a.id,b.id]);
+  const borrowed=(await route()).data;
+  assert.equal(borrowed.mode,'borrowed');assert.equal(borrowed.credentialTenantId,b.id);
+  await h.db.query('update platform_private.frontdesk_notification_shares set active=false where source_tenant_id=$1 and recipient_tenant_id=$2',[b.id,a.id]);
+  assert.deepEqual((await route()).data,{enabled:false});
+ }finally{await h.db.close();}
+});

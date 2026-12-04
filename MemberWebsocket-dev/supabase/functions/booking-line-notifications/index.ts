@@ -6,7 +6,7 @@ import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBooki
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
-import { sharedFrontdeskDeliveryJob } from './shared-frontdesk-notice.mjs';
+import { sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
 import {
@@ -195,6 +195,28 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
           const result=await deliverTechnicianBookingNotice(job.id,current.data);
+          const finish=await db.rpc('finish_booking_notification',{
+            p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+            p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+          });
+          if (result.accepted && !finish.error && finish.data) accepted++;
+          else failed++;
+          return;
+        }
+        if (job.channel==='shared_frontdesk') {
+          // Authorize the exact tenant lease and current recipient before any
+          // booking detail loads. The route has no fallback or rich payload.
+          const current=await db.rpc('platform_shared_frontdesk_notice_delivery',{p_id:job.id,p_attempt:job.attempt_count});
+          if (current.error) { failed++; return; }
+          const notice=current.data&&sharedFrontdeskOperationsNotice(job,current.data);
+          if (!notice) {
+            const dropped=await db.from('notice_outbox').update({status:'skipped',last_error:'SHARED_FRONTDESK_NOTICE_UNAUTHORIZED'})
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+            if (dropped.error || dropped.data?.length!==1) failed++;
+            else skipped++;
+            return;
+          }
+          const result=await deliver(notice,current.data.token||'');
           const finish=await db.rpc('finish_booking_notification',{
             p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
             p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,

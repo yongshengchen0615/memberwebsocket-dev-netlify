@@ -17,7 +17,9 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1" defer></script>
+  <link rel="stylesheet" href="./shared-frontdesk-settings.css?v=20261204-1">
+  <script src="./shared-frontdesk-settings.js?v=20261204-1" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -57,6 +59,12 @@
           <div class="form-actions"><button id="rootDefaultFrontdeskReload" type="button" class="secondary">重新讀取</button><button id="rootDefaultFrontdeskSave" type="submit" disabled>儲存預設櫃檯通知</button></div>
         </form>
       </section>
+      <details id="rootSharedFrontdeskSettings" class="root-shared-frontdesk" hidden>
+        <summary>共用櫃檯營運設定</summary>
+        <p>由總管理員管理共用入口、人員、拒絕原因及商家權限。各商家的本地名冊及設定不會自動匯入；此處不顯示或處理客戶預約。</p>
+        <p data-shared-frontdesk-status role="status" aria-live="polite"></p>
+        <div data-shared-frontdesk-editor></div>
+      </details>
       <div class="form-actions" id="rootSyncControls"><button type="button" class="secondary" id="rootSyncNow">立即同步待審申請</button><p class="hint" id="rootSyncStatus" role="status" aria-live="polite">每 5 秒檢查新申請；回到頁面會立即同步。</p></div>
       <div id="tenantList" class="tenant-list"></div><section id="qualificationReviews" hidden aria-labelledby="qualificationReviewsTitle"><h2 id="qualificationReviewsTitle">管理員資格審核</h2><p>資格與商家分開審核；停用資格會限制該管理員的所有商家存取。</p><div id="qualificationList" class="tenant-list"></div></section><h2 id="applicationListTitle">待審核管理員</h2><p>核准時逐項勾選功能；未核准的申請不得取得商家權限。</p><div id="applicationList" class="tenant-list"></div>
     </section>

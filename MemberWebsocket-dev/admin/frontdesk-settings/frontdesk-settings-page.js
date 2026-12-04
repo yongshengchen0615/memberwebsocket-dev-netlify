@@ -5,6 +5,7 @@
   // workbench is never imported, and all permissions are checked on the API.
   const el = id => document.getElementById(id);
   const root = el('frontdeskSettingsRoot');
+  const sharedOpsRoot = el('frontdeskSharedOpsRoot');
   const status = el('frontdeskPageStatus');
   const gate = el('frontdeskPageGate');
   const content = el('frontdeskPageContent');
@@ -59,6 +60,7 @@
     epoch++;
     idToken = '';
     window.FrontdeskSettings?.clear(root);
+    window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
     content.hidden = true;
     gate.hidden = !allowLogin;
     setStatus(message);
@@ -107,6 +109,7 @@
     const requestEpoch = epoch;
     const isWrite = new Set([
       'platform.frontdesk.settings.save',
+      'platform.frontdesk.shared-ops.save',
       'platform.frontdesk.preferences.save',
       'platform.frontdesk.rejection-settings.save',
       'platform.frontdesk.staff.save',
@@ -137,7 +140,9 @@
       const error = Object.assign(new Error(body.error?.message || '操作未完成。'), {
         code: body.error?.code, uncertain: response.status >= 500, status: response.status
       });
-      if (deniedCodes.has(error.code) || response.status === 401 || response.status === 403) {
+      const optionalOwnerDenied = action.startsWith('platform.frontdesk.shared-ops.')
+        && error.code === 'FRONTDESK_SHARED_OPS_OWNER_REQUIRED';
+      if (!optionalOwnerDenied && (deniedCodes.has(error.code) || response.status === 401 || response.status === 403)) {
         dismiss('櫃檯權限已變更或登入失效。' + error.message);
       }
       throw error;
@@ -180,6 +185,7 @@
   async function start({ reauthenticate = false } = {}) {
     stopReconciliation();
     const currentEpoch = ++epoch;
+    window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
     content.hidden = true;
     gate.hidden = true;
     setStatus('正在確認 LINE 身分與商家授權…');
@@ -222,6 +228,7 @@
       setStatus('已確認管理員身分及櫃檯權限。');
       sessionStorage.removeItem(ATTEMPT_KEY);
       window.FrontdeskSettings.mount({ root, request, business });
+      window.FrontdeskSharedOpsMode?.mount({ root: sharedOpsRoot, request });
       const details = root.querySelector('[data-frontdesk-settings]');
       // The panel's toggle handler owns its initial load.
       if (details) details.open = true;
@@ -255,6 +262,7 @@
     epoch++;
     idToken = '';
     window.FrontdeskSettings?.clear(root);
+    window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
     content.hidden = true;
   });
   void start();
