@@ -1,3 +1,4 @@
+import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
@@ -810,6 +811,12 @@ async function memberBookingRows(supabase: SupabaseClient, rows: any[]): Promise
     .map((entry: any) => entry.status === "rejected" ? {...entry, adminNote: ""} : entry);
 }
 
+function activeHistoryCancellationMode(body:Json): Json {
+  return body.activeHistory === true
+    ? { cancellationMode: directFrontdeskCancellationEnabled(businessContext()) ? "direct" : "approval" }
+    : {};
+}
+
 async function userDayHistory(supabase: SupabaseClient, member: any, body: Json): Promise<Json> {
   const date = requireDate(body.bookingDate);
   if (new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date) {
@@ -817,35 +824,35 @@ async function userDayHistory(supabase: SupabaseClient, member: any, body: Json)
   }
   // Keep the day under the existing 100-ID booking contact lookup contract.
   const limit = 100;
-  const result = await supabase.from("bookings")
+  const query = supabase.from("bookings")
     .select("*")
     .eq("member_id", member.id)
-    .eq("booking_date", date)
+    .eq("booking_date", date);
+  const result = await (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("start_time", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit + 1);
   if (result.error) throw mapDatabaseError(result.error);
   const rows = result.data || [];
   if (rows.length > limit) throw new ApiError(503, "BOOKING_HISTORY_RESULT_LIMIT", "當日預約紀錄過多，請聯絡店家查詢。");
-  return { historyDate: date, bookings: await memberBookingRows(supabase, rows) };
+  return { historyDate: date, ...activeHistoryCancellationMode(body), bookings: await memberBookingRows(supabase, rows) };
 }
 
 async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}): Promise<Json> {
   const bookingId = asText(body.bookingId,60);
   const historyByDate = body.view === "date-first" && !bookingId;
+  const activeHistory = body.activeHistory === true;
+  const recentQuery = historyByDate ? null : supabase.from("bookings").select("*").eq("member_id", member.id);
+  const recentBookings = recentQuery && (activeHistory ? activeMemberBookingQuery(recentQuery) : recentQuery)
+    .order("booking_date", { ascending: false }).order("start_time", { ascending: false }).limit(50);
   const [settings, services, serviceTypeRewards, serviceTypes, bookingResult, noShowResult, privileges, target] = await Promise.all([
     bookingSettings(supabase),
     activeServices(supabase),
     bookingServiceTypeRewards(supabase),
     bookingServiceTypes(supabase),
-    historyByDate ? null : supabase.from("bookings")
-      .select("*")
-      .eq("member_id", member.id)
-      .order("booking_date", { ascending: false })
-      .order("start_time", { ascending: false })
-      .limit(50),
-    // Keep no-show history visible after newer reservations fill the usual window.
-    historyByDate ? null : supabase.from("bookings")
+    recentBookings,
+    // Compatibility for legacy callers that explicitly consume all history.
+    historyByDate || activeHistory ? null : supabase.from("bookings")
       .select("*")
       .eq("member_id", member.id)
       .eq("status", "no_show")
@@ -853,7 +860,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
       .order("start_time", { ascending: false })
       .limit(50),
     bookingTierPrivileges(supabase, member),
-    linkedBooking(supabase,bookingId,String(member.id)),
+    linkedBooking(supabase,bookingId,String(member.id),activeHistory),
   ]);
   if (bookingResult?.error) throw mapDatabaseError(bookingResult.error);
   if (noShowResult?.error) throw mapDatabaseError(noShowResult.error);
@@ -868,6 +875,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
     settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
       usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
     services: services.map(serviceClient),
+    ...activeHistoryCancellationMode(body),
     ...(historyByDate ? { historyMode: "by-date", bookings: [] } : {
       bookings: await memberBookingRows(supabase, [...bookingRows.values()].sort((a, b) => `${b.booking_date} ${b.start_time}`.localeCompare(`${a.booking_date} ${a.start_time}`))),
     }),

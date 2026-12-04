@@ -17,12 +17,16 @@ function category(label, key, count = 8) {
 async function mount(page, width) {
   await page.setViewportSize({ width, height: 844 });
   await page.setContent('<!doctype html><html lang="zh-Hant"><meta name="viewport" content="width=device-width, initial-scale=1"><body>' +
-    '<main id="bookingView"><section id="appointmentPanel">' +
+    '<main id="bookingView"><section id="appointmentPanel" class="booking-selection-modal" role="dialog">' +
+    '<div class="booking-selection-modal-card"><header class="booking-selection-modal-heading"><h2>預約</h2></header>' +
+    '<div class="booking-selection-modal-body">' +
     '<fieldset class="service-picker-fieldset"><legend>可選預約項目</legend>' +
-    '<div id="servicePicker" class="service-picker">' + category('腳底', '腳底') + category('身體指壓', '身體指壓') + '</div></fieldset>' +
+    '<div id="servicePicker" class="service-picker">' + category('腳底', '腳底', 16) + category('身體指壓', '身體指壓') + '</div></fieldset>' +
     '<div id="otherParticipant"><div id="extraPicker" class="service-picker">' + category('修腳', '修腳', 3) + '</div></div>' +
-    '</section></main></body></html>');
+    '</div><footer class="booking-selection-modal-footer"><button id="submitBookingButton">確認預約</button></footer></div></section></main></body></html>');
   await page.addStyleTag({ content: read('booking/styles.css') });
+  await page.addStyleTag({ content: read('booking/calendar-flow.css') });
+  await page.addStyleTag({ content: read('booking/booking-mobile.css') });
   await page.addStyleTag({ content: read('booking/service-category-picker.css') });
   await page.addStyleTag({ content: [
     '#appointmentPanel { max-width: 600px; }',
@@ -36,7 +40,7 @@ async function mount(page, width) {
   });
 }
 
-test('AC-001/002 mobile Chromium: category buttons replace long service lists with one bounded scroller', async ({ page }) => {
+test('AC-001/002 mobile Chromium: expanded categories show the entire catalog in the existing form scroll', async ({ page }) => {
   await mount(page, 390);
   const first = page.locator('#servicePicker > .booking-service-category').first();
   const second = page.locator('#servicePicker > .booking-service-category').nth(1);
@@ -45,7 +49,7 @@ test('AC-001/002 mobile Chromium: category buttons replace long service lists wi
   const secondButton = second.locator(':scope > .service-category-trigger');
 
   await expect(firstButton).toBeVisible();
-  await expect(firstButton).toContainText('腳底（8）');
+  await expect(firstButton).toContainText('腳底（16）');
   await expect(firstButton).toHaveAttribute('aria-expanded', 'false');
   await expect(firstChoices).toBeHidden();
   expect(await firstButton.getAttribute('aria-controls')).toBe(await firstChoices.getAttribute('id'));
@@ -53,10 +57,22 @@ test('AC-001/002 mobile Chromium: category buttons replace long service lists wi
   await firstButton.click();
   await expect(firstButton).toHaveAttribute('aria-expanded', 'true');
   await expect(firstChoices).toBeVisible();
-  await expect(firstChoices).toHaveCSS('overflow-y', 'auto');
-  const height = await firstChoices.evaluate(node => node.getBoundingClientRect().height);
-  expect(height).toBeGreaterThan(0);
-  expect(height).toBeLessThanOrEqual(341);
+  await expect(firstChoices).toHaveCSS('overflow-y', 'visible');
+  const formBody = page.locator('.booking-selection-modal-body');
+  const options = firstChoices.getByRole('button', { name: '增加' });
+  await expect(options).toHaveCount(16);
+  expect(await firstChoices.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(options.last()).not.toBeInViewport();
+  await page.evaluate(() => {
+    window.lastItemClicks = 0;
+    document.querySelector('#servicePicker > section .service-choice:last-child button')
+      .addEventListener('click', () => window.lastItemClicks++);
+  });
+  await options.last().click();
+  expect(await page.evaluate(() => window.lastItemClicks)).toBe(1);
+  expect(await formBody.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  expect(await firstChoices.evaluate(node => node.scrollTop)).toBe(0);
+  await expect(page.getByRole('button', { name: '確認預約' })).toBeInViewport();
 
   await secondButton.click();
   await expect(firstChoices).toBeHidden();
@@ -91,5 +107,5 @@ test('AC-005 desktop Chromium: original full service list remains visible', asyn
   await expect(categories.first().locator(':scope > .service-category-trigger')).toBeHidden();
   await expect(categories.first().locator(':scope > .service-picker')).toBeVisible();
   await expect(categories.nth(1).locator(':scope > .service-picker')).toBeVisible();
-  await expect(page.locator('#servicePicker .service-add-button')).toHaveCount(16);
+  await expect(page.locator('#servicePicker .service-add-button')).toHaveCount(24);
 });

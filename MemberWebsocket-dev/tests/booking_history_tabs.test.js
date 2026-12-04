@@ -7,16 +7,16 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 
-test('my bookings keeps only pending and confirmed cards, while notification details stay separate', () => {
+test('my bookings keeps only pending and confirmed cards, including when a notification link opens', () => {
   const app = read('booking/app.js');
   const ui = read('booking/member-ui.js');
   const page = read('booking/index.html');
   assert.match(app, /dayRecords\.filter\(isActiveBooking\)/);
   assert.match(app, /return status === 'pending' \|\| status === 'confirmed'/);
-  assert.match(app, /bookingId\) === requestedBooking && !isActiveBooking\(booking\)/);
+  assert.match(app, /if \(requestedBooking === String\(booking.bookingId\)\) item.classList.add\('booking-detail-target'\)/);
   assert.doesNotMatch(ui, /bookingHistoryTab-|bookingHistoryPanel-/);
   assert.match(page, /只顯示當天待審核和已確認的預約/);
-  assert.match(page, /id="bookingLinkedRecord"[^>]*hidden/);
+  assert.doesNotMatch(page, /id="bookingLinkedRecord"/);
 });
 test('active booking view keeps booking cancellation and card accordion interfaces intact', () => {
   const app = read('booking/app.js');

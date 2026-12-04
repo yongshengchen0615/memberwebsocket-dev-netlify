@@ -153,15 +153,14 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .booking-date-list-heading h3 { margin: 0; font-size: 18px; }
 #bookingDateCount { color: var(--theme-text-muted); font-weight: 800; font-variant-numeric: tabular-nums; }
-#bookingDateList [hidden], .booking-record-date-disclosure[hidden] { display: none !important; }
+#bookingDateList [hidden] { display: none !important; }
 #bookingDateList .booking-date-pagination { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 #bookingDateList #previousMonthButton { grid-column: 1; grid-row: 1; }
 #bookingDateList #calendarMonthLabel { grid-column: 2; grid-row: 1; font-size: 14px; }
 #bookingDateList #nextMonthButton { grid-column: 3; grid-row: 1; }
 .booking-date-list-status { margin: 0; color: var(--theme-text-muted); font-size: 13px; line-height: 1.5; }
 .booking-date-cards { display: grid; gap: 8px; }
-#bookingView #bookingDateList .booking-date-item.calendar-day,
-#bookingView .booking-record-date-disclosure .booking-date-item {
+#bookingView #bookingDateList .booking-date-item.calendar-day {
   display: flex; flex-wrap: wrap; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px 12px;
   width: 100%; min-width: 0; min-height: 48px; padding: 10px 14px; border-radius: 12px;
   border: 1px solid var(--theme-border-strong); background: var(--theme-surface-raised);
@@ -174,12 +173,4 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-item .calendar-booking-times { display: flex; flex: 1 1 auto; flex-wrap: wrap; width: auto; }
 .booking-date-item .calendar-booking-times small { white-space: normal; }
 .booking-date-item .calendar-record-label { margin: 0 0 0 auto; color: var(--theme-text-muted); }
-.booking-record-date-disclosure { margin-bottom: 16px; }
-.booking-record-date-disclosure summary { min-height: 44px; padding: 10px 4px; font-weight: 750; cursor: pointer; }
-#bookingView[data-booking-date-preview] .booking-record-date-disclosure,
 #bookingView[data-booking-date-preview] #bookingDateListPhone { display: none !important; }
-
-.booking-record-pagination { margin-block: 8px; }
-.booking-record-pagination strong { font-size: 14px; }
-#bookingRecordMonthStatus:not(:empty) { margin-bottom: 8px; }
-#retryBookingRecordMonth[hidden] { display: none !important; }

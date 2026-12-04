@@ -202,10 +202,12 @@ function localTaipeiNowMs():number{
   return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}+08:00`);
 }
 async function memberList(supabase:SupabaseClient,member:any,body:Json={}):Promise<Json>{
-  const result=await supabase.from("bookings")
+  const query=supabase.from("bookings")
     .select("id,status,updated_at,end_at,booking_date,end_time,starts_next_day,cancellation_requested_at,cancellation_reviewed_at,booking_receipts!booking_receipts_booking_id_fkey(receipt_id,status,created_at,bound_at,failure_reason)")
-    .eq("member_id",member.id)
-    .in("status",["confirmed","completed"])
+    .eq("member_id",member.id);
+  const result=await (body.activeHistory===true
+    ? query.eq("status","confirmed").or("cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null")
+    : query.in("status",["confirmed","completed"]))
     .order("booking_date",{ascending:false})
     .limit(80);
   if(result.error) throw new ApiError(500,"DATABASE_ERROR","預約收據資料暫時無法讀取。");

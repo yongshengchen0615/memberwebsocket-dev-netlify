@@ -7,10 +7,17 @@ Object.assign(window.BookingSystem,{loadConfig:async()=>({supabaseUrl:'https://b
 if(action==='user.booking.bootstrap')return {serverNow:'2026-10-30T00:00:00Z',today:'2026-10-30',settings:{minAdvanceDays:0,maxAdvanceDays:3,bookingNotice:'商家測試預約說明'},services:[],bookings:[
 {bookingId:'today',bookingDate:'2026-10-30',status:'confirmed',startTime:'15:00',endTime:'16:00',startAt:'2026-10-30T15:00:00+08:00',endAt:'2026-10-30T16:00:00+08:00',items:[]},
 {bookingId:'tomorrow',bookingDate:'2026-10-31',status:'pending',startTime:'11:00',endTime:'12:00',items:[]},
-{bookingId:'old',bookingDate:'2026-09-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}]};
+{bookingId:'old',bookingDate:'2026-09-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]},
+{bookingId:'other',bookingDate:'2026-11-01',status:'confirmed',cancellationRequestedAt:'2026-10-30T11:00:00+08:00',startTime:'11:00',endTime:'12:00',items:[]},
+{bookingId:'on-card-done',bookingDate:'2026-11-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}]};
 if(action==='user.booking.receipt.list')return {bookings:[],submissions:[{receiptId:'today',createdAt:'2026-10-29T16:00:00Z',status:'bound'},{receiptId:'yesterday',createdAt:'2026-10-29T15:59:00Z',status:'bound'}]};return originalTransport(c,t,k,action,payload);}});`;
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');
 if(u.pathname==='/booking/'){let html=fs.readFileSync(path.join(root,'booking/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');res.setHeader('Content-Type','text/html');res.end(html.replace('</body>','<script src="./common.js"></script><script src="/fixture.js"></script>'+['onsite-edit-policy.js','member-ui.js','app.js','booking-accessible.js','booking-receipt.js','calendar-flow.js','../dialog-accessibility.js'].map(f=>'<script src="'+f+'"></script>').join('')+'</body>'));return;}
+if(u.pathname==='/booking/calendar-flow.js'){
+  res.setHeader('Content-Type','application/javascript');
+  // Exercise the same day dialog as a notification deep link after applying blocked-date policies.
+  return res.end(fs.readFileSync(path.join(root,'booking/calendar-flow.js'),'utf8').replace(/\}\)\(\);\s*$/, 'window.__openDayFixture=(date)=>openDayModal(date);})();'));
+}
 if(u.pathname==='/fixture.js'){res.setHeader('Content-Type','application/javascript');res.end(fixture);return;}
 const file=path.resolve(root,'.'+u.pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.css')?'text/css':'application/javascript');fs.createReadStream(file).pipe(res);
 });await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;});
@@ -42,7 +49,15 @@ test.beforeEach(async({page})=>{
 for(const width of [320,390,1280])test('date records and guarded start at '+width+'px',async({page},info)=>{
 const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setViewportSize({width,height:840});await page.goto(base+'/booking/');await expect(page.locator('#calendarGrid')).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.bookingNoticeValue)).toBe('商家測試預約說明');await expect(page.locator('#bookingList')).toBeHidden();await expect(page.locator('#bookingSnapshotHistory')).toBeHidden();
 const before=await page.evaluate(()=>calls.length);await page.locator('[data-date="2026-10-30"]').click();const modal=page.locator('#bookingDayModal');await expect(modal).toBeVisible();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="today"]')).toBeVisible();await expect(modal.locator('[data-receipt-id]')).toHaveCount(1);await expect(modal.locator('[data-receipt-id="today"]')).toBeVisible();await modal.locator('.booking-item-top').click();await expect(modal.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toBeVisible();await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toBeEnabled();await expect(modal.getByRole('button',{name:'取消預約',exact:true})).toHaveCount(0);expect(await page.evaluate(()=>calls.length)).toBe(before);
-await page.keyboard.press('Escape');await expect(modal).toBeHidden();await expect(page.locator('[data-date="2026-10-30"]')).toBeFocused();await page.locator('[data-date="2026-10-31"]').click();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="tomorrow"]')).toBeVisible();await expect(page.locator('#bookingSnapshotDayEmpty')).toBeVisible();await page.locator('#startDayBookingButton').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#bookingDate')).toHaveValue('2026-10-31');await page.locator('#closeAppointmentButton').click();await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(modal).toBeVisible();await expect(page.locator('#bookingDayTitle')).toContainText('2026-10-31');await expect(page.locator('#closeBookingDayButton')).toBeFocused();await page.locator('#closeBookingDayButton').click();await expect(modal).toBeHidden();await page.locator('#bookingRecordDateDisclosure > summary').click();await page.locator('#bookingRecordDateList [data-record-date="2026-10-29"]').click();await expect(page.locator('#startDayBookingButton')).toBeDisabled();await expect(modal.locator('[data-receipt-id="yesterday"]')).toBeVisible();expect(await modal.locator('.booking-day-card').evaluate(e=>e.getBoundingClientRect().width<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('day-records.png')});expect(errors).toEqual([]);
+await page.keyboard.press('Escape');await expect(modal).toBeHidden();await expect(page.locator('[data-date="2026-10-30"]')).toBeFocused();await page.locator('[data-date="2026-10-31"]').click();await expect(modal.locator('[data-booking-id]')).toHaveCount(1);await expect(modal.locator('[data-booking-id="tomorrow"]')).toBeVisible();await expect(page.locator('#bookingSnapshotDayEmpty')).toBeVisible();await page.locator('#startDayBookingButton').click();await expect(page.locator('#appointmentPanel')).toBeVisible();await expect(page.locator('#bookingDate')).toHaveValue('2026-10-31');await page.locator('#closeAppointmentButton').click();await expect(page.locator('#appointmentPanel')).toBeHidden();await expect(modal).toBeVisible();await expect(page.locator('#bookingDayTitle')).toContainText('2026-10-31');await expect(page.locator('#closeBookingDayButton')).toBeFocused();await page.locator('#closeBookingDayButton').click();await expect(modal).toBeHidden();await expect(page.locator('#bookingRecordDateDisclosure')).toHaveCount(0);await expect(page.locator('[data-record-date]')).toHaveCount(0);expect(await modal.locator('.booking-day-card').evaluate(e=>e.getBoundingClientRect().width<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('day-records.png')});expect(errors).toEqual([]);
+});
+test('AC-ACTIVE-002: date cards show record markers only for pending and confirmed bookings', async ({page})=>{
+  await page.goto(base+'/booking/');
+  await expect(page.locator('[data-date="2026-10-30"] .calendar-record-label')).toHaveText('有紀錄');
+  await expect(page.locator('[data-date="2026-10-31"] .calendar-record-label')).toHaveText('有紀錄');
+  await page.locator('#nextMonthButton').click();
+  await expect(page.locator('[data-date="2026-11-01"]')).toBeVisible();
+  await expect(page.locator('[data-date="2026-11-01"] .calendar-record-label, [data-date="2026-11-02"] .calendar-record-label')).toHaveCount(0);
 });
 test('trusted frontdesk mode exposes direct cancellation without the old approval action',async({page})=>{
   await page.goto(base+'/booking/?cancellationMode=direct');
@@ -66,12 +81,15 @@ test('untrusted cancellation mode fails closed without exposing an enabled cance
   await expect(modal.getByRole('button',{name:'申請取消',exact:true})).toHaveCount(0);
 });
 
-test('deep link keeps history and snapshot mode hides calendar until returning to booking', async ({page}) => {
+test('inactive booking link does not show a record, active link and snapshot mode still work', async ({page}) => {
   await page.goto(base+'/booking/?bookingId=old');
+  await expect(page.locator('#calendarGrid')).toBeVisible();
+  await expect(page.locator('#bookingDayModal')).toBeHidden();
+  await expect(page.locator('[data-booking-id="old"]')).toHaveCount(0);
+  await page.goto(base+'/booking/?bookingId=today');
   await expect(page.locator('#bookingDayModal')).toBeVisible();
-  await expect(page.locator('#bookingDayTitle')).toContainText('2026-09-02');
-  await expect(page.locator('[data-booking-id="old"]')).toBeVisible();
-  await expect(page.locator('#startDayBookingButton')).toBeDisabled();
+  await expect(page.locator('#bookingDayTitle')).toContainText('2026-10-30');
+  await expect(page.locator('[data-booking-id="today"]')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#calendarGrid')).toBeVisible();
   await page.locator('#bookingAccessibleToggle').click();
@@ -119,8 +137,7 @@ for (const width of [390, 1280]) test('phone-only date displays reference items,
     }));
   });
   await expect(page.locator('[data-date="2026-10-30"]')).toHaveCount(0);
-  await page.locator('#bookingRecordDateDisclosure > summary').click();
-  await page.locator('#bookingRecordDateList [data-record-date="2026-10-30"]').click();
+  await page.evaluate(() => window.__openDayFixture('2026-10-30'));
   await expect(page.locator('#bookingPhoneServiceReference')).toBeVisible();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeHidden();
   await expect(page.locator('#bookingPhoneServiceList')).toContainText('舒緩服務');
@@ -150,8 +167,7 @@ for (const width of [390, 1280]) test('technician leave hides both footer bookin
     window.dispatchEvent(new Event('booking:view-shown'));
   });
   await expect(page.locator('[data-date="2026-10-31"]')).toHaveCount(0);
-  await page.locator('#bookingRecordDateDisclosure > summary').click();
-  await page.locator('#bookingRecordDateList [data-record-date="2026-10-31"]').click();
+  await page.evaluate(() => window.__openDayFixture('2026-10-31'));
   await expect(page.locator('#bookingDayHolidayNotice')).toBeVisible();
   await expect(page.locator('#bookingDayHolidayNotice')).toContainText('技師休假提醒');
   await expect(page.locator('#bookingDayHolidayDetails')).toContainText('當天休息');
@@ -167,7 +183,8 @@ for (const width of [390,1280]) test('out-of-range date hides online booking and
   await expect(page.locator('#calendarGrid')).toBeVisible();
   const custom='線上預約尚未開放。\n請選其他日期 <script>not executable</script>';
   await page.evaluate(text=>window.dispatchEvent(new CustomEvent('booking:settings-updated',{detail:{today:'2026-10-30',settings:{minAdvanceDays:0,maxAdvanceDays:3,outOfRangeNotice:text}}})),custom);
-  await page.locator('#bookingRecordDateDisclosure > summary').click();await page.locator('#bookingRecordDateList [data-record-date="2026-10-29"]').click();
+  await expect(page.locator('[data-date="2026-10-29"]')).toHaveCount(0);
+  await page.evaluate(() => window.__openDayFixture('2026-10-29'));
   await expect(page.locator('#bookingDayModal')).toBeVisible();
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeHidden();
@@ -182,7 +199,7 @@ for (const width of [390,1280]) test('out-of-range date hides online booking and
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeHidden();
   await page.locator('#closeBookingDayButton').click();
   await expect(page.locator('[data-date="2026-11-03"]')).toHaveCount(0);
-  await page.locator('#bookingRecordDateList [data-record-date="2026-11-03"]').click();
+  await page.evaluate(() => window.__openDayFixture('2026-11-03'));
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toBeVisible();
   await expect(page.locator('#bookingDayOutOfRangeNotice')).toHaveText(custom);

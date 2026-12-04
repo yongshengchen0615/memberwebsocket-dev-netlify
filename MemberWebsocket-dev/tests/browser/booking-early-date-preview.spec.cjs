@@ -8,7 +8,7 @@ function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,
 async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
- const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15';
+ const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  await page.route(fixtureSite+'/**',route=>{
   const p=new URL(route.request().url()).pathname;
   if(p.endsWith('config.json'))return route.fulfill({json:config});
@@ -35,7 +35,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       return r.fulfill({status:503,json:{ok:false,error:{code:'DATABASE_ERROR'}}});
      }
      if(input.bookingDate===open)await historyHold.wait;
-     data={historyDate:input.bookingDate,bookings:input.bookingDate===open?[{
+     data={historyDate:input.bookingDate,cancellationMode:'approval',bookings:input.bookingDate===open?[{
       bookingId:'old-day',bookingDate:open,status:'confirmed',startTime:'13:00',endTime:'14:00',
       totalDurationMinutes:60,totalAmount:0,items:[],
      },{
@@ -43,7 +43,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       totalDurationMinutes:60,totalAmount:0,items:[],
      }]:[]};
     }else{
-     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[]};
+     data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[],cancellationMode:'approval'};
      if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
     }
    }
@@ -63,7 +63,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,sdkRequests,calls,requests,closed,open};
+ return {hold,historyHold,sdkHold,sdkRequests,calls,requests,closed,open,secondOpen};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -114,11 +114,11 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
   await page.locator('#closeBookingDayButton').click();
   await expect(page.locator('#calendarGrid [data-date="'+h.closed+'"]')).toHaveCount(0);
-  await page.locator('#bookingRecordDateDisclosure > summary').click();
-  await page.locator('#bookingRecordDateList [data-record-date="'+h.closed+'"]').click();
+  await expect(page.locator('#bookingRecordDateDisclosure')).toHaveCount(0);
+  await page.locator('#calendarGrid [data-date="'+h.secondOpen+'"]').click();
   await expect(page.locator('#bookingEmpty')).toBeVisible();
   h.historyHold.release();
-  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.closed]);
+  await expect.poll(()=>h.requests.filter(r=>r.action==='user.booking.bootstrap'&&r.view==='day-history').map(r=>r.bookingDate)).toEqual([h.open,h.secondOpen]);
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveCount(0);
   await page.locator('#closeBookingDayButton').click();
   await firstDay.click();
@@ -126,7 +126,8 @@ test('loads and renders only the selected date records, ignoring a prior slow da
   await expect(page.locator('#bookingList [data-booking-id="old-day"]')).toHaveAttribute('data-participant-details','1');
   await expect(page.locator('#bookingList [data-booking-id="completed-day"]')).toHaveCount(0);
   expect(h.requests.filter(r=>r.action==='user.booking.group.bootstrap'&&r.view==='date-first')).toHaveLength(1);
-  expect(h.requests.filter(r=>r.action==='member.list').every(r=>r.view==='day-history')).toBe(true);
+  expect(h.requests.filter(r=>r.action==='member.list')).toHaveLength(0);
+  expect(h.requests.filter(r=>r.action==='user.booking.bootstrap'||r.action==='user.booking.group.bootstrap').every(r=>r.activeHistory===true)).toBe(true);
   await expect(page.locator('#bookingEmpty')).toBeHidden();
   expect(h.calls).not.toContain('user.booking.slots');
  }finally{h.hold.release();h.historyHold.release();}

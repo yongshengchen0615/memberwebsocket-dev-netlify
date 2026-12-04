@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
 const root=path.resolve(__dirname,'../..'),source=p=>fs.readFileSync(path.join(root,p),'utf8');
-test('member notification shows only a matching read-only historical card without a nested details toggle',()=>{
+test('member booking adapters do not render inactive notification records or foreign records',()=>{
  const dom=new JSDOM(source('booking/index.html'),{url:'https://example.test/booking/?bookingId=FOREIGN',runScripts:'outside-only'}),w=dom.window;
  const add=w.addEventListener.bind(w);w.addEventListener=(type,...args)=>{if(type!=='DOMContentLoaded')add(type,...args);};
  w.BookingSystem={formatDate:x=>x};w.BookingGroupUI={};
@@ -11,12 +11,14 @@ test('member notification shows only a matching read-only historical card withou
  try{
   renderBookings();
   assert.equal(w.document.querySelector('#bookingList .booking-item'),null,'inactive bookings stay out of My Bookings');
-  assert.equal(w.document.getElementById('bookingLinkedRecord').hidden,true,'a nonmatching notification shows no other record');
+  assert.equal(w.document.querySelector('[data-booking-id="FOREIGN"]'),null);
   w.history.replaceState(null,'','?bookingId=OWNED');
   renderBookings();
-  assert.equal(w.document.getElementById('bookingLinkedRecord').hidden,false);
-  const item=w.document.querySelector('#bookingLinkedRecord [data-booking-id="OWNED"]');assert.ok(item);assert.equal(item.querySelector('details.member-booking-details'),null);assert.match(item.querySelector('.booking-service-items')?.textContent || '',/我的服務/);assert.ok(item.textContent.includes('我的備註'));assert.equal(w.document.querySelector('[data-booking-id="FOREIGN"]'),null);
-  const before=JSON.stringify(state.data);assert.ok(item.querySelector('.member-booking-format-totals'));assert.equal(item.querySelector('.booking-actions'),null);assert.equal(JSON.stringify(state.data),before);
+  assert.equal(w.document.querySelector('[data-booking-id="OWNED"]'),null,'a cancelled notification must not reveal a retired history card');
+  state.data.bookings=[{...booking,status:'confirmed'}];
+  renderBookings();
+  const item=w.document.querySelector('#bookingList [data-booking-id="OWNED"]');assert.ok(item);
+  assert.ok(item.classList.contains('booking-detail-target'),'an active notification still targets the matching card');
   assert.doesNotMatch(source('booking/app.js'),/bookingMemberChatText|sendBookingMemberChatMessage/);assert.match(source('booking/common.js'),/async function sendMemberChatMessage\(message\)/);assert.match(source('booking/booking-receipt.js'),/sendSnapshotConfirmationChatMessage/);
  }finally{dom.window.close();}
 });

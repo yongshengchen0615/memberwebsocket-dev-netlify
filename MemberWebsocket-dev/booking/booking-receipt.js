@@ -53,7 +53,7 @@
   async function loadSnapshotPolicy() {
     const current = session();
     if (!current) throw new Error('登入狀態已失效，請重新整理。');
-    const policy = await window.BookingSystem.request(current.config, 'booking', current.idToken, 'user.booking.receipt.list');
+    const policy = await window.BookingSystem.request(current.config, 'booking', current.idToken, 'user.booking.receipt.list', {activeHistory:true});
     if (typeof policy?.snapshotLocationRequired !== 'boolean') {
       throw new Error('目前無法確認管理端的快照定位設定，請稍後重試。');
     }
@@ -1032,7 +1032,7 @@
         'booking',
         currentSession.idToken,
         'user.booking.receipt.list',
-        {receiptId:new URLSearchParams(window.location.search).get('receiptId') || ''}
+        {activeHistory:true,receiptId:new URLSearchParams(window.location.search).get('receiptId') || ''}
       );
       // A response from an ended or replaced session cannot update another member's UI.
       if (!isCurrent()) return;

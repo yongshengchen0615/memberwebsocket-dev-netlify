@@ -1,5 +1,5 @@
-/* Keep the existing full catalog on desktop. Mobile opens one compact type
-   at a time and scrolls options inside a bounded region instead of the form. */
+/* Keep the existing full catalog on desktop. An open mobile category flows
+   into the appointment form, which remains the only scrolling region. */
 .service-category-trigger { display: none; }
 
 @media (max-width: 768px) {
@@ -73,10 +73,6 @@
   }
   #appointmentPanel .booking-service-category[data-service-category-open="true"] > .service-picker {
     display: grid;
-    max-height: min(42dvh, 340px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
     margin-top: 8px;
     padding: 6px 2px 8px;
   }

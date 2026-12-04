@@ -155,7 +155,7 @@ test('AC-BOOKING-GUIDE-004: booking handoff never auto-issues and highlights onl
   const index = read('booking/index.html');
   const benefits = read('booking/booking-benefits.js');
   assert.match(index, /id="bookingTicketGuide"/);
-  assert.match(index, /本次可使用優惠/);
+  assert.match(index, /id="bookingBenefitModal"[^>]+aria-label="選擇優惠"/);
   assert.match(benefits, /guidedTicketId/);
   assert.match(benefits, /item\.kind === 'event' && item\.id === guidedTicketId && item\.selectionId/);
   assert.match(benefits, /card\.classList\.add\('is-guided-ticket'\)/);

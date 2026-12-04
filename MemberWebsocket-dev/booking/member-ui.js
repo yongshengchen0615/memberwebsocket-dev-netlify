@@ -227,15 +227,22 @@
         const assertScope = window.BookingSystem.requestGuard(config);
         // The cancellation lookup is scoped to the selected day and has its own
         // member guard. Start it with that day's booking details, not after them.
-        const dayRequest = payload?.view === 'day-history'
+        const dayRequest = payload?.view === 'day-history' && payload.activeHistory !== true
           ? cancellationRequest(config, idToken, 'member.list', {view: payload.view, bookingDate: payload.bookingDate})
           : null;
         // Attach a handler now so an early rejection is not unhandled while awaiting records.
         dayRequest?.catch(() => {});
         const bookingData = await originalRequest(...args);
         assertScope();
+        if (payload?.activeHistory === true && ['direct', 'approval'].includes(bookingData?.cancellationMode)) {
+          cancellationMode = bookingData.cancellationMode;
+          return bookingData;
+        }
         if (bookingData?.historyMode === 'by-date') return bookingData;
-        const enriched = await enrichBootstrapWithCancellationState(config, idToken, bookingData, dayRequest);
+        const compatibleDayRequest = dayRequest || (payload?.view === 'day-history'
+          ? cancellationRequest(config, idToken, 'member.list', {view:payload.view,bookingDate:payload.bookingDate})
+          : null);
+        const enriched = await enrichBootstrapWithCancellationState(config, idToken, bookingData, compatibleDayRequest);
         assertScope();
         return enriched;
       }
@@ -249,13 +256,16 @@
         }
         cancellationAcknowledged = true;
         assertScope();
+        const directCancelled = cancellation.directCancelled === true;
+        cancellationMode = directCancelled ? 'direct' : 'approval';
+        // The canonical acknowledgement identifies the booking. No need to
+        // download a newly cancelled row that is no longer in this list.
+        if (payload?.activeHistory === true) return {directCancelled, request:cancellation.request};
         const fresh = await originalRequest(config, clientType, idToken, 'user.booking.bootstrap',
           payload?.bookingId ? { bookingId: payload.bookingId } : {});
         assertScope();
         const booking = (fresh?.bookings || []).find((item) => item.bookingId === payload?.bookingId);
         if (!booking) throw clientError('BOOKING_NOT_FOUND', '取消操作已完成，但目前無法重新載入這筆預約，請重新整理。');
-        const directCancelled = cancellation?.directCancelled === true;
-        cancellationMode = directCancelled ? 'direct' : 'approval';
         return {
           directCancelled,
           booking: directCancelled ? booking : {

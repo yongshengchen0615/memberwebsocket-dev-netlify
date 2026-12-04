@@ -16,17 +16,18 @@ test('regular booking admin has a dedicated no-show filter', () => {
   assert.match(core, /booking\.status === state\.filter/);
 });
 
-test('member no-show records are excluded from active cards but authenticated notification details stay supported', () => {
+test('member no-show records are excluded from active cards and do not render via a notification link', () => {
   const app = read('booking/app.js');
   assert.match(app, /dayRecords\.filter\(isActiveBooking\)/);
   assert.match(app, /return status === 'pending' \|\| status === 'confirmed'/);
   assert.match(app, /no_show: '無故未到'/);
-  assert.match(app, /booking === linkedRecord\) els\.bookingLinkedRecordContent/);
+  assert.doesNotMatch(app, /bookingLinkedRecord/);
 });
 test('history lookup includes no-shows but does not allow member cross-account reads', () => {
   const api = read('supabase/functions/booking-api/index.ts');
   assert.match(api, /\.eq\("member_id", member\.id\)\s*\.eq\("status", "no_show"\)/);
   assert.match(api, /\.eq\("status", "no_show"\)\s*\.order\("booking_date", \{ ascending: false \}\)/);
+  assert.match(api, /historyByDate \|\| activeHistory \? null : supabase.from/);
   assert.match(api, /bookingRows\.set\(row\.id, row\)/);
   assert.match(api, /noShows\.data \|\| \[\]/);
 });

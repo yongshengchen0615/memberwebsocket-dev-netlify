@@ -31,7 +31,11 @@
       const assertScope = system.requestGuard?.(config);
       const result = await originalRequest(config, clientType, idToken, action, payload);
       assertScope?.();
-      const bookings = Array.isArray(result?.bookings) ? result.bookings : [];
+      const rows = Array.isArray(result?.bookings) ? result.bookings : [];
+      const bookings = payload.activeHistory === true
+        ? rows.filter(item => ['pending','confirmed'].includes(item?.status)
+          && !(item.cancellationRequestedAt && !item.cancellationReviewedAt))
+        : rows;
       const contacts = bookings.length
         ? await contactRequest(config, idToken, 'user.booking.contacts', { bookingIds: bookings.map((item) => item.bookingId) })
         : { contacts: [] };

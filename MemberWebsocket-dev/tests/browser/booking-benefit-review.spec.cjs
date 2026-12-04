@@ -18,6 +18,9 @@ test.afterAll(async () => {
 
 const root = path.resolve(__dirname, '../..');
 const application = fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8');
+const bookingPage = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
+const benefitMarkup = bookingPage.slice(bookingPage.indexOf('<div id="bookingBenefitModal"'), bookingPage.indexOf('</body>'));
+if (!benefitMarkup.includes('id="backToBookingReviewButton"')) throw Error('Booking benefits markup is missing');
 const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons };\n})();';
 if (!application.trimEnd().endsWith('})();')) throw Error('Unable to install read-only booking-flow test hooks');
 const instrumented = application.trimEnd().slice(0, -5) + hook;
@@ -36,21 +39,7 @@ async function setup(page, width = 390) {
       <button id="confirmBookingButton" type="button">下一步：選擇優惠</button>
       <div id="bookingConfirmMessage" class="form-message hidden"></div>
     </div>
-    <div id="bookingBenefitModal" class="booking-modal booking-benefit-modal hidden" role="dialog" aria-label="本次可使用優惠">
-      <div class="booking-modal-card booking-benefit-modal-card">
-        <button id="closeBookingBenefitButton" type="button">返回</button>
-        <div id="bookingBenefits" class="booking-benefits"><div id="bookingBenefitsList"></div></div>
-        <div class="booking-benefit-footer">
-          <p id="bookingBenefitSelectionStatus" class="booking-benefit-selection-status" role="status" aria-live="polite"></p>
-          <div id="bookingBenefitSubmitMessage" class="form-message hidden"></div>
-          <div class="booking-modal-actions booking-benefit-modal-actions">
-            <button id="skipBookingBenefitsButton" type="button">不使用優惠送出預約</button>
-            <button id="useBookingBenefitsButton" type="button">確認使用優惠送出預約</button>
-          </div>
-          <p class="booking-benefit-final-note">送出後仍須等待店家確認</p>
-        </div>
-      </div>
-    </div>
+    ${benefitMarkup}
     </html>`);
   await page.evaluate(() => {
     if (!window.isSecureContext || typeof crypto.randomUUID !== 'function') {
@@ -64,7 +53,7 @@ async function setup(page, width = 390) {
     const { state, els } = window.__bookingBenefitFlowTest;
     for (const id of ['bookingConfirmModal', 'bookingBenefitModal', 'bookingDate',
       'bookingReminderEnabled', 'bookingReminderTime', 'memberNote', 'submitBookingButton',
-      'confirmBookingButton', 'closeBookingBenefitButton', 'skipBookingBenefitsButton',
+      'confirmBookingButton', 'closeBookingBenefitButton', 'backToBookingReviewButton', 'skipBookingBenefitsButton',
       'useBookingBenefitsButton', 'bookingConfirmMessage', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus']) {
       els[id] = document.getElementById(id);
     }
@@ -87,6 +76,7 @@ async function setup(page, width = 390) {
     };
     els.confirmBookingButton.addEventListener('click', window.__bookingBenefitFlowTest.openBenefitStep);
     els.closeBookingBenefitButton.addEventListener('click', window.__bookingBenefitFlowTest.closeBenefitStep);
+    els.backToBookingReviewButton.addEventListener('click', window.__bookingBenefitFlowTest.closeBenefitStep);
     els.useBookingBenefitsButton.addEventListener('click', () => window.__bookingBenefitFlowTest.confirmBooking(true));
     els.skipBookingBenefitsButton.addEventListener('click', () => window.__bookingBenefitFlowTest.confirmBooking(false));
   });
@@ -96,7 +86,7 @@ for (const width of [390, 1280]) {
   test(`AC-001/002/003: post-review modal sends explicit used or unused benefit intent (${width}px)`, async ({ page }) => {
     await setup(page, width);
     await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-    const dialog = page.getByRole('dialog', { name: '本次可使用優惠' });
+    const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
     await expect(dialog).toBeVisible();
     expect(await page.evaluate(() => window.__benefitSyncCount)).toBe(1);
 
@@ -136,9 +126,9 @@ for (const width of [390, 1280]) {
 test('AC-004: closing discount modal returns to appointment review and restores keyboard focus', async ({ page }) => {
   await setup(page);
   await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  await page.getByRole('dialog', { name: '本次可使用優惠' })
-    .getByRole('button', { name: '返回' }).click();
-  await expect(page.getByRole('dialog', { name: '本次可使用優惠' })).toBeHidden();
+  await page.getByRole('dialog', { name: '選擇優惠', exact: true })
+    .locator('#closeBookingBenefitButton').click();
+  await expect(page.getByRole('dialog', { name: '選擇優惠', exact: true })).toBeHidden();
   await expect(page.getByRole('button', { name: '下一步：選擇優惠' })).toBeFocused();
 });
 
@@ -149,17 +139,17 @@ test('AC-006: selected-benefit submission is disabled with no selected tickets',
   await expect(page.getByRole('button', { name: '確認使用優惠送出預約' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '不使用優惠送出預約' })).toBeEnabled();
 });
-test('AC-007: selection status reflects ticket count and clarifies skip behavior', async ({ page }) => {
+test('AC-007: selection status shows a short selected count and omits unselected help', async ({ page }) => {
   await setup(page);
   await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
-  const dialog = page.getByRole('dialog', { name: '本次可使用優惠' });
+  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
   const status = dialog.locator('#bookingBenefitSelectionStatus');
   await expect(status).toContainText('已選 1 張優惠票券');
   await page.evaluate(() => {
     window.__selected = [];
     window.dispatchEvent(new CustomEvent('booking:benefits-changed', { detail: { benefits: [] } }));
   });
-  await expect(status).toContainText('尚未選擇優惠');
+  await expect(status).toBeEmpty();
   await expect(dialog.getByRole('button', { name: '確認使用優惠送出預約' })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: '不使用優惠送出預約' })).toBeEnabled();
   await page.evaluate(() => {
@@ -167,8 +157,50 @@ test('AC-007: selection status reflects ticket count and clarifies skip behavior
     window.dispatchEvent(new CustomEvent('booking:benefits-changed', { detail: { benefits: window.__selected } }));
   });
   await expect(status).toContainText('已選 2 張優惠票券');
-  await expect(status).toContainText('不套用已勾選的票券');
   await expect(dialog.getByRole('button', { name: '確認使用優惠送出預約' })).toBeEnabled();
+});
+
+test('AC-COMPACT-COPY: real modal omits repeated copy and has a visible back button', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => { window.__selected = []; });
+  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  const dialog = page.locator('#bookingBenefitModal');
+  for (const text of [
+    '本次可使用優惠', '可選擇的優惠', '僅顯示本次可用集點券。', '僅顯示符合條件的票卷。',
+    '尚未選擇優惠；可以直接不使用優惠送出預約。', '送出後仍須等待店家確認；優惠於服務完成時再次驗證。',
+  ]) {
+    await expect(dialog.getByText(text, { exact: true })).toHaveCount(0);
+  }
+  const back = dialog.locator('#backToBookingReviewButton');
+  await expect(back).toHaveClass(/\bbutton-light\b/);
+  expect(await back.evaluate(button => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await back.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: '下一步：選擇優惠' })).toBeFocused();
+});
+
+test('AC-COMPACT-TICKETS: real offers keep their checkboxes without ready-state counts', async ({ page }) => {
+  await setup(page);
+  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await page.evaluate(() => {
+    window.BookingSystem.bookingBenefits = async () => ({ items: [
+      { kind: 'event', id: 'E-AVAILABLE', selectionId: 'EC-AVAILABLE', title: '本次贈券', selectable: true },
+      { kind: 'event', id: 'E-LOCKED', selectionId: 'EC-LOCKED', title: '未解鎖贈券', selectable: false },
+    ] });
+  });
+  await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
+  await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
+  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact: true });
+  const available = dialog.getByRole('checkbox', { name: '本次預約使用本次贈券' });
+  await expect(available).toBeVisible();
+  await expect(dialog.getByText('未解鎖贈券')).toHaveCount(0);
+  await expect(dialog.locator('#bookingBenefitsStatus')).toBeEmpty();
+  await expect(dialog.locator('.booking-benefit-group-count')).toHaveCount(0);
+  await available.check();
+  await expect(available).toBeChecked();
+  await expect(dialog.locator('#bookingBenefitsStatus')).toBeEmpty();
+  await expect(dialog.locator('#bookingBenefitSelectionStatus')).toHaveText('已選 1 張優惠票券');
+  expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([{ kind: 'event', id: 'EC-AVAILABLE' }]);
 });
 
 test('AC-008: long mobile offer list scrolls without hiding final actions', async ({ page }) => {

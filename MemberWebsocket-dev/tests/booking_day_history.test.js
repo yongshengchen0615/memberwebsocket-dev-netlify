@@ -23,7 +23,8 @@ function harness(source, start, end, globals = {}) {
   const ctx = vm.createContext({ApiError, Date, mapDatabaseError: value => value, mapDbError: value => value,
     asText: (text, size) => String(text ?? '').trim().slice(0, size),
     hydrateBookings: (_db, rows) => rows, requireDate: value => value,
-    dateValue: value => value, ...globals});
+    dateValue: value => value, businessContext:()=>null, directFrontdeskCancellationEnabled:()=>false,
+    activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery, ...globals});
   vm.runInContext(stripTypeScriptTypes(source.slice(startAt, endAt)), ctx);
   return ctx;
 }
@@ -34,7 +35,7 @@ function dbWithRows(rows) {
     from(table) {
       calls.push(['from',table]);
       const q = { then(ok, fail) { return Promise.resolve({data: rows,error:null}).then(ok,fail); } };
-      for (const method of ['select','eq','order','limit','in','not','is']) {
+      for (const method of ['select','eq','order','limit','in','not','is','or']) {
         q[method] = (...args) => {calls.push([method,...args]); return q;};
       }
       return q;
@@ -96,6 +97,11 @@ test('group and cancellation details stay in the same day/member scope; staged g
   const group = await groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:date,memberId:'wrong'});
   assert.equal(group.bookingGroups['scoped-id'].partySize,2);
   assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
+  calls.length=0;
+  await groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:date,activeHistory:true});
+  assert.deepEqual(calls.filter(([op])=>['in','or'].includes(op)),[
+    ['in','status',['pending','confirmed']],['or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null'],
+  ]);
   await assert.rejects(groupCtx.memberDayHistory(db,{id:'real'},{bookingDate:'2026-98-98'}),{code:'INVALID_DATE'});
 
   const cancelCtx = harness(cancellationApi,'async function memberList(','\nfunction canonicalCancellationError(', {
@@ -105,6 +111,17 @@ test('group and cancellation details stay in the same day/member scope; staged g
   const cancellation=await cancelCtx.memberList(db,{id:'real'},{view:'day-history',bookingDate:date,memberId:'wrong'});
   assert.equal(cancellation.cancellationMode,'direct');
   assert.deepEqual(calls.filter(c=>c[0]==='eq'),[['eq','member_id','real'],['eq','booking_date',date]]);
+});
+
+test('AC-ACTIVE-001: browser history query limits the authenticated day to pending and confirmed without open cancellation', async () => {
+  const ctx = harness(bookingApi,'async function memberBookingRows(','\nasync function userCreate(');
+  const {db,calls}=dbWithRows([{status:'pending'},{status:'confirmed'}]);
+  const data=await ctx.userDayHistory(db,{id:'real'},{bookingDate:date,activeHistory:true,memberId:'wrong'});
+  assert.equal(data.cancellationMode,'approval');
+  assert.deepEqual(calls.filter(([op])=>['eq','in','or'].includes(op)),[
+    ['eq','member_id','real'],['eq','booking_date',date],['in','status',['pending','confirmed']],
+    ['or','cancellation_requested_at.is.null,cancellation_reviewed_at.not.is.null'],
+  ]);
 });
 
 test('same already-authorized operations serve all new views', () => {
