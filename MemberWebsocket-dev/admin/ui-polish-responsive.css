@@ -237,3 +237,37 @@
     white-space: normal;
   }
 }
+
+/* AC-001: the operating metrics scroll independently of the navigation tabs. */
+#adminStatsScrollHint { display: none; }
+
+@media (max-width: 760px) {
+  #adminView > .stats-row {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--admin-border-strong, var(--line)) transparent;
+    padding-bottom: 6px;
+  }
+
+  #adminView > .stats-row > div {
+    flex: 0 0 clamp(132px, 40vw, 172px);
+    box-sizing: border-box;
+  }
+
+  #adminView > .stats-row:focus-visible {
+    outline: 2px solid var(--theme-text, var(--ink));
+    outline-offset: 2px;
+  }
+
+  #adminStatsScrollHint {
+    display: block;
+    margin: -9px 3px 14px;
+    color: var(--theme-text-muted, var(--muted));
+    font-size: 12px;
+    line-height: 1.4;
+  }
+}

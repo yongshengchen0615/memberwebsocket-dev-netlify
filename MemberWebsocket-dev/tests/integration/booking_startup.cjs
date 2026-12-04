@@ -46,8 +46,12 @@ async function fixture(mode) {
   const booking = { bookingId, bookingDate: '2099-01-02', startTime: '09:00', endTime: '09:50', status: 'confirmed', totalDurationMinutes: 50, totalAmount: 800, items: [item] };
   const base = { today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }), settings: { minAdvanceDays: 0, workStartTime: '09:00', workEndTime: '18:00', bookingNotice: '測試商家預約說明\n請準時到場' }, services: [{ serviceId, title: '腳底40', durationMinutes: 40, priceAmount: 800, isActive: true }], bookings: [booking] };
   const config = { supabaseUrl: 'https://fixture.supabase.co', supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'fixture-key', bookingLiffId: 'fixture-liff' };
-  w.matchMedia = () => ({ matches: false });
-  w.HTMLElement.prototype.scrollIntoView = () => {};
+  const serviceScrolls = [];
+  let mobilePicker = false;
+  w.matchMedia = query => ({ matches: mobilePicker && query === '(max-width: 768px)' });
+  w.HTMLElement.prototype.scrollIntoView = function (options) {
+    if (this.matches('.service-picker-fieldset > legend')) serviceScrolls.push({ target: this, options });
+  };
   w.liff = { init: async () => {}, isLoggedIn: () => true, isInClient: () => true, getIDToken: () => 'fixture-token' };
   w.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
@@ -163,7 +167,17 @@ async function fixture(mode) {
     assert.equal(el('bookingList').querySelectorAll('[data-booking-id]').length, 0, 'Other dates do not leak into the selected day');
     el('startDayBookingButton').click();
     assert.equal(el('appointmentPanel').classList.contains('hidden'), false);
-    w.document.querySelector('.service-add-button').click();
+    mobilePicker = true;
+    const afterScrollFrame = () => new Promise(resolve => w.requestAnimationFrame(resolve));
+    const mainLegend = el('servicePicker').closest('fieldset').querySelector('legend');
+    mainLegend.getBoundingClientRect = () => ({ top: -40 });
+    el('appointmentPanel').querySelector('.service-add-button').click();
+    await afterScrollFrame();
+    assert.equal(serviceScrolls.length, 1);
+    assert.equal(serviceScrolls[0].target.parentElement.querySelector('#servicePicker'), el('servicePicker'));
+    assert.equal(serviceScrolls[0].options.block, 'start');
+    assert.match(el('selectedServiceList').textContent, /腳底40/);
+    mobilePicker = false;
     await tick(100);
     assert.ok(calls.includes('user.booking.group.slots'));
     assert.ok(el('slotGrid').querySelector('button'));

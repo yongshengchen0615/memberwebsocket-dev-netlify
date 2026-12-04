@@ -725,6 +725,12 @@
         paused: people.filter(person => notificationState(person) === 'paused').length
       };
       const metrics = node('div', '', 'frontdesk-staff-metrics');
+      metrics.setAttribute('role', 'region');
+      metrics.setAttribute('aria-label', '櫃檯人員統計');
+      metrics.setAttribute('aria-describedby', 'frontdeskStaffMetricsHint');
+      metrics.tabIndex = 0;
+      const metricsHint = node('p', '左右滑動可查看其他櫃檯人員統計。', 'frontdesk-staff-metrics-hint');
+      metricsHint.id = 'frontdeskStaffMetricsHint';
       for (const [key, label, amount] of [
         ['total', '申請總數', people.length], ['pending', '待審核', counts.pending],
         ['enabled', '通知開啟', counts.enabled], ['paused', '通知暫停', counts.paused]
@@ -734,7 +740,7 @@
         metric.append(node('strong', String(amount)), node('span', label));
         metrics.append(metric);
       }
-      approvals.append(metrics);
+      approvals.append(metrics, metricsHint);
       approvals.append(node('p', '通知狀態依伺服器資料顯示；未核准或商家櫃檯停用時不會推播。是否允許本人開關通知，與預約審核權限分開設定。', 'frontdesk-staff-help'));
       if (!people.length) approvals.append(node('p', '目前沒有申請。櫃檯人員請透過商家專屬 frontdesk 頁面提出申請。'));
       const staffRows = [];

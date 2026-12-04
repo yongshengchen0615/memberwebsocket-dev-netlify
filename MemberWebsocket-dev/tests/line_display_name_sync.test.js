@@ -62,57 +62,100 @@ test('AC-LINE-NAME-002: missing LINE name and failed cosmetic write preserve exi
   assert.equal(writes, 1);
 });
 
-test('AC-LINE-NAME-003: approved frontdesk nickname refreshes on authenticated bootstrap', async () => {
+async function frontdeskNameFixture({status='approved',profile={userId:ACTOR,displayName:'LINE 新名稱'},bootstrapError,providerError,writeError,apply=false}={}) {
   const {createFrontdeskHandler} = await import('../supabase/functions/_shared/frontdesk-handler.mjs');
-  let name = '原櫃檯名稱';
-  const calls = [];
-  const db = {rpc: async (action, args) => {
-    calls.push([action, args]);
-    if (action === 'consume_api_rate_limit') return {data:true,error:null};
-    if (action === 'platform_frontdesk_context') return {data:{id:TENANT_ID,frontdesk:{loginChannelId:'2010999999'}},error:null};
-    if (action === 'platform_sync_verified_frontdesk_name') {name=args.p_display_name;return {data:true,error:null};}
-    if (action === 'platform_frontdesk_request') return {data:{staff:{displayName:name,status:'approved',permissionMode:'review'}},error:null};
-    throw Error('Unexpected RPC: ' + action);
+  const {sealCredentials} = await import('../supabase/functions/_shared/platform-crypto.mjs');
+  const key=Buffer.alloc(32, 7).toString('base64');
+  const envelope=await sealCredentials(TENANT_ID+':booking:notify:frontdesk',{channelAccessToken:'tenant-local-oa-token'},key);
+  const stored={id:'staff-a',displayName:'舊櫃檯名稱',status,permissionMode:'review',version:12,allowNotificationToggle:true};
+  const calls=[];
+  const db={rpc:async (action,args)=>{
+    calls.push([action,args]);
+    if(action==='consume_api_rate_limit')return{data:true,error:null};
+    if(action==='platform_frontdesk_context')return{data:{id:TENANT_ID,frontdesk:{
+      enabled:true,loginChannelId:'2010999999',messagingChannelId:'2010888888',revision:9}},error:null};
+    if(action==='platform_notification_credentials')return{data:{frontdesk:{mode:'custom',envelope}},error:null};
+    if(action==='platform_frontdesk_request'){
+      if(bootstrapError)return{error:{message:'FRONTDESK_AUTH_INVALID'}};
+      if(apply)stored.displayName=args.p_body.displayName;
+      return{data:{staff:status?{...stored}:null},error:null};
+    }
+    if(action==='platform_sync_current_frontdesk_name'){
+      if(writeError)throw Error('simulated database outage');
+      stored.displayName=args.p_display_name;
+      return{data:true,error:null};
+    }
+    throw Error('Unexpected RPC: '+action);
   }};
-  const handler = createFrontdeskHandler({
-    db,allowedOrigins:new Set([ORIGIN]),
-    verifyIdentity: async () => ({lineUserId:ACTOR,displayName:'最新櫃檯名稱',issuedAtMs:Date.now()}),
-  });
-  const response = await handler(httpRequest('frontdesk.bootstrap','shop-a'));
-  const body = await response.json();
-  assert.equal(response.status,200);
-  assert.equal(body.data.staff.displayName,'最新櫃檯名稱');
-  assert.equal(body.data.staff.status,'approved');
-  const update = calls.find(([action]) => action === 'platform_sync_verified_frontdesk_name');
-  assert.ok(update, 'verified login must run the scoped nickname sync');
-  assert.equal(update[1].p_tenant_id,TENANT_ID);
-  assert.equal(update[1].p_actor,ACTOR);
-  assert.equal(update[1].p_channel_id,'2010999999');
-  assert.ok(calls.findIndex(([action])=>action==='platform_sync_verified_frontdesk_name')
-    < calls.findIndex(([action])=>action==='platform_frontdesk_request'));
+  const issuedAtMs=Date.now(),handler=createFrontdeskHandler({db,allowedOrigins:new Set([ORIGIN]),
+    verifyIdentity:async(token,channel)=>{
+      assert.equal(token,'verified-line-token');assert.equal(channel,'2010999999');
+      return{lineUserId:ACTOR,displayName:'舊 ID Token 名稱',issuedAtMs};
+    },
+    encryptionKey:async()=>key,
+    fetchImpl:async(url,options)=>{
+      calls.push(['LINE',url,options.headers.Authorization]);
+      assert.equal(url,'https://api.line.me/v2/bot/profile/'+ACTOR);
+      assert.equal(options.headers.Authorization,'Bearer tenant-local-oa-token');
+      if(providerError)throw Error('simulated provider outage');
+      return new Response(JSON.stringify(profile),{status:200});
+    }});
+  const request=async(action='frontdesk.bootstrap',body={})=>handler(new Request('https://test.test/functions/v1/frontdesk-api',{
+    method:'POST',headers:{Origin:ORIGIN},body:JSON.stringify({
+      action,business:'shop-a',idToken:'verified-line-token',...body
+    })}));
+  return{calls,stored,issuedAtMs,request};
+}
+
+test('AC-LINE-NAME-003: existing LINE token cannot hide a renamed approved or pending frontdesk account',async()=>{
+  for(const status of ['approved','pending']){
+    const h=await frontdeskNameFixture({status});
+    const response=await h.request('frontdesk.bootstrap',{displayName:'偽造名稱',actor:'U'+'e'.repeat(32),channel:'other'});
+    assert.equal(response.status,200);
+    assert.deepEqual((await response.json()).data.staff,{...h.stored,displayName:'LINE 新名稱'});
+    assert.equal(h.stored.displayName,'LINE 新名稱');
+    const order=h.calls.map(([action])=>action);
+    assert.ok(order.indexOf('platform_frontdesk_request')<order.indexOf('LINE'));
+    const update=h.calls.find(([action])=>action==='platform_sync_current_frontdesk_name');
+    assert.deepEqual(update?.[1],{p_tenant_id:TENANT_ID,p_actor:ACTOR,p_channel_id:'2010999999',
+      p_issued_at:new Date(h.issuedAtMs).toISOString(),p_display_name:'LINE 新名稱',
+      p_expected_name:'舊櫃檯名稱',p_messaging_channel_id:'2010888888',p_revision:9});
+    assert.equal(h.stored.version,12);assert.equal(h.stored.status,status);assert.equal(h.stored.permissionMode,'review');
+  }
 });
 
-test('AC-LINE-NAME-004: frontdesk cosmetic sync failure does not deny valid login', async () => {
-  const {createFrontdeskHandler} = await import('../supabase/functions/_shared/frontdesk-handler.mjs');
-  let attempted=0;
-  const db = {rpc: async (action) => {
-    if (action === 'consume_api_rate_limit') return {data:true,error:null};
-    if (action === 'platform_frontdesk_context') return {data:{id:TENANT_ID,frontdesk:{loginChannelId:'2010999999'}},error:null};
-    if (action === 'platform_sync_verified_frontdesk_name') {attempted++;throw Error('simulated database outage');}
-    if (action === 'platform_frontdesk_request') return {data:{staff:{status:'approved',displayName:'舊櫃檯名稱'}},error:null};
-    throw Error('Unexpected RPC');
-  }};
-  const handler = createFrontdeskHandler({db,allowedOrigins:new Set([ORIGIN]),verifyIdentity:async()=>({
-    lineUserId:ACTOR,displayName:'LINE 新名稱',issuedAtMs:Date.now(),
-  })});
-  const previous=console.warn;
-  console.warn=()=>{};
+test('AC-LINE-NAME-004: no effect on authorization or current data if live profile unavailable or invalid',async()=>{
+  const previous=console.warn;console.warn=()=>{};
   try{
-    const response=await handler(httpRequest('frontdesk.bootstrap','shop-a'));
-    assert.equal(response.status,200);
-    assert.equal((await response.json()).data.staff.displayName,'舊櫃檯名稱');
-    assert.equal(attempted,1);
+    for(const options of [{providerError:true},{writeError:true},
+      {profile:{userId:'U'+'c'.repeat(32),displayName:'錯誤帳號'}},{profile:{userId:ACTOR,displayName:'LINE 使用者'}},
+      {profile:{userId:ACTOR,displayName:'舊櫃檯名稱'}}]){
+      const h=await frontdeskNameFixture(options),response=await h.request();
+      assert.equal(response.status,200);
+      assert.equal((await response.json()).data.staff.displayName,'舊櫃檯名稱');
+      assert.equal(h.stored.displayName,'舊櫃檯名稱');
+      assert.equal(h.calls.some(([name])=>name==='platform_sync_current_frontdesk_name'),options.writeError===true);
+    }
   }finally{console.warn=previous;}
+});
+
+test('AC-LINE-NAME-008: authorization failures, unknown/inactive staff and booking-only refresh never look up profiles',async()=>{
+  for(const [options,body,status] of [[{bootstrapError:true},{},401],[{status:null},{},200],
+    [{status:'suspended'},{},200],[{status:'rejected'},{},200],[{},{syncLineName:false},200]]){
+    const h=await frontdeskNameFixture(options);
+    assert.equal((await h.request('frontdesk.bootstrap',body)).status,status);
+    assert.equal(h.calls.some(([name])=>['LINE','platform_notification_credentials','platform_sync_current_frontdesk_name'].includes(name)),false);
+  }
+});
+
+test('AC-LINE-NAME-009: new application takes the same-subject live OA name, never a browser-provided name',async()=>{
+  const h=await frontdeskNameFixture({status:'pending',apply:true});
+  const response=await h.request('frontdesk.apply',{displayName:'偽造名稱'});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).data.staff.displayName,'LINE 新名稱');
+  const apply=h.calls.find(([action])=>action==='platform_frontdesk_request');
+  assert.deepEqual(apply?.[1].p_body,{displayName:'LINE 新名稱',oaVerified:true,verifiedMessagingChannelId:'2010888888',verifiedConfigRevision:9});
+  assert.equal(h.calls.filter(([name])=>name==='LINE').length,1);
 });
 
 test('AC-LINE-NAME-005: admin qualification bootstrap refreshes nickname without new permissions', async () => {

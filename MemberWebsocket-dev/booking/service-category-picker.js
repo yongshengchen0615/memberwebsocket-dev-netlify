@@ -5,6 +5,36 @@
   // owned by app.js / group-booking.js, not by this responsive picker.
   const openByParticipant = new Map();
   let optionSequence = 0;
+  let scrollSequence = 0;
+
+  function scrollHeading(heading, { restoreFocus = false, isCurrent = () => true } = {}) {
+    if (!heading || !window.matchMedia?.('(max-width: 768px)')?.matches) return;
+    const sequence = ++scrollSequence;
+    window.requestAnimationFrame(() => {
+      if (sequence !== scrollSequence || !heading.isConnected || !isCurrent() ||
+          heading.closest('.hidden, [hidden], .participant-card:not([open])')) return;
+      // Keyboard users may lose their focused Add button during a successful
+      // re-render. Restore focus in-place, without taking it from a notice.
+      if (restoreFocus && document.activeElement === document.body) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+      const body = heading.closest('.booking-selection-modal-body');
+      if (body) {
+        const offset = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
+        if (offset >= 0 && offset <= 9) return; // Already aligned with the 8px scroll margin.
+      }
+      heading.scrollIntoView?.({
+        block: 'start',
+        inline: 'nearest',
+        behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth',
+      });
+    });
+  }
+
+  function scrollToStart(fieldset, restoreFocus) {
+    scrollHeading(fieldset?.querySelector(':scope > legend'), { restoreFocus });
+  }
 
   function setExpanded(section, expanded) {
     section.dataset.serviceCategoryOpen = expanded ? 'true' : 'false';
@@ -46,6 +76,7 @@
         const next = openByParticipant.get(scope) === category ? '' : category;
         openByParticipant.set(scope, next);
         sections.forEach((item) => setExpanded(item, item.dataset.serviceCategory === next));
+        if (next) scrollHeading(trigger, { isCurrent: () => openByParticipant.get(scope) === category });
       });
     });
 
@@ -66,5 +97,5 @@
     }
   }
 
-  window.BookingServiceCategoryPicker = { enhance };
+  window.BookingServiceCategoryPicker = { enhance, scrollToStart };
 })();

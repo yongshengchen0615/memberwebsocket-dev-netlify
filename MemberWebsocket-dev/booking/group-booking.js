@@ -726,8 +726,9 @@
     addButton.className = 'service-add-button';
     addButton.textContent = '增加';
     addButton.setAttribute('aria-label', `${participantLabel(index)}增加 ${service.title}`);
-    addButton.addEventListener('click', () => {
+    addButton.addEventListener('click', (event) => {
       if (!confirmExtraServiceSelection(service, selections)) return;
+      const restoreFocus = event.detail === 0 && document.activeElement === addButton;
       clearParticipantFormMessage();
       selections.push({ selectionId: crypto.randomUUID(), serviceId: service.serviceId });
       state.extras[extraIndex] = selections;
@@ -736,6 +737,8 @@
       reconcileParticipantTechnicians();
       renderParticipantCards();
       updateSelectionSummary();
+      const picker = document.querySelector(`#participantCardList > .participant-card[data-participant-index="${index}"] .service-picker-fieldset`);
+      window.BookingServiceCategoryPicker?.scrollToStart?.(picker, restoreFocus);
       reloadSlots();
     });
 

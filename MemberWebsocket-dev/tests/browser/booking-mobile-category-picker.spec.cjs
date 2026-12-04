@@ -20,9 +20,9 @@ async function mount(page, width) {
     '<main id="bookingView"><section id="appointmentPanel" class="booking-selection-modal" role="dialog">' +
     '<div class="booking-selection-modal-card"><header class="booking-selection-modal-heading"><h2>預約</h2></header>' +
     '<div class="booking-selection-modal-body">' +
-    '<fieldset class="service-picker-fieldset"><legend>可選預約項目</legend>' +
+    '<div style="height:320px"></div><fieldset class="service-picker-fieldset"><legend>可選預約項目</legend>' +
     '<div id="servicePicker" class="service-picker">' + category('腳底', '腳底', 16) + category('身體指壓', '身體指壓') + '</div></fieldset>' +
-    '<div id="otherParticipant"><div id="extraPicker" class="service-picker">' + category('修腳', '修腳', 3) + '</div></div>' +
+    '<div id="otherParticipant"><div id="extraPicker" class="service-picker">' + category('修腳', '修腳', 3) + '</div></div><div style="height:560px"></div>' +
     '</div><footer class="booking-selection-modal-footer"><button id="submitBookingButton">確認預約</button></footer></div></section></main></body></html>');
   await page.addStyleTag({ content: read('booking/styles.css') });
   await page.addStyleTag({ content: read('booking/calendar-flow.css') });
@@ -98,6 +98,51 @@ test('AC-003 mobile Chromium: category state is independent per participant and 
   }, category('腳底', '腳底') + category('身體指壓', '身體指壓'));
   await expect(first).toHaveAttribute('data-service-category-open', 'true');
   await expect(extra).toHaveAttribute('data-service-category-open', 'true');
+});
+
+test('AC-006 mobile Chromium: opening a category aligns its own title at the top of the modal body', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mount(page, 390);
+  const heading = page.getByRole('button', { name: '身體指壓（8）' });
+  const topOffset = () => heading.evaluate(node =>
+    node.getBoundingClientRect().top - node.closest('.booking-selection-modal-body').getBoundingClientRect().top);
+  await expect(heading).toBeInViewport();
+  expect(await topOffset()).toBeGreaterThan(200);
+  await heading.click();
+  await expect(heading).toHaveAttribute('aria-expanded','true');
+  await expect.poll(topOffset).toBeGreaterThanOrEqual(0);
+  await expect.poll(topOffset).toBeLessThan(24);
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole('button',{name:'確認預約'})).toBeInViewport();
+  await heading.click();
+  await expect(heading).toHaveAttribute('aria-expanded','false');
+  await expect(page.locator('#servicePicker .service-picker:visible')).toHaveCount(0);
+});
+
+test('AC-008 mobile Chromium: closed and replaced category triggers cannot scroll later', async ({ page }) => {
+  await mount(page, 390);
+  const results = await page.evaluate(() => {
+    const requests = [];
+    const scrolls = [];
+    const originalFrame = window.requestAnimationFrame;
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    window.requestAnimationFrame = callback => requests.push(callback);
+    HTMLElement.prototype.scrollIntoView = function () { scrolls.push(this.textContent); };
+    try {
+      const [a,b] = document.querySelectorAll('#servicePicker .service-category-trigger');
+      a.click();
+      a.click();
+      requests.shift()();
+      b.click();
+      b.remove();
+      requests.shift()();
+      return scrolls;
+    } finally {
+      window.requestAnimationFrame = originalFrame;
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+    }
+  });
+  expect(results).toEqual([]);
 });
 
 test('AC-005 desktop Chromium: original full service list remains visible', async ({ page }) => {

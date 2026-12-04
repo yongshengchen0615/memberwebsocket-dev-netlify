@@ -12,7 +12,7 @@ test('AC-001: the shared operations overview precedes every admin feature tab an
   const positions = [
     '<header class="topbar">',
     '<section class="ops-overview" aria-labelledby="opsOverviewTitle">',
-    '<section class="stats-row" aria-label="目前概況">',
+    '<section class="stats-row" aria-label="目前概況"',
     '<nav class="surface-nav" role="tablist" aria-label="管理功能" aria-describedby="adminNavScrollHint">',
     '<section id="membersPanel"',
   ].map((marker) => {
@@ -28,6 +28,8 @@ test('AC-001: the shared operations overview precedes every admin feature tab an
 test('AC-002: overview remains a single, shared section across admin tabs', () => {
   assert.equal((html.match(/id="opsOverviewTitle"/g) || []).length, 1);
   assert.equal((html.match(/class="stats-row" aria-label="目前概況"/g) || []).length, 1);
+  assert.match(html, /<section class="stats-row"[^>]*aria-describedby="adminStatsScrollHint"[^>]*tabindex="0"/);
+  assert.match(html, /id="adminStatsScrollHint"/);
   for (const id of ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }

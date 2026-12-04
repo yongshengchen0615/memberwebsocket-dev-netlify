@@ -528,6 +528,7 @@ html[data-frontdesk-page] .frontdesk-staff-metrics {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
+html[data-frontdesk-page] .frontdesk-staff-metrics-hint { display: none; }
 html[data-frontdesk-page] .frontdesk-staff-metric {
   display: grid;
   gap: 2px;
@@ -711,9 +712,6 @@ html[data-frontdesk-page] .frontdesk-staff-footer .frontdesk-staff-save-all {
   width: auto;
 }
 @media (max-width: 700px) {
-  html[data-frontdesk-page] .frontdesk-staff-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   html[data-frontdesk-page] .frontdesk-staff-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1041,4 +1039,36 @@ html[data-frontdesk-page] .frontdesk-modification-rejection-settings .frontdesk-
 @media(max-width: 650px) {
   html[data-frontdesk-page] .frontdesk-reason-tabs { gap: 4px; padding: 4px; }
   html[data-frontdesk-page] .frontdesk-reason-tab { padding: 10px 6px; font-size: .88rem; }
+}
+
+/* AC-003: staff metrics swipe without moving the page or changing tabs. */
+@media (max-width: 760px) {
+  html[data-frontdesk-page] .frontdesk-staff-metrics {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-border-strong) transparent;
+    padding-bottom: 6px;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metric {
+    flex: 0 0 clamp(112px, 34vw, 180px);
+    box-sizing: border-box;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metrics:focus-visible {
+    outline: 2px solid var(--theme-text);
+    outline-offset: 2px;
+  }
+
+  html[data-frontdesk-page] .frontdesk-staff-metrics-hint {
+    display: block;
+    margin: -8px 3px 0;
+    color: var(--theme-text-muted);
+    font-size: .75rem;
+    line-height: 1.4;
+  }
 }

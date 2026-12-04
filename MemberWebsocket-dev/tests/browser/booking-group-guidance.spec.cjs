@@ -27,6 +27,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
     </section>
   </body></html>`);
   await page.addStyleTag({ content: read('booking/group-booking.css') });
+  await page.addStyleTag({ content: read('booking/service-category-picker.css') });
   await page.addStyleTag({ content: `
     body { margin: 0; font-family: system-ui, sans-serif; }
     #appointmentPanel { width: min(100%, 390px); margin: 0 auto; }
@@ -62,6 +63,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
       },
     }), { status: 200 });
   });
+  await page.addScriptTag({ content: read('booking/service-category-picker.js') });
   await page.addScriptTag({ content: read('booking/group-booking.js') });
   await page.evaluate(async () => {
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
@@ -144,8 +146,24 @@ test('mobile group booking scrolls expanded technician field into view and highl
   expect(fieldBox.y).toBeGreaterThanOrEqual(containerBox.y);
   expect(fieldBox.y).toBeLessThan(containerBox.y + containerBox.height);
 
-  await second.locator('.service-add-button').evaluate((button) => button.click());
+  // AC-007: add a service using a keyboard. The old button is removed
+  // during the real participant re-render; the new fieldset legend is live.
+  await second.locator('.service-category-trigger').click();
+  const add = second.getByRole('button', { name: /增加 測試服務/ });
+  await add.focus();
+  const legend = second.locator('.service-picker-fieldset > legend');
+  const offset = () => legend.evaluate(node => node.getBoundingClientRect().top -
+    node.closest('.booking-selection-modal-body').getBoundingClientRect().top);
+  expect(await offset()).toBeLessThan(0);
+  await add.press('Enter');
   await expect(second.locator('.participant-item-warning')).toBeHidden();
+  await expect(second.locator('.selected-service-item')).toContainText('測試服務');
+  await expect(second).toHaveAttribute('open', '');
+  await expect(first).not.toHaveAttribute('open', '');
+  await expect(legend).toHaveText('可選預約項目');
+  await expect(legend).toBeFocused();
+  await expect.poll(offset).toBeGreaterThanOrEqual(0);
+  await expect.poll(offset).toBeLessThan(24);
   expect(errors).toEqual([]);
 });
 
