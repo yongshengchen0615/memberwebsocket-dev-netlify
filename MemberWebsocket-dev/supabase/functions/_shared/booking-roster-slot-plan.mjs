@@ -3,6 +3,14 @@
 const FIVE_MINUTES_MS=300_000;
 const MINUTE_MS=60_000;
 
+/**
+ * @param {{durationMinutes:number,technicianId?:string|null}[]} participants
+ * @param {{id:string}[]} technicians
+ * @param {number} start
+ * @param {{available?:(id:string,range:{start:number,end:number})=>boolean,
+ *          eligible?:(participant:any,technician:any)=>boolean,
+ *          primaryId?:string,requirePrimary?:boolean}} [options]
+ */
 export function assignBookingRoster(participants, technicians, start, {
   available, eligible, primaryId='', requirePrimary=false,
 } = {}) {

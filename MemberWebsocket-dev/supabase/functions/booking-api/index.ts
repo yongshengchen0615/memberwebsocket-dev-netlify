@@ -993,14 +993,15 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   assertBookingDateWindow(bookingDate, settings);
   // Never authorize modification solely because the newly selected date is valid:
   // the original appointment must still be within its own online edit window.
-  const original = await supabase.from("bookings")
-    .select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at" +
-      (settings.technician_hours_enabled === true ? ",roster_civil_date,party_size,service_recipient_member_id,contact_source" : ""))
+  const originalQuery = supabase.from("bookings");
+  const original = await (settings.technician_hours_enabled === true
+    ? originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date,party_size,service_recipient_member_id,contact_source")
+    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at"))
     .eq("id", bookingId).eq("member_id", member.id).maybeSingle();
   if (original.error) throw mapDatabaseError(original.error);
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   assertOriginalBookingOnlineEditable(original.data, settings);
-  if (settings.technician_hours_enabled === true && (Number(original.data.party_size) !== 1
+  if (settings.technician_hours_enabled === true && (!("party_size" in original.data) || Number(original.data.party_size) !== 1
       || original.data.service_recipient_member_id || original.data.contact_source !== "member")) {
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約請從多人／好友預約頁面修改。");
   }
