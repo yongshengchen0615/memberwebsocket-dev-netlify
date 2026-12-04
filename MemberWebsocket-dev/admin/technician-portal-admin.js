@@ -62,6 +62,8 @@
     const reload=button('重新載入技師資料'), content=el('div');
     root.append(status,reload,content);
     let version=null, busy=false, disposed=false, loaded=false, dirty=false, epoch=0;
+    // Drafts are scoped to this mounted merchant, not to replaced DOM rows.
+    const reviewDrafts=new Map(), reviewAttempts=new Map();
     const active = count=>!disposed&&root.isConnected&&epoch===count;
     const notify = message=>{if(!disposed)status.textContent=message;};
     function block(value) {
@@ -72,7 +74,8 @@
     function clear({revoke=false}={}) {
       if(revoke&&mode==='review')root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,applicants:[]}}));
       for(const secret of content.querySelectorAll('input[type="password"]'))secret.value='';
-      content.replaceChildren();version=null;loaded=false;dirty=false;
+      if(revoke){reviewDrafts.clear();reviewAttempts.clear();}
+      content.replaceChildren();version=null;loaded=false;dirty=mode==='review'&&reviewDrafts.size>0;
     }
     function renderSettings(reply) {
       const cfg=reply?.technician || {};
@@ -142,6 +145,11 @@
       root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
         applicants:reply.applications.filter(a=>typeof a.id==='string'&&(a.status==='approved'||a.technicianId))
           .map(({id,displayName,status,technicianId})=>({id,displayName,status,technicianId:technicianId||null}))}}));
+      const editable=new Set(reply.applications.filter(row=>row&&!row.technicianId&&
+        ['pending','approved','suspended'].includes(row.status)).map(row=>row.id));
+      for(const id of reviewDrafts.keys())if(!editable.has(id))reviewDrafts.delete(id);
+      for(const id of reviewAttempts.keys())if(!editable.has(id))reviewAttempts.delete(id);
+      dirty=reviewDrafts.size>0;
       if(!reply.applications.length){content.append(el('p','目前沒有技師申請。'));return;}
       const list=el('div','','business-line-settings'); content.append(list);
       const sorted=[...reply.applications].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending'));
@@ -154,12 +162,14 @@
         if(bound)article.append(el('p','綁定技師：'+bound.name));
         else if(row.status==='approved')article.append(el('p','這是舊有申請，尚未建檔。可直接在此補齊資料並建立技師。'));
         const form=el('form');
-        let attempt=null;
         const run=(state,roster)=>{
           if(busy||!Number.isInteger(row.version))return;
           const payload={applicationId:row.id,expectedVersion:row.version,status:state,...(roster?{roster}:{})};
           const signature=JSON.stringify(payload);
-          if(attempt?.signature!==signature)attempt={signature,requestId:crypto.randomUUID()};
+          let attempt=reviewAttempts.get(row.id);
+          if(attempt?.signature!==signature){
+            attempt={signature,requestId:crypto.randomUUID()};reviewAttempts.set(row.id,attempt);
+          }
           void mutate('platform.technician.review',{...payload,requestId:attempt.requestId},
             roster?'已建立技師並連結 LINE。':'已更新技師審核狀態。');
         };
@@ -182,13 +192,24 @@
               const checkbox=input(fieldset,'technicianService',item.name,'checkbox');
               checkbox.value=item.id;
             }
+            const allChoices=[...fieldset.querySelectorAll('input[type=checkbox]')];
+            const draft=reviewDrafts.get(row.id);
+            if(draft){
+              name.value=draft.name;gender.value=draft.gender;order.value=draft.order;
+              for(const checkbox of allChoices)checkbox.checked=draft.selected.includes(checkbox.value);
+              if(draft.selected.some(id=>!services.some(item=>item.id===id)))
+                form.append(el('p','有草稿項目已不再開放，請確認剩餘可服務項目再送出。'));
+            }
             form.append(fieldset);
             const approve=button(row.status==='approved'?'建立並連結技師':'核准並建立技師',true);
             approve.type='submit';form.append(approve);
-            form.addEventListener('input',()=>{dirty=true;});
+            const selected=()=>allChoices.filter(node=>node.checked).map(node=>node.value).sort();
+            form.addEventListener('input',()=>{
+              reviewDrafts.set(row.id,{name:name.value,gender:gender.value,order:order.value,selected:selected()});dirty=true;
+            });
             form.addEventListener('submit',event=>{
               event.preventDefault();
-              const allowedServiceIds=[...fieldset.querySelectorAll('input:checked')].map(node=>node.value).sort();
+              const allowedServiceIds=selected();
               if(!name.value.trim()){notify('請輸入技師名稱。');name.focus();return;}
               if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');fieldset.querySelector('input')?.focus();return;}
               run('approved',{name:name.value.trim(),gender:gender.value,sortOrder:Number(order.value),allowedServiceIds});
@@ -238,6 +259,8 @@
           message+='LINE 通知未確認送達，人員仍可從技師入口查看結果。';
         // Never trust the write response as an authorization or projection.
         // Drop the saved secret immediately even if the follow-up read fails.
+        // A committed review consumes only that application's draft.
+        if(mode==='review'&&data.applicationId){reviewDrafts.delete(data.applicationId);reviewAttempts.delete(data.applicationId);}
         clear();block(false);
         await load({force:true,message});
       }catch(error){
@@ -247,7 +270,13 @@
         }
       }finally{if(active(stamp))block(false);}
     }
-    reload.onclick=()=>{if(!dirty||window.confirm('重新載入會捨棄未儲存的技師資料，確定繼續？'))void load({force:true});};
+    reload.onclick=()=>{
+      if(dirty&&loaded){
+        if(!window.confirm('重新載入會捨棄未儲存的技師資料，確定繼續？'))return;
+        reviewDrafts.clear();reviewAttempts.clear();dirty=false;
+      }
+      void load({force:true});
+    };
     return {load,hasUnsaved:()=>dirty||busy,dispose:()=>{disposed=true;epoch++;clear({revoke:true});}};
   }
   function managerRequest(business) {

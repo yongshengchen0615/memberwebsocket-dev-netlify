@@ -63,7 +63,7 @@ test('AC-TA-002 booking grant is needed and delegated LINE read does not expose 
  await expect(page.getByText('只有商家負責人可以修改技師 LINE 入口與通知憑證。')).toBeVisible();
  await expect(page.locator('#merchant-businessLineSection-technician input')).toHaveCount(0);
 });
-test('AC-TA-003 approval creates and links the roster in one write; scoped data clear on revocation',async({page})=>{
+test('AC-TA-003 one approval links the roster and preserves other drafts; revocation clears them',async({page})=>{
  await prepare(page);
  let status='pending';const requests=[];
  await page.route('https://fixture.supabase.co/functions/v1/platform-api',route=>{
@@ -74,7 +74,8 @@ test('AC-TA-003 approval creates and links the roster in one write; scoped data 
   }
   return route.fulfill({json:{ok:true,data:{version:2,canReview:true,technicians:status==='approved'?[{id:'tech-one',name:'小江技師'}]:[],
    reviewServices:[{id:'service-a',name:'腳底按摩'}],
-   applications:[{id:'pending-row',displayName:'技師小江',status,version:1,technicianId:status==='approved'?'tech-one':null}]}}});
+   applications:[{id:'pending-row',displayName:'技師小江',status,version:1,technicianId:status==='approved'?'tech-one':null},
+   {id:'second-row',displayName:'技師小安',status:'pending',version:2,technicianId:null}]}}});
  });
  await page.evaluate(config=>{
   window.MemberAdminSession={get:()=>({idToken:'synthetic',config})};
@@ -83,15 +84,25 @@ test('AC-TA-003 approval creates and links the roster in one write; scoped data 
   window.dispatchEvent(new CustomEvent('booking-admin:technicians-open',{detail:{root:document.getElementById('review'),business:'shop-a'}}));
  },config);
  const review=page.locator('#review');
- await expect(review.getByText('審核狀態：待審核')).toBeVisible();
- await review.getByRole('textbox',{name:'技師名稱'}).fill('小江技師');
- await review.getByRole('combobox',{name:'技師性別'}).selectOption('female');
- await review.getByRole('button',{name:'核准並建立技師'}).click();
+ const first=review.locator('[data-technician-application="pending-row"]');
+ const second=review.locator('[data-technician-application="second-row"]');
+ await expect(first.getByText('審核狀態：待審核')).toBeVisible();
+ await second.getByRole('textbox',{name:'技師名稱'}).fill('小安未儲存草稿');
+ await second.getByRole('combobox',{name:'技師性別'}).selectOption('male');
+ await second.getByRole('spinbutton',{name:'顯示排序'}).fill('12');
+ await second.getByRole('checkbox',{name:'腳底按摩'}).check();
+ await first.getByRole('textbox',{name:'技師名稱'}).fill('小江技師');
+ await first.getByRole('combobox',{name:'技師性別'}).selectOption('female');
+ await first.getByRole('button',{name:'核准並建立技師'}).click();
  await expect(review.getByRole('status')).toContainText('請勾選至少一項');
  expect(requests).toHaveLength(1);
- await review.getByRole('checkbox',{name:'腳底按摩'}).check();
- await review.getByRole('button',{name:'核准並建立技師'}).click();
- await expect(review.getByText('審核狀態：已核准')).toBeVisible();
+ await first.getByRole('checkbox',{name:'腳底按摩'}).check();
+ await first.getByRole('button',{name:'核准並建立技師'}).click();
+ await expect(first.getByText('審核狀態：已核准')).toBeVisible();
+ await expect(second.getByRole('textbox',{name:'技師名稱'})).toHaveValue('小安未儲存草稿');
+ await expect(second.getByRole('combobox',{name:'技師性別'})).toHaveValue('male');
+ await expect(second.getByRole('spinbutton',{name:'顯示排序'})).toHaveValue('12');
+ await expect(second.getByRole('checkbox',{name:'腳底按摩'})).toBeChecked();
  expect(requests.map(r=>r.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
  expect(requests[1]).toEqual({action:'platform.technician.review',idToken:'synthetic',business:'shop-a',
   applicationId:'pending-row',expectedVersion:1,status:'approved',requestId:expect.any(String),roster:{name:'小江技師',gender:'female',sortOrder:0,allowedServiceIds:['service-a']}});
