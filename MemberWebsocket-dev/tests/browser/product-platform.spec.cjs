@@ -244,7 +244,7 @@ for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('A
    supabasePublishableKey:'sb_publishable_fixture'
   }}));
   await page.route('https://static.line-scdn.net/**',route=>route.fulfill({
-   contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'manager'};"
+   contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> location.pathname.endsWith('/merchant-admin-request.html') ? 'other' : 'manager'};"
   }));
   await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
    const req=route.request(),body=req.method()==='POST'?req.postDataJSON():null;
@@ -274,7 +274,15 @@ for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('A
    expect(actions).not.toContain('platform.root.merchant-operator.review');
    await requestLink.click();
    await expect(page.getByRole('heading',{name:'申請商家管理員身分'})).toBeVisible();
-   await expect(page.locator('#submitMerchantAdminRequest')).toBeVisible();
+   await expect(page.locator('#merchantAdminRequestStatus')).toContainText('等待總管理員審核');
+   await expect(page.locator('#submitMerchantAdminRequest')).toBeHidden();
+   const ownRequestCount=()=>actions.filter(action=>action==='platform.merchant-admin.request').length;
+   expect(ownRequestCount()).toBe(1);
+   await page.getByRole('button',{name:'重新整理審核狀態'}).click();
+   await expect(page.locator('#merchantAdminRequestStatus')).toContainText('等待總管理員審核');
+   expect(ownRequestCount()).toBe(2);
+   expect(legacyDenied).toEqual(['admin.bootstrap']);
+   expect(actions).not.toContain('platform.root.merchant-operator.review');
    expect(errors).toEqual([]);
    return;
   }

@@ -116,6 +116,10 @@ test('AC-RECIPIENT-004/005: separate manager request remains pending until owner
   const list=await x.call('owner',{action:'platform.merchant-admin.list'});
   assert.equal(list.status,200,JSON.stringify(list.body.error));
   assert.equal(list.body.data.admins.length,1);
+  const repeated=await x.call('manager',{action:'platform.merchant-admin.request'});
+  assert.deepEqual(repeated.body.data,pending.body.data);
+  const repeatedList=await x.call('owner',{action:'platform.merchant-admin.list'});
+  assert.deepEqual(repeatedList.body.data.admins,list.body.data.admins,'refresh must not duplicate or reset the existing request');
   assert.equal(list.body.data.admins[0].displayName,'待核准管理員');
   const approve=await x.call('owner',{action:'platform.merchant-admin.review',targetLineUserId:manager,decision:'active'});
   assert.equal(approve.status,200,JSON.stringify(approve.body.error));
@@ -210,4 +214,50 @@ test('AC-RECIPIENT-SIMPLE-009: active old recipient stays valid while a second p
   const audits=(await x.h.db.query("select count(*)::int n from platform_private.audit_events where action='ADMIN_RECIPIENT_BOUND'")).rows;
   assert.equal(audits[0].n,2,'replacement remains a second authenticated and audited transaction');
  }finally{await x.h.db.close();}
+});
+
+test('AC-OP-AUTO-001: explicit merchant application page submits once and displays confirmed waiting status',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+ const src=name=>fs.readFileSync(path.join(__dirname,'../../admin',name),'utf8');
+ const dom=new JSDOM(src('merchant-admin-request.html'),{url:'https://allowed.test/admin/merchant-admin-request.html?business=recipient-shop&liffId=2010791619-admin',runScripts:'outside-only'});
+ const calls=[];
+ try{
+  const w=dom.window;
+  w.liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=> 'synthetic-token'};
+  w.fetch=async (url,options)=>{
+   if(url==='/config.json')return Response.json({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'});
+   calls.push(JSON.parse(options.body));return Response.json({ok:true,data:{role:'notification_admin',status:'pending'}});
+  };
+  w.eval(src('merchant-admin-request.js'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[{action:'platform.merchant-admin.request',business:'recipient-shop',idToken:'synthetic-token'}]);
+  assert.match(w.document.getElementById('merchantAdminRequestStatus').textContent,/等待總管理員審核/);
+  assert.equal(w.document.getElementById('submitMerchantAdminRequest').hidden,true);
+ }finally{dom.window.close();}
+});
+
+test('AC-OP-AUTO-002: refresh result stays scoped; active operator can enter, suspended and failed requests cannot',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+ const src=name=>fs.readFileSync(path.join(__dirname,'../../admin',name),'utf8');
+ for(const [result,expected,retry,href] of [
+  [{ok:true,data:{role:'operator_admin',status:'active'}},/已有後台管理權限/,false,'/admin/?business=recipient-shop'],
+  [{ok:true,data:{role:'notification_admin',status:'active'}},/目前僅核准通知/,false,'./merchant-notification-self.html?business=recipient-shop&liffId=2010791619-admin'],
+  [{ok:true,data:{role:'operator_admin',status:'suspended'}},/權限已停用/,false,null],
+  [{ok:false,error:{message:'暫時無法送審'}},/暫時無法送審/,true,null],
+ ]){
+  const dom=new JSDOM(src('merchant-admin-request.html'),{url:'https://allowed.test/admin/merchant-admin-request.html?business=recipient-shop&liffId=2010791619-admin',runScripts:'outside-only'});
+  try {
+   const w=dom.window;
+   w.liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=> 'synthetic-token'};
+   w.fetch=async url=>url==='/config.json'
+    ?Response.json({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api'})
+    :Response.json(result,{status:result.ok?200:503});
+   w.eval(src('merchant-admin-request.js'));
+   await new Promise(resolve=>setImmediate(resolve));
+   const status=w.document.getElementById('merchantAdminRequestStatus');
+   assert.match(status.textContent,expected);
+   assert.equal(status.querySelector('a')?.getAttribute('href')??null,href);
+   assert.equal(w.document.getElementById('submitMerchantAdminRequest').hidden,!retry);
+  } finally {dom.window.close();}
+ }
 });

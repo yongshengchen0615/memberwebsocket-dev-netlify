@@ -4,9 +4,15 @@ const button=document.getElementById('submitMerchantAdminRequest'),status=docume
 const params=new URLSearchParams(location.search);
 const state=params.get('liff.state');
 if(state){const q=state.indexOf('?');const nested=new URLSearchParams(q>=0?state.slice(q+1):state.replace(/^\/?/,''));for(const[k,v]of nested)if(!params.has(k))params.set(k,v);}
+let applying=false;
 function message(v){status.textContent=v;}
+function link(text,href){
+ const a=document.createElement('a');a.textContent=text;a.href=href;
+ a.rel='noopener noreferrer';status.append(document.createTextNode(' '),a);
+}
 async function apply(){
- button.disabled=true;message('正在確認商家管理端 LINE 身分…');
+ if(applying)return;
+ applying=true;button.hidden=true;button.disabled=true;message('正在確認商家管理端 LINE 身分並送審…');
  try{
   const business=params.get('business')||'',liffId=params.get('liffId')||params.get('liffClientId')||'';
   if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business)||business.length>40||!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId))
@@ -29,16 +35,21 @@ async function apply(){
   const state=data.data?.status;
   if(state==='active'&&['operator_admin','owner'].includes(data.data?.role)){
    message('此 LINE 身分已有後台管理權限。請使用本商家管理端入口登入。');
-   const a=document.createElement('a');a.textContent='進入商家管理端';
-   a.href='/admin/?business='+encodeURIComponent(business);
-   a.rel='noopener noreferrer';status.append(document.createTextNode(' '),a);
+   link('進入商家管理端','/admin/?business='+encodeURIComponent(business));
   }else if(state==='active'){
    message('目前僅核准通知收件者權限。若需操作後台，請總管理員在「商家管理員獨立授權」逐項核准功能。');
-   const a=document.createElement('a');a.textContent='綁定個人通知收件者';
-   a.href='./merchant-notification-self.html?business='+encodeURIComponent(business)+'&liffId='+encodeURIComponent(liffId);
-   a.rel='noopener noreferrer';status.append(document.createTextNode(' '),a);
-  }else message('管理員申請已送出，請總管理員在商家管理員授權區審核。');
- }catch(e){message(e.message||'申請失敗。');button.disabled=false;}
+   link('綁定個人通知收件者','./merchant-notification-self.html?business='+encodeURIComponent(business)+'&liffId='+encodeURIComponent(liffId));
+  }else if(state==='pending'){
+   message('管理員申請已送出，等待總管理員審核。核准後重新整理此頁，即可進入商家管理端。');
+   const refresh=document.createElement('button');refresh.type='button';refresh.textContent='重新整理審核狀態';
+   refresh.addEventListener('click',()=>location.reload());status.append(document.createTextNode(' '),refresh);
+  }else if(state==='suspended'){
+   message('此商家的管理員權限已停用，請聯絡總管理員。');
+  }else throw Error('無法確認申請狀態，請重試。');
+ }catch(e){
+  message(e.message||'申請失敗。');applying=false;button.hidden=false;button.disabled=false;
+ }
 }
 button.addEventListener('click',()=>void apply());
+void apply();
 })();

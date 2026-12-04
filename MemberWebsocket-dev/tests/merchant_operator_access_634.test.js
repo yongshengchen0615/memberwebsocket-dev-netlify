@@ -73,7 +73,7 @@ test('AC-634-006: root-only endpoint and per-feature UI require admin token',()=
  assert.match(runtimeLoader,/operator-review=20261203-635-remove-1/,'merchant dynamic loader must invalidate cached operator code');
  assert.match(platformHtml,/operator-review=20261203-637-merchant-dialog-1/,'root entry must invalidate cached merchant dialog assets');
  assert.match(applyPage,/申請商家管理員身分/);
- assert.match(applyPage,/merchant-admin-request\.js\?v=20261203-634-1/);
+ assert.match(applyPage,/merchant-admin-request\.js\?v=20261204-auto-review-1/);
  assert.match(applyPage,/總管理員必須逐項核准/);
 
 });
