@@ -163,6 +163,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{proved:true,message:'通知帳號已驗證，請回管理端完成確認。'}});
       }
       if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 10_000) throw new PlatformError(401,'AUTH_REQUIRED','請使用 LINE 帳號登入。');
+      // Cached admin pages may still send this action. Retire it before any
+      // tenant lookup, provider request, or notification claim.
+      if(body.action==='platform.notifications.test' && body.purpose==='member')
+        throw new PlatformError(410,'MEMBER_NOTIFICATION_TEST_RETIRED','會員通知不再提供試發，請以會員身分使用實際功能驗證通知。');
       const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.review'].includes(body.action);
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
@@ -675,8 +679,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if (body.action === 'platform.notifications.test') {
         validateNotificationRoute({...body,mode:'inherit'});
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion)) throw new PlatformError(400,'INVALID_REQUEST_ID','操作識別碼或資料版本不正確。');
-        const workspace=body.purpose!=='member'?await mine():body.business===undefined
-          ?await enforceOwnerSetting(await mine(),'memberLineSettings'):await settingWorkspace('memberLineSettings');
+        const workspace=await mine();
         const current=workspace.tenant;
         if (workspace.application?.status!=='approved'||!current?.capabilities.dataPlaneVerified) throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         if (current.features?.[body.feature]!==true) throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
@@ -709,13 +712,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const credentials=await openCredentials(custom?current.id+':'+body.feature+':notify:'+body.purpose:secret.scope==='module'?current.id+':'+body.feature:current.id,secret.envelope,await encryptionKey());
         const channel=custom?route.channelId:(current.moduleLine?.[body.feature]?.line||current.line)?.messagingChannelId;
         await verifyNotificationToken(credentials.channelAccessToken,channel,fetchImpl);
-        if(body.purpose==='member'){
-          // LINE token verification above is external. Recheck grants and the
-          // route version after it, before pushing any actual test message.
-          const recheck=await merchantWrite('platform_notification_test',args,workspace);
-          if(recheck.error)throw databaseError(recheck.error);
-          if(recheck.data?.state==='accepted')return json({ok:true,data:recheck.data});
-        }
         let remote;
         try { remote=await fetchImpl('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(8000),
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+credentials.channelAccessToken,'X-Line-Retry-Key':body.requestId},

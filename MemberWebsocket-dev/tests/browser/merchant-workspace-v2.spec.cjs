@@ -109,7 +109,7 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   const owner=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
   const permissionGroup=card=>card.getByRole('group',{name:'此管理員獨立功能權限'});
   const settings=card=>permissionGroup(card).getByRole('group',{name:'設定權限'});
-  const line=card=>settings(card).getByLabel('會員端 LINE 設定與測試');
+  const line=card=>settings(card).getByLabel('會員端 LINE 設定');
   const title=card=>settings(card).getByLabel('用戶端網頁抬頭');
   await operator.locator('summary').click();
   await expect(line(operator)).toBeChecked();await expect(title(operator)).not.toBeChecked();
