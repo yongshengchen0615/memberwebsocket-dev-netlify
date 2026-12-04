@@ -21,6 +21,7 @@ async function setup(page,{denied=false,empty=false,stored,blockedStorage=false}
   const input=route.request().postDataJSON();calls.push(input.action);
   if(denied)return route.fulfill({status:403,json:{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED',message:'denied'}}});
   const data=input.action==='platform.admin-login.public'?{adminLiffId:'2010791619-admin',version:1}
+  :input.action==='platform.root.default-frontdesk.get'?{enabled:false}
   :input.action==='platform.bootstrap'?{features,profile:{displayName:'Root'},applications:[],tenants:empty?[]:[{
    id:'tenant-1',version:1,name:'測試商家・總管理員亮暗色驗收',slug:'theme-fixture',status:'active',ownerLineUserId:'synthetic-owner',features:{membership:true,booking:true},createdAt:'2026-01-01T00:00:00Z',expiresAt:'2026-01-02T00:00:00Z',expired:true,onboarding:{adminReady:true}
   }]}:{qualifications:[{id:'qualification-1',version:1,status:'pending',displayName:'待審管理員',applicantLineUserId:'synthetic-applicant'}]};
@@ -102,10 +103,10 @@ for(const width of [390,1280])test('AC-001/002/003 platform theme, cards and dia
  // still must never trigger any approval, suspension or removal mutation.
  const allowedRootReads=new Set([
   'platform.bootstrap','platform.qualification.list','platform.root.admin-line.assignments',
-  'platform.root.merchant-operator.list','platform.admin-login.public'
+  'platform.root.merchant-operator.list','platform.admin-login.public','platform.root.default-frontdesk.get'
  ]);
  expect(h.calls).toContain('platform.root.merchant-operator.list');
- expect(h.calls.every(action=>allowedRootReads.has(action))).toBe(true);
+ expect(h.calls.filter(action=>!allowedRootReads.has(action))).toEqual([]);
  expect(h.errors).toEqual([]);
 });
 test('AC-001 follows device changes and rejects invalid stored preferences',async({page})=>{
