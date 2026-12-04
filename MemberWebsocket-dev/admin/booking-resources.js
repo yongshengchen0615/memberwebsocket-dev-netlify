@@ -78,13 +78,7 @@
     observeBookingPanel();
     window.addEventListener('member-admin:features-updated', () => {
       if (!bookingGranted()) {
-        state.data = null;
-        state.applicants = [];
-        state.applicantsScope = '';
-        state.rosterAttempt = null;
-        closeTechnicianModal(true);
-        state.serviceCatalogRevision += 1;
-        updateTechnicianServiceCatalog([]);
+        clearRevokedTechnicianData();
         return;
       }
       if (state.idToken && !state.loading) void refresh(false);
@@ -844,7 +838,24 @@
     window.requestAnimationFrame(() => document.getElementById(ids.technicianName)?.focus());
   }
 
-  document.addEventListener('business-access-revoked',event=>{if(event.target.id===ids.technicianModal)closeTechnicianModal(true);});
+  function clearRevokedTechnicianData() {
+    state.data = null;
+    state.applicants = [];
+    state.applicantsScope = '';
+    state.rosterAttempt = null;
+    state.serviceCatalogRevision += 1;
+    state.serviceCatalog = [];
+    document.getElementById(ids.technicianForm)?.reset();
+    document.getElementById(ids.applicant)?.replaceChildren();
+    renderTechnicianServiceChoices([]);
+    renderPrimaryOptions();
+    renderTechnicians();
+    closeTechnicianModal(true);
+  }
+
+  document.addEventListener('business-access-revoked', event => {
+    if (event.target.id === ids.technicianModal) clearRevokedTechnicianData();
+  });
 
   function closeTechnicianModal(force = false) {
     if (!force && state.savingTechnician) return;

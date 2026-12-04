@@ -206,8 +206,12 @@ begin
   status_value:=p_body->>'status';
   if status_value is null or status_value not in ('approved','rejected','suspended') then
    raise exception 'PLATFORM_INVALID_INPUT';end if;
+  -- An administrator can restore a manually suspended applicant only
+  -- while their OA proof belongs to the current route. Keep the original
+  -- suspension cutoff below: reinstatement never revives a stale token.
   if status_value='approved' and (s.proof_channel_id is distinct from cfg->>'messagingChannelId'
-    or s.proof_revision is distinct from (cfg->>'identityRevision')::integer or s.status not in ('pending','approved')) then raise exception 'TECHNICIAN_OA_REQUIRED';end if;
+    or s.proof_revision is distinct from (cfg->>'identityRevision')::integer
+    or s.status not in ('pending','approved','suspended')) then raise exception 'TECHNICIAN_OA_REQUIRED';end if;
   tech_id:=s.technician_id;
   if s.status is distinct from status_value or s.technician_id is distinct from tech_id then
    if p_body->'expectedVersion' is distinct from to_jsonb(s.version) then raise exception 'PLATFORM_CONFLICT';end if;

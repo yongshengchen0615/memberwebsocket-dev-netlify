@@ -156,15 +156,35 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await self('schedule.save',{workStartTime:'10:00',workEndTime:'20:00'},replacement)).schedule.workStartTime,'10:00');
   assert.equal((await h.db.query(`select is_active from ${t.runtime_schema}.booking_technicians where id=$1`,[tech.technicianId])).rows[0].is_active,false);
   const afterPair=(await admin('get')).applications.find(x=>x.id===b.id);
-  await admin('review',{applicationId:b.id,expectedVersion:afterPair.version,status:'suspended'});
+  const priorCredential=new Date().toISOString();
+  assert.equal((await self('bootstrap',{},replacement,undefined,t.id,priorCredential)).application.linked,true);
+  const suspended=await admin('review',{applicationId:b.id,expectedVersion:afterPair.version,status:'suspended'});
+  const suspendedRow=suspended.applications.find(x=>x.id===b.id);
+  assert.equal(suspendedRow.status,'suspended');
   await self('vacation.add',{startDate:later,endDate:later},replacement,'TECHNICIAN_LINK_REQUIRED');
   assert.equal((await self('bootstrap',{},replacement)).application.canReapply,false);
+  await self('apply',{displayName:'技師乙',oaVerified:true,
+   verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:2},replacement,'TECHNICIAN_REVIEW_REQUIRED');
+  const reinstate={applicationId:b.id,expectedVersion:suspendedRow.version,status:'approved'};
+  await admin('review',reinstate,replacement,t.id,'BUSINESS_FORBIDDEN');
+  const reinstated=await admin('review',reinstate);
+  const reinstatedRow=reinstated.applications.find(x=>x.id===b.id);
+  assert.equal(reinstatedRow.status,'approved');
+  assert.equal(reinstatedRow.technicianId,tech.technicianId);
+  assert.equal(reinstated.notification.recipientId,replacement);
+  assert.equal((await admin('review',reinstate)).notification,undefined,'retry never sends another notification');
+  await self('bootstrap',{},replacement,'TECHNICIAN_REAUTH_REQUIRED',t.id,priorCredential);
+  assert.equal((await self('bootstrap',{},replacement)).application.linked,true);
+  await admin('review',{applicationId:b.id,expectedVersion:reinstatedRow.version,status:'suspended'});
   const oldIssued=new Date().toISOString();
   await admin('settings.save',{expectedVersion:2,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
   assert.equal(await creds(2),null);
   await self('bootstrap',{},worker,'TECHNICIAN_REAUTH_REQUIRED',t.id,oldIssued);
   assert.equal((await self('bootstrap')).application.canReapply,true);
   assert.equal((await self('bootstrap',{},replacement)).application.canReapply,false);
+  const invalidProof=(await admin('get')).applications.find(x=>x.id===b.id);
+  await admin('review',{applicationId:b.id,expectedVersion:invalidProof.version,status:'approved'},
+   owner,t.id,'TECHNICIAN_OA_REQUIRED');
   const renewed={displayName:'技師甲',oaVerified:true,verifiedMessagingChannelId:'2010777777',verifiedConfigRevision:3};
   assert.equal((await self('apply',renewed)).application.status,'pending');
   await self('apply',renewed,replacement,'TECHNICIAN_REVIEW_REQUIRED');

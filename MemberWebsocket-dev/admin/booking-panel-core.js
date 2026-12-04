@@ -487,6 +487,7 @@
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
     document.querySelectorAll('[data-booking-filter]').forEach((button) => button.addEventListener('click', () => setFilter(button.dataset.bookingFilter || 'pending')));
     window.addEventListener('beforeunload', teardownRealtime);
+    window.addEventListener('beforeunload', clearCatalogPriceRefresh);
     window.addEventListener('beforeunload', (event) => {
       if (!typeOrderChanged()) return;
       event.preventDefault();
@@ -741,6 +742,26 @@
     return technicianPanelVisible() ? refreshTechnicianCatalog() : refreshAll(showSuccess);
   }
 
+  function clearCatalogPriceRefresh() {
+    window.clearTimeout(state.priceRefreshTimer);
+    state.priceRefreshTimer = null;
+  }
+
+  function scheduleCatalogPriceRefresh(catalog, services) {
+    clearCatalogPriceRefresh();
+    if (state.config?.pricePublishing !== true) return;
+    const times = services.map(service => Date.parse(service.nextPriceAt || '')).filter(Number.isFinite);
+    if (!times.length) return;
+    const scope = window.BusinessContext?.generation;
+    const delay = Math.max(1000, Math.min(2147483647, Math.min(...times) - (Date.parse(catalog.serverNow || '') || Date.now()) + 150));
+    // timer-policy: deadline; reason=read new catalog prices at the earliest server activation time; cleanup=next catalog, revoked grant or page unload; test=booking_item_price_publishing.test.js
+    state.priceRefreshTimer = window.setTimeout(() => {
+      state.priceRefreshTimer = null;
+      if (scope !== window.BusinessContext?.generation || window.BusinessWorkspace?.allows('booking') === false) return;
+      if (technicianPanelVisible() || !els.bookingPanel?.classList.contains('hidden')) return refreshCatalogOrBooking(false);
+    }, delay);
+  }
+
   async function refreshTechnicianCatalog() {
     if (!technicianPanelVisible() || window.BusinessWorkspace?.allows('booking') === false) return false;
     const revision = ++state.catalogRevision;
@@ -758,6 +779,7 @@
       const next = catalogProjection(catalog);
       const changed = firstCatalog || JSON.stringify(state.catalog) !== JSON.stringify(next);
       state.catalog = next;
+      scheduleCatalogPriceRefresh(catalog, next.services);
       state.selected = new Set([...state.selected].filter(id => next.services.some(service => service.serviceId === id)));
       syncTypeRewardCards();
       if (changed) {
@@ -841,11 +863,7 @@
       window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
       state.catalog = nextCatalog;
       syncTypeRewardCards();
-      window.clearTimeout(state.priceRefreshTimer);
-      if (state.config?.pricePublishing === true) {
-        const times = nextCatalog.services.map(service => Date.parse(service.nextPriceAt || '')).filter(Number.isFinite);
-        if (times.length) state.priceRefreshTimer = window.setTimeout(() => refreshAll(false), Math.max(1000, Math.min(2147483647, Math.min(...times) - (Date.parse(catalog.serverNow || '') || Date.now()) + 150)));
-      }
+      if (acceptCatalog) scheduleCatalogPriceRefresh(catalog, nextCatalog.services);
 
       state.selected = nextSelected;
       if (catalogChanged) {
@@ -1464,6 +1482,7 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    if (window.BusinessWorkspace?.allows('booking') === false) clearCatalogPriceRefresh();
     if (technicianPanelVisible() && window.BusinessWorkspace?.allows('booking') !== false) void refreshTechnicianCatalog();
     const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
     const wasAllowed = state.previousPointsGrant;
