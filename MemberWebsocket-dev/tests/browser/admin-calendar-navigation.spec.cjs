@@ -169,8 +169,9 @@ test('AC-TECH-CAL: booking calendar displays all leave names read-only, with ind
   await page.setViewportSize({width:390,height:844});
   await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
   const reads=[];
-  let releaseOld, confirmOld;
+  let releaseOld, confirmOld, releaseClosed;
   const old=new Promise(resolve=>{releaseOld=resolve;});
+  const closed=new Promise(resolve=>{releaseClosed=resolve;});
   const oldServed=new Promise(resolve=>{confirmOld=resolve;});
   await page.route(host.base+'/fixture.js',async route=>{
     const response=await route.fetch();
@@ -195,6 +196,8 @@ test('AC-TECH-CAL: booking calendar displays all leave names read-only, with ind
     expect(data.startDate).toBe('2026-12-27');
     expect(data.endDate).toBe('2027-02-06');
     if(reads.length===2)return route.fulfill({status:503,json:{ok:false,error:{message:'暫時無法載入'}}});
+    if(reads.length===4)await closed;
+    if(reads.length===6)return route.fulfill({status:403,json:{ok:false,error:{code:'BUSINESS_FORBIDDEN',message:'無法確認授權'}}});
     return route.fulfill({json:{ok:true,data:{technicianLeaves:[
       {technicianId:'t-1',displayName:'小林',startDate:'2027-01-02',endDate:'2027-01-03',reason:'不得顯示的休假原因'},
       {technicianId:'t-1',displayName:'小林',startDate:'2027-01-02',endDate:'2027-01-02'},
@@ -221,8 +224,18 @@ test('AC-TECH-CAL: booking calendar displays all leave names read-only, with ind
     await expect(workspace).not.toContainText('不得顯示的休假原因');
     await expect(workspace).not.toContainText('舊月份技師');
     await expect(page.locator('#calendarEditorModal')).toBeHidden();
+    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
+    await expect.poll(()=>reads.length).toBe(4);
     await page.locator('#calendarTab').click();
     await expect(page.locator('#adminCalendarGrid')).not.toContainText('技師休假');
-    expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27']);
-  } finally { releaseOld(); }
+    const closedResponse=page.waitForResponse(response=>response.request().postDataJSON()?.action==='admin.booking.technician-leave.calendar');
+    releaseClosed();await (await closedResponse).finished();
+    await page.locator('#bookingTab').click();
+    await expect.poll(()=>reads.length).toBe(5);
+    await expect(names).toHaveText(['小林','小美','小陳']);
+    await page.locator('#bookingCalendarTechnicianLeaveRefresh').click();
+    await expect(page.locator('#bookingCalendarTechnicianLeaveStatus')).toContainText('技師休假無法載入');
+    await expect(names).toHaveCount(0);
+    expect(reads).toEqual(['2026-11-29','2026-12-27','2026-12-27','2026-12-27','2026-12-27','2026-12-27']);
+  } finally { releaseOld(); releaseClosed(); }
 });

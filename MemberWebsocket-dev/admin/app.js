@@ -2970,8 +2970,11 @@
     const current = () => bookingCalendarLeave === stateRequest && state.idToken === token && state.config?.business === business &&
       generation === window.BusinessContext?.generation && window.BusinessWorkspace?.allows?.('booking') !== false &&
       !panel.hidden && !panel.classList.contains('hidden');
+    const discardObsolete = () => {
+      if (bookingCalendarLeave === stateRequest) bookingCalendarLeave = null;
+    };
     void loader({ business, startDate, endDate }).then(data => {
-      if (!current()) return;
+      if (!current()) { discardObsolete(); return; }
       const rows = Array.isArray(data?.technicianLeaves) ? data.technicianLeaves : [];
       const valid = window.MemberAdminCalendarScopes.validIsoDate;
       stateRequest.rows = rows.filter(row => row?.technicianId && row.displayName &&
@@ -2982,10 +2985,14 @@
         }));
       stateRequest.status = 'ready';
       renderBookingOverviewCalendar();
-    }).catch(() => {
-      if (!current()) return;
+    }).catch(error => {
+      if (!current()) { discardObsolete(); return; }
       stateRequest.status = 'error';
-      updateStatus(stateRequest);
+      const denied = ['ADMIN_REQUIRED', 'BUSINESS_FORBIDDEN', 'FEATURE_DISABLED', 'TENANT_EXPIRED', 'TENANT_SUSPENDED', 'TENANT_REAUTH_REQUIRED', 'AUTH_REQUIRED', 'AUTH_INVALID'];
+      if (denied.includes(error?.code)) {
+        stateRequest.rows = [];
+        renderBookingOverviewCalendar();
+      } else updateStatus(stateRequest);
     });
     return stateRequest.rows;
   }
