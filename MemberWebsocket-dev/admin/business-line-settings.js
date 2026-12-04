@@ -23,6 +23,7 @@
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
   let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
   const views = new Map();
+  let ownerFeatureFence = null;
   const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
   const navNode = () => adapter ? adapter.root.querySelector('[data-line-feature-nav]') : find('businessLineFeatureNav');
@@ -56,24 +57,36 @@
     }
     link.href='/admin/?'+new URLSearchParams({settings:'shared',merchant:business});
   }
-  function clear({preserveAdminNotice=false}={}) {
-    generation++;
+  function ownerFeatures(scope,version,snapshot) {
+    // This is tenant feature state, not the personal settings ACL. Hiding
+    // the editor must never erase a known module revocation.
+    if(!ownerFeatureFence||ownerFeatureFence.scope!==scope||version>ownerFeatureFence.version){
+      ownerFeatureFence={scope,version,features:{...snapshot}};
+    }else if(version===ownerFeatureFence.version){
+      ownerFeatureFence.features=Object.fromEntries(Object.entries(ownerFeatureFence.features)
+        .map(([key,value])=>[key,value===true&&snapshot[key]===true]));
+    }
+    return {...ownerFeatureFence.features};
+  }
+  function clear({preserveAdminNotice=false,preserveLookup=false}={}) {
+    generation++;settingsApproved=false;
     if(!preserveAdminNotice)syncAdminNoticeShortcut('',false);
     if(!adapter && tenant?.slug)window.BusinessWorkspace?.setLineSettingsAccess?.(tenant.slug,false);
-    settingsApproved=false;delegated=false;
     for(const view of views.values())discard(view);views.clear();
     if(!preserveAdminNotice){
       window.MerchantNotificationRecipients?.clear?.();
       document.querySelectorAll('[data-merchant-shared-shortcut],[data-merchant-admin-self-notice]').forEach(n=>n.remove());
     }
     if(shared){for(const input of shared.form.querySelectorAll('input'))input.value='';shared.pending=null;shared.section.remove();shared=null;}
-    navNode()?.replaceChildren();tenant=null;grants={};activeFeature=null;navSignature='';saving=false;loading=false;adapter=null;
+    navNode()?.replaceChildren();grants={};activeFeature=null;navSignature='';saving=false;loading=false;
+    if(!preserveLookup){tenant=null;adapter=null;delegated=false;ownerFeatureFence=null;}
   }
   function revoke(error) {
     if(!revokedCodes.has(error.code))return false;
     const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
     const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();
-    clear({preserveAdminNotice:['MERCHANT_SETTING_FORBIDDEN','FEATURE_DISABLED'].includes(error.code)});
+    const settingOnly=['MERCHANT_SETTING_FORBIDDEN','FEATURE_DISABLED'].includes(error.code);
+    clear({preserveAdminNotice:settingOnly,preserveLookup:settingOnly});
     const message=error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。';
     if(status){status.textContent=message;return true;}
     const alert=node('p',message);alert.setAttribute('role','alert');target?.append(alert);return true;
@@ -81,11 +94,12 @@
   function mount(options) {
     if(!options?.root || typeof options.request!=='function' || !options.data?.tenant)throw Error('LINE 設定缺少商家內容。');
     const next=options.data.tenant;
-    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug || Object.keys(grants).some(key=>grants[key]===true&&next.features?.[key]!==true))
+    if(adapter?.root!==options.root || tenant?.id!==next.id || tenant?.slug!==next.slug)
       clear({preserveAdminNotice:Boolean(options.centralizedSharedSettings)});
     adapter={...options,business:next.slug};
     settingsApproved=next.settingsPermissions?.memberLineSettings!==false;
-    grants=settingsApproved?{...next.features}:{};tenant=next;
+    const available=ownerFeatures(next.slug,Number(next.version),next.features||{});
+    grants=settingsApproved?available:{};tenant=next;
     if(next.status==='suspended'||next.expired){revoke({code:'BUSINESS_FORBIDDEN',message:'此商家的 LINE 設定權限尚未開放。'});return;}
     const created=render();for(const view of views.values())if(!created.has(view))update(view);lock();
   }
@@ -666,18 +680,12 @@
       const result = await request('platform.settings.access');
       if (!result.tenant || result.tenant.slug !== business || result.tenant.status!=='active' || result.tenant.expired)
         throw Object.assign(Error('此商家的 LINE 設定權限尚未開放。'),{code:'BUSINESS_FORBIDDEN'});
-      const wasOwner=Boolean(tenant)&&settingsApproved&&!delegated;
       const priorVersion=Number(tenant?.version),serverVersion=Number(result.tenant.version);
-      const newer=Number.isSafeInteger(serverVersion)&&serverVersion>priorVersion;
       settingsApproved=result.permissions?.memberLineSettings===true;
-      delegated=result.owner===false;
-      const enabled=settingsApproved?{...result.tenant.features}:{};
-      // An owner’s known tenant feature revocation must not be undone by an
-      // older settings response. The delegated role has its own independent
-      // ACL; never intersect it with the operator’s operational subset.
-      grants=wasOwner&&!delegated&&!newer
-        ?Object.fromEntries(Object.entries(enabled).map(([key,value])=>[key,value===true&&grants[key]===true]))
-        :enabled;
+      delegated=result.owner!==true;
+      if(delegated)ownerFeatureFence=null;
+      grants=!settingsApproved?{}:delegated?{...result.tenant.features}
+        :ownerFeatures(business,serverVersion,result.tenant.features||{});
       tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
       if(!adapter){
         window.BusinessWorkspace?.setLineSettingsAccess?.(business,
@@ -715,10 +723,9 @@
     // features: apply revocations immediately, but never grant from this path.
     if(!tenant&&!adapter)return load();
     const scope=data.business?.slug||window.MemberAdminSession?.get()?.config.business;
-    if(!adapter&&!delegated&&settingsApproved&&scope===tenant?.slug&&data.features){
-      const tightened=Object.fromEntries(Object.entries(grants)
-        .map(([key,value])=>[key,value===true&&data.features[key]===true]));
-      if(JSON.stringify(tightened)!==JSON.stringify(grants)){
+    if(!adapter&&!delegated&&scope===tenant?.slug&&data.features){
+      const tightened=ownerFeatures(scope,Number(tenant.version),data.features);
+      if(settingsApproved&&JSON.stringify(tightened)!==JSON.stringify(grants)){
         grants=tightened;render();
         window.BusinessWorkspace?.setLineSettingsAccess?.(scope,Object.keys(modules).some(key=>grants[key]===true));
       }
