@@ -347,7 +347,7 @@
         })) },
       }));
       if (!loadDayHistory()) renderBookings();
-      window.dispatchEvent(new Event('booking:record-data-changed'));
+      window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       applySelectionConstraints(false);
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       if (selectedItems().length && els.bookingDate.value) {
@@ -1577,7 +1577,7 @@
       if (state.data?.historyMode === 'by-date') state.historyRequest = null;
       state.data.bookings = [result.booking, ...(state.data.bookings || []).filter(item => item.bookingId !== result.booking.bookingId)];
       renderBookings();
-      window.dispatchEvent(new Event('booking:record-data-changed'));
+      window.dispatchEvent(new CustomEvent('booking:record-data-changed'));
       const message = result.directCancelled === true
         ? '預約已取消，原時段已釋出；取消通知將依商家櫃檯設定發送。'
         : '已送出取消申請，等待管理端確認；確認前原預約時段仍會保留。';
