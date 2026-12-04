@@ -206,3 +206,66 @@ test('AC-007: admin reassignment and changed services cannot bypass member gende
   }
  }finally{await h.db.close();}
 });
+
+test('AC-ITEM-GENDER: rollout backfills each item once and isolates explicit overrides',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+ const h=await setup();
+ try{
+  const old=read('20261201103000_booking_service_type_gender_and_technician_eligibility.sql');
+  const source=/EXECUTE format\(\$fn\$\s+(CREATE OR REPLACE FUNCTION %1\$I\.validate_group_booking_eligibility[\s\S]*?)\s+\$fn\$,v_schema\);/.exec(old)?.[1];
+  assert.ok(source);
+  // Install the actual policy body; this fixture predates the original V2 guard insertion.
+  for(const schema of ['public',h.s]){
+   await h.db.exec(`alter table ${schema}.booking_service_types add column female_requires_female_technician boolean not null default false;
+    alter table ${schema}.booking_technicians add column gender text not null default 'unspecified';
+    alter table ${schema}.booking_technicians add column allowed_service_ids uuid[];
+    alter table ${schema}.booking_participants add column gender text;`);
+   await h.db.exec(source.replaceAll('%1$I',schema).replaceAll('%%rowtype','%rowtype')
+     .replace('v_tech_id IS NULL OR v_tech.gender','v_tech_id IS NOT NULL AND v_tech.gender'));
+  }
+  await h.db.exec(read('20261201114500_booking_admin_gender_eligibility_reassignment.sql'));
+  await h.db.exec(read('20261029194400_admin_phone_overlapping_booking.sql'));
+  await h.db.exec(read('20261118122150_frontdesk_booking_access.sql').split('-- Keep credentials')[0]);
+  await h.db.exec(read('20261120224500_frontdesk_phone_pending.sql').split('create or replace function platform_private.frontdesk_phone_catalog')[0]);
+  await h.db.query('select platform_private.install_frontdesk_phone($1)',[h.s]);
+  await h.db.exec(`update platform_private.business_templates set snapshot=jsonb_set(snapshot,'{functions}',
+    snapshot->'functions'||jsonb_build_array(jsonb_build_object('name','validate_group_booking_eligibility',
+    'identityArgs','p_participants jsonb','definition',pg_get_functiondef('public.validate_group_booking_eligibility(jsonb)'::regprocedure))))
+    where version='business-v1-20261019'`);
+  await h.q("update S.booking_service_types set female_requires_female_technician=true where name='QA'");
+  const other=(await h.q("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by) values('QA Same category',30,100,'QA',$1) returning id",[owner]))[0].id;
+  const booking=await h.make(),before=await h.state(booking);
+  await h.db.exec(read('20261204180000_booking_item_female_technician_policy.sql'));
+  assert.equal(String((await h.state(booking)).updated_at),String(before.updated_at),'migration does not rewrite bookings');
+  const flag=async id=>(await h.q('select female_requires_female_technician from S.booking_services where id=$1',[id]))[0].female_requires_female_technician;
+  assert.equal(await flag(h.svc),true);
+  assert.equal(await flag(other),true);
+  const male=(await h.q("insert into S.booking_technicians(name,gender,created_by)values('male','male',$1)returning id",[owner]))[0].id;
+  const check=(serviceId,technicianId=male,gender='female')=>h.q('select S.validate_group_booking_eligibility($1)',[[{gender,technicianId,items:[{serviceId}]}]]);
+  await assert.rejects(check(h.svc),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  await assert.rejects(check(other),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  await check(h.svc,null);
+  await check(h.svc,male,'male');
+  const edit={op:'update',serviceId:other,title:'QA Same category',serviceType:'QA',durationMinutes:30,priceAmount:100,isActive:true};
+  await h.q('select S.apply_booking_service_batch($1,$2)',[[edit],owner]);
+  assert.equal(await flag(other),true,'old edit leaves the migrated rule intact');
+  await h.q('select S.apply_booking_service_batch($1,$2)',[[{...edit,femaleRequiresFemaleTechnician:false}],owner]);
+  await check(other);
+  await assert.rejects(check(h.svc),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  await h.q("update S.booking_service_types set female_requires_female_technician=false where name='QA'");
+  await assert.rejects(check(h.svc),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  const newPhone=(await h.q("select (S.admin_create_phone_booking_request($1,$2,current_date+4,'10:00','陳','ms','0912345678',$3,'')).id",
+    ['PHONE-'+crypto.randomUUID(),owner,[{serviceId:h.svc,quantity:1}]]))[0].id;
+  assert.equal((await h.q('select gender from S.booking_participants where booking_id=$1',[newPhone]))[0].gender,'female');
+  const assignment=()=>h.q('select S.validate_stored_booking_eligibility($1,$2)',[newPhone,[{position:1,technicianId:male}]]);
+  await assert.rejects(assignment(),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  await h.q('update S.booking_participants set gender=null where booking_id=$1',[newPhone]);
+  await assert.rejects(assignment(),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/,'older phone uses recorded salutation');
+  const fresh=await h.approve('U'+'8'.repeat(32),'new-catalog-policy');
+  const columns=(await h.db.query("select is_nullable,column_default from information_schema.columns where table_schema=$1 and table_name='booking_services' and column_name='female_requires_female_technician'",[fresh.runtime_schema])).rows;
+  assert.deepEqual(columns,[{is_nullable:'NO',column_default:'false'}]);
+  const definition=(await h.db.query('select pg_get_functiondef($1::regprocedure) body',[fresh.runtime_schema+'.validate_group_booking_eligibility(jsonb)'])).rows[0].body;
+  assert.match(definition,/v_service\.female_requires_female_technician/);
+ }finally{await h.db.close();}
+});

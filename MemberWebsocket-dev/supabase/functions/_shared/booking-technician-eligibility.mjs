@@ -3,8 +3,8 @@
 // never inferred from a service title such as "油壓".
 // Null allowed_service_ids retains the legacy unrestricted technician policy.
 export function requiresFemaleTechnicianForFemaleClient(service) {
-  return service?.female_requires_female_technician === true
-    || service?.femaleRequiresFemaleTechnician === true;
+  return typeof service?.female_requires_female_technician === 'boolean'
+    ? service.female_requires_female_technician : service?.femaleRequiresFemaleTechnician === true;
 }
 
 export function bookingTechnicianViolation(participant, technician, services) {
@@ -15,7 +15,7 @@ export function bookingTechnicianViolation(participant, technician, services) {
   const rows = Array.isArray(services) ? services : [];
   const hasGenderRule = rows.some(requiresFemaleTechnicianForFemaleClient);
   if (hasGenderRule && !gender) {
-    return { code: 'BOOKING_PARTICIPANT_GENDER_REQUIRED', message: '此項目類型有性別服務限制，請先選擇預約人性別。' };
+    return { code: 'BOOKING_PARTICIPANT_GENDER_REQUIRED', message: '此預約項目有性別服務限制，請先選擇預約人性別。' };
   }
   const technicianId = participant?.technicianId || null;
   if (technicianId && !technician) {
@@ -30,7 +30,7 @@ export function bookingTechnicianViolation(participant, technician, services) {
   // An unassigned technician is an onsite female-service request. A specifically
   // selected technician must still be female (checked again by the DB guard).
   if (gender === 'female' && hasGenderRule && technician && technician.gender !== 'female') {
-    return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此類型的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
+    return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此項目的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
   }
   return null;
 }

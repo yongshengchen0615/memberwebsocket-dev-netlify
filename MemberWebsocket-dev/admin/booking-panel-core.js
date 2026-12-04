@@ -1181,7 +1181,7 @@
       row.style.cursor = 'default';
       const content = document.createElement('span');
       const title = document.createElement('strong'); title.textContent = type.name;
-      const small = document.createElement('small'); small.textContent = [type.femaleRequiresFemaleTechnician ? '女性顧客限女性技師' : '不限技師性別', type.rewardMinutesPerPoint && type.rewardPointCardId ? `完成服務每 ${type.rewardMinutesPerPoint} 分鐘 → ${type.rewardPointCardTitle || '指定集點卡'} +1 點` : '未設定完成服務自動集點'].join(' · ');
+      const small = document.createElement('small'); small.textContent = [type.rewardMinutesPerPoint && type.rewardPointCardId ? `完成服務每 ${type.rewardMinutesPerPoint} 分鐘 → ${type.rewardPointCardTitle || '指定集點卡'} +1 點` : '未設定完成服務自動集點'].join(' · ');
       content.append(title, small);
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
       actions.classList.add('booking-admin-type-actions');
@@ -1343,7 +1343,7 @@
       check.addEventListener('change', () => { check.checked ? state.selected.add(service.serviceId) : state.selected.delete(service.serviceId); updateBatchButtons(); });
       const text = document.createElement('span');
       const title = document.createElement('strong'); title.textContent = service.title;
-      const meta = document.createElement('small'); meta.textContent = `類型 ${service.serviceType || '未設定'} · ${service.durationMinutes} 分鐘 · ${formatMoney(service.priceAmount)} · ${service.requiresCompanionService ? '加購／需搭配一般項目 · ' : ''}${service.isActive ? '開放' : '停用'}`;
+      const meta = document.createElement('small'); meta.textContent = `類型 ${service.serviceType || '未設定'} · ${service.durationMinutes} 分鐘 · ${formatMoney(service.priceAmount)} · ${service.femaleRequiresFemaleTechnician ? ' · 女性顧客限女性技師' : ''}${service.requiresCompanionService ? '加購／需搭配一般項目 · ' : ''}${service.isActive ? '開放' : '停用'}`;
       text.append(title, meta);
       if (service.nextPriceAt && state.config?.pricePublishing === true) {
         const upcoming = document.createElement('small');
@@ -1526,7 +1526,6 @@
     const cardOptions = ['<option value="">請選擇集點卡</option>', ...cards.map((card) => `<option value="${escapeAttr(card.id)}">${escapeHtml(card.title || card.cardId || '集點卡')}</option>`)].join('');
     els.bookingAdminCrudModalBody.innerHTML = `<form class="booking-admin-form">
       <label>項目類型名稱<input data-type-name maxlength="80" required></label>
-       <label class="booking-admin-toggle"><input data-type-female-tech-required type="checkbox"><span><strong>女性顧客限定女性技師服務</strong><small>此類型下所有預約項目均套用。女性預約人只能選擇可服務的女性技師，男性預約人不受性別限制。</small></span></label>
       <label class="booking-admin-toggle"><input data-type-reward-enabled type="checkbox"><span><strong>完成服務自動集點</strong><small>管理員確認服務完成後，依此類型實際服務分鐘自動加點；店內服務時間不計入。</small></span></label>
       <div data-type-reward-fields style="display:grid;gap:12px">
         <label>每多少服務分鐘獲得 1 點<input data-type-reward-minutes type="number" min="1" max="10080" step="1" placeholder="例如：60"></label>
@@ -1543,7 +1542,6 @@
     const minutesInput = form.querySelector('[data-type-reward-minutes]');
     const cardSelect = form.querySelector('[data-type-reward-card]');
     input.value = type?.name || '';
-     form.querySelector('[data-type-female-tech-required]').checked = type?.femaleRequiresFemaleTechnician === true;
     minutesInput.value = type?.rewardMinutesPerPoint ? String(type.rewardMinutesPerPoint) : '';
     cardSelect.value = type?.rewardPointCardId || '';
     enabled.checked = Boolean(type?.rewardMinutesPerPoint && type?.rewardPointCardId);
@@ -1585,7 +1583,7 @@
       }
       // Omit the optional rule on unrelated edits while points is disabled;
       // the server preserves the existing rule instead of silently clearing it.
-      const payload = { name, femaleRequiresFemaleTechnician: form.querySelector('[data-type-female-tech-required]').checked, ...(pointsAllowed?{rewardMinutesPerPoint,rewardPointCardId}:{}) };
+      const payload = { name, ...(pointsAllowed?{rewardMinutesPerPoint,rewardPointCardId}:{}) };
       if (type) payload.typeId = type.id;
       await runModalAction(async () => manageRequest(type ? 'admin.booking.type.update' : 'admin.booking.type.create', payload, true));
     });
@@ -1599,7 +1597,7 @@
 
   function serviceFormHtml(service = {}) {
     const options = ['<option value="">請選擇項目類型</option>', ...(state.catalog.serviceTypes || []).map((type) => `<option value="${escapeAttr(type.name)}">${escapeHtml(type.name)}</option>`)].join('');
-    return `<label>預約項目名稱<input data-field="title" maxlength="100" required value="${escapeAttr(service.title || '')}"></label><label>項目類型<select data-field="serviceType" required>${options}</select></label><label>服務時間（分鐘）<input data-field="durationMinutes" type="number" min="1" max="720" step="1" required value="${Number(service.durationMinutes || 30)}"></label><label>價格（NT$）<input data-field="priceAmount" ${state.config?.pricePublishing === true && service.serviceId ? 'readonly aria-describedby="priceEditHint"' : ''} type="number" min="0" max="10000000" step="1" required value="${Number(service.priceAmount || 0)}"></label>${state.config?.pricePublishing === true && service.serviceId ? '<small id="priceEditHint">價格請使用「調整價格」立即發佈或設定時間。</small>' : ''}<label class="booking-admin-toggle"><input data-field="requiresCompanionService" type="checkbox" ${service.requiresCompanionService ? 'checked' : ''}><span><strong>加購項目，需搭配其他項目</strong><small>開啟後不能單獨預約；同一位預約人至少還要選擇一個一般項目。</small></span></label><label class="booking-admin-toggle"><input data-field="isActive" type="checkbox" ${service.isActive === false ? '' : 'checked'}><span><strong>開放會員預約</strong><small>關閉後會員端不再顯示，既有預約紀錄仍保留。</small></span></label>`;
+    return `<label>預約項目名稱<input data-field="title" maxlength="100" required value="${escapeAttr(service.title || '')}"></label><label>項目類型<select data-field="serviceType" required>${options}</select></label><label>服務時間（分鐘）<input data-field="durationMinutes" type="number" min="1" max="720" step="1" required value="${Number(service.durationMinutes || 30)}"></label><label>價格（NT$）<input data-field="priceAmount" ${state.config?.pricePublishing === true && service.serviceId ? 'readonly aria-describedby="priceEditHint"' : ''} type="number" min="0" max="10000000" step="1" required value="${Number(service.priceAmount || 0)}"></label>${state.config?.pricePublishing === true && service.serviceId ? '<small id="priceEditHint">價格請使用「調整價格」立即發佈或設定時間。</small>' : ''}<label class="booking-admin-toggle"><input data-field="requiresCompanionService" type="checkbox" ${service.requiresCompanionService ? 'checked' : ''}><span><strong>加購項目，需搭配其他項目</strong><small>開啟後不能單獨預約；同一位預約人至少還要選擇一個一般項目。</small></span></label><label class="booking-admin-toggle"><input data-field="femaleRequiresFemaleTechnician" type="checkbox" ${service.femaleRequiresFemaleTechnician === true ? 'checked' : ''}><span><strong>女性顧客限定女性技師服務</strong><small>只套用此預約項目，不影響同類型的其他項目。</small></span></label><label class="booking-admin-toggle"><input data-field="isActive" type="checkbox" ${service.isActive === false ? '' : 'checked'}><span><strong>開放會員預約</strong><small>關閉後會員端不再顯示，既有預約紀錄仍保留。</small></span></label>`;
   }
 
   function openServiceModal(service) {
@@ -1624,6 +1622,7 @@
       durationMinutes: Number(form.querySelector('[data-field="durationMinutes"]').value),
       priceAmount: Number(form.querySelector('[data-field="priceAmount"]').value),
       requiresCompanionService: form.querySelector('[data-field="requiresCompanionService"]').checked,
+      femaleRequiresFemaleTechnician: form.querySelector('[data-field="femaleRequiresFemaleTechnician"]').checked,
       isActive: form.querySelector('[data-field="isActive"]').checked,
     };
   }

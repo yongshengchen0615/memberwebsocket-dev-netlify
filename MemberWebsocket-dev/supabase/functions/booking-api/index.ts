@@ -337,6 +337,7 @@ function serviceClient(row: any): Json {
     durationMinutes: Number(row.duration_minutes || 30),
     priceAmount: Number(row.price_amount || 0), priceVersion: row.price_version || null, nextPriceAt: row.next_price_at || null,
     requiresCompanionService: Boolean(row.requires_companion_service),
+    ...(typeof row.female_requires_female_technician === "boolean" ? {femaleRequiresFemaleTechnician:row.female_requires_female_technician} : {}),
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -683,6 +684,15 @@ async function normalizeRequestedItems(supabase: SupabaseClient, body: Json): Pr
   return normalized;
 }
 
+// The legacy single-person route can only book an unassigned technician.
+// Still require a verified booking gender when the chosen item has a policy.
+function assertMemberItemGender(items: RequestedItem[], member:any) {
+  if (items.some(item => item.serviceId !== STORE_SERVICE_ID && item.service.female_requires_female_technician === true)
+      && !["mr","ms"].includes(String(member?.salutation || "").toLowerCase())) {
+    throw new ApiError(409,"BOOKING_PARTICIPANT_GENDER_REQUIRED","此項目需確認預約人性別，請先更新會員稱謂。");
+  }
+}
+
 function totalDuration(items: RequestedItem[]): number {
   return items.reduce((sum, item) => sum + Number(item.service.duration_minutes || 0) * item.quantity, 0);
 }
@@ -694,6 +704,7 @@ function totalAmount(items: RequestedItem[]): number {
 async function generateSlots(supabase: SupabaseClient, body: Json, member: any): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
+  assertMemberItemGender(items, member);
   const { settings } = await memberBookingSettings(supabase, member);
   const duration = totalDuration(items);
   const storeServiceMinutes = Number(items.find((item) => item.serviceId === STORE_SERVICE_ID)?.service?.duration_minutes ?? 0);
@@ -893,6 +904,7 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) throw new ApiError(400, "INVALID_REQUEST_ID", "操作識別碼格式不正確。");
   const memberNote = asText(body.memberNote, 500);
   const items = await normalizeRequestedItems(supabase, body);
+  assertMemberItemGender(items, member);
   const rpcItems = items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }));
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
@@ -940,6 +952,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   assertOriginalBookingOnlineEditable(original.data, settings);
   const items = await normalizeRequestedItems(supabase, body);
+  assertMemberItemGender(items, member);
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
   const result = await supabase.rpc("update_booking_bundle_with_benefits_reminder", {
@@ -1088,6 +1101,8 @@ async function adminServiceSave(supabase: SupabaseClient, identity: Identity, bo
     throw new ApiError(400, "INVALID_SERVICE_PRICE", "項目價格必須是 0–10,000,000 元的整數。");
   }
 
+  const femaleRule = body.femaleRequiresFemaleTechnician;
+  if (femaleRule !== undefined && typeof femaleRule !== "boolean") throw new ApiError(400,"INVALID_SERVICE_GENDER_RULE","請確認預約項目的性別限制。");
   const patch = {
     title,
     description,
@@ -1095,6 +1110,7 @@ async function adminServiceSave(supabase: SupabaseClient, identity: Identity, bo
     duration_minutes: durationMinutes,
     price_amount: priceAmount,
     is_active: isActive,
+    ...(femaleRule === undefined ? {} : {female_requires_female_technician:femaleRule}),
   };
 
   let savedService: any;

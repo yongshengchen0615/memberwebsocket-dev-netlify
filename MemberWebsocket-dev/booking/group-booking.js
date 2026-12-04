@@ -496,8 +496,16 @@
     return items.map((item) => state.services.find((svc) => svc.serviceId === item.serviceId)).filter(Boolean);
   }
 
+  function requiresFemaleTechnician(service) {
+    if (!service) return false;
+    if (typeof service.femaleRequiresFemaleTechnician === 'boolean') return service.femaleRequiresFemaleTechnician;
+    // A cached client may be using an older API during deployment. An explicit
+    // item false must never inherit a former category policy.
+    return state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(service))) === true;
+  }
+
   function hasFemaleGenderRule(index) {
-    return participantServices(index).some((svc) => state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(svc))) === true);
+    return participantServices(index).some(requiresFemaleTechnician);
   }
 
   function onsiteFemaleForParticipant(index) {
@@ -514,7 +522,7 @@
 
   function notifyGenderRuleNeeded(index) {
     if (!hasFemaleGenderRule(index) || state.participantGenders[index]) return;
-    system.showNotice('此項目類型有限制：女性預約人必須由女性技師服務。請先選擇這位預約人的性別，系統就會顯示符合資格的技師。', {title:'預約項目性別限制'});
+    system.showNotice('此預約項目有限制：女性預約人必須由女性技師服務。請先選擇這位預約人的性別，系統就會顯示符合資格的技師。', {title:'預約項目性別限制'});
   }
 
   function reconcileParticipantTechnicians() {
@@ -530,7 +538,7 @@
       changed = true;
     }
     if (changed) system.showNotice(genderRestricted
-      ? '此項目類型限制女性顧客須由女性技師服務，原先選擇的技師已移除。以下僅顯示符合性別及項目資格的技師，請重新選擇。'
+      ? '此預約項目限制女性顧客須由女性技師服務，原先選擇的技師已移除。以下僅顯示符合性別及項目資格的技師，請重新選擇。'
       : '原選擇的技師無法服務目前的預約項目，已移除不符合資格的技師。請改選清單中的技師。',
       {title:'預約技師條件提醒'});
     return changed;
@@ -1354,7 +1362,7 @@
   function onsiteFemaleForItems(gender, items) {
     return gender === 'female' && (Array.isArray(items) ? items : []).some((item) => {
       const service = state.services.find((entry) => entry.serviceId === item.serviceId);
-      return service && state.serviceTypeRules.get(serviceTypeKey(serviceTypeOf(service))) === true;
+      return requiresFemaleTechnician(service);
     });
   }
 

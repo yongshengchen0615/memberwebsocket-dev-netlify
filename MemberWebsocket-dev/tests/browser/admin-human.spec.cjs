@@ -516,7 +516,7 @@ test('BOOKING_PHONE_SERVICE_DURATION — member-style multi-service, exact store
 });
 
 test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({page:p},info)=>{
-  await booking(p);await click(p,'bookingAdminNewTypeButton');await p.locator('[data-type-name]').fill('QA type');await p.locator('[data-type-female-tech-required]').check();await p.locator('[data-type-reward-enabled]').check();await p.locator('[data-type-reward-minutes]').fill('30');await p.locator('[data-type-reward-card]').selectOption('card-1');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  await booking(p);await click(p,'bookingAdminNewTypeButton');await p.locator('[data-type-name]').fill('QA type');await expect(p.locator('[data-type-female-tech-required]')).toHaveCount(0);await p.locator('[data-type-reward-enabled]').check();await p.locator('[data-type-reward-minutes]').fill('30');await p.locator('[data-type-reward-card]').selectOption('card-1');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   const orderRow=p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type'});
   const saveSort=p.locator('#bookingAdminSaveTypeOrderButton');
   const discardSort=p.locator('#bookingAdminDiscardTypeOrderButton');
@@ -544,12 +544,15 @@ test('BOOKING_TYPE — create, edit reward rule, reread and delete type',async({
   await discardSort.click();
   await expect(p.locator('#bookingAdminTypeList .booking-admin-service-row').first()).toContainText('QA type');
   expect(calls(info.fixture,'admin.booking.type.reorder')).toHaveLength(1);
-  const row=p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type'});await row.getByRole('button',{name:'修改'}).click();await p.locator('[data-type-name]').fill('QA type edited');await p.locator('[data-type-reward-minutes]').fill('60');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.serviceTypes.find(t=>t.name==='QA type edited')).toMatchObject({femaleRequiresFemaleTechnician:true,rewardMinutesPerPoint:60,rewardPointCardId:'card-1'});await p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type edited'}).getByRole('button',{name:'刪除'}).click();await expect.poll(()=>info.fixture.serviceTypes.length).toBe(1);
+  const row=p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type'});await row.getByRole('button',{name:'修改'}).click();await p.locator('[data-type-name]').fill('QA type edited');await p.locator('[data-type-reward-minutes]').fill('60');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();expect(info.fixture.serviceTypes.find(t=>t.name==='QA type edited')).toMatchObject({rewardMinutesPerPoint:60,rewardPointCardId:'card-1'});await p.locator('#bookingAdminTypeList .booking-admin-service-row').filter({hasText:'QA type edited'}).getByRole('button',{name:'刪除'}).click();await expect.poll(()=>info.fixture.serviceTypes.length).toBe(1);
 });
 async function fillService(row,title){await row.locator('[data-field="title"]').fill(title);await row.locator('[data-field="serviceType"]').selectOption('Body');await row.locator('[data-field="durationMinutes"]').fill('45');await row.locator('[data-field="priceAmount"]').fill('350');await row.locator('[data-field="requiresCompanionService"]').check();}
 
 test('BOOKING_SERVICE — create, edit, add-on rule, price, always-open status and delete',async({page:p},info)=>{
-  await booking(p);await click(p,'bookingAdminNewServiceButton');await fillService(p.locator('#bookingAdminCrudModal'),'QA created service');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  await booking(p);await click(p,'bookingAdminNewServiceButton');await fillService(p.locator('#bookingAdminCrudModal'),'QA created service');await p.locator('#bookingAdminCrudModal [data-field="femaleRequiresFemaleTechnician"]').check();await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  const itemRule=info.fixture.services.find(item=>item.title==='QA created service');
+  expect(itemRule.femaleRequiresFemaleTechnician).toBe(true);
+  expect(info.fixture.services.find(item=>item.serviceId==='service-1').femaleRequiresFemaleTechnician===true).toBe(false);
   const techRow=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
   const choices=p.locator('#bookingAdminTechnicianServices');
   const savedService=info.fixture.services.find(s=>s.title==='QA created service');

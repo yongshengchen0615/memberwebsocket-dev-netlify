@@ -83,7 +83,7 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_TECHNICIAN_NOT_FOUND",404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的技師。"],
     ["BOOKING_TECHNICIAN_DISABLED",409,"BOOKING_TECHNICIAN_DISABLED","選擇的技師目前未開放預約。"],
     ["BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED",409,"BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED","所選技師不能提供這個預約項目，請重新選擇。"],
-    ["BOOKING_FEMALE_TECHNICIAN_REQUIRED",409,"BOOKING_FEMALE_TECHNICIAN_REQUIRED","此項目類型的女性客人必須指定女性技師。"],
+    ["BOOKING_FEMALE_TECHNICIAN_REQUIRED",409,"BOOKING_FEMALE_TECHNICIAN_REQUIRED","此預約項目的女性客人必須指定女性技師。"],
     ["BOOKING_PARTICIPANT_GENDER_REQUIRED",400,"BOOKING_PARTICIPANT_GENDER_REQUIRED","此項目類型有性別限制，請先選擇預約人性別。"],
     ["INVALID_PARTICIPANT_GENDER",400,"INVALID_PARTICIPANT_GENDER","預約人性別格式不正確。"],
     ["BOOKING_PRIMARY_TECHNICIAN_MISSING",409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師，暫時無法建立預約。"],
@@ -287,20 +287,13 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   }
   if (cfg.require_primary_technician !== false && !primarySelected) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。");
 
-  const [sr,typesResult] = await Promise.all([
-    s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]),
-    s.from("booking_service_types").select("name,female_requires_female_technician"),
-  ]);
-  if (sr.error) throw mapDbError(sr.error); if (typesResult.error) throw mapDbError(typesResult.error);
-  const typeRules = new Map((typesResult.data||[]).map((row:any)=>[String(row.name||"").trim().toLowerCase(),row.female_requires_female_technician===true]));
+  const sr = await s.from("booking_services").select("*").in("id",[...serviceIds,STORE_SERVICE_ID]);
+  if (sr.error) throw mapDbError(sr.error);
   const sm = new Map((sr.data||[]).map((x:any)=>[String(x.id),x])), store=sm.get(STORE_SERVICE_ID);
   if (!store || !store.is_active) throw new ApiError(409,"BOOKING_SERVICE_DISABLED","店內服務目前未開放。");
   let maxParticipantDuration=0, amount=Number(store.price_amount||0); const assignments:Json[]=[];
   for (const p of normalized) {
-    const violation = bookingTechnicianViolation(p, p.technicianId ? techMap.get(p.technicianId) : null, p.items.map((x:any)=>{
-      const service = sm.get(x.serviceId);
-      return service ? {...service,female_requires_female_technician:typeRules.get(String(service.service_type||"").trim().toLowerCase())===true} : null;
-    }).filter(Boolean));
+    const violation = bookingTechnicianViolation(p, p.technicianId ? techMap.get(p.technicianId) : null, p.items.map((x:any)=>sm.get(x.serviceId)).filter(Boolean));
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantDuration=0, hasAddOn=false, hasRegular=false;
     for (const x of p.items) {
@@ -353,14 +346,13 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const query = settingsOnly ? null : s.from("bookings").select("id").eq("member_id",m.id);
   const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("created_at",{ascending:false}).limit(50);
-  const [cfg,techs,br,typesResult] = await Promise.all([
+  const [cfg,techs,br] = await Promise.all([
     settings(s), activeTechs(s),
     recent,
-    s.from("booking_service_types").select("name,female_requires_female_technician"),
   ]);
-  if (br?.error) throw mapDbError(br.error); if (typesResult.error) throw mapDbError(typesResult.error);
+  if (br?.error) throw mapDbError(br.error);
   const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), serviceTypeRules:(typesResult.data||[]).map((row:any)=>({serviceType:row.name,femaleRequiresFemaleTechnician:row.female_requires_female_technician===true})), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
