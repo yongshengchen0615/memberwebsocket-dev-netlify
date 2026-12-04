@@ -27,6 +27,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204192800_technician_notices_without_expiration.sql');
   await executeMigration(h.db,'20261204200500_merchant_technician_feature_contract.sql');
   await executeMigration(h.db,'20261204201000_merchant_technician_feature_grant.sql');
+  await executeMigration(h.db,'20261204202000_technician_calendar_grant.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -139,6 +140,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    p_expected_application_id:null,p_request_id:crypto.randomUUID(),
   },'TECHNICIAN_UNAVAILABLE');
   assert.equal((await read()).schedules.length,1);
+  assert.deepEqual(await rpc('platform_admin_booking_technician_leave_calendar',calendarArgs),[]);
+  assert.deepEqual(await rpc('platform_booking_technician_leave_calendar',calendarArgs),[marker]);
   assert.equal((await h.db.query('select features from platform_private.tenants where id=$1',[other.id])).rows[0].features.technician,undefined);
   assert.equal((await grant({...legacy,technician:true})).features.technician,true);
   routeVersion=3;

@@ -94,8 +94,8 @@ test('AC-008: unlinked tickets never appear as ongoing calendar activities, whil
 });
 
 test('AC-009: booking calendar cannot display other records and links to booking review', () => {
-  assert.match(adminApp, /rows: \[\.\.\.state\.operationalBookings\.filter/);
-  assert.match(adminApp, /rules\.belongsToScope\('holiday', item\)/);
+  assert.match(adminApp, /rows: state\.operationalBookings\.filter/);
+  assert.match(adminApp, /window\.MemberAdminCalendarScopes\.belongsToScope\('holiday', item\)/);
   assert.match(adminApp, /kind: 'booking'/);
   assert.match(adminApp, /member-admin:booking-focus/);
   assert.match(adminApp, /data-booking-calendar-id/);
@@ -117,7 +117,8 @@ test('AC-011: holiday management belongs to booking; day tile is an entire click
   assert.match(adminHtml, /id="newCalendarItemButton"[^>]*>＋ 新增會員活動/);
   assert.match(adminHtml, /class="hidden">類型<select id="calendarItemType"/);
   assert.match(adminApp, /cell\.dataset\.adminCalendarDate = date/);
-  assert.match(adminApp, /cell\.dataset\[kind === 'ticket' \? 'ticketCalendarDate' : 'bookingCalendarDate'\] = date/);
+  assert.match(adminApp, /const dateKey = \{ticket:'ticketCalendarDate', booking:'bookingCalendarDate', technician:'technicianCalendarDate'\}/);
+  assert.match(adminApp, /cell\.dataset\[dateKey\] = date/);
   assert.match(adminApp, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
   assert.match(adminApp, /data-booking-calendar-holiday-id/);
   assert.match(adminApp, /renderBookingOverviewCalendar\(\);/);
@@ -146,6 +147,6 @@ test('AC-013: both calendar themes use shared surfaces, state and readable text 
   for (const token of ['--theme-text', '--theme-surface-raised', '--theme-surface-muted', '--theme-border', '--theme-accent', '--theme-danger-soft']) {
     assert.ok(css.includes('var(' + token + ')'), token);
   }
-  assert.match(css, /html\[data-theme\] :is\(#eventsPanel, #calendarPanel, #bookingPanel\)/);
+  assert.match(css, /html\[data-theme\] :is\(#eventsPanel, #calendarPanel, #bookingPanel, #technicianPanel\)/);
   assert.match(css, /\.admin-calendar-day:is\(:hover, :focus-within\)/);
 });

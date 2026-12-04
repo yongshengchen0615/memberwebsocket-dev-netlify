@@ -4,9 +4,9 @@
   'use strict';
   const instances = new WeakMap();
   const dayFormatter = new Intl.DateTimeFormat('zh-Hant-TW', {timeZone:'UTC', year:'numeric', month:'long', day:'numeric', weekday:'long'});
-  const labels = { activity:'會員活動', ticket:'活動票券', booking:'預約' };
-  const dateKeys = { activity:'adminCalendarDate', ticket:'ticketCalendarDate', booking:'bookingCalendarDate' };
-  const dateAttributes = { activity:'data-admin-calendar-date', ticket:'data-ticket-calendar-date', booking:'data-booking-calendar-date' };
+  const labels = { activity:'會員活動', ticket:'活動票券', booking:'預約', technician:'技師休假' };
+  const dateKeys = { activity:'adminCalendarDate', ticket:'ticketCalendarDate', booking:'bookingCalendarDate', technician:'technicianCalendarDate' };
+  const dateAttributes = { activity:'data-admin-calendar-date', ticket:'data-ticket-calendar-date', booking:'data-booking-calendar-date', technician:'data-technician-calendar-date' };
   const entrySelector = '[data-admin-calendar-item-id], [data-ticket-calendar-item-id], [data-booking-calendar-id], [data-booking-calendar-holiday-id]';
 
   function parseDate(value) {
@@ -170,7 +170,7 @@
     ui.add.setAttribute('aria-expanded', 'false');
     ui.add.setAttribute('aria-controls', ui.menu.id);
     createArea.append(ui.menu, ui.add);
-    toolbar.prepend(createArea);
+    if (scope !== 'technician') toolbar.prepend(createArea);
 
     ui.monthPicker.addEventListener('change', () => selectMonth(ui, ui.monthPicker.value + '-01'));
     workspace.addEventListener('click', event => {
@@ -391,7 +391,7 @@
       content.push(section);
     }
     const leavesByTechnician = new Map();
-    for (const leave of ui.scope === 'booking' ? (ui.options.technicianLeaves || []) : []) {
+    for (const leave of ui.scope === 'technician' ? (ui.options.technicianLeaves || []) : []) {
       if (occursOn(leave, ui.date) && !leavesByTechnician.has(leave.technicianId))
         leavesByTechnician.set(leave.technicianId, leave);
     }
@@ -404,7 +404,7 @@
       content.push(section);
     }
     if (!allDay.length && !timed.length && !leavesByTechnician.size) {
-      const empty = node('p', 'calendar-day-empty', '這一天沒有' + (ui.scope === 'booking' ? '預約或休假安排' : labels[ui.scope]) + '，可點選「＋」新增。');
+      const empty = node('p', 'calendar-day-empty', '這一天沒有' + labels[ui.scope] + (ui.scope === 'technician' || ui.scope === 'booking' ? '。' : '，可點選「＋」新增。'));
       empty.setAttribute('role', 'status');
       content.push(empty);
     }

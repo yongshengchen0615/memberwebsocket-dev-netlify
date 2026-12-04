@@ -50,9 +50,9 @@ test('AC-014: entire blank day tile opens its day view and scoped create menu in
   await expect(page.locator('#calendarItemAllowedTiers')).toBeHidden();
 });
 
-test('AC-015: booking holiday saves and remains editable; it cannot leak into the activity calendar', async ({ page }, info) => {
+test('AC-015: store holidays remain editable separately and stay out of both item calendars', async ({ page }, info) => {
   await page.locator('#bookingTab').click();
-  await page.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]').first().click({ position: { x: 16, y: 70 } });
+  await page.locator('#bookingOverviewCalendarGrid .admin-calendar-day[data-booking-calendar-date]:not(.is-outside-month)').first().click({ position: { x: 16, y: 70 } });
   await createOnDay(page, 'bookingOverviewCalendarGrid', 'holiday');
   await page.locator('#calendarItemTitle').fill('QA 店休日');
   await page.locator('#calendarItemStatus').selectOption('draft');
@@ -61,7 +61,10 @@ test('AC-015: booking holiday saves and remains editable; it cannot leak into th
   const stored = host.sessions.get(info.testId).calendarItems[0];
   expect(stored.itemType).toBe('holiday');
   await page.locator('#calendarEditorModal .editor-modal-close').click();
-  const holidayEntry = page.locator('#bookingOverviewCalendarWorkspace [data-calendar-entry="' + stored.calendarItemId + '"]').first();
+  await expect(page.locator('#bookingOverviewCalendarWorkspace [data-calendar-entry="' + stored.calendarItemId + '"]')).toHaveCount(0);
+  await expect(page.locator('#bookingOverviewCalendarWorkspace')).not.toContainText('QA 店休日');
+  await page.locator('#bookingStoreHolidays summary').click();
+  const holidayEntry = page.locator('#bookingStoreHolidayList [data-booking-calendar-holiday-id="' + stored.calendarItemId + '"]');
   await expect(holidayEntry).toBeVisible();
   await holidayEntry.click();
   await expect(page.locator('#calendarItemId')).toHaveValue(stored.calendarItemId);

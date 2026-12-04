@@ -82,8 +82,9 @@
  function revokeTechnicianScope() {
   if(!technicianScope)return;
   const root=document.getElementById('technicianReviewRoot');
-  window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root,business:technicianScope}}));
+  const business=technicianScope;
   technicianScope='';
+  window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root,business}}));
  }
  function syncTechnicianScope(data) {
   const tab=document.getElementById('technicianTab'),panel=document.getElementById('technicianPanel');
@@ -131,6 +132,7 @@
   if(tab?.disabled!==false)return;
   selectTab(tab);
   openTechnicianReview();
+  window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
  }
 
 
@@ -239,5 +241,5 @@
   memberLineScope=scope;memberLineAllowed=allowed;
   apply(latest);
  }
- window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
+ window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

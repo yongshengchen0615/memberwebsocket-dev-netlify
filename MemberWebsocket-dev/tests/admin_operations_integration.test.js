@@ -22,16 +22,17 @@ test('member 360 consolidates member summary and cross-domain actions', () => {
   assert.doesNotMatch(app, /actionButton\('＋ 發放', 'add-grant'/);
 });
 
-test('three isolated calendar workspaces render their own content and keep booking snapshot private', () => {
+test('four isolated calendar workspaces render their own content and keep booking snapshot private', () => {
   assert.match(html, /aria-controls="calendarPanel">會員活動</);
   assert.match(html, /id="eventTicketCalendarGrid"/);
   assert.match(html, /id="adminCalendarGrid"/);
+  assert.match(html, /id="technicianLeaveCalendarGrid"/);
   assert.match(booking, /id="bookingOverviewCalendarGrid"/);
   assert.match(app, /member-admin:booking-snapshot/);
   assert.match(app, /member-admin:booking-snapshot-request/);
   assert.match(app, /renderBookingOverviewCalendar\(\)/);
-  assert.match(app, /rows: \[\.\.\.state\.operationalBookings\.filter/);
-  assert.match(app, /rules\.belongsToScope\('holiday', item\)/);
+  assert.match(app, /rows: state\.operationalBookings\.filter/);
+  assert.match(app, /window\.MemberAdminCalendarScopes\.belongsToScope\('holiday', item\)/);
   assert.match(app, /rules\.belongsToScope\('activity', item\)/);
   assert.match(app, /rules\.belongsToScope\(kind, item\)/);
   assert.match(app, /member-admin:booking-focus/);
