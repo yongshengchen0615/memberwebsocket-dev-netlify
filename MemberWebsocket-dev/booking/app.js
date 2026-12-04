@@ -489,7 +489,8 @@
     addButton.className = 'service-add-button';
     addButton.textContent = '增加';
     addButton.setAttribute('aria-label', `增加 ${service.title}`);
-    addButton.addEventListener('click', () => addSelection(service));
+    addButton.addEventListener('click', (event) => addSelection(service,
+      event.detail === 0 && document.activeElement === addButton));
 
     row.append(main, addButton);
     return row;
@@ -583,7 +584,7 @@
     }
   }
 
-  function addSelection(service) {
+  function addSelection(service, restoreFocus) {
     const existingServices = selectedServiceRows().map((item) => item.service);
     if (service.requiresCompanionService && !existingServices.some((item) => !item.requiresCompanionService)) {
       window.BookingSystem.showNotice(`${service.title} 是加購項目，請先選擇一個一般項目後再加入。`, { title: '加購項目提醒' });
@@ -612,6 +613,7 @@
       serviceId: service.serviceId,
     });
     selectionChanged();
+    window.BookingServiceCategoryPicker?.scrollToStart?.(els.servicePicker.closest('fieldset'), restoreFocus);
   }
 
   function removeSelection(selectionId) {
