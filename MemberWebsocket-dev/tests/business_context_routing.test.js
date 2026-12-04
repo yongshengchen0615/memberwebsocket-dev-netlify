@@ -25,11 +25,14 @@ test('return-to-my-merchants link drops selected business; ordinary module navig
  assert.equal(h.links[2].href,'https://app.test/admin/workspace.html?business=merchant-b');
 });
 
+const authoritativeGlobalAdminLiff='2012905119-currentGlobal';
 function publicFixture(surface,line,query=''){
  const location=new URL('https://app.test/'+surface+'/?business=merchant-a'+(query?'&'+query:''));
  const document={documentElement:{},querySelectorAll:()=>[],addEventListener(){}};
  const window={location,setTimeout,clearTimeout,fetch:async(_url,init)=>{
-  const requested=JSON.parse(init?.body||'{}').business||'merchant-a';
+  const input=JSON.parse(init?.body||'{}');
+  if(input.action==='platform.admin-login.public')return Response.json({ok:true,data:{adminLiffId:authoritativeGlobalAdminLiff,version:2}});
+  const requested=input.business||'merchant-a';
   return Response.json({ok:true,data:{business:requested,name:'Merchant',features:{membership:true,points:true,events:true,calendar:true,booking:true},line:typeof line==='function'?line(requested):line}});
  }};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../business-context.js'),'utf8'),{window,location,document,URL,URLSearchParams,Response,AbortController});
@@ -64,10 +67,10 @@ test('AC-MERCHANT-LIFF-001: selected merchant admin uses its own paired LIFF wit
  assert.equal(selected.platformLiffId,'2012065297-Root');
  const account=globalConfig();
  await publicFixture('admin',{},'legacyAdminLogin=1').configure(account);
- assert.equal(account.adminLiffId,'2010791619-Account','recovery URL keeps deployment admin Login');
+ assert.equal(account.adminLiffId,authoritativeGlobalAdminLiff,'recovery URL uses the authoritative database Login instead of the bundled LIFF');
  const mismatch=globalConfig();
  await publicFixture('admin',{adminChannelId:'2012905119',adminLiffId:'2010791619-Wrong'}).configure(mismatch);
- assert.equal(mismatch.adminLiffId,'2010791619-Account','mismatched trusted Channel/LIFF pair never activates');
+ assert.equal(mismatch.adminLiffId,authoritativeGlobalAdminLiff,'mismatched merchant Channel/LIFF pair must use the current global Login');
 });
 
 test('AC-MERCHANT-LIFF-002: switching to a merchant without a matching LIFF restores pinned admin identity',async()=>{
@@ -76,7 +79,7 @@ test('AC-MERCHANT-LIFF-002: switching to a merchant without a matching LIFF rest
  await context.configure(config);assert.equal(config.adminLiffId,'2012905119-NewAdmin');
  context.set('merchant-b');
  await context.configure(config);
- assert.equal(config.adminLiffId,'2010791619-Account','a prior merchant LIFF must never leak to another tenant');
+ assert.equal(config.adminLiffId,authoritativeGlobalAdminLiff,'a prior merchant LIFF must never leak to another tenant; use the current global login');
 });
 
 test('AC-004: missing feature LIFF fails before SDK initialization and explains merchant setup',async()=>{
@@ -94,7 +97,8 @@ test('AC-004: missing feature LIFF fails before SDK initialization and explains 
 function merchantRedirect(url, sessionStorage) {
  const location=new URL(url),calls=[];
  const window={location,sessionStorage,setTimeout,clearTimeout,fetch:async(input,init)=>{
-  calls.push({input,body:JSON.parse(init.body)});
+  const body=JSON.parse(init.body);calls.push({input,body});
+  if(body.action==='platform.admin-login.public')return Response.json({ok:true,data:{adminLiffId:authoritativeGlobalAdminLiff,version:2}});
   return Response.json({ok:true,data:{business:'merchant-a',name:'Merchant A',features:{events:true},line:{eventLiffId:'2010787602-MerchantEvent',adminChannelId:'2012905119',adminLiffId:'2012905119-NewAdmin'}}});
  }};
  const document={documentElement:{},querySelectorAll:()=>[],addEventListener(){}};
@@ -148,7 +152,7 @@ test('AC-MERCHANT-LIFF-007: explicit admin pinned recovery survives OAuth callba
  const callback=merchantRedirect('https://app.test/admin/?code=c&state=s',storage);
  assert.equal(callback.context.slug,'merchant-a');
  const config=globalConfig();await callback.context.configure(config);
- assert.equal(config.adminLiffId,'2010791619-Account','legacy account Channel must remain pinned through secondary callback');
+ assert.equal(config.adminLiffId,authoritativeGlobalAdminLiff,'recovery callback must use the current global Channel, never an obsolete bundled value');
  const storage2=merchantTabStorage();
  storage2.setItem('merchant-liff-scope:admin',JSON.stringify({business:'merchant-a',surface:'admin',savedAt:Date.now()-11*60*1000}));
  assert.equal(merchantRedirect('https://app.test/admin/?code=c&state=s',storage2).context.slug,'','expired admin scope must not survive');
