@@ -28,6 +28,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   // business-platform-fixture loads the feature contract before approving tenants.
   await executeMigration(h.db,'20261204201000_merchant_technician_feature_grant.sql');
   await executeMigration(h.db,'20261204202000_technician_calendar_grant.sql');
+  await executeMigration(h.db,'20261204203000_technician_vacation_calendar_batch.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -242,6 +243,23 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const groupId=await booking(day,'23:15','00:05',{duration:50,participantEnd:'23:45'});
   const bookingId=await booking(plusTwo,'18:00','18:30');
   await self('vacation.add',{startDate:plusTwo,endDate:plusTwo},worker,'TECHNICIAN_BOOKING_CONFLICT');
+  const batch=(dates,actor=worker,error)=>rpc('platform_technician_vacations_add_batch',{
+   p_tenant_id:t.id,p_actor:actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_body:{dates,reason:'批次休假'}
+  },error);
+  const formerlyFree=(await h.db.query('select (($1::date-1)::text) d',[day])).rows[0].d;
+  await batch([formerlyFree,plusTwo],worker,'TECHNICIAN_BOOKING_CONFLICT');
+  assert.equal((await self('bootstrap')).vacations.some(row=>row.startDate===formerlyFree),false,'one conflicting date rolls back earlier free dates');
+  await batch([formerlyFree,formerlyFree],worker,'PLATFORM_INVALID_INPUT');
+  await batch([formerlyFree],stranger,'TECHNICIAN_LINK_REQUIRED');
+  const future=await h.db.query('select (($1::date+10)::text) a,(($1::date+11)::text) b,(($1::date+14)::text) c',[day]);
+  const {a:batchA,b:batchB,c:batchC}=future.rows[0];
+  const firstBatch=await batch([batchC,batchB,batchA]);
+  assert.deepEqual(await batch([batchA,batchC,batchB]),firstBatch,'an exact replay does not duplicate a range');
+  const batchRows=firstBatch.vacations.filter(row=>[batchA,batchC].includes(row.startDate));
+  assert.ok(batchRows.every(row=>row.reason===''),'batch dates do not store a reason even if supplied');
+  assert.deepEqual(batchRows.map(row=>[row.startDate,row.endDate]),[[batchA,batchB],[batchC,batchC]]);
+  for(const row of batchRows)await self('vacation.remove',{vacationId:row.id});
+
   await self('schedule.save',{workStartTime:'19:00',workEndTime:'02:00'},worker,'TECHNICIAN_BOOKING_CONFLICT');
   await apply('技師乙',replacement);
   const b=(await admin('get')).applications.find(x=>x.displayName==='技師乙');
@@ -332,7 +350,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(triggers,4);
   for(const sig of ['platform_technician_public(text)','platform_technician_credentials(uuid,text,integer)',
     'platform_technician_admin(text,uuid,timestamptz,text,jsonb)','platform_technician_request(uuid,text,text,timestamptz,text,jsonb)',
-    'platform_technician_booking_availability(uuid,uuid[],date)']){
+    'platform_technician_booking_availability(uuid,uuid[],date)','platform_technician_vacations_add_batch(uuid,text,text,timestamptz,jsonb)']){
    assert.deepEqual((await h.db.query("select has_function_privilege('anon',$1,'execute') anon,has_function_privilege('authenticated',$1,'execute') auth,has_function_privilege('service_role',$1,'execute') service",['public.'+sig])).rows[0],
     {anon:false,auth:false,service:true});
   }

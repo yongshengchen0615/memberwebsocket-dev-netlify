@@ -113,3 +113,37 @@ input {
 @media (max-width: 359px) {
   .form-pair { grid-template-columns: 1fr; }
 }
+
+.vacation-toolbar, .vacation-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vacation-toolbar h3 { text-align: center; }
+.vacation-toolbar button { min-width: 44px; flex: none; }
+.vacation-calendar, .vacation-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.vacation-weekdays { text-align: center; color: var(--theme-text-muted); font-size: .875rem; }
+.vacation-calendar button {
+  min-width: 0;
+  padding-inline: 0;
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+  border-color: var(--theme-border);
+}
+.vacation-calendar button[aria-current="date"] { border-color: var(--theme-accent); }
+.vacation-calendar button[aria-pressed="true"] {
+  color: var(--theme-danger-text);
+  background: var(--theme-danger-soft);
+  border-color: var(--theme-danger);
+}
+.vacation-calendar button[data-saved="true"] {
+  opacity: 1;
+  background: var(--theme-surface-muted);
+  color: var(--theme-text-muted);
+  text-decoration: underline;
+}
