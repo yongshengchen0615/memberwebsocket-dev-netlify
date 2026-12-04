@@ -191,11 +191,12 @@ async function assertBusinessAdmin(c:Context,body:any){
  // Account-level login remains pinned. Merchant login accepts its configured
  // LINE audience only if matched by an untrusted JWT hint AND verified by LINE.
  // The merchant Channel comes from the trusted DB scope, never request JSON.
- const pinned=await deploymentAdminChannelId();
- if (!/^\d{5,30}$/.test(pinned || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
  const merchantChannel=c.adminCustomLineReady ? c.line_config.adminChannelId : null;
  const hinted=lineTokenAudienceHint(body.idToken);
- const adminChannel=merchantChannel && hinted===merchantChannel ? merchantChannel : pinned;
+ // A paired merchant login is independent of the shared configuration.
+ // A hint only chooses from DB-trusted channels; LINE still verifies it.
+ const adminChannel=merchantChannel && hinted===merchantChannel ? merchantChannel : await deploymentAdminChannelId();
+ if (!/^\d{5,30}$/.test(adminChannel || '')) throw Object.assign(Error('無法確認管理員 LINE 設定。'),{status:503,code:'LINE_CONFIG_UNAVAILABLE'});
  const identity=await scope.run(c,()=>verifyMerchantAdminIdToken({idToken:body.idToken},adminChannel));
  const isOperator=identity.lineUserId!==c.owner_line_user_id;
  let operatorFeatures=null;
