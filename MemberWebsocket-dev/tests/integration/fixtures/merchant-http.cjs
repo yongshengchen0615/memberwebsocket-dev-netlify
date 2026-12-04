@@ -51,7 +51,9 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    if(url.endsWith('/v2/bot/message/push'))return new Response('{}',{headers:{'x-line-request-id':'synthetic-only'}});
    throw Error('UNEXPECTED_EXTERNAL_TRANSPORT '+url);
   };
-  const rpc=async(name,p)=>{
+  const rpc=async(name,p={})=>{
+   // A public read-only login singleton is a no-argument PostgreSQL RPC;
+   // preserve strict argument-name matching for every other RPC call.
    if(name==='consume_api_rate_limit')return rate(p);
    h.rpcCalls.push({name,p});
    if(!/^platform_[a-z0-9_]+$/.test(name))throw Error('INVALID_FIXTURE_RPC');
