@@ -32,9 +32,9 @@ test('AC-401-003: account admin stays pinned; selected merchant admin is verifie
  const handler=read('supabase/functions/_shared/platform-handler.mjs');
  const auth=read('supabase/functions/_shared/platform-auth.mjs');
  const scope=read('supabase/functions/_shared/business-scope.ts');
- assert.match(business,/const pinned=await deploymentAdminChannelId\(\)/);
+ assert.doesNotMatch(business,/const pinned=await deploymentAdminChannelId\(\)/,'merchant-specific verification must not load the global fallback eagerly');
  assert.match(business,/const merchantChannel=c\.adminCustomLineReady \? c\.line_config\.adminChannelId : null/);
- assert.match(business,/merchantChannel && hinted===merchantChannel \? merchantChannel : pinned/);
+ assert.match(business,/merchantChannel && hinted===merchantChannel \? merchantChannel : await deploymentAdminChannelId\(\)/);
  assert.match(business,/verifyMerchantAdminIdToken\(\{idToken:body\.idToken\},adminChannel\)/);
  assert.doesNotMatch(business,/adminChannel\s*=\s*body\.[A-Za-z]+/,'client input cannot choose a verifier');
  assert.match(handler,/const candidate=business\.line\?\.adminChannelId/);

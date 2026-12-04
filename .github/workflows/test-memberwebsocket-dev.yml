@@ -363,6 +363,7 @@ jobs:
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=postgres-results.xml
           scripts/supabase-release-sql.test.mjs
+          MemberWebsocket-dev/tests/integration/postgres/platform-default-admin-login.cjs
           MemberWebsocket-dev/tests/integration/postgres/merchant-notification-recipients.cjs
           MemberWebsocket-dev/tests/integration/postgres/booking-risk.cjs
           MemberWebsocket-dev/tests/integration/postgres/feature-dependencies.cjs

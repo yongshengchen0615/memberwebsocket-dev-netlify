@@ -62,7 +62,7 @@ const normalizeGrantInput = value => {
   if(value.frontdesk===true)grants.frontdesk=true;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -90,6 +90,19 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       catch { throw new PlatformError(400,'INVALID_JSON','請求格式不正確。'); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new PlatformError(400,'INVALID_JSON','請求格式不正確。');
       if (allowedActions && !allowedActions.has(body.action)) throw new PlatformError(404,'ACTION_NOT_FOUND','預覽端點不支援此操作。');
+      if(body.action==='platform.admin-login.public'){
+        // Anonymous read exposes only a public LIFF ID, not permissions.
+        const limited=await db.rpc('consume_api_rate_limit',{
+          p_principal_hash:await payloadHash('global-admin-login:'+String(request.headers.get('x-forwarded-for')||'')),
+          p_is_write:false,p_cost:1,p_read_limit:300,p_write_limit:15});
+        if(limited.error||!limited.data)throw new PlatformError(429,'RATE_LIMITED','登入設定讀取過於頻繁。');
+        const result=await db.rpc('platform_default_admin_login_get');
+        if(result.error)throw databaseError(result.error);
+        if(!/^\d{10}-[A-Za-z0-9_-]+$/.test(result.data?.adminLiffId||'')
+          ||!Number.isSafeInteger(result.data.version)||result.data.version<1)
+          throw new PlatformError(503,'LINE_CONFIG_UNAVAILABLE','目前無法確認共用管理端 LIFF。');
+        return json({ok:true,data:{adminLiffId:result.data.adminLiffId,version:result.data.version}});
+      }
       if(body.action==='platform.business.public'){
         if(typeof body.business!=='string'||!/^[-a-z0-9]{3,40}$/.test(body.business))throw new PlatformError(400,'INVALID_BUSINESS','商家入口格式不正確。');
         const limited=await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash('business-public:'+body.business+':'+(request.headers.get('x-forwarded-for')||'')),p_is_write:false,p_cost:1,p_read_limit:90,p_write_limit:15});
@@ -967,6 +980,22 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),
           applications:(applications.data || []).map(application => ({...merchantResponse(application),
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});
+      }
+      if(body.action==='platform.root.admin-login.save'){
+        if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)
+          ||body.expectedVersion<1||body.expectedVersion>2147483647
+          ||typeof body.adminLiffId!=='string'
+          ||!/^\d{10}-[A-Za-z0-9_-]+$/.test(body.adminLiffId))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用管理端 LIFF 或版本不正確。');
+        const platformChannel=await trustedPlatformChannelId();
+        if(platformChannel&&body.adminLiffId.startsWith(platformChannel+'-'))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','共用管理端不可使用總管理端 Login Channel。');
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,adminLiffId:body.adminLiffId});
+        const result=await db.rpc('platform_root_default_admin_login_save',{
+          p_actor:actor,p_expected_version:body.expectedVersion,p_request_id:body.requestId,
+          p_payload_hash:hash,p_admin_liff_id:body.adminLiffId});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if(body.action==='platform.root.admin-line.assignments'){
         const [result,tenants,recipientLogins]=await Promise.all([

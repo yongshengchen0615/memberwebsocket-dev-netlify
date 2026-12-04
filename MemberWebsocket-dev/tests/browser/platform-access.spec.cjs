@@ -65,3 +65,45 @@ test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Edit
   expect((await h.db.query("select enabled from platform_private.super_admins where line_user_id='U22222222222222222222222222222222'")).rows[0].enabled).toBe(false);
  }finally{for(const page of pages)await page.close();await h.db.close();}
 });
+
+
+test('AC-GLOBAL-LIFF-005: root edits unscoped admin LIFF, keeps merchant and root identities',async({page})=>{
+ const h=await businessFixture(),errors=[],actions=[];
+ try{
+  const tenant=await h.approve('U'+'2'.repeat(32),'global-login-separated-shop');
+  const before=(await h.db.query('select line_config,version from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  h.allowedOrigins.add(base);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',d=>d.accept());
+  await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
+  await page.route('**/config.json',route=>route.fulfill({json:{
+   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-vhevCvvD',
+   platformLiffId:'2012065297-VunxFBj8',merchantApprovalVersion:2
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+   body:"window.liff={init:async data=>{window.rootLiffUsed=data.liffId},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'root'};"}));
+  await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
+   const data=route.request().postDataJSON();actions.push(data.action);
+   const headers=new Headers(route.request().headers());headers.set('Origin',base);
+   const res=await h.handler(new Request(route.request().url(),{method:'POST',headers,body:JSON.stringify(data)}));
+   await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
+  });
+  await page.goto(base+'/platform/');
+  await expect(page.locator('#platformWorkspace')).toBeVisible();
+  await expect(page.locator('#globalAdminLoginId')).toHaveValue('2010791619-vhevCvvD');
+  await expect(page.locator('#globalAdminLoginSave')).toBeEnabled();
+  await page.locator('#globalAdminLoginId').fill('2012905119-globalNew');
+  await page.locator('#globalAdminLoginSave').click();
+  await expect(page.locator('#globalAdminLoginMessage')).toContainText('已更新');
+  const result=(await h.db.query('select admin_liff_id,version from platform_private.default_admin_login')).rows[0];
+  expect(result).toEqual({admin_liff_id:'2012905119-globalNew',version:2});
+  expect((await h.db.query('select line_config,version from platform_private.tenants where id=$1',[tenant.id])).rows[0]).toEqual(before);
+  expect(await page.evaluate(()=>window.rootLiffUsed)).toBe('2012065297-VunxFBj8');
+  expect(actions.filter(x=>x==='platform.root.admin-login.save')).toHaveLength(1);
+  expect(actions.filter(x=>x==='platform.root.admin-line.save')).toHaveLength(0);
+  await page.reload();
+  await expect(page.locator('#globalAdminLoginId')).toHaveValue('2012905119-globalNew');
+  expect(errors).toEqual([]);
+ }finally{await h.db.close();}
+});

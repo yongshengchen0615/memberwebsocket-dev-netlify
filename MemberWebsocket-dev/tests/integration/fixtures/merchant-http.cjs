@@ -29,6 +29,8 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     '20261203132000_merchant_self_notification_test.sql',
     '20261203133000_preserve_root_admin_identity_in_module_writes.sql'
    ])await h.db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
+   // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
+   await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');
   const {verifyMerchantAdminIdToken,verifyPlatformIdToken}=await shared('platform-auth.mjs');
@@ -49,7 +51,9 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    if(url.endsWith('/v2/bot/message/push'))return new Response('{}',{headers:{'x-line-request-id':'synthetic-only'}});
    throw Error('UNEXPECTED_EXTERNAL_TRANSPORT '+url);
   };
-  const rpc=async(name,p)=>{
+  const rpc=async(name,p={})=>{
+   // A public read-only login singleton is a no-argument PostgreSQL RPC;
+   // preserve strict argument-name matching for every other RPC call.
    if(name==='consume_api_rate_limit')return rate(p);
    h.rpcCalls.push({name,p});
    if(!/^platform_[a-z0-9_]+$/.test(name))throw Error('INVALID_FIXTURE_RPC');
@@ -57,7 +61,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
     where n.nspname='public' and p.proname=$1`,[name])).rows;
    const candidate=candidates.find(c=>Object.keys(p).every(k=>c.proargnames?.includes(k)));
    if(!candidate)return{data:null,error:{message:'FIXTURE_RPC_NOT_FOUND'}};
-   try{const rows=await h.rows(name,candidate.proargnames.map(k=>p[k]??null));return{data:candidate.proretset?rows.map(r=>r.result):rows[0]?.result,error:null};}
+   try{const rows=await h.rows(name,(candidate.proargnames||[]).map(k=>p[k]??null));return{data:candidate.proretset?rows.map(r=>r.result):rows[0]?.result,error:null};}
    catch(error){return{data:null,error};}
   };
   h.rpc=rpc;h.features=features;h.root=root;h.owner=owner;h.other=other;

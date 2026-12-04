@@ -33,6 +33,7 @@ module.exports=async(options={})=>{
   ...(!options.beforeWebhookMigration?['20261203134000_root_admin_notification_outbound_only.sql']:[])])
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
+ await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
 
  // Existing business tests still provision an approved synthetic shop through
  // this helper. Use the real coordinated qualification + merchant transaction.

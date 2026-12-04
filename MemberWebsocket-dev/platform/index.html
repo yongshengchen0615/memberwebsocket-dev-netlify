@@ -17,7 +17,7 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -32,6 +32,19 @@
     <section id="platformWorkspace" hidden>
       <div class="workspace-heading"><div><h2>已審核商家</h2><p>總管理員管理使用狀態、期限與功能授權；各商家的 LINE Channel、LIFF 和訊息憑證由商家管理員自行設定。</p></div><button id="newTenant" type="button" hidden aria-hidden="true" tabindex="-1">舊版新增商家</button></div>
       <p class="notice">核准後即開通已授權功能。停用、到期與功能撤銷會由伺服器阻擋；復權保留原有設定。</p>
+      <section id="globalAdminLoginSettings" aria-labelledby="globalAdminLoginTitle">
+        <h3 id="globalAdminLoginTitle">全域管理端登入（未指定商家）</h3>
+        <p>設定共用 <code>/admin/</code> 的 LIFF；各商家專屬 LIFF、通知和總管理端登入均不更動。</p>
+        <form id="globalAdminLoginForm">
+          <label>共用管理端 LIFF ID
+            <input id="globalAdminLoginId" name="adminLiffId" pattern="[0-9]{10}-[A-Za-z0-9_-]+" maxlength="100" autocomplete="off" spellcheck="false" required>
+          </label>
+          <p id="globalAdminLoginCurrent" class="hint">正在讀取設定…</p>
+          <p class="hint">LINE Developers → Login Channel → LIFF：將新 LIFF Endpoint URL 設為本站 /admin/、開啟 openid。變更 Channel 後舊入口將不再作為共用登入。</p>
+          <p id="globalAdminLoginMessage" role="status" aria-live="polite"></p>
+          <div class="form-actions"><button id="globalAdminLoginReload" type="button" class="secondary">重新讀取</button><button id="globalAdminLoginSave" type="submit" disabled>儲存共用登入 LIFF</button></div>
+        </form>
+      </section>
       <div class="form-actions" id="rootSyncControls"><button type="button" class="secondary" id="rootSyncNow">立即同步待審申請</button><p class="hint" id="rootSyncStatus" role="status" aria-live="polite">每 5 秒檢查新申請；回到頁面會立即同步。</p></div>
       <div id="tenantList" class="tenant-list"></div><section id="qualificationReviews" hidden aria-labelledby="qualificationReviewsTitle"><h2 id="qualificationReviewsTitle">管理員資格審核</h2><p>資格與商家分開審核；停用資格會限制該管理員的所有商家存取。</p><div id="qualificationList" class="tenant-list"></div></section><h2 id="applicationListTitle">待審核管理員</h2><p>核准時逐項勾選功能；未核准的申請不得取得商家權限。</p><div id="applicationList" class="tenant-list"></div>
     </section>

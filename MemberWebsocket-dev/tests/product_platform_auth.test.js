@@ -128,3 +128,35 @@ test('OPT AC-007: shared LINE identity still performs per-request database autho
  const responses=await Promise.all(pending);assert.equal(count,1);assert.deepEqual(responses.map(response=>response.status),[200,403]);
  assert.equal((await responses[1].json()).error.code,'PLATFORM_ADMIN_REQUIRED');assert.equal(permissions,2);assert.equal(rates,2);assert.equal(lists,1);
 });
+
+
+test('AC-GLOBAL-LIFF-003: account admin audience rotates with trusted DB, Platform root remains pinned',async()=>{
+ const {createDeploymentLineVerifiers}=await auth();
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co',audiences=[];
+ let global='2010791619-vhevCvvD';
+ const v=createDeploymentLineVerifiers({projectUrl,now:()=>time,resolveAdminLiffId:async()=>global,
+  fetchImpl:async(url,options)=>{
+   if(url.endsWith('/config/config.json'))return Response.json({supabaseUrl:projectUrl,supabaseFunctionUrl:projectUrl+'/functions/v1/api',platformLiffId:'2012065297-Root',adminLiffId:'2010791619-Old'});
+   audiences.push(options.body.get('client_id'));
+   return Response.json({...claims,aud:options.body.get('client_id')});
+  }
+ });
+ assert.equal(await v.adminChannelId(),'2010791619');
+ global='2012905119-globalNew';
+ assert.equal(await v.adminChannelId(),'2012905119');
+ await v.verifyApplicantIdentity('test-token');
+ await v.verifyIdentity('root-token');
+ assert.deepEqual(audiences,['2012905119','2012065297']);
+});
+test('AC-GLOBAL-LIFF-004: corrupt or missing global setting never authorizes old Channel',async()=>{
+ const {createDeploymentLineVerifiers}=await auth();
+ const projectUrl='https://bmwhojszsnxliekkhrka.supabase.co';
+ for(const global of ['bad','2012065297-sharingRoot',null]){
+  const v=createDeploymentLineVerifiers({projectUrl,resolveAdminLiffId:async()=>global,
+   fetchImpl:async url=>{
+    if(url.endsWith('/config/config.json'))return Response.json({supabaseUrl:projectUrl,supabaseFunctionUrl:projectUrl+'/functions/v1/api',platformLiffId:'2012065297-Root',adminLiffId:'2010791619-Old'});
+    assert.fail('must not contact LINE when DB config is invalid');
+   }});
+  await assert.rejects(v.adminChannelId(),error=>error.code==='LINE_CONFIG_UNAVAILABLE');
+ }
+});
