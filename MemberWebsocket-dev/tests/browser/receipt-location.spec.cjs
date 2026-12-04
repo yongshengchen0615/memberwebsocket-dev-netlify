@@ -22,13 +22,18 @@ function shell(surface,run,mode) {
     async function request(_config,_type,_token,action,payload={}){const response=await fetch('/api?run='+run+'&mode='+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload})});const body=await response.json();if(!response.ok)throw Object.assign(new Error(body.message),{code:body.code});return body;}
     const config={supabaseUrl:location.origin,supabasePublishableKey:'local-fixture'};
     window.BookingSystem={getSession:()=>({config,idToken:'local-fixture'}),request,claimEventTicket:(_config,_token,eventTicketId)=>request(config,'booking','local-fixture','user.booking.event-ticket.claim',{eventTicketId})};
+    if(mode==='slow-snapshot-chat'){
+      window.fixtureChatCalls=0;
+      window.BookingSystem.sendMemberChatMessage=()=>{window.fixtureChatCalls++;return new Promise(resolve=>{window.finishFixtureChat=resolve;});};
+      document.getElementById('bookingView').classList.remove('hidden');
+    }
     window.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async(objectPath,token,file,options)=>{const response=await fetch('/upload?run='+run+'&token='+token+'&path='+encodeURIComponent(objectPath),{method:'PUT',headers:{'Content-Type':options.contentType},body:file});return {error:response.ok?null:Object.assign(new Error('Upload unavailable'),{code:'RECEIPT_UPLOAD_UNAVAILABLE'})};}})}})};
     window.addEventListener('booking:accessible-receipt-submitted',()=>window.fixtureEvents++);
     window.MemberSystem={loadConfig:async()=>config,signIn:async()=> 'local-fixture',request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){}};
     window.MembershipProgress={render(){}};
   `;
   fixtureScripts.set(run,fixture);
-  return html.replace(/href="\.\//g,`href="/${surface}/`).replace('</body>',`<script src="/fixture.js?run=${encodeURIComponent(run)}"></script><script src="/ticket-booking-choice.js"></script><script src="/event-ticket-ui.js"></script><script src="/ticket-live-location.js"></script><script src="/${surface==='booking'?'booking/booking-receipt.js':'event/app.js'}"></script></body>`);
+  return html.replace(/href="\.\//g,`href="/${surface}/`).replace('</body>',`<script src="/fixture.js?run=${encodeURIComponent(run)}"></script><script src="/ticket-booking-choice.js"></script><script src="/event-ticket-ui.js"></script><script src="/ticket-live-location.js"></script><script src="/${surface==='booking'?'booking/booking-receipt.js':'event/app.js'}"></script>${mode==='slow-snapshot-chat'?'<script src="/booking/booking-accessible.js"></script>':''}</body>`);
 }
 test.beforeAll(async()=>{
   server=http.createServer(async(req,res)=>{
@@ -87,7 +92,8 @@ test.beforeAll(async()=>{
           ]
         });
         if(action==='user.booking.receipt.options')return json(res,{ticketBookingRequired:url.searchParams.get('mode')==='tickets-required',items:[{kind:'event',selectionId:'QA-TICKET',title:'QA held ticket',selectable:true,eligibleBookings:[]},{kind:'event',selectionId:'QA-EXPIRED',title:'Expired',selectable:false,disabledReason:'票券已過期'}]});
-        if(action==='user.booking.receipt.list')return json(res,{snapshotLocationRequired:['location-required','unclaimed-event'].includes(url.searchParams.get('mode')),snapshotLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],bookings:[],submissions:[]});
+        if(action==='user.booking.receipt.list')return json(res,{snapshotLocationRequired:['location-required','unclaimed-event'].includes(url.searchParams.get('mode')),snapshotLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],bookings:[],submissions:url.searchParams.get('mode')==='slow-snapshot-chat'&&state.finalize.length&&payload.receiptScope==='snapshots'
+          ?[{receiptId:'QA-RECEIPT',status:'awaiting_review',createdAt:'2026-12-04T08:00:00Z'}]:[]});
         if(action==='user.event.bootstrap')return json(res,{profile:{displayName:'QA',tierKey:'general'},usedTickets:[],usedTicketCount:0,offers:[{
           ticket:{eventTicketId:'QA-GEO',title:'GPS QA',ticketType:'coupon',description:'GPS receipt QA',usageMethod:'Once',usageInstructions:'Once',requiresLocation:true,redemptionLocations:[{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}],allowedTierKeys:['general'],prizes:[]},
           claim:{claimId:'QA-CLAIM',status:'claimed',ticketTitle:'GPS QA',ticketDescription:'GPS receipt QA',ticketType:'coupon'},eligibleBookings:[{bookingId:'no-booking',bookingDate:'',startTime:'',title:'不綁定預約，直接使用票券'}],canUse:true,availability:'open',tierEligible:true
@@ -146,6 +152,29 @@ test('snapshot policy OFF permits receipt upload with location permission unavai
   expect(state.finalize).toHaveLength(1);
   expect(state.prepare[0].location).toBeNull();
   expect(state.finalize[0].location).toBeNull();
+});
+
+test('committed snapshot restores normal booking while LINE chat is still pending',async({page})=>{
+  const run='snapshot-return-while-chat-pending';
+  await page.context().grantPermissions(['camera'],{origin:base});
+  await page.goto(base+'/receipt?run='+run+'&mode=slow-snapshot-chat');
+  const toggle=page.locator('#bookingAccessibleToggle');
+  await expect(toggle).toHaveText('開啟快照模式');
+  await toggle.click();
+  await page.locator('#bookingAccessibleUpload').click();
+  await capture(page);
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect.poll(()=>page.evaluate(()=>window.fixtureChatCalls)).toBe(1);
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  await expect(page.locator('.app-shell')).not.toHaveAttribute('inert','');
+  await expect(page.locator('#bookingAccessibleStatus')).toContainText('收據已送出');
+  await toggle.click();
+  await expect(toggle).toHaveText('開啟快照模式');
+  await expect(page.getByRole('region',{name:'可預約日期'})).toBeVisible();
+  await page.evaluate(()=>window.finishFixtureChat({sent:false,reason:'send_failed'}));
+  await expect(page.locator('#bookingAccessiblePanel')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+  expect(runs.get(run).finalize).toHaveLength(1);
 });
 
 async function capture(page,{screenSnapshot=false}={}) {
