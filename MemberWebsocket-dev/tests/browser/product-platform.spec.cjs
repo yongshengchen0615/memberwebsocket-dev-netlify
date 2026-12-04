@@ -244,7 +244,7 @@ for(const deniedCode of ['BUSINESS_FORBIDDEN','BUSINESS_ADMIN_REQUIRED'])test('A
    supabasePublishableKey:'sb_publishable_fixture'
   }}));
   await page.route('https://static.line-scdn.net/**',route=>route.fulfill({
-   contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'manager'};"
+   contentType:'text/javascript',body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> location.pathname.endsWith('/merchant-admin-request.html') ? 'other' : 'manager'};"
   }));
   await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
    const req=route.request(),body=req.method()==='POST'?req.postDataJSON():null;
