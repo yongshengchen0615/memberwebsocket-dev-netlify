@@ -161,3 +161,79 @@ test('AC-LINE-ACCOUNT-001: account-level merchant LINE settings become visible, 
    'confirmed switch clears merchant-specific forms and secret drafts');
  }finally{w?.close();await h.db.close();}
 });
+
+test('AC-SETTINGS-GRANT-001: separate root-only settings grants are tenant/person scoped and deny former recipients',async()=>{
+ const h=await fixture();try{
+  const other='U'+'3'.repeat(32),a=await h.approve(owner,'setting-grant-a',features),b=await h.approve(owner,'setting-grant-b',features);
+  await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,role,state,feature_grants) values($1,$2,'operator_admin','active','{\"booking\":true}'),($3,$2,'operator_admin','active','{\"booking\":true}')",[a.id,other,b.id]);
+  const context=async(actor,id)=>h.rpc('platform_merchant_setting_context',{p_actor:actor,p_tenant_id:id,p_issued_at:new Date().toISOString()});
+  const permission=async(actor,id,expected,line,title,target=other)=>h.rpc('platform_root_set_merchant_settings',{p_actor:actor,p_tenant_id:id,p_target:target,p_expected_version:expected,p_member_line:line,p_client_title:title,p_access_version:target===owner?0:1});
+  const access=async(actor,id)=>(await context(actor,id)).data?.permissions;
+  assert.deepEqual(await access(owner,a.id),{memberLineSettings:true,clientPageTitle:true});
+  assert.deepEqual(await access(other,a.id),{memberLineSettings:false,clientPageTitle:false});
+  assert.ok((await permission(other,a.id,0,true,true)).error);
+  assert.equal((await permission(h.root,a.id,0,true,false)).error,null);
+  assert.ok((await permission(h.root,a.id,0,false,true)).error,'CAS rejects stale dialogue');
+  assert.deepEqual(await access(other,a.id),{memberLineSettings:true,clientPageTitle:false});
+  assert.deepEqual(await access(other,b.id),{memberLineSettings:false,clientPageTitle:false});
+  const title=()=>h.rpc('platform_save_title_for_merchant',{p_actor:other,p_tenant_id:a.id,p_issued_at:new Date().toISOString(),p_expected_version:a.version,p_request_id:crypto.randomUUID(),p_payload_hash:'1'.repeat(64),p_title:'新抬頭'});
+  assert.ok((await title()).error,'LINE permission cannot write title');
+  assert.equal((await permission(h.root,a.id,1,false,true)).error,null);
+  assert.equal((await title()).error,null);
+  assert.equal((await permission(h.root,a.id,2,false,false)).error,null);
+  assert.equal((await h.db.query('select site_title from platform_private.tenants where id=$1',[a.id])).rows[0].site_title,'新抬頭');
+  assert.equal((await permission(h.root,a.id,0,false,true,owner)).error,null);
+  assert.deepEqual(await access(owner,a.id),{memberLineSettings:false,clientPageTitle:true});
+  await h.db.query("update platform_private.merchant_admin_grants set state='suspended' where tenant_id=$1 and login_line_user_id=$2",[a.id,other]);
+  assert.ok((await context(other,a.id)).error);
+  await h.db.query("update platform_private.merchant_admin_grants set state='active' where tenant_id=$1 and login_line_user_id=$2",[a.id,other]);
+  assert.deepEqual(await access(other,a.id),{memberLineSettings:false,clientPageTitle:false});
+ }finally{await h.db.close();}
+});
+
+test('AC-SETTINGS-GRANT-002: granted operator edits and tests a member route, not admin routes, foreign shops or title',async()=>{
+ const {setup}=require('./fixtures/merchant-http.cjs'),h=await setup();
+ try{
+  await h.qualify();
+  const a=await h.review(await h.submit(h.owner,'member-line-grant','測試 A'),'approved',{...features});
+  const b=await h.review(await h.submit(h.owner,'member-line-foreign','測試 B'),'approved',{...features});
+  await h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,role,state,feature_grants) values($1,$2,'operator_admin','active','{\"membership\":true}')",[a.tenant.id,h.other]);
+  const post=(action,payload={},token='other')=>h.platformCall({action,business:a.slug,...payload},token);
+  const change=(memberLineSettings,clientPageTitle,expectedVersion)=>h.platformCall({
+   action:'platform.root.merchant-settings.save',tenantId:a.tenant.id,targetLineUserId:h.other,
+   expectedVersion,accessVersion:1,memberLineSettings,clientPageTitle
+  },'root');
+  const init=await post('platform.settings.access');assert.equal(init.status,200,JSON.stringify(init.body));
+  assert.deepEqual(init.body.data.permissions,{memberLineSettings:false,clientPageTitle:false});
+  assert.equal(init.body.data.tenant.line,undefined);
+  assert.equal((await change(true,false,0)).status,200);
+  const read=await post('platform.settings.access');assert.equal(read.status,200);
+  assert.equal(read.body.data.tenant.line.adminLiffId,undefined);
+  const expectedVersion=read.body.data.tenant.version;
+  const save=await post('platform.line.save',{feature:'membership',expectedVersion,requestId:crypto.randomUUID(),
+    line:{memberChannelId:'2010123456',memberLiffId:'2010123456-approved-operator'},credentials:{}});
+  assert.equal(save.status,200,JSON.stringify(save.body));assert.equal(save.body.data.tenant.moduleLine.membership.line.memberLiffId,'2010123456-approved-operator');
+  const version=save.body.data.tenant.version;
+  const foreign=await post('platform.settings.access',{business:b.slug});assert.equal(foreign.status,403);
+  const title=await post('platform.title.save',{title:'不得修改',expectedVersion:version,requestId:crypto.randomUUID()});assert.equal(title.status,403);
+  const admin=await post('platform.notifications.save',{feature:'booking',purpose:'admin',mode:'disabled',expectedVersion:version,requestId:crypto.randomUUID()});
+  assert.equal(admin.body.error.code,'PLATFORM_ROOT_LINE_MANAGED');
+  const configured=await post('platform.notifications.save',{feature:'membership',purpose:'member',mode:'custom',
+    expectedVersion:version,requestId:crypto.randomUUID(),messagingChannelId:'2010123456',channelAccessToken:'synthetic-only-notification-token-123456789'});
+  assert.equal(configured.status,200,JSON.stringify(configured.body));
+  assert.ok(!JSON.stringify(configured.body).includes('synthetic-only-notification-token'));
+  const testRequest={feature:'membership',purpose:'member',requestId:crypto.randomUUID(),expectedVersion:configured.body.data.tenant.version,to:h.owner};
+  const sent=await post('platform.notifications.test',testRequest);
+  assert.equal(sent.status,200,JSON.stringify(sent.body));
+  const pushes=()=>h.providerCalls.filter(v=>v.url.endsWith('/v2/bot/message/push'));
+  assert.equal(pushes().length,1);assert.equal(JSON.parse(pushes()[0].body).to,h.other,'test sends only to the verified caller, never a requested recipient');
+  assert.equal((await post('platform.notifications.test',testRequest)).status,200);
+  assert.equal(pushes().length,1,'completed tests are idempotent');
+  assert.equal((await change(false,true,1)).status,200);
+  assert.equal((await post('platform.notifications.test',{...testRequest,requestId:crypto.randomUUID()})).status,403);
+  assert.equal(pushes().length,1);
+  const allowed=await post('platform.title.save',{title:'新抬頭',expectedVersion:testRequest.expectedVersion,requestId:crypto.randomUUID()});
+  assert.equal(allowed.status,200,JSON.stringify(allowed.body));assert.equal(allowed.body.data.tenant.siteTitle,'新抬頭');
+  assert.equal(allowed.body.data.tenant.moduleLine,undefined,'title-only settings responses cannot retrieve LINE configuration');
+ }finally{await h.db.close();}
+});

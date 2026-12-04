@@ -21,13 +21,13 @@ function fixture(responder = null) {
   const requests=[];
   const fetch=async (url,opts)=>{
     const body=JSON.parse(opts.body);requests.push({url,body});
-    const output=responder ? await responder(body,requests.length) : body.action==='platform.application.bootstrap'
-      ? {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,status:'active',expired:false,name:'原商家',siteTitle:null}}}
+    const output=responder ? await responder(body,requests.length) : body.action==='platform.settings.access'
+      ? {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,status:'active',expired:false,name:'原商家',siteTitle:null}}}
       : {ok:true,data:{tenant:{slug:body.business,version:3,status:'active',name:'原商家',siteTitle:body.title||null}}};
     if(output instanceof Error)throw output;
     return {ok:output.ok!==false,status:output.status||200,json:async()=>output};
   };
-  const window={};
+  const window={addEventListener(){}};
   const document={getElementById:node};
   const crypto={randomUUID:()=> '10000000-0000-4000-8000-000000000001'};
   vm.runInNewContext(read('admin/client-title-shortcut.js'),{
@@ -96,9 +96,9 @@ test('AC-012: unscoped, legacy, malformed slug or missing identity cannot read o
 
 test('AC-013: mismatching merchant, suspended or revoked access fail closed',async()=>{
   for(const mode of ['mismatch','suspended','forbidden']){
-    const f=fixture(body => body.action === 'platform.application.bootstrap' ?
+    const f=fixture(body => body.action === 'platform.settings.access' ?
       mode==='forbidden'?{ok:false,status:403,error:{message:'已撤權'}}:
-      {ok:true,data:{application:{status:'approved'},tenant:{slug:mode==='mismatch'?'merchant-b':body.business,version:2,name:'原商家',status:mode==='suspended'?'suspended':'active'}}}:null);
+      {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:mode==='mismatch'?'merchant-b':body.business,version:2,name:'原商家',status:mode==='suspended'?'suspended':'active'}}}:null);
     f.client.sync(f.config('merchant-a'),'token');await f.flush();
     assert.equal(f.input.disabled,true);
     assert.equal(f.save.disabled,true);
@@ -109,8 +109,8 @@ test('AC-013: mismatching merchant, suspended or revoked access fail closed',asy
 test('AC-014: network ambiguity replays exact same requestId, never duplicates operation',async()=>{
   let failed=false;
   const f=fixture((body)=>{
-    if(body.action==='platform.application.bootstrap')
-      return {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}};
+    if(body.action==='platform.settings.access')
+      return {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}};
     if(!failed){failed=true;return new Error('network');}
     return {ok:true,data:{tenant:{slug:body.business,version:3,name:'原商家',status:'active',siteTitle:body.title}}};
   });
@@ -125,8 +125,8 @@ test('AC-014: network ambiguity replays exact same requestId, never duplicates o
 
 test('AC-015: stale version refuses auto-retry and forbidden write clears editor',async()=>{
   for(const code of [409,403]){
-    const f=fixture(body=>body.action==='platform.application.bootstrap'?
-      {ok:true,data:{application:{status:'approved'},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}}
+    const f=fixture(body=>body.action==='platform.settings.access'?
+      {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version:2,name:'原商家',status:'active'}}}
       :{ok:false,status:code,error:{message:'操作已拒絕'}});
     f.client.sync(f.config('merchant-a'),'token');await f.flush();
     f.input.value='測試';await f.submit();

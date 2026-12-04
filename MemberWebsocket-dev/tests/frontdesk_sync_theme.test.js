@@ -9,7 +9,9 @@ test('AC-FD-SYNC-001: merchant heartbeat and legacy admin revalidate the same se
   const legacy = read('admin/business-line-settings.js');
   const settings = read('admin/frontdesk-settings.js');
   assert.ok(standalone.includes('FrontdeskSettings.refresh({ business })'));
-  assert.match(legacy, /window\.BusinessWorkspace\?\.apply\(\{ business: tenant, features: grants \}\)/);
+  assert.match(legacy, /request\('platform.settings.access'\)/);
+  assert.match(legacy, /window\.BusinessWorkspace\?\.setLineSettingsAccess\?\.\(business/);
+  assert.doesNotMatch(legacy, /window\.BusinessWorkspace\?\.apply\(\{ business: tenant, features: grants \}\)/);
   assert.match(legacy, /window\.addEventListener\('focus', refreshOnResume\)/);
   assert.match(settings, /request\('platform\.frontdesk\.get'\)/);
   assert.match(settings, /window\.addEventListener\('frontdesk:refresh', onRefresh\)/);

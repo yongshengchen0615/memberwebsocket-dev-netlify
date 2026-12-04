@@ -47,8 +47,8 @@
   <script src="../ticket-live-location.js?v=live-gps-20261010-1-admin-browser-fallback-20261014-1" defer></script>
   <script src="./coupon-location-editor.js?v=ticket-address-nearest-fallback-20260929-1-live-gps-snapshot-20261012-1-admin-browser-fallback-20261014-1" defer></script>
   <link rel="stylesheet" href="./productized-workspace.css?v=line-tab-20261020-1-quick-removal-20261028-1-admin-root-theme-control-20261105-1">
-  <script src="./productized-workspace.js?v=merchant-expiry-readonly-20261101-1-admin-root-theme-control-20261105-1&brand=20261122-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1" defer></script>
-  <script src="./client-title-shortcut.js?v=dedicated-title-tab-20261119-1&brand=20261122-1" defer></script>
+  <script src="./productized-workspace.js?v=merchant-expiry-readonly-20261101-1-admin-root-theme-control-20261105-1&brand=20261122-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-1" defer></script>
+  <script src="./client-title-shortcut.js?v=dedicated-title-tab-20261119-1&brand=20261122-1&setting-grants=20261204-1" defer></script>
   <script src="./calendar-scope-rules.js?v=20261124-2" defer></script>
   <script src="./calendar-navigation.js?v=20261126-google-4" defer></script>
   <script src="./app.js?v=inline-title-20261102-1-item-prices-20261105-1&grants=20261106-1&amount=20261110-1&activity=20261117-1&titleTab=20261119-1&issuance=20261123-1&usage-quota=20261123-2&relative-validity=20261124-1&calendar-scope=20261124-2&member360=20261125-phone-birthday-1&calendar-navigation=20261126-google-4&party-rule=20261127-1&tier-privileges=20261129-1&offer-accent=20261129-2&tier-visibility=20261202-3&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1" defer></script>
@@ -88,7 +88,7 @@
       <nav class="surface-nav" role="tablist" aria-label="管理功能" aria-describedby="adminNavScrollHint"><button id="membersTab" class="surface-tab" type="button" role="tab" aria-selected="true" aria-controls="membersPanel">會員卡</button><button id="cardsTab" class="surface-tab" type="button" role="tab" aria-selected="false" aria-controls="cardsPanel">集點卡</button><button id="eventsTab" class="surface-tab" type="button" role="tab" aria-selected="false" aria-controls="eventsPanel">活動票券</button><button id="calendarTab" class="surface-tab" type="button" role="tab" aria-selected="false" aria-controls="calendarPanel">會員活動</button><button id="lineSettingsTab" class="surface-tab" type="button" role="tab" aria-selected="false" aria-controls="lineSettingsPanel" data-business-allowed="false" hidden disabled>LINE 設定</button><button id="clientPageTitleTab" class="surface-tab" type="button" role="tab" aria-selected="false" aria-controls="clientPageTitleShortcut" data-business-allowed="false" hidden disabled>網頁抬頭</button></nav>
       <p id="adminNavScrollHint" class="surface-nav-hint">左右滑動可查看其他管理功能，點選分頁切換工作區。</p>
 
-      <section id="lineSettingsPanel" class="panel hidden" role="tabpanel" aria-labelledby="lineSettingsTab" hidden><div class="panel-heading"><div><p class="kicker">LINE / Integrations</p><h2>LINE 設定</h2><p>商家擁有者可在此設定已核准功能的會員端 LINE。管理員登入 LIFF 與通知通道由總管理員設定；管理員可綁定及測試自己的通知 LINE。</p></div></div><nav id="businessLineFeatureNav" class="business-line-feature-nav" aria-label="已核准功能的 LINE 設定"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus" role="status" aria-live="polite"></p></section>
+      <section id="lineSettingsPanel" class="panel hidden" role="tabpanel" aria-labelledby="lineSettingsTab" hidden><div class="panel-heading"><div><p class="kicker">LINE / Integrations</p><h2>LINE 設定</h2><p>取得「會員端 LINE 設定」權限的管理員可設定與測試已開放功能。管理員登入 LIFF 與通知通道由總管理員設定；管理員可綁定及測試自己的通知 LINE。</p></div></div><nav id="businessLineFeatureNav" class="business-line-feature-nav" aria-label="已核准功能的 LINE 設定"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus" role="status" aria-live="polite"></p></section>
       
       <section id="clientPageTitleShortcut" class="panel hidden" role="tabpanel" aria-labelledby="clientPageTitleTab" hidden>
         <div class="panel-heading">
@@ -424,8 +424,8 @@
   <div id="grantSuccessNotice" class="operation-notice hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 <link rel="stylesheet" href="./business-line-settings.css?v=line-visible-20261117-1-shared-footer-20261202-1-shared-ux-20261202-1">
 <script src="./merchant-notification-recipients.js?v=root-owned-self-only-20261203-2"></script>
-<script src="./business-line-settings.js?v=line-visible-20261117-1-tenant-liff-20261119-1-frontdesk-20261119-1&sync=20261119-2-shared-login-edit-20261201-1-admin-notice-1-atomic-20261202-1-scoped-20261202-2-notice-reconcile-20261202-3-shared-footer-20261202-1-merchant-entry-20261202-1-central-20261202-1-admin-liff-switch-20261202-1&own-line=20261203-2&member-line-settings=20261204-1"></script>
-<script src="./business-workspace.js?v=line-tab-20261020-1&grants=20261106-1&frontdesk=20261119-1-holiday-access-20261124-1&retired-bonus=20261125-1"></script>
+<script src="./business-line-settings.js?v=line-visible-20261117-1-tenant-liff-20261119-1-frontdesk-20261119-1&sync=20261119-2-shared-login-edit-20261201-1-admin-notice-1-atomic-20261202-1-scoped-20261202-2-notice-reconcile-20261202-3-shared-footer-20261202-1-merchant-entry-20261202-1-central-20261202-1-admin-liff-switch-20261202-1&own-line=20261203-2&member-line-settings=20261204-1&setting-grants=20261204-1"></script>
+<script src="./business-workspace.js?v=line-tab-20261020-1&grants=20261106-1&frontdesk=20261119-1-holiday-access-20261124-1&retired-bonus=20261125-1&setting-grants=20261204-1"></script>
 </body>
 </html>
 

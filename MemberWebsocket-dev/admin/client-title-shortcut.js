@@ -56,15 +56,20 @@
       return body.data;
     } finally { clearTimeout(timer); }
   }
-  async function load(scope, epoch) {
+  async function load(scope, epoch, initial=true) {
     try {
-      const result = await request('platform.application.bootstrap', {}, scope);
+      const result = await request('platform.settings.access', {}, scope);
       if (generation !== epoch) return;
       const found = result?.tenant;
-      if (result?.application?.status !== 'approved' || found?.slug !== scope ||
+      if (result?.permissions?.clientPageTitle !== true || found?.slug !== scope ||
           found?.status !== 'active' || found?.expired === true ||
           !Number.isSafeInteger(found.version) || found.version < 1)
         throw new Error('目前沒有此商家的網頁抬頭修改權限。');
+      if(!initial&&tenant&&input.value.trim()!==(tenant.siteTitle||'')){
+        // Keep unsaved edits with their original version, never turn stale
+        // drafts into writes against a more recent server snapshot.
+        return;
+      }
       tenant = found;
       fallback = found.name || '會員系統';
       input.value = found.siteTitle || '';
@@ -76,7 +81,7 @@
       status('已讀取商家目前設定。');
     } catch (error) {
       if (generation !== epoch) return;
-      tenant = null;
+      clear();
       input.disabled = true;
       save.disabled = true;
       if (tab) { tab.hidden = true; tab.disabled = true; tab.dataset.businessAllowed = 'false'; }
@@ -94,6 +99,9 @@
     status('正在讀取商家網頁抬頭…');
     void load(scope, epoch);
   }
+  window.addEventListener('focus',()=>{
+    if(!document.hidden&&config?.business&&!saving&&!pending)void load(config.business,generation,false);
+  });
   input?.addEventListener('input', () => {
     if (saving || pending || !tenant) return;
     preview();

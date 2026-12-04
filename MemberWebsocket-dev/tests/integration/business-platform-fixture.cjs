@@ -34,6 +34,7 @@ module.exports=async(options={})=>{
   await h.db.exec(fs.readFileSync(path.join(migrationDir,file),'utf8'));
  if(!options.beforeRecipientDelivery)await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261202230000_merchant_notification_claim_coalescing.sql'),'utf8'));
  await h.db.exec(fs.readFileSync(path.join(migrationDir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
+ await require('./fixtures/merchant-setting-permissions.cjs')(h.db);
 
  // Existing business tests still provision an approved synthetic shop through
  // this helper. Use the real coordinated qualification + merchant transaction.
