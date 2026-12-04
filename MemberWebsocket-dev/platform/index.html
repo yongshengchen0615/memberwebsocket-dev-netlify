@@ -17,9 +17,9 @@
   <script src="../business-context.js"></script>
 <script src="../member-system.js?sync-cadence=20261128-1" defer></script>
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
-  <link rel="stylesheet" href="./shared-frontdesk-settings.css?v=20261204-1">
-  <script src="./shared-frontdesk-settings.js?v=20261204-2" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1" defer></script>
+  <link rel="stylesheet" href="./shared-frontdesk-settings.css?v=20261204-2">
+  <script src="./shared-frontdesk-settings.js?v=20261204-3" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -47,24 +47,31 @@
           <div class="form-actions"><button id="globalAdminLoginReload" type="button" class="secondary">重新讀取</button><button id="globalAdminLoginSave" type="submit" disabled>儲存共用登入 LIFF</button></div>
         </form>
       </section>
-      <section id="rootDefaultFrontdeskSettings" aria-labelledby="rootDefaultFrontdeskTitle">
-        <h3 id="rootDefaultFrontdeskTitle">預設櫃檯通知</h3>
-        <p>各商家可自行選用此官方帳號接收櫃檯通知。商家原有登入、櫃檯人員權限及預約資料不會共用。</p>
-        <form id="rootDefaultFrontdeskForm">
-          <label><input id="rootDefaultFrontdeskEnabled" type="checkbox"> 開啟預設櫃檯通知</label>
-          <label>Messaging API Channel ID<input id="rootDefaultFrontdeskChannel" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30" autocomplete="off"></label>
-          <label>Channel access token<input id="rootDefaultFrontdeskToken" type="password" maxlength="4000" autocomplete="new-password"></label>
-          <p class="hint">各櫃檯 Login Channel 必須和通知官方帳號位於同一個 LINE Provider；人員需自行加入好友並驗證。已儲存的 Token 不會顯示。</p>
-          <p id="rootDefaultFrontdeskStatus" role="status" aria-live="polite"></p>
-          <div class="form-actions"><button id="rootDefaultFrontdeskReload" type="button" class="secondary">重新讀取</button><button id="rootDefaultFrontdeskSave" type="submit" disabled>儲存預設櫃檯通知</button></div>
-        </form>
+      <section id="rootDefaultFrontdeskSettings" class="root-frontdesk-line" aria-labelledby="rootDefaultFrontdeskTitle">
+        <header>
+          <p class="eyebrow">LINE SETTINGS</p>
+          <h3 id="rootDefaultFrontdeskTitle">預設櫃檯通知</h3>
+          <p>共用登入入口與通知官方帳號分開儲存。商家選用預設通知後，不會因此開放預約資料或共用人員權限。</p>
+        </header>
+        <div class="root-frontdesk-grid">
+          <details id="rootSharedFrontdeskSettings" class="root-shared-frontdesk root-frontdesk-card" hidden>
+            <summary>櫃檯 LINE 登入與營運設定</summary>
+            <p class="hint">設定共用櫃檯入口，也可分別管理人員、商家權限與拒絕原因。</p>
+            <p data-shared-frontdesk-status role="status" aria-live="polite"></p>
+            <div data-shared-frontdesk-editor></div>
+          </details>
+          <form id="rootDefaultFrontdeskForm" class="root-frontdesk-card" aria-labelledby="rootDefaultFrontdeskChannelTitle">
+            <h4 id="rootDefaultFrontdeskChannelTitle">櫃檯 LINE 通知</h4>
+            <label class="shared-frontdesk-check"><input id="rootDefaultFrontdeskEnabled" type="checkbox">開啟預設櫃檯通知</label>
+            <label>通知用 Messaging API Channel ID<input id="rootDefaultFrontdeskChannel" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30" autocomplete="off" spellcheck="false"></label>
+            <label>通知用 Channel access token<input id="rootDefaultFrontdeskToken" type="password" maxlength="4000" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="rootDefaultFrontdeskTokenHint"></label>
+            <p id="rootDefaultFrontdeskTokenHint" class="hint">已儲存的 Token 不會顯示。保留原 Token 可留空，更換 Channel 則須輸入新 Token。</p>
+            <p class="hint">登入 Channel 和通知官方帳號須位於同一個 LINE Provider。櫃檯人員加入官方帳號後，仍須完成收件驗證。</p>
+            <p id="rootDefaultFrontdeskStatus" role="status" aria-live="polite"></p>
+            <div class="form-actions"><button id="rootDefaultFrontdeskReload" type="button" class="secondary">重新讀取通知</button><button id="rootDefaultFrontdeskSave" type="submit" disabled>儲存預設櫃檯通知</button></div>
+          </form>
+        </div>
       </section>
-      <details id="rootSharedFrontdeskSettings" class="root-shared-frontdesk" hidden>
-        <summary>共用櫃檯營運設定</summary>
-        <p>由總管理員管理共用入口、人員、拒絕原因及商家權限。各商家的本地名冊及設定不會自動匯入；此處不顯示或處理客戶預約。</p>
-        <p data-shared-frontdesk-status role="status" aria-live="polite"></p>
-        <div data-shared-frontdesk-editor></div>
-      </details>
       <div class="form-actions" id="rootSyncControls"><button type="button" class="secondary" id="rootSyncNow">立即同步待審申請</button><p class="hint" id="rootSyncStatus" role="status" aria-live="polite">每 5 秒檢查新申請；回到頁面會立即同步。</p></div>
       <div id="tenantList" class="tenant-list"></div><section id="qualificationReviews" hidden aria-labelledby="qualificationReviewsTitle"><h2 id="qualificationReviewsTitle">管理員資格審核</h2><p>資格與商家分開審核；停用資格會限制該管理員的所有商家存取。</p><div id="qualificationList" class="tenant-list"></div></section><h2 id="applicationListTitle">待審核管理員</h2><p>核准時逐項勾選功能；未核准的申請不得取得商家權限。</p><div id="applicationList" class="tenant-list"></div>
     </section>

@@ -57,6 +57,7 @@
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
     state.idToken='';
     window.RootSharedFrontdeskSettings?.clear();
+    clearRootDesk();
     rootRevision++;
     rootSnapshot='';
     rootManualQueued=false;
@@ -642,7 +643,18 @@
     updateMerchantOperatorTenantButtons();
   }
   const rootDeskForm=el('rootDefaultFrontdeskForm');
-  let rootDeskData=null,rootDeskBusy=false,rootDeskPending=null;
+  let rootDeskData=null,rootDeskBusy=false,rootDeskPending=null,rootDeskEpoch=0;
+  function clearRootDesk(){
+    rootDeskEpoch++;
+    rootDeskData=null;rootDeskBusy=false;rootDeskPending=null;
+    rootDeskForm?.reset();
+    if(el('rootDefaultFrontdeskSave')) {
+      el('rootDefaultFrontdeskSave').disabled=true;
+      el('rootDefaultFrontdeskSave').textContent='儲存預設櫃檯通知';
+      for(const id of ['rootDefaultFrontdeskEnabled','rootDefaultFrontdeskChannel','rootDefaultFrontdeskToken','rootDefaultFrontdeskReload'])el(id).disabled=false;
+      el('rootDefaultFrontdeskStatus').textContent='';
+    }
+  }
   function showRootDesk(data){
     rootDeskData=data;
     el('rootDefaultFrontdeskEnabled').checked=data.enabled===true;
@@ -652,13 +664,23 @@
     el('rootDefaultFrontdeskStatus').textContent=data.enabled?'已開啟：'+data.oaId:'目前未開啟預設櫃檯通知。';
   }
   async function loadRootDesk(){
-    if(!rootDeskForm||rootDeskBusy||rootDeskPending)return;
+    if(!rootDeskForm||rootDeskBusy||rootDeskPending||!state.idToken)return;
+    const epoch=rootDeskEpoch;
     rootDeskBusy=true;
-    try{showRootDesk(await request('platform.root.default-frontdesk.get'));}
-    catch(error){el('rootDefaultFrontdeskStatus').textContent='無法讀取預設櫃檯通知：'+error.message;}
-    finally{rootDeskBusy=false;}
+    try{
+      const result=await request('platform.root.default-frontdesk.get');
+      if(epoch===rootDeskEpoch)showRootDesk(result);
+    }catch(error){
+      if(epoch===rootDeskEpoch)el('rootDefaultFrontdeskStatus').textContent='無法讀取預設櫃檯通知：'+error.message;
+    }finally{if(epoch===rootDeskEpoch)rootDeskBusy=false;}
   }
-  el('rootDefaultFrontdeskReload')?.addEventListener('click',()=>void loadRootDesk());
+  el('rootDefaultFrontdeskReload')?.addEventListener('click',()=>{
+    const token=el('rootDefaultFrontdeskToken');
+    const edited=rootDeskData&&(el('rootDefaultFrontdeskEnabled').checked!==(rootDeskData.enabled===true)||
+      el('rootDefaultFrontdeskChannel').value.trim()!==(rootDeskData.messagingChannelId||''));
+    if((token.value||edited)&&!window.confirm('捨棄尚未儲存的通知設定？'))return;
+    void loadRootDesk();
+  });
   rootDeskForm?.addEventListener('submit',async event=>{
     event.preventDefault();
     if(!rootDeskData||rootDeskBusy||!state.idToken)return;
@@ -674,20 +696,26 @@
       rootDeskPending={enabled:enabled.checked,messagingChannelId:channel.value.trim(),channelAccessToken:enabled.checked?token.value.trim():'',
         requestId:crypto.randomUUID(),expectedVersion:rootDeskData.version};
     }
+    const epoch=rootDeskEpoch;
     rootDeskBusy=true;
     for(const input of [enabled,channel,token,button,reload])input.disabled=true;
     status.textContent='正在驗證並儲存預設通知…';
     try{
       const result=await request('platform.root.default-frontdesk.save',rootDeskPending);
-      rootDeskPending=null;showRootDesk(result);
+      if(epoch===rootDeskEpoch){rootDeskPending=null;showRootDesk(result);}
     }catch(error){
-      status.textContent=error.uncertain?'尚未確認儲存結果，請重試同一次操作。':error.message;
-      if(!error.uncertain)rootDeskPending=null;
+      if(epoch===rootDeskEpoch){
+        const uncertain=error.uncertain||error.status>=500;
+        status.textContent=uncertain?'尚未確認儲存結果，請重試同一次操作。':error.message;
+        if(!uncertain)rootDeskPending=null;
+      }
     }finally{
-      rootDeskBusy=false;
-      button.disabled=false;
-      button.textContent=rootDeskPending?'重試相同儲存操作':'儲存預設櫃檯通知';
-      for(const input of [enabled,channel,token,reload])input.disabled=Boolean(rootDeskPending);
+      if(epoch===rootDeskEpoch){
+        rootDeskBusy=false;
+        button.disabled=false;
+        button.textContent=rootDeskPending?'重試相同儲存操作':'儲存預設櫃檯通知';
+        for(const input of [enabled,channel,token,reload])input.disabled=Boolean(rootDeskPending);
+      }
     }
   });
 
