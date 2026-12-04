@@ -490,17 +490,17 @@ test('AC-ROOT-UI-003: no notification Channel or admin credentials may be edited
  }finally{dom.window.close();}
 });
 
-test('AC-LINE-OPERATOR-001: a staff operator without owner-level LINE access sees a useful notice inside LINE settings, not editable credentials',async()=>{
+test('AC-LINE-OPERATOR-001: approved staff without independent LINE access sees a useful notice, not editable credentials',async()=>{
  const dom=new JSDOM('<div id="businessWorkspaceStatus"></div><section id="lineSettingsPanel"><nav id="businessLineFeatureNav"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus" role="status"></p></section>',{url:'https://allowed.test/admin/?business=operator-shop',runScripts:'outside-only'});
  const w=dom.window,d=w.document;
  try{
   w.AbortSignal=AbortSignal;
   w.MemberAdminSession={get:()=>({config:{business:'operator-shop',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'},idToken:'operator'})};
-  let requests=0;
+  let requests=0;let owner=false;
   w.fetch=async(url,options)=>{
    assert.equal(JSON.parse(options.body).action,'platform.settings.access');
    requests++;
-   return Response.json({ok:true,data:{tenant:{id:'operator-test',slug:'operator-shop',status:'active',version:3},owner:false,permissions:{memberLineSettings:false,clientPageTitle:false}}});
+   return Response.json({ok:true,data:{tenant:{id:'operator-test',slug:'operator-shop',status:'active',version:3},owner,permissions:{memberLineSettings:false,clientPageTitle:false}}});
   };
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
   await w.BusinessLineSettings.apply({features,business:{slug:'operator-shop'}});
@@ -508,5 +508,12 @@ test('AC-LINE-OPERATOR-001: a staff operator without owner-level LINE access see
   assert.match(d.getElementById('businessLineLoadStatus').textContent,/尚未取得會員端 LINE 設定權限/);
   assert.equal(d.querySelector('#businessWorkspaceStatus [role=alert]'),null,'error belongs to settings, not an unrelated tab');
   assert.equal(d.querySelectorAll('#lineSettingsPanel form').length,0);
+  assert.equal(d.querySelector('[data-personal-admin-notice-link]'),null);
+  w.BusinessLineSettings.clear();owner=true;
+  await w.BusinessLineSettings.apply({features,business:{slug:'operator-shop'}});
+  assert.equal(d.querySelectorAll('#lineSettingsPanel form').length,0,'owner cannot edit LINE while own grant is off');
+  const shortcut=d.querySelector('#businessWorkspaceStatus [data-personal-admin-notice-link]');
+  assert.equal(shortcut.getAttribute('href'),'/admin/?settings=shared&merchant=operator-shop');
+  assert.equal(shortcut.dataset.businessSwitch,'true');
  }finally{dom.window.close();}
 });

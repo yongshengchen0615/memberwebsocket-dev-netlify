@@ -44,8 +44,21 @@
     for(const route of view.routes?.values()||[]){for(const input of route.form.querySelectorAll('input'))if(input.type!=='checkbox')input.value='';route.pending=null;route.testPending=null;route.dirty=false;}
     view.section.remove();
   }
-  function clear() {
+  function syncAdminNoticeShortcut(business,owner) {
+    const status=document.getElementById('businessWorkspaceStatus');
+    let link=status?.querySelector('[data-personal-admin-notice-link]');
+    if(!status||!owner||!business){link?.remove();return;}
+    if(!link){
+      link=node('a','管理員通知｜綁定與測試','button button-outline');
+      link.dataset.personalAdminNoticeLink='true';
+      link.dataset.businessSwitch='true';
+      status.append(link);
+    }
+    link.href='/admin/?'+new URLSearchParams({settings:'shared',merchant:business});
+  }
+  function clear({preserveAdminNotice=false}={}) {
     generation++;
+    if(!preserveAdminNotice)syncAdminNoticeShortcut('',false);
     if(!adapter && tenant?.slug)window.BusinessWorkspace?.setLineSettingsAccess?.(tenant.slug,false);
     settingsApproved=false;delegated=false;
     for(const view of views.values())discard(view);views.clear();
@@ -57,7 +70,8 @@
   function revoke(error) {
     if(!revokedCodes.has(error.code))return false;
     const status=adapter?.root.querySelector('[data-line-feature-status]') || find('businessLineLoadStatus');
-    const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();clear();
+    const target=adapter?.root||find('businessWorkspaceStatus')||contentNode();
+    clear({preserveAdminNotice:['MERCHANT_SETTING_FORBIDDEN','FEATURE_DISABLED'].includes(error.code)});
     const message=error.message||'LINE 設定權限已變更，請重新確認登入與商家權限。';
     if(status){status.textContent=message;return true;}
     const alert=node('p',message);alert.setAttribute('role','alert');target?.append(alert);return true;
@@ -653,8 +667,12 @@
       delegated=result.owner===false;
       tenant={...result.tenant,settingsPermissions:result.permissions};
       grants=settingsApproved?{...tenant.features}:{};
-      if(!adapter)window.BusinessWorkspace?.setLineSettingsAccess?.(business,
-        settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));
+      if(!adapter){
+        window.BusinessWorkspace?.setLineSettingsAccess?.(business,
+          settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));
+        // Recipient binding/test is not a member-facing configuration right.
+        syncAdminNoticeShortcut(business,result.owner===true);
+      }
       if(force && !source){
         shared?.dirty.clear();shared?.derived.clear();
         const notice=views.get('booking')?.routes?.get('admin');
