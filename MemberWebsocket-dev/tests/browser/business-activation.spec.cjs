@@ -48,7 +48,7 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await platform.reload();await platform.locator('#applicationList [data-review-decision="approved"]').click();
   await platform.locator('[data-v2-feature="membership"]').check();await platform.locator('[data-v2-feature="points"]').check();await platform.locator('#confirmV2Review').click();await expect(platform.locator('#v2ReviewDialog')).not.toBeVisible();
   await expect(platform.locator('#tenantList')).toContainText('可立即使用');
-  const row=(await h.db.query('select * from platform_private.tenants')).rows[0];expect(row.status).toBe('active');expect(row.credentials_configured).toBe(false);
+  const row=(await h.db.query('select * from platform_private.tenants')).rows[0];expect(row.status).toBe('active');expect(row.credentials_configured).toBe(false);expect(row.features.technician).toBe(false);
   await manager.locator('#refreshApplication').click();await expect(manager.locator('[data-manage-merchant]')).toHaveCount(1);
   await expect(manager).toHaveURL(base+'/admin/workspace.html');await manager.locator('[data-manage-merchant]').click();
   await expect(manager).toHaveURL(base+'/admin/?business='+row.slug);
