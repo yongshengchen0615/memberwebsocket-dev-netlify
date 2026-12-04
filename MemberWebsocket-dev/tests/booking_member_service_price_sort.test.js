@@ -126,7 +126,7 @@ test('AC-004: selected items keep their selection order, independent of availabl
   assert.match(extraPicker, /'service-picker',\s*true,\s*\)/, 'extra participant services enable ascending price');
   assert.match(primarySelected, /'selected-service-list',\s*\)/, 'primary selected list does not reorder');
   assert.match(extraPicker, /'selected-service-list',\s*\)/, 'extra selected list does not reorder');
-  assert.match(app, /addButton\.addEventListener\('click', \(\) => addSelection\(service\)\)/);
+  assert.match(app, /addButton\.addEventListener\('click', \(event\) => addSelection\(service,\s*event\.detail === 0 && document\.activeElement === addButton\)\)/);
   assert.match(groupBooking, /if \(!confirmExtraServiceSelection\(service, selections\)\) return;/);
 });
 
@@ -135,8 +135,8 @@ test('AC-005: shared sorter loads before both booking renderers with cache-buste
   const groupIndex = html.indexOf('group-booking.js?v=');
   const appIndex = html.indexOf('app.js?v=');
   assert.ok(sorterIndex >= 0 && sorterIndex < groupIndex && sorterIndex < appIndex);
-  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1"/);
-  assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1&progressive-booking=20261204-1"/);
+  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1"/);
+  assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1"/);
 });
 
 test('AC-006: unavailable optional sorter must not break primary/group booking rendering', () => {
