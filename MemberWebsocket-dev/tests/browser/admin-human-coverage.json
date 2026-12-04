@@ -62,7 +62,7 @@
   "reviewedSources": {
     "admin/client-title-shortcut.js": "ec2a258214837ad541497ac93ad04e60a6be5cd7809237e0d3c6cfd3560eb9dc",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "52a08c6fbf4dd934ef2fbe8e87c2b3e11caefab549716622c29f5b03c3b362bc",
+    "admin/index.html": "2dc122c34460565eb9d0e2412ab469a5698efe6ab514db672567b2fe7e1be50b",
     "admin/app.js": "37658aa660a411c85621d0733b1992a5ac21a96925eaea8cb70917e5032ab10a",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
@@ -73,8 +73,8 @@
     "admin/fixed-ticket-calendar-option.js": "0bbc53970ff0ec7408985b001113f64de718963bcfbc793f563a44f2e068f1f1",
     "admin/pointcard-redemption-limit.js": "d36adbed7a8fce8e9cf2fd31403be169414431c84289cfcb6568d822cfb8ba25",
     "admin/event-ticket-redemption-limit.js": "ccb235e5b13b2411a9775bffd9f10cb4fbc7876db2ad765875ef67a2f4052548",
-    "admin/booking-panel.js": "a529fe03103af06d64d3b08a09d687a60d3a775292d7492cd2e0db81f0466a30",
-    "admin/booking-panel-core.js": "bbb6c55eac9ac5a36ef36546bcf103144d58f994c10efe1973226c1aa6a6029b",
+    "admin/booking-panel.js": "d1a00b38a0c58f6c1752613f3be7df9ab2f6a78f652c2bb3b64ea93525c84090",
+    "admin/booking-panel-core.js": "20df17c4f8cf52663453fb900871ccd0baa406910fbafff6510fec178243ec98",
     "admin/booking-resources.js": "4ec9e39e0e8c8cf43a36640394cee356c3161b2e5348a87fcde1030cb3928240",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "e596cc535df446a7c405a6051746ea0c16d5e379910878ae6c62da70c7272dca",
@@ -925,5 +925,6 @@
   "surfaceDeferredRealtimeReview": "2026-12-04：集點卡、活動票券及會員日曆的正式商家模式仍由授權修訂號同步，不下載匿名共用 SDK；未指定商家的舊模式保留先輪詢後訂閱與解除訂閱。固定 SDK 版本及 SRI 不變。合成慢 CDN Chromium 覆蓋三個介面，獨立測試覆蓋舊版輪詢保持、下載去重、逾時與登入狀態改變。管理員旅程不變。",
   "rootGlobalAdminLoginReview": "2026-12-03：已覆核一般管理端 /admin/ 的 productized-workspace 動態 script 與獨立 workspace.html 加載的 platform/app.js 資源版本，已追加快取版本避免使用舊 LIFF 引導；並已覆核既有管理端會員、集點、票券、日曆、預約與商家管理員共 62 組人工工作旅程。本次只在總管理端新增全域未指定商家 /admin/ LIFF，具備有效商家專屬 LIFF 的入口不查詢全域設定；商家未配置獨立 LIFF、使用「使用原管理員登入」以及未指定商家的入口，必須在 SDK 初始化前查詢相同的全域 LIFF，若後端設定失效或中斷則安全拒絕登入，不能回退已過時的內建 LIFF。總管理員設定表單，不改商家各自 LIFF、通知、平台總管理端平台 LIFF。新入口先公開讀取只含 LIFF ID 與版本的後端資料，然後按原 LINE SDK 初始化與權限流程；後端在 API 與 business-runtime 使用同一 private setting 驗證 LINE audience，不信任使用者提交的 Channel。設定由 root-only PostgreSQL RPC CAS/冪等更新並稽核；非 root、過期版本、相同 requestId 不同 payload、無效 LIFF 均拒絕。已再核對兩個 admin 入口都更新 business-context.js 資產版本；商家專用 LINE audience 由原 LINE Provider 驗證，不必先讀共用登入設定，依賴共用設定的入口仍在失敗時安全拒絕。原 62 個 admin-human 瀏覽器旅程及角色、租戶驗證不減少；新增 platform_fresh_entry、product_platform_auth、platform-default-admin-login PostgreSQL、platform-access Chromium 正負案例。新 Channel 在 LINE Developers 的 openid/Endpoint 實際設定與真人登入需測試站另行驗收。 2026-12-04 PR #643：已檢查原 62 組人工作業案例仍保留，追加 AC-GLOBAL-LIFF-009A～009F 覆蓋未指定商家、專用商家登入、共用 fallback、OAuth 回呼 recovery、後端設定逾時或無效時拒絕存取；同步校正既有 AC-MERCHANT-LIFF-001/002/007 舊靜態期待及測試 API fixture。已在本輪對修改後 business-context.js 執行 7/7 V8 行為冒煙檢查；完整 CI、PostgreSQL、真實 LINE Channel 與測試站部署不由本段文字代表通過。",
   "progressiveBookingReview": "2026-12-04：覆核既有管理員旅程。共用傳輸僅針對會員時段讀取新增可取消串流，其他預約、收據、行事曆與管理端權限或寫入不重送契約未改。會員預約測試覆蓋先選日期、分批時段、較晚回應與失敗。原管理員旅程不變。",
-  "adminTechnicianLeaveCalendarReview": "2026-12-04: Reviewed booking calendar month/day, permission loss, inactive roster and return-to-tab refresh coverage. New display uses existing same-merchant booking permission; no new write control or workflow replacement. Existing booking and merchant holiday journeys preserved."
+  "adminTechnicianLeaveCalendarReview": "2026-12-04: Reviewed booking calendar month/day, permission loss, inactive roster and return-to-tab refresh coverage. New display uses existing same-merchant booking permission; no new write control or workflow replacement. Existing booking and merchant holiday journeys preserved.",
+  "bookingRosterHoursReview": "2026-12-04：檢查既有 booking.34 舊設定分支保留工時與超時、切分與儲存。經真 Chromium 6/6，隔離 320px 試店開啟班表模式時三個舊欄位不顯示、不送至 API，切分仍可儲存且重整保留。這是本機隔離流程，非受保護測試站或真人 LINE 驗收。"
 }
