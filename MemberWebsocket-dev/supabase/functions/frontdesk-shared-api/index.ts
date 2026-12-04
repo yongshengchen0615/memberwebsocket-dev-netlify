@@ -11,7 +11,13 @@ const allowedOrigins=new Set([
  'https://develop--memberwebsocket-dev-netlify.netlify.app',
  ...env('ALLOWED_ORIGINS').split(',').map(value=>value.trim()).filter(Boolean),
 ]);
-Deno.serve(createSharedFrontdeskHandler({db,allowedOrigins,
- openNotificationCredentials:async (tenantId,route)=>frontdeskRouteCredentials(tenantId,route,
+type FrontdeskNotificationRoute = {
+  mode: 'custom' | 'default' | 'borrowed';
+  envelope: unknown;
+  credentialTenantId?: string;
+};
+
+Deno.serve(createSharedFrontdeskHandler({db,allowedOrigins,trackBackground:null,
+ openNotificationCredentials:async (tenantId:string,route:FrontdeskNotificationRoute)=>frontdeskRouteCredentials(tenantId,route,
    await resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db})),
 }));
