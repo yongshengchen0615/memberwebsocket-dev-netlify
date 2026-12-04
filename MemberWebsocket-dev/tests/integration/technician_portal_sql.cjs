@@ -20,6 +20,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
     add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
   await executeMigration(h.db,sqlPath);
+  await executeMigration(h.db,'20261204163000_technician_leave_calendar.sql');
+  await executeMigration(h.db,'20261204193000_admin_technician_leave_calendar.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -86,6 +88,19 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const leave={startDate:later,endDate:later,reason:'已核准的私人原因'};
   const leaveId=(await self('vacation.add',leave)).vacations[0].id;
   assert.equal((await self('vacation.add',leave)).vacations[0].id,leaveId,'same leave is idempotent');
+  const calendarArgs={p_tenant_id:t.id,p_start_date:day,p_end_date:plusTwo};
+  const marker={technicianId:tech.technicianId,displayName:'技師甲',startDate:later,endDate:later};
+  assert.equal((await h.db.query('select expires_at from platform_private.tenants where id=$1',[t.id])).rows[0].expires_at,null);
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=false where id=$1`,[tech.technicianId]);
+  assert.deepEqual(await rpc('platform_booking_technician_leave_calendar',calendarArgs),[]);
+  assert.deepEqual(await rpc('platform_admin_booking_technician_leave_calendar',calendarArgs),[marker]);
+  assert.deepEqual(await rpc('platform_admin_booking_technician_leave_calendar',{...calendarArgs,p_tenant_id:other.id}),[]);
+  for(const role of ['anon','authenticated','service_role']){
+   const {allowed}=(await h.db.query("select has_function_privilege($1,'public.platform_admin_booking_technician_leave_calendar(uuid,date,date)','execute') as allowed",[role])).rows[0];
+   assert.equal(allowed,role==='service_role');
+  }
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=true where id=$1`,[tech.technicianId]);
+  assert.deepEqual(await rpc('platform_booking_technician_leave_calendar',calendarArgs),[marker]);
   await self('vacation.add',{...leave,startDate:day},worker,'TECHNICIAN_VACATION_OVERLAP');
   await self('vacation.remove',{vacationId:leaveId},stranger,'TECHNICIAN_LINK_REQUIRED');
   const read=async(p_tenant_id=t.id)=>rpc('platform_technician_booking_availability',{

@@ -58,8 +58,8 @@
   "reviewedSources": {
     "admin/client-title-shortcut.js": "ec2a258214837ad541497ac93ad04e60a6be5cd7809237e0d3c6cfd3560eb9dc",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "4b2aedeb56c3de8abe8454f264422ad30f1e14aaecbeafdc07fb8498571b3225",
-    "admin/app.js": "beefbe450c0c7d6ec8513e4d5c27989aef225e73e8832d66b8d799863e4888a9",
+    "admin/index.html": "7b1ccc89859d48cc2909d585760d905eb72969364a669923183f01f5af53e501",
+    "admin/app.js": "310c7e0bdaffbcba9cd89135b848af530cf982d373b86cfa0dae416ccc7f9842",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "b226af4cb0778e89739a5be51770e64a13c59d59da6924a21646a00f17824ea7",
     "admin/grant-automation.js": "2617ebe7ec00008ce01d083cfaf55caab526a002ee1183f8b566710af53a26f1",
@@ -920,5 +920,6 @@
   "bookingLazyStorageSdkReview": "2026-12-03：覆核預約／收據／快照與相容商家訂閱。LINE 登入、日期、時段與 GPS 政策不依賴第三方 Storage SDK；仍使用原本固定版本與 SRI，開啟快照或收據時才開始下載，逾時可重試，不改 signed upload 或正式送出的權限。booking-early-date-preview 還原慢 CDN 場景，receipt-location 保留相機、照片上傳和異常重試，booking_lazy_sdk 驗證共用下載及清理。既有管理端旅程沒有異動。",
   "surfaceDeferredRealtimeReview": "2026-12-04：集點卡、活動票券及會員日曆的正式商家模式仍由授權修訂號同步，不下載匿名共用 SDK；未指定商家的舊模式保留先輪詢後訂閱與解除訂閱。固定 SDK 版本及 SRI 不變。合成慢 CDN Chromium 覆蓋三個介面，獨立測試覆蓋舊版輪詢保持、下載去重、逾時與登入狀態改變。管理員旅程不變。",
   "rootGlobalAdminLoginReview": "2026-12-03：已覆核一般管理端 /admin/ 的 productized-workspace 動態 script 與獨立 workspace.html 加載的 platform/app.js 資源版本，已追加快取版本避免使用舊 LIFF 引導；並已覆核既有管理端會員、集點、票券、日曆、預約與商家管理員共 62 組人工工作旅程。本次只在總管理端新增全域未指定商家 /admin/ LIFF，具備有效商家專屬 LIFF 的入口不查詢全域設定；商家未配置獨立 LIFF、使用「使用原管理員登入」以及未指定商家的入口，必須在 SDK 初始化前查詢相同的全域 LIFF，若後端設定失效或中斷則安全拒絕登入，不能回退已過時的內建 LIFF。總管理員設定表單，不改商家各自 LIFF、通知、平台總管理端平台 LIFF。新入口先公開讀取只含 LIFF ID 與版本的後端資料，然後按原 LINE SDK 初始化與權限流程；後端在 API 與 business-runtime 使用同一 private setting 驗證 LINE audience，不信任使用者提交的 Channel。設定由 root-only PostgreSQL RPC CAS/冪等更新並稽核；非 root、過期版本、相同 requestId 不同 payload、無效 LIFF 均拒絕。已再核對兩個 admin 入口都更新 business-context.js 資產版本；商家專用 LINE audience 由原 LINE Provider 驗證，不必先讀共用登入設定，依賴共用設定的入口仍在失敗時安全拒絕。原 62 個 admin-human 瀏覽器旅程及角色、租戶驗證不減少；新增 platform_fresh_entry、product_platform_auth、platform-default-admin-login PostgreSQL、platform-access Chromium 正負案例。新 Channel 在 LINE Developers 的 openid/Endpoint 實際設定與真人登入需測試站另行驗收。 2026-12-04 PR #643：已檢查原 62 組人工作業案例仍保留，追加 AC-GLOBAL-LIFF-009A～009F 覆蓋未指定商家、專用商家登入、共用 fallback、OAuth 回呼 recovery、後端設定逾時或無效時拒絕存取；同步校正既有 AC-MERCHANT-LIFF-001/002/007 舊靜態期待及測試 API fixture。已在本輪對修改後 business-context.js 執行 7/7 V8 行為冒煙檢查；完整 CI、PostgreSQL、真實 LINE Channel 與測試站部署不由本段文字代表通過。",
-  "progressiveBookingReview": "2026-12-04：覆核既有管理員旅程。共用傳輸僅針對會員時段讀取新增可取消串流，其他預約、收據、行事曆與管理端權限或寫入不重送契約未改。會員預約測試覆蓋先選日期、分批時段、較晚回應與失敗。原管理員旅程不變。"
+  "progressiveBookingReview": "2026-12-04：覆核既有管理員旅程。共用傳輸僅針對會員時段讀取新增可取消串流，其他預約、收據、行事曆與管理端權限或寫入不重送契約未改。會員預約測試覆蓋先選日期、分批時段、較晚回應與失敗。原管理員旅程不變。",
+  "adminTechnicianLeaveCalendarReview": "2026-12-04: Reviewed booking calendar month/day, permission loss, inactive roster and return-to-tab refresh coverage. New display uses existing same-merchant booking permission; no new write control or workflow replacement. Existing booking and merchant holiday journeys preserved."
 }

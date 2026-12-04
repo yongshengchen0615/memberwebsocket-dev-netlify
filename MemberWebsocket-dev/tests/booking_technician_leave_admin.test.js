@@ -14,8 +14,10 @@ test('admin technician leave calendar is a booking-only, scoped and bounded read
  assert.match(leave,/end - start > 365 \* 86_400_000/);
  assert.match(leave,/date\.toISOString\(\)\.slice\(0, 10\) === text/);
  assert.match(leave,/if \(!body\.business\) return \{ technicianLeaves: \[\] \}/);
- assert.match(leave,/supabase\.rpc\('platform_booking_technician_leave_calendar', \{\s*p_start_date: startDate, p_end_date: endDate,\s*\}\)/);
+ assert.match(leave,/supabase\.rpc\('platform_admin_booking_technician_leave_calendar', \{\s*p_start_date: startDate, p_end_date: endDate,\s*\}\)/);
  assert.doesNotMatch(leave,/p_tenant_id|reason|lineUserId|recipient/i);
+ const router=source('supabase/functions/_shared/business-runtime.ts');
+ assert.match(router,/calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar'/);
  assert.match(edge,/await authorizeAdmin\(supabase, identity\);\s*await consumeRateLimit\(supabase, identity, !\["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar"\].includes\(action\)\);\s*const data = await route/);
 });
 

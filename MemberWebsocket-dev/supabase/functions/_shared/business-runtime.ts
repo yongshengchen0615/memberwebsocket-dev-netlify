@@ -92,7 +92,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    const active=scope.getStore();
    if(active && active.id!==c.id)throw Error('CROSS_BUSINESS_SCHEMA');
    const current=active||c;
-   if(name==='platform_booking_technician_leave_calendar')return control().rpc(name,{
+   if(name==='platform_booking_technician_leave_calendar'||name==='platform_admin_booking_technician_leave_calendar')return control().rpc(name,{
     p_tenant_id:current.id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
    });
    if(name==='platform_technician_booking_availability')return control().rpc(name,{
@@ -442,7 +442,8 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
      'admin.bootstrap','admin.summary','admin.sync.status',
      'admin.session.claim','admin.session.logout',
     ].includes(action);
-    const identityOnly=sessionSurface.test(action)||adminIdentityOnly
+    const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
+   const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly
      ||(name==='member-profile-api'&&action==='user.member.monthly-tier-benefits');
    await credentials(c,requestModule(name,body,c),identityOnly);
    const response=await scope.run(c,()=>handler(request));
