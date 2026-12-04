@@ -544,3 +544,93 @@ test('record months can be loaded on demand without moving or adding cards to th
     assert.equal(disclosure.hidden,true);
   } finally {f.w.close();}
 });
+
+test('booking refresh revalidates the selected record month and discards pre-refresh responses', async () => {
+  const f = await fixture('',false);
+  try {
+    const {w,el,emit}=f;
+    w.liff={isLoggedIn:()=>true,getIDToken:()=> 'fixture-token'};
+    w.BookingSystem.loadConfig=async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+    const response=(month,recordDates=[])=>({ok:true,json:async()=>({ok:true,data:{
+      month,today:'2026-10-30',settings:{minAdvanceDays:1,maxAdvanceDays:5},holidays:[],recordDates,
+    }})});
+    const pending=[];
+    w.fetch=async (_url,init)=>{
+      const month=JSON.parse(init.body).month;
+      if(month==='2026-10') return response(month);
+      return new Promise(resolve=>pending.push(rows=>resolve(response(month,rows))));
+    };
+    emit('booking:view-shown');
+    await new Promise(setImmediate);
+    const disclosure=el('bookingRecordDateDisclosure');
+    disclosure.open=true;
+    el('previousBookingRecordMonth').click();
+    await new Promise(setImmediate);
+    pending.shift()(['2026-09-01']);
+    await new Promise(setImmediate);
+    const records=()=>[...el('bookingRecordDateList').querySelectorAll('[data-record-date]')].map(node=>node.dataset.recordDate);
+    assert.deepEqual(records(),['2026-09-01']);
+    emit('booking:record-data-changed');
+    await new Promise(setImmediate);
+    assert.equal(pending.length,1);
+    emit('booking:record-data-changed');
+    await new Promise(setImmediate);
+    assert.equal(pending.length,2);
+    pending.pop()(['2026-09-21']);
+    await new Promise(setImmediate);
+    pending.shift()(['2026-09-10']);
+    await new Promise(setImmediate);
+    assert.deepEqual(records(),['2026-09-21']);
+    assert.deepEqual([...el('calendarGrid').querySelectorAll('[data-date]')].map(node=>node.dataset.date),['2026-10-31']);
+    disclosure.open=false;
+    emit('booking:record-data-changed');
+    await new Promise(setImmediate);
+    assert.equal(pending.length,0);
+    disclosure.open=true;
+    disclosure.dispatchEvent(new w.Event('toggle'));
+    await new Promise(setImmediate);
+    assert.equal(pending.length,1);
+    pending.shift()(['2026-09-22']);
+    await new Promise(setImmediate);
+    assert.deepEqual(records(),['2026-09-22']);
+  } finally {f.w.close();}
+});
+
+
+test('record revalidation does not share an older pending availability request for the same month', async () => {
+  const f = await fixture('',false);
+  try {
+    const {w,el,emit}=f;
+    const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'};
+    w.liff={isLoggedIn:()=>true,getIDToken:()=> 'fixture-token'};
+    w.BookingSystem.getSession=()=>({config});
+    const response=(month,recordDates=[])=>({ok:true,json:async()=>({ok:true,data:{
+      month,today:'2026-10-30',settings:{minAdvanceDays:1,maxAdvanceDays:5},holidays:[],recordDates,
+    }})});
+    let deferNovember=false;
+    const pending=[];
+    w.fetch=async (_url,init)=>{
+      const month=JSON.parse(init.body).month;
+      if (month!=='2026-11' || !deferNovember) return response(month);
+      return new Promise(resolve=>pending.push(rows=>resolve(response(month,rows))));
+    };
+    emit('booking:view-shown');
+    await new Promise(setImmediate);
+    el('bookingRecordDateDisclosure').open=true;
+    el('nextBookingRecordMonth').click();
+    await new Promise(setImmediate);
+    assert.match(el('bookingRecordMonthStatus').textContent,/沒有預約/);
+    deferNovember=true;
+    el('nextMonthButton').click();
+    await new Promise(setImmediate);
+    assert.equal(pending.length,1);
+    emit('booking:record-data-changed');
+    await new Promise(setImmediate);
+    assert.equal(pending.length,2,'must not join the pre-update availability fetch');
+    pending.pop()(['2026-11-03']);
+    await new Promise(setImmediate);
+    pending.shift()(['2026-11-02']);
+    await new Promise(setImmediate);
+    assert.deepEqual([...el('bookingRecordDateList').querySelectorAll('[data-record-date]')].map(node=>node.dataset.recordDate),['2026-11-03']);
+  } finally {f.w.close();}
+});

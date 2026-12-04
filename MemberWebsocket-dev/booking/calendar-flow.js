@@ -58,6 +58,11 @@
     els.previousBookingRecordMonth?.addEventListener('click', () => changeRecordMonth(-1));
     els.nextBookingRecordMonth?.addEventListener('click', () => changeRecordMonth(1));
     els.retryBookingRecordMonth?.addEventListener('click', () => void loadBookingRecordMonth(state.recordMonth));
+    els.bookingRecordDateDisclosure?.addEventListener('toggle', () => {
+      if (els.bookingRecordDateDisclosure.open && state.recordMonth && !state.recordMonthError) {
+        void loadBookingRecordMonth(state.recordMonth);
+      }
+    });
     state.today = taipeiDate();
     state.minimumDate = state.today;
     state.month = state.today.slice(0, 7);
@@ -114,7 +119,9 @@
       openAppointmentModal(state.selectedDate);
       scheduleMonthOccupancyReload();
     });
+    window.addEventListener('booking:record-data-changed', invalidateRecordMonths);
     window.addEventListener('booking:created', () => {
+      invalidateRecordMonths();
       closeAppointmentModal(state.returnToDayAfterAppointment);
       scheduleMonthOccupancyReload();
     });
@@ -392,9 +399,10 @@
   function renderBookingRecordDates() {
     if (typeof document === 'undefined' || !els.bookingRecordDateList || !els.bookingRecordDateDisclosure) return;
     const month = state.recordMonth;
-    const extra = month ? state.recordMonthResults.get(month) || [] : [];
-    const dates = [...new Set([...state.monthlyRecordDates, ...state.historyDates, ...state.snapshotDates,
-      ...state.occupiedByDate.keys(), ...extra])]
+    const records = month ? state.recordMonthResults.get(month) : undefined;
+    const bookingDates = month ? records || []
+      : [...state.monthlyRecordDates, ...state.historyDates, ...state.occupiedByDate.keys()];
+    const dates = [...new Set([...state.snapshotDates, ...bookingDates])]
       .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && (!month || date.startsWith(`${month}-`)))
       .sort((a,b) => b.localeCompare(a));
     const active = document.activeElement?.dataset?.recordDate;
@@ -407,7 +415,7 @@
       ? `${year} 年 ${index} 月` : '最近的紀錄';
     if (els.bookingRecordMonthStatus) els.bookingRecordMonthStatus.textContent = pending ? '正在載入紀錄日期…'
       : state.recordMonthError ? '目前無法取得這個月的紀錄。'
-      : dates.length ? '' : month ? '這個月沒有預約或快照紀錄。' : '目前沒有載入的紀錄，可查詢其他月份。';
+      : dates.length ? '' : month && records ? '這個月沒有預約或快照紀錄。' : '目前沒有載入的紀錄，可查詢其他月份。';
     if (els.retryBookingRecordMonth) els.retryBookingRecordMonth.hidden = !state.recordMonthError;
     if (active && /^\d{4}-\d{2}-\d{2}$/.test(active)) els.bookingRecordDateList.querySelector(`[data-record-date="${active}"]`)?.focus();
   }
@@ -418,6 +426,18 @@
     void loadBookingRecordMonth(month);
   }
 
+  function invalidateRecordMonths() {
+    // A settled record view can still have an older availability request for its month.
+    // A revalidation must not join either request started before the booking changed.
+    if (state.recordMonth) state.monthRequests.delete(state.recordMonth);
+    if (state.recordMonthRequest) state.monthRequests.delete(state.recordMonthRequest.month);
+    state.recordMonthRequest = null;
+    state.recordMonthResults.clear();
+    state.recordMonthError = false;
+    if (state.recordMonth && els.bookingRecordDateDisclosure?.open) void loadBookingRecordMonth(state.recordMonth);
+    else renderBookingRecordDates();
+  }
+
   async function loadBookingRecordMonth(month) {
     if (!month || !window.BookingSystem || !state.confirmedMonths.size) return;
     const testToken = window.TestModeClient?.getSessionToken?.() || '';
@@ -425,7 +445,7 @@
     const sessionConfig = window.BookingSystem.getSession?.()?.config;
     if (state.recordMonthRequest?.month === month) return;
     state.recordMonthError = false;
-    if (state.confirmedMonths.has(month) || state.recordMonthResults.has(month)) {
+    if (state.recordMonthResults.has(month)) {
       state.recordMonthRequest = null;
       renderBookingRecordDates();
       return;
