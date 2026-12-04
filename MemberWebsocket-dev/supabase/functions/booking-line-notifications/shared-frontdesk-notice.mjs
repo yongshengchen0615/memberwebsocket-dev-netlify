@@ -1,0 +1,14 @@
+// The OA's administrators can see outbound activity. A shared OA is a signal
+// only, not a second place to disclose customer or booking data.
+export function sharedFrontdeskDeliveryJob(job, entry) {
+  const liff = String(entry?.liffId || '');
+  const business = String(entry?.business || '');
+  return {
+    id: job.id, recipient: job.recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
+    message_text: '【櫃檯預約通知】\n請開啟你所屬商家的櫃檯頁面查看。',
+    frontdeskCanReview: entry?.permissionMode === 'review',
+    frontdeskUri: /^[0-9]{5,30}-[A-Za-z0-9_-]{1,80}$/.test(liff) &&
+      /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business) && business.length<=40
+      ? 'https://liff.line.me/' + liff + '?' + new URLSearchParams({business}) : undefined,
+  };
+}

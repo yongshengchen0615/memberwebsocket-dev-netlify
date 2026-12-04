@@ -6,6 +6,7 @@ import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBooki
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
+import { sharedFrontdeskDeliveryJob } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
 import {
@@ -311,6 +312,18 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           const entry=current.data;
           // An explicitly selected source never falls back to the tenant's old OA.
           if(entry.mode)token=entry.token||'';
+          if(entry.mode==='default'||entry.mode==='borrowed'){
+            // Never forward queued rich frontdesk payload (customer fields),
+            // booking ID, or participant enrichment to a differently owned OA.
+            const result=await deliver(sharedFrontdeskDeliveryJob(job,entry),token||'');
+            const finish=await db.rpc('finish_booking_notification',{
+              p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,
+              p_retryable:result.retryable,p_status:result.status,p_line_request_id:result.lineRequestId,
+            });
+            if(result.accepted&&!finish.error&&finish.data)accepted++;
+            else failed++;
+            return;
+          }
           const params=new URLSearchParams({business:entry.business,bookingId:job.booking_id});
           deliveryJob={...job,frontdeskCanReview:entry.permissionMode==='review',frontdeskUri:`https://liff.line.me/${entry.liffId}?${params}`};
         }
