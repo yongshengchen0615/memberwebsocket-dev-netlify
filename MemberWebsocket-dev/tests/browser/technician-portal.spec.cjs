@@ -247,10 +247,41 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   expect(fixture.vacations.map(v=>v.startDate)).toEqual(['2026-12-06','2027-01-07']);
 });
 
+test('AC-TECH-UI-011: saved vacation list follows the viewed month without new requests', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
+  const fixture = await mockPortal(page, { width:320 });
+  fixture.application = { status:'approved', linked:true, displayName:'測試技師' };
+  fixture.vacations = [
+    {id:'dec',startDate:'2026-12-06',endDate:'2026-12-06'},
+    {id:'span',startDate:'2026-12-31',endDate:'2027-01-02'},
+    {id:'jan',startDate:'2027-01-07',endDate:'2027-01-07'},
+  ];
+  await page.goto(origin + '/technician/?business=shop-a');
+  const list=page.locator('#vacationList');
+  const empty=page.locator('#vacationEmpty');
+  const next=page.getByRole('button',{name:'下一個月'});
+  const prev=page.getByRole('button',{name:'上一個月'});
+  await expect(list.locator('strong')).toHaveText(['2026-12-06','2026-12-31 ～ 2027-01-02']);
+  const initialCalls=fixture.requests.length;
+  await next.click();
+  await expect(list.locator('strong')).toHaveText(['2026-12-31 ～ 2027-01-02','2027-01-07']);
+  await expect(page.locator('[data-vacation-date="2027-01-01"]')).toHaveAttribute('data-saved','true');
+  await next.click();
+  await expect(list).toBeEmpty();
+  await expect(empty).toHaveText('本月沒有已設定的休假。');
+  await expect(empty).toBeVisible();
+  await prev.click();
+  await expect(empty).toBeHidden();
+  await prev.click();
+  await expect(list.locator('strong')).toHaveText(['2026-12-06','2026-12-31 ～ 2027-01-02']);
+  expect(fixture.requests).toHaveLength(initialCalls);
+});
+
 test('AC-TECH-UI-004: revocation clears private content and never falls back to other portal identities', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
   const fixture = await mockPortal(page);
   fixture.application = { status: 'approved', linked: true, displayName: '只限本人姓名' };
-  fixture.vacations.push({ id: 'vacation-1', startDate: '2099-12-01', endDate: '2099-12-01', reason: '僅限本人' });
+  fixture.vacations.push({ id: 'vacation-1', startDate: '2026-12-05', endDate: '2026-12-05', reason: '僅限本人' });
   await page.goto(origin + '/technician/?business=shop-a');
   await expect(page.locator('#vacationList')).toContainText('僅限本人');
   fixture.error = { action: 'technician.bootstrap', status: 403, code: 'TECHNICIAN_SUSPENDED', message: '目前沒有權限。' };

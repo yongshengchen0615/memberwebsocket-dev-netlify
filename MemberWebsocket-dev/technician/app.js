@@ -257,6 +257,7 @@
     }
     const focused = leaveCalendar.contains(document.activeElement) ? document.activeElement.dataset.vacationDate : '';
     leaveCalendar.replaceChildren(...cells);
+    renderVacations(vacations, leaveMonth, next);
     syncVacationControls();
     if (focused) leaveCalendar.querySelector('[data-vacation-date="' + focused + '"]')?.focus({preventScroll:true});
   }
@@ -268,11 +269,13 @@
     leaveForm.reset();
   }
 
-  function renderVacations(vacations) {
+  function renderVacations(vacations, firstDay, nextMonth) {
     leaveList.replaceChildren();
     for (const vacation of [...vacations].sort((a, b) => String(a?.startDate).localeCompare(String(b?.startDate)))) {
       if (!vacation || !datePattern.test(vacation.startDate || '') ||
-          !datePattern.test(vacation.endDate || '') || typeof vacation.id !== 'string') continue;
+          !datePattern.test(vacation.endDate || '') || typeof vacation.id !== 'string' ||
+          vacation.endDate < firstDay || vacation.startDate >= nextMonth) continue;
+      // Keep the full span visible so removing a cross-month record is unambiguous.
       const row = document.createElement('li');
       row.className = 'vacation-row';
       const copy = document.createElement('div');
@@ -358,7 +361,6 @@
     byId('workStartTime').value = shortTime(data.schedule?.workStartTime);
     byId('workEndTime').value = shortTime(data.schedule?.workEndTime);
     const vacations = Array.isArray(data.vacations) ? data.vacations : [];
-    renderVacations(vacations);
     paintVacationCalendar(vacations);
     setBusy(busy);
   }
