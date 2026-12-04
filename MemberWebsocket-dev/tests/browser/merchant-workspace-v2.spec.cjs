@@ -88,22 +88,59 @@ test('AC-SYNC-004 — real browser keeps root review lists current when another 
   expect(manager.errors).toEqual([]);expect(root.errors).toEqual([]);
  }finally{await rootPage.close();await page.close();await h.db.close();}
 });
-test('AC-SETTINGS-GRANT-003 — root separately toggles LINE and title for the selected merchant owner',async({page})=>{
+test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved administrator on mobile',async({page})=>{
  test.setTimeout(45000);const h=await setup({origins:[base]});
  try{
-  await h.qualify();const a=await h.review(await h.submit(h.owner,'settings-scope-a','設定店家 A'));
-  const b=await h.review(await h.submit(h.owner,'settings-scope-b','設定店家 B'));
-  await wire(page,h,'root');
+  await h.qualify();const {tenant:a}=await h.review(await h.submit(h.owner,'settings-scope-a','設定店家 A'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'settings-scope-b','設定店家 B'));
+  const pending='U'+'5'.repeat(32);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'一般管理員甲','operator_admin','active',3,'{"points":true}'),
+      ($1,$3,'待審管理員乙','notification_admin','pending',1,'{}')`,[a.id,h.other,pending]);
+  await h.platformCall({action:'platform.root.merchant-settings.save',tenantId:a.id,targetLineUserId:h.other,
+    expectedVersion:0,accessVersion:3,memberLineSettings:true,clientPageTitle:false},'root').then(result=>expect(result.status).toBe(200));
+  const root=await wire(page,h,'root');
+  await page.setViewportSize({width:390,height:844});
   await page.goto(base+'/platform/');
   await page.locator('#tenantList .tenant-card').filter({hasText:a.slug}).locator('[data-merchant-operator-open]').click();
-  const card=page.locator('[data-merchant-settings-grants] fieldset').filter({hasText:'原申請商家管理員'});
-  const line=card.getByLabel('會員端 LINE 設定與測試'),title=card.getByLabel('用戶端網頁抬頭');
-  await expect(line).toBeChecked();await expect(title).toBeChecked();
-  await line.uncheck();await card.getByRole('button',{name:'儲存設定權限'}).click();
-  await expect(card.getByRole('status')).toContainText('設定權限已儲存');
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const operator=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  const pendingCard=modal.locator(`[data-operator-line-user-id="${pending}"]`);
+  const owner=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
+  const permissionGroup=card=>card.getByRole('group',{name:'此管理員獨立功能權限'});
+  const settings=card=>permissionGroup(card).getByRole('group',{name:'設定權限'});
+  const line=card=>settings(card).getByLabel('會員端 LINE 設定與測試');
+  const title=card=>settings(card).getByLabel('用戶端網頁抬頭');
+  await operator.locator('summary').click();
+  await expect(line(operator)).toBeChecked();await expect(title(operator)).not.toBeChecked();
+  await expect(settings(pendingCard)).toHaveCount(0);
+  await expect(modal.getByText('獨立設定權限',{exact:true})).toHaveCount(0);
+  await expect(modal.getByText('一般管理員甲',{exact:true})).toHaveCount(1);
+  await expect.poll(()=>modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await title(operator).check();
+  await settings(operator).getByRole('button',{name:'儲存設定權限'}).click();
+  await expect(settings(operator).getByRole('status')).toContainText('設定權限已儲存');
+  await owner.locator('summary').click();
+  await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
+  await line(owner).uncheck();await settings(owner).getByRole('button',{name:'儲存設定權限'}).click();
+  await expect(settings(owner).getByRole('status')).toContainText('設定權限已儲存');
+  const writes=root.calls.filter(call=>call.action==='platform.root.merchant-settings.save');
+  expect(writes.map(({tenantId,targetLineUserId,memberLineSettings,clientPageTitle})=>
+    [tenantId,targetLineUserId,memberLineSettings,clientPageTitle])).toEqual([[a.id,h.other,true,true],[a.id,h.owner,false,true]]);
+  expect(root.calls.filter(call=>call.action==='platform.root.merchant-operator.review')).toHaveLength(0);
   const access=async business=>(await h.platformCall({action:'platform.settings.access',business})).body.data.permissions;
   expect(await access(a.slug)).toEqual({memberLineSettings:false,clientPageTitle:true});
   expect(await access(b.slug)).toEqual({memberLineSettings:true,clientPageTitle:true});
+  await modal.getByRole('combobox',{name:'篩選此商家的一般管理員審核狀態'}).selectOption('pending');
+  await expect(owner).toHaveCount(0);await expect(operator).toHaveCount(0);await expect(settings(pendingCard)).toHaveCount(0);
+  expect(root.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id]);
+  await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
+  await page.locator('#tenantList .tenant-card').filter({hasText:b.slug}).locator('[data-merchant-operator-open]').click();
+  await owner.locator('summary').click();
+  await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
+  await expect(operator).toHaveCount(0);
+  expect(root.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,b.id]);
+  expect(root.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
 });
 test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, independent A/B, uncertain retry and scoped LINE saves',async({page,context},info)=>{

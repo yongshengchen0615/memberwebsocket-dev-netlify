@@ -232,6 +232,12 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .merchant-operator-feature-heading{font-size:13px;color:var(--platform-text,#20352d);font-weight:700;margin:0 0 10px}
 .merchant-operator-features{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .merchant-operator-features label{padding:10px;min-width:0}
+.merchant-operator-settings{margin:12px 0 0;padding:10px 12px 12px;min-inline-size:0;border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:10px}
+.merchant-operator-settings legend{padding:0 4px;font-size:13px;font-weight:700}
+.merchant-operator-settings-choices{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:8px;margin:0 0 8px}
+.merchant-operator-settings-choices label{padding:10px;min-width:0}
+.merchant-operator-settings button{min-height:44px}
+.merchant-operator-settings .merchant-operator-action-note:empty{display:none}
 .merchant-operator-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .merchant-operator-actions button{flex:1 1 135px;min-height:44px}
 .merchant-operator-danger{color:var(--platform-danger-text,#993b30)!important}
