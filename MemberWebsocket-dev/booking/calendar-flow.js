@@ -621,7 +621,7 @@
 
   function revealLinkedRecord() {
     if (state.linkedRecordOpened) return;
-    const target = document.querySelector('#bookingList .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
+    const target = document.querySelector('#bookingList .booking-detail-target, #bookingLinkedRecord .booking-detail-target, #bookingSnapshotHistory .booking-detail-target');
     const date = target?.dataset.bookingDate || target?.dataset.recordDate;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
     state.linkedRecordOpened = true;

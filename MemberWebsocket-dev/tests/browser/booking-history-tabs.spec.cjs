@@ -20,6 +20,10 @@ const fixtureScript = [
   "    const heading = document.createElement('div');",
   "    heading.className = 'booking-item-top';",
   "    heading.textContent = '預約 ' + status + ' ' + index;",
+  "    const badge = document.createElement('span');",
+  "    badge.className = 'status-badge';",
+  "    badge.textContent = status === 'confirmed' ? '已確認' : '等待管理端確認';",
+  "    heading.appendChild(badge);",
   "    const details = document.createElement('p');",
   "    details.textContent = '預約明細 ' + index;",
   "    const totals = document.createElement('div');",
@@ -39,7 +43,7 @@ const fixtureScript = [
   "window.addEventListener('DOMContentLoaded', () => {",
   "  document.getElementById('bookingView').classList.remove('hidden');",
   "  document.getElementById('bookingDayModal').classList.remove('hidden');",
-  "  window.renderFixtureHistory(['pending', 'confirmed', 'cancel_requested', 'completed', 'cancelled', 'rejected', 'no_show']);",
+  "  window.renderFixtureHistory(['pending', 'confirmed']);",
   "});",
 ].join('\n');
 
@@ -77,67 +81,41 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [320, 390, 1280]) {
-  test('member booking tabs count, switch and retain selection at ' + width + 'px', async ({ page }) => {
+  test('active booking cards are readable without tabs at ' + width + 'px', async ({ page }) => {
     await page.setViewportSize({ width, height: 840 });
     await page.goto(baseUrl + '/booking/');
-    const tabs = page.locator('#bookingList [role="tablist"]');
-    await expect(tabs.getByRole('tab')).toHaveCount(4);
-    for (const [key, count] of [['reserved', '3 筆'], ['completed', '1 筆'], ['cancelled', '2 筆'], ['no_show', '1 筆']]) {
-      await expect(tabs.locator('[data-booking-tab="' + key + '"] .booking-history-tab-count')).toHaveText(count);
-    }
-    // Reorganizing existing grouped markup must not silently drop bookings.
+    const list = page.locator('#bookingList');
+    await expect(list.getByRole('tablist')).toHaveCount(0);
+    await expect(list.locator('.booking-item')).toHaveCount(2);
+    await expect(list.getByText('等待管理端確認')).toBeVisible();
+    await expect(list.getByText('已確認')).toBeVisible();
     await page.evaluate(() => window.BookingMemberUI.organizeBookingHistory());
-    await expect(tabs.getByRole('tab')).toHaveCount(4);
-    await expect(page.locator('#bookingHistoryPanel-reserved .booking-item')).toHaveCount(3);
-    await expect(page.locator('#bookingHistoryPanel-reserved')).toBeVisible();
-    await expect(page.locator('#bookingHistoryPanel-no_show')).toBeHidden();
-    await tabs.locator('[data-booking-tab="no_show"]').click();
-    await expect(page.locator('#bookingHistoryPanel-no_show .booking-item')).toHaveCount(1);
-    await expect(page.locator('#bookingHistoryPanel-no_show')).toBeVisible();
-    await expect(page.locator('#bookingHistoryPanel-reserved')).toBeHidden();
-    await expect(tabs.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-
-    await page.evaluate(() => window.renderFixtureHistory(['confirmed', 'completed', 'completed', 'no_show']));
-    await expect(tabs.locator('[data-booking-tab="reserved"] .booking-history-tab-count')).toHaveText('1 筆');
-    await expect(tabs.locator('[data-booking-tab="completed"] .booking-history-tab-count')).toHaveText('2 筆');
-    await expect(tabs.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#bookingHistoryPanel-no_show .booking-item')).toHaveCount(1);
-    const bounds = await tabs.evaluate((element) => ({
-      left: element.getBoundingClientRect().left,
-      right: element.getBoundingClientRect().right,
-      viewport: innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
+    await expect(list.locator('.booking-item')).toHaveCount(2);
+    await list.locator('summary').first().press('Enter');
+    await expect(list.locator('.booking-item').first()).toHaveClass(/is-expanded/);
+    const bounds = await list.evaluate(element => ({
+      left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right,
+      viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth,
     }));
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(bounds.viewport + 1);
     expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.viewport + 1);
-
-    const noShow = tabs.locator('[data-booking-tab="no_show"]');
-    await noShow.focus();
-    await noShow.press('Home');
-    await expect(tabs.locator('[data-booking-tab="reserved"]')).toHaveAttribute('aria-selected', 'true');
-    await tabs.locator('[data-booking-tab="reserved"]').press('ArrowRight');
-    await expect(tabs.locator('[data-booking-tab="completed"]')).toHaveAttribute('aria-selected', 'true');
-    await page.locator('#bookingHistoryPanel-completed .booking-item-top').first().click();
-    await expect(page.locator('#bookingHistoryPanel-completed .booking-item').first()).toHaveClass(/is-expanded/);
   });
 }
 
-test('booking-specific links open the matching status tab', async ({ page }) => {
-  await page.goto(baseUrl + '/booking/?bookingId=no_show-6');
-  await expect(page.locator('[data-booking-tab="no_show"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#bookingHistoryPanel-no_show .booking-detail-target')).toHaveCount(1);
+test('booking-specific links keep the matching active card target', async ({ page }) => {
+  await page.goto(baseUrl + '/booking/?bookingId=confirmed-1');
+  await expect(page.locator('#bookingList .booking-detail-target')).toHaveAttribute('data-booking-id', 'confirmed-1');
 });
 
-
-test('selected-scope runner executes every booking history tab and rejects a wrong badge', async ({page}) => {
+test('selected-scope runner checks active cards and rejects a historical card', async ({page}) => {
   await page.goto(baseUrl + '/booking/');
-  await expect(page.locator('#bookingHistoryTab-reserved')).toBeVisible();
+  await expect(page.locator('#bookingList .booking-item').first()).toBeVisible();
   await page.evaluate(() => history.replaceState(null,'','/MemberWebsocket-dev/booking/'));
   await page.evaluate(fs.readFileSync(path.join(root,'user-test-control.js'),'utf8').replace(
     '  window.MemberUserTestControl =','  window.scopeProbe={bookingHistoryTabsCase};\n  window.MemberUserTestControl ='));
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('passed');
-  await page.locator('#bookingHistoryTab-completed .booking-history-tab-count').evaluate(node => node.textContent='99 筆');
+  await page.evaluate(() => window.renderFixtureHistory(['pending','completed']));
   expect((await page.evaluate(() => scopeProbe.bookingHistoryTabsCase())).status).toBe('failed');
 });
 
@@ -150,8 +128,8 @@ test('AC-BOOK-MOBILE-001: native touch targets expand just one booking and ignor
     const page = await context.newPage();
     await page.route('https://**', (route) => route.abort());
     await page.goto(baseUrl + '/booking/');
-    const cards = page.locator('#bookingHistoryPanel-reserved .booking-item');
-    await expect(cards).toHaveCount(3);
+    const cards = page.locator('#bookingList .booking-item');
+    await expect(cards).toHaveCount(2);
     const first = cards.first();
     const second = cards.nth(1);
     const firstHeader = first.locator(':scope > details.booking-history-native > summary');
@@ -196,7 +174,7 @@ test('AC-BOOK-ANDROID-001: Android Chrome and LINE-like WebView taps reach the v
       const page = await context.newPage();
       await page.route('https://**', (route) => route.abort());
       await page.goto(baseUrl + '/booking/');
-      const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
+      const first = page.locator('#bookingList .booking-item').first();
       const header = first.locator(':scope > .booking-item-top');
       const total = first.locator(':scope > .member-booking-format-totals');
       const headerButton = first.locator(':scope > details.booking-history-native > summary');
@@ -246,8 +224,8 @@ test('AC-BOOK-SAMSUNG-002: Samsung Android 16 visible button works even when anc
     const page = await context.newPage();
     await page.route('https://**', (route) => route.abort());
     await page.goto(baseUrl + '/booking/');
-    const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
-    const second = page.locator('#bookingHistoryPanel-reserved .booking-item').nth(1);
+    const first = page.locator('#bookingList .booking-item').first();
+    const second = page.locator('#bookingList .booking-item').nth(1);
     const top = first.locator(':scope > .booking-item-top');
     const totals = first.locator(':scope > .member-booking-format-totals');
     const toggle = first.locator(':scope > details.booking-history-native > summary');
@@ -283,8 +261,8 @@ test('AC-BOOK-NATIVE-003: match working multi-person details/summary disclosure 
     const page = await context.newPage();
     await page.route('https://**', route => route.abort());
     await page.goto(baseUrl + '/booking/');
-    const first = page.locator('#bookingHistoryPanel-reserved .booking-item').first();
-    const second = page.locator('#bookingHistoryPanel-reserved .booking-item').nth(1);
+    const first = page.locator('#bookingList .booking-item').first();
+    const second = page.locator('#bookingList .booking-item').nth(1);
     const disclosure = first.locator(':scope > details.booking-history-native');
     const summary = disclosure.locator(':scope > summary');
     await expect(disclosure).not.toHaveAttribute('open');
