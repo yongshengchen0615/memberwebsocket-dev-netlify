@@ -543,7 +543,9 @@ jobs:
           grep -q 'id="calendarGrid"' MemberWebsocket-dev/booking/index.html
           grep -q 'id="appointmentPanel" class="booking-selection-modal' MemberWebsocket-dev/booking/index.html
           grep -q 'id="closeAppointmentButton"' MemberWebsocket-dev/booking/index.html
-          grep -q 'advance-disabled' MemberWebsocket-dev/booking/calendar-flow.js
+          grep -Fq 'if (!bookingBlockReason(date)) cards.push(dateCard(date))' MemberWebsocket-dev/booking/calendar-flow.js
+          grep -Fq 'id="bookingRecordDateList"' MemberWebsocket-dev/booking/index.html
+          ! grep -q 'class="calendar-weekdays"' MemberWebsocket-dev/booking/index.html
           grep -q 'booking:settings-updated' MemberWebsocket-dev/booking/app.js
           grep -q 'booking-calendar-api' MemberWebsocket-dev/booking/calendar-flow.js
           grep -q 'booking_date,start_time,end_time' MemberWebsocket-dev/supabase/functions/booking-calendar-api/index.ts
