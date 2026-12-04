@@ -187,3 +187,52 @@ for (const fromFrontdesk of [true, false]) {
     } finally {observers.forEach(observer=>observer.disconnect());w.close();}
   });
 }
+
+test('technician editor retains draft choices when the catalog updates before an older resource response', async () => {
+  const dom = new JSDOM('<div id="bookingAdminTechnicianMount"></div>', { url: 'https://example.test/admin/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  try {
+    w.MemberAdminSession = { wait: async () => ({
+      config: { supabaseUrl: 'https://fixture.supabase.co', supabasePublishableKey: 'fixture-key' },
+      idToken: 'fixture-token',
+    }) };
+    const old = { serviceId: 'service-1', title: '既有項目', serviceType: '足底', isActive: true };
+    const newService = { serviceId: 'service-2', title: '新項目', serviceType: '足底', isActive: true };
+    let allow = true;
+    let returnResources;
+    let reads = 0;
+    w.BusinessWorkspace = { allows: () => allow };
+    w.fetch = async () => {
+      reads += 1;
+      await new Promise(resolve => { returnResources = resolve; });
+      return new Response(JSON.stringify({ ok: true, data: { settings: {}, technicians: [], services: [old] } }));
+    };
+    w.eval(fs.readFileSync(path.join(root, 'admin/booking-resources.js'), 'utf8'));
+    assert.ok(await waitFor(() => returnResources));
+    const d = w.document;
+    const broadcast = services => w.dispatchEvent(new w.CustomEvent('member-admin:booking-services-updated', { detail: { services } }));
+    const choice = id => d.querySelector('#bookingAdminTechnicianServices input[value="' + id + '"]');
+    broadcast([old]);
+    d.getElementById('bookingAdminNewTechnicianButton').click();
+    assert.ok(await waitFor(() => d.activeElement.id === 'bookingAdminTechnicianName'));
+    d.activeElement.value = '編輯中的技師';
+    choice(old.serviceId).checked = true;
+    choice(old.serviceId).focus();
+    broadcast([old, newService, { serviceId: 'inactive', title: '已停用', isActive: false },
+      { serviceId: '00000000-0000-4000-8000-000000000010', title: '系統項目', isActive: true }]);
+    assert.ok(choice(old.serviceId).checked);
+    assert.equal(d.activeElement, choice(old.serviceId));
+    assert.equal(d.getElementById('bookingAdminTechnicianName').value, '編輯中的技師');
+    assert.equal(choice(newService.serviceId).checked, false);
+    assert.equal(choice('inactive'), null);
+    assert.equal(choice('00000000-0000-4000-8000-000000000010'), null);
+    returnResources();
+    assert.ok(await waitFor(() => !d.getElementById('bookingAdminResourceRefreshButton').disabled));
+    assert.ok(choice(newService.serviceId), 'stale resource read must not remove the newly published choice');
+    assert.equal(reads, 1, 'catalog updates do not trigger a duplicate resource request');
+    allow = false;
+    w.dispatchEvent(new w.Event('member-admin:features-updated'));
+    broadcast([old, newService]);
+    assert.equal(choice(newService.serviceId), null);
+  } finally { w.close(); }
+});
