@@ -17,8 +17,8 @@ function shell(surface,run,mode) {
     const run=${JSON.stringify(run)},mode=${JSON.stringify(mode)};
     window.fixtureStreams=[];window.fixtureEvents=0;
     const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    let denied=mode==='camera-denied';
-    navigator.mediaDevices.getUserMedia=async constraints=>{if(denied){denied=false;throw new DOMException('Permission denied','NotAllowedError');}const stream=await original(constraints);window.fixtureStreams.push(stream);return stream;};
+    let denied=mode==='camera-denied', attempts=0;
+    navigator.mediaDevices.getUserMedia=async constraints=>{if(denied||(++attempts===2&&mode==='retake-denied')){denied=false;throw new DOMException('Permission denied','NotAllowedError');}const stream=await original(constraints);window.fixtureStreams.push(stream);return stream;};
     async function request(_config,_type,_token,action,payload={}){const response=await fetch('/api?run='+run+'&mode='+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,payload})});const body=await response.json();if(!response.ok)throw Object.assign(new Error(body.message),{code:body.code});return body;}
     const config={supabaseUrl:location.origin,supabasePublishableKey:'local-fixture'};
     window.BookingSystem={getSession:()=>({config,idToken:'local-fixture'}),request,claimEventTicket:(_config,_token,eventTicketId)=>request(config,'booking','local-fixture','user.booking.event-ticket.claim',{eventTicketId})};
@@ -27,7 +27,7 @@ function shell(surface,run,mode) {
       window.BookingSystem.sendMemberChatMessage=()=>{window.fixtureChatCalls++;return new Promise(resolve=>{window.finishFixtureChat=resolve;});};
       document.getElementById('bookingView').classList.remove('hidden');
     }
-    window.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async(objectPath,token,file,options)=>{const response=await fetch('/upload?run='+run+'&token='+token+'&path='+encodeURIComponent(objectPath),{method:'PUT',headers:{'Content-Type':options.contentType},body:file});return {error:response.ok?null:Object.assign(new Error('Upload unavailable'),{code:'RECEIPT_UPLOAD_UNAVAILABLE'})};}})}})};
+    window.supabase={createClient:()=>({storage:{from:()=>({uploadToSignedUrl:async(objectPath,token,file,options)=>{const response=await fetch('/upload?run='+run+'&mode='+encodeURIComponent(mode)+'&token='+token+'&path='+encodeURIComponent(objectPath),{method:'PUT',headers:{'Content-Type':options.contentType},body:file});return {error:response.ok?null:Object.assign(new Error('Upload unavailable'),{name:'StorageApiError',statusCode:String(response.status)})};}})}})};
     window.addEventListener('booking:accessible-receipt-submitted',()=>window.fixtureEvents++);
     window.MemberSystem={loadConfig:async()=>config,signIn:async()=> 'local-fixture',request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){}};
     window.MembershipProgress={render(){}};
@@ -49,7 +49,7 @@ test.beforeAll(async()=>{
         if(url.pathname==='/upload') {
           if(signedRuns.has(run)){try{signedRuns.get(run).upload(url.searchParams.get('path'),url.searchParams.get('token'),data);}catch(error){return json(res,{message:error.message},400);}}
           state.uploads.push({objectPath:url.searchParams.get('path'),size:data.length,type:req.headers['content-type'],jpeg:data[0]===255&&data[1]===216,token:url.searchParams.get('token')});
-          if(url.searchParams.get('mode')==='unused')return json(res,{},503);
+          if((url.searchParams.get('mode')==='unused'||(url.searchParams.get('mode')==='upload-once-fails'&&state.uploads.length===1)))return json(res,{},503);
           return json(res,{});
         }
         const {action,payload}=JSON.parse(data);
@@ -241,6 +241,60 @@ test('retake replaces the image without sending the discarded capture',async({pa
   expect(runs.get('retake').uploads).toHaveLength(1);
   expect(await page.evaluate(()=>fixtureStreams.length)).toBe(2);
 });
+test('retake denial restores original preview and submits the original only',async({page})=>{
+  const run='retake-denied';
+  await open(page,run,'retake-denied');
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptRetake').click();
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('保留原照片');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await expect(page.locator('#bookingReceiptPreviewWrap')).toBeVisible();
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+});
+
+test('can use the previous image instead of finishing a retake and reject an invalid replacement',async({page})=>{
+  const run='cancel-retake';
+  await open(page,run);
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptRetake').click();
+  const restore=page.locator('#bookingReceiptRestore');
+  await expect(restore).toBeVisible();
+  await expect(page.locator('#bookingReceiptSubmit')).toBeDisabled();
+  await restore.click();
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await page.locator('#bookingReceiptFile').setInputFiles({
+    name:'bad.pdf',mimeType:'application/pdf',buffer:Buffer.from('not an image'),
+  });
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('保留原照片');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  expect(runs.get(run).uploads).toHaveLength(1);
+  expect(await page.evaluate(()=>fixtureStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended')))).toBe(true);
+});
+
+test('failed signed upload keeps preview and retries the same receipt without retaking',async({page})=>{
+  const run='upload-once-fails';
+  await open(page,run,'upload-once-fails');
+  await capture(page);
+  const previous=await page.locator('#bookingReceiptPreview').getAttribute('src');
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptMessage')).toContainText('原照片已保留');
+  await expect(page.locator('#bookingReceiptPreview')).toHaveAttribute('src',previous);
+  await expect(page.locator('#bookingReceiptSubmit')).toHaveText('重試上傳');
+  await page.locator('#bookingReceiptSubmit').click();
+  await expect(page.locator('#bookingReceiptModal')).toBeHidden();
+  const state=runs.get(run);
+  expect(state.prepare).toHaveLength(1);
+  expect(state.uploads).toHaveLength(2);
+  expect(state.uploads[0]).toEqual(state.uploads[1]);
+  expect(state.finalize).toHaveLength(1);
+});
+
 test('receipt file preview hides camera and retake restores live view',async({page})=>{
   await open(page,'file-preview');
   await expect(page.locator('#bookingReceiptCamera')).toBeVisible();

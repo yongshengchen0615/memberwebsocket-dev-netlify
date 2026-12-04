@@ -1,6 +1,7 @@
 (() => {
   'use strict';
 
+  const defaultSubmitLabel = '上傳收據並送出審核';
   const state = {
     receiptsByBooking: new Map(),
     metadataByBooking: new Map(),
@@ -14,6 +15,7 @@
     selectedBookingId: '',
     selectedExpectedUpdatedAt: '',
     selectedFile: null,
+    photoCanSubmit: false,
     previewUrl: '',
     cameraStream: null,
     cameraReady: false,
@@ -157,6 +159,7 @@
           <div class="booking-receipt-camera-actions">
             <button id="bookingReceiptCapture" class="button button-dark" type="button" disabled>啟動相機中…</button>
             <button id="bookingReceiptRetake" class="button button-outline hidden" type="button">重新拍攝</button>
+            <button id="bookingReceiptRestore" class="button button-outline hidden" type="button">使用上一張照片</button>
             <button id="bookingReceiptDiscard" class="button button-outline hidden" type="button">移除照片</button>
           </div>
           <label class="booking-receipt-file-label" for="bookingReceiptFile">或選擇現有收據圖片（JPG／PNG／WebP／HEIC／HEIF，最多 5 MB）
@@ -171,7 +174,7 @@
         <fieldset id="snapshotTicketFields" class="hidden"><legend>登記本次要使用的票券</legend><p class="snapshot-ticket-intro">選擇本次希望使用的票券；快照模式不需要事先有有效預約，送出只登記使用意願，管理員審核實際服務後才核銷。</p><p id="snapshotTicketSelectionSummary" class="snapshot-ticket-selection-summary" role="status" aria-live="polite">尚未選擇票券；可只送出收據。</p><div id="snapshotTicketChoices" role="group" aria-label="選擇本次要登記使用的票券"></div></fieldset>
         <div class="booking-receipt-actions">
           <button id="bookingReceiptCancel" class="button button-light" type="button">取消</button>
-          <button id="bookingReceiptSubmit" class="button button-dark" type="button" disabled>上傳收據並送出審核</button>
+          <button id="bookingReceiptSubmit" class="button button-dark" type="button" disabled>${defaultSubmitLabel}</button>
         </div>
       </div>`;
     document.body.append(modal);
@@ -180,6 +183,9 @@
     modal.querySelector('#bookingReceiptCancel').addEventListener('click', closeModal);
     modal.querySelector('#bookingReceiptCapture').addEventListener('click', captureFrame);
     modal.querySelector('#bookingReceiptRetake').addEventListener('click', retakePhoto);
+    modal.querySelector('#bookingReceiptRestore').addEventListener('click', () => {
+      if (!state.busy) showAcceptedPhoto('已恢復原照片，確認清楚後可送出。');
+    });
     modal.querySelector('#bookingReceiptDiscard').addEventListener('click', discardPhoto);
     modal.querySelector('#bookingReceiptFile').addEventListener('change', event => {
       const file = event.target.files?.[0];
@@ -217,6 +223,7 @@
     state.photoGeneration += 1;
     cleanupPreview();
     state.selectedFile = null;
+    state.photoCanSubmit = false;
     state.requestId = '';
     state.prepared = null;
     state.uploaded = false;
@@ -236,10 +243,11 @@
     const retake = document.getElementById('bookingReceiptRetake');
     const discard = document.getElementById('bookingReceiptDiscard');
     discard?.classList.add('hidden');
+    document.getElementById('bookingReceiptRestore')?.classList.add('hidden');
     if (preview) preview.removeAttribute('src');
     if (meta) meta.textContent = '';
     if (wrap) wrap.classList.add('hidden');
-    if (submit) submit.disabled = true;
+    if (submit) { submit.disabled = true; submit.textContent = defaultSubmitLabel; }
     if (capture) { capture.disabled = true; capture.textContent = '啟動相機中…'; capture.classList.remove('hidden'); }
     retake?.classList.add('hidden');
     setCameraVisible(true);
@@ -651,7 +659,7 @@
     if (!navigator.mediaDevices?.getUserMedia) {
       capture.disabled = false;
       capture.textContent = '重新嘗試開啟相機';
-      setMessage('此瀏覽器無法使用相機，請改用選擇收據圖片功能。', true);
+      showCameraFailure('此瀏覽器無法使用相機，請改用選擇收據圖片功能。');
       return;
     }
 
@@ -678,69 +686,79 @@
       console.warn('booking receipt camera unavailable', error);
       capture.disabled = false;
       capture.textContent = '重新嘗試開啟相機';
-      setMessage('無法開啟相機。請允許相機權限後再試，或選擇收據圖片。', true);
+      const reason = error?.name === 'NotReadableError'
+        ? '相機可能正在被其他程式使用，關閉其他程式後可再試，或選擇收據圖片。'
+        : error?.name === 'NotFoundError'
+          ? '找不到可用相機，請選擇收據圖片。'
+          : '無法開啟相機。請允許相機權限後再試，或選擇收據圖片。';
+      showCameraFailure(reason);
+    }
+  }
+
+  function showAcceptedPhoto(message, error = false) {
+    if (!state.selectedFile || !state.previewUrl) return false;
+    ++state.photoGeneration;
+    stopCamera();
+    setCameraVisible(false);
+    state.photoCanSubmit = true;
+    const preview = document.getElementById('bookingReceiptPreview');
+    const meta = document.getElementById('bookingReceiptFileMeta');
+    if (preview) preview.src = state.previewUrl;
+    if (meta) meta.textContent = `${state.selectedFile.name || '收據照片'} · ${humanSize(state.selectedFile.size)}`;
+    document.getElementById('bookingReceiptPreviewWrap')?.classList.remove('hidden');
+    document.getElementById('bookingReceiptCapture')?.classList.add('hidden');
+    document.getElementById('bookingReceiptRetake')?.classList.remove('hidden');
+    document.getElementById('bookingReceiptDiscard')?.classList.remove('hidden');
+    document.getElementById('bookingReceiptRestore')?.classList.add('hidden');
+    const submit = document.getElementById('bookingReceiptSubmit');
+    if (submit) submit.disabled = false;
+    setMessage(message, error);
+    return true;
+  }
+
+  function showCameraFailure(reason) {
+    if (!showAcceptedPhoto(reason + ' 已保留原照片。', true)) {
+      setCameraVisible(false);
+      setMessage(reason, true);
     }
   }
 
   function acceptFile(file) {
-    if (state.accessible && !state.snapshotReady) return;
+    if (!file || (state.accessible && !state.snapshotReady)) return;
     const generation = ++state.photoGeneration;
-    state.requestId = ''; state.prepared = null; state.uploaded = false;
-    cleanupPreview();
-    state.selectedFile = file || null;
-    const wrap = document.getElementById('bookingReceiptPreviewWrap');
-    const preview = document.getElementById('bookingReceiptPreview');
-    const meta = document.getElementById('bookingReceiptFileMeta');
+    state.photoCanSubmit = false;
     const submit = document.getElementById('bookingReceiptSubmit');
     const capture = document.getElementById('bookingReceiptCapture');
-    const retake = document.getElementById('bookingReceiptRetake');
-    const discard = document.getElementById('bookingReceiptDiscard');
-    wrap?.classList.add('hidden');
-    discard?.classList.add('hidden');
-
-    if (!file) {
-      wrap?.classList.add('hidden');
-      if (submit) submit.disabled = true;
-      return;
-    }
+    if (submit) submit.disabled = true;
+    const rejectPhoto = (reason) => {
+      if (showAcceptedPhoto(reason + '，已保留原照片。', true)) return;
+      if (capture) { capture.disabled = false; capture.textContent = '重新開啟相機'; }
+      setMessage(reason, true);
+    };
 
     const allowed = new Set(['image/jpeg','image/png','image/webp','image/heic','image/heif']);
     if (!allowed.has(String(file.type || '').toLowerCase())) {
-      state.selectedFile = null;
-      if (capture) { capture.disabled = false; capture.textContent = '重新開啟相機'; }
-      setMessage('請使用 JPG、PNG、WebP、HEIC 或 HEIF 圖片。', true);
-      if (submit) submit.disabled = true;
+      rejectPhoto('請使用 JPG、PNG、WebP、HEIC 或 HEIF 圖片');
       return;
     }
     if (file.size < 1 || file.size > 5 * 1024 * 1024) {
-      state.selectedFile = null;
-      if (capture) { capture.disabled = false; capture.textContent = '重新開啟相機'; }
-      setMessage('收據圖片不可超過 5 MB。', true);
-      if (submit) submit.disabled = true;
+      rejectPhoto('收據圖片必須大於 0 且不超過 5 MB');
       return;
     }
 
     const reader = new FileReader();
     reader.onload = () => {
       if (generation !== state.photoGeneration) return;
-      state.previewUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (preview && state.previewUrl) preview.src = state.previewUrl;
-      if (meta) meta.textContent = `${file.name || '收據照片'} · ${humanSize(file.size)}`;
-      wrap?.classList.remove('hidden');
-      if (submit) submit.disabled = false;
-      capture?.classList.add('hidden');
-      retake?.classList.remove('hidden');
-      discard?.classList.remove('hidden');
-      stopCamera();
-      setCameraVisible(false);
-      setMessage('收據圖片已準備好。確認清楚可辨識後送出；管理端核對前不會完成預約。');
+      const url = typeof reader.result === 'string' ? reader.result : '';
+      if (!url) { rejectPhoto('無法讀取這張圖片，請重新選擇或拍攝'); return; }
+      state.requestId = ''; state.prepared = null; state.uploaded = false;
+      state.selectedFile = file;
+      state.previewUrl = url;
+      if (submit) submit.textContent = defaultSubmitLabel;
+      showAcceptedPhoto('確認整張收據及文字清楚，再按「上傳收據並送出審核」。');
     };
     reader.onerror = () => {
-      if (generation !== state.photoGeneration) return;
-      state.selectedFile = null;
-      if (capture) { capture.disabled = false; capture.textContent = '重新開啟相機'; }
-      setMessage('無法讀取這張圖片，請重新選擇或拍攝。', true);
-      if (submit) submit.disabled = true;
+      if (generation === state.photoGeneration) rejectPhoto('無法讀取這張圖片，請重新選擇或拍攝');
     };
     reader.readAsDataURL(file);
   }
@@ -797,24 +815,15 @@
   function retakePhoto() {
     if (state.busy) return;
     if (state.accessible && !state.snapshotReady) { void authorizeSnapshot(); return; }
-    state.photoGeneration += 1;
-    state.requestId = ''; state.prepared = null; state.uploaded = false;
-    cleanupPreview();
-    state.selectedFile = null;
-    const wrap = document.getElementById('bookingReceiptPreviewWrap');
-    const preview = document.getElementById('bookingReceiptPreview');
-    const meta = document.getElementById('bookingReceiptFileMeta');
+    ++state.photoGeneration;
+    state.photoCanSubmit = false;
+    document.getElementById('bookingReceiptPreviewWrap')?.classList.add('hidden');
+    document.getElementById('bookingReceiptDiscard')?.classList.add('hidden');
+    document.getElementById('bookingReceiptCapture')?.classList.remove('hidden');
+    document.getElementById('bookingReceiptRetake')?.classList.add('hidden');
+    document.getElementById('bookingReceiptRestore')?.classList.toggle('hidden', !state.selectedFile);
     const submit = document.getElementById('bookingReceiptSubmit');
-    const capture = document.getElementById('bookingReceiptCapture');
-    const retake = document.getElementById('bookingReceiptRetake');
-    const discard = document.getElementById('bookingReceiptDiscard');
-    discard?.classList.add('hidden');
-    wrap?.classList.add('hidden');
-    preview?.removeAttribute('src');
-    if (meta) meta.textContent = '';
     if (submit) submit.disabled = true;
-    capture?.classList.remove('hidden');
-    retake?.classList.add('hidden');
     void startCamera();
   }
 
@@ -828,12 +837,21 @@
     const client = sdk.createClient(config.supabaseUrl, config.supabasePublishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
-    const result = await client.storage
-      .from('booking-receipts')
-      .uploadToSignedUrl(String(prepared.objectPath || ''), String(prepared.uploadToken || ''), file, {
-        contentType: String(file.type || '').toLowerCase(),
-      });
-    if (result.error) throw result.error;
+    try {
+      const result = await client.storage
+        .from('booking-receipts')
+        .uploadToSignedUrl(String(prepared.objectPath || ''), String(prepared.uploadToken || ''), file, {
+          contentType: String(file.type || '').toLowerCase(),
+        });
+      if (result.error) throw result.error;
+    } catch (error) {
+      const status = Number(error?.statusCode || error?.status);
+      if (status === 408 || status === 429 || (status >= 500 && status <= 599) ||
+          error?.name === 'StorageUnknownError' || error instanceof TypeError) {
+        throw Object.assign(new Error('收據上傳暫時無法完成。'), { code: 'RECEIPT_UPLOAD_UNAVAILABLE' });
+      }
+      throw error;
+    }
   }
 
   function snapshotConfirmationChatText(receiptId, ticketCount) {
@@ -859,7 +877,7 @@
   }
 
   async function submitReceipt() {
-    if (state.busy || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
+    if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
     const currentSession = session();
     if (!currentSession) return setMessage('登入狀態已失效，請重新整理後再試。', true);
@@ -876,8 +894,11 @@
 
     const file = state.selectedFile;
     let submitted = false;
+    let errorRetryLabel = defaultSubmitLabel;
     const retake = document.getElementById('bookingReceiptRetake');
-    if (retake) retake.disabled = true;
+    const discard = document.getElementById('bookingReceiptDiscard');
+    [retake, discard].forEach(button => { if (button) button.disabled = true; });
+    if (submit) submit.textContent = '送審中…';
     try {
       if (state.accessible) {
         setMessage('正在重新確認定位政策…');
@@ -941,7 +962,7 @@
       });
       state.busy = false;
       [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
-      if (retake) retake.disabled = false;
+      [retake, discard].forEach(button => { if (button) button.disabled = false; });
       closeModal();
       if (accessible) window.dispatchEvent(new CustomEvent('booking:accessible-receipt-submitted', {
         detail: { ...finalized, receiptId, chatPending },
@@ -958,13 +979,17 @@
       }
       return;
     } catch (error) {
+      if (error?.code === 'API_RESPONSE_UNCERTAIN') errorRetryLabel = '重新確認送審';
+      if (error?.code === 'RECEIPT_UPLOAD_UNAVAILABLE') errorRetryLabel = '重試上傳';
       if (error?.code !== 'API_RESPONSE_UNCERTAIN' && error?.code !== 'RECEIPT_UPLOAD_UNAVAILABLE') {
         state.requestId = ''; state.prepared = null; state.uploaded = false;
       }
       setMessage(
         error?.code === 'API_RESPONSE_UNCERTAIN'
-          ? '無法確認最後結果。請先重新整理頁面；若已完成，系統不會再次結算。'
-          : (error?.message || '收據上傳或送審失敗，請重新拍攝後再試。'),
+          ? '無法確認送審結果。原照片已保留；重新送出會確認同一筆，不會重複結算。'
+          : error?.code === 'RECEIPT_UPLOAD_UNAVAILABLE'
+            ? '上傳未完成，原照片已保留。網路恢復後按「重試上傳」，不用重拍。'
+            : (error?.message || '暫時無法送出收據。原照片已保留，請稍後再試。'),
         true
       );
     } finally {
@@ -973,7 +998,8 @@
         state.busy = false;
         if (ticketFields) ticketFields.disabled = false;
         [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
-        if (retake) retake.disabled = false;
+        [retake, discard].forEach(button => { if (button) button.disabled = false; });
+        if (submit) submit.textContent = errorRetryLabel;
       }
     }
   }
