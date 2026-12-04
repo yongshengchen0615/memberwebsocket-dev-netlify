@@ -43,3 +43,55 @@ test('calendar projects only active same-merchant technician names and intersect
   }
  }finally{await db.close();}
 });
+
+test('date-card names require an active approved pairing, overlapping work and no leave',async()=>{
+ const db=new PGlite();
+ const tenant='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+ const schema='business_'+'a'.repeat(32);
+ const id=n=>`33333333-3333-4333-8333-33333333333${n}`;
+ const get=async(t=tenant)=>(await db.query("select platform_member_booking_date_technicians($1,'2030-01-01','2030-01-02') as data",[t])).rows[0].data;
+ try {
+  await db.exec(`create role anon;create role authenticated;create role service_role;
+   create schema platform_private;create schema ${schema};
+   create table platform_private.tenants(id uuid,runtime_schema text,status text,expires_at timestamptz,owner_line_user_id text,features jsonb);
+   create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text);
+   create table ${schema}.booking_technicians(id uuid,name text,is_active boolean,sort_order int);
+   create table ${schema}.booking_settings(id int,require_primary_technician boolean,work_start_time time,work_end_time time);
+   insert into ${schema}.booking_settings values(1,false,'20:00','02:00');
+   insert into platform_private.admin_qualifications values('owner','approved');
+   insert into platform_private.tenants values('${tenant}','${schema}','active',null,'owner','{"booking":true}');
+   insert into ${schema}.booking_technicians values('${id(1)}','王技師',true,1),('${id(2)}','林技師',true,2),
+    ('${id(3)}','停用',false,3),('${id(4)}','未配對',true,4),('${id(5)}','待審核',true,5),('${id(6)}','不重疊',true,6);
+   insert into platform_private.technician_applications values
+     ('${tenant}','${id(1)}','approved'),('${tenant}','${id(2)}','approved'),('${tenant}','${id(3)}','approved'),
+     ('${other}','${id(4)}','approved'),('${tenant}','${id(5)}','pending'),('${tenant}','${id(6)}','approved');
+   insert into platform_private.technician_schedules values
+     ('${tenant}','${id(1)}','23:00','01:00',null),
+     ('${tenant}','${id(2)}','00:30','02:00',null),
+     ('${tenant}','${id(6)}','05:00','08:00',null);
+   insert into platform_private.technician_vacations values
+     ('${tenant}','${id(1)}','2030-01-01','2030-01-01',null),
+     ('${tenant}','${id(2)}','2030-01-02','2030-01-02',null),
+     ('${tenant}','${id(1)}','2030-01-02','2030-01-02','2030-01-01'),
+     ('${other}','${id(1)}','2030-01-02','2030-01-02',null);
+  `);
+  await db.exec(migration);
+  const load=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  await db.exec(load('20261204195000_member_booking_date_technicians.sql'));
+  assert.deepEqual((await get()).available,{'2030-01-02':['王技師']},
+    'all eligible staff off on the first business date, including next-day leave for the morning-only shift');
+  await db.query('delete from platform_private.technician_vacations where tenant_id=$1 and technician_id=$2',[tenant,id(2)]);
+  assert.deepEqual((await get()).available,{'2030-01-01':['林技師'],'2030-01-02':['王技師','林技師']});
+  assert.deepEqual((await get(other)).available,{});
+  await db.exec(`update ${schema}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual((await get()).available,{});
+  await db.exec(`update ${schema}.booking_settings set require_primary_technician=false;
+    update platform_private.technician_applications set technician_id=null where technician_id='${id(1)}' and tenant_id='${tenant}'`);
+  assert.deepEqual((await get()).available,{'2030-01-01':['林技師'],'2030-01-02':['林技師']});
+  const result=await db.query(`select has_function_privilege('anon','public.platform_member_booking_date_technicians(uuid,date,date)','execute') as allowed`);
+  assert.equal(result.rows[0].allowed,false);
+ }finally{await db.close();}
+});

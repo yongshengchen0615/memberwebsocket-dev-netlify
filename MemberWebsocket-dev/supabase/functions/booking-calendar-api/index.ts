@@ -275,6 +275,12 @@ function safeLeaveDate(value: unknown): string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === value ? value : "";
 }
 
+function safeTechnicianDisplayName(value: unknown): string {
+  return typeof value === "string"
+    ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()).slice(0, 120).join("")
+    : "";
+}
+
 async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Promise<Json> {
   // Work in Taipei civil days, including yesterday for an open overnight
   // business day. Never browse historical leave data through this surface.
@@ -285,17 +291,15 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
   if (startDate > endDate) return { month, technicianLeave: [] };
   // The scoped client binds p_tenant_id server-side. Ignore body tenant IDs,
   // staff IDs and arbitrary date ranges; the member can only request a month.
-  const result = await supabase.rpc("platform_booking_technician_leave_calendar", {
+  const result = await supabase.rpc("platform_member_booking_date_technicians", {
     p_start_date: startDate, p_end_date: endDate,
   });
-  if (result.error || !Array.isArray(result.data))
+  if (result.error || !Array.isArray(result.data?.leave))
     throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "技師休假標記暫時無法載入。");
-  const technicianLeave = result.data.flatMap((value: unknown) => {
+  const technicianLeave = result.data.leave.flatMap((value: unknown) => {
     if (!value || typeof value !== "object") return [];
     const row = value as Json;
-    const displayName = typeof row.displayName === "string"
-      ? Array.from(row.displayName.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()).slice(0, 120).join("")
-      : "";
+    const displayName = safeTechnicianDisplayName(row.displayName);
     const firstDay = safeLeaveDate(row.startDate);
     const lastDay = safeLeaveDate(row.endDate);
     if (!displayName || !firstDay || !lastDay || firstDay > lastDay ||
@@ -303,7 +307,14 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
     return [{ displayName, startDate: firstDay < startDate ? startDate : firstDay,
       endDate: lastDay > endDate ? endDate : lastDay }];
   });
-  return { month, technicianLeave };
+  const bookableTechniciansByDate = Object.fromEntries(
+    Object.entries(result.data.available || {}).flatMap(([date, names]) => {
+      if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(names)) return [];
+      const safeNames = [...new Set(names.map(safeTechnicianDisplayName).filter(Boolean))];
+      return safeNames.length ? [[date, safeNames]] : [];
+    }),
+  );
+  return { month, technicianLeave, bookableTechniciansByDate };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {

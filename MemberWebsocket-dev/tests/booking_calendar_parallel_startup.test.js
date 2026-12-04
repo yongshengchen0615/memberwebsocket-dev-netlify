@@ -47,12 +47,14 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  let joined=true,authorized=true,failed=false;
  const db={rpc:async(name,args)=>{
   reads.push([name,JSON.parse(JSON.stringify(args))]);
-  return {error:failed?Error('synthetic private error'):null,data:[
+  return {error:failed?Error('synthetic private error'):null,data:{available:{
+   '2026-12-02':[' 林技師 ', '林技師', {applicant:'private'}], '2026-12-03':[], '2026-12-99':['invalid'], '2027-01-01':['other month'],
+  },leave:[
    {technicianId:'private-id',displayName:' 王技師 ',startDate:'2026-11-29',endDate:'2027-01-01',reason:'不要外洩'},
    {displayName:'不合法日期',startDate:'2026-12-99',endDate:'2026-12-99'},
    {displayName:'其他月',startDate:'2027-01-01',endDate:'2027-01-04'},
    {displayName:'',startDate:'2026-12-01',endDate:'2026-12-01'},
-  ]};
+  ]}};
  }};
  ctx.verifyLineIdToken=async()=>{if(!authorized)throw new ctx.testApiError(401,'AUTH_INVALID','身分無效');return{lineUserId:'user'};};
  ctx.consumeRateLimit=async()=>{};
@@ -72,8 +74,8 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  assert.equal(result.status,200);
  assert.deepEqual(await result.json(),{ok:true,data:{month:'2026-12',technicianLeave:[
   {displayName:'王技師',startDate:'2026-12-01',endDate:'2026-12-31'},
- ]}});
- assert.deepEqual(reads,[['platform_booking_technician_leave_calendar',{
+ ],bookableTechniciansByDate:{'2026-12-02':['林技師']}}});
+ assert.deepEqual(reads,[['platform_member_booking_date_technicians',{
   p_start_date:'2026-12-01',p_end_date:'2026-12-31',
  }]],'ignore caller-supplied tenant and range');
  const overnight=await call('2026-11');

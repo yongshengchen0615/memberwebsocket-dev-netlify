@@ -401,7 +401,9 @@ test('mobile date cards remain usable before technician badges arrive, and retai
     if (input.view === 'technician-leave') {
       requested.resolve();
       await leave.promise;
-      await route.fulfill({ json: { ok: true, data: { month: '2026-10', technicianLeave: [
+      await route.fulfill({ json: { ok: true, data: { month: '2026-10', bookableTechniciansByDate: {
+        '2026-10-30': ['林技師', '陳技師'], '2026-10-31': [],
+      }, technicianLeave: [
         { displayName: '王技師', startDate: '2026-10-30', endDate: '2026-11-01', reason: '私人原因不顯示' },
         { displayName: '王技師', startDate: '2026-10-31', endDate: '2026-10-31' },
         { displayName: '<img src=x>名字很長也能在小螢幕顯示的值', startDate: '2026-10-31', endDate: '2026-10-31' },
@@ -440,6 +442,10 @@ test('mobile date cards remain usable before technician badges arrive, and retai
   } finally {
     leave.resolve();
   }
+  const otherCard = page.locator('[data-date="2026-10-30"]');
+  await expect(otherCard.locator('.booking-date-technician-available')).toHaveText('可預約技師：林技師、陳技師');
+  await expect(otherCard).toHaveAttribute('aria-label', /可預約技師：林技師、陳技師/);
+  await expect(card.locator('.booking-date-technician-available')).toHaveCount(0);
   await expect(card.locator('.booking-date-technician-leave')).toHaveText('休假技師：王技師、<img src=x>名字很長也能在小螢幕顯示的值');
   await expect(card).toBeFocused();
   expect(await card.evaluate(node => node === window.focusedDateCard)).toBe(true);
