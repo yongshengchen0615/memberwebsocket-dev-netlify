@@ -927,31 +927,35 @@
         }
       );
 
-      // Database finalization is the commit point. Replays must not send the
-      // same chat confirmation again, and LINE errors never undo a snapshot.
+      // The server has committed. Release the modal and its inert app shell
+      // before starting any best-effort LINE work or receipt refresh.
       submitted = true;
-      let chatResult = null;
-      if (state.accessible && finalized.alreadyApplied !== true) {
-        setMessage('快照已送出，正在同步 LINE 官方帳號聊天…');
-        chatResult = await sendSnapshotConfirmationChatMessage(
-          String(finalized.receiptId || prepared.receiptId || ''), selectedBenefits.length
-        );
-      }
-      setMessage(finalized.alreadyApplied ? '此收據已送出，正在等待管理端確認。' : '收據已安全送出，請等待管理端核對後完成預約。');
-      if (state.accessible) window.dispatchEvent(new CustomEvent('booking:accessible-receipt-submitted', {
-        detail: { ...finalized, receiptId: String(finalized.receiptId || prepared.receiptId || ''), chatResult },
-      }));
+      const accessible = state.accessible;
+      const receiptId = String(finalized.receiptId || prepared.receiptId || '');
+      const chatPending = accessible && finalized.alreadyApplied !== true;
+      const receiptListGeneration = state.listGeneration;
+      const businessGeneration = window.BusinessContext?.generation;
       state.receiptsByBooking.set(state.selectedBookingId, {
-        receiptId: String(finalized.receiptId || prepared.receiptId || ''),
+        receiptId,
         status: String(finalized.status || 'awaiting_review'),
       });
-      // Background tabs throttle timers. Finalization is the commit point, so
-      // release the dialog immediately and refresh the persisted receipt list.
       state.busy = false;
       [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
       if (retake) retake.disabled = false;
       closeModal();
+      if (accessible) window.dispatchEvent(new CustomEvent('booking:accessible-receipt-submitted', {
+        detail: { ...finalized, receiptId, chatPending },
+      }));
       void refreshListAndDecorate({ afterWrite:true });
+      if (chatPending) {
+        void sendSnapshotConfirmationChatMessage(receiptId, selectedBenefits.length).then(chatResult => {
+          if (state.listGeneration !== receiptListGeneration || session()?.idToken !== currentSession.idToken ||
+              window.BusinessContext?.generation !== businessGeneration) return;
+          window.dispatchEvent(new CustomEvent('booking:accessible-receipt-chat-result', {
+            detail: { receiptId, chatResult },
+          }));
+        });
+      }
       return;
     } catch (error) {
       if (error?.code !== 'API_RESPONSE_UNCERTAIN' && error?.code !== 'RECEIPT_UPLOAD_UNAVAILABLE') {

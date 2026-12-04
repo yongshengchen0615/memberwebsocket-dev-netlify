@@ -21,6 +21,7 @@
   const ticketFeaturesEnabled=()=>window.BusinessContext?.allows?.('points')!==false||window.BusinessContext?.allows?.('events')!==false;
   function snapshotChatFeedback(result) {
     if (result?.alreadyApplied === true) return '此快照先前已送出，不會重複傳送 LINE 訊息。';
+    if (result?.chatPending === true) return '正在同步 LINE 官方帳號聊天，可先返回一般預約。';
     if (result?.chatResult?.sent === true) return '已由你的 LINE 將「快照確認」傳送到官方帳號聊天。';
     if (result?.chatResult?.reason === 'not_in_line_chat')
       return '目前不是從 LINE 官方帳號聊天內開啟，未自動傳送聊天訊息；可回到官方帳號聊天告知管理員。';
@@ -316,6 +317,15 @@
     snapshotHistoryTabSelected = false;
     renderSnapshotHistory(historySubmissions);
   });
+  function showChatFeedback(status, message) {
+    let feedback = status.querySelector('[data-snapshot-chat-feedback]');
+    if (!feedback) {
+      feedback = document.createElement('span');
+      feedback.dataset.snapshotChatFeedback = '';
+      status.append(feedback);
+    }
+    feedback.textContent = ' ' + message;
+  }
   function renderStatus(submissions) {
     renderSnapshotHistory(submissions);
     const status = el('bookingAccessibleStatus');
@@ -335,7 +345,7 @@
       });
       status.append(cancel);
       if (lastChatFeedback?.receiptId === String(latest.receiptId || '')) {
-        status.append(document.createTextNode(' ' + lastChatFeedback.message));
+        showChatFeedback(status, lastChatFeedback.message);
       }
     } else if (latest.cancelled) {
       status.textContent = ticketFeaturesEnabled()?'已撤回收據與票券登記，未執行核銷。':'已撤回收據登記。';
@@ -404,9 +414,20 @@
     const result = event.detail || {};
     const message = snapshotChatFeedback(result);
     lastChatFeedback = { receiptId: String(result.receiptId || ''), message };
-    if (el('bookingAccessibleStatus')) {
-      el('bookingAccessibleStatus').textContent = '收據已送出，等待管理員登記。' + ' ' + message;
+    const status = el('bookingAccessibleStatus');
+    if (status) {
+      status.textContent = '收據已送出，等待管理員登記。';
+      showChatFeedback(status, message);
     }
+  });
+  window.addEventListener('booking:accessible-receipt-chat-result', event => {
+    const result = event.detail || {};
+    if (!lastChatFeedback || lastChatFeedback.receiptId !== result.receiptId) return;
+    const message = snapshotChatFeedback(result);
+    lastChatFeedback = { receiptId: result.receiptId, message };
+    const status = el('bookingAccessibleStatus');
+    // Update only the matching visible submission; never touch the booking view.
+    if (enabled && status?.querySelector('[data-snapshot-chat-feedback]')) showChatFeedback(status, message);
   });
   window.addEventListener('booking:view-shown', () => { if (enabled) void window.BookingReceipts?.refresh?.(); });
 })();
