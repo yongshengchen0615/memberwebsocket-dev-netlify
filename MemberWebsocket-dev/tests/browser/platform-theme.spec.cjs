@@ -102,7 +102,7 @@ for(const width of [390,1280])test('AC-001/002/003 platform theme, cards and dia
  // still must never trigger any approval, suspension or removal mutation.
  const allowedRootReads=new Set([
   'platform.bootstrap','platform.qualification.list','platform.root.admin-line.assignments',
-  'platform.root.merchant-operator.list'
+  'platform.root.merchant-operator.list','platform.admin-login.public'
  ]);
  expect(h.calls).toContain('platform.root.merchant-operator.list');
  expect(h.calls.every(action=>allowedRootReads.has(action))).toBe(true);
