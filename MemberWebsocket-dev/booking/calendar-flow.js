@@ -38,7 +38,7 @@
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
-      'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
+      'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingLinkedRecord', 'bookingLinkedRecordContent', 'bookingConfirmModal',
       'bookingDayModal', 'bookingDayTitle', 'bookingDayHint', 'closeBookingDayButton', 'startDayBookingButton', 'bookingDayHolidayDetails',
       'bookingPhoneFallback', 'bookingPhoneDial', 'bookingPhoneServiceReference', 'bookingPhoneServiceList', 'bookingDayHolidayNotice', 'bookingDayOutOfRangeNotice'
     ].forEach((id) => { els[id] = document.getElementById(id); });
@@ -616,6 +616,8 @@
     state.monthlyRecordDates.clear();
     state.snapshotDates.clear();
     els.bookingList?.replaceChildren();
+    els.bookingLinkedRecordContent?.replaceChildren();
+    if (els.bookingLinkedRecord) els.bookingLinkedRecord.hidden = true;
     renderCalendar();
   }
 
