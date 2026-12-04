@@ -26,6 +26,11 @@ test.beforeAll(async () => {
       ].join('\n'));
       return;
     }
+    if (url.pathname === '/booking/calendar-flow.js') {
+      response.writeHead(200, { 'Content-Type': 'application/javascript' });
+      response.end(fs.readFileSync(path.join(root,'booking/calendar-flow.js'),'utf8').replace(/\}\)\(\);\s*$/, 'window.__dateFixture=state;})();'));
+      return;
+    }
     const file = path.resolve(root, '.' + url.pathname);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       response.writeHead(404);
@@ -57,6 +62,7 @@ for (const width of [320, 390, 1280]) {
         if (item.type !== 'literal') parts[item.type] = item.value;
       });
       const date = parts.year + '-' + parts.month + '-' + parts.day;
+      window.__dateFixture.confirmedMonths.add(date.slice(0,7));
       const bookings = [
         { bookingDate: date, startTime: '09:00', endTime: '09:50', status: 'pending' },
         { bookingDate: date, startTime: '15:00', endTime: '16:00', status: 'confirmed' },
@@ -80,9 +86,7 @@ for (const width of [320, 390, 1280]) {
       await expect(time).toBeVisible();
       await expect(time).toHaveAttribute('title', /\d{2}:\d{2}–\d{2}:\d{2}/);
     }
-    const end = cell.locator('.calendar-booking-end').first();
-    if (width <= 520) await expect(end).toBeHidden();
-    else await expect(end).toBeVisible();
+    await expect(cell).toContainText('09:00–09:50');
 
     // Fresh authenticated-member state must not retain old or cancelled reservations.
     await page.evaluate(() => {
@@ -105,7 +109,7 @@ for (const testMode of [false, true]) {
       requests.push(body);
       try {
         assertBusinessAction(context, body.action || '', body);
-        await route.fulfill({ json: { ok: true, data: { occupiedDates: [{ date: body.month + '-01', intervals: [{ startTime: '09:00', endTime: '10:00' }] }] } } });
+        await route.fulfill({ json: { ok: true, data: { holidays: [], occupiedDates: [{ date: body.month + '-01', intervals: [{ startTime: '09:00', endTime: '10:00' }] }] } } });
       } catch (error) {
         denied.push(error.code);
         await route.fulfill({ status: error.status, json: { ok: false, error: { code: error.code, message: error.message } } });
@@ -121,13 +125,14 @@ for (const testMode of [false, true]) {
       if (testMode) window.TestModeClient = { getSessionToken: () => 'synthetic-session', payload: body => ({ ...body, testSessionToken: 'synthetic-session' }) };
       window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { today: '2026-10-30', settings: {} } }));
     }, testMode);
-    await expect(page.locator('[data-date="2026-10-01"] .calendar-booking-times')).toBeVisible();
-    await page.locator('#previousMonthButton').click();
-    await expect(page.locator('[data-date="2026-09-01"] .calendar-booking-times')).toBeVisible();
+    await page.locator('#bookingRecordDateDisclosure > summary').click();
+    await expect(page.locator('[data-record-date="2026-10-01"] .calendar-booking-times')).toBeVisible();
     await page.locator('#nextMonthButton').click();
-    await expect(page.locator('[data-date="2026-10-01"] .calendar-booking-times')).toBeVisible();
+    await expect(page.locator('[data-record-date="2026-11-01"] .calendar-booking-times')).toBeVisible();
+    await page.locator('#previousMonthButton').click();
+    await expect(page.locator('[data-record-date="2026-10-01"] .calendar-booking-times')).toBeVisible();
     expect(denied).toEqual([]);
-    expect(requests.map(body => body.month)).toEqual(['2026-10', '2026-09', '2026-10']);
+    expect(requests.map(body => body.month)).toEqual(['2026-10', '2026-11', '2026-10']);
     for (const body of requests) {
       expect(body.action).toBe('user.booking.calendar');
       expect(body.business).toBe('merchant-a');
@@ -146,6 +151,8 @@ for (const width of [390, 1280]) {
     await page.goto(baseUrl + '/booking/');
     const dates = await page.evaluate(() => {
       const today = '2026-11-07';
+      window.__dateFixture.confirmedMonths.add(today.slice(0,7));
+      for (const date of ['2026-11-06','2026-11-07','2026-11-08','2026-11-13']) window.__dateFixture.historyDates.add(date);
       const offset = (days) => {
         const date = new Date(today + 'T00:00:00Z');
         date.setUTCDate(date.getUTCDate() + days);
@@ -175,8 +182,10 @@ for (const width of [390, 1280]) {
       throw new Error('Cannot navigate to month ' + date);
     };
 
+    await page.locator('#bookingRecordDateDisclosure > summary').click();
     for (const date of [dates.past, dates.beyondMaximum]) {
-      const cell = await visit(date);
+      await expect(await visit(date)).toHaveCount(0);
+      const cell = page.locator('[data-record-date="' + date + '"]');
       await expect(cell).toBeVisible();
       await expect(cell.locator('.calendar-phone-badge')).toHaveCount(0);
       await expect(cell).not.toHaveAttribute('aria-label', /可電話預約/);
@@ -189,8 +198,10 @@ for (const width of [390, 1280]) {
     }
 
     // The lead-time window blocks online self-service, but remains inside the merchant's phone window.
+    await expect(page.locator('#bookingDateListPhone')).toHaveAttribute('href','tel:061234567');
     for (const date of [dates.today, dates.beforeMinimum]) {
-      const cell = await visit(date);
+      await expect(await visit(date)).toHaveCount(0);
+      const cell = page.locator('[data-record-date="' + date + '"]');
       await expect(cell.locator('.calendar-phone-badge')).toHaveCount(0);
       await expect(cell).toBeEnabled();
       await cell.click();
@@ -271,6 +282,7 @@ test('holiday inside booking range disables online and phone booking', async ({ 
     json: { ok: true, data: {
       today: '2026-11-07',
       settings: { minAdvanceDays: 2, maxAdvanceDays: 5, phoneBookingNumber: '06-1234567' },
+      recordDates:['2026-11-10'],
       holidays: [{ startsOn: '2026-11-10', endsOn: '2026-11-10', title: '公休日' }],
       occupiedDates: []
     } }
@@ -287,10 +299,10 @@ test('holiday inside booking range disables online and phone booking', async ({ 
     } }));
     window.dispatchEvent(new CustomEvent('booking:view-shown'));
   });
-  const holiday = page.locator('[data-date="2026-11-10"]');
-  await expect(holiday).toContainText('公休日');
-  await expect(holiday.locator('.calendar-phone-badge')).toHaveCount(0);
-  await holiday.click();
+  await expect(page.locator('[data-date="2026-11-09"]')).toBeVisible();
+  await expect(page.locator('[data-date="2026-11-10"]')).toHaveCount(0);
+  await page.locator('#bookingRecordDateDisclosure > summary').click();
+  await page.locator('[data-record-date="2026-11-10"]').click();
   await expect(page.locator('#startDayBookingButton')).toBeDisabled();
   await expect(page.locator('#bookingPhoneFallback')).toBeHidden();
   await expect(page.locator('#bookingPhoneDial')).not.toHaveAttribute('href', /tel:/);
@@ -311,6 +323,7 @@ for (const variant of [
       route.fulfill({ json: { ok: true, data: {
         today: '2026-11-27',
         settings: { minAdvanceDays: 0, maxAdvanceDays: 30, holidayNotice: '技師休假提醒：請另選日期。' },
+        recordDates:['2026-11-29'],
         holidays: [{ startsOn: '2026-11-29', endsOn: '2026-11-29', title: '技師休假', description: '全天暫停預約' }],
         occupiedDates: [],
       } } }));
@@ -326,20 +339,10 @@ for (const variant of [
       } }));
       window.dispatchEvent(new Event('booking:view-shown'));
     }, { theme: variant.theme });
-    const day = page.locator('[data-date="2026-11-29"]');
-    await expect(day).toHaveClass(/holiday-disabled/);
-    const holidaySurface = async () => day.evaluate(el => {
-      const style = getComputedStyle(el);
-      return { background: style.backgroundColor, borderColor: style.borderTopColor };
-    });
-    await expect.poll(holidaySurface).toEqual(variant.theme === 'dark'
-      ? { background: 'rgb(66, 35, 30)', borderColor: 'rgb(255, 151, 120)' }
-      : { background: 'rgb(255, 237, 223)', borderColor: 'rgb(182, 70, 47)' });
-    await day.hover();
-    await expect.poll(holidaySurface).toEqual(variant.theme === 'dark'
-      ? { background: 'rgb(84, 48, 39)', borderColor: 'rgb(255, 178, 149)' }
-      : { background: 'rgb(255, 223, 202)', borderColor: 'rgb(159, 50, 28)' });
-    await day.click();
+    await expect(page.locator('[data-date="2026-11-27"]')).toBeVisible();
+    await expect(page.locator('[data-date="2026-11-29"]')).toHaveCount(0);
+    await page.locator('#bookingRecordDateDisclosure > summary').click();
+    await page.locator('[data-record-date="2026-11-29"]').click();
     const warning = page.locator('#bookingDayHolidayNotice');
     await expect(warning).toBeVisible();
     await expect(warning).toContainText('技師休假提醒：請另選日期。');
@@ -355,3 +358,39 @@ for (const variant of [
     expect(styles.whiteSpace).toBe('pre-wrap');
   });
 }
+
+test('booking date list matches the example and retries without showing unverified dates',async({page},info)=>{
+  await page.clock.setFixedTime(new Date('2026-12-01T03:00:00Z'));
+  await page.setViewportSize({width:390,height:844});
+  let fail=true;
+  await page.route('https://fixture.supabase.co/functions/v1/booking-calendar-api',route=>{
+    if(route.request().method()==='OPTIONS') return route.fulfill({status:204});
+    if(fail) return route.fulfill({status:503,json:{ok:false,error:{code:'UNAVAILABLE'}}});
+    return route.fulfill({json:{ok:true,data:{today:'2026-12-01',settings:{minAdvanceDays:0,maxAdvanceDays:5},holidays:[{startsOn:'2026-12-04',endsOn:'2026-12-04',title:'店休'}]}}});
+  });
+  await page.goto(baseUrl+'/booking/');
+  await page.evaluate(()=>{
+    window.BookingSystem.loadConfig=async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+    window.liff={isLoggedIn:()=>true,getIDToken:()=>'synthetic'};
+    window.dispatchEvent(new Event('booking:view-shown'));
+  });
+  const list=page.locator('#bookingDateList');
+  await expect(list.locator('[data-date]')).toHaveCount(0);
+  await expect(list.getByRole('button',{name:'重新載入日期'})).toBeVisible();
+  fail=false;
+  await list.getByRole('button',{name:'重新載入日期'}).click();
+  const labels=list.locator('.booking-date-label');
+  await expect(labels).toHaveText(['12/1','12/2','12/3','12/5','12/6']);
+  await expect(list.locator('#bookingDateCount')).toHaveText('5');
+  await expect(list.locator('#nextMonthButton')).toBeHidden();
+  await expect(page.locator('.calendar-weekdays,[role=grid]')).toHaveCount(0);
+  const bounds=await list.locator('[data-date]').evaluateAll(nodes=>nodes.map(node=>{
+    const {x,y,width,height}=node.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  expect(bounds.every((item,index)=>item.x===bounds[0].x&&item.width===bounds[0].width&&item.height>=44&&(!index||item.y>bounds[index-1].y))).toBe(true);
+  await page.mouse.move(0,0);
+  await list.screenshot({path:info.outputPath('date-cards.png')});
+  await list.locator('[data-date="2026-12-05"]').click();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+});

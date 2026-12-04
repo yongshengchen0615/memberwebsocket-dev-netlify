@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
-async function fixture(search = '') {
+async function fixture(search = '', seeded = true) {
   const dom = new JSDOM(read('booking/index.html'), { url: 'https://example.test/booking/' + search, runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   // Pin the fixture's clock to its declared October baseline so these
@@ -22,14 +22,28 @@ async function fixture(search = '') {
   w.BookingSystem = { formatDate: value => value };
   w.eval(read('booking/booking-accessible.js'));
   w.eval(read('booking/booking-receipt.js'));
-  w.eval(read('booking/calendar-flow.js'));
+  w.eval(read('booking/calendar-flow.js').replace(/\}\)\(\);\s*$/, 'window.__dateFixture=state;})();'));
+  if (seeded) {
+    // Unit fixture: the member's authorized October and November responses have already arrived.
+    w.__dateFixture.confirmedMonths.add('2026-10');
+    w.__dateFixture.confirmedMonths.add('2026-11');
+    for (const date of ['2026-10-29','2026-10-30','2026-10-31','2026-11-01','2026-11-02','2026-11-04']) {
+      w.__dateFixture.historyDates.add(date);
+    }
+  }
   await new Promise(resolve => w.addEventListener('DOMContentLoaded', resolve, { once: true }));
   const emit = (name, detail) => w.dispatchEvent(new w.CustomEvent(name, { detail }));
   emit('booking:settings-updated', { today: '2026-10-30', settings: { minAdvanceDays: 1, maxAdvanceDays: 5 } });
-  return { dom, w, emit, el: id => w.document.getElementById(id), click: date => w.document.querySelector('[data-date="' + date + '"]').click() };
+  return { dom, w, emit, el: id => w.document.getElementById(id), click: date => {
+    const active = w.document.querySelector('[data-date="' + date + '"]');
+    const record = w.document.querySelector('#bookingRecordDateList [data-record-date="' + date + '"]');
+    assert.ok(active || record, 'date or authorized record is available: ' + date);
+    if (!active) w.document.getElementById('bookingRecordDateDisclosure').open = true;
+    (active || record).click();
+  } };
 }
 
-test('past and advance-blocked dates open records while start remains disabled; previous months are readable', async () => {
+test('past and advance-blocked dates stay out of availability, with known records separately readable', async () => {
   const f = await fixture();
   try {
     for (const date of ['2026-10-29', '2026-10-30']) {
@@ -40,8 +54,10 @@ test('past and advance-blocked dates open records while start remains disabled; 
       assert.equal(f.el('appointmentPanel').classList.contains('hidden'), true);
     }
     f.el('closeBookingDayButton').click();
-    f.el('previousMonthButton').click();
-    assert.match(f.el('calendarMonthLabel').textContent, /9 月/);
+    assert.equal(f.el('previousMonthButton').hidden,true);
+    assert.equal(f.el('calendarGrid').querySelector('[data-date="2026-10-29"]'),null);
+    assert.equal(f.el('calendarGrid').querySelector('[data-date="2026-10-30"]'),null);
+    assert.ok(f.el('bookingRecordDateList').querySelector('[data-record-date="2026-10-29"]'));
   } finally { f.w.close(); }
 });
 
@@ -129,6 +145,7 @@ test('snapshot date uses Taipei midnight and refresh stays scoped; identity chan
   const f = await fixture();
   try {
     f.emit('booking:member-loaded', { profile: { lineUserId: 'a' } });
+    f.w.__dateFixture.confirmedMonths.add('2026-10');
     const rows = [
       { receiptId: 'before-midnight', createdAt: '2026-10-29T15:59:00Z', status: 'awaiting_review' },
       { receiptId: 'after-midnight', createdAt: '2026-10-29T16:00:00Z', status: 'bound' },
@@ -236,7 +253,7 @@ for (const testMode of [false, true]) {
       let response;
       try {
         assertBusinessAction(context, body.action || '', body);
-        response = new Response(JSON.stringify({ ok: true, data: { occupiedDates: [{ date: body.month + '-01', intervals: [{ startTime: '09:00', endTime: '10:00' }] }] } }));
+        response = new Response(JSON.stringify({ ok: true, data: { holidays: [], occupiedDates: [{ date: body.month + '-01', intervals: [{ startTime: '09:00', endTime: '10:00' }] }] } }));
       } catch (error) {
         denied.push(error.code);
         response = new Response(JSON.stringify({ ok: false, error: { code: error.code, message: error.message } }), { status: error.status });
@@ -248,7 +265,7 @@ for (const testMode of [false, true]) {
     w.eval(read('booking/calendar-flow.js'));
     try {
       await new Promise(resolve => w.addEventListener('DOMContentLoaded', resolve, { once: true }));
-      for (const trigger of [() => w.dispatchEvent(new w.CustomEvent('booking:view-shown')), () => w.document.getElementById('previousMonthButton').click(), () => w.document.getElementById('nextMonthButton').click()]) {
+      for (const trigger of [() => w.dispatchEvent(new w.CustomEvent('booking:view-shown')), () => w.document.getElementById('nextMonthButton').click(), () => w.document.getElementById('previousMonthButton').click()]) {
         const requestDone = nextRequest();
         trigger();
         await requestDone;
@@ -259,7 +276,7 @@ for (const testMode of [false, true]) {
         assert.equal(body.business, 'merchant-a');
         assert.equal(body.idToken, testMode ? '' : 'synthetic-line-token');
         assert.equal(body.testSessionToken, testMode ? 'synthetic-session' : undefined);
-        assert.ok(w.document.querySelector(`[data-date="${body.month}-01"] .calendar-booking-times`));
+        assert.ok(w.document.querySelector(`[data-record-date="${body.month}-01"] .calendar-booking-times`));
         assert.throws(() => assertBusinessAction({ ...context, features: { booking: false, calendar: true } }, body.action, body), error => error.code === 'FEATURE_DISABLED');
         assert.throws(() => assertBusinessAction({ ...context, status: 'suspended' }, body.action, body), error => error.code === 'TENANT_SUSPENDED');
       }
@@ -363,29 +380,23 @@ test('AC-RANGE-004: holiday styling separates booking window, history access and
     f.emit('booking:view-shown');
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    const day = date => f.w.document.querySelector('[data-date="' + date + '"]');
-    assert.equal(day('2026-10-29').classList.contains('past-disabled'), true);
-    assert.equal(day('2026-10-29').classList.contains('holiday-disabled'), true);
-    assert.equal(day('2026-10-31').classList.contains('advance-disabled'), true);
-    assert.equal(day('2026-10-31').classList.contains('holiday-disabled'), true);
-    assert.match(day('2026-10-31').title, /尚未開放線上預約/);
+    const day = date => f.w.document.querySelector('#calendarGrid [data-date="' + date + '"]');
+    assert.equal(day('2026-10-29'),null);
+    assert.equal(day('2026-10-31'),null);
     f.click('2026-10-31');
     assert.equal(f.el('startDayBookingButton').disabled, true);
     assert.equal(f.el('bookingDayHolidayNotice').hidden, false);
 
-    f.el('nextMonthButton').click();
+    if (!f.el('nextMonthButton').hidden) f.el('nextMonthButton').click();
     await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(day('2026-11-01').classList.contains('holiday-disabled'), true);
-    assert.equal(day('2026-11-01').classList.contains('advance-disabled'), false);
-    assert.equal(day('2026-11-04').classList.contains('holiday-disabled'), true);
-    assert.equal(day('2026-11-04').classList.contains('advance-disabled'), true);
-    assert.match(day('2026-11-04').title, /超過可預約範圍/);
-    assert.equal(day('2026-11-05').classList.contains('advance-disabled'), true);
-    assert.equal(day('2026-11-05').classList.contains('holiday-disabled'), false);
+    assert.equal(day('2026-11-01'),null);
+    assert.equal(day('2026-11-04'),null);
+    assert.equal(day('2026-11-05'),null);
+    assert.ok(day('2026-11-02'));
     f.click('2026-11-04');
     assert.equal(f.el('startDayBookingButton').disabled, true);
     assert.equal(f.el('bookingDayHolidayNotice').hidden, false);
-    assert.equal(day('2026-11-04').disabled, false, 'day records stay accessible');
+    assert.equal(f.el('bookingRecordDateList').querySelector('[data-record-date="2026-11-04"]').disabled,false,'an existing day record stays accessible');
   } finally { f.w.close(); }
 });
 
@@ -458,5 +469,38 @@ test('scope loss or member changes clear linked notification details and do not 
       f.emit('booking:bookings-rendered', { bookings: [] });
       assert.equal(f.el('bookingDayModal').classList.contains('hidden'), true);
     }
+  } finally { f.w.close(); }
+});
+
+test('date list only renders confirmed open dates, leaving blocked record dates in a separate control', async () => {
+  const f = await fixture('',false);
+  try {
+    const {w,el,emit} = f;
+    let resolveMonth;
+    w.liff = {isLoggedIn:()=>true,getIDToken:()=> 'fixture-token'};
+    w.BookingSystem.loadConfig = async () => ({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+    w.fetch = () => new Promise(resolve => {resolveMonth=resolve;});
+    emit('booking:member-loaded', {profile:{lineUserId:'fixture'}});
+    emit('booking:settings-updated', {today:'2026-10-26',settings:{minAdvanceDays:2,maxAdvanceDays:4}});
+    emit('booking:view-shown');
+    await new Promise(setImmediate);
+    assert.equal(el('calendarGrid').querySelectorAll('[data-date]').length,0,'not a booking choice until holidays are authenticated');
+    resolveMonth({ok:true,json:async()=>({ok:true,data:{today:'2026-10-26',settings:{minAdvanceDays:2,maxAdvanceDays:4},earliestBookingDate:'2026-10-28',latestBookingDate:'2026-10-30',holidays:[{calendarItemId:'off',startsOn:'2026-10-29',endsOn:'2026-10-29',title:'店休'}],recordDates:['2026-10-29']}})});
+    await new Promise(setImmediate);
+    assert.deepEqual([...el('calendarGrid').querySelectorAll('[data-date]')].map(n=>n.dataset.date),['2026-10-28','2026-10-30']);
+    assert.equal(el('bookingDateCount').textContent,'2');
+    assert.equal(w.document.querySelector('.calendar-weekdays'),null);
+    assert.equal(el('nextMonthButton').hidden,true);
+    const records=el('bookingRecordDateDisclosure');
+    assert.equal(records.hidden,false);
+    records.open=true;
+    const record=records.querySelector('[data-record-date="2026-10-29"]');
+    assert.ok(record);
+    record.click();
+    assert.equal(el('startDayBookingButton').disabled,true);
+    assert.match(el('bookingDayHolidayNotice').textContent,/休假/);
+    emit('member:access-ended');
+    assert.equal(el('calendarGrid').querySelectorAll('[data-date]').length,0);
+    assert.equal(records.hidden,true);
   } finally { f.w.close(); }
 });

@@ -21,6 +21,7 @@ function calendarHarness() {
   h.els.startDayBookingButton={disabled:false,hidden:false};
   h.els.bookingDayHint={textContent:''};
   h.els.bookingDayOutOfRangeNotice={hidden:true,textContent:''};
+  h.state.confirmedMonths.add('2026-11'); h.state.confirmedMonths.add('2026-12');
   h.els.bookingDayHolidayNotice={hidden:true,textContent:''};
   h.els.bookingDayHolidayDetails={hidden:true,replaceChildren(){}};
   h.els.bookingPhoneFallback={hidden:true};

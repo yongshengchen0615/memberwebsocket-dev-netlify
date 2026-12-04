@@ -16,14 +16,14 @@ for (const theme of ['light', 'dark']) {
     test('AC-001/002: booking hours remain readable but visually subtle below notice (' + theme + ', ' + width + 'px)', async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.setContent('<!doctype html><html lang="zh-Hant" data-theme="' + theme + '"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>' + css + '</style></head><body><main id="bookingView" class="app-shell">' + noticeAndBanner + '</main></body></html>');
-      await page.locator('#workHoursBadge').evaluate(el => { el.textContent = '2026/12/06 至 2026/12/14'; });
+      await page.locator('#workHoursBadge').evaluate(el => { el.textContent = '09:00–19:00 · 提前 2 天 · 可預約 10 天內'; });
       const notice = page.locator('#bookingNotice');
       const banner = page.locator('.booking-availability-banner');
       const badge = page.locator('#workHoursBadge');
       await expect(notice).toBeVisible();
       await expect(banner).toBeVisible();
-      await expect(badge).toHaveText('2026/12/06 至 2026/12/14');
-      await expect(banner).toContainText('線上可預約日期範圍');
+      await expect(badge).toHaveText('09:00–19:00 · 提前 2 天 · 可預約 10 天內');
+      await expect(banner).toContainText('預約時間與開放範圍');
       const noticeBox = await notice.boundingBox();
       const bannerBox = await banner.boundingBox();
       expect(bannerBox.y).toBeGreaterThanOrEqual(noticeBox.y + noticeBox.height - 1);

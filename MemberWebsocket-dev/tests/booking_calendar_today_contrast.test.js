@@ -64,12 +64,12 @@ test('AC-TODAY-006: member booking page cache-busts the changed stylesheet', () 
   assert.match(page, /calendar-flow\.css\?v=/);
 });
 
-test('AC-RANGE-001: holidays outside the booking window retain their holiday marker and gain the muted range state', () => {
+test('AC-RANGE-001: closed or out-of-range days do not become date cards', () => {
   const flow = read('booking/calendar-flow.js');
-  assert.match(flow, /if \(isAdvanceBlocked \|\| isRangeBlocked\) button\.classList\.add\('advance-disabled'\)/);
-  assert.match(flow, /if \(isPast\) button\.classList\.add\('past-disabled'\)/);
-  assert.match(flow, /if \(isHoliday\) \{[\s\S]*?button\.classList\.add\('holiday-disabled'\)/);
-  assert.match(flow, /button\.addEventListener\('click', \(\) => openDayModal\(date, button\)\)/);
+  assert.match(flow, /if \(!bookingBlockReason\(date\)\) cards\.push\(dateCard\(date\)\)/);
+  assert.match(flow, /if \(date < state\.today\) return/);
+  assert.match(flow, /if \(holidays\.length\) return/);
+  assert.match(flow, /data-record-date/);
 });
 
 test('AC-RANGE-002: out-of-range holidays use a muted warm holiday surface instead of generic gray, including dark mode', () => {
@@ -85,7 +85,8 @@ test('AC-RANGE-002: out-of-range holidays use a muted warm holiday surface inste
 
 test('AC-RANGE-003: holiday range updates reach cached mobile clients and explain the boundary', () => {
   const flow = read('booking/calendar-flow.js');
-  assert.match(flow, /休假日，.*超過可預約範圍/);
+  assert.match(flow, /休假日，無法預約/);
+  assert.match(flow, /超過可預約範圍/);
   assert.match(page, /calendar-holiday-theme\.css\?v=[^"']+holiday-range=20261128-1/);
-  assert.match(page, /calendar-flow\.js\?v=[^"']+holiday-range=20261128-1/);
+  assert.match(page, /calendar-flow\.js\?v=[^"']+date-list=20261204-1/);
 });
