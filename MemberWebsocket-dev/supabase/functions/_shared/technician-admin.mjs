@@ -9,6 +9,8 @@ const actions = new Map(Object.entries({
   'platform.technician.review':'review',
   'platform.technician.roster.create':'roster.create',
   'platform.technician.roster.update':'roster.update',
+  'platform.technician.roster.unlink':'roster.unlink',
+  'platform.technician.roster.remove':'roster.remove',
 }));
 export const isTechnicianAdminAction = action => actions.has(action);
 const channel = /^[0-9]{5,30}$/;
@@ -84,6 +86,18 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender:gender||'unspecified',
       serviceIds:allowedServiceIds,isActive,requestId,
       ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{})};
+  }
+  if (action==='roster.unlink' || action==='roster.remove') {
+    const {technicianId,expectedUpdatedAt,expectedApplicationId,requestId}=body;
+    if (!id(technicianId) || !id(requestId) || typeof expectedUpdatedAt!=='string' ||
+        !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
+        (action==='roster.unlink' && !id(expectedApplicationId)))
+      throw invalid('請確認目前的技師及 LINE 分配，重新開啟後再操作。');
+    return technicianRpc(db,'platform_technician_roster_lifecycle',{
+      p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,
+      p_technician_id:technicianId,p_expected_updated_at:expectedUpdatedAt,
+      p_expected_application_id:action==='roster.unlink'?expectedApplicationId:null,p_request_id:requestId,
+    });
   }
   const result=await request(action,input);
   if (action!=='review' || !result?.notification) return result;

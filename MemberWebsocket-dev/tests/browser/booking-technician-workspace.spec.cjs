@@ -29,6 +29,14 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
     writes.push({action,...payload});
     if(action.endsWith('.update')&&writes.filter(w=>w.action===action).length===1)
       return route.fulfill({status:409,json:{ok:false,error:{message:'此技師尚有未完成的預約，暫時不能更換分配。',code:'TECHNICIAN_BOOKING_CONFLICT'}}});
+    if(action.endsWith('.unlink')) {
+      assignments=assignments.map(a=>a.technicianId===id?{...a,technicianId:null}:a);
+      return route.fulfill({json:{ok:true,data:{technicianId:id,unlinked:true,updatedAt:version}}});
+    }
+    if(action.endsWith('.remove')) {
+      f.technicians=f.technicians.filter(row=>row.technicianId!==id);
+      return route.fulfill({json:{ok:true,data:{technicianId:id,removed:true,unlinked:false}}});
+    }
     if(action.endsWith('.create'))f.technicians.push({technicianId:id,...payload,updatedAt:version});
     assignments=assignments.map(a=>a.id===payload.applicantId?{...a,technicianId:id}:a.technicianId===id?{...a,technicianId:null}:a);
     return route.fulfill({json:{ok:true,data:action.endsWith('.create')?{createdTechnicianId:id}:{updatedTechnicianId:id}}});
@@ -77,6 +85,29 @@ test('TECH-ROSTER-001: one top-level technician workspace can save a service and
   expect(writes[1]).toMatchObject({action:'platform.technician.roster.update',technicianId:'new-line-tech',expectedUpdatedAt:version,applicantId:'app-replacement',allowedServiceIds:['service-1']});
   expect(writes[2]).toEqual(writes[1]);
   expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(0);
+  const rosterRow=page.locator('.booking-admin-technician-row').filter({hasText:'新技師'});
+  await expect(rosterRow.getByRole('button',{name:'移除',exact:true})).toHaveCount(0);
+  await rosterRow.locator('[data-booking-admin-action="edit-technician"]').click();
+  const modal=page.locator('#bookingAdminTechnicianModal');
+  const unlink=modal.getByRole('button',{name:'取消分配',exact:true});
+  await unlink.click();
+  await expect(modal.getByText('原本設定的上班時間與休假會移除',{exact:false})).toBeVisible();
+  await modal.getByRole('button',{name:'返回',exact:true}).click();
+  expect(writes).toHaveLength(3);
+  await unlink.click();
+  await modal.getByRole('button',{name:'確定取消分配',exact:true}).click();
+  await expect(modal.getByText('已取消分配並移除原上班時間與休假。')).toBeVisible();
+  expect(writes[3]).toMatchObject({action:'platform.technician.roster.unlink',technicianId:'new-line-tech',
+    expectedApplicationId:'app-replacement',expectedUpdatedAt:version});
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await rosterRow.getByRole('button',{name:'停用',exact:true}).click();
+  await page.locator('#bookingAdminTechnicianDisabledTab').click();
+  await rosterRow.getByRole('button',{name:'移除',exact:true}).click();
+  await expect(rosterRow.getByText('歷史預約會保留',{exact:false})).toBeVisible();
+  await rosterRow.getByRole('button',{name:'確定移除',exact:true}).click();
+  await expect(rosterRow).toHaveCount(0);
+  expect(writes[4]).toMatchObject({action:'platform.technician.roster.remove',technicianId:'new-line-tech'});
   await page.locator('#bookingTab').click();
   await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
   await expect(page.locator('#technicianPanel')).toBeHidden();

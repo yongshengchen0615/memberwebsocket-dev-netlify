@@ -22,6 +22,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,sqlPath);
   await executeMigration(h.db,'20261204163000_technician_leave_calendar.sql');
   await executeMigration(h.db,'20261204193000_admin_technician_leave_calendar.sql');
+  await executeMigration(h.db,'20261204200000_technician_roster_lifecycle.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -210,6 +211,10 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await admin('review',{applicationId:b.id,expectedVersion:b.version,status:'approved'});
   const edit={...p,requestId:crypto.randomUUID(),technicianId:tech.technicianId,expectedUpdatedAt:tech.updatedAt,applicantId:b.id};
   delete edit.expectedVersion;
+  await rpc('platform_technician_roster_lifecycle',{
+   p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action:'roster.unlink',
+   p_technician_id:tech.technicianId,p_expected_updated_at:tech.updatedAt,
+   p_expected_application_id:a.id,p_request_id:crypto.randomUUID()},'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
   await admin('roster.update',edit,owner,t.id,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
   await h.db.query(`update ${t.runtime_schema}.bookings set status='rejected' where id=any($1::uuid[])`,[[groupId,bookingId]]);
   const updated=await admin('roster.update',edit);
@@ -245,7 +250,33 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await admin('review',reinstate)).notification,undefined,'retry never sends another notification');
   await self('bootstrap',{},replacement,'TECHNICIAN_REAUTH_REQUIRED',t.id,priorCredential);
   assert.equal((await self('bootstrap',{},replacement)).application.linked,true);
-  await admin('review',{applicationId:b.id,expectedVersion:reinstatedRow.version,status:'suspended'});
+  const lifecycleDate=(await h.db.query('select (($1::date+60)::text) d',[day])).rows[0].d;
+  await self('vacation.add',{startDate:lifecycleDate,endDate:lifecycleDate},replacement);
+  const lifecycle=(p_action,patch={},error)=>rpc('platform_technician_roster_lifecycle',{
+   p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action,
+   p_technician_id:tech.technicianId,p_expected_updated_at:inactive.technician.updatedAt,
+   p_expected_application_id:b.id,p_request_id:crypto.randomUUID(),...patch},error);
+  await lifecycle('roster.unlink',{p_actor:stranger},'BUSINESS_FORBIDDEN');
+  await lifecycle('roster.unlink',{p_expected_application_id:a.id},'PLATFORM_CONFLICT');
+  const unlinkNonce=crypto.randomUUID();
+  const unlinked=await lifecycle('roster.unlink',{p_request_id:unlinkNonce});
+  assert.equal(unlinked.unlinked,true);
+  assert.deepEqual(await lifecycle('roster.unlink',{p_request_id:unlinkNonce}),unlinked);
+  assert.deepEqual(await read(),{schedules:[],vacations:[]});
+  assert.equal((await self('bootstrap',{},replacement)).application.linked,false);
+  await self('schedule.save',{workStartTime:'10:00',workEndTime:'20:00'},replacement,'TECHNICIAN_LINK_REQUIRED');
+  assert.equal((await admin('get')).applications.find(x=>x.id===b.id).status,'approved');
+  await lifecycle('roster.remove',{p_technician_id:groupTech.technicianId,
+    p_expected_updated_at:groupTech.updatedAt,p_expected_application_id:null},'TECHNICIAN_MUST_BE_DISABLED');
+  const removed=await lifecycle('roster.remove',{p_expected_updated_at:unlinked.updatedAt,p_expected_application_id:null});
+  assert.equal(removed.removed,true);
+  assert.ok(!(await admin('get')).technicians.some(row=>row.technicianId===tech.technicianId));
+  assert.equal((await h.db.query(`select technician_id from ${t.runtime_schema}.bookings where id=$1`,[bookingId])).rows[0].technician_id,tech.technicianId);
+  await assert.rejects(h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=true where id=$1`,[tech.technicianId]),/TECHNICIAN_NOT_FOUND/);
+  const sameName=await admin('roster.create',{...p,requestId:crypto.randomUUID(),applicantId:null});
+  assert.notEqual(sameName.technician.technicianId,tech.technicianId,'name may be reused without rewriting historical rows');
+  const removedLinkRow=(await admin('get')).applications.find(x=>x.id===b.id);
+  await admin('review',{applicationId:b.id,expectedVersion:removedLinkRow.version,status:'suspended'});
   const oldIssued=new Date().toISOString();
   await admin('settings.save',{expectedVersion:2,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
   assert.equal(await creds(2),null);

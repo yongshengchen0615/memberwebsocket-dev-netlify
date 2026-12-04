@@ -17,6 +17,8 @@
     applicants: [],
     applicantsScope: '',
     rosterAttempt: null,
+    lifecycleAttempt: null,
+    lifecycleBusy: false,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -206,6 +208,7 @@
                 <select id="${ids.applicant}"></select>
                 <small>可分配已核准且尚未分配的人員。選擇後請確認下方的可服務項目。</small>
               </label>
+              <div id="bookingAdminTechnicianUnlink" hidden></div>
               <label class="booking-admin-technician-gender-field">技師性別
                 <select id="${ids.technicianGender}" required>
                   <option value="unspecified">未設定（舊技師）</option>
@@ -435,7 +438,7 @@
 
   async function saveTechnician(event) {
     event.preventDefault();
-    if (state.savingTechnician) return;
+    if (state.savingTechnician || state.lifecycleBusy) return;
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
     const sortOrder = Number(document.getElementById(ids.technicianSortOrder)?.value);
     const gender = String(document.getElementById(ids.technicianGender)?.value || 'unspecified');
@@ -570,7 +573,7 @@
       edit.addEventListener('click', () => openEditTechnicianModal(technician));
       row.append(edit);
 
-      const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId);
+      const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId || state.lifecycleBusy);
       const statusAction = document.createElement('button');
       statusAction.type = 'button';
       statusAction.className = 'button button-outline booking-admin-technician-status-action';
@@ -593,8 +596,108 @@
       }
 
       row.append(statusAction);
+      if (!technician.isActive && lifecycleManager()?.request) {
+        row.append(rosterLifecycleControl('remove', technician));
+      }
       list.append(row);
     });
+  }
+
+  function lifecycleManager() {
+    const business = String(window.BusinessContext?.slug || state.config?.business || '');
+    return business ? { business, request:window.TechnicianPortalAdmin?.managerRequest?.(business), generation:window.BusinessContext?.generation } : null;
+  }
+
+  function rosterLifecycleControl(mode, technician, applicationId = '') {
+    const root = document.createElement('div');
+    root.className = 'booking-admin-technician-lifecycle';
+    const remove = mode === 'remove';
+    const button = (label, classes) => {
+      const el = document.createElement('button');
+      el.type = 'button'; el.className = classes; el.textContent = label;
+      return el;
+    };
+    const start = button(remove ? '移除' : '取消分配', 'button button-outline');
+    start.dataset.bookingAdminAction = remove ? 'remove-technician' : 'unlink-technician';
+    start.disabled = state.lifecycleBusy || !technician?.updatedAt;
+    start.setAttribute('aria-expanded','false');
+    const prompt = document.createElement('div');
+    prompt.hidden = true;
+    const note = document.createElement('p');
+    note.textContent = remove
+      ? '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
+      : '確定取消 LINE 技師分配？原本設定的上班時間與休假會移除，原申請仍維持已核准。';
+    const back = button('返回', 'button button-outline');
+    const confirm = button(remove ? '確定移除' : '確定取消分配', 'button button-dark');
+    const setOpen = open => {
+      start.setAttribute('aria-expanded',String(open));
+      prompt.hidden = !open;
+      (open ? confirm : start).focus();
+    };
+    start.addEventListener('click',()=>setOpen(true));
+    back.addEventListener('click',()=>setOpen(false));
+    confirm.addEventListener('click',()=>void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start));
+    prompt.append(note,back,confirm);
+    root.append(start,prompt);
+    return root;
+  }
+
+  async function applyRosterLifecycle(mode, row, applicationId, button, back, start) {
+    const session = lifecycleManager();
+    const remove = mode === 'remove';
+    const technicianId = String(row?.technicianId || '');
+    const expectedUpdatedAt = remove ? row?.updatedAt : document.getElementById(ids.technicianExpectedUpdatedAt)?.value;
+    if (!bookingGranted() || !session?.request || !technicianId || !expectedUpdatedAt ||
+        state.lifecycleBusy || state.savingTechnician || state.restoringTechnicianId || state.disablingTechnicianId) return;
+    if (!remove && (document.getElementById(ids.technicianId)?.value !== technicianId ||
+        session.business !== state.applicantsScope ||
+        !state.applicants.some(a => a.id === applicationId && a.technicianId === technicianId))) return;
+    const current = () => bookingGranted() && window.BusinessContext?.generation === session.generation &&
+      String(window.BusinessContext?.slug || state.config?.business || '') === session.business;
+    const action = 'platform.technician.roster.' + mode;
+    const payload = { technicianId, expectedUpdatedAt, ...(remove ? {} : {expectedApplicationId:applicationId}) };
+    const signature = JSON.stringify([session.business,action,payload]);
+    if (state.lifecycleAttempt?.signature !== signature)
+      state.lifecycleAttempt = {signature,requestId:crypto.randomUUID()};
+    state.lifecycleBusy = true;
+    button.disabled = back.disabled = start.disabled = true;
+    const finishPending = window.AdminBookingUX?.begin?.();
+    const message = (text,kind) => remove ? showMessage(text,kind) : showTechnicianModalMessage(text,kind);
+    try {
+      const result = await session.request(action,{...payload,requestId:state.lifecycleAttempt.requestId});
+      if (!current()) return;
+      if (result?.technicianId !== technicianId || (remove ? result.removed !== true : result.unlinked !== true || !result.updatedAt))
+        throw clientError('API_RESPONSE_ERROR','無法確認操作結果，請以相同資料再試。');
+      state.lifecycleAttempt = null;
+      state.applicants = state.applicants.map(a=>a.technicianId === technicianId ? {...a,technicianId:null} : a);
+      if (remove) {
+        state.data.technicians = state.data.technicians.filter(a=>a.technicianId !== technicianId);
+        renderPrimaryOptions();
+        renderTechnicians();
+      } else {
+        const updated = state.data?.technicians?.find(a=>a.technicianId === technicianId);
+        if (updated) updated.updatedAt = result.updatedAt;
+        document.getElementById(ids.technicianExpectedUpdatedAt).value = result.updatedAt;
+        renderApplicantChoices();
+      }
+      message(remove ? '技師已從名冊移除，歷史預約仍保留。' : '已取消分配並移除原上班時間與休假。','success');
+      window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
+      window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
+      if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
+      else document.getElementById(ids.applicant)?.focus();
+    } catch (error) {
+      if (current()) message(error?.message || '目前無法確認操作結果，請再試。','error');
+      if (current() && error?.code === 'PLATFORM_CONFLICT') {
+        state.lifecycleAttempt = null;
+        window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
+        await refresh(false);
+      }
+    } finally {
+      state.lifecycleBusy = false;
+      finishPending?.();
+      button.disabled = back.disabled = start.disabled = false;
+      if (remove && !button.isConnected && current()) renderTechnicians();
+    }
   }
 
   function setTechnicianTab(tab) {
@@ -754,6 +857,15 @@
       select.add(new Option('原選擇已無法分配，請重新選擇', previous));
     }
     select.value = previous;
+    const unlink = document.getElementById('bookingAdminTechnicianUnlink');
+    if (!unlink) return;
+    const row = state.data?.technicians?.find(row => row.technicianId === technicianId);
+    const controlKey = current && row && lifecycleManager()?.request ? current.id + ':' + technicianId : '';
+    if (controlKey !== (unlink.dataset.lifecycleKey || '')) {
+      unlink.dataset.lifecycleKey = controlKey;
+      unlink.replaceChildren(...(controlKey ? [rosterLifecycleControl('unlink',row,current.id)] : []));
+    }
+    unlink.hidden = !controlKey;
   }
 
   function updateTechnicianServiceCatalog(services) {

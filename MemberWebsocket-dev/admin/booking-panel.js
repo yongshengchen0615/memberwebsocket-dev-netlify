@@ -34,7 +34,7 @@
     ['booking-risk.js', 'booking-risk-recovery-20261022-1-risk-tab-20261023-1-risk-ux-20261023-2-layout-20261028-1-figma-20261029-1'],
     ['booking-always-open.js', 'booking-always-open-20260917-2'],
     ['booking-cancellation-sync.js', 'layout-stability-20261001-1-controls-20261010-2-frontdesk-cancel-20261124-1-recorded-gender-20261204-1'],
-    ['booking-resources.js', 'booking-technician-disable-action-20260920-1-booking-settings-20261006-2-ui-20261006-1-gender-eligibility-20261201-1-editor-layout-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1'],
+    ['booking-resources.js', 'booking-technician-disable-action-20260920-1-booking-settings-20261006-2-ui-20261006-1-gender-eligibility-20261201-1-editor-layout-20261201-1-technician-catalog-sync-20261204-1-technician-portal-20261204-1-technician-top-20261204-1-roster-lifecycle-20261204-1'],
   ];
 
   Promise.allSettled(preloadExtensions.map(([name, version]) => load(name, version)))

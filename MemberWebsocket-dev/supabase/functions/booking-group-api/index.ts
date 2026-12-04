@@ -80,6 +80,7 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_SERVICE_DISABLED",409,"BOOKING_SERVICE_DISABLED","其中一個預約項目目前未開放。"],
     ["BOOKING_ADD_ON_REQUIRES_COMPANION",400,"BOOKING_ADD_ON_REQUIRES_COMPANION","加購項目不能單獨預約，請至少再選擇一個一般項目。"],
     ["BOOKING_SERVICE_NOT_FOUND",404,"BOOKING_SERVICE_NOT_FOUND","找不到其中一個預約項目。"],
+    ["TECHNICIAN_NOT_FOUND",404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到技師或該技師已移除。"],
     ["BOOKING_TECHNICIAN_NOT_FOUND",404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的技師。"],
     ["BOOKING_TECHNICIAN_DISABLED",409,"BOOKING_TECHNICIAN_DISABLED","選擇的技師目前未開放預約。"],
     ["BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED",409,"BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED","所選技師不能提供這個預約項目，請重新選擇。"],
@@ -523,7 +524,7 @@ async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
 async function adminBootstrap(s: SupabaseClient) {
   const [cfg,tr,svc] = await Promise.all([settings(s),s.from("booking_technicians").select("*").order("sort_order",{ascending:true}).order("created_at",{ascending:true}),s.from("booking_services").select("id,title,service_type").eq("is_active",true).is("deleted_at",null).neq("id",STORE_SERVICE_ID)]);
   if (tr.error) throw mapDbError(tr.error); if (svc.error) throw mapDbError(svc.error);
-  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"",updatedAt:cfg.updated_at}, technicians:(tr.data||[]).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
+  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"",updatedAt:cfg.updated_at}, technicians:(tr.data||[]).filter((row:any)=>!row.removed_at).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
 }
 async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   const max=Number(body.maxPartySize); if (!Number.isInteger(max)||max<1||max>10) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數上限必須介於 1–10 人。");
