@@ -25,7 +25,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204200000_technician_roster_lifecycle.sql');
   await executeMigration(h.db,'20261204162000_technician_booking_notices.sql');
   await executeMigration(h.db,'20261204192800_technician_notices_without_expiration.sql');
-  await executeMigration(h.db,'20261204200500_merchant_technician_feature_contract.sql');
+  // business-platform-fixture loads the feature contract before approving tenants.
   await executeMigration(h.db,'20261204201000_merchant_technician_feature_grant.sql');
   await executeMigration(h.db,'20261204202000_technician_calendar_grant.sql');
   await executeMigration(h.db,'20261204203000_technician_vacation_calendar_batch.sql');
