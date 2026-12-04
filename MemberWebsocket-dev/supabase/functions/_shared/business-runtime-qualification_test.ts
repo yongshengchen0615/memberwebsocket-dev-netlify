@@ -5,15 +5,15 @@ import { businessEnv, businessFetch, scope } from './business-scope.ts';
 const assert=(condition:unknown,message='assertion failed')=>{if(!condition)throw Error(message);};
 const owner='U'+'a'.repeat(32),other='U'+'b'.repeat(32),member='U'+'c'.repeat(32);
 // The unverified payload is deliberately newer than the provider's claim.
-const token=(sub=owner)=>'e30.'+btoa(JSON.stringify({sub,iat:Math.floor(Date.now()/1000)}))+'.untrusted';
+const token=(sub=owner,aud?:string)=>'e30.'+btoa(JSON.stringify({sub,aud,iat:Math.floor(Date.now()/1000)}))+'.untrusted';
 const now=Math.floor(Date.now()/1000),tenantCutoff=new Date((now-60)*1000).toISOString(),adminCutoff=new Date((now-20)*1000).toISOString();
 const tenant={id:'10000000-0000-4000-8000-000000000001',slug:'merchant-a',name:'A',status:'active',runtime_schema:'business_'+'a'.repeat(32),owner_line_user_id:owner,
  features:{membership:true,points:true,events:true,booking:true},line_config:{},credentials_configured:false,access_revoked_before:tenantCutoff,
  owner_qualification_status:'approved',admin_access_revoked_before:null};
-type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;current:boolean;operatorScope?:Record<string,boolean>|null;calls:{path:string;body:any;headers:Headers}[]};
+type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;globalLoginStatus:number;current:boolean;operatorScope?:Record<string,boolean>|null;calls:{path:string;body:any;headers:Headers}[]};
 async function transport(run:(f:Fixture)=>Promise<void>){
  const oldEnv=Deno.env.get,oldFetch=globalThis.fetch;
- const f:Fixture={context:structuredClone(tenant),issued:now-10,verifiedSub:owner,verifyStatus:200,rpcStatus:200,current:true,calls:[]};
+ const f:Fixture={context:structuredClone(tenant),issued:now-10,verifiedSub:owner,verifyStatus:200,rpcStatus:200,globalLoginStatus:200,current:true,calls:[]};
  Deno.env.get=(key:string)=>({SUPABASE_URL:'https://runtime-fixture.supabase.co',SUPABASE_PUBLIC_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-service'} as Record<string,string>)[key];
  globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
   // Exercise the real server-pinned config resolver without a network call.
@@ -25,6 +25,10 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   const body=init?.body instanceof URLSearchParams?Object.fromEntries(init.body):typeof init?.body==='string'?JSON.parse(init.body):{};
   f.calls.push({path:url.pathname,body,headers:new Headers(init?.headers)});
   const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+  // The global fallback is a server-owned record, not request input.
+  if(url.pathname.endsWith('/platform_default_admin_login_get'))return f.globalLoginStatus===200
+   ? reply({adminLiffId:'2010791619-TestAdmin',version:1})
+   : reply({code:'PGRST202',message:'Global setting unavailable'},f.globalLoginStatus);
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(f.operatorScope||null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
   if(url.pathname.endsWith('/platform_my_merchant_context'))return reply(f.current?{tenant}:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
@@ -175,6 +179,23 @@ Deno.test('#97 runtime: Owner verification uses approved account Channel despite
  const forbidden=await handle(request({idToken:original}));
  assert(forbidden.status===401,'tenant Provider token must not act as Owner');
  assert(invoked===1,'wrong-audience token must not reach admin handler');
+}));
+
+Deno.test('AC-GLOBAL-LIFF-010: independently configured merchants do not depend on the global fallback',()=>transport(async f=>{
+ const configured='2010999999';
+ f.context={...tenant,line_config:{adminChannelId:configured,adminLiffId:configured+'-admin'}};
+ f.globalLoginStatus=503;
+ let invoked=0;const handle=businessHandler('api',()=>{invoked++;return new Response('{}');});
+ const merchant=await handle(request({idToken:token(owner,configured)}));
+ assert(merchant.status===200,'a valid merchant-specific login must still load if the shared setting is unavailable');
+ assert(f.calls.some(c=>c.path==='/oauth2/v2.1/verify'&&c.body.client_id===configured),'merchant token still requires provider verification against its trusted channel');
+ assert(!f.calls.some(c=>c.path.endsWith('/platform_default_admin_login_get')),'merchant authentication must not read the shared setting');
+ const legacy=await handle(request({idToken:token(owner,'2010791619')}));
+ assert(legacy.status===503,'an account-level login still needs the current shared setting');
+ f.context={...tenant,line_config:{}};
+ const unconfigured=await handle(request({idToken:token(owner,configured)}));
+ assert(unconfigured.status===503,'missing merchant pairing must not silently use an unverified or stale channel');
+ assert(invoked===1,'only the provider-verified merchant login may reach the handler');
 }));
 
 Deno.test('#97 runtime: missing or invalid qualification metadata and unavailable v2 RPC fail closed',()=>transport(async f=>{

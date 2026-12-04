@@ -25,6 +25,10 @@ Deno.test('AC-004: stored dependencies reject with 403 before the real settlemen
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
@@ -54,6 +58,10 @@ Deno.test('AC-186: dispatch resolves each purpose and never falls back from disa
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const p=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;
@@ -88,6 +96,10 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url),headers=new Headers(init?.headers);
@@ -145,6 +157,10 @@ Deno.test('AC-181-002/AC-184-03: production verification rejects old provider-ve
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const path=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;
@@ -176,6 +192,10 @@ Deno.test('AC-ENV-002/003: request adapter reads only the action module credenti
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const path=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;
@@ -203,6 +223,10 @@ Deno.test('AC-187-003: real Storage SDK keeps signed upload paths scoped and rej
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const u=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
@@ -246,6 +270,10 @@ Deno.test('#124 LIFF-only runtime uses the module Login/LIFF without loading any
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const path=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;
@@ -279,6 +307,10 @@ async function liffIdentityFixture(run:(fixture:any)=>Promise<void>){
   // Exercise the real server-pinned config resolver without a network call.
   // The synthetic environment is this test project's LIFF, not caller input.
   const pinnedUrl=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  // Root-owned global unscoped LIFF; the fake private DB returns the same
+  // authoritative value to every production business API test scenario.
+  if(pinnedUrl.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
   if(pinnedUrl.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
    return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
   const path=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).pathname;

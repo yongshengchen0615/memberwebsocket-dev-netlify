@@ -139,9 +139,41 @@
   pendingPublic.set(key,pending);
   return pending;
  }
+ // Shared /admin/ authentication is controlled by the database singleton.
+ // Never fall back to the bundled adminLiffId after its Login Channel rotates.
+ async function readDefaultAdminLogin(config){
+  const url=new URL(config.supabaseFunctionUrl);
+  if(!url.pathname.endsWith('/api'))throw Error('平台登入設定網址不正確。');
+  url.pathname=url.pathname.slice(0,-4)+'/platform-api';
+  const controller=new AbortController();
+  // timer-policy: deadline; reason=bound unauthenticated LIFF bootstrap including JSON body; cleanup=finally; test=business_context_global_admin_login.test.js
+  const timer=window.setTimeout(()=>controller.abort(),15000);
+  try{
+   const response=await original(url.href,{method:'POST',headers:{
+    'Content-Type':'application/json',apikey:config.supabasePublishableKey
+   },body:JSON.stringify({action:'platform.admin-login.public'}),cache:'no-store',signal:controller.signal});
+   const payload=await response.json();
+   const login=payload?.data, id=login?.adminLiffId;
+   if(!response.ok||payload?.ok!==true||typeof id!=='string'
+     ||!(/^\d{10}-[A-Za-z0-9_-]+$/).test(id)
+     ||!Number.isSafeInteger(login?.version)||login.version<1)
+    throw Error('共用管理端 LIFF 設定無效。');
+   return id;
+  }catch{
+   throw Object.assign(Error('無法確認共用管理端 LIFF 登入設定，請稍後重新開啟。'),{code:'GLOBAL_ADMIN_LOGIN_UNAVAILABLE'});
+  }finally{window.clearTimeout(timer);}
+ }
  async function configure(config,refresh=false){
   if(!originalAdminLiff.has(config))originalAdminLiff.set(config,config.adminLiffId);
-  if(!slug){if(!refresh)config.adminLiffId=originalAdminLiff.get(config);updatePageTitle({brandName:'會員系統'});return config;}
+  if(!slug){
+   if(!refresh){
+    if(entry==='admin'){
+     config.adminLiffId='';
+     config.adminLiffId=await readDefaultAdminLogin(config);
+    }else config.adminLiffId=originalAdminLiff.get(config);
+   }
+   updatePageTitle({brandName:'會員系統'});return config;
+  }
   if(!refresh&&!grants)resetPageTitle();
   const {response,body,sequence,requestedSlug,generation,state}=await readPublic(config,refresh);
   if(!response.ok||!body.ok)throw Object.assign(Error(body.error?.message||'無法取得商家設定。'),{code:body.error?.code||'BUSINESS_UNAVAILABLE'});
@@ -159,11 +191,14 @@
   const selectedChannel=data.line?.adminChannelId,selectedLiff=data.line?.adminLiffId;
   if(!refresh&&location.pathname.split('/')[1]==='admin'){
    // Reusing the same config must not retain an earlier merchant's identity.
-   config.adminLiffId=!legacy&&/^\d{5,30}$/.test(selectedChannel||'')
+   const independentlyConfigured=!legacy&&/^\d{5,30}$/.test(selectedChannel||'')
      && typeof selectedLiff==='string'
      && /^\d{5,30}-[A-Za-z0-9_-]+$/.test(selectedLiff)
-     && selectedLiff.startsWith(selectedChannel+'-')
-      ? selectedLiff : originalAdminLiff.get(config);
+     && selectedLiff.startsWith(selectedChannel+'-');
+   config.adminLiffId='';
+   const login=independentlyConfigured?selectedLiff:await readDefaultAdminLogin(config);
+   if(requestedSlug!==slug||generation!==businessGeneration)throw Error('商家入口已變更。');
+   config.adminLiffId=login;
   }
   if(!refresh)for(const key of ['memberLiffId','pointsLiffId','eventLiffId','calendarLiffId','bookingLiffId']){
    // Each user-facing feature continues to use its own merchant LIFF.

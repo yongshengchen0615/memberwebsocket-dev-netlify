@@ -44,6 +44,15 @@ async function configureRootAdminForBrowser(h,slug){
  expect(confirmed.body.data.tenant.line.adminLiffId).toBe('2010791619-admin');
  return confirmed.body.data.tenant;
 }
+test('AC-GLOBAL-LIFF-008 — merchant-browser fixture reads real argument-free global LIFF SQL RPC',async()=>{
+ const h=await setup({origins:[base]});
+ try{
+  const publicLogin=await h.platformCall({action:'platform.admin-login.public'});
+  expect(publicLogin.status).toBe(200,JSON.stringify(publicLogin.body));
+  expect(publicLogin.body.data).toEqual({adminLiffId:'2010791619-vhevCvvD',version:1});
+  expect(h.rpcCalls.filter(c=>c.name==='platform_default_admin_login_get')).toHaveLength(1);
+ }finally{await h.db.close();}
+});
 test('AC-SYNC-004 — real browser keeps root review lists current when another manager submits qualification and merchant',async({page,context})=>{
  test.setTimeout(60000);
  const h=await setup({origins:[base]}),rootPage=await context.newPage();
@@ -89,7 +98,7 @@ test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, indepe
   await expect(page.locator('#pendingMerchantList article')).toHaveCount(1);await expect(page.locator('#myMerchantList article')).toHaveCount(0);expect(await h.count('applications')).toBe(1);const submits=account.calls.filter(x=>x.action==='platform.merchant.submit');expect(submits).toHaveLength(2);expect(submits[0]).toEqual(submits[1]);await expect(page.locator('[data-manage-merchant]')).toHaveCount(0);
   const a=(await h.list()).find(x=>x.businessName==='商家 A');expect(a.slug).toMatch(/^m-[a-f0-9]{32}$/);await reviewMerchant(rootPage,a.slug);
   await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('管理員：商家管理員');
-  await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('LINE User ID：U');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveText('綁定與測試管理員通知');await expect(page.locator('[data-merchant-line]')).toHaveCount(0);const primaryAction=page.locator('[data-manage-merchant]').first();await expect(primaryAction).toHaveClass(/tenant-action-primary/);const mainColor=await page.evaluate(()=>{const node=document.createElement('div');node.style.backgroundColor='var(--platform-primary)';document.body.append(node);const color=getComputedStyle(node).backgroundColor;node.remove();return color;});await expect(primaryAction).toHaveCSS('background-color',mainColor);await expect(primaryAction).toHaveCSS('min-height','44px');
+  await expect(rootPage.locator('#tenantList .tenant-card').filter({hasText:a.slug})).toContainText('LINE User ID：U');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveCount(1);await expect(page.locator('[data-merchant-shared-settings]')).toHaveText('設定會員端 LINE／綁定管理員通知');await expect(page.locator('[data-merchant-line]')).toHaveCount(0);const primaryAction=page.locator('[data-manage-merchant]').first();await expect(primaryAction).toHaveClass(/tenant-action-primary/);const mainColor=await page.evaluate(()=>{const node=document.createElement('div');node.style.backgroundColor='var(--platform-primary)';document.body.append(node);const color=getComputedStyle(node).backgroundColor;node.remove();return color;});await expect(primaryAction).toHaveCSS('background-color',mainColor);await expect(primaryAction).toHaveCSS('min-height','44px');
   await page.locator('#newMerchantApplication').click();await sendMerchant(page,'商家 B');await expect(page.locator('#myMerchantList article')).toHaveCount(1);await expect(page.locator('#pendingMerchantList article')).toHaveCount(1);await expect(page.locator('[data-manage-merchant]')).toHaveCount(1);const b=(await h.list()).find(x=>x.businessName==='商家 B');expect(b.slug).not.toBe(a.slug);await reviewMerchant(rootPage,b.slug,'rejected');
   await page.locator('#refreshApplication').click();const bCard=page.locator('#myMerchantList article').filter({hasText:b.slug});await expect(bCard).toContainText('請補上商家證明');await bCard.locator('[data-resubmit-merchant]').click();await page.locator('#merchantApplicationForm [name="businessName"]').fill('商家 B 修正');await page.locator('#submitMerchantApplication').click();await expect(page.locator('#pendingMerchantList article').filter({hasText:b.slug})).toContainText('等待商家審核');await expect(page.locator('#merchantApplicationDialog')).not.toBeVisible();
   await reviewMerchant(rootPage,b.slug,'approved','booking');await page.locator('#refreshApplication').click();await expect(page.locator('[data-manage-merchant]')).toHaveCount(2);await expect(page).toHaveURL(base+'/admin/');
@@ -99,6 +108,11 @@ test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, indepe
   await expect(page).toHaveURL(base+'/admin/?business='+a.slug);
   await page.goto(base+'/admin/?settings=shared&merchant='+a.slug);
   await expect(page.locator('#merchantSharedBusinessSelect')).toHaveValue(a.slug);
+  const memberLine=page.locator('#merchantCentralLineMount');
+  await expect(memberLine).toBeVisible();
+  await expect(memberLine.locator('[data-business-line-feature=points] [name=pointsLiffId]')).toBeVisible();
+  await expect(memberLine.locator('[data-business-line-feature=booking]')).toHaveCount(0);
+  await expect(memberLine.locator('[name=adminLiffId], [name=adminChannelId]')).toHaveCount(0);
   await expect(page.locator('#merchantCentralSharedLineSettings #merchant-businessLineSharedForm')).toHaveCount(0);
   await expect(page.locator('#merchantCentralSharedLineSettings [name=adminLiffId], #merchantCentralSharedLineSettings [name=adminChannelId]')).toHaveCount(0);
   expect(account.calls.some(c=>c.action==='platform.shared-login.save'||c.action==='platform.notifications.save')).toBe(false);

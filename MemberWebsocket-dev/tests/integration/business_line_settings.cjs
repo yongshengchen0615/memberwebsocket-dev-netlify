@@ -485,3 +485,24 @@ test('AC-ROOT-UI-003: no notification Channel or admin credentials may be edited
   assert.ok(d.querySelector('#merchant-notification-booking-member'));
  }finally{dom.window.close();}
 });
+
+test('AC-LINE-OPERATOR-001: a staff operator without owner-level LINE access sees a useful notice inside LINE settings, not editable credentials',async()=>{
+ const dom=new JSDOM('<div id="businessWorkspaceStatus"></div><section id="lineSettingsPanel"><nav id="businessLineFeatureNav"></nav><div id="businessLineFeatureContent"></div><p id="businessLineLoadStatus" role="status"></p></section>',{url:'https://allowed.test/admin/?business=operator-shop',runScripts:'outside-only'});
+ const w=dom.window,d=w.document;
+ try{
+  w.AbortSignal=AbortSignal;
+  w.MemberAdminSession={get:()=>({config:{business:'operator-shop',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic'},idToken:'operator'})};
+  let requests=0;
+  w.fetch=async(url,options)=>{
+   assert.equal(JSON.parse(options.body).action,'platform.application.bootstrap');
+   requests++;
+   return Response.json({ok:false,error:{code:'PLATFORM_APPLICATION_NOT_FOUND',message:'找不到商家申請'}},{status:404});
+  };
+  w.eval(fs.readFileSync(path.join(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  await w.BusinessLineSettings.apply({features,business:{slug:'operator-shop'}});
+  assert.equal(requests,1);
+  assert.match(d.getElementById('businessLineLoadStatus').textContent,/請由商家擁有者設定會員端 LINE/);
+  assert.equal(d.querySelector('#businessWorkspaceStatus [role=alert]'),null,'error belongs to settings, not an unrelated tab');
+  assert.equal(d.querySelectorAll('#lineSettingsPanel form').length,0);
+ }finally{dom.window.close();}
+});

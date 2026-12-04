@@ -135,7 +135,7 @@
       'platform.tenant.expiry.save','platform.tenant.save',
       'platform.tenant.features.save','platform.application.approve',
       'platform.application.submit','platform.line.save',
-      'platform.title.save','platform.notifications.save',
+      'platform.title.save','platform.root.admin-login.save','platform.notifications.save',
       'platform.notifications.test',
     ]);
     const finishFeedback = foregroundWrites.has(action) && typeof window !== 'undefined'
@@ -533,6 +533,64 @@
     }
     updateMerchantOperatorTenantButtons();
   }
+  // The unscoped /admin/ entrance has one ROOT-owned global LIFF.
+  // It never modifies a merchant's LINE settings or the Platform root LIFF.
+  const globalLoginForm=el('globalAdminLoginForm');
+  let globalLoginSaved=null,globalLoginPending=null,globalLoginBusy=false;
+  function showGlobalLogin(data){
+    globalLoginSaved=data;
+    if(!globalLoginPending){
+      el('globalAdminLoginId').value=data.adminLiffId;
+      el('globalAdminLoginSave').disabled=false;
+    }
+    el('globalAdminLoginCurrent').textContent='目前設定：'+data.adminLiffId+' · 版本 '+data.version;
+  }
+  async function loadGlobalLogin(){
+    const data=await request('platform.admin-login.public');
+    if(!/^\d{10}-[A-Za-z0-9_-]+$/.test(data?.adminLiffId||'')
+      ||!Number.isSafeInteger(data.version)||data.version<1)throw Error('共用 LIFF 資料不完整。');
+    showGlobalLogin(data);return data;
+  }
+  globalLoginForm?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(globalLoginBusy||!globalLoginSaved||!state.idToken)return;
+    const input=el('globalAdminLoginId'),button=el('globalAdminLoginSave'),message=el('globalAdminLoginMessage');
+    if(!globalLoginPending){
+      input.value=input.value.trim();
+      if(!input.reportValidity())return;
+      if(input.value.startsWith(String(state.config.platformLiffId||'').split('-')[0]+'-')){
+        message.textContent='共用管理端不能使用總管理端的 Login Channel。';return;
+      }
+      if(input.value===globalLoginSaved.adminLiffId){
+        message.textContent='此 LIFF 已是目前設定，無須重複儲存。';return;
+      }
+      if(!window.confirm('確認更換未指定商家的 /admin/ 共用登入 LIFF？請先在 LINE Developers 將 Endpoint URL 設為本站 /admin/；商家專屬設定不會變更。'))return;
+      globalLoginPending={requestId:crypto.randomUUID(),expectedVersion:globalLoginSaved.version,adminLiffId:input.value};
+    }
+    globalLoginBusy=true;input.disabled=true;button.disabled=true;el('globalAdminLoginReload').disabled=true;
+    message.textContent='正在儲存共用管理端 LIFF…';
+    try{
+      const data=await request('platform.root.admin-login.save',globalLoginPending);
+      globalLoginPending=null;showGlobalLogin(data);
+      message.textContent='共用登入 LIFF 已更新。請使用新 LIFF 開啟 /admin/ 驗收；總管理端 LIFF 保持不變。';
+    }catch(error){
+      if(!error.uncertain)globalLoginPending=null;
+      message.textContent=error.uncertain
+        ?'儲存結果尚未確認，請使用相同操作識別碼重試。'
+        :error.status===409?'版本已變更，請重新讀取再修改。':'儲存失敗：'+error.message;
+    }finally{
+      globalLoginBusy=false;
+      input.disabled=Boolean(globalLoginPending);
+      button.disabled=!globalLoginSaved;
+      button.textContent=globalLoginPending?'重試相同儲存操作':'儲存共用登入 LIFF';
+      el('globalAdminLoginReload').disabled=Boolean(globalLoginPending);
+    }
+  });
+  el('globalAdminLoginReload')?.addEventListener('click',async()=>{
+    if(globalLoginBusy||globalLoginPending)return;
+    try{await loadGlobalLogin();el('globalAdminLoginMessage').textContent='已重新讀取最新設定。';}
+    catch(error){el('globalAdminLoginMessage').textContent='讀取失敗：'+error.message;}
+  });
   const rootLineDialog=el('rootLineDialog'),rootLineForm=el('rootLineForm');
   let rootLineTenant=null,rootLinePending=null,rootLineBusy=false,rootLineUnknown=false;
   const assignedRootEndpoint=tenant=>state.adminLineEndpoints.find(item=>item.tenantId===tenant.id)?.url||'';
@@ -861,6 +919,7 @@
     centralMerchantEpoch++;
     centralMerchantSlug='';centralMerchantTenant=null;
     window.BusinessLineSettings?.clear();
+    if(el('merchantCentralLineMount'))el('merchantCentralLineMount').hidden=true;
     el('merchantCentralSharedLineSettings')?.replaceChildren();
     if(el('merchantUnifiedLineStatus'))el('merchantUnifiedLineStatus').textContent=message;
     if(el('merchantSharedBusinessSelect'))el('merchantSharedBusinessSelect').value='';
@@ -910,9 +969,9 @@
       if(!tenant||tenant.slug!==slug||result.application?.status!=='approved'||tenant.status!=='active'||tenant.expired)
         throw Object.assign(Error('無法驗證此商家的設定權限。'),{code:'BUSINESS_FORBIDDEN'});
       centralMerchantTenant=tenant;
-      const hiddenRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
-      if(!hiddenRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('共用登入設定元件尚未載入，請重新整理。');
-      window.BusinessLineSettings.mount({root:hiddenRoot,sharedRoot,data:{tenant},
+      const lineRoot=el('merchantCentralLineMount'),sharedRoot=el('merchantCentralSharedLineSettings');
+      if(!lineRoot || !sharedRoot || !window.BusinessLineSettings?.mount)throw Error('會員端 LINE 設定元件尚未載入，請重新整理。');
+      window.BusinessLineSettings.mount({root:lineRoot,sharedRoot,data:{tenant},
         request:(action,payload)=>request(action,{...payload,business:slug}),
         onUpdate:updated=>{
           if(!workspaceAlive()||epoch!==centralMerchantEpoch||centralMerchantSlug!==slug)return;
@@ -920,7 +979,8 @@
           state.ownerApplications=state.ownerApplications.map(item=>item.slug===slug
             ? {...item,tenant:{...item.tenant,...updated}}:item);
         }});
-      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。此處只變更這間商家的設定。';
+      lineRoot.hidden=false;
+      el('merchantUnifiedLineStatus').textContent='目前編輯：'+option.businessName+'（'+slug+'）。會員端 LINE 設定僅套用於這間商家。';
       try {const url=new URL(location.href);url.searchParams.set('settings','shared');url.searchParams.set('merchant',slug);history.replaceState(history.state,'',url.href);}catch{}
     } catch(error) {
       if(!workspaceAlive()||epoch!==centralMerchantEpoch)return;
@@ -1008,7 +1068,7 @@
       }
       if(configurableMerchant(application)){
         const common=document.createElement('button');
-        common.type='button';common.textContent='綁定與測試管理員通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
+        common.type='button';common.textContent='設定會員端 LINE／綁定管理員通知';common.dataset.merchantSharedSettings='true';common.className='tenant-action-secondary';
         common.addEventListener('click',()=>void selectCentralMerchant(application.slug,{focus:true}));
         actions.append(common);
       }
@@ -1830,6 +1890,16 @@
       const response=await fetch('../config/config.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw new Error('無法讀取平台公開設定。');
       state.config=await response.json();
+      if(merchantEntry&&!selectedBusiness){
+        // Only the unscoped /admin/ portal uses the root-owned global LIFF.
+        // Merchants keep their independently assigned LIFF and never depend on
+        // this public singleton being available before their own login.
+        // Never initialize the stale, built-in Channel after a root rotation.
+        const login=await request('platform.admin-login.public');
+        if(!/^\d{10}-[A-Za-z0-9_-]+$/.test(login?.adminLiffId||''))
+          throw new Error('無法確認共用管理員 LIFF，請聯絡總管理員。');
+        state.config.adminLiffId=login.adminLiffId;
+      }
       if(isV2()&&merchantEntry&&selectedBusiness){
         if(typeof window.BusinessContext?.configure!=='function')throw new Error('無法載入所選商家的登入設定。');
         state.config=await window.BusinessContext.configure({...state.config});
@@ -1919,6 +1989,10 @@
       clearLoginGate();
       for(const [key,label] of Object.entries(data.features).filter(([key])=>visibleFeatureKeys.includes(key))) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
+      void loadGlobalLogin().catch(error=>{
+        el('globalAdminLoginSave').disabled=true;
+        el('globalAdminLoginMessage').textContent='讀取全域共用 LIFF 失敗：'+error.message;
+      });
       void refreshMerchantOperatorReview();
       try{const assigned=await request('platform.root.admin-line.assignments');state.adminLineAssignments=assigned.assignments||[];state.adminLineEndpoints=assigned.endpoints||[];state.adminNoticeLogins=assigned.recipientLogins||[];}
       catch(error){el('platformStatus').textContent='LINE 指派資料暫時無法讀取：'+error.message;}

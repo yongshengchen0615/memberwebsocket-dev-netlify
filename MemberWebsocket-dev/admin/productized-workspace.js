@@ -40,7 +40,7 @@
         document.head.append(script);
       });
       if(!window.PlatformExpiryTerm)await loadScript('../platform/expiry-term.js?v=expiry-term-20261101-1');
-      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1');
+      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1');
       legacy.hidden=true;
       host.hidden=false;
       document.documentElement.dataset.productizedAdmin='true';
