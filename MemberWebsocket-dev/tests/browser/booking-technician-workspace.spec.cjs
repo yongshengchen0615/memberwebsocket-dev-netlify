@@ -213,10 +213,15 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await page.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();
   await page.locator('#bookingAdminSaveTechnicianButton').click();
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
+  const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');
   await expect(newManual).toBeVisible();
-  await newManual.locator('[data-booking-admin-action="edit-technician"]').click();
+  await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
+  await manualEdit.click();
   await expect(availability.locator('summary')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await name.fill('手動技師已改名');
+  await save.click();
+  await expect(editor).toBeHidden();
+  await expect(page.getByRole('button',{name:'編輯技師 手動技師已改名',exact:true})).toBeFocused();
   await page.locator('#bookingTab').click();
   await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
   await expect(page.locator('#technicianPanel')).toBeHidden();

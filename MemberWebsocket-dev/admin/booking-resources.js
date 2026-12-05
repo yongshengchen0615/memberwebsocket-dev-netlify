@@ -503,9 +503,17 @@
       if (index >= 0) rows[index] = saved; else rows.push(saved);
       rows.sort(sortTechnicians);
       state.data.technicians = rows;
+      const activeElement = document.activeElement;
+      const restoreFocus = activeElement === document.body || document.getElementById(ids.technicianModal)?.contains(activeElement);
+      const opener = state.technicianOpener;
       renderPrimaryOptions();
-      renderTechnicians();
+      const updatedEditButton = renderTechnicians(technicianId ? saved.technicianId : null);
       closeTechnicianModal(true);
+      if (restoreFocus) {
+        const target = [updatedEditButton, opener, document.getElementById(ids.technicianNew)]
+          .find((element) => element?.isConnected && element.getClientRects().length);
+        target?.focus({preventScroll:true});
+      }
       const needsPrimary = state.data.settings?.requirePrimaryTechnician !== false && !state.data.settings?.primaryTechnicianId && rows.some((item) => item.isActive);
       showMessage(needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : '技師設定已儲存。', needsPrimary ? 'error' : 'success');
     } catch (error) {
@@ -519,7 +527,8 @@
     }
   }
 
-  function renderTechnicians() {
+  function renderTechnicians(focusTechnicianId = null) {
+    let focusButton = null;
     const list = document.getElementById(ids.technicianList);
     if (!list) return;
     const add=document.getElementById(ids.technicianNew);
@@ -579,6 +588,7 @@
       badge.className = `booking-admin-resource-status ${technician.isActive ? 'active' : 'inactive'}`;
       badge.textContent = technician.technicianId === primaryId ? '主要' : technician.isActive ? '公開' : '停用';
       edit.append(copy, badge);
+      if (technician.technicianId === focusTechnicianId) focusButton = edit;
       edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
       row.append(edit);
 
@@ -610,6 +620,7 @@
       }
       list.append(row);
     });
+    return focusButton;
   }
 
   function lifecycleManager() {
