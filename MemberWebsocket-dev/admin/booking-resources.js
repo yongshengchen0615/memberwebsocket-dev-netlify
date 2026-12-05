@@ -20,7 +20,7 @@
     lifecycleAttempt: null,
     lifecycleBusy: false,
     stopAvailability: null,
-    stopTechnicianViewport: null,
+    stopTechnicianEditorPage: null,
     technicianOpener: null,
   };
 
@@ -279,7 +279,7 @@
     document.getElementById(ids.technicianActiveTab)?.addEventListener('click', () => setTechnicianTab('active'));
     document.getElementById(ids.technicianDisabledTab)?.addEventListener('click', () => setTechnicianTab('disabled'));
     document.getElementById(ids.technicianModal)?.addEventListener('click', (event) => {
-      if (event.target === event.currentTarget && window.matchMedia('(max-width: 768px)').matches) closeTechnicianModal();
+      if (event.target === event.currentTarget && window.matchMedia?.('(max-width: 768px)').matches) closeTechnicianModal();
     });
     document.addEventListener('keydown', (event) => {
       const modal = document.getElementById(ids.technicianModal);
@@ -1137,56 +1137,34 @@
     };
   }
 
-  function trackTechnicianViewport(modal) {
-    const viewport = window.visualViewport;
-    const mobile = window.matchMedia?.('(max-width: 640px)');
-    if (!mobile) return;
-    const scroller=modal.querySelector('.booking-admin-technician-editor-scroll');
-    const root=document.documentElement;
-    let frame=0, bodyLocked=false;
-    const clear=()=>{
-      modal.style.removeProperty('--technician-viewport-top');
-      modal.style.removeProperty('--technician-viewport-height');
-      modal.classList.remove('technician-editor-keyboard-open');
+  function enterTechnicianEditorPage() {
+    const narrow = window.matchMedia?.('(max-width: 640px), (pointer: coarse) and (max-width: 1024px)');
+    if (!narrow) return;
+    const root = document.documentElement;
+    let previousScroll = null;
+    const scrollTo = (left, top) => window.scrollTo({left, top, behavior:'instant'});
+    const leave = () => {
+      if (!previousScroll) return;
+      const [left, top] = previousScroll;
+      previousScroll = null;
+      root.classList.remove('technician-editor-page');
+      scrollTo(left, top);
     };
-    const setBodyLock=value=>{
-      if(value===bodyLocked)return;
-      bodyLocked=value;
-      root.classList.toggle('technician-editor-scroll-lock',value);
+    const update = () => {
+      if (!narrow.matches) return leave();
+      if (previousScroll) return;
+      previousScroll = [window.scrollX, window.scrollY];
+      // Let the browser reveal focused fields in the document flow. Tracking
+      // visualViewport here adds a second pan on top of the native keyboard pan.
+      root.classList.add('technician-editor-page');
+      scrollTo(0, 0);
     };
-    const revealFocusedInput=()=>{
-      const active=document.activeElement;
-      if(!scroller?.contains(active)||!active.matches('input:not([type="checkbox"]):not([type="hidden"]),textarea'))return;
-      const pane=scroller.getBoundingClientRect(),field=active.getBoundingClientRect(),margin=8;
-      // Don't move the page or invoke iOS' additional automatic scroll.
-      if(field.top<pane.top+margin)scroller.scrollTop+=field.top-pane.top-margin;
-      else if(field.bottom>pane.bottom-margin)scroller.scrollTop+=field.bottom-pane.bottom+margin;
-    };
-    const apply=()=>{
-      frame=0;
-      const normalScale=!viewport||Math.abs(viewport.scale-1)<=0.01;
-      setBodyLock(mobile.matches&&normalScale);
-      if(!mobile.matches||!viewport||!normalScale||viewport.height<=0)return clear();
-      modal.style.setProperty('--technician-viewport-top',`${Math.max(0,viewport.offsetTop)}px`);
-      modal.style.setProperty('--technician-viewport-height',`${viewport.height}px`);
-      const reduced=viewport.height+100<root.clientHeight;
-      modal.classList.toggle('technician-editor-keyboard-open',reduced);
-      if(reduced)revealFocusedInput();
-    };
-    const schedule=()=>{if(!frame)frame=window.requestAnimationFrame(apply);};
-    viewport?.addEventListener('resize',schedule);
-    viewport?.addEventListener('scroll',schedule);
-    mobile.addEventListener?.('change',schedule);
-    modal.addEventListener('focusin',schedule);
-    apply();
-    state.stopTechnicianViewport=()=>{
-      viewport?.removeEventListener('resize',schedule);
-      viewport?.removeEventListener('scroll',schedule);
-      mobile.removeEventListener?.('change',schedule);
-      modal.removeEventListener('focusin',schedule);
-      if(frame)window.cancelAnimationFrame(frame);
-      setBodyLock(false);clear();
-      state.stopTechnicianViewport=null;
+    narrow.addEventListener?.('change', update);
+    update();
+    state.stopTechnicianEditorPage = () => {
+      narrow.removeEventListener?.('change', update);
+      leave();
+      state.stopTechnicianEditorPage = null;
     };
   }
 
@@ -1195,10 +1173,10 @@
     if (!modal) return;
     clearTechnicianModalMessage();
     state.technicianOpener = opener;
-    state.stopTechnicianViewport?.();
+    state.stopTechnicianEditorPage?.();
     modal.classList.remove('hidden');
     modal.querySelector('.booking-admin-technician-editor-scroll').scrollTop = 0;
-    trackTechnicianViewport(modal);
+    enterTechnicianEditorPage();
     // Focus a non-editable control. Let tapping an input open the native keyboard.
     document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
   }
@@ -1231,8 +1209,8 @@
     if(modal?.contains(document.activeElement)&&document.activeElement.matches('input:not([type="checkbox"]),textarea'))
       document.activeElement.blur();
     state.stopAvailability?.();
-    state.stopTechnicianViewport?.();
     modal?.classList.add('hidden');
+    state.stopTechnicianEditorPage?.();
     clearTechnicianModalMessage();
     if (restoreFocus && opener?.isConnected && opener.getClientRects().length) opener.focus({preventScroll:true});
   }
