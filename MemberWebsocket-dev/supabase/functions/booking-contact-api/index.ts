@@ -42,6 +42,12 @@ async function audit(supabase: any, identity: Identity, action: string, bookingI
 }
 
 async function handleMemberWrite(supabase: any, identity: Identity, member: any, action: string, body: Json): Promise<Json> {
+  if (String(body.serviceRecipientMemberCode ?? "").trim()) {
+    throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
+  }
+  if (!["mr","ms"].includes(String(member?.salutation || "").toLowerCase())) {
+    throw new ApiError(400,"BOOKING_PARTICIPANT_GENDER_REQUIRED","請重新開啟預約頁並選擇預約人性別。");
+  }
   const requestId = asText(body.requestId, 100);
   if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) {
     throw new ApiError(400, "INVALID_REQUEST_ID", "操作識別碼格式不正確。");
@@ -81,8 +87,15 @@ async function handleMemberWrite(supabase: any, identity: Identity, member: any,
     if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
       throw new ApiError(400, "INVALID_INPUT", "缺少預約版本，請重新整理。");
     }
+    const bookingId = requireUuid(body.bookingId);
+    const existing = await supabase.from("bookings").select("service_recipient_member_id")
+      .eq("id", bookingId).eq("member_id", member.id).maybeSingle();
+    if (existing.error) throw mapDbError(existing.error);
+    if (existing.data?.service_recipient_member_id) {
+      throw new ApiError(409,"BOOKING_NOT_EDITABLE","舊有代約只能查閱或取消；如需修改請聯絡店家。");
+    }
     rpc = await supabase.rpc("update_booking_bundle_with_contact_reminder", {
-      p_booking_id: requireUuid(body.bookingId),
+      p_booking_id: bookingId,
       p_expected_updated_at: expectedUpdatedAt,
       p_actor: identity.lineUserId,
       p_request_id: requestId,

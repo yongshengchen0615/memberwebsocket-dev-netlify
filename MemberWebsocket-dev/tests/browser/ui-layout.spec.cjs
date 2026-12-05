@@ -9,7 +9,7 @@ test.beforeAll(async()=>{
   const u=new URL(req.url,'http://localhost'),surface=u.pathname.split('/')[1];
   if(surfaces.includes(surface)&&u.pathname===`/${surface}/`){
    let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
-   const scripts=['ui-components.js','dialog-accessibility.js',...(surface==='member'?['qr-scan-dialog.js','member/member-growth.js','friends.js']:surface==='booking'?['event-ticket-ui.js','booking/booking-benefits.js','booking/booking-accessible.js','friends.js']:surface==='points'?['points/pointcard-ticket-overview.js']:[])];
+   const scripts=['ui-components.js','dialog-accessibility.js',...(surface==='member'?['qr-scan-dialog.js','member/member-growth.js']:surface==='booking'?['event-ticket-ui.js','booking/booking-benefits.js','booking/booking-accessible.js']:surface==='points'?['points/pointcard-ticket-overview.js']:[])];
    html=html.replace('</body>',`<script src="/layout-fixture.js?surface=${surface}"></script>`+scripts.map(s=>`<script src="/${s}"></script>`).join('')+'</body>');
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
@@ -25,7 +25,7 @@ test.beforeAll(async()=>{
      document.querySelector('.account-menu>span')?.replaceChildren('測試會員・長姓名排版驗證');
      if('${v}'==='member')window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile}}));
      if('${v}'==='booking'){
-      // Mirror the first group participant card: the real booking renderer creates it before the friend selector mounts.
+      // Mirror the first booking participant card.
       const firstCard=document.createElement('div');firstCard.id='participantCardList';
       firstCard.innerHTML='<details class="participant-card" data-participant-index="0" open><div class="participant-card-body"><label class="participant-technician-field"><span>預約技師</span><select><option value="">現場安排</option></select></label></div></details>';
       document.querySelector('.service-picker-fieldset')?.before(firstCard);
@@ -54,21 +54,14 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
   await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
   await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
-   await page.locator('#openMemberFriends').click();await expect(page.locator('#memberFriendsModal')).toBeVisible();await fits(page.locator('#memberFriendsModal .member-referral-dialog'));await expect(page.locator('#friendsPanel')).toBeVisible();await expect(page.locator('#friendShareUrl')).toHaveCount(0);
-   await page.locator('#closeMemberFriends').click();await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
-   await expect(page.locator('#memberReferralShare')).toHaveCount(0);await expect(page.locator('#scanMemberReferralQr')).toHaveCount(0);await expect(page.locator('#memberReferralInviteCode')).toBeVisible();await capture(page.locator('#memberReferralModal .member-referral-dialog'),info,`friends-${width}-${theme}`);await page.keyboard.press('Escape');expect(await page.locator('.app-shell').evaluate(e=>e.inert)).toBe(false);
+   await expect(page.locator('#openMemberFriends, #memberFriendsModal, #friendAddForm')).toHaveCount(0);
+   await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
+   await expect(page.locator('#memberReferralShare')).toHaveCount(0);await expect(page.locator('#scanMemberReferralQr')).toHaveCount(0);await expect(page.locator('#memberReferralInviteCode')).toBeVisible();await capture(page.locator('#memberReferralModal .member-referral-dialog'),info,`referral-${width}-${theme}`);await page.keyboard.press('Escape');expect(await page.locator('.app-shell').evaluate(e=>e.inert)).toBe(false);
   }
   if(surface==='booking'){
-   // Layout fixture reveals the final dialog; the separate booking flow E2E tests real navigation.
+   // The booking flow is self-service only; its benefits dialog still opens and fits.
    await expect(page.locator('#bookingBenefitModal')).toBeHidden();
-   await expect(page.locator('#participantCardList .participant-card[data-participant-index="0"] .participant-technician-field + #friendsPanel #friendBookingRecipient')).toBeVisible();
-   await expect(page.locator('#bookingRecipientActions')).toHaveCount(0); // AC-001: booking no longer mounts redundant friend actions.
-   await expect(page.locator('#refreshFriends')).toHaveCount(0);
-   await expect(page.locator('#openBookingFriends')).toHaveCount(0);
-   await page.locator('#friendBookingRecipient').selectOption('FRIEND-00002');
-   expect(await page.evaluate(()=>MemberFriends.selected())).toBe('FRIEND-00002');
-   await expect(page.locator('#bookingRecipientActions')).toHaveCount(0); // Selecting a friend must not restore deleted actions.
-   await expect(page.locator('#bookingRecipientHelp')).toBeVisible();
+   await expect(page.locator('#friendBookingRecipient, #bookingRecipientActions, #refreshFriends, #openBookingFriends, #bookingRecipientHelp')).toHaveCount(0);
    await page.locator('#bookingBenefitModal').evaluate(el=>el.classList.remove('hidden'));
    await expect(page.locator('#bookingBenefitModal')).toBeVisible();
   }

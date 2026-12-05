@@ -50,6 +50,5 @@ test('AC-004 booking APIs normalize Taiwan mobile on write and on read without c
   assert.match(contact, /formatBookingPhone\(asText\(row\.contact_phone/);
   assert.match(contact, /formatBookingPhone\(asText\(member\.phone/);
   assert.match(group, /phone:formatBookingPhone\(asText\(body\.contactPhone/);
-  assert.match(group, /formatBookingPhone\(asText\(f\.phone/);
   assert.match(group, /contactPhone:r\.service_recipient_member_id \? "" : formatBookingPhone\(r\.contact_phone/);
 });

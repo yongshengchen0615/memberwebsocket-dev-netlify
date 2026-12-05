@@ -41,13 +41,13 @@ html[data-theme] #memberView .member-pass {
 #memberView .tier { display: inline-flex; max-width: 100%; margin-top: 12px; padding: 6px 11px; border-radius: 999px; color: #fff; background: rgba(255,255,255,.14); font-size: 12px; overflow-wrap: anywhere; }
 #memberView .pass-stamp { width: 58px; height: 58px; flex: 0 0 auto; }
 #memberView .pass-actions .member-referral-trigger:focus-visible { outline: 3px solid var(--pass-soft); outline-offset: 3px; box-shadow: none; }
-/* One semantic action group for membership QR, friends and referral benefits. */
+/* One semantic action group for membership code and referral benefits. */
 #memberView .pass-actions {
   margin-top: auto;
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 9px;
   min-width: 0;
@@ -137,8 +137,6 @@ html[data-theme] #memberView .profile-details { margin-top: 0; border-radius: 22
   #memberView .pass-stamp { display: none; }
   #memberView .avatar { width: 58px; height: 58px; }
   #memberView .identity h2 { font-size: clamp(24px, 7vw, 32px); }
-  #memberView .pass-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #memberView .pass-actions #copyMemberIdentityCode { grid-column: 1 / -1; }
   #memberView .pass-actions .member-referral-trigger { padding-inline: 8px; }
   #memberView .pass-actions-heading { margin-bottom: 0; }
   html[data-theme] #memberView .membership-progress[data-membership-tier-style] { padding: 19px; border-radius: 21px; }

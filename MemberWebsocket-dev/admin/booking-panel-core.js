@@ -2367,7 +2367,8 @@
         })),
       });
       card.dataset.bookingCopyContactName = isFrontdeskReplacement(booking) ? '櫃檯人員' : bookingContactName(booking);
-      card.dataset.bookingCopyContactSalutation = String(booking.recordedContactSalutation || '');
+      card.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(booking) || '';
+      card.dataset.bookingCopyFirstParticipantGender = String(booking.firstParticipantGender || '');
       card.dataset.bookingCopyPhone = isFrontdeskReplacement(booking) ? '' : String(booking.contactPhone || '—');
       card.dataset.bookingFrontdeskReplacement = String(isFrontdeskReplacement(booking));
       card.dataset.bookingCopyMemberNote = String(booking.memberNote || '');
@@ -2559,8 +2560,9 @@
 
       const gender = document.createElement('p');
       gender.className = 'booking-received-contact-gender';
-      gender.dataset.recordedContactSalutation = String(booking.recordedContactSalutation || '');
-      gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(booking.recordedContactSalutation) || '未填'}`;
+      gender.dataset.recordedContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(booking) || '';
+      gender.dataset.firstParticipantGender = String(booking.firstParticipantGender || '');
+      gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(gender.dataset.recordedContactSalutation) || '未填'}`;
       summary.appendChild(gender);
     }
 
@@ -2615,8 +2617,8 @@
       tech.textContent = `預約技師：${techName}`;
       const gender = document.createElement('p');
       gender.className = 'booking-participant-gender';
-      gender.dataset.gender = String(participant.gender || '');
-      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`;
+      gender.dataset.gender = globalThis.BookingCopyText?.participantGender?.(participant,index,booking.firstParticipantGender) || '';
+      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(gender.dataset.gender) || '未填'}`;
       block.append(heading, gender, items, tech);
       if (participant.memberNote) {
         const note = document.createElement('p');
@@ -2852,7 +2854,7 @@
       totalAmount += personAmount;
       return {
         label: participantLabel(index),
-        gender: person.gender,
+        gender: globalThis.BookingCopyText?.participantGender?.(person,index,booking.firstParticipantGender) || '',
         technicianName: String(person.technicianName || '現場安排'),
         isPrimary, items, personMinutes, personAmount, eligibleMinutes,
         storeServiceMinutes: Math.max(0, Number(person.storeServiceMinutes || 0)),

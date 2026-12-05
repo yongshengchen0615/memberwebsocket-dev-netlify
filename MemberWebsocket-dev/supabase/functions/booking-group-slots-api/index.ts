@@ -178,9 +178,15 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
       serviceIds.add(serviceId);
       items.push({ serviceId, quantity });
     }
-    const requestedGender = String(participant.gender ?? "");
+    const requestedGender = participant.gender ?? "";
     const persistedSalutation = String(salutation || "").toLowerCase();
     const persistedGender = normalized.length === 0 ? (persistedSalutation === "mr" ? "male" : persistedSalutation === "ms" ? "female" : "") : "";
+    if (requestedGender !== "" && requestedGender !== "male" && requestedGender !== "female") {
+      throw new ApiError(400,"INVALID_PARTICIPANT_GENDER",`第 ${normalized.length + 1} 位預約人的性別不正確。`);
+    }
+    if (!persistedGender && !requestedGender) {
+      throw new ApiError(400,"BOOKING_PARTICIPANT_GENDER_REQUIRED",`請選擇第 ${normalized.length + 1} 位預約人的性別。`);
+    }
     if (persistedGender && requestedGender && requestedGender !== persistedGender) throw new ApiError(409, "BOOKING_PROFILE_GENDER_MISMATCH", "預約人性別與會員稱謂不一致，請重新整理或更新會員資料。");
     normalized.push({ technicianId: technicianId || null, gender: persistedGender || requestedGender, items });
   }
@@ -223,9 +229,11 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
 }
 
 async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null) {
-  // Delegated recipients are validated from their stored profile during the write.
+  if (String(body.serviceRecipientMemberCode ?? "").trim()) {
+    throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
+  }
   const [group, tierResult] = await Promise.all([
-    normalizeGroup(supabase, body, String(body.serviceRecipientMemberCode || "").trim() ? "" : member.salutation || ""),
+    normalizeGroup(supabase, body, member.salutation || ""),
     supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id}),
   ]);
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
@@ -262,7 +270,8 @@ async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, o
   let excludedBookingId = "";
   if (body.bookingId) {
     excludedBookingId = uuid(body.bookingId, "預約");
-    const bookingResult = await supabase.from("bookings").select("id,status").eq("id", excludedBookingId).eq("member_id", member.id).maybeSingle();
+    const bookingResult = await supabase.from("bookings").select("id,status,service_recipient_member_id").eq("id", excludedBookingId).eq("member_id", member.id).maybeSingle();
+    if (bookingResult.data?.service_recipient_member_id) throw new ApiError(409,"BOOKING_NOT_EDITABLE","舊有代約只能查閱或取消；如需修改請聯絡店家。");
     if (bookingResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法確認修改中的預約。");
     if (!bookingResult.data || !["pending", "confirmed"].includes(bookingResult.data.status)) throw new ApiError(409, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
   }

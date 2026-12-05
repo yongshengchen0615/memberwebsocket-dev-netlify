@@ -139,7 +139,13 @@ function transport(s, action, p={}, slug='api',record=true) {
     return {messages:Object.fromEntries(keys.map(key=>[key,s.settings[key]])),updatedAt:s.settings.updatedAt};
   }
   if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
-  if(action==='admin.booking.resources.technician.save')return {technician:save('technicians','technicianId',p)};
+  if(action==='admin.booking.resources.technician.save'){
+    if(p.lifecycleOnly===true){
+      const current=s.technicians.find(row=>row.technicianId===p.technicianId);
+      return {technician:save('technicians','technicianId',{...current,isActive:p.isActive})};
+    }
+    return {technician:save('technicians','technicianId',p)};
+  }
   if(action==='admin.booking.type.create'||action==='admin.booking.type.update')return {type:save('serviceTypes','id',{...p,id:p.typeId})};
   if(action==='admin.booking.type.reorder'){
     const ordered=p.typeOrders;

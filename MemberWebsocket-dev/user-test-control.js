@@ -1116,7 +1116,7 @@
 
     const surfaceCases = {
       member: [
-        caseDef('好友中心：名單更新／自邀拒絕／關閉', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
+        caseDef('會員邀請優惠保留，好友入口移除', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
         caseDef('電話：國碼、重複數字與後端拒絕', 'Validation', memberPhoneCountryValidationCase, 'MEMBER_PHONE_COUNTRY_VALIDATION'),
         caseDef('會員資料完整性', 'Member', memberProfileCase, 'MEMBER_PROFILE_DATA'),
         caseDef('會員條款：有效版本與拒絕邊界', 'Member / Legal', membershipTermsConsentCase, 'MEMBER_TERMS_CONSENT'),
@@ -3074,29 +3074,13 @@
   }
 
   async function memberFriendControlsCase() {
-    const trigger = await waitFor(() => document.getElementById('openMemberFriends'), 4000);
-    const input = document.getElementById('friendLookupCode');
-    const code = String(state.bootstrap?.profile?.memberCode || state.session?.account?.memberCode || '');
-    if (!trigger || !input || !code) return fail('好友中心或本輪會員編號不存在。', {ready:true}, {ready:false});
-    const previous = input.value;
-    try {
-      trigger.click();
-      const refresh = document.getElementById('refreshFriends');
-      await waitFor(() => refresh && !refresh.disabled, 6000);
-      refresh?.click();
-      const loaded = Boolean(await waitFor(() => refresh && !refresh.disabled
-        && !/正在載入|失敗|無法/.test(document.getElementById('friendListStatus')?.textContent || ''), 8000));
-      input.value = code; input.dispatchEvent(new Event('input', {bubbles:true}));
-      document.getElementById('friendAddForm')?.dispatchEvent(new Event('submit', {bubbles:true,cancelable:true}));
-      const selfRejected = Boolean(await waitFor(() => /不可使用自己/.test(document.getElementById('friendStatus')?.textContent || ''), 2000));
-      const requestHidden = document.getElementById('confirmFriendRequest')?.hidden === true;
-      document.getElementById('closeMemberFriends')?.click();
-      const closed = document.getElementById('memberFriendsModal')?.classList.contains('hidden') === true;
-      const actual = {loaded,selfRejected,requestHidden,closed};
-      return Object.values(actual).every(Boolean)
-        ? pass('好友名單更新、自邀拒絕與關閉皆完成，未送出好友邀請。', {loaded:true,selfRejected:true,requestHidden:true,closed:true}, actual)
-        : fail('好友名單或自邀邊界異常。', {loaded:true,selfRejected:true,requestHidden:true,closed:true}, actual);
-    } finally { input.value = previous; input.dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('closeMemberFriends')?.click(); }
+    const reward = await waitFor(() => document.getElementById('openMemberReferral'), 4000);
+    const retired = ['openMemberFriends','memberFriendsModal','friendAddForm','friendLookupCode',
+      'refreshFriends','confirmFriendRequest'];
+    const actual = { invitationReward: Boolean(reward), friendControlsRemoved: retired.every(id => !document.getElementById(id)) };
+    return Object.values(actual).every(Boolean)
+      ? pass('會員卡保留邀請優惠，且不再顯示好友中心或加好友入口。', {invitationReward:true,friendControlsRemoved:true}, actual)
+      : fail('已移除的好友入口仍存在，或邀請優惠入口遺失。', {invitationReward:true,friendControlsRemoved:true}, actual);
   }
 
   async function historyTabsCase({rootId,attribute,keys,prefix,rowSelector}) {
@@ -3246,7 +3230,7 @@
     const buttons = Array.from(document.querySelectorAll('button')).filter((button) => !qaPanel?.contains(button) && button.id !== LAUNCHER_ID);
     const navigationIds = new Set(['retryButton','logoutButton','joinMemberButton','refreshProfileButton','refreshTicketButton']);
     const patterns = {
-      member: /^(copyMemberIdentityCode|openMemberFriends|refreshFriends|confirmFriendRequest|lookupFriend|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberReferral|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
+      member: /^(copyMemberIdentityCode|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberReferral|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
       points: /^(retryButton|joinMemberButton|logoutButton|pointTransferButton|pointTransferClose|pointTransferCopyOwnCode|pointTransferLookup|pointTransferSubmit|pointTransferChooseFriend|pointTransferUseFriend|pointTransferFriendCancel)$|qr-scan-dialog-close|card-tab|ticket-overview-use|ticket-batch-(cancel|confirm)|ticket-live-location-confirm/, 
       event: /^(retryButton|joinMemberButton|logoutButton|closeTicketModal|ticketModalAction|refreshTicketButton)$|ticket-button|event-history-button|ticketModalLocationButton/,
       calendar: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|todayButton|nextMonthButton|closeCalendarDetailButton)$|calendar-day/,
@@ -3565,26 +3549,15 @@
     const trigger = document.getElementById('openMemberReferral');
     trigger?.click();
     const modal = document.getElementById('memberReferralModal');
-    try {
-      document.getElementById('openMemberFriends')?.click();
-      const friendInput = document.getElementById('friendLookupCode');
-      const friendLookup = document.getElementById('lookupFriend');
-      document.getElementById('openMemberReferral')?.click();
-      const rewardInput = document.getElementById('memberReferralInviteCode');
-      const rewardSubmit = document.getElementById('bindMemberReferral');
-      const actual = {
-        friendInput: Boolean(friendInput && friendLookup),
-        rewardInput: Boolean(rewardInput && rewardSubmit),
-        qrRemoved: ['scanFriendQr','friendQrFile','scanMemberReferralQr','memberReferralQrFile','showMemberIdentityQr'].every(id => !document.getElementById(id)),
-        distinctActions: Boolean(modal && friendInput !== rewardInput)
-      };
-      return Object.values(actual).every(Boolean)
-        ? pass('好友查詢與邀請優惠各自使用會員編號，沒有 QR 操作入口。', {friendInput:true,rewardInput:true,qrRemoved:true,distinctActions:true},actual)
-        : fail('會員編號入口或掃碼移除不符合預期。', {friendInput:true,rewardInput:true,qrRemoved:true,distinctActions:true},actual);
-    } finally {
-      document.getElementById('closeMemberFriends')?.click();
-      document.getElementById('closeMemberReferral')?.click();
-    }
+    const actual = {
+      rewardInput: Boolean(modal && document.getElementById('memberReferralInviteCode') && document.getElementById('bindMemberReferral')),
+      retiredControlsRemoved: ['openMemberFriends','friendAddForm','scanFriendQr','friendQrFile','scanMemberReferralQr',
+        'memberReferralQrFile','showMemberIdentityQr'].every(id => !document.getElementById(id))
+    };
+    document.getElementById('closeMemberReferral')?.click();
+    return Object.values(actual).every(Boolean)
+      ? pass('邀請優惠使用會員編號，不顯示新增好友或 QR 輸入。', {rewardInput:true,retiredControlsRemoved:true},actual)
+      : fail('邀請優惠的會員編號入口或移除舊控制項結果不符合預期。', {rewardInput:true,retiredControlsRemoved:true},actual);
   }
 
   async function pointsTransferRecipientControlsCase() {
@@ -3615,7 +3588,7 @@
   async function memberReferralBoundaryCase() {
     const profile = state.bootstrap?.profile || (await requestCore('user.member.bootstrap', {}))?.profile || {};
     const trigger = await waitFor(() => document.getElementById('openMemberReferral'), 3000);
-    if (!trigger) return fail('會員卡沒有好友入口。', { trigger: true }, { trigger: false });
+    if (!trigger) return fail('會員卡沒有邀請優惠入口。', { trigger: true }, { trigger: false });
     trigger.click();
     const modal = await waitFor(() => {
       const node = document.getElementById('memberReferralModal');
@@ -3625,21 +3598,7 @@
     const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
     const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
 
-    const friendInput = document.getElementById('friendLookupCode');
-    const friendForm = document.getElementById('friendAddForm');
-    const friendStatus = document.getElementById('friendStatus');
-    let friendSelfRejected = false;
-    if (modal && friendInput && friendForm && validMemberCode) {
-      document.getElementById('openMemberFriends')?.click();
-      friendInput.value = ownMemberCode;
-      friendInput.dispatchEvent(new Event('input', { bubbles: true }));
-      friendForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      friendSelfRejected = Boolean(await waitFor(
-        () => /不可使用自己的邀請碼或會員編號/.test(String(friendStatus?.textContent || '')),
-        1200
-      ));
-    }
-
+    const friendControlsRemoved = ['openMemberFriends','friendLookupCode','friendAddForm'].every(id => !document.getElementById(id));
     const rewardInput = document.getElementById('memberReferralInviteCode');
     const rewardForm = document.getElementById('memberReferralForm');
     const rewardStatus = document.getElementById('memberReferralStatus');
@@ -3664,26 +3623,26 @@
       validMemberCode,
       friendScanRemoved: !friendScan,
       rewardScanRemoved: !rewardScan,
-      friendSelfRejected,
+      friendControlsRemoved,
       rewardSelfRejected,
       closed
     };
     return Object.values(actual).every(Boolean)
-      ? pass('好友與邀請優惠已分流；好友自邀與優惠自綁皆被前端拒絕，且不再顯示 QR 掃描。', {
+      ? pass('已移除好友入口；優惠自綁仍由前端拒絕，且不顯示 QR 掃描。', {
           modal: true,
           validMemberCode: true,
           friendScanRemoved: true,
           rewardScanRemoved: true,
-          friendSelfRejected: true,
+          friendControlsRemoved: true,
           rewardSelfRejected: true,
           closed: true
         }, actual)
-      : fail('好友／邀請優惠 Browser E2E 契約至少一項不符合預期。', {
+      : fail('邀請優惠 Browser E2E 契約至少一項不符合預期。', {
           modal: true,
           validMemberCode: true,
           friendScanRemoved: true,
           rewardScanRemoved: true,
-          friendSelfRejected: true,
+          friendControlsRemoved: true,
           rewardSelfRejected: true,
           closed: true
         }, actual);

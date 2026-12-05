@@ -3,6 +3,7 @@
 
   const state = {
     profile: null,
+    profileContext: '',
     referralRequestId: '',
     binding: false,
     bound: false,
@@ -244,7 +245,6 @@
       trigger.focus();
     };
     const openModal = () => {
-      document.getElementById('closeMemberFriends')?.click();
       if (shell && previousInert === null) { previousInert = shell.inert; shell.inert = true; }
       renderInviteCode(state.profile);
       showReferralStatus('');
@@ -389,7 +389,15 @@
 
   window.addEventListener('member-profile-ready', (event) => {
     const next = event?.detail?.profile || {};
-    if (state.profile?.lineUserId !== next.lineUserId) {
+    const search = new URLSearchParams(location.search);
+    const business = window.MemberSystem?.getSession?.('member')?.config?.business
+      || window.BusinessContext?.slug || search.get('business') || '';
+    const active = Boolean(next.lineUserId && !next.membershipRequired && next.profileComplete !== false
+      && (!next.status || next.status === 'active'));
+    const context = active ? business + ':' + next.lineUserId : '';
+    const changed = state.profileContext !== context;
+    state.profileContext = context;
+    if (changed) {
       state.generation++;
       state.binding = false;
       state.bound = false;
@@ -402,6 +410,16 @@
     }
     state.profile = next;
     renderInviteCode(state.profile);
+    if (active && changed) {
+      const hash = new URLSearchParams((location.hash || '').slice(1));
+      const reward = hash.get('reward');
+      const legacyInvite = hash.get('invite') || search.get('invite');
+      const incoming = reward || (legacyInvite ? '#invite=' + encodeURIComponent(legacyInvite) : '');
+      if (incoming) {
+        window.MemberReferral.prefill(incoming);
+        document.getElementById('openMemberReferral')?.click();
+      }
+    }
     void sendJoinCompletionMessage();
   });
   window.MemberReferral = {

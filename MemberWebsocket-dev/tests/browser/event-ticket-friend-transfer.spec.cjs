@@ -180,7 +180,7 @@ test('AC-GIFT-UI-002: without accepted friends the transfer stays disabled',asyn
   await page.goto(base+'/?friends=0');
   await expect(page.getByRole('button',{name:'轉贈好友'})).toBeVisible();
   await page.getByRole('button',{name:'轉贈好友'}).click();
-  await expect(page.locator('#ticketTransferStatus')).toContainText('沒有已接受的好友');
+  await expect(page.locator('#ticketTransferStatus')).toHaveText('目前沒有可轉贈的既有好友。');
   await expect(page.locator('#ticketTransferButton')).toBeDisabled();
   await expect(page.locator('#ticketTransferFriendSelect option')).toHaveCount(1);
   expect(await page.evaluate(()=>window.__requests.filter(r=>r.action==='user.event.ticket.transfer'))).toHaveLength(0);

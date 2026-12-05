@@ -5,6 +5,7 @@ import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_share
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
 import { createClient, SupabaseClient, businessContext } from '../_shared/business-runtime.ts';
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
+import { adminBookingPersonGender } from '../_shared/booking-person-gender.mjs';
 
 type Json = Record<string, unknown>;
 type Identity = { lineUserId: string; displayName: string };
@@ -201,7 +202,7 @@ async function memberRequest(supabase: SupabaseClient, identity: Identity, membe
 }
 async function adminList(supabase: SupabaseClient): Promise<Json> {
   const result = await supabase.from("bookings")
-    .select("id,status,member_id,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name)")
+    .select("id,status,member_id,booking_date,start_time,end_time,start_at,end_at,total_duration_minutes,member_note,admin_note,cancellation_source_status,cancellation_requested_at,updated_at,contact_source,contact_surname,contact_salutation,contact_phone,technician_id,party_size,members!bookings_member_id_fkey(display_name,member_code,surname,salutation,phone),booking_technicians(name),service_recipient_member_id,recipient:members!bookings_service_recipient_member_id_fkey(salutation)")
     .in("status", ["pending", "confirmed"])
     .not("cancellation_requested_at", "is", null).is("cancellation_reviewed_at", null)
     .order("cancellation_requested_at", { ascending: true }).limit(250);
@@ -306,6 +307,7 @@ async function adminList(supabase: SupabaseClient): Promise<Json> {
       contactSurname,
       contactSalutation,
       recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase(),
+      ...adminBookingPersonGender(row),
       contactPhone,
       partySize: Math.max(1, Number(row.party_size || participants.length || 1)),
       totalDurationMinutes: Number(row.total_duration_minutes || 0),

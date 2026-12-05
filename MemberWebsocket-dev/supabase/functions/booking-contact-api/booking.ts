@@ -1,5 +1,6 @@
 import { SupabaseClient } from '../_shared/business-runtime.ts';
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
+import { adminBookingPersonGender } from '../_shared/booking-person-gender.mjs';
 import { ApiError, asText, Json } from "./shared.ts";
 
 export function requireUuid(value: unknown): string {
@@ -149,15 +150,17 @@ export async function hydrateBooking(supabase: SupabaseClient, bookingId: string
 
 export async function contactsForIds(supabase: SupabaseClient, bookingIds: string[], memberId = ""): Promise<Json[]> {
   if (!bookingIds.length) return [];
+  const contactColumns = "id,service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)";
+  const recipientColumns = ",recipient:members!bookings_service_recipient_member_id_fkey(salutation)";
   let query = supabase.from("bookings")
-    .select("id,service_recipient_member_id,contact_source,contact_surname,contact_salutation,contact_phone,members!bookings_member_id_fkey(surname,salutation,phone)")
+    .select(memberId ? contactColumns : contactColumns + recipientColumns)
     .in("id", bookingIds);
   if (memberId) query = query.eq("member_id", memberId);
   const result = await query;
   if (result.error) throw mapDbError(result.error);
   return (result.data || []).map((row: any) => ({
     ...contactClient(row, Boolean(memberId)),
-    ...(!memberId ? { recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase() } : {}),
+    ...(!memberId ? { recordedContactSalutation: asText(row.contact_salutation, 10).toLowerCase(), ...adminBookingPersonGender(row) } : {}),
   }));
 }
 

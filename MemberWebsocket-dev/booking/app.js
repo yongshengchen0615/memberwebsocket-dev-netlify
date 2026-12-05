@@ -1084,6 +1084,7 @@
       startTime,
       memberNote: window.BookingGroupUI?.primaryMemberNote?.() ?? String(els.memberNote.value || ''),
       participantNotes: window.BookingGroupUI?.notesSnapshot?.() || [],
+      participantGenders: window.BookingGroupUI?.gendersSnapshot?.() || [],
       ...reminderPreference(),
       benefits,
     });
@@ -1543,6 +1544,7 @@
   }
 
   function canEditOnline(booking) {
+    if (booking?.isDelegatedBooking || booking?.serviceRecipientMemberCode) return false;
     return window.BookingOnsiteEditPolicy.canModifyOnline(
       booking, state.data.settings, state.data.today, currentServerTimeMs()
     );

@@ -118,16 +118,12 @@
         bookingId: payload.bookingId,
         bookingDate: payload.bookingDate,
         participants,
-        serviceRecipientMemberCode: window.MemberFriends?.selected?.() || '',
       }, options);
       updateSelectionSummary();
       return result;
     }
 
     if (action === 'user.booking.create' || action === 'user.booking.update') {
-      if (action === 'user.booking.create' && window.MemberFriends?.recipientNeedsReview?.()) {
-        throw clientError('BOOKING_RECIPIENT_RECONFIRM', '原代約好友已失效，請先確認本次改為本人預約。');
-      }
       ensureEditingGroup(payload.bookingId);
       const participants = buildParticipants(payload.items, true);
       const result = await groupRequest(action === 'user.booking.create' ? 'user.booking.group.create' : 'user.booking.group.update', {
@@ -135,7 +131,6 @@
         items: undefined,
         participants,
         ...contactPayload(),
-        ...(action === 'user.booking.create' ? {serviceRecipientMemberCode:window.MemberFriends?.selected()||''} : {}),
       });
       if (result?.booking) {
         result.booking.contactPhone = window.BookingContactPhone.format(result.booking.contactPhone || '');
@@ -150,7 +145,6 @@
         state.bookingGroups.set(result.booking.bookingId, groupMeta);
         result.booking = normalizeBookingForMember(result.booking, groupMeta);
         resetGroupSelection();
-        window.MemberFriends?.clear();
       }
       return result;
     }
@@ -201,15 +195,6 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     injectGroupControls();
-    // Delegated friends are separate people. Never reuse the signed-in member's salutation.
-    document.addEventListener('change', (event) => {
-      if (event.target?.id !== 'friendBookingRecipient') return;
-      syncSelfParticipantGender(true);
-      reconcileParticipantTechnicians();
-      renderParticipantCards();
-      updateSelectionSummary();
-      reloadSlots();
-    });
     document.addEventListener('click', (event) => {
       const button = event.target instanceof Element ? event.target.closest('button') : null;
       if (!button) return;
@@ -327,7 +312,6 @@
     const root = document.getElementById('participantCardList');
     if (!root) return;
     state.openCardIndex = clamp(state.openCardIndex, 0, state.partySize - 1);
-    const friendPanel = document.getElementById('friendsPanel');
     root.replaceChildren();
     for (let index = 0; index < state.partySize; index += 1) {
       const details = document.createElement('details');
@@ -369,7 +353,6 @@
       body.className = 'participant-card-body';
       body.appendChild(createParticipantGenderField(index));
       body.appendChild(createTechnicianField(index));
-      if (index === 0 && friendPanel) body.appendChild(friendPanel);
 
       if (index === 0) {
         if (state.primaryPicker) body.appendChild(state.primaryPicker);
@@ -408,7 +391,6 @@
     }
     updateCardSummaries();
     updateSelectionSummary();
-    window.MemberFriends?.syncBookingVisibility?.();
     const primary = technicianById(state.participantTechnicians[0]);
     const filterKey = JSON.stringify([primary?.technicianId || '', primary?.allowedServiceIds ?? null]);
     if (filterKey !== state.primaryServiceFilterKey) {
@@ -449,14 +431,7 @@
     return label;
   }
 
-  function syncSelfParticipantGender(recipientChanged = false) {
-    if (recipientChanged) state.participantGenders[0] = '';
-    // An existing delegated booking retains its recorded recipient gender.
-    // The signed-in member's salutation can never overwrite a friend's choice.
-    if (window.MemberFriends?.selected?.()) {
-      state.profileGenderApplied = false;
-      return;
-    }
+  function syncSelfParticipantGender() {
     if (state.memberProfileGender) {
       state.participantGenders[0] = state.memberProfileGender;
       state.profileGenderApplied = true;
@@ -467,20 +442,15 @@
   }
 
   function createParticipantGenderField(index) {
-    if (index === 0 && state.memberProfileGender && !window.MemberFriends?.selected?.()) {
-      const notice = document.createElement('p');
-      notice.className = 'participant-gender-profile-notice';
-      notice.setAttribute('role', 'note');
-      notice.textContent = '預約人性別：依會員資料「' +
-        (state.memberProfileGender === 'female' ? '小姐' : '先生') + '」自動帶入，無須再次選擇。';
-      return notice;
-    }
+    const profileLocked = index === 0 && Boolean(state.memberProfileGender);
     const wrap = document.createElement('label');
     wrap.className = 'participant-gender-field';
     const title = document.createElement('span');
-    title.textContent = '此位預約人性別';
+    title.textContent = '此位預約人性別（必選）';
     const select = document.createElement('select');
     select.setAttribute('aria-label', `${participantLabel(index)}性別`);
+    select.required = true;
+    select.disabled = profileLocked;
     for (const [value, label] of [['','請選擇性別'], ['male','男性'], ['female','女性']]) {
       const option = document.createElement('option');
       option.value = value;
@@ -497,6 +467,12 @@
       reloadSlots();
     });
     wrap.append(title,select);
+    if (profileLocked) {
+      const note = document.createElement('small');
+      note.className = 'participant-gender-profile-notice';
+      note.textContent = '依會員稱謂帶入，如需更改請先更新會員資料。';
+      wrap.append(note);
+    }
     return wrap;
   }
 
@@ -924,8 +900,9 @@
 
   function missingGenderEligibilityHint() {
     for (let index = 0; index < state.partySize; index += 1) {
-      if (!hasFemaleGenderRule(index)) continue;
-      if (!state.participantGenders[index]) return `${participantLabel(index)}的項目類型有性別限制，請選擇性別。`;
+      if (!['male','female'].includes(state.participantGenders[index])) {
+        return `${participantLabel(index)}尚未選擇性別。`;
+      }
     }
     return '';
   }
@@ -937,9 +914,8 @@
     if (state.partySize > 1 && (!state.primaryItems.length || missingExtra)) {
       return '請先為所有預約者選擇預約項目，再查看可預約時間。';
     }
-    for (let index = 0; index < state.partySize; index += 1) {
-      if (hasFemaleGenderRule(index) && !state.participantGenders[index]) return `${participantLabel(index)}有性別服務限制，請先選擇性別。`;
-    }
+    const missingGender = missingGenderEligibilityHint();
+    if (missingGender) return missingGender;
     if (state.requirePrimaryTechnician) {
       if (!state.primaryTechnicianId || !technicianById(state.primaryTechnicianId)) {
         return '管理端尚未設定可用的主要技師，請聯繫店家。';
@@ -1010,7 +986,6 @@
   function applyBookingGroup(bookingId) {
     const group = state.bookingGroups.get(bookingId);
     if (!group) return;
-    window.MemberFriends?.lock(group.serviceRecipientMemberCode,group.serviceRecipientName);
     state.partySize = clamp(Number(group.partySize || 1), 1, state.maxPartySize);
     const participants = Array.isArray(group.participants) ? group.participants : [];
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
@@ -1027,7 +1002,6 @@
   }
 
   function resetGroupSelection() {
-    window.MemberFriends?.clear();
     state.partySize = 1;
     state.primaryItems = [];
     state.extras = [];
@@ -1046,6 +1020,7 @@
     return {
       ...booking,
       contactPhone: window.BookingContactPhone.format(booking.contactPhone || ''),
+      isDelegatedBooking:group.isDelegatedBooking===true || booking.isDelegatedBooking===true,
       serviceRecipientMemberCode:group.serviceRecipientMemberCode||booking.serviceRecipientMemberCode||'',
       serviceRecipientName:group.serviceRecipientName||booking.serviceRecipientName||'',
       partySize: Number(group.partySize || 1),
@@ -1057,7 +1032,7 @@
   }
 
   function contactPayload() {
-    // This is an explicit self/friend contract, not a client-editable phone field.
+    // Member contact is sourced only from the authenticated profile.
     return { contactSource: 'member' };
   }
 
@@ -1177,7 +1152,6 @@
     const heading = document.createElement('strong');
     heading.textContent = `本次預約 ${state.partySize} 位`;
     box.appendChild(heading);
-    const recipient=document.createElement('p');recipient.textContent='實際受服務者：'+(document.getElementById('friendBookingRecipient')?.selectedOptions[0]?.textContent||'本人');box.appendChild(recipient);
 
     const bookingDate = String(document.getElementById('bookingDate')?.value || '');
     const selectedSlot = String(document.querySelector('#slotGrid .slot-button.selected')?.textContent || '').trim();
@@ -1223,15 +1197,6 @@
     amount.textContent = `預約總金額：${formatMoney(overallAmount)}`;
     totals.append(duration, durationNote, amount);
     box.appendChild(totals);
-
-    if (window.MemberFriends?.selected?.()) {
-      const contactBox = document.createElement('div');
-      contactBox.className = 'group-confirm-participant booking-confirm-contact';
-      const contactValue = document.createElement('p');
-      contactValue.textContent = '好友代約將直接使用好友的會員資料，好友電話不顯示。';
-      contactBox.append(contactValue);
-      box.appendChild(contactBox);
-    }
 
     root.replaceChildren(box);
     return true;
@@ -1302,6 +1267,7 @@
     primaryTechnicianSelected: () => Boolean(state.participantTechnicians[0]),
     primaryTechnicianOffers: (serviceId) => technicianOffersService(technicianById(state.participantTechnicians[0]), serviceId),
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
+    gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });
   window.addEventListener('business:features-changed',renderPrimaryRule);

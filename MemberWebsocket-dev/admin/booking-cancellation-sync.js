@@ -402,7 +402,8 @@
     article.dataset.bookingStartAt = String(row.startAt || '');
     article.dataset.bookingEndAt = String(row.endAt || '');
     article.dataset.bookingCopyContactName = bookingContactName(row);
-    article.dataset.bookingCopyContactSalutation = String(row.recordedContactSalutation || '');
+    article.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(row) || '';
+    article.dataset.bookingCopyFirstParticipantGender = String(row.firstParticipantGender || '');
     article.dataset.bookingCopyPhone = String(row.contactPhone || '—');
     article.dataset.bookingCopyGroup = JSON.stringify({ partySize: row.partySize || row.participants?.length || 1, participants: row.participants?.length ? row.participants : Number(row.partySize || 1) === 1 ? [{ position: 1, technicianName: row.technicianName || '現場安排', items: row.items || [] }] : [] });
     article.dataset.bookingCopyItems = JSON.stringify(row.items || []);
@@ -451,11 +452,12 @@
 
     const gender = document.createElement('p');
     gender.className = 'booking-received-contact-gender';
-    gender.dataset.recordedContactSalutation = String(row.recordedContactSalutation || '');
-    gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(row.recordedContactSalutation) || '未填'}`;
+    gender.dataset.recordedContactSalutation = article.dataset.bookingCopyContactSalutation;
+    gender.dataset.firstParticipantGender = article.dataset.bookingCopyFirstParticipantGender;
+    gender.textContent = `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(gender.dataset.recordedContactSalutation) || '未填'}`;
     summary.appendChild(gender);
 
-    appendParticipants(summary, row.participants || []);
+    appendParticipants(summary, row.participants || [], row.firstParticipantGender);
 
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
@@ -513,7 +515,7 @@
     return surname && label ? `${surname}${label}` : '未取得預約人資料';
   }
 
-  function appendParticipants(container, participants) {
+  function appendParticipants(container, participants, firstGender) {
     const rows = Array.isArray(participants) ? participants : [];
     if (!rows.length) return;
     const box = document.createElement('section');
@@ -530,8 +532,8 @@
       technician.textContent = `預約技師：${String(participant.technicianName || '現場安排').replace(/（主要技師）/g, '').trim() || '現場安排'}`;
       const gender = document.createElement('p');
       gender.className = 'booking-participant-gender';
-      gender.dataset.gender = String(participant.gender || '');
-      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`;
+      gender.dataset.gender = globalThis.BookingCopyText?.participantGender?.(participant,index,firstGender) || '';
+      gender.textContent = `性別：${globalThis.BookingCopyText?.genderLabel(gender.dataset.gender) || '未填'}`;
       block.append(heading, gender, items, technician);
       box.appendChild(block);
     });
@@ -582,11 +584,11 @@
       bookingDateTime(booking),
       bookingContactName(booking),
       `電話：${String(booking.contactPhone || '—')}`,
-      `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(booking.recordedContactSalutation) || '未填'}`,
+      `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(globalThis.BookingCopyText?.bookingPersonSalutation?.(booking)) || '未填'}`,
     ];
     const participants = Array.isArray(booking.participants) ? booking.participants : [];
     participants.forEach((participant, index) => {
-      lines.push(`${participantLabel(Number(participant.position || index + 1) - 1)}｜性別：${globalThis.BookingCopyText?.genderLabel(participant.gender) || '未填'}`);
+      lines.push(`${participantLabel(Number(participant.position || index + 1) - 1)}｜性別：${globalThis.BookingCopyText?.genderLabel(globalThis.BookingCopyText?.participantGender?.(participant,index,booking.firstParticipantGender)) || '未填'}`);
     });
     lines.push('服務項目：');
     const items = participants.length

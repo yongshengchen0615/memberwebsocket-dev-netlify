@@ -154,8 +154,8 @@
   }
 
   function getContactPayload(strict = false) {
-    // Always use signed-in member contact; delegated friends are resolved on the server.
-    if (strict && !window.MemberFriends?.selected?.()) {
+    // Always use signed-in member contact.
+    if (strict) {
       const error = validateMemberContact();
       if (error) throw clientError('BOOKING_CONTACT_INCOMPLETE', error);
     }
@@ -167,7 +167,7 @@
   }
 
   function validateContact() {
-    return window.MemberFriends?.selected?.() ? '' : validateMemberContact();
+    return validateMemberContact();
   }
 
   function validateMemberContact() {

@@ -19,6 +19,7 @@ const errors = [
   ['TECHNICIAN_OA_REQUIRED',409,'請先加入此商家的技師官方帳號好友，再送出申請。'],
   ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'],
   ['TECHNICIAN_SERVICE_REQUIRED',400,'請至少選擇一項可服務項目。'],
+  ['INVALID_TECHNICIAN_GENDER',400,'請選擇技師性別。'],
   ['INVALID_TECHNICIAN_SERVICES',400,'可服務項目已變更，請重新選擇。'],
   ['DUPLICATE_TECHNICIAN',409,'技師名稱不可重複。'],
   ['BOOKING_PRIMARY_TECHNICIAN_DISABLED',409,'主要技師不可停用，請先變更主要技師。'],

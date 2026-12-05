@@ -44,13 +44,10 @@ test('AC-003: member and point card show copyable member number instead of QR di
   assert.doesNotMatch(memberHtml, /friend-qr-decoder\.js|friend-qrcode\.js|friend-qr-scanner\.js/);
 });
 
-test('AC-004: friend lookup also uses manual member number, never a QR camera', () => {
-  const ui = read('friends.js');
-  assert.match(ui, /friendLookupCode/);
-  assert.match(ui, /member\.friend\./);
-  for (const id of ['scanFriendQr', 'friendQrFile', 'friendQrScanner', 'uploadFriendQr']) {
-    assert.doesNotMatch(ui, new RegExp(id));
-  }
+test('AC-004: member card retires friendship management without removing invitation benefits', () => {
+  assert.doesNotMatch(read('member/index.html'), /friends\.js|openMemberFriends/);
+  assert.match(read('member/member-growth.js'), /member\.referral\.bind/);
+  assert.match(read('member/member-invitations.js'), /member\.invitation\.create/);
 });
 
 test('AC-005: code binding is primary, new-member link remains secondary', () => {
