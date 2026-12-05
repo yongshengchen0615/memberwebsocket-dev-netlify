@@ -290,7 +290,7 @@ test('RETIRED_CENTER — the removed panel is absent and eight top tabs remain o
   await expect(p.locator('#bookingTab')).toHaveCount(1);
   const order=await p.evaluate(()=>Array.from(document.querySelectorAll('#adminView .surface-nav > button[role="tab"]'),node=>node.id));
   // DOM fixtures run in a separate JS realm; normalize only the array prototype.
-  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab','technicianTab']);
+  expect([...order]).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','technicianTab','lineSettingsTab','clientPageTitleTab']);
   expect(calls(info.fixture,'admin.integration-overview')).toHaveLength(0);
 });
 

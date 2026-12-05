@@ -13,11 +13,13 @@
   }
   // Preserve the legacy API contract while retiring these management features.
   const featureKeys=['membership','points','events','calendar','integrations','booking','testing','usage','frontdesk','technician'];
-  const visibleFeatureKeys=featureKeys.filter(key=>key!=='integrations'&&key!=='testing'&&key!=='usage');
+  // Presentation order is independent of the canonical feature keys sent to the API.
+  const visibleFeatureKeys=['membership','points','events','calendar','booking','technician','frontdesk'];
+  const visibleFeatureEntries=features=>visibleFeatureKeys.filter(key=>Object.hasOwn(features,key)).map(key=>[key,features[key]]);
   // Labels mirror the merchant admin tabs; authorization keys stay unchanged.
   const rootPermissionLabels=Object.freeze({
     membership:'會員卡',points:'集點卡',events:'活動票券',calendar:'會員活動',
-    booking:'預約',memberLineSettings:'LINE 設定',clientPageTitle:'網頁抬頭',technician:'技師',
+    booking:'預約',technician:'技師',memberLineSettings:'LINE 設定',clientPageTitle:'網頁抬頭',
   });
   const permissionLabel=(key,fallback=key)=>Object.hasOwn(rootPermissionLabels,key)?rootPermissionLabels[key]:fallback;
   const isV2=()=>state.config?.merchantApprovalVersion===2;
@@ -628,7 +630,7 @@
       const title=document.createElement('h3');title.textContent=tenant.name;
       const info=document.createElement('p');info.textContent=`${tenant.slug} · 管理員：${adminDisplayName(tenant.ownerLineUserId)} · LINE User ID：${tenant.ownerLineUserId}`;
       const featureList=document.createElement('div');featureList.className='tenant-features';
-      for (const [key,label] of Object.entries(state.features)) if (visibleFeatureKeys.includes(key) && tenant.features[key]) {const tag=document.createElement('span');tag.textContent=permissionLabel(key,label);featureList.append(tag);}
+      for (const [key,label] of visibleFeatureEntries(state.features)) if (tenant.features[key]) {const tag=document.createElement('span');tag.textContent=permissionLabel(key,label);featureList.append(tag);}
       if (!featureList.childNodes.length) featureList.textContent='尚未開放任何功能';
       const footer=document.createElement('footer');
       footer.className='tenant-card-actions';
@@ -1576,7 +1578,7 @@
     grantTenant=tenant;grantPending=null;
     el('grantDescription').textContent=tenant.name+' · '+tenant.slug;
     const list=el('grantFeatures');list.replaceChildren();
-    for(const [key,label] of Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key))) {
+    for(const [key,label] of visibleFeatureEntries(state.features)) {
       const wrap=document.createElement('label'),input=document.createElement('input');
       input.type='checkbox';input.dataset.grantFeature=key;input.checked=key==='technician'
         ? (tenant.features?.technician ?? (tenant.features?.booking===true))
@@ -1639,7 +1641,7 @@
         state.approval={applicationId:application.id,requestId:crypto.randomUUID(),features:null};
         el('approvalDescription').textContent=application.businessName+' ('+application.slug+')';
         const box=el('approvalFeatures');box.replaceChildren();
-        for(const [key,label] of Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key))) {
+        for(const [key,label] of visibleFeatureEntries(state.features)) {
           const wrap=document.createElement('label'),input=document.createElement('input');
           input.type='checkbox';input.dataset.approveFeature=key;
           wrap.append(input,document.createTextNode(permissionLabel(key,label)));box.append(wrap);
@@ -1721,7 +1723,7 @@
     };
     const missing=status?.commonMissing;
     row('商家管理端登入（由總管理員設定）',!status?'設定狀態尚未同步，請重新整理。':missing.length?'總管理員尚未完成管理端登入：'+missing.map(key=>lineLabels[key]||key).join('、')+'。一般管理員無須填寫。':'總管理員已設定管理端登入。請於「我的商家」綁定自己的通知 LINE。',null);
-    for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true) {
+    for(const [key,label] of visibleFeatureEntries(state.features))if(tenant.features?.[key]===true) {
       if(key==='technician'){
         row(label,tenant.features.booking===true?'由總管理員開放。請到管理端「技師」審核、配對與管理班表。':'須先開通預約功能才能使用技師功能。',tenant.features.booking===true?'technician':null);
         continue;
@@ -1767,7 +1769,7 @@
     const status=tenant.onboarding;
     const missing=[...(status?.commonMissing||[]),...Object.values(status?.features||{}).flatMap(item=>item.missing)];
     const summary='商家：'+tenant.name+'\n商家代碼：'+tenant.slug+'\nLINE 設定：'+(status?.configurationComplete?'必填資料已保存':status?'尚缺 '+missing.map(key=>lineLabels[key]||key).join('、'):'等待確認')
-      +'\n核准功能：'+Object.entries(state.features).filter(([key])=>visibleFeatureKeys.includes(key)&&tenant.features?.[key]===true).map(([key,label])=>permissionLabel(key,label)).join('、')
+      +'\n核准功能：'+visibleFeatureEntries(state.features).filter(([key])=>tenant.features?.[key]===true).map(([key,label])=>permissionLabel(key,label)).join('、')
       +(status?.adminReady?'\n管理業務／用戶端：已開放\n管理入口：'+location.origin+'/admin/?business='+tenant.slug:'\n管理業務／用戶端：尚未開放\n請聯絡總管理員確認申請。');
     try{await navigator.clipboard.writeText(summary);el('copySetupMessage').textContent='開通狀態已複製，可貼給平台聯絡人；不含憑證。';}
     catch{el('copySetupMessage').textContent='無法自動複製，請將本頁顯示的商家代碼與開通狀態提供給平台聯絡人。';}
@@ -1929,7 +1931,7 @@
         : '管理端登入與通知由總管理員設定；請綁定自己的通知 LINE 並測試。';
     }
     const tags=el('merchantFeatures');tags.replaceChildren();
-    for(const [key,label] of Object.entries(state.features))if(visibleFeatureKeys.includes(key)&&tenant.features[key]){
+    for(const [key,label] of visibleFeatureEntries(state.features))if(tenant.features[key]){
       const tag=document.createElement('span');tag.textContent=label;tags.append(tag);
     }
     if(!tags.childNodes.length)tags.textContent='尚未核准任何業務功能';
@@ -2230,7 +2232,7 @@
       }
       const data=await refresh();
       clearLoginGate();
-      for(const [key,label] of Object.entries(data.features).filter(([key])=>visibleFeatureKeys.includes(key))) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
+      for(const [key,label] of visibleFeatureEntries(data.features)) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
       void loadRootDesk();
       void loadGlobalLogin().catch(error=>{
