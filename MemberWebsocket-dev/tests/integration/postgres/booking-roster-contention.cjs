@@ -74,7 +74,7 @@ test('PG17 concurrent technician completion revalidates assignment and settles a
    "create table platform_private.technician_routes(tenant_id uuid,messaging_channel_id text,config jsonb);"+
    "create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,login_channel_id text,line_user_id text,status text,proof_channel_id text,proof_revision int,access_revoked_before timestamptz);"+
    "create table platform_private.audit_events(actor text,tenant_id uuid,action text,detail jsonb);");
-  await db.query('insert into platform_private.tenants values($1,$2,$3,$4,null,$5,null)',[tenant,s,'active',{booking:true},owner]);
+  await db.query('insert into platform_private.tenants values($1,$2,$3,$4,null,$5,null)',[tenant,s,'active',{booking:true,membership:true,points:true,events:true,calendar:true},owner]);
   await db.query("insert into platform_private.admin_qualifications values($1,'approved')",[owner]);
   await db.query('insert into platform_private.technician_routes values($1,$2,$3)',[tenant,'12346',{enabled:true,loginChannelId:'12345',messagingChannelId:'12346',identityRevision:1}]);
   await db.query("insert into platform_private.technician_applications values($1,$2,'12345',$3,'approved','12346',1,null)",[tenant,staff,actor]);

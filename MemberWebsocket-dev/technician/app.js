@@ -156,7 +156,7 @@
         const code = String(parsed?.error?.code || '');
         const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '操作尚未完成。';
         throw asError(message, {
-          code, denied: response.status === 401 || response.status === 403,
+          code, denied: response.status === 401 || (response.status === 403 && code !== 'FEATURE_DISABLED'),
           uncertain: write && (response.status >= 500 || response.ok),
         });
       }

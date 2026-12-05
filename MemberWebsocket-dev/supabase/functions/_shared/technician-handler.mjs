@@ -13,6 +13,7 @@ const date = value => {
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0,10) === value;
 };
 const errors = [
+  ['FEATURE_DISABLED',403,'總管理員尚未核准這筆預約所需的功能，請聯絡管理員。'],
   ['TECHNICIAN_BOOKING_NOT_AVAILABLE',404,'找不到可由你處理的預約。'],
   ['BOOKING_CANCELLATION_PENDING',409,'這筆預約正在處理取消，請聯絡管理員。'],
   ['BOOKING_NOT_FINISHED_YET',409,'預約時段尚未結束，無法確認完成。'],

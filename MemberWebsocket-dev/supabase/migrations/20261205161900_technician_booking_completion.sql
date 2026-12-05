@@ -36,6 +36,34 @@ begin
 end $fn$;
 revoke all on function platform_private.technician_booking_assignments(text,uuid,text) from public,anon,authenticated,service_role;
 
+-- Mirror assertBusinessRpc for the two settlement paths this workspace
+-- can call. Read the trusted persisted items and reservations inside the
+-- transaction, after the tenant grant and booking row have both been locked.
+create function platform_private.assert_technician_booking_settlement_features(s text,bid uuid,features jsonb)
+returns void language plpgsql security invoker set search_path='' as $fn$
+declare denied boolean;
+begin
+ if features @> '{"membership":true,"points":true,"events":true,"calendar":true}'::jsonb then return;end if;
+ execute format($gate$
+  select exists(
+   select 1 from %1$I.booking_benefit_selections x
+   where x.booking_id=$1 and x.status='pending' and
+    case x.benefit_kind when 'points' then $2->'points' is distinct from 'true'::jsonb
+      when 'event' then $2->'events' is distinct from 'true'::jsonb
+      when 'calendar' then $2->'calendar' is distinct from 'true'::jsonb else false end
+  ) or exists(
+   select 1 from %1$I.booking_items i where i.booking_id=$1 and
+    (($2->'membership' is distinct from 'true'::jsonb and i.counts_toward_membership is distinct from false)
+     or ($2->'points' is distinct from 'true'::jsonb and exists(
+      select 1 from %1$I.booking_service_types y join %1$I.booking_service_type_rewards r on r.service_type_id=y.id
+      where lower(btrim(coalesce(y.name,'')))=lower(btrim(coalesce(i.service_type,''))))))
+  )
+ $gate$,s) into denied using bid,features;
+ if denied then raise exception 'FEATURE_DISABLED';end if;
+end $fn$;
+revoke all on function platform_private.assert_technician_booking_settlement_features(text,uuid,jsonb)
+ from public,anon,authenticated,service_role;
+
 create function public.platform_technician_booking_workspace(
  p_tenant_id uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_action text,p_body jsonb
 ) returns jsonb language plpgsql security definer set search_path='' as $fn$
@@ -84,8 +112,8 @@ begin
      coalesce(nullif(btrim(b.contact_surname),'')||case b.contact_salutation when 'mr' then '先生' when 'ms' then '小姐' else '' end,'會員') booking_name
     from %1$I.bookings b
     where b.status=$2 and b.start_at is not null and b.end_at is not null
-     and ($6::timestamptz is null or case when $2='cancelled'
-       then coalesce(b.cancelled_at,b.end_at at time zone 'Asia/Taipei') else b.end_at at time zone 'Asia/Taipei' end >= $6)
+     and ($6::timestamptz is null or ((b.end_at at time zone 'Asia/Taipei') >= $6
+       and ($2<>'cancelled' or coalesce(b.cancelled_at,b.end_at at time zone 'Asia/Taipei') >= $6)))
      and ($3::timestamp is null or (b.start_at,b.id)<($3,$4::uuid))
      and (exists(select 1 from %1$I.booking_participant_reservations r where r.booking_id=b.id and r.technician_id=$5)
        or exists(select 1 from %1$I.booking_participants p where p.booking_id=b.id and p.technician_id=$5)
@@ -130,6 +158,7 @@ begin
  if b.status<>'confirmed' or b.updated_at is distinct from expected then raise exception 'BOOKING_CONFLICT';end if;
  if b.cancellation_requested_at is not null and b.cancellation_reviewed_at is null then raise exception 'BOOKING_CANCELLATION_PENDING';end if;
  if b.end_at is null or b.end_at>timezone('Asia/Taipei',clock_timestamp()) then raise exception 'BOOKING_NOT_FINISHED_YET';end if;
+ perform platform_private.assert_technician_booking_settlement_features(s,bid,t.features);
  if p_action='booking.preview' then
   execute format($preview$
    with items as (
@@ -156,9 +185,21 @@ begin
   into has_receipt using bid;
  if has_receipt then
   execute format('select %I.admin_confirm_booking_receipt_request($1,$2,$3,'''')',s) into result using bid,expected,p_actor;
+  result:=result->'settlement';
  else
   execute format('select %I.complete_booking_with_benefits_request($1,$2,$3,'''')',s) into result using bid,expected,p_actor;
  end if;
+ -- If a concurrent reward rule or a calendar bonus added an effect that was
+ -- not visible at preflight, roll back the entire settlement and its outbox.
+ if (t.features->'membership' is distinct from 'true'::jsonb and coalesce((result->>'serviceMinutes')::integer,0)>0)
+  or (t.features->'points' is distinct from 'true'::jsonb and jsonb_array_length(coalesce(result->'rewards','[]'::jsonb))>0)
+  or ((t.features->'calendar' is distinct from 'true'::jsonb or t.features->'points' is distinct from 'true'::jsonb)
+      and jsonb_array_length(coalesce(result->'calendarBonusDetails','[]'::jsonb))>0)
+  or exists(select 1 from jsonb_array_elements(coalesce(result->'redemptions','[]'::jsonb)) r
+     where case r->>'kind' when 'points' then t.features->'points' is distinct from 'true'::jsonb
+       when 'event' then t.features->'events' is distinct from 'true'::jsonb
+       when 'calendar' then t.features->'calendar' is distinct from 'true'::jsonb else false end)
+ then raise exception 'FEATURE_DISABLED';end if;
  insert into platform_private.audit_events(actor,tenant_id,action,detail)
  values(p_actor,t.id,'TECHNICIAN_BOOKING_COMPLETED',jsonb_build_object('bookingId',bid,'technicianId',app.technician_id));
  return jsonb_build_object('bookingId',bid,'completed',true);

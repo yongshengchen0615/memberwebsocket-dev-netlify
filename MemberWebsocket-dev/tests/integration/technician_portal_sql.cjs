@@ -274,6 +274,33 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(preview.items,[{position:1,name:'服務',minutes:30,quantity:1,price:500}]);
   assert.equal(preview.totalAmount,500);
   await workspace('booking.complete',{...pastVersion,expectedUpdatedAt:'2020-01-01T00:00:00Z'},worker,'BOOKING_CONFLICT');
+  const provisioningFeatures=(await h.db.query('select features from platform_private.tenants where id=$1',[t.id])).rows[0].features;
+  // Test revocation in-place without changing the application's issued-at fence;
+  // the purpose here is to exercise the downstream transaction with valid tech auth.
+  const scopedFeature=async(feature,enabled)=>h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],to_jsonb($3::boolean)) where id=$1",[t.id,feature,enabled]);
+  const stillConfirmed=async()=>assert.equal((await h.db.query('select status from '+schema+'.bookings where id=$1',[past])).rows[0].status,'confirmed');
+  await scopedFeature('membership',false);
+  await workspace('booking.complete',pastVersion,worker,'FEATURE_DISABLED');
+  await stillConfirmed();
+  await scopedFeature('membership',true);
+  const revokedEvent=(await h.db.query("insert into "+schema+".event_tickets(event_ticket_id,title,ticket_type,created_by,updated_by) values('TECH-REVOKED-EVENT','Test coupon','coupon',$1,$1) returning id",[owner])).rows[0].id;
+  await h.db.query("insert into "+schema+".event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values('synthetic-revoked',$1,$2,'coupon','Test coupon')",[revokedEvent,member]);
+  for(const [benefitKind,feature] of [['points','points'],['event','events'],['calendar','calendar']]){
+   await h.db.query("insert into "+schema+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,status) values($1,$2,$3,'synthetic-revoked','pending')",[past,member,benefitKind]);
+   await scopedFeature(feature,false);
+   await workspace('booking.complete',pastVersion,worker,'FEATURE_DISABLED');
+   await stillConfirmed();
+   await scopedFeature(feature,true);
+   await h.db.query("delete from "+schema+".booking_benefit_selections where booking_id=$1 and benefit_ref='synthetic-revoked'",[past]);
+  }
+  const pointCard=(await h.db.query("insert into "+schema+".point_cards(card_id,title,created_by,updated_by) values('TECH-SQL-REVOKE','Test reward',$1,$1) returning id",[owner])).rows[0].id;
+  await h.db.query("update "+schema+".booking_items set service_type='技師測試類型' where booking_id=$1 and service_id=$2",[past,serviceId]);
+  await h.db.query("insert into "+schema+".booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point) select id,$1,30 from "+schema+".booking_service_types where name='技師測試類型'",[pointCard]);
+  await scopedFeature('points',false);
+  await workspace('booking.complete',pastVersion,worker,'FEATURE_DISABLED');
+  await stillConfirmed();
+  await h.db.query("delete from "+schema+".booking_service_type_rewards where point_card_id=$1",[pointCard]);
+  await h.db.query("update platform_private.tenants set features=$2 where id=$1",[t.id,provisioningFeatures]);
   assert.deepEqual(await workspace('booking.complete',pastVersion),{bookingId:past,completed:true});
   assert.equal((await h.db.query(`select status from ${schema}.bookings where id=$1`,[past])).rows[0].status,'completed');
   assert.equal((await h.db.query(`select count(*)::int n from ${schema}.booking_completion_settlements where booking_id=$1`,[past])).rows[0].n,1);
@@ -414,6 +441,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await self('bootstrap')).application.linked,false);
   assert.equal((await self('bootstrap',{},replacement)).application.linked,true);
   assert.deepEqual((await self('bootstrap',{},replacement)).vacations,[],'new LINK principal cannot see previous leave reason');
+  // A cancellation timestamp written after pairing must not expose an old appointment.
+  await h.db.query('update '+schema+'.bookings set cancelled_at=clock_timestamp() where id=$1',[cancelled]);
   assert.deepEqual((await workspace('booking.list',{status:'cancelled'},replacement)).bookings,[],
    'a newly paired LINE principal cannot inherit the previous person’s cancelled history');
   assert.deepEqual(await read(),{schedules:[],vacations:[]});
