@@ -1,6 +1,7 @@
 import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
+import { frontdeskTechnicianActions,frontdeskTechnicianWorkspaceInput } from './frontdesk-technician-workspace-input.mjs';
 import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 
@@ -19,6 +20,7 @@ const actionMap = new Map(Object.entries({
   'shared-frontdesk.notifications.verify':'notifications.verify','shared-frontdesk.bookings':'bookings','shared-frontdesk.history':'history','shared-frontdesk.sync.status':'sync.status',
   'shared-frontdesk.booking.edit.list':'booking.edit.list','shared-frontdesk.booking.edit.options':'booking.edit.options',
   'shared-frontdesk.booking.edit.slots':'booking.edit.slots','shared-frontdesk.booking.edit.save':'booking.edit.save',
+  'shared-frontdesk.booking.technicians':'booking.technicians','shared-frontdesk.booking.technician.list':'booking.technician.list',
   'shared-frontdesk.booking.update':'booking.update','shared-frontdesk.booking.reject-phone':'booking.reject_phone',
 }));
 const sharedErrors = new Map([
@@ -35,6 +37,7 @@ function dbError(error) {
   return frontdeskDatabaseError(error);
 }
 function fieldsFor(action,body) {
+  if(frontdeskTechnicianActions.has(action))return frontdeskTechnicianWorkspaceInput(action,body);
   if (action.startsWith('booking.edit.')) return bookingEditInput(body,action.slice('booking.edit.'.length));
   if (['bookings','history'].includes(action)) {
     if (body.bookingId!==undefined && (typeof body.bookingId!=='string'||!uuid.test(body.bookingId))) throw invalid();
@@ -116,7 +119,7 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
       if (action==='bootstrap') {
         const result=await rpc('platform_shared_frontdesk_bootstrap',{...identityArgs,p_issuer:issuer});
-        return json({ok:true,data:result});
+        return json({ok:true,data:{...result,...(result?.staff?.status==='approved'?{technicianWorkspace:true}:{})}});
       }
       if (action==='apply') {
         const name=Array.from(String(identity.displayName||'LINE 使用者').replace(/[\u0000-\u001f\u007f-\u009f]/g,'').trim()).slice(0,120).join('');

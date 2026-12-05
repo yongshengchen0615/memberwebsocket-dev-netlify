@@ -2,11 +2,12 @@ import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
 import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
+import { frontdeskTechnicianActions,frontdeskTechnicianWorkspaceInput } from './frontdesk-technician-workspace-input.mjs';
 import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
-const actions=new Map([['frontdesk.public','public'],['frontdesk.source.stores','source.stores'],['frontdesk.apply','apply'],['frontdesk.bootstrap','bootstrap'],['frontdesk.bookings','bookings'],['frontdesk.history','history'],['frontdesk.sync.status','sync.status'],['frontdesk.booking.update','booking.update'],['frontdesk.booking.edit.list','list'],['frontdesk.booking.edit.options','options'],['frontdesk.booking.edit.slots','slots'],['frontdesk.booking.edit.save','save'],['frontdesk.booking.reject-phone','booking.reject_phone'],['frontdesk.phone.catalog','phone.catalog'],['frontdesk.phone.slots','phone.slots'],['frontdesk.phone.create','phone.create'],['frontdesk.notifications.set','notifications.set']]);
+const actions=new Map([['frontdesk.public','public'],['frontdesk.booking.technicians','booking.technicians'],['frontdesk.booking.technician.list','booking.technician.list'],['frontdesk.source.stores','source.stores'],['frontdesk.apply','apply'],['frontdesk.bootstrap','bootstrap'],['frontdesk.bookings','bookings'],['frontdesk.history','history'],['frontdesk.sync.status','sync.status'],['frontdesk.booking.update','booking.update'],['frontdesk.booking.edit.list','list'],['frontdesk.booking.edit.options','options'],['frontdesk.booking.edit.slots','slots'],['frontdesk.booking.edit.save','save'],['frontdesk.booking.reject-phone','booking.reject_phone'],['frontdesk.phone.catalog','phone.catalog'],['frontdesk.phone.slots','phone.slots'],['frontdesk.phone.create','phone.create'],['frontdesk.notifications.set','notifications.set']]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const delegatedActions=new Set(['frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
+const delegatedActions=new Set(['frontdesk.booking.technicians','frontdesk.booking.technician.list','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
  'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
 const editActions=new Set(['frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
 const rejectionId=/^(?:technician_leave|unrecorded_phone_booking|custom_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
@@ -51,8 +52,9 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
        targetBusiness.length<3||targetBusiness.length>40||targetBusiness===body.business||
        !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness)))
     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇已採用共用櫃檯的商家。');
+   const workspaceInput=frontdeskTechnicianActions.has(actions.get(body.action))?frontdeskTechnicianWorkspaceInput(actions.get(body.action),body):null;
    const editInput=editActions.has(body.action)?bookingEditInput(body,actions.get(body.action)):null;
-   const cursor=editInput?undefined:body.cursor;
+   const cursor=editInput||workspaceInput?undefined:body.cursor;
    if(cursor!==undefined&&(body.action!=='frontdesk.bookings'||body.bookingId!==undefined||
       !cursor||Array.isArray(cursor)||typeof cursor!=='object'||typeof cursor.id!=='string'||!uuid.test(cursor.id)||
       typeof cursor.startAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(cursor.startAt)||
@@ -128,11 +130,16 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    }
    if(targetBusiness!==undefined){
     const data=await rpc('platform_merchant_source_frontdesk_request',{...staffIdentity,p_slug:targetBusiness,
-     p_action:editInput?'booking.edit.'+actions.get(body.action):actions.get(body.action),p_body:editInput??input});
+     p_action:editInput?'booking.edit.'+actions.get(body.action):actions.get(body.action),p_body:workspaceInput??editInput??input});
     const {dispatchTenantId,...projection}=data||{};
     if(typeof dispatchTenantId==='string'&&uuid.test(dispatchTenantId))
      await enqueueDispatch(dispatchTenantId);
     return json({ok:true,data:projection});
+   }
+   if(workspaceInput){
+    const data=await rpc('platform_frontdesk_technician_workspace',{p_tenant_id:context.id,p_actor:staffIdentity.p_actor,
+      p_channel_id:staffIdentity.p_channel_id,p_issued_at:staffIdentity.p_issued_at,p_action:actions.get(body.action),p_body:workspaceInput});
+    return json({ok:true,data});
    }
    const trackedRoute=context.frontdesk.notificationSource!==undefined;
    let route;
@@ -189,6 +196,7 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    // the staff page checks only this authorized, existing staff member.
    if(body.action==='frontdesk.bootstrap'&&body.includeSharedStores===true&&
       data?.staff?.status==='approved'&&data.staff.permissionMode==='review'){
+    data.technicianWorkspace=true;
     try{data.sharedStores=(await rpc('platform_merchant_source_frontdesk_stores',staffIdentity))?.stores??[];}
     catch{data.sharedStores=[];}
    }

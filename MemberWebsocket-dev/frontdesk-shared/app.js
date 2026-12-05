@@ -31,6 +31,8 @@
   let config, endpoint, idToken = '', staff = null;
   let portalEpoch = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null;
+  let technicianWorkspace=false,rosters=[],rosterEpoch=0;
+  const techNav=byId('sharedTechnicianTabs'),statusTabs=byId('sharedStatusTabs');
   // Pending writes survive switching merchants so a lost response never causes
   // a replay with a new request ID or a different decision.
   const pending = new Map();
@@ -131,7 +133,7 @@
     return token;
   }
 
-  async function request(action, { active = null, details = {}, write = false } = {}) {
+  async function request(action, { active = null, details = {}, write = false, workspaceStore = null } = {}) {
     const body = { ...details, action };
     if (action !== 'shared-frontdesk.public') {
       if (!idToken) throw asError('請先使用 LINE 登入。', { status: 401 });
@@ -142,6 +144,8 @@
       if (!current(active) || (notification ? active.store.canNotify !== true : !canRead(active.store)))
         throw asError(notification ? '目前沒有此商家的通知權限。' : '目前沒有此商家的預約權限。', { status: 403 });
       body.business = active.store.business;
+    } else if(workspaceStore&&action==='shared-frontdesk.booking.technicians'&&canRead(stores.get(workspaceStore))){
+      body.business=workspaceStore;
     }
     const controller = new AbortController();
     const signals = [portalSignal.signal, AbortSignal.timeout(15000), ...(active ? [active.controller.signal] : [])];
@@ -242,7 +246,8 @@
   function clearPortal() {
     clearScope();
     staff = null;
-    stores = new Map();
+    stores = new Map();rosters=[];rosterEpoch++;
+    techNav?.replaceChildren();if(techNav)techNav.hidden=true;
     storePicker.replaceChildren();
     byId('staffPanel').hidden = true;
     byId('staffName').textContent = '';
@@ -293,20 +298,26 @@
     byId('staffName').hidden = !data.staff?.displayName;
     applyButton.hidden = status !== 'new';
     applyButton.disabled = false;
+    technicianWorkspace=data.technicianWorkspace===true;
     stores = status === 'approved' ? normalizeStores(data.stores) : new Map();
+    if(status!=='approved'){rosterEpoch++;rosters=[];techNav?.replaceChildren();if(techNav)techNav.hidden=true;}
     const first = node('option', '請選擇一家商家');
     first.value = '';
     storePicker.replaceChildren(first);
     for (const store of stores.values()) {
+      if(technicianWorkspace&&!store.canNotify)continue;
       const option = node('option', store.name);
       option.value = store.business;
       storePicker.appendChild(option);
     }
-    byId('storesPanel').hidden = status !== 'approved';
-    byId('storeHelp').textContent = stores.size ? '切換商家時會先清除上一家商家的資料。' :
+    byId('storesPanel').hidden = status !== 'approved'||(technicianWorkspace&&stores.size>0&&![...stores.values()].some(x=>x.canNotify));
+    byId('storesHeading').textContent=technicianWorkspace?'LINE 通知驗證':'選擇要處理的商家';
+    byId('storePickerCaption').textContent=technicianWorkspace?'通知驗證商家':'商家';
+    byId('storeHelp').textContent = stores.size ? (technicianWorkspace?'預約工作請從上方技師分頁開啟。':'切換商家時會先清除上一家商家的資料。') :
       '目前沒有可使用的商家。請確認總管理員已授權此商家，且該商家已開啟共用櫃檯。';
     storePicker.disabled = stores.size === 0;
     // Grants, never a link or locally cached merchant, determine usable stores.
+    if(technicianWorkspace){void loadTechnicianNav(selection);return;}
     if (stores.has(selection)) {
       storePicker.value = selection;
       selectStore(selection);
@@ -315,7 +326,36 @@
     }
   }
 
-  function selectStore(business) {
+  async function loadTechnicianNav(selection=scope?.store.business||''){
+    const generation=++rosterEpoch;
+    const token=idToken;
+    const permitted=[...stores.values()].filter(canRead);
+    const all=await Promise.allSettled(permitted.map(store=>request('shared-frontdesk.booking.technicians',{workspaceStore:store.business})));
+    if(generation!==rosterEpoch||token!==idToken||staff?.status!=='approved')return;
+    rosters=all.filter(x=>x.status==='fulfilled').map(x=>x.value).filter(r=>canRead(stores.get(r?.business)));
+    if(selection&&!stores.has(selection))message(portalStatus,'這家商家目前沒有授權，請改選已開放的技師。',true);
+    const list=rosters.find(r=>r.business===selection)||rosters[0];
+    if(scope?.tech&&!rosters.some(x=>x.business===scope.store.business))clearScope();
+    const tech=list?.technicians?.find(x=>scope?.tech&&x.technicianId===scope.tech.technicianId&&scope.store.business===list.business)||
+     list?.technicians?.find(x=>Number(x.pendingCount)>0)||list?.technicians?.[0];
+    if(tech&&!scope?.tech)selectStore(list.business,{...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)});
+    paintTechnicians();
+  }
+  function paintTechnicians(){
+    if(!technicianWorkspace||!techNav)return;
+    window.FrontdeskTechnicianTabs.render(techNav,rosters,{
+     home:preferredBusiness||null,selected:scope?.tech?.key,
+     onSelect:entry=>{
+      if(scope?.writes.size||editing||reviewDialog.open)return;
+      if(entry.key===scope?.tech?.key)return;
+      selectStore(entry.business,entry);
+      paintTechnicians();
+      techNav.querySelector('[data-technician-key="'+entry.key+'"]')?.focus({preventScroll:true});
+     },
+    });
+  }
+
+  function selectStore(business,tech=null) {
     clearScope();
     const store = stores.get(business);
     if (!store || staff?.status !== 'approved') return;
@@ -328,17 +368,20 @@
       (canRead(store) ? '。' : '，不開放查看或處理預約。');
     const active = { store, controller: new AbortController(), readSeq: 0, historySeq: 0,
       rejectionSettings: {}, writes: new Set(), verifyingNotification: false,
-      bookingView:'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
+      tech,bookingView:'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
     scope = active;
     if (store.canNotify) {
       notificationPanel.hidden = false;
       setNotificationOa(store.oaId);
     }
-    if (!canRead(store)) return;
+    if (!canRead(store)||(technicianWorkspace&&!tech)) return;
     bookingPanel.hidden = false;
+    if(statusTabs)statusTabs.hidden=!technicianWorkspace;
+    byId('sharedLegacyView').hidden=technicianWorkspace;
+    paintBookingStatus(active);
     byId('sharedBookingView').value = active.bookingView;
     historyPanel.hidden = !store.canReject;
-    byId('bookingHeading').textContent = store.name + '｜待處理預約';
+    byId('bookingHeading').textContent = tech ? store.name+'｜'+tech.name : store.name+'｜待處理預約';
     void loadBookings(active);
   }
 
@@ -510,12 +553,16 @@
     const currentIds = new Set(bookings.map(booking => recordKey(active, booking.id)));
     // Only a complete single-page queue tells us a pending row is absent.
     // A different page must not discard a previous delivery's frozen request.
-    if (active.bookingView === 'pending' && active.page.index === 0 && !active.page.next) {
+    if (!active.tech && active.bookingView === 'pending' && active.page.index === 0 && !active.page.next) {
       for (const key of pending.keys()) {
         if (key.startsWith(active.store.business + ':') && !currentIds.has(key) && !active.writes.has(key)) pending.delete(key);
       }
     }
     for (const booking of bookings) {
+      const key = recordKey(active, booking.id);
+      // An explicit confirmed row settles the pending review state. Absence
+      // from a technician's filtered list does not settle anything.
+      if (booking.status === 'confirmed' && !active.writes.has(key)) pending.delete(key);
       const card = node('article'); card.className = 'shared-card booking-card';
       card.dataset.bookingId = booking.id;
       const head = node('div'); head.className = 'shared-card-heading';
@@ -526,7 +573,7 @@
       if (booking.cancellationPending) card.append(node('p', '取消申請請交由商家管理員處理。'));
       else if (typeof booking.updatedAt === 'string' && booking.updatedAt) {
         const actions = node('div'); actions.className = 'booking-actions';
-        const frozen = pending.get(recordKey(active, booking.id));
+        const frozen = pending.get(key);
         for (const status of booking.status === 'pending' ? ['confirmed', 'rejected'] : []) {
           if (!mayWrite(active.store, status) || (frozen && (frozen.details.status !== status ||
               (frozen.action === 'shared-frontdesk.booking.reject-phone' && !active.store.canConfirm)))) continue;
@@ -554,13 +601,23 @@
   let editing=null;
   const editAttempts=new Map();
 
+  function paintBookingStatus(active){
+    for(const button of statusTabs?.querySelectorAll('[data-view]')||[])button.setAttribute('aria-pressed',String(button.dataset.view===active.bookingView));
+  }
   bookingViewPicker?.addEventListener('change',()=>{
     const active=scope;
     if(!current(active)||!canRead(active.store))return;
-    active.bookingView=bookingViewPicker.value==='confirmed'?'confirmed':'pending';
+    active.bookingView=bookingViewPicker.value==='confirmed'?'confirmed':'pending';paintBookingStatus(active);
     active.page={index:0,cursors:[null],next:null,loading:false};
     bookingList.replaceChildren();
     void loadBookings(active);
+  });
+
+  statusTabs?.addEventListener('click',event=>{
+    const button=event.target.closest('[data-view]');
+    if(!button||!current(scope)||scope.writes.size||editing||reviewDialog.open||button.dataset.view===scope.bookingView)return;
+    bookingViewPicker.value=button.dataset.view;
+    bookingViewPicker.dispatchEvent(new Event('change'));
   });
 
   function closeSharedBookingEditor(force=false){
@@ -673,14 +730,15 @@
     page.loading = true;
     updateBookingPagination(active);
     try {
-      const data = await request(active.bookingView === 'confirmed' ? 'shared-frontdesk.booking.edit.list' : 'shared-frontdesk.bookings', { active, details: cursor ? { cursor } : {} });
+      const action=active.tech?'shared-frontdesk.booking.technician.list':active.bookingView==='confirmed'?'shared-frontdesk.booking.edit.list':'shared-frontdesk.bookings';
+      const data=await request(action,{active,details:{...(active.tech?{technicianId:active.tech.technicianId,status:active.bookingView}:{}),...(cursor?{cursor}:{})}});
       if (current(active) && seq === active.readSeq) {
         page.index = index;
         page.cursors = [...page.cursors.slice(0, index), cursor || null];
         const next = queueCursor(data?.nextCursor);
         page.next = next && !page.cursors.some(prior => prior?.id === next.id && prior.startAt === next.startAt) ? next : null;
         renderBookings(active, data);
-        if (success) message(status, success + ' ' + status.textContent);
+        if (success){message(status,success+' '+status.textContent);if(active.tech)void loadTechnicianNav(active.store.business);}
       }
     } catch (error) {
       if (current(active) && seq === active.readSeq) handleScopeError(error, active, status);
@@ -925,7 +983,7 @@
   verifyNotificationButton.addEventListener('click', () => { if (scope) void verifyNotifications(scope); });
   previousBookings.addEventListener('click', () => changeBookingPage(-1));
   nextBookings.addEventListener('click', () => changeBookingPage(1));
-  byId('refreshBookings').addEventListener('click', () => { if (scope) void loadBookings(scope); });
+  byId('refreshBookings').addEventListener('click', () => { if (scope){void loadBookings(scope);if(scope.tech)void loadTechnicianNav(scope.store.business);} });
   byId('refreshHistory').addEventListener('click', () => { if (scope) void loadHistory(scope); });
   historyPanel.addEventListener('toggle', () => {
     if (scope && historyPanel.open) void loadHistory(scope);

@@ -27,6 +27,8 @@ test.beforeAll(async () => {
     '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
+    '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
+    '/frontdesk-technician-tabs.css':['frontdesk-technician-tabs.css','text/css'],
     '/theme.js': ['theme.js', 'application/javascript'],
     '/theme.css': ['theme.css', 'text/css'],
   };
@@ -80,7 +82,7 @@ async function setup(page, options = {}) {
     if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId });
     if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
     if (input.action === 'shared-frontdesk.bootstrap')
-      return ok({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [] });
+      return ok({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}) });
     if (input.action === 'shared-frontdesk.apply') {
       fixture.staff = { status: 'pending', displayName: '測試人員' };
       return ok(fixture.staff);
@@ -101,6 +103,9 @@ async function setup(page, options = {}) {
       return fail(error.status, error.code || 'FIXTURE_ERROR', error.message, error.details);
     }
     if (verify) return ok(fixture.notificationResults[input.business] || { verified: true });
+    if (input.action==='shared-frontdesk.booking.technicians')return ok(fixture.techRosters?.[input.business]);
+    if (input.action==='shared-frontdesk.booking.technician.list')return ok({bookings:(fixture.bookings[input.business]||[]).filter(x=>
+      x.status===input.status&&x.technicianId===input.technicianId)});
     if (input.action === 'shared-frontdesk.bookings') {
       const page = fixture.bookingPages[input.business]?.[input.cursor?.id || 'first'];
       return ok({
@@ -429,4 +434,69 @@ test('shared editor keeps the original date and sends same-day time, people and 
  expect(sent).toMatchObject({business:'shop-a',bookingId:bookingA,startTime:'14:00',
   participants:[{position:1,technicianId:vacationTech},{position:2,technicianId:null,gender:'female'}]});
  expect(sent.bookingDate).toBeUndefined();
+});
+
+test('technician tabs label cross-store numbers and scope pending/confirmed views, preserving unassigned bookings',async({page})=>{
+ const f=await setup(page,{width:320});
+ f.technicianWorkspace=true;
+ f.techRosters={
+  'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1},{technicianId:null,name:'未分配技師／現場安排',pendingCount:1}]},
+  'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1}]},
+ };
+ f.bookings['shop-a'][0].technicianId=vacationTech;
+ f.bookings['shop-a'].push(booking('10000000-0000-4000-8000-000000000006','甲未指定',{technicianId:null}));
+ f.bookings['shop-b'][0].technicianId=vacationTech;
+ f.bookings['shop-b'].push(booking('10000000-0000-4000-8000-000000000007','乙已確認',{status:'confirmed',technicianId:vacationTech,
+  participants:[{position:1,services:[{title:'腳底'}]}]}));
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const nav=page.getByRole('navigation',{name:'依技師查看預約'});
+ await expect(nav.getByRole('button',{name:'10號 待審核 1',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(nav.getByRole('button',{name:'乙商家｜10號 待審核 1'})).toBeVisible();
+ await expect(page.getByText('甲客戶')).toBeVisible();
+ await nav.getByRole('button',{name:'未分配技師／現場安排 待審核 1'}).click();
+ await expect(page.getByText('甲未指定')).toBeVisible();
+ await expect(page.getByText('甲客戶')).toHaveCount(0);
+ await nav.getByRole('button',{name:'乙商家｜10號 待審核 1'}).click();
+ await expect(page.getByText('乙客戶')).toBeVisible();
+ await expect(page.getByText('甲未指定')).toHaveCount(0);
+ await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
+ await expect(page.getByText('乙已確認')).toBeVisible();
+ await expect(page.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
+ await expect(page.getByText('乙客戶')).toHaveCount(0);
+ expect(f.requests.some(x=>x.business==='shop-c'&&x.action.startsWith('shared-frontdesk.booking.technician'))).toBe(false);
+});
+
+test('lost confirmation response does not block editing after the same booking is verified confirmed',async({page})=>{
+ const f=await setup(page);
+ f.technicianWorkspace=true;
+ f.techRosters={
+  'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1},{technicianId:null,name:'未分配技師',pendingCount:0}]},
+  'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[]},
+ };
+ const row=f.bookings['shop-a'][0];
+ row.technicianId=vacationTech;
+ row.participants=[{position:1,services:[{title:'腳底'}]}];
+ f.error={action:'shared-frontdesk.booking.update',business:'shop-a',status:503,message:'網路中斷'};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'確認預約',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'確認預約',exact:true});
+ await dialog.getByRole('button',{name:'送出確認預約'}).click();
+ await expect(dialog).toContainText('結果尚未確認');
+ await dialog.getByRole('button',{name:'取消',exact:true}).click();
+
+ const nav=page.getByRole('navigation',{name:'依技師查看預約'});
+ await nav.getByRole('button',{name:'未分配技師 待審核 0'}).click();
+ await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
+ await nav.getByRole('button',{name:'10號 待審核 1'}).click();
+ await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
+
+ row.status='confirmed';
+ row.updatedAt='2026-12-04T09:01:00+08:00';
+ await page.getByRole('button',{name:'更新預約'}).click();
+ await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
+ await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
+ const card=page.locator('[data-booking-id="'+row.id+'"]');
+ await expect(card).toContainText('甲客戶');
+ await expect(card.getByRole('button',{name:'修改預約',exact:true})).toBeEnabled();
+ expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(1);
 });
