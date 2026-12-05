@@ -425,6 +425,10 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   const localKey=(await h.db.query("select platform_private.frontdesk_effective_notification(t)->>'key' key from platform_private.tenants t where id=$1",[a.id])).rows[0].key;
   await h.db.query('insert into platform_private.frontdesk_notification_proofs(staff_id,source_key) values($1,$2)',[localStaff,localKey]);
   const z=b.runtime_schema;
+  const retainedB=userId('6');
+  await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
+    values($1,$2,$3,'B local staff',clock_timestamp(),'approved')`,[b.id,loginB,retainedB]);
+  await h.db.query(`insert into ${z}.frontdesk_notice_recipients(line_user_id) values($1)`,[retainedB]);
   await h.db.exec(`update ${z}.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00';
     insert into ${z}.booking_service_types(name) values('FD')`);
   const bMember=(await h.db.query(`insert into ${z}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
@@ -435,7 +439,11 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   const bookB=async(days)=>(await h.db.query(`select (${z}.create_group_booking_request_v2($1,$2,current_date+$3::int,'10:00',$4,'Private B note')).id id`,
     ['MERCHANT-SHARED-'+crypto.randomUUID(),bMember,days,[{technicianId:null,items:[{serviceId:bService,quantity:1}]}]])).rows[0].id;
   const queuedB=async id=>(await h.db.query(`select * from ${z}.notice_outbox where booking_id=$1 and channel='shared_frontdesk'`,[id])).rows;
-  assert.deepEqual(await queuedB(await bookB(4)),[],'root selection alone does not forward B notices');
+  const beforeOpt=await bookB(4);
+  assert.deepEqual(await queuedB(beforeOpt),[],'root selection alone does not forward B notices');
+  const localQueue=async id=>(await h.db.query(`select recipient,status,last_error from ${z}.notice_outbox
+    where booking_id=$1 and channel='frontdesk'`,[id])).rows;
+  assert.deepEqual(await localQueue(beforeOpt),[{recipient:retainedB,status:'pending',last_error:null}]);
   assert.match((await choice(b,ownerB,true,selected.version-1)).error.message,/PLATFORM_CONFLICT/);
   const opted=(await choice(b,ownerB,true,selected.version)).data;
   assert.equal(opted.active,true);
@@ -453,14 +461,26 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal(bDelivery.data.business,a.slug);
   assert.doesNotMatch(JSON.stringify(bDelivery.data),/Private B|bookingId|memberId/);
   assert.equal((await claim(bJobs[0].id,a)).data,null,'B booking never belongs to A');
-  const oldLocal=await h.rpc('platform_frontdesk_notification_claim_route',{
-   p_tenant_id:b.id,p_actor:staff,p_id:bJobs[0].id,p_attempt:1,
-  });
-  assert.deepEqual(oldLocal.data,{allowed:false});
+  const skipped=[{recipient:retainedB,status:'skipped',last_error:'MERCHANT_SHARED_FRONTDESK_ROUTED'}];
+  assert.deepEqual(await localQueue(bId),skipped,'the original local outbox is permanently suppressed at enqueue');
+  await choice(b,ownerB,false);
+  assert.deepEqual(await localQueue(bId),skipped,'opt-out cannot revive a job originally routed to A');
+  assert.equal((await claim(bJobs[0].id,b)).data,null);
+  const afterOptOut=await bookB(6);
+  assert.deepEqual(await queuedB(afterOptOut),[]);
+  assert.deepEqual(await localQueue(afterOptOut),[{recipient:retainedB,status:'pending',last_error:null}]);
+  await choice(b,ownerB,true,selected.version);
   await h.db.query('update platform_private.frontdesk_staff set receive_notifications=false,updated_at=clock_timestamp() where id=$1',[localStaff]);
   assert.equal((await claim(bJobs[0].id,b)).data,null);
   await h.db.query('update platform_private.frontdesk_staff set receive_notifications=true,updated_at=clock_timestamp() where id=$1',[localStaff]);
   assert.equal((await claim(bJobs[0].id,b)).data,null,'paused jobs are not revived');
+  await h.db.query("update platform_private.frontdesk_staff set status='suspended',access_revoked_before=clock_timestamp(),updated_at=clock_timestamp() where id=$1",[localStaff]);
+  assert.equal((await choice(b,ownerB)).data.active,false);
+  await h.db.query("update platform_private.frontdesk_staff set status='approved',reviewed_at=clock_timestamp(),updated_at=clock_timestamp() where id=$1",[localStaff]);
+  assert.equal((await choice(b,ownerB)).data.active,true,'reapproval restores eligibility for future jobs using the current OA proof');
+  assert.equal((await claim(bJobs[0].id,b)).data,null,'reapproval never restores old jobs');
+  const afterReapproval=await queuedB(await bookB(7));
+  assert.equal(afterReapproval.length,1);assert.equal(afterReapproval[0].recipient,providerStaff);
   const switched=(await source('save',{tenantId:b.id,expectedVersion:selected.version,requestId:crypto.randomUUID()})).data;
   assert.equal((await choice(b,ownerB)).data.isSource,true);
   assert.equal((await choice(b,ownerB)).data.active,false);

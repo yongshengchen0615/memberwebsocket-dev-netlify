@@ -99,7 +99,9 @@ returns table(recipient text,valid_since timestamptz) language sql stable set se
    and p.source_key=r->>'routeKey'
  where a.tenant_id=(r->>'tenantId')::uuid and a.login_channel_id=r->>'loginChannelId'
   and a.status='approved' and a.receive_notifications and a.oa_verified_at is not null
-  and a.oa_verified_at>coalesce(a.access_revoked_before,'-infinity'::timestamptz)
+  -- Keep the current OA proof, but permit explicit reapproval after
+  -- suspension. The reapproval timestamp also fences all older jobs.
+  and greatest(a.oa_verified_at,a.reviewed_at)>coalesce(a.access_revoked_before,'-infinity'::timestamptz)
   and (r->>'tracked' is distinct from 'true' or p.staff_id is not null)
 $f$;
 
@@ -226,6 +228,12 @@ begin
   ek:=NEW.id::text||':modified:'||eid::text;
  end if;
  if chosen is not null then
+  -- The local fanout is immediate; this constraint trigger runs in the
+  -- same transaction after it. Permanently mark just this booking event so
+  -- that opt-out or source changes cannot resurrect a duplicate delivery.
+  execute format('update %I.notice_outbox set status=''skipped'',last_error=''MERCHANT_SHARED_FRONTDESK_ROUTED''
+    where booking_id=$1 and event_key=$2 and channel=''frontdesk'' and status=''pending''',TG_TABLE_SCHEMA)
+   using NEW.id,ek;
   execute format('insert into %I.notice_outbox(booking_id,event_key,channel,recipient,message_text)
     select $1,$2,''shared_frontdesk'',p.recipient,$3
     from platform_private.merchant_frontdesk_shared_recipients($4) p
@@ -272,25 +280,11 @@ begin
    'mode',r->'mode','envelope',r->'envelope','credentialTenantId',r->'credentialTenantId');
 end $fn$;
 
--- Suppress B's local delivery while B explicitly uses A. Keep grants for
--- reviewing B unchanged and retain fallback to its original settings.
-do $guard$
-declare def text;anchor text:=' t:=platform_private.frontdesk_tenant(p_tenant_id);';
-begin
- select pg_get_functiondef('public.platform_frontdesk_notification_claim_route(uuid,text,uuid,integer)'::regprocedure) into strict def;
- if position(anchor in def)=0 then raise exception 'MERCHANT_SHARED_FRONTDESK_CLAIM_DRIFT';end if;
- execute replace(def,anchor,anchor||$line$
- if platform_private.merchant_frontdesk_shared_active(t) is not null then return '{"allowed":false}';end if;
-$line$);
-end $guard$;
-
 revoke all on function platform_private.merchant_frontdesk_shared_route(uuid),
  platform_private.merchant_frontdesk_shared_active(platform_private.tenants),
  platform_private.merchant_frontdesk_shared_recipients(jsonb),
  platform_private.prevent_source_frontdesk_notification_loop()
  from public,anon,authenticated,service_role;
--- The existing invoker-only local claim RPC calls this projection.
-grant execute on function platform_private.merchant_frontdesk_shared_active(platform_private.tenants) to service_role;
 revoke all on function public.platform_root_merchant_frontdesk_shared_source(text,text,jsonb),
  public.platform_merchant_frontdesk_shared_choice(text,uuid,timestamptz,text,boolean,integer)
  from public,anon,authenticated;
