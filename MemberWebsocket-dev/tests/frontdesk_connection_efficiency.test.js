@@ -7,6 +7,8 @@ const vm = require('node:vm');
 // Exercise the actual frontdesk transport, without starting LINE Login or
 // creating any real booking, account, or network traffic.
 const app = fs.readFileSync(path.join(__dirname, '../frontdesk/app.js'), 'utf8');
+const scopedActionStart = app.indexOf(' const scopedActions=');
+const scopedActionEnd = app.indexOf(' const pages=',scopedActionStart);
 const requestStart = app.indexOf(' async function request(action,body={}){');
 const readStart = app.indexOf(' const frontdeskReadActions=');
 const requestEnd = app.indexOf(' function clearPrivateHistory(){', requestStart);
@@ -15,12 +17,12 @@ function harness() {
   const calls = [];
   const context = {
     config: { supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'public-a' },
-    business: 'shop-a', idToken: 'identity-a', AbortSignal,
+    business: 'shop-a', targetBusiness: null, idToken: 'identity-a', AbortSignal,
     fetch(url, init) {
       return new Promise((resolve, reject) => calls.push({ url, init, body: JSON.parse(init.body), resolve, reject }));
     },
   };
-  vm.runInNewContext(app.slice(readStart >= 0 && readStart < requestStart ? readStart : requestStart, requestEnd) +
+  vm.runInNewContext(app.slice(scopedActionStart,scopedActionEnd) + app.slice(readStart >= 0 && readStart < requestStart ? readStart : requestStart, requestEnd) +
     '\nthis.frontdeskRequest=request;this.reads=typeof pendingReads === "undefined" ? null : pendingReads;', context);
   const succeed = (index, data = {}) => calls[index].resolve({
     status: 200, ok: true, json: async () => ({ ok: true, data }),
@@ -105,4 +107,20 @@ test('AC-005: network-uncertain mutations are sent only once, never combined wit
   assert.equal(h.calls.length, 2);
   assert.ok(h.calls[1].init.signal, 'read keeps the original bounded deadline');
   h.succeed(1); await read;
+});
+
+
+test('adopted source cache and authorization do not mix target stores or bootstrap identity',async()=>{
+ const h=harness();
+ const origin=h.request('frontdesk.bookings');
+ h.context.targetBusiness='shop-b';
+ const target=h.request('frontdesk.bookings');
+ const deduped=h.request('frontdesk.bookings');
+ const identity=h.request('frontdesk.bootstrap');
+ h.context.targetBusiness='shop-c';
+ const other=h.request('frontdesk.bookings');
+ assert.deepEqual(h.calls.map(x=>[x.body.business,x.body.targetBusiness]),[
+  ['shop-a',undefined],['shop-a','shop-b'],['shop-a',undefined],['shop-a','shop-c'],
+ ]);
+ h.calls.forEach((_,i)=>h.succeed(i));await Promise.all([origin,target,deduped,identity,other]);
 });

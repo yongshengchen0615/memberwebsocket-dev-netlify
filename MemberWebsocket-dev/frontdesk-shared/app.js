@@ -215,6 +215,7 @@
   }
 
   function clearScope() {
+    closeSharedBookingEditor(true);
     scope?.controller.abort();
     scope = null;
     closeReview();
@@ -327,7 +328,7 @@
       (canRead(store) ? '。' : '，不開放查看或處理預約。');
     const active = { store, controller: new AbortController(), readSeq: 0, historySeq: 0,
       rejectionSettings: {}, writes: new Set(), verifyingNotification: false,
-      page: { index: 0, cursors: [null], next: null, loading: false } };
+      bookingView:'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
     scope = active;
     if (store.canNotify) {
       notificationPanel.hidden = false;
@@ -335,6 +336,7 @@
     }
     if (!canRead(store)) return;
     bookingPanel.hidden = false;
+    byId('sharedBookingView').value = active.bookingView;
     historyPanel.hidden = !store.canReject;
     byId('bookingHeading').textContent = store.name + '｜待處理預約';
     void loadBookings(active);
@@ -504,11 +506,11 @@
     active.rejectionSettings = result?.rejectionSettings || {};
     bookingList.replaceChildren();
     const bookings = (Array.isArray(result?.bookings) ? result.bookings : []).filter(booking =>
-      booking && uuid.test(booking.id || '') && booking.status === 'pending');
+      booking && uuid.test(booking.id || '') && booking.status === active.bookingView);
     const currentIds = new Set(bookings.map(booking => recordKey(active, booking.id)));
     // Only a complete single-page queue tells us a pending row is absent.
     // A different page must not discard a previous delivery's frozen request.
-    if (active.page.index === 0 && !active.page.next) {
+    if (active.bookingView === 'pending' && active.page.index === 0 && !active.page.next) {
       for (const key of pending.keys()) {
         if (key.startsWith(active.store.business + ':') && !currentIds.has(key) && !active.writes.has(key)) pending.delete(key);
       }
@@ -517,15 +519,15 @@
       const card = node('article'); card.className = 'shared-card booking-card';
       card.dataset.bookingId = booking.id;
       const head = node('div'); head.className = 'shared-card-heading';
-      const badge = node('span', booking.cancellationPending ? '取消待審核' : reviewKind(booking) === 'modification' ? '修改待確認' : '待確認');
-      badge.className = 'shared-badge'; badge.dataset.status = 'pending';
+      const badge = node('span', booking.cancellationPending ? '取消待審核' : booking.status === 'confirmed' ? '已確認' : reviewKind(booking) === 'modification' ? '修改待確認' : '待確認');
+      badge.className = 'shared-badge'; badge.dataset.status = booking.status;
       head.append(node('strong', bookingTime(booking)), badge);
       card.append(head, bookingContent(booking));
       if (booking.cancellationPending) card.append(node('p', '取消申請請交由商家管理員處理。'));
       else if (typeof booking.updatedAt === 'string' && booking.updatedAt) {
         const actions = node('div'); actions.className = 'booking-actions';
         const frozen = pending.get(recordKey(active, booking.id));
-        for (const status of ['confirmed', 'rejected']) {
+        for (const status of booking.status === 'pending' ? ['confirmed', 'rejected'] : []) {
           if (!mayWrite(active.store, status) || (frozen && (frozen.details.status !== status ||
               (frozen.action === 'shared-frontdesk.booking.reject-phone' && !active.store.canConfirm)))) continue;
           const button = node('button', frozen ? '重試相同操作' : reviewLabel(booking, status));
@@ -535,11 +537,102 @@
           button.addEventListener('click', () => openReview(active, booking, status, button));
           actions.append(button);
         }
+        if (!frozen && (booking.participants || []).length) {
+          const edit = node('button','修改預約'); edit.type='button'; edit.className='secondary';
+          edit.onclick=()=>void openSharedBookingEditor(active,booking,edit); actions.append(edit);
+        }
         if (actions.childElementCount) card.append(actions);
       }
       bookingList.append(card);
     }
-    message(byId('bookingStatus'), bookings.length ? '共 ' + bookings.length + ' 筆待處理預約。' : '目前沒有待處理的預約。');
+    const label=active.bookingView === 'pending' ? '待處理' : '已確認';
+    message(byId('bookingStatus'), bookings.length ? '共 ' + bookings.length + ' 筆'+label+'預約。' : '目前沒有'+label+'的預約。');
+  }
+
+  const bookingViewPicker=byId('sharedBookingView');
+  const sharedEditor=byId('sharedBookingEditor');
+  let editing=null;
+  const editAttempts=new Map();
+
+  bookingViewPicker?.addEventListener('change',()=>{
+    const active=scope;
+    if(!current(active)||!canRead(active.store))return;
+    active.bookingView=bookingViewPicker.value==='confirmed'?'confirmed':'pending';
+    active.page={index:0,cursors:[null],next:null,loading:false};
+    bookingList.replaceChildren();
+    void loadBookings(active);
+  });
+
+  function closeSharedBookingEditor(force=false){
+    const old=editing;
+    if(!force&&old?.saving)return;
+    editing=null;
+    if(sharedEditor?.open)sharedEditor.close();
+    sharedEditor?.replaceChildren();
+    if(!force&&old?.opener?.isConnected)old.opener.focus({preventScroll:true});
+  }
+
+  sharedEditor?.addEventListener('cancel',event=>{event.preventDefault();closeSharedBookingEditor();});
+
+  async function openSharedBookingEditor(active,booking,opener){
+    if(!current(active)||!sharedEditor||editing)return;
+    const state={active,opener,saving:false};editing=state;
+    const isCurrent=()=>editing===state&&current(active)&&sharedEditor.open;
+    const key=recordKey(active,booking.id);
+    const heading=node('header');heading.className='frontdesk-edit-heading';
+    const title=node('h2','修改預約');title.id='sharedBookingEditorTitle';title.tabIndex=-1;
+    heading.append(title,node('p',bookingTime(booking)));
+    const feedback=node('p','正在載入可選項目…');feedback.className='frontdesk-edit-feedback';feedback.setAttribute('role','status');
+    const close=node('button','關閉');close.type='button';close.onclick=()=>closeSharedBookingEditor();
+    sharedEditor.replaceChildren(heading,feedback,close);sharedEditor.showModal();
+    try{
+      const options=await request('shared-frontdesk.booking.edit.options',{active,details:{bookingId:booking.id}});
+      if(!isCurrent())return;
+      if(options?.bookingId!==booking.id||!options.updatedAt||!options.participants?.length)throw Error('無法確認預約資料，請重新整理。');
+      heading.append(node('p','只更改技師和服務，原日期、開始時間及預約狀態不變。'));
+      close.remove();feedback.textContent='儲存後會通知相關人員。';
+      const {form,readers,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeSharedBookingEditor});
+      const inputs=()=>form.querySelectorAll('fieldset');
+      const freeze=()=>{for(const input of inputs())input.disabled=true;save.textContent='重試相同操作';feedback.textContent='尚未確認儲存結果，請重試相同操作。';};
+      if(editAttempts.has(key))freeze();
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!isCurrent()||state.saving)return;
+        let body=editAttempts.get(key);
+        if(!body){
+          const participants=readers.map(read=>read());
+          if(participants.some(person=>!person.items.length)){feedback.textContent='每位預約人都要保留至少一項服務。';return;}
+          if(!window.confirm('確定儲存技師與服務項目的修改，並通知相關人員？'))return;
+          body={bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),participants};
+          editAttempts.set(key,body);
+        }
+        state.saving=true;
+        for(const input of inputs())input.disabled=true;
+        cancel.disabled=true;save.disabled=true;feedback.textContent='正在儲存修改…';
+        try{
+          const data=await request('shared-frontdesk.booking.edit.save',{active,details:body,write:true});
+          if(!isCurrent())return;
+          if(typeof data?.changed!=='boolean')throw asError('尚未確認儲存結果。',{uncertain:true});
+          editAttempts.delete(key);
+          state.saving=false;closeSharedBookingEditor();
+          void loadBookings(active,data.changed?'預約已修改，通知已排程。':'預約內容未變更，不會發送通知。');
+        }catch(error){
+          if(!isCurrent())return;
+          if(error.status===401||error.status===403){editAttempts.delete(key);handleScopeError(error,active,feedback);return;}
+          if(error.uncertain)freeze();
+          else{
+            editAttempts.delete(key);
+            for(const input of inputs())input.disabled=false;
+            feedback.textContent=error.code==='BOOKING_CONFLICT'?'預約已更新，請關閉並重新整理後再修改。':error.message;
+          }
+          save.disabled=error.code==='BOOKING_CONFLICT';cancel.disabled=false;
+        }finally{state.saving=false;}
+      };
+      sharedEditor.append(form);title.focus({preventScroll:true});
+    }catch(error){
+      if(!isCurrent())return;
+      handleScopeError(error,active,feedback);
+    }
   }
 
   function queueCursor(value) {
@@ -578,7 +671,7 @@
     page.loading = true;
     updateBookingPagination(active);
     try {
-      const data = await request('shared-frontdesk.bookings', { active, details: cursor ? { cursor } : {} });
+      const data = await request(active.bookingView === 'confirmed' ? 'shared-frontdesk.booking.edit.list' : 'shared-frontdesk.bookings', { active, details: cursor ? { cursor } : {} });
       if (current(active) && seq === active.readSeq) {
         page.index = index;
         page.cursors = [...page.cursors.slice(0, index), cursor || null];

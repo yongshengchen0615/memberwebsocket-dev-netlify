@@ -2,6 +2,11 @@
  'use strict';
  const params=new URLSearchParams(location.search),nested=new URLSearchParams((params.get('liff.state')||'').split('?').pop());
  const business=params.get('business')||nested.get('business'),bookingId=params.get('bookingId')||nested.get('bookingId');
+ const targetBusiness=params.get('targetBusiness')||nested.get('targetBusiness')||null;
+ const sourcePicker=document.getElementById('frontdeskSourceStore');
+ const sourceStoreRow=document.getElementById('frontdeskSourceStoreRow');
+ const scopedActions=new Set(['frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
+  'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.save']);
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
  let pageCursors=[null],nextCursor=null,bookingView='pending';
  const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
@@ -33,12 +38,13 @@
   target.searchParams.delete('liff.state');
   target.searchParams.set('business',business);
   if(bookingId)target.searchParams.set('bookingId',bookingId);
+  if(targetBusiness)target.searchParams.set('targetBusiness',targetBusiness);
   let nonce;
   try{
    const bytes=new Uint8Array(16);window.crypto.getRandomValues(bytes);
    nonce=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
    window.sessionStorage.setItem(LOGIN_KEY,JSON.stringify({
-    nonce,pathname:target.pathname,business,liffId,createdAt:Date.now()
+    nonce,pathname:target.pathname,business,liffId,targetBusiness,createdAt:Date.now()
    }));
   }catch{throw authError('AUTH_STORAGE_UNAVAILABLE','無法安全啟動 LINE 登入，請允許此網站使用工作階段儲存空間。');}
   target.searchParams.set(LOGIN_QUERY,nonce);
@@ -58,6 +64,7 @@
   const age=Date.now()-Number(record?.createdAt);
   if(!record||!/^[a-f0-9]{32}$/.test(record.nonce)||marker!==record.nonce
    ||record.pathname!==current.pathname||record.business!==business||record.liffId!==liffId
+   ||(record.targetBusiness??null)!==targetBusiness
    ||!Number.isFinite(age)||age<0||age>LOGIN_AGE_MS)
    throw authError('AUTH_REQUIRED','LINE 登入回跳已失效，請重新開啟商家櫃檯入口。');
   return true;
@@ -114,12 +121,12 @@
  }
  // Coalesce only overlapping authorized reads, never a completed response or
  // a write. The key includes every credential, tenant and query input.
- const frontdeskReadActions=new Set(['frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options']);
+ const frontdeskReadActions=new Set(['frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options']);
  const pendingReads=new Map();
  async function request(action,body={}){
   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
   const apiKey=config.supabasePublishableKey;
-  const payload=JSON.stringify({...body,action,business,idToken});
+  const payload=JSON.stringify({...body,action,business,idToken,...(targetBusiness&&scopedActions.has(action)?{targetBusiness}:{})});
   const read=frontdeskReadActions.has(action);
   const key=read?JSON.stringify([endpoint,apiKey,payload]):null;
   if(!read)pendingReads.clear();
@@ -150,7 +157,7 @@
   const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
+   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();if(sourceStoreRow)sourceStoreRow.hidden=true;showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -224,54 +231,7 @@
     throw Error('無法確認預約資料，請重新整理。');
    close.remove();feedback.textContent='儲存後會通知相關人員。';
    const hint=node('p','只更改技師和服務，原日期、開始時間及預約狀態不變。');heading.append(hint);
-   const form=node('form'), readers=[];
-   const fields=node('div');fields.className='frontdesk-edit-fields';
-   const services=Array.isArray(options.services)?options.services:[];
-   const serviceMap=new Map(services.map(item=>[item.id,item]));
-   const option=(select,value,label)=>{const x=node('option',label);x.value=value;select.append(x);};
-   const save=node('button','儲存修改');save.type='submit';save.className='frontdesk-primary';
-   const cancel=node('button','取消');cancel.type='button';cancel.onclick=()=>closeBookingEditor();
-   for(const p of options.participants){
-    const field=node('fieldset');field.className='frontdesk-edit-person';
-    field.append(node('legend','第 '+p.position+' 位預約'));
-    const techLabel=node('label','預約技師'),tech=node('select');
-    option(tech,'','現場安排');
-    for(const x of (options.technicians||[]))option(tech,x.id,x.name);
-    if(p.technicianId&&!Array.from(tech.options).some(x=>x.value===p.technicianId))
-     option(tech,p.technicianId,'原技師（請重新選擇）');
-    tech.value=p.technicianId||'';techLabel.append(tech);field.append(techLabel);
-    const items=node('div');items.className='frontdesk-edit-items';
-    const serviceLabel=node('label','加入服務項目'),catalog=node('select');
-    option(catalog,'','選擇項目');
-    for(const item of services.filter(x=>x.active===true))
-     option(catalog,item.id,[item.type,item.name,item.durationMinutes&&item.durationMinutes+' 分'].filter(Boolean).join('・'));
-    serviceLabel.append(catalog);
-    const add=node('button','加入');add.type='button';
-    const addRow=node('div');addRow.className='frontdesk-edit-add';
-    addRow.append(serviceLabel,add);field.append(items,addRow);
-    const chosen=new Map();
-    function addItem(id,count,title){
-     if(chosen.has(id))return;
-     const item=serviceMap.get(id),name=item?.name||title||'原服務項目';
-     const row=node('div');row.className='frontdesk-edit-item';
-     const label=node('label',name),quantity=node('select');
-     quantity.setAttribute('aria-label',name+'數量');
-     option(quantity,'1','1 份');option(quantity,'2','2 份');quantity.value=String(count);
-     if(item?.active!==true)quantity.disabled=true;
-     label.append(quantity);
-     const remove=node('button','移除');remove.type='button';remove.setAttribute('aria-label','移除 '+name);
-     remove.onclick=()=>{chosen.delete(id);row.remove();catalog.focus();};
-     row.append(label,remove);items.append(row);chosen.set(id,{quantity});
-    }
-    for(const item of p.items||[])addItem(item.serviceId,item.quantity,item.title);
-    add.onclick=()=>{if(catalog.value){addItem(catalog.value,1);catalog.value='';catalog.focus();}};
-    readers.push(()=>({position:p.position,technicianId:tech.value||null,
-     items:[...chosen].map(([serviceId,x])=>({serviceId,quantity:Number(x.quantity.value)}))}));
-    fields.append(field);
-   }
-   const controls=node('div');controls.className='frontdesk-edit-actions';controls.append(cancel,save);
-   const footer=node('footer');footer.className='frontdesk-edit-footer';footer.append(feedback,controls);
-   form.append(fields,footer);
+   const {form,readers,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor});
    form.onsubmit=async event=>{
     event.preventDefault();
     if(busy||token!==idToken||editVersion!==editEpoch)return;
@@ -810,10 +770,48 @@
   };
   account.append(b);
  }
+ function openSourceStore(slug){
+  const url=new URL(location.href);
+  url.searchParams.delete('liff.state');url.searchParams.delete('bookingId');
+  url.searchParams.set('business',business);
+  if(slug)url.searchParams.set('targetBusiness',slug);else url.searchParams.delete('targetBusiness');
+  location.assign(url);
+ }
+ async function loadSourceStores(stale,initialStores){
+  if(!sourcePicker||!sourceStoreRow)return '';
+  sourceStoreRow.hidden=true;
+  let stores=[];
+  try{
+   if(Array.isArray(initialStores)||targetBusiness){
+    const data=Array.isArray(initialStores)?{stores:initialStores}:await request('frontdesk.source.stores');
+    if(stale())return '';
+    stores=Array.isArray(data?.stores)?data.stores:[];
+    sourcePicker.replaceChildren();
+    const own=node('option','本店');own.value='';sourcePicker.append(own);
+    for(const store of stores){
+     if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(store?.business||''))continue;
+     const option=node('option',String(store.name||store.business));option.value=store.business;sourcePicker.append(option);
+    }
+    sourcePicker.dataset.checked='1';
+   }
+  }catch(error){
+   if(targetBusiness)throw error;
+  }
+  if(stale())return '';
+  const picked=[...sourcePicker.options].find(x=>x.value===targetBusiness);
+  if(targetBusiness&&!picked)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
+  sourcePicker.value=targetBusiness||'';sourceStoreRow.hidden=sourcePicker.options.length<2;
+  return picked?.textContent||'';
+ }
+ sourcePicker?.addEventListener('change',()=>{
+  const before=targetBusiness||'';
+  if(busy||pending.size||editAttempt){sourcePicker.value=before;return;}
+  if(sourcePicker.value!==before)openSourceStore(sourcePicker.value);
+ });
  async function load({expectedSyncGeneration,syncLineName=false}={}){
   const generation=++epoch;
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
-  const data=await request('frontdesk.bootstrap',{syncLineName});if(stale())return false;
+  const data=await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
   if(data.notificationRoute)frontdeskPolicy={...frontdeskPolicy,...data.notificationRoute};
   account.replaceChildren();list.replaceChildren();showBookingToolbar(false);
   const history=document.getElementById('frontdeskConflictHistory');
@@ -909,6 +907,7 @@
    account.append(node('p','通知接收設定由商家管理員管理。'));
   }
   if(person.permissionMode==='review'){
+   const storeName=await loadSourceStores(stale,data.sharedStores);if(stale())return false;
    showBookingToolbar(true);
    if(history)history.hidden=false;
    const cursor=pageCursors.at(-1);
@@ -916,7 +915,7 @@
    renderBookingPage(result);
    if(bookingId&&!historyLoaded){historyLoaded=true;void loadConflictHistory();}
     startSync();
-   status.textContent='審核已通過，可處理目前商家的預約。';
+   status.textContent=storeName?'共用櫃檯｜正在處理 '+storeName+' 的預約。':'審核已通過，可處理目前商家的預約。';
   }else{
    account.append(node('p','管理員已核准「僅接收預約訊息」，不會顯示會員資料與預約操作。'));
    status.textContent=noticeEnabled?'審核已通過，已開通 LINE 預約通知權限。':'已核准櫃檯資格，目前暫停 LINE 預約通知。';
@@ -925,7 +924,7 @@
  }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;closeBookingEditor(true);idToken=null;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   stopSync();epoch++;closeBookingEditor(true);idToken=null;if(sourcePicker)delete sourcePicker.dataset.checked;if(sourceStoreRow)sourceStoreRow.hidden=true;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');

@@ -316,6 +316,13 @@ test('shared operations notices: same-subject proof, route rotation, current lea
    '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql',
    '20261204184000_merchant_share_frontdesk_oa.sql','20261204184200_frontdesk_shared_legacy_fallback_guard.sql',
    '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql','20261205103000_merchant_shared_frontdesk_source.sql','20261205152700_frontdesk_operator_shared_source_choice.sql'])await h.db.exec(migration(name));
+  // The same previously-deployed edit lease patch selects the exact event key.
+  // Only the pending path is exercised by this fixture.
+  const claimSource=(await h.db.query(`select pg_get_functiondef('public.platform_shared_frontdesk_notice_delivery(uuid,uuid,integer)'::regprocedure) def`)).rows[0].def;
+  await h.db.exec(claimSource.replace(';j record;v record;',';j record;v record;v_edit boolean;')
+   .replace('select booking_id,recipient,created_at,message_text from','select booking_id,recipient,created_at,message_text,event_key from')
+   .replace(' if j.booking_id is null',' if j.event_key is null or j.booking_id is null'));
+  await h.db.exec(migration('20261205161200_shared_frontdesk_review_notice_parity.sql'));
   for(const [t,channel] of [[a,loginA],[b,loginB]]){
    await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
     module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',
@@ -361,7 +368,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal(claimed?.attempt_count,1);
   const result=await claim(id);
   assert.equal(result.error,null);
-  assert.deepEqual(result.data,{recipientId:staff,liffId:sharedLogin+'-shared',business:a.slug,mode:'custom',envelope,credentialTenantId:null});
+  assert.deepEqual(result.data,{recipientId:staff,liffId:sharedLogin+'-shared',business:a.slug,mode:'custom',envelope,credentialTenantId:null,reviewMessage:null});
   assert.equal((await claim(id,b)).data,null);
   assert.equal((await claim(id,a,2)).data,null);
   await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
@@ -488,6 +495,17 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal(bDelivery.data.bookingBusinessName,b.name);
   assert.equal(bDelivery.data.business,a.slug);
   assert.doesNotMatch(JSON.stringify(bDelivery.data),/Private B|bookingId|memberId/);
+  assert.equal(bDelivery.data.reviewTargetBusiness,null,'notify-only source staff do not receive B booking data');
+  await h.db.query("update platform_private.frontdesk_staff set permission_mode='review',updated_at=clock_timestamp(),reviewed_at=clock_timestamp() where id=$1",[localStaff]);
+  const richId=await bookB(9),richJob=(await queuedB(richId))[0];
+  await h.db.query(`update ${z}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[richJob.id]);
+  const rich=await claim(richJob.id,b);
+  assert.equal(rich.error,null);
+  assert.equal(rich.data.reviewTargetBusiness,b.slug);
+  const original=(await h.db.query(`select message_text from ${z}.notice_outbox where booking_id=$1 and channel='frontdesk'`,[richId])).rows[0].message_text;
+  assert.equal(rich.data.reviewMessage,original,'same booking, same event, identical local LINE content');
+  await h.db.query("update platform_private.frontdesk_staff set permission_mode='notify_only',updated_at=clock_timestamp() where id=$1",[localStaff]);
+  assert.equal((await claim(richJob.id,b)).data,null,'review downgrade invalidates a queued rich card');
   assert.equal((await claim(bJobs[0].id,a)).data,null,'B booking never belongs to A');
   const skipped=[{recipient:retainedB,status:'skipped',last_error:'MERCHANT_SHARED_FRONTDESK_ROUTED'}];
   assert.deepEqual(await localQueue(bId),skipped,'the original local outbox is permanently suppressed at enqueue');

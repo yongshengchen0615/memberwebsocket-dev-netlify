@@ -25,6 +25,7 @@ export type Job = {
   frontdeskCanReview?: boolean;
   sharedFrontdeskPortal?: boolean;
   frontdeskUri?: string;
+  frontdeskTargetBusiness?: string;
   frontdeskDirectCancellation?: boolean;
   redactFriendPhone?: boolean;
 };
@@ -753,9 +754,11 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     const merchant = entry.searchParams.get('business');
     const pendingReview = ['預約', '預約申請', '修改預約'].includes(displayTitle);
     if (job.sharedFrontdeskPortal === true && merchant) {
-      entry.search = new URLSearchParams({business:merchant}).toString();
+      const targetBusiness = job.frontdeskTargetBusiness;
+      const target = typeof targetBusiness === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness) && targetBusiness.length<=40;
+      entry.search = new URLSearchParams({business:merchant,...(target ? {targetBusiness} : {})}).toString();
       entry.hash = '';
-      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'開啟共用櫃檯',uri:entry.toString()}});
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:target?'查看所有待審核預約':'開啟共用櫃檯',uri:entry.toString()}});
     } else if (pendingReview && merchant) {
       // Reuse the trusted LIFF and merchant from delivery authorization, but
       // discard the per-booking filter and any other state from the button.

@@ -149,3 +149,37 @@ test('merchant-source notice names only the originating store and links to the s
  assert.equal(result.frontdeskUri,'https://liff.line.me/'+channel+'-local?business=source-a');
  assert.doesNotMatch(result.frontdeskUri,/bookingId|contact/);
 });
+
+test('the shared booking editor uses the same normalized save wire contract',async()=>{
+ const {handler,calls}=setup(async(name,args)=>{
+  if(name==='platform_dispatch_booking')return {data:true};
+  assert.equal(name,'platform_shared_frontdesk_request');
+  assert.equal(args.p_action,'booking.edit.save');
+  assert.equal(args.p_slug,'shop-b');
+  assert.deepEqual(args.p_body.participants,[{position:1,technicianId:null,items:[{serviceId:booking,quantity:2}]}]);
+  return {data:{changed:true,dispatchTenantId:tenant}};
+ });
+ const body={business:'shop-b',idToken:'verified-fixture',bookingId:booking,requestId:tenant,
+  expectedUpdatedAt:new Date(issued).toISOString(),
+  participants:[{position:1,technicianId:null,items:[{serviceId:booking,quantity:2}],actor:'untrusted'}]};
+ const good=await handler(request('shared-frontdesk.booking.edit.save',body));
+ assert.equal(good.status,200);
+ assert.deepEqual((await good.json()).data,{changed:true});
+ assert.equal(calls.filter(x=>x.name==='platform_dispatch_booking').length,1);
+ const bad=await handler(request('shared-frontdesk.booking.edit.save',{...body,participants:[...body.participants,...body.participants]}));
+ assert.equal(bad.status,400,'duplicate participants rejected before dispatch');
+});
+
+test('a reviewed source card carries the exact local text, without granting a notify-only deep link',async()=>{
+ const {sharedFrontdeskOperationsNotice}=await import('../supabase/functions/booking-line-notifications/shared-frontdesk-notice.mjs');
+ const route={liffId:'32101-source',business:'shop-a',recipientId:user,bookingBusinessName:'B',
+  reviewMessage:'【修改預約】\n預約日期：2099-01-01\n預約技師：測試',
+  reviewTargetBusiness:'shop-b'};
+ const job={id:tenant,recipient:user,event_key:'x',attempt_count:1};
+ const reviewed=sharedFrontdeskOperationsNotice(job,route);
+ assert.equal(reviewed.message_text,route.reviewMessage);
+ assert.equal(reviewed.frontdeskTargetBusiness,'shop-b');
+ const generic=sharedFrontdeskOperationsNotice(job,{...route,reviewMessage:null,reviewTargetBusiness:null});
+ assert.equal(generic.frontdeskTargetBusiness,undefined);
+ assert.doesNotMatch(generic.message_text,/2099|預約技師/);
+});

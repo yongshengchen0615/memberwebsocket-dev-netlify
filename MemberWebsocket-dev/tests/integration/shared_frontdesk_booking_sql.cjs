@@ -162,6 +162,49 @@ test('shared switched store: validated consent, own pending queue, independently
   const sent=(await toTenant(a,"select channel,count(*)::int n from SHOP.notice_outbox where booking_id=$1 and event_key like 'frontdesk.confirmed:%' and recipient=$2 group by channel",[x.id,merchantAdmin])).rows;
   assert.ok(sent.some(row=>row.channel==='admin'&&row.n===1),JSON.stringify(sent));
 
+  // Exercise the adopted-source wrapper against the same real pending data and
+  // reviewed transaction. Only the separate edit engine and the already-tested
+  // merchant-source selection persistence are fixture seams in this scenario.
+  await h.db.exec(`
+   create table platform_private.merchant_frontdesk_shared_source(singleton boolean primary key,tenant_id uuid,version int);
+   create table platform_private.merchant_frontdesk_shared_choices(tenant_id uuid primary key,source_version int);
+   create function platform_private.merchant_frontdesk_shared_active(t platform_private.tenants)
+    returns jsonb language sql as $$select jsonb_build_object('sourceVersion',source_version)
+     from platform_private.merchant_frontdesk_shared_choices where tenant_id=t.id$$;
+   create function public.platform_frontdesk_booking_edit(
+    p_tenant_id uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_action text,p_body jsonb
+   ) returns jsonb language plpgsql as $$begin
+    perform public.platform_frontdesk_request(p_tenant_id,p_actor,p_channel_id,p_issued_at,'sync.status','{}');
+    return jsonb_build_object('changed',false);
+   end$$;
+  `);
+  for(const name of ['20261205161000_shared_frontdesk_booking_edit_parity.sql','20261205161100_merchant_source_frontdesk_operations.sql'])await h.db.exec(sql(name));
+  const sourceStaff=user('a'),sourceLogin='2010900010';
+  await h.db.query(`update platform_private.tenants set module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',jsonb_build_object('enabled',true,'loginChannelId',$2::text))) where id=$1`,[a.id,sourceLogin]);
+  await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status,permission_mode)
+   values($1,$2,$3,'Source reviewer',clock_timestamp(),'approved','review')`,[a.id,sourceLogin,sourceStaff]);
+  await h.db.query('insert into platform_private.merchant_frontdesk_shared_source values (true,$1,1)',[a.id]);
+  const adopted=(p_action,p_body={},error,p_slug=b.slug)=>rpc('platform_merchant_source_frontdesk_request',{
+   p_source:a.id,p_actor:sourceStaff,p_channel_id:sourceLogin,p_issued_at:iat(),p_slug,p_action,p_body
+  },error);
+  await adopted('bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+  await h.db.query('insert into platform_private.merchant_frontdesk_shared_choices values($1,1)',[b.id]);
+  assert.deepEqual((await adopted('bookings',{date:day})).bookings.map(x=>x.id),[foreign.id]);
+  assert.deepEqual((await adopted('bookings',{bookingId:x.id})).bookings,[]);
+  assert.equal((await adopted('booking.edit.options',{bookingId:foreign.id})).changed,false);
+  const confirmedFromSource=await booking(b,plus(10),'13:00','13:30');
+  const sourceDone=await adopted('booking.update',body(confirmedFromSource,'confirmed'));
+  assert.equal(sourceDone.booking.status,'confirmed');
+  assert.equal(sourceDone.dispatchTenantId,b.id);
+  const refusedFromSource=await booking(b,plus(11),'14:00','14:30');
+  const sourceRejected=await adopted('booking.update',{...body(refusedFromSource,'rejected'),rejectionReason:'technician_leave'});
+  assert.equal(sourceRejected.booking.status,'rejected');
+  await h.db.query("update platform_private.frontdesk_staff set permission_mode='notify_only' where tenant_id=$1 and line_user_id=$2",[a.id,sourceStaff]);
+  await adopted('bookings',{},'FRONTDESK_REVIEW_REQUIRED');
+  await h.db.query("update platform_private.frontdesk_staff set permission_mode='review' where tenant_id=$1 and line_user_id=$2",[a.id,sourceStaff]);
+  await h.db.query('delete from platform_private.merchant_frontdesk_shared_choices where tenant_id=$1',[b.id]);
+  await adopted('bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
+
   const preset=(await root('get')).rejectionPolicy;
   preset.reasons.find(r=>r.id==='technician_leave').label='共用櫃檯的普通拒絕';
   await mutate('rejection-policy.save',{rejectionPolicy:preset});
