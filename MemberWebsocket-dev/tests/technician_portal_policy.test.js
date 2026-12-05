@@ -199,6 +199,7 @@ test('TECH-008 merchant availability accepts only the intended roster fields and
 
 test('TECH-009 existing technician review pushes use standard Flex cards without widening delivery',async()=>{
  const {technicianAdmin,sealCredentials,technicianCredentialScope}=await imports();
+ const {renderTechnicianReviewNotice}=await import('../supabase/functions/_shared/technician-review-notice.ts');
  const envelope=await sealCredentials(technicianCredentialScope(tenantId),{channelAccessToken:token},key);
  let sent;
  const recipient='U'+'b'.repeat(32);
@@ -207,8 +208,8 @@ test('TECH-009 existing technician review pushes use standard Flex cards without
   ['rejected','技師申請未通過','你的技師申請未通過。如有疑問，請聯絡此商家。','#A85543'],
  ]) {
   sent=null;
-  const result=await technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),
-   encryptionKey:()=>key,body:{action:'platform.technician.review',applicationId:techId,expectedVersion:2,status,
+  const result=await technicianAdmin({tenant:{...tenant,name:'合成商家',siteTitle:'合成店名'},actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),
+   renderTechnicianReviewNotice,encryptionKey:()=>key,body:{action:'platform.technician.review',applicationId:techId,expectedVersion:2,status,
     ...(status==='approved'?{requestId:techId,roster:{name:'已核准技師',gender:'unspecified',sortOrder:1,allowedServiceIds:[vacationId]}}:{})},
    db:{rpc:async(name,args)=>{
     if(name==='platform_technician_credentials') {
@@ -234,6 +235,7 @@ test('TECH-009 existing technician review pushes use standard Flex cards without
   assert.equal(card.contents.header.backgroundColor,accent);
   assert.ok(card.contents.header.contents.some(x=>x.text===title));
   assert.match(JSON.stringify(card.contents.body),new RegExp(message));
+  assert.match(JSON.stringify(card),/合成店名 會員系統/);
   assert.doesNotMatch(JSON.stringify(card),/do not send|https:\/\/|fixture-credential|已核准技師/);
  }
 });
