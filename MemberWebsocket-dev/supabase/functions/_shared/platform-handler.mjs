@@ -1,6 +1,6 @@
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
-import { FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
+import { CLIENT_VERSION_SURFACES, FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
 import { normalizeEntitlements } from './platform-entitlements.mjs';
 import { payloadHash, sealCredentials, openCredentials } from './platform-crypto.mjs';
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
@@ -122,7 +122,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!tenant.capabilities.dataPlaneVerified)throw new PlatformError(403,'TENANT_SUSPENDED','此商家尚未開放或已停用。');
         const module=body.feature && tenant.features[body.feature]===true?tenant.moduleLine?.[body.feature]:null;
         if(body.feature!==undefined && (!Object.hasOwn(FEATURES,body.feature)||tenant.features[body.feature]!==true))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放。');
-        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,features:tenant.features,entitlements:tenant.entitlements,
+        return json({ok:true,data:{business:tenant.slug,name:tenant.name,siteTitle:tenant.siteTitle,clientVersionVisibility:tenant.clientVersionVisibility,features:tenant.features,entitlements:tenant.entitlements,
           line:body.feature && featureLineReady(body.feature,{...tenant.line,...module?.line})?{...tenant.line,...module?.line}:tenant.onboarding.configurationComplete?tenant.line:{adminChannelId:tenant.line?.adminChannelId||'',adminLiffId:tenant.line?.adminLiffId||''}}});
       }
       // Anonymous recipient proof carries a five-minute, server-hashed
@@ -328,7 +328,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const tenant=publicTenant(row);
         if(settings.owner&&settings.permissions.memberLineSettings===true)return tenant;
         const limited={id:tenant.id,name:tenant.name,slug:tenant.slug,status:tenant.status,expired:tenant.expired,
-          version:tenant.version,...(settings.permissions.clientPageTitle===true?{siteTitle:tenant.siteTitle}:{})};
+          version:tenant.version,...(settings.permissions.clientPageTitle===true?{
+            siteTitle:tenant.siteTitle,clientVersionVisibility:tenant.clientVersionVisibility,
+            ...(tenant.clientVersionVisibility?{clientVersionFeatures:CLIENT_VERSION_SURFACES.filter(feature=>tenant.features?.[feature]===true)}:{}),
+          }:{})};
         if(settings.permissions.memberLineSettings!==true)return limited;
         const memberLine=line=>{
           const {adminChannelId,adminLiffId,...member}=line||{};
@@ -587,16 +590,22 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           || typeof body.title !== 'string' || Array.from(body.title.trim()).length > 60
           || /[\u0000-\u001f\u007f]/.test(body.title))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','網頁抬頭限 60 字，且不可包含控制字元。');
+        const visibility=body.versionVisibility;
+        if (visibility!==undefined && (!visibility || typeof visibility!=='object' || Array.isArray(visibility) ||
+          Object.keys(visibility).length<1 || Object.keys(visibility).length>CLIENT_VERSION_SURFACES.length ||
+          Object.entries(visibility).some(([key,value])=>!CLIENT_VERSION_SURFACES.includes(key)||typeof value!=='boolean')))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請為已開放的用戶端選擇是否顯示版本號。');
         const workspace=await settingWorkspace('clientPageTitle'),current=workspace.tenant;
         if (!current || workspace.application?.status !== 'approved' || current.status !== 'active' || current.expired)
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','目前無法修改此商家的網頁抬頭。');
         const title=body.title.trim() || null;
-        const hash=await payloadHash({expectedVersion:body.expectedVersion,title});
+        const hash=await payloadHash({expectedVersion:body.expectedVersion,title,...(visibility?{visibility}:{})});
         if (!workspace.application?.qualificationId)
           throw new PlatformError(403,'PLATFORM_QUALIFICATION_REQUIRED','請使用已核准的商家管理員入口。');
-        const result=await db.rpc('platform_save_title_for_merchant',{
+        const result=await db.rpc(visibility?'platform_save_client_display_for_merchant':'platform_save_title_for_merchant',{
           p_actor:actor,p_tenant_id:current.id,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
           p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_payload_hash:hash,p_title:title,
+          ...(visibility?{p_visibility:visibility}:{}),
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});

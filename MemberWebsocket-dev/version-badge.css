@@ -29,3 +29,11 @@ html body > .site-build-version {
 @media print {
   html body > .site-build-version { display: none; }
 }
+
+
+/* Merchant display preferences are applied from the existing public config.
+   Keep the build identity in the DOM for release verification. */
+html[data-site-build-visibility="pending"] body > .site-build-version,
+html[data-site-build-visibility="hidden"] body > .site-build-version {
+  display: none;
+}
