@@ -16,6 +16,8 @@
     primaryTechnicianId: '',
     requirePrimaryTechnician: true,
     technicians: [],
+    catalogReady: false,
+    primaryServiceFilterKey: '',
     participantTechnicians: [],
     participantGenders: [],
     memberProfileGender: '',
@@ -85,7 +87,8 @@
         assertScope?.();
         state.bookingGroups = new Map(Object.entries(legacyGroup.bookingGroups || {}));
       }
-      ensureParticipantCount(true);
+      ensureParticipantCount(!state.catalogReady);
+      state.catalogReady = true;
       base.settings = {
         ...(base.settings || {}),
         maxPartySize: state.maxPartySize,
@@ -406,6 +409,12 @@
     updateCardSummaries();
     updateSelectionSummary();
     window.MemberFriends?.syncBookingVisibility?.();
+    const primary = technicianById(state.participantTechnicians[0]);
+    const filterKey = JSON.stringify([primary?.technicianId || '', primary?.allowedServiceIds ?? null]);
+    if (filterKey !== state.primaryServiceFilterKey) {
+      state.primaryServiceFilterKey = filterKey;
+      window.dispatchEvent(new Event('booking:primary-service-filter-changed'));
+    }
   }
 
   function scrollToParticipantStart(index) {
@@ -512,10 +521,15 @@
     return state.participantGenders[index] === 'female' && hasFemaleGenderRule(index);
   }
 
+  function technicianOffersService(technician, serviceId) {
+    // Null/missing means unrestricted; an explicit empty list means none.
+    return !Array.isArray(technician?.allowedServiceIds) || technician.allowedServiceIds.includes(serviceId);
+  }
+
   function technicianEligibleForParticipant(index, technician) {
     if (!technician?.isActive) return false;
     const services = participantServices(index);
-    if (Array.isArray(technician.allowedServiceIds) && services.some((svc) => !technician.allowedServiceIds.includes(svc.serviceId))) return false;
+    if (services.some((svc) => !technicianOffersService(technician, svc.serviceId))) return false;
     if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female') return false;
     return true;
   }
@@ -599,9 +613,10 @@
     const choices = document.createElement('div');
     choices.className = 'service-picker';
 
-    const availableServices = state.services.filter((service) => (
-      !selections.some((selection) => selection.serviceId === service.serviceId)
-    ));
+    const technician = technicianById(state.participantTechnicians[index]);
+    const eligibleServices = state.services.filter((service) => technicianOffersService(technician, service.serviceId));
+    const selectedIds = new Set(selections.map((selection) => selection.serviceId));
+    const availableServices = eligibleServices.filter((service) => !selectedIds.has(service.serviceId));
     if (availableServices.length) {
       appendServiceCategoryGroups(
         choices,
@@ -611,16 +626,17 @@
         'service-picker',
         true,
       );
-    } else if (state.services.length) {
+    } else if (eligibleServices.length) {
       choices.appendChild(createCompactEmptyState('可選項目已全部加入目前選擇'));
     }
 
     window.BookingServiceCategoryPicker?.enhance(choices, index);
 
     const pickerEmpty = document.createElement('div');
-    pickerEmpty.className = `empty-state compact${state.services.length ? ' hidden' : ''}`;
+    pickerEmpty.className = `empty-state compact${eligibleServices.length ? ' hidden' : ''}`;
     const pickerEmptyText = document.createElement('strong');
-    pickerEmptyText.textContent = '目前沒有開放的預約項目';
+    pickerEmptyText.textContent = technician && state.services.length
+      ? '此技師目前沒有可預約的項目' : '目前沒有開放的預約項目';
     pickerEmpty.appendChild(pickerEmptyText);
     picker.append(pickerLegend, pickerHint, choices, pickerEmpty);
 
@@ -735,6 +751,7 @@
     addButton.textContent = '增加';
     addButton.setAttribute('aria-label', `${participantLabel(index)}增加 ${service.title}`);
     addButton.addEventListener('click', (event) => {
+      if (!technicianOffersService(technicianById(state.participantTechnicians[index]), service.serviceId)) return;
       if (!confirmExtraServiceSelection(service, selections)) return;
       const restoreFocus = event.detail === 0 && document.activeElement === addButton;
       clearParticipantFormMessage();
@@ -1282,6 +1299,8 @@
     renderBookingHistoryCard,
     renderControls: renderGroupControls,
     partySize: () => state.partySize,
+    primaryTechnicianSelected: () => Boolean(state.participantTechnicians[0]),
+    primaryTechnicianOffers: (serviceId) => technicianOffersService(technicianById(state.participantTechnicians[0]), serviceId),
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     primaryMemberNote: () => String(state.participantNotes[0] || '').trim(),
   });

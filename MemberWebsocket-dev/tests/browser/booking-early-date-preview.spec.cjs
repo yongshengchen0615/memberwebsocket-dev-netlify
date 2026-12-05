@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false,technicianFilter=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
@@ -70,7 +70,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     }else{
      data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[],cancellationMode:'approval'};
      if(lazyHistory&&input.view==='date-first')data.historyMode='by-date';
-     if(slotStreaming) data.services=[
+     if(slotStreaming||technicianFilter) data.services=[
       {serviceId:'80000000-0000-4000-8000-000000000001',title:'腳底服務',description:'__TYPE__:腳底',durationMinutes:30,priceAmount:600},
       {serviceId:'80000000-0000-4000-8000-000000000002',title:'指壓服務',description:'__TYPE__:身體',durationMinutes:30,priceAmount:600}
      ];
@@ -79,6 +79,15 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(input.action==='user.member.bootstrap')data={profile};
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
+  if(technicianFilter&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
+   settings:{maxPartySize:2,requirePrimaryTechnician:true,primaryTechnicianId:'tech-foot'},
+   technicians:[
+    {technicianId:'tech-foot',name:'腳底技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000001']},
+    {technicianId:'tech-body',name:'指壓技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000002']},
+    {technicianId:'tech-all',name:'全項目技師',isActive:true,allowedServiceIds:null},
+    {technicianId:'tech-none',name:'未設定項目技師',isActive:true,allowedServiceIds:[]}
+   ],
+  };
   if(input.action==='user.booking.group.bootstrap' && input.view==='day-history')data={
    historyDate:input.bookingDate,
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
@@ -345,4 +354,48 @@ test('AC-SNAPSHOT-LINK: explicit receipt notification requests and renders only 
     expect(h.requests.filter(x=>x.action==='user.booking.receipt.list').map(r=>[r.receiptScope,r.receiptId]))
       .toEqual([['linked-snapshot',target]]);
   }finally{h.hold.release();}
+});
+
+test('指定技師後只顯示該位預約人可選的項目，切回現場安排恢復完整目錄',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{technicianFilter:true});
+ try {
+  h.hold.release();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#bookingOptionsLoading')).toBeHidden();
+  const first=page.locator('.participant-card[data-participant-index="0"]');
+  const picker=first.locator('#servicePicker');
+  const tech=first.locator('.participant-technician-field select');
+  const categories=list=>list.locator('.service-category-trigger');
+  await expect(tech).toHaveValue('tech-foot');
+  await expect(categories(picker)).toHaveText([/腳底/]);
+  await tech.selectOption('tech-body');
+  await expect(categories(picker)).toHaveText([/身體/]);
+  await tech.selectOption('tech-none');
+  await expect(categories(picker)).toHaveCount(0);
+  await expect(first.getByText('此技師目前沒有可預約的項目')).toBeVisible();
+  await tech.selectOption('tech-all');
+  await expect(categories(picker)).toHaveCount(2);
+  await tech.selectOption('');
+  await expect(categories(picker)).toHaveCount(2);
+  await tech.selectOption('tech-foot');
+  await categories(picker).click();
+  await picker.getByRole('button',{name:'增加 腳底服務'}).click();
+  await expect(tech.locator('option[value="tech-body"]')).toHaveCount(0);
+  await page.getByRole('button',{name:'增加第二位預約人'}).click();
+  const second=page.locator('.participant-card[data-participant-index="1"]');
+  const extra=second.locator('.service-picker-fieldset .service-picker').first();
+  const secondTech=second.locator('.participant-technician-field select');
+  await expect(categories(extra)).toHaveCount(2);
+  await secondTech.selectOption('tech-body');
+  await expect(categories(extra)).toHaveText([/身體/]);
+  await categories(extra).click();
+  await second.getByRole('button',{name:/增加 指壓服務/}).click();
+  await expect(second.locator('.selected-service-item')).toContainText('指壓服務');
+  await first.locator(':scope > summary').click();
+  await expect(tech).toHaveValue('tech-foot');
+  await expect(first.locator('.selected-service-item')).toContainText('腳底服務');
+  await expect(picker).not.toContainText('指壓服務');
+ }finally{h.hold.release();}
 });
