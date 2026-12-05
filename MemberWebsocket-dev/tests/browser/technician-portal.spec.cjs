@@ -608,3 +608,22 @@ test('admin-managed holidays are labelled, visually distinct and read-only for t
     expect.objectContaining({addDates:[],removeDates:['2026-12-06']}),
   ]);
 });
+
+test('large text fits the technician schedule and an actual schedule control remains usable',async({page})=>{
+ const fixture=await mockPortal(page,{width:320});
+ fixture.application={status:'approved',linked:true,displayName:'大型文字的測試技師名稱'};
+ await page.goto(origin+'/technician/?business=shop-a');
+ await expect(page.getByLabel('開始時間')).toHaveValue('09:00');
+ await page.evaluate(()=>document.documentElement.style.fontSize='200%');
+ const save=page.getByRole('button',{name:'儲存工作時間'});
+ await expect(save).toBeVisible();
+ expect(await save.evaluate(b=>{
+  const box=b.getBoundingClientRect();
+  return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth+1
+   &&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1;
+ })).toBe(true);
+ await page.getByLabel('結束時間').fill('20:00');
+ await save.click();
+ await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
+ expect(fixture.schedule.workEndTime).toBe('20:00');
+});

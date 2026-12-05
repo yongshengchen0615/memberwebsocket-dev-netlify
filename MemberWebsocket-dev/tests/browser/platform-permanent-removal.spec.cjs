@@ -72,3 +72,31 @@ test('purging one merchant operator leaves the same person in the other merchant
  await expect(panel.getByText('同一位管理員')).toBeVisible();
  expect(calls.filter(c=>c.action==='platform.root.merchant-operator.purge').map(c=>c.tenantId)).toEqual([tenantId[0]]);
 });
+
+for(const width of [320,390,1280])test(`merchant card actions reflow at ${width}px with doubled text and preserve the removal guard`,async({page})=>{
+ await page.setViewportSize({width,height:720});
+ const calls=await setup(page);
+ const card=page.locator('#tenantList .tenant-card').first();
+ await card.evaluate(el=>{
+  const pending=el.querySelector('[data-merchant-operator-pending]');
+  pending.hidden=false;pending.textContent='待審核 12';
+  for(const node of el.querySelectorAll('h3,p,button,span,strong'))node.dataset.normalSize=getComputedStyle(node).fontSize;
+  for(const node of el.querySelectorAll('[data-normal-size]'))node.style.fontSize=(2*parseFloat(node.dataset.normalSize))+'px';
+ });
+ const routine=card.getByRole('group',{name:'商家設定'});
+ const lifecycle=card.getByRole('group',{name:'商家狀態與移除'});
+ await expect(routine.getByRole('button')).toHaveCount(4);
+ await expect(lifecycle.getByRole('button',{name:'停用商家'})).toBeVisible();
+ await expect(lifecycle.getByRole('button',{name:'永久移除商家'})).toBeVisible();
+ expect(await card.evaluate(el=>{
+  const outer=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();
+  return document.documentElement.scrollWidth<=innerWidth&&footer.right<=outer.right&&[...el.querySelectorAll('footer button')].every(b=>{
+   const box=b.getBoundingClientRect();
+   return box.left>=footer.left-.5&&box.right<=footer.right+.5&&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1&&box.height>=44;
+  });
+ })).toBe(true);
+ await lifecycle.getByRole('button',{name:'永久移除商家'}).click();
+ const dialog=page.getByRole('dialog',{name:'永久移除商家'});
+ await expect(dialog.getByRole('button',{name:'永久移除',exact:true})).toBeDisabled();
+ expect(calls.filter(x=>x.action==='platform.root.merchant.remove')).toHaveLength(0);
+});
