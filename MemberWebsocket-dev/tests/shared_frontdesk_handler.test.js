@@ -118,7 +118,7 @@ test('shared notification verification binds the own LINE subject and current ro
  assert.equal(JSON.stringify(success).includes('sealed-token-only'),false);
 });
 
-test('merchant source actions accept only a chosen merchant ID and verified owning actor',async()=>{
+test('merchant source actions bind verified tenant and actor and leave delegation to database',async()=>{
  const calls=[];
  const db={rpc:async(name,args)=>{calls.push({name,args});return {data:{version:23}};}};
  const rootBody={action:'platform.root.frontdesk-shared.source.save',requestId:booking,
@@ -128,13 +128,15 @@ test('merchant source actions accept only a chosen merchant ID and verified owni
   args:{p_actor:user,p_action:'save',p_body:{requestId:booking,expectedVersion:22,tenantId:tenant}}});
  const workspace={id:tenant,ownerLineUserId:user,features:{booking:true,frontdesk:true},capabilities:{dataPlaneVerified:true}};
  const method={action:'platform.frontdesk.shared-ops.source.save',enabled:true,sourceVersion:23,tenantId:'untrusted'};
- await assert.rejects(sharedFrontdeskMerchant({db,actor:'U'+'b'.repeat(32),tenant:workspace,body:method}),e=>e.status===403);
- await assert.rejects(sharedFrontdeskMerchant({db,actor:user,tenant:workspace,body:{...method,sourceVersion:undefined}}),e=>e.status===400);
- await sharedFrontdeskMerchant({db,actor:user,tenant:workspace,issuedAt:new Date(issued).toISOString(),body:method});
+ const delegate='U'+'b'.repeat(32);
+ await assert.rejects(sharedFrontdeskMerchant({db,actor:delegate,tenant:workspace,body:{...method,sourceVersion:undefined}}),e=>e.status===400);
+ await sharedFrontdeskMerchant({db,actor:delegate,tenant:workspace,issuedAt:new Date(issued).toISOString(),body:{...method,actor:user}});
  assert.deepEqual(calls[1],{name:'platform_merchant_frontdesk_shared_choice',
-  args:{p_actor:user,p_tenant_id:tenant,p_issued_at:new Date(issued).toISOString(),
+  args:{p_actor:delegate,p_tenant_id:tenant,p_issued_at:new Date(issued).toISOString(),
    p_action:'save',p_enabled:true,p_source_version:23}});
  assert.equal(calls.length,2);
+ await assert.rejects(sharedFrontdeskMerchant({db:{rpc:async()=>({error:{message:'BUSINESS_FORBIDDEN'}})},
+   actor:delegate,tenant:workspace,body:method}),e=>e.status===403&&e.code==='BUSINESS_FORBIDDEN');
 });
 
 test('merchant-source notice names only the originating store and links to the selected entrance',()=>{

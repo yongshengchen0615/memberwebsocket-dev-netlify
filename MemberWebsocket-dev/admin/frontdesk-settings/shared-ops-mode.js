@@ -8,20 +8,25 @@
 
   function clear(root) {
     if (!root) return;
+    const sourceRoot = sessions.get(root)?.sourceRoot;
     sessions.delete(root);
+    if (sourceRoot) {
+      sourceRoot.hidden = true;
+      sourceRoot.replaceChildren();
+    }
     root.hidden = true;
     root.replaceChildren();
   }
 
-  function mount({ root, request }) {
+  function mount({ root, sourceRoot, request }) {
     if (!root || typeof request !== 'function') return;
     clear(root);
-    const instance = {};
+    const instance = { sourceRoot };
     sessions.set(root, instance);
     const current = () => sessions.get(root) === instance;
     root.innerHTML = `
       <h3 id="frontdeskSharedOpsHeading">櫃檯作業模式</h3>
-      <p>選擇櫃檯人員、拒絕原因及確認／拒絕預約由這間商家管理，或採用總管理端共用設定。LINE 通知來源另行設定，不會跟著切換。</p>
+      <p>選擇櫃檯人員、拒絕原因及確認／拒絕預約由這間商家管理，或採用總管理端共用設定。共用入口與 LINE 通知請到下方「LINE 設定」，不會跟著切換。</p>
       <form data-shared-ops-form>
         <label for="frontdeskSharedOpsMode">作業模式</label>
         <select id="frontdeskSharedOpsMode" disabled>
@@ -33,12 +38,16 @@
         <button type="submit" class="frontdesk-primary" disabled>儲存作業模式</button>
         <button type="button" data-shared-ops-refresh>重新讀取目前設定</button>
       </form>
-      <form data-merchant-source-form hidden>
-        <h4>商家共用入口與通知</h4>
-        <p data-merchant-source-state role="status"></p>
-        <label><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
-        <p><a data-merchant-source-entry target="_blank" rel="noopener noreferrer" hidden>開啟來源商家的櫃檯入口</a></p>
-        <button type="submit" class="frontdesk-primary" disabled>儲存共用通知選擇</button>
+      <form data-merchant-source-form>
+        <h3>總管理員指定的共用櫃檯</h3>
+        <p>選用指定商家的櫃檯入口與通知，不必到下方的「櫃檯通知來源」選單切換。</p>
+        <p data-merchant-source-state role="status" aria-live="polite">正在確認是否可以選用共用櫃檯…</p>
+        <div data-merchant-source-controls hidden>
+          <label><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
+          <p><a data-merchant-source-entry target="_blank" rel="noopener noreferrer" hidden>開啟來源商家的櫃檯入口</a></p>
+          <button type="submit" class="frontdesk-primary" disabled>儲存共用通知選擇</button>
+        </div>
+        <button type="button" data-merchant-source-refresh>重新讀取共用來源</button>
       </form>
       <p data-shared-ops-status role="status" aria-live="polite"></p>`;
     const form = root.querySelector('form');
@@ -47,21 +56,50 @@
     const refresh = form.querySelector('[data-shared-ops-refresh]');
     const entry = root.querySelector('[data-shared-ops-entry]');
     const status = root.querySelector('[data-shared-ops-status]');
-    let model = null, busy = false, sourceModel = null, sourceBusy = false;
+    let model = null, busy = false, sourceModel = null, sourceBusy = false, ownerRequired = false;
     const sourceForm = root.querySelector('[data-merchant-source-form]');
+    if (sourceRoot) {
+      sourceRoot.replaceChildren(sourceForm);
+      sourceRoot.hidden = false;
+    }
+    const sourceControls = sourceForm.querySelector('[data-merchant-source-controls]');
     const sourceState = sourceForm.querySelector('[data-merchant-source-state]');
     const sourceEnabled = sourceForm.querySelector('[data-merchant-source-enabled]');
     const sourceEntry = sourceForm.querySelector('[data-merchant-source-entry]');
-    const sourceSave = sourceForm.querySelector('button');
+    const sourceSave = sourceForm.querySelector('[type="submit"]');
+    const sourceRefresh = sourceForm.querySelector('[data-merchant-source-refresh]');
     const updateSourceControls = () => {
       sourceEnabled.disabled = sourceBusy || !sourceModel || sourceModel.isSource || (!sourceModel.sourceReady && !sourceModel.selected);
       sourceSave.disabled = sourceEnabled.disabled || sourceEnabled.checked === sourceModel.selected;
+      sourceRefresh.disabled = sourceBusy;
     };
+    function resetSource(message) {
+      sourceModel = null;
+      sourceEnabled.checked = false;
+      sourceEntry.hidden = true;
+      sourceEntry.removeAttribute('href');
+      sourceControls.hidden = true;
+      sourceState.textContent = message;
+      updateSourceControls();
+    }
+    function requireOwner() {
+      // Operations consent has its own owner gate. It must not hide the
+      // separately authorized notification-source editor below.
+      ownerRequired = true;
+      model = null;
+      root.hidden = true;
+      controls();
+    }
     function acceptSource(data) {
-      if (!current() || data?.canManage === false || !Number.isInteger(data?.version) ||
-          typeof data.isSource !== 'boolean' || typeof data.active !== 'boolean') return;
+      if (!current()) return;
+      if (data?.canManage === false) {
+        resetSource('目前無法確認你有此商家的櫃檯設定權限。');
+        return;
+      }
+      if (!Number.isInteger(data?.version) || typeof data.isSource !== 'boolean' || typeof data.active !== 'boolean')
+        throw new Error('Invalid assigned source view');
       sourceModel = {...data,selected:data.selected===true || data.active};
-      sourceForm.hidden = false;
+      sourceControls.hidden = false;
       sourceEnabled.checked = sourceModel.selected;
       sourceState.textContent = data.isSource
         ? '此商家已被選為共用通知來源，不能選用共用通知。'
@@ -85,9 +123,13 @@
       sourceBusy = true;
       updateSourceControls();
       try { acceptSource(await request('platform.frontdesk.shared-ops.source.get')); }
-      catch (error) { if (current() && sourceModel) sourceState.textContent = error.message; }
-      finally { sourceBusy = false; if (current()) updateSourceControls(); }
+      catch (error) {
+        if (current()) resetSource(notOwner(error)
+          ? '目前無法確認你有此商家的櫃檯設定權限。'
+          : '暫時無法載入共用來源。請重新讀取再試。');
+      } finally { sourceBusy = false; if (current()) updateSourceControls(); }
     }
+    sourceRefresh.addEventListener('click', () => void loadSource());
     sourceEnabled.addEventListener('change', updateSourceControls);
     sourceForm.addEventListener('submit', async event => {
       event.preventDefault();
@@ -100,10 +142,7 @@
       updateSourceControls();
       try { acceptSource(await request('platform.frontdesk.shared-ops.source.save', {enabled,sourceVersion:sourceModel.version})); }
       catch (error) {
-        if (current()) {
-          sourceState.textContent = error.message || '無法確認是否儲存，請重新讀取設定。';
-          sourceModel = null;
-        }
+        if (current()) resetSource(error.message || '無法確認是否儲存，請重新讀取設定。');
       } finally { sourceBusy = false; if (current()) updateSourceControls(); }
     });
 
@@ -114,7 +153,8 @@
       refresh.disabled = busy;
     }
     function accept(data) {
-      if (data?.canManage === false) { clear(root); return false; }
+      if (ownerRequired) return false;
+      if (data?.canManage === false) { requireOwner(); return false; }
       if (typeof data?.enabled !== 'boolean' || typeof data?.rootConfigured !== 'boolean' ||
           typeof data?.rootEnabled !== 'boolean' || typeof data?.active !== 'boolean') {
         throw new Error('無法確認目前的櫃檯作業模式，請重新讀取設定。');
@@ -145,7 +185,7 @@
         if (current() && accept(data)) status.textContent = readiness();
       } catch (error) {
         if (!current()) return;
-        if (notOwner(error)) { clear(root); return; }
+        if (notOwner(error)) { requireOwner(); return; }
         // Do not reveal owner controls when role/readiness could not be verified.
         if (model) status.textContent = error?.message || '無法重新讀取，請再試一次。';
       } finally {
@@ -168,7 +208,7 @@
           ? '已儲存。' + readiness() : '後端回傳的模式未變更。' + readiness();
       } catch (error) {
         if (!current()) return;
-        if (notOwner(error)) { clear(root); return; }
+        if (notOwner(error)) { requireOwner(); return; }
         status.textContent = error?.uncertain
           ? '無法確認是否已儲存，請先重新讀取目前設定。'
           : error?.message || '無法儲存，設定未確認變更。';

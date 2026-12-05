@@ -315,7 +315,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   for(const name of ['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
    '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql',
    '20261204184000_merchant_share_frontdesk_oa.sql','20261204184200_frontdesk_shared_legacy_fallback_guard.sql',
-   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql','20261205103000_merchant_shared_frontdesk_source.sql'])await h.db.exec(migration(name));
+   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql','20261205103000_merchant_shared_frontdesk_source.sql','20261205152700_frontdesk_operator_shared_source_choice.sql'])await h.db.exec(migration(name));
   for(const [t,channel] of [[a,loginA],[b,loginB]]){
    await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
     module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',
@@ -416,7 +416,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal((await choice(a,ownerA)).data.isSource,true);
   assert.match((await choice(a,ownerA,true,selected.version)).error.message,/SHARED_FRONTDESK_SELF/);
   await assert.rejects(h.db.query("update platform_private.frontdesk_notification_source set mode='default' where tenant_id=$1",[a.id]),/SHARED_FRONTDESK_SELF/);
-  assert.match((await choice(b,ownerA,true,selected.version)).error.message,/PLATFORM_TENANT_NOT_FOUND/);
+  assert.match((await choice(b,ownerA,true,selected.version)).error.message,/BUSINESS_FORBIDDEN/);
   assert.match((await choice(b,ownerB,true,selected.version)).error.message,/SOURCE_NOT_READY/);
   assert.equal((await choice(b,ownerB)).data.active,false);
   const providerStaff=userId('7');
@@ -445,7 +445,35 @@ test('shared operations notices: same-subject proof, route rotation, current lea
     where booking_id=$1 and channel='frontdesk'`,[id])).rows;
   assert.deepEqual(await localQueue(beforeOpt),[{recipient:retainedB,status:'pending',last_error:null}]);
   assert.match((await choice(b,ownerB,true,selected.version-1)).error.message,/PLATFORM_CONFLICT/);
-  const opted=(await choice(b,ownerB,true,selected.version)).data;
+  const delegate=userId('5');
+  const grant=async (tenant,features,state='active')=>h.db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,display_name,role,state,feature_grants)
+    values($1,$2,'櫃檯設定操作員','operator_admin',$3,$4)
+    on conflict(tenant_id,login_line_user_id) do update set state=excluded.state,feature_grants=excluded.feature_grants`,
+    [tenant.id,delegate,state,features]);
+  for(const [flags,state] of [[{booking:true},'active'],[{frontdesk:true},'active'],[{booking:true,frontdesk:true},'pending']]){
+   await grant(b,flags,state);
+   assert.ok((await choice(b,delegate)).error,'partial or inactive grant must not read a choice');
+   assert.ok((await choice(b,delegate,true,selected.version)).error,'partial or inactive grant must not write a choice');
+  }
+  await grant(b,{booking:true,frontdesk:true});
+  assert.match((await source('get',{},delegate)).error.message,/ROOT_REQUIRED/);
+  assert.ok((await choice(a,delegate)).error,'grant is scoped to the receiving shop');
+  assert.deepEqual((await choice(b,delegate)).data,(await choice(b,ownerB)).data);
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  const platform=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,
+   verifyApplicantIdentity:async()=>({lineUserId:delegate,issuedAtMs:Date.now()}),
+   fetchImpl:()=>assert.fail('selecting an existing source does not send LINE'),
+   encryptionKey:()=>assert.fail('selecting an existing source does not reveal credentials')});
+  const viaEdge=async(business,operation,extra={})=>{
+   const response=await platform(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+    body:JSON.stringify({business,idToken:'delegated',action:'platform.frontdesk.shared-ops.source.'+operation,...extra})}));
+   return {status:response.status,...await response.json()};
+  };
+  assert.equal((await viaEdge(a.slug,'get')).status,403);
+  const accepted=await viaEdge(b.slug,'save',{enabled:true,sourceVersion:selected.version,tenantId:a.id});
+  assert.equal(accepted.status,200,JSON.stringify(accepted));
+  const opted=accepted.data;
   assert.equal(opted.active,true);
   assert.equal(opted.liffId,loginA+'-local');
   assert.equal(opted.business,a.slug);
@@ -463,7 +491,12 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal((await claim(bJobs[0].id,a)).data,null,'B booking never belongs to A');
   const skipped=[{recipient:retainedB,status:'skipped',last_error:'MERCHANT_SHARED_FRONTDESK_ROUTED'}];
   assert.deepEqual(await localQueue(bId),skipped,'the original local outbox is permanently suppressed at enqueue');
-  await choice(b,ownerB,false);
+  await grant(b,{booking:true,frontdesk:true},'suspended');
+  assert.match((await choice(b,delegate,false)).error.message,/BUSINESS_FORBIDDEN/);
+  assert.equal((await viaEdge(b.slug,'save',{enabled:false})).status,403);
+  assert.equal((await choice(b,ownerB)).data.active,true,'operator revocation does not reset a saved merchant selection');
+  await grant(b,{booking:true,frontdesk:true});
+  assert.equal((await choice(b,delegate,false)).data.selected,false);
   assert.deepEqual(await localQueue(bId),skipped,'opt-out cannot revive a job originally routed to A');
   assert.equal((await claim(bJobs[0].id,b)).data,null);
   const afterOptOut=await bookB(6);
@@ -487,5 +520,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal((await choice(a,ownerA)).data.active,false,'A is not opted in implicitly when source changes');
   assert.equal((await claim(bJobs[0].id,b)).data,null);
   assert.match((await choice(b,ownerB,true,switched.version)).error.message,/SHARED_FRONTDESK_SELF/);
+  assert.match((await choice(b,delegate,true,switched.version)).error.message,/SHARED_FRONTDESK_SELF/);
+  assert.equal((await h.db.query("select actor from platform_private.audit_events where tenant_id=$1 and action='MERCHANT_SHARED_FRONTDESK_SOURCE_CHOICE' and actor=$2 limit 1",[b.id,delegate])).rows[0]?.actor,delegate);
  }finally{await h.db.close();}
 });
