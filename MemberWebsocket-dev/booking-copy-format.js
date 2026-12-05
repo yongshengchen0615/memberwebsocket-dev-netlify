@@ -118,8 +118,10 @@
     return window.BookingCopyText.formatClipboard({
       bookingDate:card.dataset.bookingDate,startAt:card.dataset.bookingStartAt,endAt:card.dataset.bookingEndAt,
       startTime:startTime(card),endTime:card.dataset.bookingEndTime,name:contactName(card),phone:contactPhone(card),
-      recordedContactSalutation:card.dataset.bookingCopyContactSalutation
-        || card.querySelector('.booking-received-contact-gender')?.dataset.recordedContactSalutation,
+      bookingPersonSalutation:card.dataset.bookingCopyContactSalutation
+        ?? card.querySelector('.booking-received-contact-gender')?.dataset.recordedContactSalutation,
+      firstParticipantGender:card.dataset.bookingCopyFirstParticipantGender
+        ?? card.querySelector('.booking-received-contact-gender')?.dataset.firstParticipantGender,
       partySize:group?.partySize,participants:normalizedParticipants(card,group),
       adminNote:card.dataset.bookingCopyAdminNote || '',
       omitContact:card.dataset.bookingFrontdeskReplacement === 'true',
@@ -130,6 +132,7 @@
     if (Array.isArray(group?.participants) && group.participants.length) {
       return group.participants.map((participant, index) => ({
         gender: participant?.gender,
+        position: participant?.position,
         memberNote: String(participant?.memberNote || (index === 0 ? card.dataset.bookingCopyMemberNote || '' : '')).trim(),
         technicianName: String(participant?.technicianName || '現場安排'),
         items: Array.isArray(participant?.items) ? participant.items : [],

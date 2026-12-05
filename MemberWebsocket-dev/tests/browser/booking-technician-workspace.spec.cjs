@@ -111,7 +111,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('技師排序必須是 0–9999 的整數。');
   await sort.fill('2');
   await expect(sort).toHaveValue('2');
-  await gender.focus();
+  await expect(gender).toHaveValue('');
+  await save.click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請選擇技師性別。');
   await expect(gender).toBeFocused();
   await page.evaluate(()=>{
     const vv=window.visualViewport;
@@ -194,8 +196,12 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(availability.locator('form')).toHaveCount(0);
   const review=page.locator('[data-technician-application="app-pending"]');
   await review.getByLabel('技師名稱').fill('新技師');
-  await review.getByLabel('技師性別').selectOption('female');
   await review.getByRole('checkbox',{name:'QA service'}).check();
+  await expect(review.getByLabel('技師性別')).toHaveValue('');
+  await review.getByRole('button',{name:'核准並建立技師'}).click();
+  await expect(review.getByLabel('技師性別')).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await review.getByLabel('技師性別').selectOption('female');
   await review.getByRole('button',{name:'核准並建立技師'}).click();
   await expect(page.locator('#technicianReviewRoot').getByRole('status')).toContainText('暫未確認');
   await expect(review.getByLabel('技師名稱')).toHaveValue('新技師');
@@ -225,6 +231,10 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await rosterRow.getByRole('button',{name:'停用',exact:true}).click();
   await page.locator('#bookingAdminTechnicianDisabledTab').click();
   await rosterRow.getByRole('button',{name:'移除',exact:true}).click();
+  const maintenanceCall=host.sessions.get(run).calls.find(c=>c.action==='admin.booking.resources.technician.save');
+  expect(maintenanceCall.payload).toMatchObject({lifecycleOnly:true,isActive:false});
+  expect(maintenanceCall.payload).not.toHaveProperty('gender');
+  expect(maintenanceCall.payload).not.toHaveProperty('name');
   await expect(rosterRow.getByText('歷史預約會保留',{exact:false})).toBeVisible();
   await rosterRow.getByRole('button',{name:'確定移除',exact:true}).click();
   await expect(rosterRow).toHaveCount(0);
@@ -233,6 +243,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await page.getByRole('button',{name:'手動新增未綁 LINE 技師'}).click();
   await page.locator('#bookingAdminTechnicianName').fill('手動技師');
   await page.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();
+  await page.locator('#bookingAdminSaveTechnicianButton').click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請選擇技師性別。');
+  await gender.selectOption('male');
   await page.locator('#bookingAdminSaveTechnicianButton').click();
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
   const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');

@@ -8,7 +8,8 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const bookingTechnicianViolation=vm.runInNewContext(policyCode+'\nbookingTechnicianViolation');
- const actual=vm.runInNewContext(code+'\nnormalizeGroup',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation});
+ const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation});
+ const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
  function db(required=true,primaryId=primary) {
   const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required};
@@ -23,7 +24,7 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
    const q={select(){return q;},eq(){return q;},order(){return q;},in(){return q;},single(){return q;},then(resolve,reject){return Promise.resolve({data:value,error:null}).then(resolve,reject);}};return q;
   }};
  }
- const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,items:[{serviceId:service,quantity:1}]}]});
+ const body=technicianId=>({requirePrimaryTechnician:false,participants:[{technicianId,gender:'male',items:[{serviceId:service,quantity:1}]}]});
  test(slug+' reads required rule from server, ignores a forged override and validates all selected technicians',async()=>{
   const verifiedFemale = [{technicianId:other,gender:'',items:[{serviceId:service,quantity:1}]}];
   const forgedFemale = [{technicianId:other,gender:'male',items:[{serviceId:service,quantity:1}]}];
@@ -43,5 +44,24 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   await assert.rejects(normalize(db(false,null),body('10000000-0000-4000-8000-000000000099')),{code:'BOOKING_TECHNICIAN_DISABLED'});
   const p=body(other).participants[0];await assert.rejects(normalize(db(false,null),{participants:[p,p]}),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
   await assert.rejects(normalize(db(true,null),body(null)),{code:'BOOKING_PRIMARY_TECHNICIAN_MISSING'});
+ });
+ test(slug+' rejects a stale or forged delegated request before touching the database',async()=>{
+  for (const name of ['slots','createBooking','updateBooking']) {
+   if (!handlers[name]) continue;
+   const db=new Proxy({}, {get(){throw new Error('unexpected database work');}});
+   const body={serviceRecipientMemberCode:'LEGACY-CODE'};
+   await assert.rejects(name==='slots'?handlers[name](db,{},body):handlers[name](db,{},{},body),
+    {code:'BOOKING_DELEGATION_DISABLED'});
+  }
+ });
+ test(slug+' requires a valid explicit gender for every customer without their own verified profile',async()=>{
+  const own=body(null).participants[0];
+  const unknown={...own,gender:''};
+  const invalid={...own,gender:'unspecified'};
+  await assert.rejects(normalize(db(false),{participants:[unknown]}),{code:'BOOKING_PARTICIPANT_GENDER_REQUIRED'});
+  await assert.rejects(normalize(db(false),{participants:[invalid]}),{code:'INVALID_PARTICIPANT_GENDER'});
+  await assert.rejects(normalize(db(false),{participants:[own,unknown]}),{code:'BOOKING_PARTICIPANT_GENDER_REQUIRED',message:/第 2 位/});
+  const submitted=await normalize(db(false),{participants:[own,{...own,gender:'female'}]});
+  assert.equal(submitted.participants.map(p=>p.gender).join(','),'male,female');
  });
 }

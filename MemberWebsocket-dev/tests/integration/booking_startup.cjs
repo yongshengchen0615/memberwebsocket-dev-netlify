@@ -34,7 +34,7 @@ async function fixture(mode) {
   let subscriptions = 0;
   let realtimeBenefitsUpdate;
   let bookingNotice = null;
-  const calls = [];
+  const calls = [], slotRequests = [];
   let returnEmptyGroupSlots = false;
   let delayNextGroupSlots = false;
   let groupSlotStarted = null;
@@ -67,6 +67,7 @@ async function fixture(mode) {
       data = { settings: { maxPartySize: 3, primaryTechnicianId: technicianId }, technicians: [{ technicianId, name: '測試技師', isActive: true }], bookingGroups: { [bookingId]: { partySize: 1, participants: [{ technicianId, technicianName: '測試技師', items: [item] }] } } };
     }
     if (body.action === 'user.booking.group.slots') {
+      slotRequests.push(body);
       const delayed = delayNextGroupSlots;
       if (delayed) {
         delayNextGroupSlots = false;
@@ -178,9 +179,6 @@ async function fixture(mode) {
     assert.equal(serviceScrolls[0].options.block, 'start');
     assert.match(el('selectedServiceList').textContent, /腳底40/);
     mobilePicker = false;
-    await tick(100);
-    assert.ok(calls.includes('user.booking.group.slots'));
-    assert.ok(el('slotGrid').querySelector('button'));
     // Only the time grid is pending. Observe that region's completion signal.
     const waitForSlotIdle = async () => {
       const grid = el('slotGrid');
@@ -203,6 +201,23 @@ async function fixture(mode) {
     const assertOnlyExpanded = (active, message) => {
       assert.deepEqual(cards().map((card) => card.open), cards().map((_, index) => index === active), message);
     };
+    const genderField = index => cards()[index].querySelector('.participant-gender-field select');
+    const chooseGender = (index, gender) => {
+      const select = genderField(index);
+      assert.ok(select?.required && !select.disabled, 'A participant without a verified profile gender must choose');
+      select.value = gender;
+      select.dispatchEvent(new w.Event('change', { bubbles: true }));
+      assert.equal(genderField(index).value, gender);
+    };
+    assert.equal(genderField(0).value, '');
+    assert.equal(el('slotHint').textContent, '第一位預約尚未選擇性別。');
+    assert.equal(el('slotGrid').querySelector('button'), null);
+    assert.equal(slotRequests.length, 0, 'Selecting a service alone must not trigger availability');
+    chooseGender(0, 'male');
+    await waitForSlotIdle();
+    assert.ok(calls.includes('user.booking.group.slots'), 'A valid first participant triggers the availability API');
+    assert.deepEqual(slotRequests.at(-1).participants.map(p => p.gender), ['male']);
+    assert.ok(el('slotGrid').querySelector('button'));
     const setPartySize = (size) => {
       const previous = cards().length;
       const step = Math.sign(size - previous);
@@ -240,11 +255,20 @@ async function fixture(mode) {
     assert.equal(slotCalls(), callsBeforeIncomplete, 'Incomplete selection must not issue slot queries');
     assertOnlyExpanded(1, 'Adding an item preserves the active participant');
     assert.match(cards()[1].querySelector('.selected-service-list').textContent, /腳底40/);
+    chooseGender(1, 'female');
+    await waitForSlotIdle();
+    assert.equal(slotCalls(), callsBeforeIncomplete, 'The third participant is still unfinished');
     cards()[2].querySelector('summary').click();
     assertOnlyExpanded(2, 'Opening third participant closes second');
     cards()[2].querySelector('.service-add-button').click();
     await waitForSlotIdle();
+    assert.equal(genderField(2).value, '', 'A companion does not inherit another participant’s gender');
+    assert.equal(el('slotHint').textContent, '第三位預約尚未選擇性別。');
+    assert.equal(slotCalls(), callsBeforeIncomplete, 'All services without all genders must not trigger availability');
+    chooseGender(2, 'male');
+    await waitForSlotIdle();
     assert.ok(slotCalls() > callsBeforeIncomplete, 'All selected participants trigger real availability lookup');
+    assert.deepEqual(slotRequests.at(-1).participants.map(p => p.gender), ['male', 'female', 'male']);
     assert.ok(el('slotGrid').querySelector('button'), 'A genuinely available time should be displayed');
     returnEmptyGroupSlots = true;
     el('bookingDate').dispatchEvent(new w.Event('change', { bubbles: true }));

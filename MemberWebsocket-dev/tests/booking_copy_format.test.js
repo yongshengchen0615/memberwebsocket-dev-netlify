@@ -101,3 +101,34 @@ test('clipboard and LINE formats keep optional notes attached to the correct par
   const empty = context.BookingCopyText.formatClipboard({ ...payload, participants:payload.participants.map(p=>({...p,memberNote:''})), adminNote:'' });
   assert.doesNotMatch(empty,/個別備註：|管理端說明：/);
 });
+
+
+test('admin gender fallback uses only the verified booking person, not a delegated booker', async () => {
+  const { adminBookingPersonGender } = await import('../supabase/functions/_shared/booking-person-gender.mjs');
+  assert.deepEqual(adminBookingPersonGender({members:{salutation:' mr '}}), {
+    bookingPersonSalutation:'mr', firstParticipantGender:'male',
+  });
+  assert.deepEqual(adminBookingPersonGender({contact_salutation:'ms',members:{salutation:'mr'}}), {
+    bookingPersonSalutation:'ms', firstParticipantGender:'female',
+  });
+  assert.deepEqual(adminBookingPersonGender({contact_source:'custom',contact_salutation:'ms',members:{salutation:'mr'}}), {
+    bookingPersonSalutation:'ms', firstParticipantGender:'',
+  });
+  assert.deepEqual(adminBookingPersonGender({contact_source:'custom',members:{salutation:'mr'}}), {
+    bookingPersonSalutation:'', firstParticipantGender:'',
+  });
+  const bookedFriend = {service_recipient_member_id:'verified-friend',contact_salutation:'mr',members:{salutation:'mr'}};
+  assert.deepEqual(adminBookingPersonGender({...bookedFriend,recipient:{salutation:'ms'}}), {
+    bookingPersonSalutation:'ms', firstParticipantGender:'female',
+  });
+  assert.deepEqual(adminBookingPersonGender(bookedFriend), {
+    bookingPersonSalutation:'', firstParticipantGender:'',
+  });
+  const vm = require('node:vm'), context = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const text = context.BookingCopyText;
+  assert.equal(text.participantGender({position:1,gender:'male'},0,'female'),'male');
+  assert.equal(text.participantGender({position:2},0,'female'),'');
+  assert.equal(text.participantGender({position:1},0,'female'),'female');
+  assert.equal(text.bookingPersonSalutation({bookingPersonSalutation:'',recordedContactSalutation:'mr'}),'');
+});

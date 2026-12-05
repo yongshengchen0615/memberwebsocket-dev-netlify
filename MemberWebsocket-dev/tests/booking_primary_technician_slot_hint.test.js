@@ -28,6 +28,7 @@ function groupHintFixture() {
     primaryTechnicianId: PRIMARY,
     requirePrimaryTechnician: true,
     participantTechnicians: [''],
+    participantGenders: ['male'],
     technicians: [
       { technicianId: PRIMARY, name: '主要技師', isActive: true },
       { technicianId: OTHER, name: '其他技師', isActive: true },
@@ -52,6 +53,7 @@ test('AC-002: choosing the primary technician clears the missing-selection hint'
   state.partySize = 2;
   state.extras = [[{ serviceId: SERVICE, selectionId: 'extra' }]];
   state.participantTechnicians = [OTHER, PRIMARY];
+  state.participantGenders = ['male','female'];
   assert.equal(hint(), '', 'primary may be any participant, not just the first');
 });
 
@@ -89,4 +91,14 @@ test('AC-006: existing slot loader short-circuits missing hints before API and k
   assert.match(app, /const missingItemsHint = window\.BookingGroupUI\?\.missingItemsHint\?\.\(\) \|\| '';[\s\S]*?if \(missingItemsHint \|\| !items\.length\)/);
   assert.match(app, /els\.slotHint\.textContent = missingItemsHint \|\| '請先選擇至少一個預約項目。'/);
   assert.match(app, /: '這一天沒有可預約時段。'/);
+});
+
+test('AC-007: even without a gender-restricted service, every participant has to select gender before loading slots', () => {
+  const { state, hint } = groupHintFixture();
+  state.requirePrimaryTechnician = false;
+  state.partySize = 2;
+  state.extras = [[{ serviceId: SERVICE, selectionId: 'extra' }]];
+  assert.equal(hint(), '第二位預約尚未選擇性別。');
+  state.participantGenders[1] = 'female';
+  assert.equal(hint(), '');
 });

@@ -137,7 +137,7 @@ test('TECH-005 review response never leaks LINE recipient and booking rebind del
   const result=await fn({action:'platform.technician.review',applicationId:techId,expectedVersion:1,status:'approved'});
   assert.deepEqual(result,{version:2,notificationStatus:'not_sent'});
   await assert.rejects(fn({action:'platform.technician.roster.update',technicianId:techId,expectedUpdatedAt:new Date(issuedAtMs).toISOString(),
-    name:'Fixture',sortOrder:0,isActive:true,applicantId:vacationId,requestId:vacationId,gender:'unspecified',allowedServiceIds:[vacationId]}),e=>e.status===409);
+    name:'Fixture',sortOrder:0,isActive:true,applicantId:vacationId,requestId:vacationId,gender:'male',allowedServiceIds:[vacationId]}),e=>e.status===409);
   assert.equal(calls.at(-1)[1].p_action,'roster.update');
   assert.deepEqual(calls.at(-1)[1].p_body.serviceIds,[vacationId]);
 });
@@ -166,6 +166,11 @@ test('TECH-007 review with profile validates once and sends only the authorized 
       return {data:args.p_action==='get'?{reviewServices:[]}:{createdTechnicianId:techId}};
     }},fetchImpl:async()=>assert.fail('no notification was issued by the DB')});
   await assert.rejects(fn({...form,roster:{...profile,allowedServiceIds:[]}}),e=>e.status===400);
+  for(const gender of [undefined,'','unspecified']) {
+    await assert.rejects(fn({...form,roster:{...profile,gender}}),e=>e.status===400);
+    await assert.rejects(fn({action:'platform.technician.roster.create',requestId:form.requestId,
+      ...profile,gender,isActive:true}),e=>e.status===400);
+  }
   await assert.rejects(fn({...form,status:'rejected'}),e=>e.status===400);
   assert.equal(calls.length,0);
   assert.deepEqual(await fn(form),{createdTechnicianId:techId});
@@ -210,7 +215,7 @@ test('TECH-009 existing technician review pushes use standard Flex cards without
   sent=null;
   const result=await technicianAdmin({tenant:{...tenant,name:'合成商家',siteTitle:'合成店名'},actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),
    renderTechnicianReviewNotice,encryptionKey:()=>key,body:{action:'platform.technician.review',applicationId:techId,expectedVersion:2,status,
-    ...(status==='approved'?{requestId:techId,roster:{name:'已核准技師',gender:'unspecified',sortOrder:1,allowedServiceIds:[vacationId]}}:{})},
+    ...(status==='approved'?{requestId:techId,roster:{name:'已核准技師',gender:'female',sortOrder:1,allowedServiceIds:[vacationId]}}:{})},
    db:{rpc:async(name,args)=>{
     if(name==='platform_technician_credentials') {
      assert.equal(args.p_tenant_id,tenantId);

@@ -82,7 +82,7 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     if (body.roster!=null) {
       const {name,gender,sortOrder,allowedServiceIds}=body.roster;
       if (status!=='approved' || !id(body.requestId) || typeof name!=='string' || !name.trim() || name.trim().length>80 ||
-          /[\x00-\x1f\x7f]/.test(name) || !['male','female','unspecified'].includes(gender) ||
+          /[\x00-\x1f\x7f]/.test(name) || !['male','female'].includes(gender) ||
           !Number.isSafeInteger(sortOrder) || sortOrder<0 || sortOrder>9999 ||
           !Array.isArray(allowedServiceIds) || !allowedServiceIds.length || allowedServiceIds.length>200 ||
           !allowedServiceIds.every(id) || new Set(allowedServiceIds.map(value=>value.toLowerCase())).size!==allowedServiceIds.length)
@@ -101,9 +101,9 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
         !Number.isSafeInteger(sortOrder) || sortOrder<0 || sortOrder>9999 ||
         !Array.isArray(allowedServiceIds) || allowedServiceIds.length>200 ||
         !allowedServiceIds.every(id) || new Set(allowedServiceIds).size!==allowedServiceIds.length ||
-        !['','unspecified','male','female'].includes(gender||'') || typeof isActive!=='boolean')
+        !['male','female'].includes(gender) || typeof isActive!=='boolean')
       throw invalid('請確認技師資料、已核准申請與可服務項目。');
-    input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender:gender||'unspecified',
+    input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender,
       serviceIds:allowedServiceIds,isActive,requestId,
       ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{})};
   }

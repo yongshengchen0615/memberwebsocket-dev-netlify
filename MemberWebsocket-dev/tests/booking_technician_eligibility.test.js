@@ -76,14 +76,14 @@ test('legacy admin omit-field edits retain item policy and technician permission
   assert.match(groupApi,/allowed_service_ids:allowedServiceIds/);
 });
 
-test('AC-002: first participant derives gender from authenticated profile and friends use separate selection', () => {
+test('AC-002: first participant derives gender from authenticated profile and remaining customers choose their own', () => {
   assert.match(member, /booking:member-loaded/);
   assert.match(member, /salutation === 'mr'.*'male'.*salutation === 'ms'.*'female'/);
   assert.match(member, /function syncSelfParticipantGender\(/);
   assert.match(member, /if \(state\.profileGenderApplied\) state\.participantGenders\[0\] = ''/);
-  assert.match(member, /index === 0 && state\.memberProfileGender && !window\.MemberFriends/);
-  assert.match(member, /依會員資料/);
-  assert.match(member, /event\.target\?\.id !== 'friendBookingRecipient'/);
+  assert.match(member, /profileLocked = index === 0 && Boolean\(state\.memberProfileGender\)/);
+  assert.match(member, /依會員稱謂/);
+  assert.match(member, /select\.required = true/);
 });
 
 test('AC-003: server derives signed-in member gender and rejects forged mismatch while preserving friend scope', () => {
@@ -93,9 +93,9 @@ test('AC-003: server derives signed-in member gender and rejects forged mismatch
     assert.match(source, /persistedGender \|\| requestedGender/);
     assert.match(source, /salutation === "mr" \? "male" : salutation === "ms" \? "female"|persistedSalutation === "mr" \? "male" : persistedSalutation === "ms" \? "female"/);
   }
-  assert.match(groupApi, /friendCode \? c\.salutation/);
+  assert.match(groupApi, /assertSelfBookingRequest\(body\)/);
   assert.match(groupApi, /existing\.data\.service_recipient_member_id/);
-  assert.match(member, /serviceRecipientMemberCode: window\.MemberFriends\?\.selected/);
+  assert.doesNotMatch(member, /window\.MemberFriends/);
 });
 
 

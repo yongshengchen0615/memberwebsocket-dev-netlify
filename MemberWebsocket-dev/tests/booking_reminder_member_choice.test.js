@@ -40,7 +40,6 @@ test('AC-004/005: every member booking route writes consent in same SQL transact
     [contact,'update_booking_bundle_with_contact_reminder'],
     [group,'create_group_booking_with_benefits_reminder_v2'],
     [group,'update_group_booking_with_benefits_reminder_v2'],
-    [group,'create_friend_booking_with_reminder'],
   ]) {
     assert.ok(code.includes(name), `API must call ${name}`);
     assert.ok(sql.includes('function public.' + name), `migration must install ${name}`);

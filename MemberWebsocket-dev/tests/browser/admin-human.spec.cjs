@@ -582,6 +582,7 @@ test('BOOKING_SERVICE — create, edit, add-on rule, price, always-open status a
   await expect(syncedChoice).toBeVisible();
   await expect(syncedChoice).not.toBeChecked();
   await syncedChoice.check();
+  await p.locator('#bookingAdminTechnicianGender').selectOption('male');
   await click(p,'bookingAdminSaveTechnicianButton');
   await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
   expect(info.fixture.technicians.find(t=>t.name==='QA primary').allowedServiceIds).toContain(savedService.serviceId);

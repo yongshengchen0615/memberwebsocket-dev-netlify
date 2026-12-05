@@ -203,7 +203,7 @@ test('AC-MOB-001/002/003 Chromium: phone booking queue is compact without hiding
   }
 });
 
-test('recorded booking gender is shown per participant and copied with existing booking details', async ({ page }) => {
+test('resolved member gender fills only the first missing field and is copied with booking details', async ({ page }) => {
   const fs = require('node:fs');
   const core = fs.readFileSync(path.join(root, 'admin/booking-panel-core.js'), 'utf8');
   const section = (start, end) => core.slice(core.indexOf(start), core.indexOf(end));
@@ -224,8 +224,8 @@ test('recorded booking gender is shown per participant and copied with existing 
       const formatMoney = n => 'NT$' + n;
       const formatBookingDateSummary = date => date;
       ${section('  function renderBookingSummary(', '  function openParticipantItemsEditor(')}
-      const booking = { bookingId: 'G-1', contactSalutation: 'mr', recordedContactSalutation: 'ms', bookingDate: '2026-12-04', startTime: '10:00', contactPhone: '0912345678' };
-      const group = { partySize: 3, participants: ['female', 'male', 'not recorded'].map((gender, index) => ({
+      const booking = { bookingId: 'G-1', contactSalutation: 'mr', recordedContactSalutation: '', bookingPersonSalutation: 'ms', firstParticipantGender: 'female', bookingDate: '2026-12-04', startTime: '10:00', contactPhone: '0912345678' };
+      const group = { partySize: 3, participants: ['', 'male', 'not recorded'].map((gender, index) => ({
         gender, memberNote:'個別備註' + index, technicianName: '現場安排', items:[{serviceTitle:'腳底',quantity:2}],
       })) };
       const card = document.createElement('article');

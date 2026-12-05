@@ -181,8 +181,9 @@
             name.maxLength=80;name.required=true;name.value=String(row.displayName||'').slice(0,80);
             const genderLabel=el('label','技師性別'), gender=el('select');
             gender.name='technicianGender';gender.required=true;
-            const genderOptions=[['','請選擇'],['male','男性技師'],['female','女性技師'],['unspecified','未指定']];
+            const genderOptions=[['','請選擇性別'],['male','男性技師'],['female','女性技師']];
             for(const [value,text] of genderOptions)gender.add(new Option(text,value));
+            gender.options[0].disabled=true;
             genderLabel.append(gender);form.append(genderLabel);
             const order=input(form,'technicianSortOrder','顯示排序','number');
             order.min='0';order.max='9999';order.step='1';order.value='0';order.required=true;
@@ -195,7 +196,7 @@
             const allChoices=[...fieldset.querySelectorAll('input[type=checkbox]')];
             const draft=reviewDrafts.get(row.id);
             if(draft){
-              name.value=draft.name;gender.value=draft.gender;order.value=draft.order;
+              name.value=draft.name;gender.value=['male','female'].includes(draft.gender)?draft.gender:'';order.value=draft.order;
               for(const checkbox of allChoices)checkbox.checked=draft.selected.includes(checkbox.value);
               if(draft.selected.some(id=>!services.some(item=>item.id===id)))
                 form.append(el('p','有草稿項目已不再開放，請確認剩餘可服務項目再送出。'));
@@ -211,6 +212,7 @@
               event.preventDefault();
               const allowedServiceIds=selected();
               if(!name.value.trim()){notify('請輸入技師名稱。');name.focus();return;}
+              if(!['male','female'].includes(gender.value)){notify('請選擇技師性別。');gender.focus();return;}
               if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');fieldset.querySelector('input')?.focus();return;}
               run('approved',{name:name.value.trim(),gender:gender.value,sortOrder:Number(order.value),allowedServiceIds});
             });

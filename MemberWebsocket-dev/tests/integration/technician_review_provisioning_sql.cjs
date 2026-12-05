@@ -16,10 +16,19 @@ test('merchant can create and link a complete technician in one approval transac
  try{
   const t=await h.approve(owner,'one-step-tech');
   const other=await h.approve(user('3'),'one-step-other');
-  await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
+  for(const tenant of [t,other])await h.db.exec(`alter table ${tenant.runtime_schema}.booking_technicians
     add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  const legacyId=(await h.db.query(`insert into ${other.runtime_schema}.booking_technicians(name,created_by)
+    values('歷史技師',$1) returning id`,[owner])).rows[0].id;
   for(const file of [sqlPath,'20261204200000_technician_roster_lifecycle.sql',
-    '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql'])await executeMigration(h.db,file);
+    '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql',
+    '20261205154000_required_technician_gender.sql'])await executeMigration(h.db,file);
+  const old=await h.db.query(`update ${other.runtime_schema}.booking_technicians set is_active=false
+      where id=$1 returning name,gender,is_active`,[legacyId]);
+  assert.deepEqual(old.rows,[{name:'歷史技師',gender:'unspecified',is_active:false}]);
+  await assert.rejects(h.db.query(`update ${other.runtime_schema}.booking_technicians set name='新技師名' where id=$1`,[legacyId]),
+    /INVALID_TECHNICIAN_GENDER/);
+  assert.equal((await h.db.query(`update ${other.runtime_schema}.booking_technicians set gender='male' where id=$1 returning gender`,[legacyId])).rows[0].gender,'male');
   const params=(p_action,p_body={},p_actor=owner,p_tenant_id=t.id)=>
     ({p_actor,p_tenant_id,p_issued_at:tokenTime(),p_action,p_body});
   const rpc=async(name,args,error)=>{
@@ -46,6 +55,7 @@ test('merchant can create and link a complete technician in one approval transac
   await setup('approve',input,owner,other.id,/BUSINESS_FORBIDDEN/);
   await setup('approve',{...input,expectedVersion:99},owner,t.id,/PLATFORM_CONFLICT/);
   await setup('approve',{...input,roster:{...input.roster,serviceIds:[crypto.randomUUID()]}},owner,t.id,/INVALID_TECHNICIAN_SERVICES/);
+  await setup('approve',{...input,roster:{...input.roster,gender:'unspecified'}},owner,t.id,/INVALID_TECHNICIAN_GENDER/);
   assert.equal((await setup('get')).applications[0].status,'pending','bad input must roll back approval');
   assert.equal((await h.db.query(`select count(*)::int n from ${t.runtime_schema}.booking_technicians`)).rows[0].n,0);
   const result=await setup('approve',input);
@@ -62,5 +72,23 @@ test('merchant can create and link a complete technician in one approval transac
     has_function_privilege('anon','public.platform_technician_review_provisioning(text,uuid,timestamptz,text,jsonb)','execute') anon,
     has_function_privilege('service_role','public.platform_technician_review_provisioning(text,uuid,timestamptz,text,jsonb)','execute') service_role`)).rows[0];
   assert.equal(anon,false);assert.equal(service_role,true);
+
+  // This fixture starts from an older Blueprint. Replay the production
+  // gender migration's real column-template portion before provisioning a
+  // fresh shop through the normal merchant approval path.
+  const blueprintSql=fs.readFileSync(path.join(migrations,'20261201103000_booking_service_type_gender_and_technician_eligibility.sql'),'utf8');
+  const start=blueprintSql.indexOf('  SELECT snapshot INTO STRICT v_template',blueprintSql.indexOf('-- Future merchants inherit'));
+  const end=blueprintSql.indexOf('  SELECT snapshot INTO STRICT v_template',start+1);
+  assert.ok(start>=0&&end>start,'gender column-template migration anchor');
+  await h.db.exec('do $fixture$ declare v_template jsonb; begin '+blueprintSql.slice(start,end)+' end $fixture$;');
+  const fresh=await h.approve(user('7'),'gender-after-migration');
+  const trigger=(await h.db.query(`select exists(select 1 from pg_trigger
+     where tgrelid='${fresh.runtime_schema}.booking_technicians'::regclass
+     and tgname='booking_technician_gender_required') ok`)).rows[0].ok;
+  assert.equal(trigger,true,'normal provisioning installs the guard after creating the technician table');
+  await assert.rejects(h.db.query(`insert into ${fresh.runtime_schema}.booking_technicians(name,created_by) values('缺少性別',$1)`,[owner]),
+    /INVALID_TECHNICIAN_GENDER/);
+  assert.equal((await h.db.query(`insert into ${fresh.runtime_schema}.booking_technicians(name,gender,created_by)
+      values('有性別的新技師','female',$1) returning gender`,[owner])).rows[0].gender,'female');
  }finally{await h.db.close();}
 });

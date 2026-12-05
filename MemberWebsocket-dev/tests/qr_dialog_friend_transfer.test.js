@@ -21,18 +21,13 @@ test('QR dialog is reusable, modal, stops camera, and rejects stale camera callb
   assert.match(scanner, /getTracks\(\)\.forEach\(track => track\.stop\(\)\)/);
 });
 
-test('invitation and friend operations require member numbers without any QR scanner', () => {
-  const friends = read('friends.js');
+test('invitation rewards require member numbers without any friendship or QR scanner controls', () => {
   const referral = read('member/member-growth.js');
   const html = read('member/index.html');
-  assert.match(friends, /parseMemberCode/);
-  assert.match(friends, /'member'[,\s\S]*?'member\.friend\.'/);
   assert.match(referral, /member\.referral\.bind/);
   assert.match(referral, /memberCode: candidate/);
   assert.match(referral, /copyMemberIdentityCode/);
-  for (const module of [friends, referral]) {
-    assert.doesNotMatch(module, /scanFriendQr|scanMemberReferralQr|friendQrFile|memberReferralQrFile/);
-  }
+  assert.doesNotMatch(referral, /scanFriendQr|scanMemberReferralQr|friendQrFile|memberReferralQrFile|member\.friend\./);
   assert.doesNotMatch(html, /friend-qr-scanner\.js|friend-qrcode\.js|friend-qr-decoder\.js/);
 });
 

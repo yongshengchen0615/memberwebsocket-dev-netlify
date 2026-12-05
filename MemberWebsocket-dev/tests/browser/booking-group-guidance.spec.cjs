@@ -290,25 +290,20 @@ test('each booking participant retains one tinted surface across nested content 
 
 
 for (const width of [390, 1280]) {
-  test('AC-SELF-GENDER-' + width + ': self appointment inherits membership title, friends use their own gender', async ({page}) => {
+  test('AC-SELF-GENDER-' + width + ': self selection is visible, and companions retain their independent gender', async ({page}) => {
     await page.setViewportSize({width,height:850});
     await page.setContent(`<!doctype html><html lang="zh-Hant"><body>
       <section id="bookingView">
         <fieldset class="service-picker-fieldset"><legend>預約項目</legend></fieldset>
         <fieldset class="selected-service-fieldset"><legend>已選項目</legend></fieldset>
-        <section id="friendsPanel"><select id="friendBookingRecipient">
-          <option value="">本人</option><option value="FRIEND001">好友</option>
-        </select></section>
         <div id="selectionSummary"></div>
         <input id="bookingDate" value="">
       </section></body></html>`);
     await page.addStyleTag({content:read('booking/group-booking.css')});
     await page.evaluate(() => {
-      window.__friendCode = '';
       // Inline about:blank fixtures can lack secure-context randomUUID; production LIFF uses HTTPS.
       if (!window.crypto.randomUUID) window.crypto.randomUUID = () => '50000000-0000-4000-8000-000000000001';
       window.BookingServiceTypeColor = {slot:()=>0};
-      window.MemberFriends = {selected:()=>window.__friendCode,syncBookingVisibility:()=>{}};
       window.BookingSystem = {
         request: async (_config,_type,_token,action) => action === 'user.booking.group.bootstrap'
           ? {settings:{maxPartySize:2,primaryTechnicianId:'tech-m',requirePrimaryTechnician:false},
@@ -336,8 +331,9 @@ for (const width of [390, 1280]) {
       }));
     });
     const card=page.locator('.participant-card[data-participant-index="0"]');
-    await expect(card.locator('.participant-gender-profile-notice')).toContainText('小姐');
-    await expect(card.locator('.participant-gender-field select')).toHaveCount(0);
+    const selfGender=card.locator('.participant-gender-field select');
+    await expect(selfGender).toHaveValue('female');
+    await expect(selfGender).toBeDisabled();
     await expect(card.locator('.participant-technician-field option[value="tech-m"]')).toHaveCount(0);
     await expect(card.locator('.participant-technician-field option[value="tech-f"]')).toHaveCount(1);
     const onsite=card.locator('.participant-technician-field option[value=""]');
@@ -369,30 +365,12 @@ for (const width of [390, 1280]) {
     await expect(second.locator('.participant-technician-field select')).toHaveValue('');
     expect(await page.evaluate(() => BookingGroupUI.missingItemsHint())).toBe('');
 
-    await page.evaluate(() => {
-      window.__friendCode='FRIEND001';
-      const select=document.getElementById('friendBookingRecipient');
-      select.value='FRIEND001';
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-    });
-    await expect(card.locator('.participant-gender-profile-notice')).toHaveCount(0);
-    const friendGender=card.locator('.participant-gender-field select');
-    await expect(friendGender).toHaveValue('');
-    // Adding the second person collapsed the first card. Reopen it before interacting.
-    await card.locator('summary').click();
-    await expect(card).toHaveAttribute('open', '');
-    await friendGender.selectOption('female');
-    await expect(friendGender).toHaveValue('female');
+    // A member-profile refresh must never replace the companion's separate choice.
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('booking:member-loaded',{detail:{profile:{salutation:'mr'}}})));
-    await expect(friendGender).toHaveValue('female');
-    await page.evaluate(() => {
-      window.__friendCode='';
-      const select=document.getElementById('friendBookingRecipient');
-      select.value='';
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-    });
-    await expect(card.locator('.participant-gender-profile-notice')).toContainText('先生');
-    await expect(card.locator('.participant-gender-field select')).toHaveCount(0);
+    await expect(selfGender).toHaveValue('male');
+    await expect(selfGender).toBeDisabled();
+    await expect(second.locator('.participant-gender-field select')).toHaveValue('female');
+    await expect(page.locator('#friendBookingRecipient')).toHaveCount(0);
     await expect(card.locator('.participant-technician-field option[value="tech-m"]')).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });

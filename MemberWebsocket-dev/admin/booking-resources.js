@@ -218,7 +218,7 @@
               <div id="bookingAdminTechnicianUnlink" hidden></div>
               <label class="booking-admin-technician-gender-field">技師性別
                 <select id="${ids.technicianGender}" required>
-                  <option value="unspecified">未設定（舊技師）</option>
+                  <option value="" disabled>請選擇性別</option>
                   <option value="male">男性技師</option>
                   <option value="female">女性技師</option>
                 </select>
@@ -475,10 +475,16 @@
     if (state.savingTechnician || state.lifecycleBusy) return;
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
     const sortOrder = document.getElementById(ids.technicianSortOrder)?.valueAsNumber;
-    const gender = String(document.getElementById(ids.technicianGender)?.value || 'unspecified');
+    const genderField = document.getElementById(ids.technicianGender);
+    const gender = genderField?.value;
     const allowedServiceIds = [...(document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]:checked') || [])].map((node) => node.value);
     if (!name) return showTechnicianModalMessage('請輸入技師名稱。', 'error');
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。', 'error');
+    if (!['male','female'].includes(gender)) {
+      showTechnicianModalMessage('請選擇技師性別。', 'error');
+      genderField?.focus();
+      return;
+    }
     if (Boolean(document.getElementById(ids.technicianActive)?.checked) && !allowedServiceIds.length) return showTechnicianModalMessage('公開技師前，請至少勾選一項可預約服務。', 'error');
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
@@ -753,8 +759,7 @@
       const result = await request('admin.booking.resources.technician.save', {
         technicianId,
         expectedUpdatedAt,
-        name: String(technician.name || '').trim(),
-        sortOrder: Number(technician.sortOrder) || 0,
+        lifecycleOnly: true,
         isActive: false,
       }, true);
       const saved = result.technician;
@@ -797,8 +802,7 @@
       const result = await request('admin.booking.resources.technician.save', {
         technicianId,
         expectedUpdatedAt,
-        name: String(technician.name || '').trim(),
-        sortOrder: Number(technician.sortOrder) || 0,
+        lifecycleOnly: true,
         isActive: true,
       }, true);
       const saved = result.technician;
@@ -838,7 +842,7 @@
     document.getElementById(ids.technicianName).value = String(technician.name || '');
     document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
     document.getElementById(ids.technicianActive).checked = Boolean(technician.isActive);
-    document.getElementById(ids.technicianGender).value = technician.gender || 'unspecified';
+    document.getElementById(ids.technicianGender).value = ['male','female'].includes(technician.gender) ? technician.gender : '';
     renderTechnicianServiceChoices(technician.allowedServiceIds);
     document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = '儲存修改';
@@ -857,7 +861,7 @@
     document.getElementById(ids.technicianExpectedUpdatedAt).value = '';
     document.getElementById(ids.technicianSortOrder).value = '0';
     document.getElementById(ids.technicianActive).checked = true;
-    document.getElementById(ids.technicianGender).value = 'unspecified';
+    document.getElementById(ids.technicianGender).value = '';
     renderTechnicianServiceChoices([]);
     document.getElementById(ids.technicianTitle).textContent = merchantBooking()?'手動新增未綁 LINE 技師':'新增技師';
     document.getElementById(ids.technicianSave).textContent = '儲存技師';

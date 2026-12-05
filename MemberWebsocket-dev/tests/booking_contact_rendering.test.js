@@ -42,39 +42,30 @@ test('AC-001: member contact is automatic and the booking contact chooser is not
   assert.match(html, /name="bookingContactSource" value="member" checked/);
   assert.doesNotMatch(html, /本次重新填寫/);
   const contactJs = fs.readFileSync(path.join(bookingDir, 'contact-details.js'), 'utf8');
-  assert.match(contactJs, /window\.MemberFriends\?\.selected\?\.\(\)/);
+  assert.doesNotMatch(contactJs, /window\.MemberFriends/);
   assert.doesNotMatch(contactJs, /改選「本次重新填寫」/);
 });
 
-test('AC-002: friend delegation explains automatic member data and never displays friend phone', () => {
-  const friends = fs.readFileSync(path.join(bookingDir, '..', 'friends.js'), 'utf8');
+test('AC-002: new bookings do not offer a friend selector, and old delegated phone numbers stay masked', () => {
+  const html = fs.readFileSync(path.join(bookingDir, 'index.html'), 'utf8');
   const group = fs.readFileSync(path.join(bookingDir, 'group-booking.js'), 'utf8');
-  assert.match(friends, /bookingFriendContactNotice/);
-  assert.match(friends, /直接使用好友的會員資料/);
-  assert.match(friends, /好友電話不顯示/);
-  assert.match(group, /window\.MemberFriends\?\.selected\?\.\(\)/);
-  assert.doesNotMatch(group, /本次重新填寫：/);
+  const groupApi = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-group-api/index.ts'), 'utf8');
+  const contactApi = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-contact-api/booking.ts'), 'utf8');
+  assert.doesNotMatch(html, /friends\.(?:js|css)/);
+  assert.doesNotMatch(group, /window\.MemberFriends|friendBookingRecipient/);
   assert.match(group, /contactSource: 'member'/);
-});
-
-test('AC-003: friend contact is resolved server-side with accepted friendship verification and masked in member APIs', () => {
-  const root = path.join(bookingDir, '..');
-  const groupApi = fs.readFileSync(path.join(root, 'supabase/functions/booking-group-api/index.ts'), 'utf8');
-  const contactApi = fs.readFileSync(path.join(root, 'supabase/functions/booking-contact-api/booking.ts'), 'utf8');
-  assert.match(groupApi, /from\("member_friendships"\)/);
-  assert.match(groupApi, /eq\("status",\s*"accepted"\)/);
-  assert.match(groupApi, /from\("members"\)/);
   assert.match(groupApi, /contactPhone:r\.service_recipient_member_id\s*\?\s*""/);
   assert.match(contactApi, /redactFriendPhone/);
-  assert.match(contactApi, /service_recipient_member_id/);
 });
 
-test('AC-004: editing a friend booking resolves the active friend instead of trusting legacy custom details', () => {
+test('AC-004: retired delegated flows cannot create or modify a booking, but historical records keep their marker', () => {
   const groupApi = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-group-api/index.ts'), 'utf8');
   const updateSection = groupApi.slice(groupApi.indexOf('async function updateBooking('), groupApi.indexOf('async function adminBootstrap('));
-  assert.match(updateSection, /await friendBookingContact\(s,m,"",String\(existing\.data\.service_recipient_member_id\)\)/);
+  assert.match(groupApi, /BOOKING_DELEGATION_DISABLED/);
+  assert.doesNotMatch(groupApi, /create_friend_booking_with_reminder|member_friendships/);
+  assert.match(groupApi, /isDelegatedBooking:Boolean\(b\.service_recipient_member_id\)/);
+  assert.match(updateSection, /if \(existing\.data\.service_recipient_member_id\)/);
   assert.match(updateSection, /existing\.data\.contact_source === "custom"/);
-  assert.match(updateSection, /await friendBookingContact\(s,m,"",String\(existing\.data\.service_recipient_member_id\)\)/);
 });
 
 test('AC-005: legacy single-booking API cannot override authenticated member contact', () => {
@@ -95,7 +86,6 @@ test('AC-006: delegated member LINE notices are redacted only for the verified r
 
 test('AC-007: international phones and legacy non-friend snapshots remain usable', () => {
   const group = fs.readFileSync(path.join(bookingDir, '..', 'supabase/functions/booking-group-api/index.ts'), 'utf8');
-  assert.match(group, /\^\\\+\[1-9\]\\d\{7,14\}\$/);
   const update = group.slice(group.indexOf('async function updateBooking('), group.indexOf('async function adminBootstrap('));
   assert.match(update, /contact_source/);
   assert.match(update, /contact_surname/);

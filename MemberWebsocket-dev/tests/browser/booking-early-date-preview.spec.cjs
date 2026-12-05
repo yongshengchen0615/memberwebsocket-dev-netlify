@@ -397,6 +397,17 @@ test('指定技師後只顯示該位預約人可選的項目，切回現場安�
   await categories(extra).click();
   await second.getByRole('button',{name:/增加 指壓服務/}).click();
   await expect(second.locator('.selected-service-item')).toContainText('指壓服務');
+  const firstGender=first.locator('.participant-gender-field select');
+  const secondGender=second.locator('.participant-gender-field select');
+  await expect(firstGender).toHaveValue('male');
+  await expect(firstGender).toBeDisabled();
+  await expect(secondGender).toHaveValue('');
+  await expect(page.locator('#slotHint')).toHaveText('第二位預約尚未選擇性別。');
+  await expect(page.locator('#submitBookingButton')).toBeDisabled();
+  expect(h.requests.some(x=>x.participants?.length===2)).toBe(false);
+  await secondGender.selectOption('female');
+  await expect.poll(()=>h.requests.find(x=>x.participants?.length===2)?.participants.map(p=>p.gender)).toEqual(['male','female']);
+  await expect(page.locator('#friendBookingRecipient')).toHaveCount(0);
   await first.locator(':scope > summary').click();
   await expect(tech).toHaveValue('tech-foot');
   await expect(first.locator('.selected-service-item')).toContainText('腳底服務');

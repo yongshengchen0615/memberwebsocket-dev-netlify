@@ -696,11 +696,12 @@ async function normalizeRequestedItems(supabase: SupabaseClient, body: Json): Pr
   return normalized;
 }
 
-// Still require a verified booking gender when the chosen item has a policy.
-function assertMemberItemGender(items: RequestedItem[], member:any) {
-  if (items.some(item => item.serviceId !== STORE_SERVICE_ID && item.service.female_requires_female_technician === true)
-      && !["mr","ms"].includes(String(member?.salutation || "").toLowerCase())) {
-    throw new ApiError(409,"BOOKING_PARTICIPANT_GENDER_REQUIRED","此項目需確認預約人性別，請先更新會員稱謂。");
+// The old single-person endpoint has no participant-gender field. Keep
+// existing verified self-profile clients working, without allowing a
+// genderless booking through this alternate write path.
+function assertLegacyMemberGender(member:any) {
+  if (member && !["mr","ms"].includes(String(member.salutation || "").toLowerCase())) {
+    throw new ApiError(400,"BOOKING_PARTICIPANT_GENDER_REQUIRED","請重新開啟預約頁並選擇預約人性別。");
   }
 }
 
@@ -729,7 +730,7 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
 async function generateSlots(supabase: SupabaseClient, body: Json, member: any): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
-  assertMemberItemGender(items, member);
+  assertLegacyMemberGender(member);
   const { settings } = await memberBookingSettings(supabase, member);
   const useRoster = Boolean(member && settings.technician_hours_enabled === true);
   if (useRoster && !items.some(item => item.serviceId === STORE_SERVICE_ID)) {
@@ -942,6 +943,9 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
 }
 
 async function userCreate(supabase: SupabaseClient, identity: Identity, member: any, body: Json): Promise<Json> {
+  if (String(body.serviceRecipientMemberCode ?? "").trim()) {
+    throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
+  }
   const bookingDate = requireDate(body.bookingDate);
   const { settings, privileges } = await memberBookingSettings(supabase, member);
   assertBookingDateWindow(bookingDate, settings);
@@ -950,7 +954,7 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) throw new ApiError(400, "INVALID_REQUEST_ID", "操作識別碼格式不正確。");
   const memberNote = asText(body.memberNote, 500);
   const items = await normalizeRequestedItems(supabase, body);
-  assertMemberItemGender(items, member);
+  assertLegacyMemberGender(member);
   const rpcItems = items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }));
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
@@ -983,6 +987,9 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
 }
 
 async function userUpdate(supabase: SupabaseClient, identity: Identity, member: any, body: Json): Promise<Json> {
+  if (String(body.serviceRecipientMemberCode ?? "").trim()) {
+    throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
+  }
   const bookingId = requireUuid(body.bookingId, "預約");
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
   if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) throw new ApiError(400, "INVALID_INPUT", "缺少預約版本，請重新整理。");
@@ -996,10 +1003,11 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   const originalQuery = supabase.from("bookings");
   const original = await (settings.technician_hours_enabled === true
     ? originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date,party_size,service_recipient_member_id,contact_source")
-    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date"))
+    : originalQuery.select("booking_date,start_at,status,cancellation_requested_at,cancellation_reviewed_at,roster_civil_date,service_recipient_member_id"))
     .eq("id", bookingId).eq("member_id", member.id).maybeSingle();
   if (original.error) throw mapDatabaseError(original.error);
   if (!original.data) throw new ApiError(404, "BOOKING_NOT_EDITABLE", "找不到可修改的預約。");
+  if (original.data.service_recipient_member_id) throw new ApiError(409,"BOOKING_NOT_EDITABLE","舊有代約只能查閱或取消；如需修改請聯絡店家。");
   assertOriginalBookingOnlineEditable(original.data, settings);
   if (settings.technician_hours_enabled === true && (!("party_size" in original.data) || Number(original.data.party_size) !== 1
       || !("service_recipient_member_id" in original.data) || original.data.service_recipient_member_id
@@ -1007,7 +1015,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
     throw new ApiError(409, "BOOKING_NOT_EDITABLE", "此預約請從多人／好友預約頁面修改。");
   }
   const items = await normalizeRequestedItems(supabase, body);
-  assertMemberItemGender(items, member);
+  assertLegacyMemberGender(member);
   const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
   const reminder = normalizeMemberReminder(body);
   const useRoster = settings.technician_hours_enabled === true;

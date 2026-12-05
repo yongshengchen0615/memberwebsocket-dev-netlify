@@ -247,6 +247,20 @@ async function transferCreate(supabase: SupabaseClient, identity: Identity, body
   return (result.data || {}) as Json;
 }
 
+async function receivedBookingHistory(supabase: SupabaseClient, memberId: string): Promise<Json> {
+  // The bound recipient is authoritative, even if the old friendship was removed.
+  const result = await supabase.from("bookings").select("booking_date,start_time,status")
+    .eq("service_recipient_member_id", memberId)
+    .order("booking_date", { ascending: false }).order("start_time", { ascending: false }).limit(20);
+  if (result.error) throw new ApiError(500, "DATABASE_ERROR", "預約紀錄暫時無法讀取。");
+  const labels: Record<string,string> = {pending:"待確認",confirmed:"已確認",completed:"已完成",cancelled:"已取消"};
+  return { bookings: (result.data || []).map((row: {booking_date: string; start_time: string; status: string}) => ({
+    bookingDate: row.booking_date,
+    startTime: String(row.start_time || "").slice(0,5),
+    statusLabel: labels[row.status] || "未成立",
+  })) };
+}
+
 serveBusiness('member-growth-api',async (request: Request) => {
   const origin = request.headers.get("Origin");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -258,8 +272,8 @@ serveBusiness('member-growth-api',async (request: Request) => {
     const clientType = asText(body.clientType, 20) as ClientType;
     const action = asText(body.action, 100);
     const allowed: Record<ClientType, Set<string>> = {
-      member: new Set(["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.friend.list","member.friend.lookup","member.friend.request","member.friend.accept","member.friend.remove","member.friend.block"]),
-      booking:new Set(["member.friend.list"]),
+      member: new Set(["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.received-bookings.list"]),
+      booking:new Set(),
       event: new Set(["event.today-usable","member.friend.list"]),
       points: new Set(["points.transfer.options","points.transfer.receiver","points.transfer.create","member.friend.list"]),
     };
@@ -270,9 +284,12 @@ serveBusiness('member-growth-api',async (request: Request) => {
     if (action.startsWith("member.invitation.") && !businessContext()) {
       throw new ApiError(403,"INVITATION_TENANT_UNAVAILABLE","請由商家會員入口使用邀請。");
     }
+    if (action === "member.received-bookings.list" && !businessContext()) {
+      throw new ApiError(403,"BOOKING_HISTORY_TENANT_UNAVAILABLE","請由商家會員入口查閱預約紀錄。");
+    }
     const supabase = dbClient();
     const identity = await resolveIdentity(supabase, body, clientType);
-    const write = action === "member.invitation.create" || action === "member.invitation.retry" || action === "member.friend.lookup" || action === "member.referral.bind" || action === "points.transfer.create" || /^member\.friend\.(request|accept|remove|block)$/.test(action);
+    const write = action === "member.invitation.create" || action === "member.invitation.retry" || action === "member.referral.bind" || action === "points.transfer.create";
     await consumeRateLimit(supabase, identity, write);
     const member = await requireMember(supabase, identity);
 
@@ -288,9 +305,10 @@ serveBusiness('member-growth-api',async (request: Request) => {
       if (result.error) throw invitationDatabaseError(result.error);
       data = secret ? {...result.data,invitationUrl:url} : result.data;
     }
-    else if (action.startsWith("member.friend.")) {
-      const operation=action.split('.').pop();
-      const r=await supabase.rpc("member_friend_action",{p_actor:identity.lineUserId,p_operation:operation,p_code:asText(body.memberCode || body.inviteCode,40)});
+    else if (action === "member.received-bookings.list") data = await receivedBookingHistory(supabase, member.id);
+    else if (action === "member.friend.list") {
+      // Existing friendships remain readable for receiving point and ticket gifts.
+      const r=await supabase.rpc("member_friend_action",{p_actor:identity.lineUserId,p_operation:"list",p_code:""});
       if(r.error) throw mapDatabaseError(r.error);
       data=r.data as Json;
     }

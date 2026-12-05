@@ -454,7 +454,7 @@
       select.disabled = !friends.length || state.processing || state.actionLocked;
       els.ticketTransferStatus.textContent = friends.length
         ? '每張票券限轉贈一次，受贈好友不受原票券會員階級限制；轉贈後無法撤銷，自己也無法使用。'
-        : '目前沒有已接受的好友，請先到會員中心加入好友，等對方接受後再轉贈。';
+        : '目前沒有可轉贈的既有好友。';
       if (focusTransfer && friends.length) select.focus();
     } catch (error) {
       if (generation === transferFriendLoadVersion) {

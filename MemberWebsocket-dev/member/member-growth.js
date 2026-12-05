@@ -3,6 +3,7 @@
 
   const state = {
     profile: null,
+    profileContext: '',
     referralRequestId: '',
     binding: false,
     bound: false,
@@ -244,7 +245,6 @@
       trigger.focus();
     };
     const openModal = () => {
-      document.getElementById('closeMemberFriends')?.click();
       if (shell && previousInert === null) { previousInert = shell.inert; shell.inert = true; }
       renderInviteCode(state.profile);
       showReferralStatus('');
@@ -382,14 +382,82 @@
     }
   }
 
+  function bindReceivedBookings() {
+    const root = document.getElementById('memberReceivedBookingHistory');
+    if (!root) return;
+    const list = document.getElementById('memberReceivedBookingList');
+    const status = document.getElementById('memberReceivedBookingStatus');
+    let generation = 0;
+    let accepted = '';
+    let loading = false;
+    let loaded = false;
+    const scope = () => {
+      const session = window.MemberSystem?.getSession?.('member');
+      return JSON.stringify([session?.idToken || '', session?.config?.business || '',
+        window.BusinessContext?.slug || '', window.BusinessContext?.generation || 0]);
+    };
+    function clear() {
+      generation++;
+      loading = loaded = false;
+      root.open = false;
+      status.textContent = '';
+      list.replaceChildren();
+    }
+    window.addEventListener('member-profile-ready', (event) => {
+      const profile = event.detail?.profile;
+      const ready = profile?.lineUserId && !profile.membershipRequired && profile.profileComplete !== false
+        && (!profile.status || profile.status === 'active');
+      const next = ready ? JSON.stringify([profile.lineUserId, scope()]) : '';
+      if (accepted !== next) clear();
+      accepted = next;
+      root.hidden = !ready;
+    });
+    window.addEventListener('pagehide', clear);
+    root.addEventListener('toggle', async () => {
+      const session = window.MemberSystem?.getSession?.('member');
+      if (!root.open || root.hidden || !accepted || loading || loaded || !session?.idToken) return;
+      const started = scope();
+      if (JSON.parse(accepted)[1] !== started) { clear(); root.hidden = true; return; }
+      const current = ++generation;
+      const stillCurrent = () => current === generation && scope() === started;
+      loading = true;
+      status.textContent = '正在載入預約紀錄…';
+      try {
+        const result = await window.MemberSystem.request(session.config, 'member', session.idToken, 'member.received-bookings.list');
+        if (!stillCurrent()) return;
+        const rows = Array.isArray(result?.bookings) ? result.bookings : [];
+        list.replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          item.textContent = [row.bookingDate, row.startTime, row.statusLabel].filter(Boolean).join('　');
+          return item;
+        }));
+        loaded = true;
+        status.textContent = rows.length ? '' : '目前沒有過往受預約紀錄。';
+      } catch (_) {
+        if (stillCurrent()) status.textContent = '目前無法載入預約紀錄，請收合後再展開重試。';
+      } finally {
+        if (current === generation) loading = false;
+      }
+    });
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     watchJoinSubmit();
     ensureReferralUi();
+    bindReceivedBookings();
   });
 
   window.addEventListener('member-profile-ready', (event) => {
     const next = event?.detail?.profile || {};
-    if (state.profile?.lineUserId !== next.lineUserId) {
+    const search = new URLSearchParams(location.search);
+    const business = window.MemberSystem?.getSession?.('member')?.config?.business
+      || window.BusinessContext?.slug || search.get('business') || '';
+    const active = Boolean(next.lineUserId && !next.membershipRequired && next.profileComplete !== false
+      && (!next.status || next.status === 'active'));
+    const context = active ? business + ':' + next.lineUserId : '';
+    const changed = state.profileContext !== context;
+    state.profileContext = context;
+    if (changed) {
       state.generation++;
       state.binding = false;
       state.bound = false;
@@ -402,6 +470,16 @@
     }
     state.profile = next;
     renderInviteCode(state.profile);
+    if (active && changed) {
+      const hash = new URLSearchParams((location.hash || '').slice(1));
+      const reward = hash.get('reward');
+      const legacyInvite = hash.get('invite') || search.get('invite');
+      const incoming = reward || (legacyInvite ? '#invite=' + encodeURIComponent(legacyInvite) : '');
+      if (incoming) {
+        window.MemberReferral.prefill(incoming);
+        document.getElementById('openMemberReferral')?.click();
+      }
+    }
     void sendJoinCompletionMessage();
   });
   window.MemberReferral = {

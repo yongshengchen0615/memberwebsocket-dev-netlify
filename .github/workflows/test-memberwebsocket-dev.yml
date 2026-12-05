@@ -276,7 +276,6 @@ jobs:
             MemberWebsocket-dev/admin/frontdesk-settings.js \
             MemberWebsocket-dev/admin/frontdesk-settings/frontdesk-settings-page.js \
             MemberWebsocket-dev/frontdesk/app.js \
-            MemberWebsocket-dev/friends.js \
             MemberWebsocket-dev/friend-qr-scanner.js \
             MemberWebsocket-dev/vendor/friend-qr-decoder.js \
             MemberWebsocket-dev/admin/ticket-visibility.js \

@@ -78,7 +78,7 @@ test('AC-005: user actions are instrumented while revision polling remains backg
  assert.ok(read('points/pointcard-ticket-overview.js').includes('正在核銷集點票券'));
  assert.ok(read('event/app.js').includes('正在核銷票卷並更新資料'));
  assert.ok(read('ticket-booking-selections.js').includes('正在儲存預約票券並同步資料'));
- assert.ok(read('friends.js').includes('正在更新好友關係'));
+ assert.ok(read('member/member-growth.js').includes('正在確認邀請並發放獎勵'));
 });
 
 // Regression: the former bottom toast showed progress but did not stop accidental clicks.
