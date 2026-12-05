@@ -532,6 +532,72 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal((await claim(bJobs[0].id,b)).data,null,'reapproval never restores old jobs');
   const afterReapproval=await queuedB(await bookB(7));
   assert.equal(afterReapproval.length,1);assert.equal(afterReapproval[0].recipient,providerStaff);
+  // Reproduce the reported legacy feature toggle before applying the repair.
+  await h.db.exec(migration('20261201224000_platform_tenant_feature_entitlements.sql'));
+  const setFeature=async(tenant,key,enabled,entitlements=false)=>{
+   const snapshot=(await h.db.query('select features,version,entitlements from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+   const args={p_actor:h.root,p_tenant_id:tenant.id,p_expected_version:snapshot.version,
+    p_features:{...snapshot.features,[key]:enabled},p_request_id:crypto.randomUUID(),p_payload_hash:'a'.repeat(64)};
+   if(entitlements)args.p_entitlements=snapshot.entitlements;
+   const result=await h.rpc(entitlements?'platform_update_tenant_feature_entitlements':'platform_update_tenant_features',args);
+   assert.equal(result.error,null,JSON.stringify(result.error));
+  };
+  const beforeDisable=afterReapproval[0];
+  await h.db.query(`update ${z}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[beforeDisable.id]);
+  assert.ok((await claim(beforeDisable.id,b)).data);
+  const oldToken=(await h.db.query('select clock_timestamp()::text issued')).rows[0].issued;
+  await setFeature(a,'frontdesk',false);
+  assert.equal((await choice(b,ownerB)).data.active,false);
+  assert.equal((await claim(beforeDisable.id,b)).data,null,'in-flight leases cannot deliver while the source feature is off');
+  assert.deepEqual(await queuedB(await bookB(13)),[],'no borrowed delivery enqueued while A is disabled');
+  await setFeature(a,'frontdesk',true);
+  assert.equal((await choice(b,ownerB)).data.active,false,'old implementation cannot use previously approved recipients after reopening');
+
+  const paused=userId('4'),personallyRevoked=userId('3');
+  await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,
+   oa_verified_at,status,permission_mode,receive_notifications,access_revoked_before)
+   values($1,$2,$3,'Paused',clock_timestamp()-interval '1 day','approved','notify_only',false,null),
+         ($1,$2,$4,'Personal cutoff',clock_timestamp()-interval '1 day','approved','review',true,clock_timestamp())`,
+  [a.id,loginA,paused,personallyRevoked]);
+  await h.db.query(`insert into platform_private.frontdesk_notification_proofs(staff_id,source_key)
+   select id,$2 from platform_private.frontdesk_staff where tenant_id=$1 and line_user_id in ($3,$4)`,[a.id,localKey,paused,personallyRevoked]);
+  await h.db.exec(migration('20261205161600_shared_frontdesk_feature_resume.sql'));
+  const staffCutoff=async()=>(await h.db.query('select access_revoked_before,feature_only_legacy_cutoff from platform_private.frontdesk_staff where id=$1',[localStaff])).rows[0];
+  const legacyFence=await staffCutoff();
+  assert.ok(legacyFence.feature_only_legacy_cutoff);
+  assert.deepEqual(legacyFence.feature_only_legacy_cutoff,legacyFence.access_revoked_before,'preserve old token cutoff; mark only the proven feature event');
+  assert.equal((await choice(b,ownerB)).data.active,true,'legacy compatible repair restores the same saved choice');
+  assert.equal((await claim(beforeDisable.id,b)).data,null,'deploying the fix must not send an older borrowed notice');
+  const ownDesk=token=>h.rpc('platform_frontdesk_request',{p_tenant_id:a.id,p_actor:providerStaff,
+   p_channel_id:loginA,p_issued_at:token,p_action:'bootstrap',p_body:{}});
+  assert.match((await ownDesk(oldToken)).error.message,/AUTH_INVALID/);
+  assert.equal((await ownDesk(new Date(Date.now()+300).toISOString())).error,null);
+  const afterRepair=await queuedB(await bookB(14));
+  assert.deepEqual(afterRepair.map(j=>j.recipient),[providerStaff],'neither paused nor individually fenced staff regain notices');
+  const claimReady=async job=>{
+   await h.db.query(`update ${z}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[job.id]);
+   return claim(job.id,b);
+  };
+  assert.equal((await claimReady(afterRepair[0])).data.recipientId,providerStaff);
+
+  await setFeature(a,'booking',false,true);
+  assert.equal((await choice(b,ownerB)).data.active,false);
+  await setFeature(a,'booking',true,true);
+  assert.deepEqual(await staffCutoff(),legacyFence,'new feature toggles must not overwrite the personal staff fence');
+  assert.equal((await choice(b,ownerB)).data.active,true);
+  assert.equal((await claim(afterRepair[0].id,b)).data,null,'source re-open cannot revive the previous lease');
+  const beforeTargetPause=(await queuedB(await bookB(15)))[0];
+  assert.equal((await claimReady(beforeTargetPause)).data.recipientId,providerStaff);
+  await setFeature(b,'frontdesk',false);
+  assert.match((await choice(b,ownerB)).error.message,/UNAVAILABLE|FORBIDDEN/);
+  await setFeature(b,'frontdesk',true);
+  assert.equal((await choice(b,ownerB)).data.active,true);
+  assert.equal((await claim(beforeTargetPause.id,b)).data,null,'receiving shop re-open cannot revive the previous lease');
+  const newJob=(await queuedB(await bookB(16)))[0];
+  assert.equal((await claimReady(newJob)).data.recipientId,providerStaff);
+  await h.db.query("update platform_private.frontdesk_staff set status='suspended',access_revoked_before=clock_timestamp() where id=$1",[localStaff]);
+  assert.equal((await choice(b,ownerB)).data.active,false,'personal suspension still stops borrowed routing after the repair');
+  await h.db.query("update platform_private.frontdesk_staff set status='approved',reviewed_at=clock_timestamp(),updated_at=clock_timestamp() where id=$1",[localStaff]);
   const switched=(await source('save',{tenantId:b.id,expectedVersion:selected.version,requestId:crypto.randomUUID()})).data;
   assert.equal((await choice(b,ownerB)).data.isSource,true);
   assert.equal((await choice(b,ownerB)).data.active,false);
