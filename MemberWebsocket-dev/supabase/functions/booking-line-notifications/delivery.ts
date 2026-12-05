@@ -62,7 +62,6 @@ const TITLE_STYLES: Record<string, { color: string; eyebrow: string }> = {
   '預約申請': { color: '#397AA3', eyebrow: 'PENDING CONFIRMATION' },
   '修改預約': { color: '#C56E32', eyebrow: 'BOOKING UPDATED' },
   '櫃檯確認預約': { color: CONFIRMATION_GREEN, eyebrow: 'FRONTDESK REVIEW' },
-  '技師預約已確認': { color: CONFIRMATION_GREEN, eyebrow: 'BOOKING CONFIRMED' },
   '用戶已取消預約': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
   '櫃檯確認修改': { color: '#2F8F61', eyebrow: 'FRONTDESK MODIFICATION' },
   '櫃檯拒絕修改': { color: '#A85543', eyebrow: 'FRONTDESK MODIFICATION' },

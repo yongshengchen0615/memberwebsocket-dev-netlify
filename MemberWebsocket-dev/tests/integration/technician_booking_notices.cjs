@@ -136,8 +136,8 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   const alias=schemaA;
   for(const schema of [schemaA,schemaB]){
    await db.exec(`alter table ${schema}.booking_technicians add column name text default '待確認';
-    alter table ${schema}.members add column display_name text,add column line_user_id text;
-    alter table ${schema}.bookings add column contact_surname text,add column contact_salutation text,
+    alter table ${schema}.members add column display_name text,add column line_user_id text,add column surname text,add column salutation text;
+    alter table ${schema}.bookings add column contact_surname text,add column contact_salutation text,add column contact_source text,
      add column member_note text,add column cancelled_at timestamptz,add column confirmed_by text,
      add column cancellation_decision text,add column cancellation_requested_at timestamptz,
      add column cancellation_source_status text,add column cancellation_requested_by text;
@@ -149,15 +149,17 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   }
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205110000_technician_scoped_booking_cards.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205152000_technician_notice_live_lease.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205153000_technician_booking_contact_name.sql'),'utf8'));
   const appC='30000000-0000-4000-8000-000000000003',staffC='U'+'d'.repeat(32),tester='U'+'e'.repeat(32);
   const p1='50000000-0000-4000-8000-000000000001',p2='50000000-0000-4000-8000-000000000002';
   const service1='60000000-0000-4000-8000-000000000001',service2='60000000-0000-4000-8000-000000000002';
   const person='70000000-0000-4000-8000-000000000001';
+  const friend='70000000-0000-4000-8000-000000000002';
   const start='2099-04-01 23:30',end='2099-04-02 01:30',end2='2099-04-02 00:15';
   await db.query("insert into platform_private.technician_applications values($1,$2,$3,'123455',$4,'approved',1,1,'123456')",
     [appC,tenantA,tech2,staffC]);
   await db.query(`update ${alias}.booking_technicians set name=case when id=$1 then '阿青' else '阿梅' end`,[tech]);
-  await db.query(`insert into ${alias}.members values($1,false,'訂位會員',$2)`,[person,tester]);
+  await db.query(`insert into ${alias}.members values($1,false,'不可顯示的LINE暱稱',$2,' 陳 ','mr'),($3,false,'好友LINE暱稱',null,' 林 ','ms')`,[person,tester,friend]);
   const deskConfirm=async(bid,actorRole='frontdesk')=>{
    await db.transaction(async tx=>{
     await tx.query(`update ${alias}.bookings set status='confirmed',confirmed_by=$1 where id=$2`,[owner,bid]);
@@ -171,7 +173,7 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   await db.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp() where id=$1`,[booking2]);
   assert.equal((await queue(db,alias)).length,0,'admin cancellation without a member request is excluded');
   await insert(db,alias,booking,2,'pending',person);
-  await db.query(`update ${alias}.bookings set contact_surname='陳',contact_salutation='ms',member_note='總備註不可送給第二位' where id=$1`,[booking]);
+  await db.query(`update ${alias}.bookings set member_note='總備註不可送給第二位' where id=$1`,[booking]);
   await db.query(`insert into ${alias}.booking_participants values($1,$3,1,'第一位備註'),($2,$3,2,'第二位備註')`,[p1,p2,booking]);
   await db.query(`insert into ${alias}.booking_participant_items(participant_id,service_id,service_title,quantity)
    values($1,$3,'腳底服務',1),($2,$4,'身體服務',2),($1,'00000000-0000-4000-8000-000000000010','到店準備',1)`,[p1,p2,service1,service2]);
@@ -189,7 +191,7 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   const {leaseUntil,...firstView}=await delivery(db,tenantA,first.id);
   assert.ok(Date.parse(leaseUntil)>Date.now());
   assert.deepEqual(firstView,{recipientId:staffA,envelope:{scope:'A'},card:{
-   kind:'confirmed',startAt:start,endAt:end,bookingName:'陳小姐',items:['腳底服務'],note:'第一位備註',
+   kind:'confirmed',startAt:start,endAt:end,bookingName:'陳先生',items:['腳底服務'],note:'第一位備註',
    coworkers:[{name:'阿梅',items:['身體服務 ×2'],startAt:start,endAt:end2}],
   }});
   const secondView=await delivery(db,tenantA,second.id);
@@ -202,6 +204,15 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   await claim(db,alias,second.id,2);
   assert.equal(await delivery(db,tenantA,second.id),null,'old attempt remains fenced after the normal re-claim');
   assert.equal((await delivery(db,tenantA,second.id,2)).card.note,'第二位備註','fresh lease may deliver normal scoped data');
+  assert.doesNotMatch(JSON.stringify(secondView),/不可顯示的LINE暱稱|好友LINE暱稱/);
+  await db.query(`update ${alias}.bookings set contact_source='member',contact_surname='陳',contact_salutation='mr',
+    service_recipient_member_id=$2 where id=$1`,[booking,friend]);
+  assert.equal((await delivery(db,tenantA,first.id)).card.bookingName,'林小姐','delegate notice identifies the booked recipient, not the organizer');
+  await db.query(`update ${alias}.members set surname=' ' where id=$1`,[friend]);
+  assert.equal((await delivery(db,tenantA,first.id)).card.bookingName,'會員','missing recipient profile never exposes a nickname or wrong person');
+  await db.query(`update ${alias}.bookings set contact_source='custom',contact_surname=' 王 ',contact_salutation='ms'
+    where id=$1`,[booking]);
+  assert.equal((await delivery(db,tenantA,first.id)).card.bookingName,'王小姐','explicit booking contact is respected');
   await db.query(`update ${alias}.bookings set cancellation_requested_by=$1,cancellation_requested_at=clock_timestamp(),
     cancellation_source_status='confirmed' where id=$2`,[tester,booking]);
   assert.equal((await queue(db,alias)).length,2,'request pending review is not yet a cancellation');
