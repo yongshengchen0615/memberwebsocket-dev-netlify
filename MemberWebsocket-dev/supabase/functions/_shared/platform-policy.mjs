@@ -62,6 +62,11 @@ export function requireFeature(tenant, feature) {
     throw new PlatformError(403, 'FEATURE_DISABLED', '此商家未開放這項功能。');
   }
 }
+export const CLIENT_VERSION_SURFACES = Object.freeze(['membership','points','events','calendar','booking']);
+export function clientVersionVisibility(value) {
+  return Object.fromEntries(CLIENT_VERSION_SURFACES.filter(feature => typeof value?.[feature]==='boolean')
+    .map(feature => [feature,value[feature]]));
+}
 export function publicTenant(row) {
   // Explicit projection; no token, ciphertext or privileged actor fields.
   // Provisioning and approval commit together. Do not infer access from LINE.
@@ -70,6 +75,7 @@ export function publicTenant(row) {
     && Boolean(row.isolation_verified_at) && row.isolation_version==='business-v1-20261019'
     && /^business_[a-f0-9]{32}$/.test(row.runtime_schema||'');
   return { id: row.id, name: row.name, siteTitle: row.site_title ?? null, slug: row.slug, ownerLineUserId: row.owner_line_user_id,
+    ...(row.client_version_visibility!==undefined?{clientVersionVisibility:clientVersionVisibility(row.client_version_visibility)}:{}),
     features: row.features, entitlements:tenantEntitlements(row), line: row.line_config, status: row.status, version: row.version,
     expiresAt:row.expires_at || null, expired, accessRevokedBefore:row.access_revoked_before || null,
     credentialsConfigured: row.credentials_configured === true,

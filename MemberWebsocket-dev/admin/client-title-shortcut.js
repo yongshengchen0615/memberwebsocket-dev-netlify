@@ -7,10 +7,33 @@
   const form = el('clientPageTitleForm');
   const input = el('clientPageTitleInput');
   const save = el('clientPageTitleSave');
+  const versionBox = el('clientBuildVersionVisibility');
+  const versionSwitches = [...(versionBox?.querySelectorAll?.('[data-version-feature]') || [])];
   const tab = el('clientPageTitleTab');
   const panel = el('clientPageTitleShortcut');
   let generation = 0, config = null, token = '', tenant = null, pending = null, saving = false;
   let fallback = '', validating = false, accessCurrent = false;
+
+  function drawVersionChoices(merchant) {
+    const granted = new Set(merchant?.clientVersionFeatures ||
+      Object.entries(merchant?.features || {}).filter(([,on])=>on===true).map(([key])=>key));
+    let count=0;
+    for(const option of versionSwitches){
+      const key=option.dataset.versionFeature;
+      const visible=Boolean(merchant?.clientVersionVisibility)&&granted.has(key);
+      option.parentElement.hidden=!visible;
+      option.disabled=!visible;
+      option.checked=merchant?.clientVersionVisibility?.[key]!==false;
+      if(visible) count++;
+    }
+    if(versionBox)versionBox.hidden=count===0;
+  }
+  const visibilityChanges=()=>Object.fromEntries(versionSwitches.filter(option=>!option.parentElement.hidden &&
+    option.checked!==(tenant?.clientVersionVisibility?.[option.dataset.versionFeature]!==false))
+    .map(option=>[option.dataset.versionFeature,option.checked]));
+  const syncVersionLock=locked=>versionSwitches.forEach(option=>{
+    option.disabled=locked||option.parentElement.hidden;
+  });
 
   function status(message) { if (el('clientPageTitleStatus')) el('clientPageTitleStatus').textContent = message; }
   function preview() {
@@ -22,6 +45,7 @@
     config = null; token = ''; tenant = null; pending = null; saving = false;
     fallback = ''; validating = false; accessCurrent = false;
     if (form) form.reset();
+    drawVersionChoices(null);
     if (input) { input.disabled = true; input.placeholder = '請先選擇已授權的商家'; }
     if (save) { save.disabled = true; save.textContent = '儲存網頁抬頭'; }
     const wasSelected = tab?.getAttribute('aria-selected') === 'true';
@@ -70,7 +94,7 @@
       accessCurrent=true;
       // A write can start while a non-blocking recheck is in flight.
       if(!initial&&(saving||pending))return;
-      if(!initial&&tenant&&input.value.trim()!==(tenant.siteTitle||'')){
+      if(!initial&&tenant&&(input.value.trim()!==(tenant.siteTitle||'')||Object.keys(visibilityChanges()).length)){
         input.disabled=false;save.disabled=false;
         // Keep unsaved edits with their original version, never turn stale
         // drafts into writes against a more recent server snapshot.
@@ -79,6 +103,7 @@
       tenant = found;
       fallback = found.name || '會員系統';
       input.value = found.siteTitle || '';
+      drawVersionChoices(found);
       input.placeholder = fallback;
       input.disabled = false;
       save.disabled = false;
@@ -122,6 +147,11 @@
     preview();
     status('尚未儲存。');
   });
+  versionBox?.addEventListener('change', () => {
+    if(saving||pending||!tenant) return;
+    save.textContent=Object.keys(visibilityChanges()).length?'儲存用戶端設定':'儲存網頁抬頭';
+    status('尚未儲存。');
+  });
   form?.addEventListener('submit', async event => {
     event.preventDefault();
     if (saving || !tenant || !config || !token || (!accessCurrent&&!pending)) return;
@@ -131,22 +161,26 @@
       if (Array.from(title).length > 60 || /[\u0000-\u001f\u007f]/.test(title)) {
         status('顯示名稱最多 60 字，且不能包含控制字元。'); return;
       }
-      pending = { title, expectedVersion:tenant.version, requestId:crypto.randomUUID() };
+      const versionVisibility=visibilityChanges();
+      pending = { title, expectedVersion:tenant.version, requestId:crypto.randomUUID(),
+        ...(Object.keys(versionVisibility).length?{versionVisibility}:{}) };
     }
     const epoch = generation, scope = config.business;
-    saving = true; input.disabled = true; save.disabled = true;
-    status('正在儲存網頁抬頭…');
+    saving = true; input.disabled = true; save.disabled = true; syncVersionLock(true);
+    status(pending.versionVisibility?'正在儲存用戶端設定…':'正在儲存網頁抬頭…');
     try {
       const result = await request('platform.title.save', pending, scope);
       if (generation !== epoch) return;
       if (result?.tenant?.slug !== scope || !Number.isSafeInteger(result.tenant.version))
         throw Object.assign(new Error('無法確認儲存結果；請重新整理管理端。'), {uncertain:true});
       tenant = result.tenant; fallback = tenant.name || fallback;
+      const changedDisplay=Boolean(pending.versionVisibility);
       pending = null;
       input.value = tenant.siteTitle || '';
+      drawVersionChoices(tenant);
       input.placeholder = fallback;
       preview();
-      status('已儲存。重新開啟用戶端即可看到新的分頁標題。');
+      status(changedDisplay?'已儲存。重新開啟用戶端即可看到版本號設定。':'已儲存。重新開啟用戶端即可看到新的分頁標題。');
     } catch (error) {
       if (generation !== epoch) return;
       if (error?.status === 401 || error?.status === 403) {
@@ -165,7 +199,7 @@
       }
     } finally {
       if (generation === epoch) {
-        saving = false; input.disabled = !tenant;
+        saving = false; input.disabled = !tenant; syncVersionLock(!tenant||Boolean(pending));
         save.disabled = !tenant || (!accessCurrent&&!pending); if (!pending) save.textContent = '儲存網頁抬頭';
       }
     }

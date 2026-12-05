@@ -59,3 +59,44 @@ for(const environment of ['production','testing'])for(const surface of ['points'
  expect(calls.filter(c=>c.action==='platform.business.public'||c.action==='user.member.bootstrap').every(c=>c.business==='merchant-a')).toBe(true);
  expect(errors).toEqual([]);
 });
+
+test('per-merchant version display uses the existing public bootstrap and preserves the embedded build ID',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const routePrefix='https://fixture.supabase.co';
+ const calls=[];
+ const profile=JSON.parse(fs.readFileSync(path.join(root,'config/testing/config.json'),'utf8'));
+ await page.route('**/config.json*',route=>route.fulfill({json:{...profile,realtimeEnabled:false,
+  supabaseUrl:routePrefix,supabaseFunctionUrl:routePrefix+'/functions/v1/api'}}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',
+  body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture'};"}));
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.abort());
+ await page.route(base+'/**',async route=>{
+  const request=new URL(route.request().url());
+  if(!['/booking/','/points/'].includes(request.pathname))return route.fallback();
+  const name=request.pathname.split('/')[1],original=fs.readFileSync(path.join(root,name,'index.html'),'utf8');
+  return route.fulfill({contentType:'text/html',body:original.replace('</head>','<link rel="stylesheet" href="../version-badge.css"></head>')
+   .replace('</body>','<small id="site-build-version" class="site-build-version" role="note" data-commit="fixture">vfixture</small></body>')});
+ });
+ await page.route(routePrefix+'/**',async route=>{
+  if(route.request().method()!=='POST')return route.fulfill({status:204});
+  const raw=route.request().postDataJSON();calls.push(raw);
+  let data={};
+  if(raw.action==='platform.business.public')data={business:raw.business,name:'測試商家',
+   features:{membership:true,booking:true,points:true},line:{bookingLiffId:'2010787602-book',pointsLiffId:'2010787602-point'},
+   clientVersionVisibility:raw.business==='shop-a'?{booking:false,points:true}:{}};
+  else if(raw.action!=='user.booking.session.claim')return route.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
+  return route.fulfill({json:{ok:true,data}});
+ });
+ const badge=page.locator('#site-build-version');
+ await page.goto(base+'/booking/?business=shop-a');
+ await expect(page.locator('html')).toHaveAttribute('data-site-build-visibility','hidden');
+ await expect(badge).toBeHidden();
+ await expect(badge).toHaveAttribute('data-commit','fixture');
+ await page.goto(base+'/points/?business=shop-a');
+ await expect(badge).toBeVisible();
+ await page.goto(base+'/booking/?business=shop-b');
+ await expect(badge).toBeVisible();
+ expect(calls.filter(c=>c.action==='platform.business.public').map(c=>[c.business,c.feature])).toEqual([
+  ['shop-a','booking'],['shop-a','points'],['shop-b','booking'],
+ ]);
+});

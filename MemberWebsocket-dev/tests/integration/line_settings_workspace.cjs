@@ -265,3 +265,34 @@ test('AC-SETTINGS-GRANT-006: selected merchant retains personal admin recipient 
   assert.equal(personal.querySelector('[name=channelAccessToken], [name=adminLiffId]'),null);
  }finally{ui?.close();await h.db.close();}
 });
+
+test('merchant badge visibility is public display-only, per-feature and restricted to the same authorized merchant',async()=>{
+ const h=await fixture();try {
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261205112000_merchant_client_version_visibility.sql'),'utf8'));
+  const ta=await h.approve(owner,'version-merchant-a',features);
+  const tb=await h.approve('U'+'3'.repeat(32),'version-merchant-b',features);
+  const get=(t,feature)=>h.call({action:'platform.business.public',business:t.slug,feature},null);
+  assert.deepEqual((await get(ta,'booking')).body.data.clientVersionVisibility,{});
+  const requested={action:'platform.title.save',business:ta.slug,title:'會員測試版',expectedVersion:ta.version,
+   requestId:crypto.randomUUID(),versionVisibility:{booking:false,membership:true}};
+  const bad=await h.call({...requested,versionVisibility:{booking:'false'}},'manager');
+  assert.equal(bad.status,400);
+  const hidden=await h.call({...requested,versionVisibility:{points:false}},'manager');
+  assert.notEqual(hidden.status,200,'a disabled client cannot be modified');
+  const saved=await h.call(requested,'manager');
+  assert.equal(saved.status,200,JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.data.tenant.clientVersionVisibility,{booking:false,membership:true});
+  assert.equal(saved.body.data.tenant.siteTitle,'會員測試版');
+  const replay=await h.call(requested,'manager');assert.equal(replay.status,200);
+  assert.equal(replay.body.data.tenant.version,saved.body.data.tenant.version);
+  const stale=await h.call({...requested,requestId:crypto.randomUUID(),versionVisibility:{membership:false}},'manager');
+  assert.equal(stale.status,409);
+  const wrong=await h.call({...requested,business:tb.slug,requestId:crypto.randomUUID()},'manager');
+  assert.notEqual(wrong.status,200);
+  const va=(await get(ta,'booking')).body.data.clientVersionVisibility;
+  assert.equal(va.booking,false);assert.equal(va.membership,true);assert.equal(va.points,undefined);
+  assert.deepEqual((await get(tb,'booking')).body.data.clientVersionVisibility,{});
+  const grants=await h.db.query("select has_function_privilege('anon','public.platform_save_client_display_for_merchant(text,uuid,timestamptz,integer,uuid,text,text,jsonb)','execute') allowed");
+  assert.equal(grants.rows[0].allowed,false);
+ }finally{await h.db.close();}
+});

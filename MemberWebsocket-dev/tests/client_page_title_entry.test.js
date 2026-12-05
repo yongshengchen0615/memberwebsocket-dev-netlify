@@ -18,6 +18,11 @@ function fixture(responder = null) {
   form.reportValidity=()=>true;
   const input=node('clientPageTitleInput'), save=node('clientPageTitleSave');
   const panel=node('clientPageTitleShortcut');
+  const versions=node('clientBuildVersionVisibility');
+  const switches=Object.fromEntries(['membership','points','events','calendar','booking'].map(key=>{
+    const input=node('version-'+key);input.dataset.versionFeature=key;input.parentElement={hidden:true};return [key,input];
+  }));
+  versions.querySelectorAll=()=>Object.values(switches);
   const requests=[];
   const fetch=async (url,opts)=>{
     const body=JSON.parse(opts.body);requests.push({url,body});
@@ -37,7 +42,7 @@ function fixture(responder = null) {
   const client=window.ClientPageTitleShortcut;
   const config=slug=>({productizedAdmin:true,business:slug,supabaseFunctionUrl:'https://db.example.supabase.co/functions/v1/api',supabasePublishableKey:'public-test-key'});
   const submit=async()=>{await form.listeners.submit({preventDefault(){}});await flush();};
-  return {client,config,fields,input,save,panel,form,requests,flush,submit,events};
+  return {client,config,fields,input,save,panel,form,requests,flush,submit,events,versions,switches};
 }
 
 test('AC-010: regular admin has a dedicated title tab, preview, save and no redirection',()=>{
@@ -261,4 +266,38 @@ test('AC-SETTINGS-GRANT-005: title drafts survive a focus outage and keep their 
   assert.equal(f.requests.at(-1).body.expectedVersion,2,'do not overwrite newest settings with a stale draft');
   state='revoked';f.events.focus();await f.flush();
   assert.equal(f.input.value,'');assert.equal(f.fields.clientPageTitleTab.hidden,true);
+});
+
+test('version switches use the chosen merchant, persist only changed granted surfaces, and clear stale authority',async()=>{
+ let version=2,modes={membership:false,booking:true},deny=false,offline=false,loseFirst=true;
+ const f=fixture(body=>{
+  if(body.action==='platform.settings.access'){
+    if(deny)return {ok:false,status:403,error:{message:'權限已撤銷'}};
+    if(offline)return {ok:false,status:503,error:{message:'暫時離線'}};
+  }else{
+    if(loseFirst){loseFirst=false;return new Error('uncertain');}
+    modes={...modes,...body.versionVisibility};version++;
+  }
+  return {ok:true,data:{permissions:{clientPageTitle:true},tenant:{slug:body.business,version,status:'active',
+    name:'測試商家',siteTitle:'原標題',clientVersionFeatures:['membership','booking'],clientVersionVisibility:modes}}};
+ });
+ f.client.sync(f.config('merchant-a'),'verified');await f.flush();
+ assert.equal(f.versions.hidden,false);assert.equal(f.switches.membership.checked,false);
+ assert.equal(f.switches.booking.checked,true);assert.equal(f.switches.points.parentElement.hidden,true);
+ f.switches.booking.checked=false;f.versions.listeners.change();
+ assert.equal(f.save.textContent,'儲存用戶端設定');
+ offline=true;f.events.focus();await f.flush();
+ assert.equal(f.switches.booking.checked,false,'transient loss must not reset draft');
+ assert.equal(f.save.disabled,true);
+ offline=false;f.events.focus();await f.flush();
+ await f.submit();
+ assert.equal(f.switches.booking.disabled,true,'uncertain retry preserves the sent payload');
+ await f.submit();
+ const writes=f.requests.filter(r=>r.body.action==='platform.title.save');
+ assert.equal(writes.length,2);assert.deepEqual(writes[0],writes[1]);
+ assert.deepEqual(writes[0].body.versionVisibility,{booking:false});
+ assert.equal(writes[0].body.title,'原標題');assert.equal(writes[0].body.business,'merchant-a');
+ assert.equal(f.switches.booking.checked,false);
+ deny=true;f.events.focus();await f.flush();
+ assert.equal(f.versions.hidden,true);assert.equal(f.switches.booking.disabled,true);
 });

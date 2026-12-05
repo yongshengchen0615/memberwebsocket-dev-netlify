@@ -37,6 +37,13 @@
  const originalAdminLiff=new WeakMap();
  const pendingPublic=new Map();
  const publicStates=new Map();
+ function applySiteVersionVisibility(value){
+  if(!surface)return;
+  const root=document.documentElement;
+  if(value==='hidden'||value==='pending')root?.setAttribute?.('data-site-build-visibility',value);
+  else root?.removeAttribute?.('data-site-build-visibility');
+ }
+ if(surface&&slug)applySiteVersionVisibility('pending');
  const allows=feature=>!slug||!memberSurface||grants?.[feature]===true;
  const allowsBenefit=kind=>allows(({points:'points',event:'events',calendar:'calendar'})[kind]);
  // Include the root itself: a newly inserted link or control has no matching
@@ -208,10 +215,11 @@
    else config[key]='';
   }
   updatePageTitle(config);
+  applySiteVersionVisibility(data.clientVersionVisibility?.[surface]===false?'hidden':'visible');
   applyFeatures(data.features);
   return config;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

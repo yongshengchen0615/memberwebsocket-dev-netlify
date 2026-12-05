@@ -48,7 +48,7 @@
   <script src="./coupon-location-editor.js?v=ticket-address-nearest-fallback-20260929-1-live-gps-snapshot-20261012-1-admin-browser-fallback-20261014-1" defer></script>
   <link rel="stylesheet" href="./productized-workspace.css?v=line-tab-20261020-1-quick-removal-20261028-1-admin-root-theme-control-20261105-1">
   <script src="./productized-workspace.js?v=merchant-expiry-readonly-20261101-1-admin-root-theme-control-20261105-1&brand=20261122-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-2" defer></script>
-  <script src="./client-title-shortcut.js?v=dedicated-title-tab-20261119-1&brand=20261122-1&setting-grants=20261204-2" defer></script>
+  <script src="./client-title-shortcut.js?v=dedicated-title-tab-20261119-1-version-display-20261205-1&brand=20261122-1&setting-grants=20261204-2" defer></script>
   <script src="./calendar-scope-rules.js?v=20261124-2" defer></script>
   <script src="./calendar-navigation.js?v=20261126-google-4&technician-calendar=20261204-2&calendar-split-20261204-1&primary-leave-20261204-1" defer></script>
   <script src="./app.js?v=inline-title-20261102-1-item-prices-20261105-1&grants=20261106-1&amount=20261110-1&activity=20261117-1&titleTab=20261119-1&issuance=20261123-1&usage-quota=20261123-2&relative-validity=20261124-1&calendar-scope=20261124-2&member360=20261125-phone-birthday-1&calendar-navigation=20261126-google-4&party-rule=20261127-1&tier-privileges=20261129-1&offer-accent=20261129-2&tier-visibility=20261202-3&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&technician-calendar=20261204-2&calendar-split-20261204-1&primary-leave-20261204-2-roster-hours-admin-20261204-1" defer></script>
@@ -122,6 +122,15 @@
           <label for="clientPageTitleInput">顯示名稱（最多 60 字，留空使用商家名稱）</label>
           <input id="clientPageTitleInput" name="title" maxlength="60" autocomplete="off" placeholder="載入商家名稱中…" disabled>
           <p>預覽：<output id="clientPageTitlePreview">載入中…</output></p>
+          <fieldset id="clientBuildVersionVisibility" hidden>
+            <legend>用戶端顯示版本號</legend>
+            <p>勾選的用戶端會顯示右下角版本號。重新開啟用戶端後生效。</p>
+            <label hidden><input type="checkbox" data-version-feature="membership" checked disabled> 會員卡</label>
+            <label hidden><input type="checkbox" data-version-feature="points" checked disabled> 集點卡</label>
+            <label hidden><input type="checkbox" data-version-feature="events" checked disabled> 活動票券</label>
+            <label hidden><input type="checkbox" data-version-feature="calendar" checked disabled> 活動日曆</label>
+            <label hidden><input type="checkbox" data-version-feature="booking" checked disabled> 預約</label>
+          </fieldset>
           <p id="clientPageTitleStatus" role="status" aria-live="polite"></p>
           <button id="clientPageTitleSave" type="submit" class="button button-dark" disabled>儲存網頁抬頭</button>
         </form>
