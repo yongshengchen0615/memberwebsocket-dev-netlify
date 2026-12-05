@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { createDeploymentLineVerifiers } from '../_shared/platform-auth.mjs';
 import { createPlatformHandler } from '../_shared/platform-handler.mjs';
+import { renderTechnicianReviewNotice } from '../_shared/technician-review-notice.ts';
 import { resolvePlatformEncryptionKey } from '../_shared/platform-key.mjs';
 
 const env = (name: string) => (Deno.env.get(name) || '').trim();
@@ -24,6 +25,7 @@ const lineVerifiers = createDeploymentLineVerifiers({
 export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
+  renderTechnicianReviewNotice,
   verifyIdentity:lineVerifiers.verifyIdentity,
   verifyApplicantIdentity:lineVerifiers.verifyApplicantIdentity,
   trustedAdminChannelId:lineVerifiers.adminChannelId,
