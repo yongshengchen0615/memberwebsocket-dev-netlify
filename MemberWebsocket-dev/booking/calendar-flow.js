@@ -349,7 +349,9 @@
       }
       badge.textContent = label;
     }
-    button.setAttribute('aria-label', [button.dataset.dateLabel, ...details.map(([, label]) => label).filter(Boolean), '可開啟預約'].join('，'));
+    const spoken = details.map(([kind, label]) => label && kind === 'booking-date-technician-available'
+      ? `可預約技師：${label}` : label).filter(Boolean);
+    button.setAttribute('aria-label', [button.dataset.dateLabel, ...spoken, '可開啟預約'].join('，'));
   }
 
   function renderTechnicianLeaveStatus() {

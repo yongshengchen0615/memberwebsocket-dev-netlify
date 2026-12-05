@@ -442,7 +442,7 @@ test('mobile date cards remain usable before technician badges arrive, and retai
     leave.resolve();
   }
   const otherCard = page.locator('[data-date="2026-10-30"]');
-  await expect(otherCard.locator('.booking-date-technician-available')).toHaveText('可預約技師：林技師、陳技師');
+  await expect(otherCard.locator('.booking-date-technician-available')).toHaveText('林技師、陳技師');
   await expect(otherCard).toHaveAttribute('aria-label', /可預約技師：林技師、陳技師/);
   await expect(card.locator('.booking-date-technician-available')).toHaveCount(0);
   await expect(card.locator('.booking-date-technician-leave')).toHaveText('休假技師：王技師、<img src=x>名字很長也能在小螢幕顯示的值');
