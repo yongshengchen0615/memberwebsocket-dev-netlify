@@ -469,6 +469,22 @@
     window.setTimeout(() => els.closeBookingDayButton?.focus(), 0);
   }
 
+  function renderDayAvailability(date, reason) {
+    if (!els.bookingDayAvailability || !els.bookingDayAvailabilityDetails) return;
+    const hours = !reason ? (state.hoursByDate.get(date) || state.legacyHours) : null;
+    const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+    const hasHours = validTime(hours?.startTime) && validTime(hours?.endTime);
+    els.bookingDayAvailability.hidden = !hasHours;
+    const labels = [];
+    if (hasHours) {
+      labels.push(`${hours.startTime}～${hours.endsNextDay === true ? '隔日 ' : ''}${hours.endTime}`);
+      if (state.minAdvanceDays > 0) labels.push(`提前 ${state.minAdvanceDays} 天`);
+      if (state.maxAdvanceDays > 0) labels.push(`可預約 ${state.maxAdvanceDays} 天內`);
+      labels.push('實際時段依服務與空位為準');
+    }
+    els.bookingDayAvailabilityDetails.textContent = labels.join(' · ');
+  }
+
   function updateDayAction() {
     const date = state.historyDate;
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
@@ -485,14 +501,7 @@
       els.startDayBookingButton.disabled = Boolean(reason);
       els.startDayBookingButton.hidden = Boolean(reason);
     }
-    if (els.bookingDayAvailability && els.bookingDayAvailabilityDetails) {
-      const hours = !reason ? (state.hoursByDate.get(date) || state.legacyHours) : null;
-      const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-      const hasHours = validTime(hours?.startTime) && validTime(hours?.endTime);
-      els.bookingDayAvailability.hidden = !hasHours;
-      els.bookingDayAvailabilityDetails.textContent = hasHours
-        ? `${hours.startTime}～${hours.endsNextDay === true ? '隔日 ' : ''}${hours.endTime} · 實際時段依服務與空位為準` : '';
-    }
+    renderDayAvailability(date, reason);
     if (els.bookingDayHint) {
       els.bookingDayHint.textContent = phoneOnly
         ? '此日期尚未開放線上預約，請致電店家洽詢。'

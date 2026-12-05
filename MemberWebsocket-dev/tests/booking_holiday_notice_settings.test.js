@@ -46,12 +46,14 @@ test('AC-HOL-002: authorized API uses CAS, validates length, and preserves older
 });
 
 function renderNotice(holidayNotice, title) {
-  const start = member.indexOf('  function updateDayAction() {');
+  const start = member.indexOf('  function renderDayAvailability(date, reason) {');
   const end = member.indexOf('\n  function renderPhoneServiceReference(', start);
   assert.ok(start >= 0 && end > start);
   const notice = { hidden: true, textContent: '' };
   const button = { disabled: false, hidden: false };
   const phone = { hidden: false };
+  const hours = { hidden: false };
+  const details = { textContent: 'stale prior date' };
   const state = {
     historyDate: '2026-12-12', confirmedMonths: new Set(['2026-12']), holidaysByDate: new Map([['2026-12-12', [{ title }]]]),
     phoneBookingNumber: '', holidayNotice, minimumDate: '2026-11-01',
@@ -60,17 +62,15 @@ function renderNotice(holidayNotice, title) {
     bookingDayHolidayNotice: notice, startDayBookingButton: button, bookingPhoneFallback: phone,
     bookingDayHolidayDetails: { hidden: true, replaceChildren() {} },
     bookingDayHint: { textContent: '' },
+    bookingDayAvailability: hours, bookingDayAvailabilityDetails: details,
     bookingPhoneDial: { removeAttribute() {}, setAttribute() {} },
   };
-  const helperStart = member.indexOf('  function holidayNoticeText(holidays) {');
-  const helperEnd = member.indexOf('\n  function renderPhoneServiceReference(', helperStart);
-  assert.ok(helperStart > start && helperEnd > helperStart);
-  vm.runInNewContext(member.slice(start, end) + '\n' + member.slice(helperStart, helperEnd) + '\nupdateDayAction();', {
+  vm.runInNewContext(member.slice(start, end) + '\nupdateDayAction();', {
     state, els, bookingBlockReason: () => '休假日，無法預約',
     safePhoneBookingNumber: () => '', phoneBookingBlockReason: () => '休假日',
     renderPhoneServiceReference() {}, holidayDetails: () => [],
   });
-  return { notice, button, phone };
+  return { notice, button, phone, hours, details };
 }
 
 test('AC-HOL-003: member displays plain text and hides booking actions on holidays', () => {
@@ -81,6 +81,8 @@ test('AC-HOL-003: member displays plain text and hides booking actions on holida
   assert.equal(result.button.hidden, true);
   assert.equal(result.button.disabled, true);
   assert.equal(result.phone.hidden, true);
+  assert.equal(result.hours.hidden, true);
+  assert.equal(result.details.textContent, '');
   assert.match(calendarApi, /booking_notice,holiday_notice,out_of_range_notice,work_start_time/);
   assert.match(calendarApi, /maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber/);
   assert.match(member, /typeof detail\.settings\?\.holidayNotice === 'string'/);

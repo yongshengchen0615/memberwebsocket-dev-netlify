@@ -20,7 +20,10 @@ w.BookingSystem={loadConfig:async()=>({}),signIn:async()=>'fixture-token',subscr
 w.eval(fs.readFileSync(root+'/booking/onsite-edit-policy.js','utf8'));
 w.eval(fs.readFileSync(root+'/booking/app.js','utf8'));
 const tick=()=>new Promise(r=>setTimeout(r,10)); await tick();await tick();
-assert.equal(w.document.getElementById('workHoursBadge').textContent,'09:00–18:00 · 提前 1 天 · 可預約 14 天內');
+const dailyHours = w.document.getElementById('bookingDayAvailability');
+assert.equal(dailyHours.hidden,true,'work hours are not shown before selecting a day');
+assert.equal(dailyHours.closest('#bookingDayModal')?.id,'bookingDayModal');
+assert.equal(w.document.getElementById('bookingDayAvailabilityDetails').textContent,'');
 assert.deepEqual([...w.document.querySelectorAll('#bookingList .booking-item')].map(item=>item.dataset.bookingId),[booking.bookingId,'pending']);
 const clickText=(text)=>{const el=[...w.document.querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(el,text);el.click();};
 clickText('修改預約');await tick();

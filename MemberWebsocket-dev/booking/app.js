@@ -956,6 +956,7 @@
       ? `前一天 LINE 提醒：${reminderTime}（台北時間）`
       : '前一天 LINE 提醒：不提醒';
     renderConfirmation(items);
+    updateConfirmationAction();
     clearConfirmMessage();
     els.bookingConfirmModal.classList.remove('hidden');
     els.confirmBookingButton.focus();
@@ -965,8 +966,12 @@
     return window.BookingGroupUI?.skipsBenefitReview?.() === true;
   }
 
+  function updateConfirmationAction() {
+    state.confirmationDirect = skipsBenefitReview();
+    els.confirmBookingButton.textContent = state.confirmationDirect ? '確認預約送出' : '下一步：選擇優惠';
+  }
+
   function renderConfirmation(items) {
-    els.confirmBookingButton.textContent = skipsBenefitReview() ? '確認預約送出' : '下一步：選擇優惠';
     state.confirmationPrices = state.config?.pricePublishing === true ? window.BookingPricePublishing.payload(state.config,{items:selectedItems()},state.data.services).expectedPrices : null;
     if (window.BookingGroupUI?.renderConfirmation?.()) return;
 
@@ -1031,7 +1036,11 @@
     if (!state.selectedSlot) {
       return showConfirmMessage('原預約時段已無法使用，請返回重新選擇時間。', 'error');
     }
-    if (skipsBenefitReview()) return confirmBooking(false, true);
+    const direct = state.confirmationDirect === true;
+    if (direct !== skipsBenefitReview()) {
+      return showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
+    }
+    if (direct) return confirmBooking(false, true);
     clearConfirmMessage();
     els.bookingConfirmModal.classList.add('hidden');
     els.bookingBenefitModal.classList.remove('hidden');
@@ -1200,6 +1209,7 @@
         els.bookingBenefitModal.classList.add('hidden');
         if (state.selectedSlot) {
           renderConfirmation(selectedServiceRows());
+          updateConfirmationAction();
           els.bookingConfirmModal.classList.remove('hidden');
           els.confirmBookingButton.focus();
         } else els.bookingConfirmModal.classList.add('hidden');

@@ -1290,7 +1290,7 @@
       for (const selection of state.extras[index - 1] || []) include(selection?.serviceId, 1);
     }
     // The store service is inserted once per booking, not per participant.
-    if (quantities.size && state.services.some((service) => service.serviceId === STORE_SERVICE_ID))
+    if (!state.primaryTechnicianId && quantities.size && state.services.some((service) => service.serviceId === STORE_SERVICE_ID))
       include(STORE_SERVICE_ID, 1);
     const amounts = new Map(state.services.map((service) => [String(service.serviceId), Number(service.priceAmount || 0)]));
     const context = [...quantities].map(([serviceId, quantity]) => ({

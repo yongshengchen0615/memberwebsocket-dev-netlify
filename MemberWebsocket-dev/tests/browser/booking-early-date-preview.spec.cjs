@@ -473,13 +473,13 @@ test('only the expanded date shows its own roster envelope, without an additiona
   const openDay=date=>page.locator(`#calendarGrid [data-date="${date}"]`).click();
   await openDay(h.open);
   const detail=page.locator('#bookingDayAvailabilityDetails');
-  await expect(detail).toHaveText('01:00～05:00 · 實際時段依服務與空位為準');
+  await expect(detail).toHaveText('01:00～05:00 · 可預約 25 天內 · 實際時段依服務與空位為準');
   h.hold.release();
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
-  await expect(detail).toHaveText('01:00～05:00 · 實際時段依服務與空位為準');
+  await expect(detail).toHaveText('01:00～05:00 · 可預約 25 天內 · 實際時段依服務與空位為準');
   await page.locator('#closeBookingDayButton').click();
   await openDay(h.secondOpen);
-  await expect(detail).toHaveText('22:00～隔日 02:00 · 實際時段依服務與空位為準');
+  await expect(detail).toHaveText('22:00～隔日 02:00 · 可預約 25 天內 · 實際時段依服務與空位為準');
   await page.locator('#closeBookingDayButton').click();
   await openDay(h.secondOpen.slice(0,8)+'17');
   await expect(page.locator('#bookingDayAvailability')).toBeHidden();
