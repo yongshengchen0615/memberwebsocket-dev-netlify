@@ -3,9 +3,11 @@
  const params=new URLSearchParams(location.search),nested=new URLSearchParams((params.get('liff.state')||'').split('?').pop());
  const business=params.get('business')||nested.get('business'),bookingId=params.get('bookingId')||nested.get('bookingId');
  const targetBusiness=params.get('targetBusiness')||nested.get('targetBusiness')||null;
- const sourcePicker=document.getElementById('frontdeskSourceStore');
- const sourceStoreRow=document.getElementById('frontdeskSourceStoreRow');
- const scopedActions=new Set(['frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
+ const techNav=document.getElementById('frontdeskTechnicianTabs'),statusTabs=document.getElementById('frontdeskStatusTabs');
+ const fromLink=params.get('technician')||nested.get('technician')||null;
+ let technicianWorkspace=false,activeTech=null;
+ const scopedActions=new Set(['frontdesk.booking.technicians','frontdesk.booking.technician.list',
+  'frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
   'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
  let pageCursors=[null],nextCursor=null,bookingView='pending';
@@ -106,7 +108,7 @@
    progress.append(step);
   }
  }
- function showBookingToolbar(visible){if(viewPicker)viewPicker.hidden=!visible||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ function showBookingToolbar(visible){if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
@@ -121,12 +123,14 @@
  }
  // Coalesce only overlapping authorized reads, never a completed response or
  // a write. The key includes every credential, tenant and query input.
- const frontdeskReadActions=new Set(['frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots']);
+ const frontdeskReadActions=new Set(['frontdesk.booking.technicians','frontdesk.booking.technician.list','frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots']);
  const pendingReads=new Map();
  async function request(action,body={}){
   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
   const apiKey=config.supabasePublishableKey;
-  const payload=JSON.stringify({...body,action,business,idToken,...(targetBusiness&&scopedActions.has(action)?{targetBusiness}:{})});
+  const {targetBusiness:requestedTarget,...fields}=body;
+  const target=scopedActions.has(action)?(requestedTarget===undefined?targetBusiness:requestedTarget):null;
+  const payload=JSON.stringify({...fields,action,business,idToken,...(target?{targetBusiness:target}:{})});
   const read=frontdeskReadActions.has(action);
   const key=read?JSON.stringify([endpoint,apiKey,payload]):null;
   if(!read)pendingReads.clear();
@@ -157,7 +161,7 @@
   const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();if(sourceStoreRow)sourceStoreRow.hidden=true;showBookingToolbar(false);pageCursors=[null];nextCursor=null;
+   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();if(techNav){techNav.hidden=true;techNav.replaceChildren();}showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -185,19 +189,30 @@
   finally{finishFeedback?.();lock(false);}
  }
  function readBookingPage(cursor){
+  if(technicianWorkspace&&activeTech)return request('frontdesk.booking.technician.list',{technicianId:activeTech.technicianId,status:bookingView,...(cursor?{cursor}:{})});
   if(bookingId)return request('frontdesk.bookings',{bookingId});
   return request(bookingView==='confirmed'?'frontdesk.booking.edit.list':'frontdesk.bookings',cursor?{cursor}:{});
  }
- viewPicker?.addEventListener('change',async()=>{
-  if(busy||pending.size||editAttempt||!idToken){viewPicker.value=bookingView;return;}
+ function paintBookingView(){
+  if(viewPicker)viewPicker.value=bookingView;
+  for(const button of statusTabs?.querySelectorAll('[data-view]')||[])button.setAttribute('aria-pressed',String(button.dataset.view===bookingView));
+ }
+ async function selectBookingView(){
+  if(busy||pending.size||editAttempt||!idToken){paintBookingView();return;}
   const oldView=bookingView;bookingView=viewPicker.value==='confirmed'?'confirmed':'pending';
   const generation=++epoch;lock(true);
   try{
    const result=await readBookingPage(null);
    if(generation!==epoch)return;
-   pageCursors=[null];renderBookingPage(result);
-  }catch(error){if(generation===epoch){bookingView=oldView;viewPicker.value=oldView;failure(error);}}
+   pageCursors=[null];renderBookingPage(result);paintBookingView();
+  }catch(error){if(generation===epoch){bookingView=oldView;paintBookingView();failure(error);}}
   finally{lock(false);}
+ }
+ viewPicker?.addEventListener('change',()=>void selectBookingView());
+ statusTabs?.addEventListener('click',event=>{
+  const button=event.target.closest('[data-view]');
+  if(!button||button.dataset.view===bookingView)return;
+  viewPicker.value=button.dataset.view;void selectBookingView();
  });
  function closeBookingEditor(force=false){
   if(!editor||(!force&&editAttempt))return;
@@ -289,7 +304,7 @@
   }else{
    rejectionSettings={dropdownTitle:'請選擇拒絕原因',reasons:legacyRejectionReasons};
   }
-  nextCursor=bookingId?null:result.nextCursor||null;
+  nextCursor=bookingId&&!technicianWorkspace?null:result.nextCursor||null;
   renderBookings(result.bookings||[]);
   if(pages){
    const visible=pageCursors.length>1||Boolean(nextCursor);
@@ -300,7 +315,7 @@
   }
  }
  async function moveBookingPage(forward){
-  if(bookingId||!idToken||busy||pending.size||!syncEnabled)return;
+  if((bookingId&&!technicianWorkspace)||!idToken||busy||pending.size||!syncEnabled)return;
   if(forward?!nextCursor:pageCursors.length<2)return;
   const next=forward?[...pageCursors,nextCursor]:pageCursors.slice(0,-1);
   const cursor=next.at(-1),generation=++epoch;
@@ -772,44 +787,51 @@
   };
   account.append(b);
  }
- function openSourceStore(slug){
+ function openTechnicianStore(entry){
   const url=new URL(location.href);
   url.searchParams.delete('liff.state');url.searchParams.delete('bookingId');
   url.searchParams.set('business',business);
-  if(slug)url.searchParams.set('targetBusiness',slug);else url.searchParams.delete('targetBusiness');
+  if(entry.business!==business)url.searchParams.set('targetBusiness',entry.business);else url.searchParams.delete('targetBusiness');
+  url.searchParams.set('technician',entry.technicianId||'unassigned');
   location.assign(url);
  }
- async function loadSourceStores(stale,initialStores){
-  if(!sourcePicker||!sourceStoreRow)return '';
-  sourceStoreRow.hidden=true;
-  let stores=[];
-  try{
-   if(Array.isArray(initialStores)||targetBusiness){
-    const data=Array.isArray(initialStores)?{stores:initialStores}:await request('frontdesk.source.stores');
-    if(stale())return '';
-    stores=Array.isArray(data?.stores)?data.stores:[];
-    sourcePicker.replaceChildren();
-    const own=node('option','本店');own.value='';sourcePicker.append(own);
-    for(const store of stores){
-     if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(store?.business||''))continue;
-     const option=node('option',String(store.name||store.business));option.value=store.business;sourcePicker.append(option);
-    }
-    sourcePicker.dataset.checked='1';
-   }
-  }catch(error){
-   if(targetBusiness)throw error;
-  }
+ async function loadTechnicianWorkspace(stale,initialStores){
+  let shared=Array.isArray(initialStores)?initialStores:[];
+  if(targetBusiness&&!Array.isArray(initialStores))shared=(await request('frontdesk.source.stores'))?.stores||[];
   if(stale())return '';
-  const picked=[...sourcePicker.options].find(x=>x.value===targetBusiness);
-  if(targetBusiness&&!picked)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
-  sourcePicker.value=targetBusiness||'';sourceStoreRow.hidden=sourcePicker.options.length<2;
-  return picked?.textContent||'';
+  const activeStore=targetBusiness||business;
+  const currentStore=shared.find(x=>x.business===targetBusiness);
+  if(targetBusiness&&!currentStore)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
+  if(!technicianWorkspace||!techNav)return currentStore?.name||'';
+  const rosterResults=await Promise.allSettled([business,...shared.map(x=>x.business)].map(slug=>
+   request('frontdesk.booking.technicians',{targetBusiness:slug===business?null:slug})));
+  if(stale())return '';
+  const rosters=rosterResults.filter(x=>x.status==='fulfilled').map(x=>x.value);
+  const activeRoster=rosters.find(x=>x?.business===activeStore);
+  if(!activeRoster)throw Object.assign(Error('目前無法確認此商家的技師分頁。'),{denied:true});
+  const selected=activeRoster.technicians.find(x=>x.technicianId===activeTech?.technicianId)||
+   activeRoster.technicians.find(x=>(x.technicianId||'unassigned')===fromLink)||
+   activeRoster.technicians.find(x=>Number(x.pendingCount)>0)||activeRoster.technicians[0];
+  if(!selected)return currentStore?.name||'';
+  const last=activeTech?.technicianId;
+  activeTech={...selected,business:activeStore,key:window.FrontdeskTechnicianTabs.key(activeStore,selected.technicianId)};
+  if(last!==undefined&&last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;}
+  const onSelect=async entry=>{
+   if(busy||pending.size||editAttempt)return;
+   if(entry.business!==activeStore){openTechnicianStore(entry);return;}
+   if(entry.key===activeTech?.key)return;
+   activeTech=entry;closeBookingEditor(true);clearPrivateHistory();list.replaceChildren();
+   pageCursors=[null];nextCursor=null;bookingView='pending';paintBookingView();
+   lock(true);
+   try{await load();techNav.querySelector('[data-technician-key="'+entry.key+'"]')?.focus({preventScroll:true});}
+   catch(error){failure(error);}
+   finally{lock(false);}
+  };
+  window.FrontdeskTechnicianTabs.render(techNav,rosters,{home:business,selected:activeTech.key,onSelect});
+  const heading=toolbar?.querySelector('h2');
+  if(heading)heading.textContent=activeTech.name+'｜預約';
+  return currentStore?.name||'';
  }
- sourcePicker?.addEventListener('change',()=>{
-  const before=targetBusiness||'';
-  if(busy||pending.size||editAttempt){sourcePicker.value=before;return;}
-  if(sourcePicker.value!==before)openSourceStore(sourcePicker.value);
- });
  async function load({expectedSyncGeneration,syncLineName=false}={}){
   const generation=++epoch;
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
@@ -822,6 +844,7 @@
   // Permission downgrade is a privacy boundary and always purges history.
   if(!person||person.status!=='approved'||person.permissionMode!=='review'){
    closeBookingEditor(true);clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   if(techNav){techNav.hidden=true;techNav.replaceChildren();}
   }
    if(!person||person.status!=='approved'||person.permissionMode!=='review')stopSync();
   if(!person){
@@ -909,7 +932,8 @@
    account.append(node('p','通知接收設定由商家管理員管理。'));
   }
   if(person.permissionMode==='review'){
-   const storeName=await loadSourceStores(stale,data.sharedStores);if(stale())return false;
+   technicianWorkspace=data.technicianWorkspace===true;
+   const storeName=await loadTechnicianWorkspace(stale,data.sharedStores);if(stale())return false;
    showBookingToolbar(true);
    if(history)history.hidden=false;
    const cursor=pageCursors.at(-1);
@@ -926,7 +950,7 @@
  }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;closeBookingEditor(true);idToken=null;if(sourcePicker)delete sourcePicker.dataset.checked;if(sourceStoreRow)sourceStoreRow.hidden=true;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   stopSync();epoch++;closeBookingEditor(true);idToken=null;activeTech=null;if(techNav){techNav.hidden=true;techNav.replaceChildren();}historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
@@ -945,6 +969,6 @@
  window.addEventListener('online',resumeSync);
  window.addEventListener('focus',resumeSync);
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();if(techNav){techNav.hidden=true;techNav.replaceChildren();}showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

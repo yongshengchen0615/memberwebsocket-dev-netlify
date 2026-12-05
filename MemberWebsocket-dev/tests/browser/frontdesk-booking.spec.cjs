@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end("window.MemberSystem={validateConfig:()=>{}};");
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -1496,7 +1496,7 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
 
 test('adopted source booking link opens B pending queue, not A, and does not expose unrelated shops',async({page})=>{
  const calls=[];let pickedStatus='pending',grant=true;
- const id='10000000-0000-4000-8000-000000000001',version='2099-01-01T10:00:00+08:00';
+ const id='10000000-0000-4000-8000-000000000001',techId='20000000-0000-4000-8000-000000000001',version='2099-01-01T10:00:00+08:00';
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
   "window.liff={init:async opts=>{window.testLiff=opts.liffId},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-source'};"}));
  page.on('dialog',d=>d.accept());
@@ -1505,12 +1505,15 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
   expect(p.business).toBe('shop-a');
   let data;
   if(p.action==='frontdesk.public')data={name:'來源 A',frontdesk:{enabled:true,liffId:'2010999999-source'}};
-  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'共用櫃檯',status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'共用櫃檯',status:'approved',permissionMode:'review'},technicianWorkspace:true,sharedStores:grant?[{business:'shop-b',name:'商家 B'}]:[]};
   else if(p.action==='frontdesk.source.stores')data={stores:grant?[{business:'shop-b',name:'商家 B'}]:[]};
   else if(p.action==='frontdesk.sync.status')data={revision:'1'};
-  else if(p.action==='frontdesk.bookings'){
-   expect(p.targetBusiness).toBe('shop-b');
-   data={bookings:pickedStatus==='pending'?[{id,status:pickedStatus,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'B 待審核預約',
+  else if(p.action==='frontdesk.booking.technicians')data=p.targetBusiness
+   ?{business:'shop-b',storeName:'商家 B',technicians:[{technicianId:techId,name:'10號',pendingCount:pickedStatus==='pending'?1:0}]}
+   :{business:'shop-a',storeName:'商家 A',technicians:[{technicianId:techId,name:'10號',pendingCount:0}]};
+  else if(p.action==='frontdesk.booking.technician.list'){
+   expect(p.targetBusiness).toBe('shop-b');expect(p.technicianId).toBe(techId);
+   data={bookings:pickedStatus===p.status?[{id,status:pickedStatus,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'B 待審核預約',
       participants:[{position:1,services:[{title:'身體指壓'}]}]}]:[]};
   }else if(p.action==='frontdesk.booking.update'){
    expect(p.targetBusiness).toBe('shop-b');expect(p.bookingId).toBe(id);
@@ -1520,15 +1523,19 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  });
  await page.goto(base+'/frontdesk/?business=shop-a&targetBusiness=shop-b');
  await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
- await expect(page.getByRole('combobox',{name:'共用櫃檯商家'})).toHaveValue('shop-b');
+ await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:'商家 B｜10號 待審核 1'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('combobox',{name:'共用櫃檯商家'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'拒絕預約',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>window.testLiff)).toBe('2010999999-source');
  await page.getByRole('button',{name:'確認預約',exact:true}).click();
  await expect(page.locator('#status')).toContainText('預約已確認');
  expect(pickedStatus).toBe('confirmed');
+ await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
+ await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
+ await expect(page.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  grant=false;await page.reload();
  await expect(page.locator('#status')).toContainText('未開放給此共用櫃檯');
  await expect(page.getByText('預約人：B 待審核預約')).toHaveCount(0);
- expect(calls.filter(p=>p.action==='frontdesk.bookings').every(p=>p.targetBusiness==='shop-b')).toBe(true);
+ expect(calls.filter(p=>p.action==='frontdesk.booking.technician.list').every(p=>p.targetBusiness==='shop-b')).toBe(true);
 });

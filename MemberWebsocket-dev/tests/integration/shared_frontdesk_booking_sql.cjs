@@ -178,7 +178,7 @@ test('shared switched store: validated consent, own pending queue, independently
     return jsonb_build_object('changed',false);
    end$$;
   `);
-  for(const name of ['20261205161000_shared_frontdesk_booking_edit_parity.sql','20261205161100_merchant_source_frontdesk_operations.sql'])await h.db.exec(sql(name));
+  for(const name of ['20261205161000_shared_frontdesk_booking_edit_parity.sql','20261205161100_merchant_source_frontdesk_operations.sql','20261205161500_frontdesk_technician_workspace.sql'])await h.db.exec(sql(name));
   const sourceStaff=user('a'),sourceLogin='2010900010';
   await h.db.query(`update platform_private.tenants set module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',jsonb_build_object('enabled',true,'loginChannelId',$2::text))) where id=$1`,[a.id,sourceLogin]);
   await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status,permission_mode)
@@ -189,6 +189,31 @@ test('shared switched store: validated consent, own pending queue, independently
   },error);
   await adopted('bookings',{},'SHARED_FRONTDESK_STORE_FORBIDDEN');
   await h.db.query('insert into platform_private.merchant_frontdesk_shared_choices values($1,1)',[b.id]);
+  const worker=(await toTenant(b,"insert into SHOP.booking_technicians(name) values('10號') returning id")).rows[0].id;
+  await toTenant(b,'update SHOP.bookings set technician_id=$1 where id=$2',[worker,foreign.id]);
+  const workTabs=await adopted('booking.technicians');
+  assert.equal(workTabs.storeName,b.name);
+  assert.deepEqual(workTabs.technicians.map(x=>[x.technicianId,x.pendingCount]),[[worker,1],[null,0]]);
+  const pendingForTech=await adopted('booking.technician.list',{technicianId:worker,status:'pending'});
+  assert.deepEqual(pendingForTech.bookings.map(x=>x.id),[foreign.id]);
+  assert.deepEqual((await adopted('booking.technician.list',{technicianId:null,status:'pending'})).bookings,[]);
+  assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker,status:'confirmed'})).bookings,[]);
+  await adopted('booking.technician.list',{status:'pending'},'PLATFORM_INVALID_INPUT');
+  await adopted('booking.technician.list',{technicianId:null,status:'rejected'},'PLATFORM_INVALID_INPUT');
+  await adopted('booking.technicians',{},'SHARED_FRONTDESK_STORE_FORBIDDEN',a.slug);
+  const worker2=(await toTenant(b,"insert into SHOP.booking_technicians(name) values('12號') returning id")).rows[0].id;
+  await toTenant(b,'update SHOP.booking_settings set max_party_size=2');
+  await toTenant(b,"update SHOP.members set status='active',membership_status='active',is_test_account=true where id=$1",[service.get(b.id).member]);
+  const group=(await toTenant(b,"select (SHOP.create_group_booking_request_v2($1,$2,$3,'15:00',$4,'')).id id",[
+   'TEAM-'+crypto.randomUUID(),service.get(b.id).member,plus(12),
+   [{technicianId:worker,items:[{serviceId:service.get(b.id).serviceId,quantity:1}]},
+    {technicianId:worker2,items:[{serviceId:service.get(b.id).serviceId,quantity:1}]}],
+  ])).rows[0].id;
+  const distribution=new Map((await adopted('booking.technicians')).technicians.map(x=>[x.technicianId,x.pendingCount]));
+  assert.deepEqual([distribution.get(worker),distribution.get(worker2)],[2,1],'a team appointment counts once for each assigned technician');
+  assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker2,status:'pending'})).bookings.map(x=>x.id),[group]);
+  assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker,status:'pending',bookingId:group})).bookings.map(x=>x.id),[group]);
+
   assert.deepEqual((await adopted('bookings',{date:day})).bookings.map(x=>x.id),[foreign.id]);
   assert.deepEqual((await adopted('bookings',{bookingId:x.id})).bookings,[]);
   assert.equal((await adopted('booking.edit.options',{bookingId:foreign.id})).changed,false);
