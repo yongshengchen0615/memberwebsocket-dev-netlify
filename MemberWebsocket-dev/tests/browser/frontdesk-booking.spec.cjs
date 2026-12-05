@@ -1539,3 +1539,37 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  await expect(page.getByText('預約人：B 待審核預約')).toHaveCount(0);
  expect(calls.filter(p=>p.action==='frontdesk.booking.technician.list').every(p=>p.targetBusiness==='shop-b')).toBe(true);
 });
+
+test('frontdesk cancellation detail link remains scoped until the reviewer opens a technician tab',async({page})=>{
+ const calls=[],id='30000000-0000-4000-8000-000000000022',tech='20000000-0000-4000-8000-000000000001';
+ const booking={id,status:'cancelled',updatedAt:'2099-01-01T01:00:00+08:00',bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'取消紀錄測試'};
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const p=route.request().postDataJSON();calls.push(p);let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review'},technicianWorkspace:true,sharedStores:[]};
+  else if(p.action==='frontdesk.booking.technicians')data={business:'shop-a',storeName:'測試店',technicians:[{technicianId:tech,name:'10號',pendingCount:1}]};
+  else if(p.action==='frontdesk.bookings'){
+   expect(p.bookingId).toBe(id);
+   data={bookings:[booking]};
+  }else if(p.action==='frontdesk.history'){
+   expect(p.bookingId).toBe(id);
+   data={records:[]};
+  }else if(p.action==='frontdesk.booking.technician.list'){
+   expect(p.technicianId).toBe(tech);
+   expect(p.bookingId).toBeUndefined();
+   data={bookings:[{...booking,id:'30000000-0000-4000-8000-000000000023',status:'pending',name:'其他待審預約'}]};
+  }else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a&bookingId='+id);
+ await expect(page.getByText('預約人：取消紀錄測試')).toBeVisible();
+ await expect(page.getByRole('navigation',{name:'預約狀態'})).toBeHidden();
+ expect(calls.some(x=>x.action==='frontdesk.booking.technician.list')).toBe(false);
+ await page.getByRole('button',{name:'10號 待審核 1'}).click();
+ await expect(page.getByText('預約人：其他待審預約')).toBeVisible();
+ await expect(page.getByText('預約人：取消紀錄測試')).toHaveCount(0);
+ expect(new URL(page.url()).searchParams.has('bookingId')).toBe(false);
+});

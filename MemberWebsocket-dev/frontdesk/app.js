@@ -108,7 +108,7 @@
    progress.append(step);
   }
  }
- function showBookingToolbar(visible){if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ function showBookingToolbar(visible){if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace||!!bookingId;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
@@ -189,8 +189,8 @@
   finally{finishFeedback?.();lock(false);}
  }
  function readBookingPage(cursor){
-  if(technicianWorkspace&&activeTech)return request('frontdesk.booking.technician.list',{technicianId:activeTech.technicianId,status:bookingView,...(cursor?{cursor}:{})});
   if(bookingId)return request('frontdesk.bookings',{bookingId});
+  if(technicianWorkspace&&activeTech)return request('frontdesk.booking.technician.list',{technicianId:activeTech.technicianId,status:bookingView,...(cursor?{cursor}:{})});
   return request(bookingView==='confirmed'?'frontdesk.booking.edit.list':'frontdesk.bookings',cursor?{cursor}:{});
  }
  function paintBookingView(){
@@ -304,7 +304,7 @@
   }else{
    rejectionSettings={dropdownTitle:'請選擇拒絕原因',reasons:legacyRejectionReasons};
   }
-  nextCursor=bookingId&&!technicianWorkspace?null:result.nextCursor||null;
+  nextCursor=bookingId?null:result.nextCursor||null;
   renderBookings(result.bookings||[]);
   if(pages){
    const visible=pageCursors.length>1||Boolean(nextCursor);
@@ -315,7 +315,7 @@
   }
  }
  async function moveBookingPage(forward){
-  if((bookingId&&!technicianWorkspace)||!idToken||busy||pending.size||!syncEnabled)return;
+  if(bookingId||!idToken||busy||pending.size||!syncEnabled)return;
   if(forward?!nextCursor:pageCursors.length<2)return;
   const next=forward?[...pageCursors,nextCursor]:pageCursors.slice(0,-1);
   const cursor=next.at(-1),generation=++epoch;
@@ -818,7 +818,7 @@
   if(last!==undefined&&last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;}
   const onSelect=async entry=>{
    if(busy||pending.size||editAttempt)return;
-   if(entry.business!==activeStore){openTechnicianStore(entry);return;}
+   if(bookingId||entry.business!==activeStore){openTechnicianStore(entry);return;}
    if(entry.key===activeTech?.key)return;
    activeTech=entry;closeBookingEditor(true);clearPrivateHistory();list.replaceChildren();
    pageCursors=[null];nextCursor=null;bookingView='pending';paintBookingView();
@@ -827,9 +827,9 @@
    catch(error){failure(error);}
    finally{lock(false);}
   };
-  window.FrontdeskTechnicianTabs.render(techNav,rosters,{home:business,selected:activeTech.key,onSelect});
+  window.FrontdeskTechnicianTabs.render(techNav,rosters,{home:business,selected:bookingId?null:activeTech.key,onSelect});
   const heading=toolbar?.querySelector('h2');
-  if(heading)heading.textContent=activeTech.name+'｜預約';
+  if(heading)heading.textContent=bookingId?'本筆預約':activeTech.name+'｜預約';
   return currentStore?.name||'';
  }
  async function load({expectedSyncGeneration,syncLineName=false}={}){
