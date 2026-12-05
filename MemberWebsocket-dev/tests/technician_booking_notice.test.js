@@ -31,7 +31,7 @@ test('technician OA uses the frontdesk confirmation Flex layout, only assigned h
   assert.equal(card.type,'flex');
   assert.equal(card.contents.header.backgroundColor,frontdesk.contents.header.backgroundColor);
   assert.deepEqual(card.contents.body,frontdesk.contents.body,'reuse the same date/time card');
-  assert.match(card.altText,/技師預約已確認.*23:30.*隔日 01:30/);
+  assert.match(card.altText,/櫃檯確認預約.*23:30.*隔日 01:30/);
   assert.match(JSON.stringify(card.contents.header),/技師預約通知/);
   assert.doesNotMatch(JSON.stringify(card),/秘密備註|0912345678|王小明|私人姓名|technician-only-token|bookingId|查看／處理預約|複製預約內容|確定預約|https:/);
  }
@@ -39,13 +39,14 @@ test('technician OA uses the frontdesk confirmation Flex layout, only assigned h
 test('same-day technician Flex displays the date once and clearly labels Taipei time',async()=>{
  const {deliverTechnicianBookingNotice}=await handler();
  let sent;
- const result=await deliverTechnicianBookingNotice(id,{...current,card:{...current.card,startAt:'2099-04-01 10:00',endAt:'2099-04-01 11:30'}},async(_url,opts)=>{
+ const result=await deliverTechnicianBookingNotice(id,{...current,card:{...current.card,bookingName:'陳先生',startAt:'2099-04-01 10:00',endAt:'2099-04-01 11:30'}},async(_url,opts)=>{
   sent=JSON.parse(opts.body).messages[0];
   return new Response(null,{status:200});
  });
  assert.equal(result.accepted,true);
- assert.equal(sent.altText,'技師預約已確認｜2099-04-01｜10:00–11:30（台北時間）');
- assert.doesNotMatch(JSON.stringify(sent.contents),/隔日/);
+ assert.equal(sent.altText,'櫃檯確認預約｜2099-04-01｜10:00–11:30（台北時間）');
+ assert.match(JSON.stringify(sent.contents),/預約人.*陳先生/);
+ assert.doesNotMatch(JSON.stringify(sent.contents),/隔日|技師預約已確認/);
 });
 test('missing pairing or invalid technical metadata never attempts any send',async()=>{
  const {deliverTechnicianBookingNotice}=await handler();let count=0;
