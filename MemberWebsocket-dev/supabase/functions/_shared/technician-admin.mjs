@@ -23,10 +23,12 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
   const action=actions.get(body.action);
   if (!tenant?.id || tenant.features?.booking!==true) throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家未開通預約與技師功能。');
   if (tenant.features.technician===false) throw new PlatformError(403,'FEATURE_DISABLED','總管理員尚未開放此商家的技師功能。');
-  const request=(p_action,p_body={})=>technicianRpc(db,'platform_technician_admin',{
+  const request=(p_action,p_body={},rpc='platform_technician_admin')=>technicianRpc(db,rpc,{
     p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action,p_body,
   });
   let input={};
+  let rpcName='platform_technician_admin', rpcAction=action;
+  if (action==='get' && body.includeReviewServices===true) rpcName='platform_technician_review_provisioning';
   if (action==='settings.save') {
     const raw=body.settings;
     const token=body.channelAccessToken??'';
@@ -72,6 +74,18 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
         !['approved','rejected','suspended'].includes(status))
       throw invalid('請選擇要審核的技師申請及審核結果。');
     input={applicationId,expectedVersion,status,...(id(body.requestId)?{requestId:body.requestId}:{})};
+    if (body.roster!=null) {
+      const {name,gender,sortOrder,allowedServiceIds}=body.roster;
+      if (status!=='approved' || !id(body.requestId) || typeof name!=='string' || !name.trim() || name.trim().length>80 ||
+          /[\x00-\x1f\x7f]/.test(name) || !['male','female','unspecified'].includes(gender) ||
+          !Number.isSafeInteger(sortOrder) || sortOrder<0 || sortOrder>9999 ||
+          !Array.isArray(allowedServiceIds) || !allowedServiceIds.length || allowedServiceIds.length>200 ||
+          !allowedServiceIds.every(id) || new Set(allowedServiceIds.map(value=>value.toLowerCase())).size!==allowedServiceIds.length)
+        throw invalid('請填寫技師名稱、性別、排序並勾選至少一項可服務項目。');
+      input.roster={name:name.trim(),gender,sortOrder,serviceIds:allowedServiceIds.map(value=>value.toLowerCase()).sort()};
+      rpcName='platform_technician_review_provisioning';
+      rpcAction='approve';
+    }
   }
   if (action==='roster.create' || action==='roster.update') {
     const {applicantId,name,sortOrder,gender,allowedServiceIds,isActive,requestId,technicianId,expectedUpdatedAt}=body;
@@ -100,7 +114,7 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
       p_expected_application_id:action==='roster.unlink'?expectedApplicationId:null,p_request_id:requestId,
     });
   }
-  const result=await request(action,input);
+  const result=await request(rpcAction,input,rpcName);
   if (action!=='review' || !result?.notification) return result;
   // LINE IDs and route revisions are returned to this service role only; the
   // approved transition is committed even if LINE cannot accept an alert.
@@ -108,7 +122,7 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
   const {recipientId,status,eventId,messagingChannelId,revision}=notification;
   let notificationStatus='not_sent';
   try {
-    const messages={approved:'你的技師資格已核准。請從此商家的技師入口查看資料；完成技師建檔連結後即可管理自己的上班時間及休假。',rejected:'你的技師申請未通過。如有疑問，請聯絡此商家。'};
+    const messages={approved:result.createdTechnicianId?'你的技師資格已核准，可從商家的技師入口設定上班時間及休假。':'你的技師資格已核准。請從此商家的技師入口查看審核結果與排班權限。',rejected:'你的技師申請未通過。如有疑問，請聯絡此商家。'};
     if (lineId.test(recipientId||'') && id(eventId) && Object.hasOwn(messages,status)) {
       const credentials=await technicianCredential({db,encryptionKey,tenantId:tenant.id,messagingChannelId,revision});
       if (credentials?.channelAccessToken) {

@@ -153,3 +153,29 @@ test('TECH-006 technician vacation and overnight shift use whole civil timestamp
   assert.equal(range('2032-07-08T01:00','2032-07-08T03:01'),false);
   assert.equal(range('2032-07-06T22:00','2032-07-07T01:00','another-technician'),true);
 });
+
+test('TECH-007 review with profile validates once and sends only the authorized atomic provisioning request',async()=>{
+  const {technicianAdmin}=await imports();
+  const profile={name:' 測試技師 ',gender:'female',sortOrder:3,allowedServiceIds:[vacationId]};
+  const form={action:'platform.technician.review',applicationId:techId,expectedVersion:2,
+    requestId:'10000000-0000-4000-8000-000000000099',status:'approved',roster:profile};
+  const calls=[];
+  const fn=body=>technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),body,encryptionKey:()=>key,
+    db:{rpc:async(name,args)=>{
+      calls.push([name,args]);
+      return {data:args.p_action==='get'?{reviewServices:[]}:{createdTechnicianId:techId}};
+    }},fetchImpl:async()=>assert.fail('no notification was issued by the DB')});
+  await assert.rejects(fn({...form,roster:{...profile,allowedServiceIds:[]}}),e=>e.status===400);
+  await assert.rejects(fn({...form,status:'rejected'}),e=>e.status===400);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await fn(form),{createdTechnicianId:techId});
+  assert.deepEqual(calls[0],['platform_technician_review_provisioning',{
+    p_actor:lineUserId,p_tenant_id:tenant.id,p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'approve',
+    p_body:{applicationId:techId,expectedVersion:2,status:'approved',requestId:form.requestId,
+      roster:{name:'測試技師',gender:'female',sortOrder:3,serviceIds:[vacationId]}}
+  }]);
+  assert.deepEqual(await fn({action:'platform.technician.get',includeReviewServices:true}),{reviewServices:[]});
+  assert.deepEqual(calls[1],['platform_technician_review_provisioning',{
+    p_actor:lineUserId,p_tenant_id:tenant.id,p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'get',p_body:{}
+  }]);
+});
