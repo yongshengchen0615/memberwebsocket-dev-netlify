@@ -559,6 +559,10 @@
       }
     }
     for (const booking of bookings) {
+      const key = recordKey(active, booking.id);
+      // An explicit confirmed row settles the pending review state. Absence
+      // from a technician's filtered list does not settle anything.
+      if (booking.status === 'confirmed' && !active.writes.has(key)) pending.delete(key);
       const card = node('article'); card.className = 'shared-card booking-card';
       card.dataset.bookingId = booking.id;
       const head = node('div'); head.className = 'shared-card-heading';
@@ -569,7 +573,7 @@
       if (booking.cancellationPending) card.append(node('p', '取消申請請交由商家管理員處理。'));
       else if (typeof booking.updatedAt === 'string' && booking.updatedAt) {
         const actions = node('div'); actions.className = 'booking-actions';
-        const frozen = pending.get(recordKey(active, booking.id));
+        const frozen = pending.get(key);
         for (const status of booking.status === 'pending' ? ['confirmed', 'rejected'] : []) {
           if (!mayWrite(active.store, status) || (frozen && (frozen.details.status !== status ||
               (frozen.action === 'shared-frontdesk.booking.reject-phone' && !active.store.canConfirm)))) continue;

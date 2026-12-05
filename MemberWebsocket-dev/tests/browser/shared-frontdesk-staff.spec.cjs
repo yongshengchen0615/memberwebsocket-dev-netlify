@@ -465,3 +465,38 @@ test('technician tabs label cross-store numbers and scope pending/confirmed view
  await expect(page.getByText('乙客戶')).toHaveCount(0);
  expect(f.requests.some(x=>x.business==='shop-c'&&x.action.startsWith('shared-frontdesk.booking.technician'))).toBe(false);
 });
+
+test('lost confirmation response does not block editing after the same booking is verified confirmed',async({page})=>{
+ const f=await setup(page);
+ f.technicianWorkspace=true;
+ f.techRosters={
+  'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1},{technicianId:null,name:'未分配技師',pendingCount:0}]},
+  'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[]},
+ };
+ const row=f.bookings['shop-a'][0];
+ row.technicianId=vacationTech;
+ row.participants=[{position:1,services:[{title:'腳底'}]}];
+ f.error={action:'shared-frontdesk.booking.update',business:'shop-a',status:503,message:'網路中斷'};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'確認預約',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'確認預約',exact:true});
+ await dialog.getByRole('button',{name:'送出確認預約'}).click();
+ await expect(dialog).toContainText('結果尚未確認');
+ await dialog.getByRole('button',{name:'取消',exact:true}).click();
+
+ const nav=page.getByRole('navigation',{name:'依技師查看預約'});
+ await nav.getByRole('button',{name:'未分配技師 待審核 0'}).click();
+ await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
+ await nav.getByRole('button',{name:'10號 待審核 1'}).click();
+ await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
+
+ row.status='confirmed';
+ row.updatedAt='2026-12-04T09:01:00+08:00';
+ await page.getByRole('button',{name:'更新預約'}).click();
+ await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
+ await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
+ const card=page.locator('[data-booking-id="'+row.id+'"]');
+ await expect(card).toContainText('甲客戶');
+ await expect(card.getByRole('button',{name:'修改預約',exact:true})).toBeEnabled();
+ expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(1);
+});
