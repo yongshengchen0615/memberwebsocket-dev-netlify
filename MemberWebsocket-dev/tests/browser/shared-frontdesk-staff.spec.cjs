@@ -411,9 +411,21 @@ test('shared editor keeps the original date and sends same-day time, people and 
  await editor.getByRole('button',{name:'查看可預約時段'}).click();
  await expect(editor.getByRole('button',{name:'10:00 ～ 11:00'})).toHaveCount(0);
  await editor.getByRole('button',{name:'14:00 ～ 15:00'}).click();
+ fixture.error={action:'shared-frontdesk.booking.edit.save',business:'shop-a',status:503,message:'結果不明，稍後重試。'};
  await editor.getByRole('button',{name:'儲存修改'}).click();
+ await expect(editor.getByRole('button',{name:'重試相同操作'})).toBeEnabled();
+ await editor.getByRole('button',{name:'取消'}).click();
  await expect(editor).toBeHidden();
- const sent=fixture.requests.find(x=>x.action==='shared-frontdesk.booking.edit.save');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const restored=editor.getByRole('button',{name:'重試相同操作'});
+ await expect(restored).toBeEnabled();
+ await expect(editor.getByRole('button',{name:'增加預約人'})).toBeDisabled();
+ await restored.click();
+ await expect(editor).toBeHidden();
+ const writes=fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.save');
+ expect(writes).toHaveLength(2);
+ expect(writes[1]).toEqual(writes[0]);
+ const [sent]=writes;
  expect(sent).toMatchObject({business:'shop-a',bookingId:bookingA,startTime:'14:00',
   participants:[{position:1,technicianId:vacationTech},{position:2,technicianId:null,gender:'female'}]});
  expect(sent.bookingDate).toBeUndefined();

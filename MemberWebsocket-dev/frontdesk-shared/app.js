@@ -595,7 +595,7 @@
        onSlotError:error=>{if(error.status===401||error.status===403){handleScopeError(error,active,feedback);return true;}return false;},
        loadSlots:participants=>request('shared-frontdesk.booking.edit.slots',{active,details:{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,participants}})});
       const inputs=()=>form.querySelectorAll('fieldset');
-      const freeze=()=>{for(const input of inputs())input.disabled=true;save.textContent='重試相同操作';feedback.textContent='尚未確認儲存結果，請重試相同操作。';};
+      const freeze=()=>{for(const input of inputs())input.disabled=true;save.disabled=false;save.textContent='重試相同操作';feedback.textContent='尚未確認儲存結果，請重試相同操作。';};
       if(editAttempts.has(key))freeze();
       form.onsubmit=async event=>{
         event.preventDefault();

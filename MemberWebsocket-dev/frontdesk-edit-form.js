@@ -89,6 +89,7 @@
    if(people.length<max){people.push({...makeSelection(),position:people.length+1});expanded.add(people.length-1);renderPeople();invalidate();
     peopleFields.querySelector('[data-edit-person="'+(people.length-1)+'"]')?.scrollIntoView({block:'start',behavior:'smooth'});}
   });
+  const addPerson=node('fieldset');addPerson.className='frontdesk-edit-add-person';addPerson.append(plus);
   countActions.append(minus,readCount);count.append(countActions);
   function renderPeople(){
    readCount.textContent=people.length+' 位';minus.disabled=people.length<=1;plus.hidden=people.length>=max;
@@ -155,7 +156,7 @@
      person.append(section);
     }
     peopleFields.append(card);
-    if(index===0)peopleFields.append(plus);
+    if(index===0)peopleFields.append(addPerson);
    }
   }
   const controls=node('div');controls.className='frontdesk-edit-actions';controls.append(cancel,save);

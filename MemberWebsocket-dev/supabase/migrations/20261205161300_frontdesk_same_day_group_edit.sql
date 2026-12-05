@@ -183,6 +183,9 @@ begin
     select g.candidate from generate_series(b.booking_date::timestamp,b.booking_date+time '23:59',interval '1 minute') g(candidate)
     where b.roster_civil_date and exists(
      select 1 from platform_private.technician_schedules rs where rs.tenant_id=t.id and rs.archived_at is null
+      -- The designated primary controls the shop's grid even if selection
+      -- is optional. Matches the current member preview and the SQL planner
+      -- contract installed by 20261205150000.
       and (cfg.primary_technician_id is null or rs.technician_id=cfg.primary_technician_id)
       and platform_private.booking_roster_start_on_grid(g.candidate,rs.work_start_time,rs.work_end_time,
         cfg.slot_interval_minutes,coalesce((to_jsonb(rs)->>'early_booking_minutes')::int,0)))
