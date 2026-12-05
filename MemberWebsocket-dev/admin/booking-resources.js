@@ -279,7 +279,7 @@
     document.getElementById(ids.technicianActiveTab)?.addEventListener('click', () => setTechnicianTab('active'));
     document.getElementById(ids.technicianDisabledTab)?.addEventListener('click', () => setTechnicianTab('disabled'));
     document.getElementById(ids.technicianModal)?.addEventListener('click', (event) => {
-      if (event.target === event.currentTarget && window.matchMedia('(max-width: 768px)').matches) closeTechnicianModal();
+      if (event.target === event.currentTarget && window.matchMedia?.('(max-width: 768px)').matches) closeTechnicianModal();
     });
     document.addEventListener('keydown', (event) => {
       const modal = document.getElementById(ids.technicianModal);
@@ -1138,7 +1138,8 @@
   }
 
   function enterTechnicianEditorPage() {
-    const narrow = window.matchMedia('(max-width: 640px), (pointer: coarse) and (max-width: 1024px)');
+    const narrow = window.matchMedia?.('(max-width: 640px), (pointer: coarse) and (max-width: 1024px)');
+    if (!narrow) return;
     const root = document.documentElement;
     let previousScroll = null;
     const scrollTo = (left, top) => window.scrollTo({left, top, behavior:'instant'});
