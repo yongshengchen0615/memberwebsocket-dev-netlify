@@ -72,7 +72,7 @@ test('named one-person booking cannot overlap the existing parent store-service 
  assert.ok((await starts('first')).includes('11:00'));
 });
 
-test('roster slot preview uses designated primary hours or continuous staffed hours including store time',async()=>{
+test('roster slot preview requires the primary clock only when the primary is required',async()=>{
  const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
  const date='2098-02-04';
  const shifts=[{technicianId:'A',workStartTime:'01:00',workEndTime:'03:00'},
@@ -82,21 +82,24 @@ test('roster slot preview uses designated primary hours or continuous staffed ho
   from:()=>{const q={data:[]};for(const k of ['select','gte','lte','in','eq','limit','like'])q[k]=()=>q;return q;}};
  const cfg={require_primary_technician:false,slot_interval_minutes:30};
  const options={cfg,duration:40,activeTechnicians:[{id:'A'},{id:'B'}]};
- const starts=async(technicianId,clockPrimary='',primaryId=null)=>(await readBookingRosterSlots(client,{...options,
-  cfg:{...cfg,primary_technician_id:clockPrimary},primaryId,
+ const starts=async(technicianId,clockPrimary='',required=false)=>(await readBookingRosterSlots(client,{...options,
+  cfg:{...cfg,primary_technician_id:clockPrimary,require_primary_technician:required},primaryId:clockPrimary,
   staffParticipants:[{durationMinutes:30,technicianId,services:[{}]}]},date,'',0,30,Error,Error)).map(x=>x.startTime);
  assert.deepEqual(await starts('A'),['01:00','01:30','02:00','02:30']);
  assert.deepEqual(await starts('B'),['03:00','03:30','04:00']);
- assert.deepEqual(await starts(null,'A'),['01:00','01:30','02:00'],
-  'the legacy single read has a designated clock but leaves assignment unspecified');
- assert.deepEqual(await starts('A','A'),['01:00','01:30','02:00']);
- assert.deepEqual(await starts('B','A'),[]);
+ assert.deepEqual(await starts(null,'A'),['01:00','01:30','02:00','02:30','03:00','03:30','04:00']);
+ assert.deepEqual(await starts('A','A'),['01:00','01:30','02:00','02:30']);
+ assert.deepEqual(await starts('B','A'),['03:00','03:30','04:00']);
+ assert.deepEqual(await starts('A','A',true),['01:00','01:30','02:00']);
+ assert.deepEqual(await starts('B','A',true),[]);
  shifts[1].workStartTime='03:30';
  assert.deepEqual(await starts('A'),['01:00','01:30','02:00'],'uncovered gap must not be bridged');
  shifts[1].workStartTime='02:00';
- assert.deepEqual(await starts('B','A'),['02:00'],'optional primary controls the clock, not the service assignment');
+ const startsWithB=['02:00','02:30','03:00','03:30','04:00'];
+ assert.deepEqual(await starts('B','A'),startsWithB);
  vacations.push({technicianId:'A',startDate:date,endDate:date});
- assert.deepEqual(await starts('B','A'),[]);
+ assert.deepEqual(await starts('B','A'),startsWithB,'optional primary taking leave cannot block the other shift');
+ assert.deepEqual(await starts('A','A',true),[]);
 });
 
 test('resolved technician buffers apply to each chosen candidate and the full phone overlap period',async()=>{

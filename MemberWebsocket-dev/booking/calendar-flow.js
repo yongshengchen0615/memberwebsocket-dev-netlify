@@ -33,6 +33,8 @@
     monthErrors: new Set(),
     technicianLeaveMonth: '',
     bookableTechniciansByDate: new Map(),
+    hoursByDate: new Map(),
+    legacyHours: null,
     technicianLeaveErrorMonth: '',
   };
 
@@ -44,7 +46,7 @@
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
-      'bookingDayModal', 'bookingDayTitle', 'bookingDayHint', 'closeBookingDayButton', 'startDayBookingButton', 'bookingDayHolidayDetails',
+      'bookingDayModal', 'bookingDayTitle', 'bookingDayHint', 'bookingDayAvailability', 'bookingDayAvailabilityDetails', 'closeBookingDayButton', 'startDayBookingButton', 'bookingDayHolidayDetails',
       'bookingPhoneFallback', 'bookingPhoneDial', 'bookingPhoneServiceReference', 'bookingPhoneServiceList', 'bookingDayHolidayNotice', 'bookingDayOutOfRangeNotice'
     ].forEach((id) => { els[id] = document.getElementById(id); });
 
@@ -483,6 +485,14 @@
       els.startDayBookingButton.disabled = Boolean(reason);
       els.startDayBookingButton.hidden = Boolean(reason);
     }
+    if (els.bookingDayAvailability && els.bookingDayAvailabilityDetails) {
+      const hours = !reason ? (state.hoursByDate.get(date) || state.legacyHours) : null;
+      const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+      const hasHours = validTime(hours?.startTime) && validTime(hours?.endTime);
+      els.bookingDayAvailability.hidden = !hasHours;
+      els.bookingDayAvailabilityDetails.textContent = hasHours
+        ? `${hours.startTime}～${hours.endsNextDay === true ? '隔日 ' : ''}${hours.endTime} · 實際時段依服務與空位為準` : '';
+    }
     if (els.bookingDayHint) {
       els.bookingDayHint.textContent = phoneOnly
         ? '此日期尚未開放線上預約，請致電店家洽詢。'
@@ -604,6 +614,8 @@
     state.allTechnicianLeaveDates.clear();
     state.technicianLeaveMonth = '';
     state.bookableTechniciansByDate.clear();
+    state.hoursByDate.clear();
+    state.legacyHours = null;
     state.technicianLeaveErrorMonth = '';
     state.month = (state.today || taipeiDate()).slice(0,7);
     cancelScheduledMonthReload();
@@ -681,9 +693,6 @@
       if (!Array.isArray(result.holidays)) throw new Error('BOOKING_DATES_UNAVAILABLE');
       if (result.settings || result.today) {
         applyGlobalSettings({ settings: result.settings || {}, today: result.today || state.today });
-        if (result.settings && (result.settings.rosterHours || !Object.hasOwn(result.settings, 'rosterHours'))) {
-          window.dispatchEvent(new CustomEvent('booking:roster-hours-updated',{detail:result.settings.rosterHours??null}));
-        }
       }
       // The existing scoped calendar endpoint also serves the notice on older booking-api deployments.
       if (Object.prototype.hasOwnProperty.call(result.settings || {}, 'bookingNotice')) {
@@ -699,6 +708,12 @@
       }
 
       clearMonthEntries(month);
+      for (const date of state.hoursByDate.keys()) if (date.startsWith(month + '-')) state.hoursByDate.delete(date);
+      for (const [date, hours] of Object.entries(result.hoursByDate || {})) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(month + '-') && hours)
+          state.hoursByDate.set(date, hours);
+      }
+      state.legacyHours = result.settings?.legacyHours ?? null;
       for (const [set, dates] of [
         [state.primaryTechnicianLeaveDates, result.primaryTechnicianLeaveDates],
         [state.allTechnicianLeaveDates, result.allTechnicianLeaveDates],

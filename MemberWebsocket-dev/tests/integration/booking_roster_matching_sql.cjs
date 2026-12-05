@@ -475,7 +475,7 @@ test('collective leave requires a nonempty active roster and covers every portio
  } finally {await db.close();}
 });
 
-test('merchant roster clock replaces manual hours, keeps an optional primary boundary and closes unstaffed dates',async()=>{
+test('merchant roster clock migrates from a common primary boundary to per-day optional-primary ranges',async()=>{
  const db=new PGlite();
  try{
   const tid='10000000-0000-4000-8000-000000000011',empty='10000000-0000-4000-8000-000000000012';
@@ -691,5 +691,29 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
    platform_private.technician_shift_contains('2099-04-01 23:50','2099-04-02 00:30','00:30','08:00',60,0) prior,
    platform_private.technician_shift_contains('2099-04-02 00:00','2099-04-02 00:30','00:30','08:00',60,0) midnight`);
   assert.deepEqual(validation,{prior:false,midnight:true});
+  // Apply the next forward migration to the current, already-provisioned fixture.
+  const helper=migration('20261204204600_booking_roster_internal_base_writers.sql').match(
+   /create function platform_private\.booking_roster_replace_once[\s\S]+?\$[a-z]*\$;/)[0];
+  await db.exec(helper);
+  await db.exec(migration('20261205161700_booking_daily_roster_range.sql'));
+  await db.query(`update ${s}.booking_technicians set allowed_service_ids=null where id=$1`,[b]);
+  await save(a,{workStartTime:'01:00',workEndTime:'03:00',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  await save(b,{workStartTime:'04:00',workEndTime:'05:30',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  await db.query(`update ${s}.booking_settings set primary_technician_id=$1,require_primary_technician=false`,[a]);
+  assert.deepEqual((await dates()).hoursByDate['2099-04-01'],{startTime:'01:00',endTime:'05:30',endsNextDay:false});
+  assert.equal(await plan('03:30',b),null,'the opening envelope does not make gaps bookable');
+  assert.deepEqual(await plan('04:00',b),[b],'optional primary does not restrict another shift');
+  await db.query("insert into platform_private.technician_vacations(tenant_id,technician_id,start_date,end_date) values($1,$2,'2099-04-01','2099-04-01')",[tid,a]);
+  assert.deepEqual(await plan('04:00',b),[b],'the primary taking leave does not prevent booking other staff');
+  assert.deepEqual((await dates()).hoursByDate['2099-04-01'],{startTime:'04:00',endTime:'05:30',endsNextDay:false});
+  assert.deepEqual(await card(),{'2099-04-01':['手動新增技師']});
+  await db.query(`update ${s}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01']);
+  assert.equal((await dates()).hoursByDate['2099-04-01'],undefined);
+  assert.equal(await plan('04:00',b),null,'required primary must still participate');
+  await db.query(`update ${s}.booking_settings set require_primary_technician=false`);
+  await save(b,{workStartTime:'22:00',workEndTime:'02:00',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  assert.deepEqual((await dates()).hoursByDate['2099-04-02'],{startTime:'00:00',endTime:'02:00',endsNextDay:true});
+
  } finally{await db.close();}
 });
