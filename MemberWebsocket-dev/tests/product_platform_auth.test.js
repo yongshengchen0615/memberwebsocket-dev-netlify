@@ -1,4 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
+const {AsyncLocalStorage}=require('node:async_hooks');
 const {pathToFileURL}=require('node:url'),path=require('node:path');
 const auth=()=>import(pathToFileURL(path.join(__dirname,'../supabase/functions/_shared/platform-auth.mjs')));
 const time=1800000000000,root='U'+'1'.repeat(32);
@@ -116,17 +117,49 @@ test('OPT AC-003: unique-token bursts bound the registry without denying authent
 
 test('OPT AC-007: shared LINE identity still performs per-request database authorization after revocation',async()=>{
  const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
- const {verifier,calls}=await deploymentFixture();let permissions=0,lists=0,rates=0;
- const handler=createPlatformHandler({allowedOrigins:new Set(['https://fixture.test']),verifyIdentity:verifier.verifyIdentity,db:{async rpc(name){
-  if(name==='consume_api_rate_limit'){rates++;return {data:true};}
-  if(name==='platform_is_super_admin')return {data:++permissions===1};
-  if(name==='platform_list_admin_qualifications'){lists++;return {data:[]};}
-  assert.fail('unexpected RPC '+name);
- }}});
- const send=()=>handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',{method:'POST',headers:{Origin:'https://fixture.test'},body:JSON.stringify({action:'platform.qualification.list',idToken:'same-token'})}));
- const pending=[send(),send()];await settle();const count=calls.length;calls.forEach(call=>call.resolve());
- const responses=await Promise.all(pending);assert.equal(count,1);assert.deepEqual(responses.map(response=>response.status),[200,403]);
- assert.equal((await responses[1].json()).error.code,'PLATFORM_ADMIN_REQUIRED');assert.equal(permissions,2);assert.equal(rates,2);assert.equal(lists,1);
+ const {verifier,calls}=await deploymentFixture();
+ const requestOrder=new AsyncLocalStorage(),verifying=new Set();
+ let permissions=0,lists=0,rates=0,granted=true,firstResponse,bothInvoked;
+ const bothVerifying=new Promise(resolve=>{bothInvoked=resolve;});
+ const handler=createPlatformHandler({
+  allowedOrigins:new Set(['https://fixture.test']),
+  verifyIdentity(token){
+   const pending=verifier.verifyIdentity(token);
+   verifying.add(requestOrder.getStore());
+   if(verifying.size===2)bothInvoked();
+   return pending;
+  },
+  db:{async rpc(name){
+   if(name==='consume_api_rate_limit'){rates++;return {data:true};}
+   if(name==='platform_is_super_admin'){
+    permissions++;
+    // This request already joined verification, but cannot reach its DB
+    // authorization until the first request completed and access was revoked.
+    if(requestOrder.getStore()==='after')await firstResponse;
+    return {data:granted};
+   }
+   if(name==='platform_list_admin_qualifications'){lists++;return {data:[]};}
+   assert.fail('unexpected RPC '+name);
+  }},
+ });
+ const send=order=>requestOrder.run(order,()=>handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',{
+  method:'POST',headers:{Origin:'https://fixture.test'},
+  body:JSON.stringify({action:'platform.qualification.list',idToken:'same-token'}),
+ })));
+ firstResponse=send('before').then(response=>{granted=false;return response;});
+ const secondResponse=send('after');
+ await Promise.race([bothVerifying,firstResponse,secondResponse]);
+ assert.deepEqual([...verifying].sort(),['after','before'],'both requests enter verification before releasing LINE');
+ // Both verifier calls already queued their continuation on the resolved
+ // channel lookup. A subsequent lookup lets those continuations enter the
+ // shared pending provider call before the fixture releases it.
+ await verifier.platformChannelId();
+ assert.equal(calls.length,1);
+ calls[0].resolve();
+ const [before,after]=await Promise.all([firstResponse,secondResponse]);
+ assert.equal(before.status,200);assert.equal(after.status,403);
+ assert.equal((await after.json()).error.code,'PLATFORM_ADMIN_REQUIRED');
+ assert.equal(calls.length,1);assert.equal(permissions,2);assert.equal(rates,2);assert.equal(lists,1);
 });
 
 
