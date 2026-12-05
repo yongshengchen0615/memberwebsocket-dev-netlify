@@ -2,13 +2,18 @@
 -- old columns and historical reservations for old clients and reports.
 create function platform_private.activate_merchant_roster_clock(tid uuid,s text)
 returns void language plpgsql security invoker set search_path='' as $f$
+declare enabled boolean;
 begin
- if s is distinct from ('business_'||replace(tid::text,'-','')) or not exists(
-   select 1 from platform_private.tenants t where t.id=tid and t.runtime_schema=s
- ) then raise exception 'PLATFORM_INVALID_BUSINESS_SCHEMA';end if;
- execute format('update %I.booking_settings set technician_hours_enabled=true,
-    require_primary_technician=case when primary_technician_id is null then false else require_primary_technician end
-    where id=1 and (not technician_hours_enabled or (require_primary_technician and primary_technician_id is null))',s);
+ if s is distinct from ('business_'||replace(tid::text,'-','')) then
+  raise exception 'PLATFORM_INVALID_BUSINESS_SCHEMA';
+ end if;
+ select t.features->>'technician' is distinct from 'false' into enabled
+  from platform_private.tenants t where t.id=tid and t.runtime_schema=s;
+ if not found then raise exception 'PLATFORM_INVALID_BUSINESS_SCHEMA';end if;
+ execute format('update %I.booking_settings set technician_hours_enabled=$1,
+    require_primary_technician=case when $1 and primary_technician_id is null then false else require_primary_technician end
+    where id=1 and (technician_hours_enabled is distinct from $1
+      or ($1 and require_primary_technician and primary_technician_id is null))',s) using enabled;
 end $f$;
 revoke all on function platform_private.activate_merchant_roster_clock(uuid,text) from public,anon,authenticated,service_role;
 

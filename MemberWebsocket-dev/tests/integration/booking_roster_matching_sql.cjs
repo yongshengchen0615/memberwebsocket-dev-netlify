@@ -479,13 +479,14 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
  const db=new PGlite();
  try{
   const tid='10000000-0000-4000-8000-000000000011',empty='10000000-0000-4000-8000-000000000012';
+  const disabled='10000000-0000-4000-8000-000000000013',disabledSchema='business_'+disabled.replaceAll('-','');
   const owner='U'+'1'.repeat(32),s='business_'+tid.replaceAll('-',''),emptySchema='business_'+empty.replaceAll('-','');
   const a='10000000-0000-4000-8000-000000000021',b='10000000-0000-4000-8000-000000000022';
   const service='10000000-0000-4000-8000-000000000033';
   const shifts=migration('20261204161000_technician_line_portal.sql').match(
    /create function platform_private\.technician_shift_contains[\s\S]+?\$fn\$;/)[0];
   await db.exec(`
-   create schema platform_private; create schema ${s};create schema ${emptySchema};create role anon;create role authenticated;create role service_role;
+   create schema platform_private; create schema ${s};create schema ${emptySchema};create schema ${disabledSchema};create role anon;create role authenticated;create role service_role;
    create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz,owner_line_user_id text);
    create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
    create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
@@ -493,9 +494,10 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
    create function public.platform_provision_business(p_tenant_id uuid) returns void language sql as $$select null::void$$;
    insert into platform_private.admin_qualifications values('${owner}','approved');
    insert into platform_private.tenants values('${tid}','${s}','active','{"booking":true}',null,'${owner}'),
-    ('${empty}','${emptySchema}','active','{"booking":true}',null,'${owner}');
+    ('${empty}','${emptySchema}','active','{"booking":true}',null,'${owner}'),
+    ('${disabled}','${disabledSchema}','active','{"booking":true,"technician":false}',null,'${owner}');
   `);
-  for(const schema of [s,emptySchema])await db.exec(`
+  for(const schema of [s,emptySchema,disabledSchema])await db.exec(`
    create table ${schema}.booking_settings(id int, work_start_time time, work_end_time time, slot_interval_minutes int,
      require_primary_technician bool,primary_technician_id uuid,max_party_size int,technician_hours_enabled bool);
    create table ${schema}.booking_services(id uuid,duration_minutes int,is_active bool,deleted_at timestamptz,female_requires_female_technician bool);
@@ -511,6 +513,7 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
     insert into platform_private.technician_schedules values('${tid}','${a}','01:00','03:00',null),('${tid}','${b}','03:00','05:00',null);
   `);
   await db.exec(shifts);
+  await db.query(`update ${disabledSchema}.booking_settings set require_primary_technician=false`);
   for(const name of ['20261204204000_booking_roster_matching_primitives.sql','20261204204100_booking_roster_candidate_plan.sql',
     '20261205113000_booking_all_technicians_leave_dates.sql','20261205150000_booking_hours_from_rosters.sql'])await db.exec(migration(name));
   const one=async(q,p=[])=>(await db.query(q,p)).rows[0];
@@ -530,6 +533,18 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
   await db.query("update platform_private.technician_schedules set work_start_time='03:00' where tenant_id=$1 and technician_id=$2",[tid,b]);
   assert.deepEqual((await dates(empty)).allDates,['2099-04-01','2099-04-02']);
   assert.equal((await summary(empty)).startTime,null);
+  const clockSettings=async(schema)=>one(`select work_start_time,work_end_time,technician_hours_enabled,require_primary_technician from ${schema}.booking_settings`);
+  const legacyClock={work_start_time:'09:00:00',work_end_time:'17:00:00',technician_hours_enabled:false,require_primary_technician:false};
+  assert.deepEqual(await clockSettings(disabledSchema),legacyClock,"migration must retain the disabled merchant's legacy clock");
+  assert.equal(await summary(disabled),null);
+  assert.deepEqual(await dates(disabled),{primaryDates:[],allDates:[]},'disabled tenant uses the original calendar contract');
+  await db.query('select public.platform_provision_business($1)',[disabled]);
+  assert.deepEqual(await clockSettings(disabledSchema),legacyClock,'provisioning cannot enable an explicitly disabled technician module');
+  await db.query(`update ${disabledSchema}.booking_settings set technician_hours_enabled=true`);
+  await db.query('select public.platform_provision_business($1)',[disabled]);
+  assert.deepEqual(await clockSettings(disabledSchema),legacyClock,'an earlier opt-in cannot retain roster hours when the technician feature is off');
+  assert.equal(await summary(disabled),null);
+  assert.deepEqual(await dates(disabled),{primaryDates:[],allDates:[]});
   await db.query(`update ${s}.booking_settings set primary_technician_id=$1`,[a]);
   assert.deepEqual(await summary(),{source:'primary',startTime:'01:00',endTime:'03:00',endsNextDay:false});
   assert.equal(await plan('03:00'),null,'even optional primary controls the shared booking clock');

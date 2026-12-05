@@ -82,10 +82,13 @@ test('roster slot preview uses designated primary hours or continuous staffed ho
   from:()=>{const q={data:[]};for(const k of ['select','gte','lte','in','eq','limit','like'])q[k]=()=>q;return q;}};
  const cfg={require_primary_technician:false,slot_interval_minutes:30};
  const options={cfg,duration:40,activeTechnicians:[{id:'A'},{id:'B'}]};
- const starts=async(technicianId,primaryId='')=>(await readBookingRosterSlots(client,{...options,primaryId,
+ const starts=async(technicianId,clockPrimary='',primaryId=null)=>(await readBookingRosterSlots(client,{...options,
+  cfg:{...cfg,primary_technician_id:clockPrimary},primaryId,
   staffParticipants:[{durationMinutes:30,technicianId,services:[{}]}]},date,'',0,30,Error,Error)).map(x=>x.startTime);
  assert.deepEqual(await starts('A'),['01:00','01:30','02:00','02:30']);
  assert.deepEqual(await starts('B'),['03:00','03:30','04:00']);
+ assert.deepEqual(await starts(null,'A'),['01:00','01:30','02:00'],
+  'the legacy single read has a designated clock but leaves assignment unspecified');
  assert.deepEqual(await starts('A','A'),['01:00','01:30','02:00']);
  assert.deepEqual(await starts('B','A'),[]);
  shifts[1].workStartTime='03:30';

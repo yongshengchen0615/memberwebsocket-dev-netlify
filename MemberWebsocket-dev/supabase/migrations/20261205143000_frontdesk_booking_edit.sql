@@ -139,15 +139,18 @@ begin
     or exists(select 1 from jsonb_array_elements(normalized) x where x->>'serviceId'=i->>'serviceId')
     then raise exception 'INVALID_BOOKING_ITEMS';end if;
    select x into prior from jsonb_array_elements(old_person->'items') x where x->>'serviceId'=i->>'serviceId';
-   execute format('select id,title,is_active,deleted_at,duration_minutes,price_amount from %I.booking_services where id=$1 for share',s)
-    into sv using (i->>'serviceId')::uuid;
+   execute format('select k.id,k.title,k.is_active,k.deleted_at,k.duration_minutes,k.price_amount,
+     snap.service_title snapshot_title,snap.unit_duration_minutes snapshot_duration,snap.unit_price_amount snapshot_price
+    from %1$I.booking_services k left join %1$I.booking_items snap on snap.booking_id=$2 and snap.service_id=k.id
+    where k.id=$1 for share of k',s) into sv using (i->>'serviceId')::uuid,bid;
    if sv.id is null or sv.deleted_at is not null or (not sv.is_active and (prior is null or prior->'quantity' is distinct from i->'quantity'))
    then raise exception 'INVALID_BOOKING_ITEMS';end if;
    normalized:=normalized||jsonb_build_object('serviceId',sv.id,'quantity',(i->>'quantity')::int,
-    'title',coalesce(prior->>'title',left(sv.title,100)),'unitDurationMinutes',coalesce((prior->>'unitDurationMinutes')::int,sv.duration_minutes),
-    'price',coalesce((prior->>'price')::int,sv.price_amount));
+    'title',coalesce(prior->>'title',sv.snapshot_title,left(sv.title,100)),
+    'unitDurationMinutes',coalesce((prior->>'unitDurationMinutes')::int,sv.snapshot_duration,sv.duration_minutes),
+    'price',coalesce((prior->>'price')::int,sv.snapshot_price,sv.price_amount));
    wire_items:=wire_items||jsonb_build_object('serviceId',sv.id,'quantity',(i->>'quantity')::int);
-   person_min:=person_min+coalesce((prior->>'unitDurationMinutes')::int,sv.duration_minutes)*(i->>'quantity')::int;
+   person_min:=person_min+coalesce((prior->>'unitDurationMinutes')::int,sv.snapshot_duration,sv.duration_minutes)*(i->>'quantity')::int;
   end loop;
   select jsonb_agg(jsonb_build_object('serviceId',x->'serviceId','quantity',x->'quantity') order by x->>'serviceId')
     into old_items from jsonb_array_elements(old_person->'items') x;
@@ -199,12 +202,26 @@ begin
   pos:=(p->>'position')::int; selected:=(p->>'technicianId')::uuid;
   execute format('update %I.booking_participants set technician_id=$3 where booking_id=$1 and position=$2 returning id',s)
    into participant_id using bid,pos,selected;
-  execute format('delete from %I.booking_participant_items where participant_id=$1',s) using participant_id;
-  execute format($add$
-   insert into %I.booking_participant_items(participant_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
-   select $1,(i->>'serviceId')::uuid,i->>'title',(i->>'unitDurationMinutes')::int,(i->>'price')::int,(i->>'quantity')::int
-   from jsonb_array_elements($2) i
-  $add$,s) using participant_id,p->'items';
+  if changed_items then
+   -- UPDATE only quantity for retained items. Even an INSERT ... ON CONFLICT
+   -- would run the BEFORE INSERT price trigger and re-read the live catalog.
+   execute format($participant$
+    with desired as materialized (
+     select (i->>'serviceId')::uuid service_id,(i->>'quantity')::smallint quantity,
+      i->>'title' title,(i->>'unitDurationMinutes')::int duration,(i->>'price')::int price
+     from jsonb_array_elements($2) i
+    ), removed as (
+     delete from %1$I.booking_participant_items i where i.participant_id=$1
+      and not exists(select 1 from desired d where d.service_id=i.service_id)
+    ), retained as (
+     update %1$I.booking_participant_items i set quantity=d.quantity from desired d
+      where i.participant_id=$1 and i.service_id=d.service_id and i.quantity<>d.quantity
+    )
+    insert into %1$I.booking_participant_items(participant_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+    select $1,d.service_id,d.title,d.duration,d.price,d.quantity from desired d
+    where not exists(select 1 from %1$I.booking_participant_items i where i.participant_id=$1 and i.service_id=d.service_id)
+   $participant$,s) using participant_id,p->'items';
+  end if;
   if not b.roster_civil_date and selected is not null then
    execute format('insert into %I.booking_participant_reservations
     (participant_id,booking_id,technician_id,booking_date,start_time,end_time,is_active)
@@ -212,14 +229,28 @@ begin
    using participant_id,bid,selected,b.booking_date,b.start_time,(p->>'minutes')::int;
   end if;
  end loop;
- execute format('delete from %I.booking_items where booking_id=$1 and service_id <> ''00000000-0000-4000-8000-000000000010''',s) using bid;
- execute format($agg$
-  insert into %1$I.booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity,service_type,counts_toward_membership)
-  select $1,i.service_id,max(i.service_title),max(i.unit_duration_minutes),max(i.unit_price_amount),sum(i.quantity)::smallint,k.service_type,k.counts_toward_membership
-   from %1$I.booking_participant_items i join %1$I.booking_participants p on p.id=i.participant_id
-    join %1$I.booking_services k on k.id=i.service_id where p.booking_id=$1
-   group by i.service_id,k.service_type,k.counts_toward_membership
- $agg$,s) using bid;
+ if changed_items then
+  -- Keep historical aggregate snapshots (including title and unit price)
+  -- intact on quantity changes. New aggregate lines use the current catalog.
+  execute format($agg$
+   with desired as materialized (
+    select i.service_id,sum(i.quantity)::smallint quantity
+    from %1$I.booking_participant_items i join %1$I.booking_participants p on p.id=i.participant_id
+    where p.booking_id=$1 group by i.service_id
+   ), removed as (
+    delete from %1$I.booking_items i where i.booking_id=$1
+     and i.service_id<>'00000000-0000-4000-8000-000000000010'
+     and not exists(select 1 from desired d where d.service_id=i.service_id)
+   ), retained as (
+    update %1$I.booking_items i set quantity=d.quantity from desired d
+     where i.booking_id=$1 and i.service_id=d.service_id and i.quantity<>d.quantity
+   )
+   insert into %1$I.booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity,service_type,counts_toward_membership)
+   select $1,k.id,k.title,k.duration_minutes,k.price_amount,d.quantity,k.service_type,k.counts_toward_membership
+   from desired d join %1$I.booking_services k on k.id=d.service_id
+   where not exists(select 1 from %1$I.booking_items i where i.booking_id=$1 and i.service_id=d.service_id)
+  $agg$,s) using bid;
+ end if;
  first_service:=(edit_rows->0->'items'->0->>'serviceId')::uuid;
  execute format('update %I.bookings set service_id=$2,technician_id=$3,total_duration_minutes=$4,
    end_time=start_time+make_interval(mins=>$4),updated_at=clock_timestamp() where id=$1 returning updated_at',s)
@@ -273,15 +304,34 @@ begin
  if s is distinct from ('business_'||replace(tid::text,'-','')) then return;end if;
  return query execute format($query$
   with event as (
-   select b.start_at,b.end_at,coalesce(nullif(btrim(b.contact_surname),''),'會員') booking_name,e.metadata
+   select b.start_at,b.end_at,coalesce(nullif(btrim(b.contact_surname),''),'會員') booking_name,e.metadata,e.created_at=b.updated_at is_current
     from %1$I.bookings b join %1$I.booking_audit_events e on e.target_id=b.id::text
      and e.target_type='booking' and e.id=$3 and e.actor_role='frontdesk'
-     and e.action='FRONTDESK_BOOKING_EDITED' and e.result='success' and e.created_at=b.updated_at
+     and e.action='FRONTDESK_BOOKING_EDITED' and e.result='success'
     where b.id=$2 and b.status in ('pending','confirmed') and b.start_at>timezone('Asia/Taipei',clock_timestamp())
       and not exists(select 1 from %1$I.members m where m.is_test_account and m.id in(b.member_id,b.service_recipient_member_id))
+  ), current_positions as materialized (
+   select (p->>'position')::int position,(p->>'assigned')::uuid technician_id
+   from event e cross join lateral jsonb_array_elements(
+    platform_private.frontdesk_edit_sources(%1$L,$2)) p
+   where not e.is_current
+  ), superseding_removals as materialized (
+   select a.technician_id,a.participant_position
+   from event e join %1$I.booking_audit_events later
+    on later.target_id=$2::text and later.target_type='booking' and later.id>$3
+    and later.actor_role='frontdesk' and later.action='FRONTDESK_BOOKING_EDITED' and later.result='success'
+   cross join lateral platform_private.frontdesk_edit_affected(later.metadata->'before',later.metadata->'after') a
+   where not e.is_current and a.change_kind='removed'
   ), affected as (
    select e.*,a.technician_id,a.participant_position as position,a.change_kind,a.items
    from event e cross join lateral platform_private.frontdesk_edit_affected(e.metadata->'before',e.metadata->'after') a
+   -- Only the newest proven removal for an exact participant position may
+   -- survive a newer update, and only while that technician is still absent.
+   where e.is_current or (a.change_kind='removed'
+    and exists(select 1 from current_positions p where p.position=a.participant_position
+      and p.technician_id is distinct from a.technician_id)
+    and not exists(select 1 from superseding_removals x where x.participant_position=a.participant_position
+      and x.technician_id=a.technician_id))
   ), audience as (
    select a.technician_id,a.start_at,a.end_at,a.booking_name,
     jsonb_agg(jsonb_build_object('position',a.position,'change',a.change_kind,'items',coalesce((

@@ -68,7 +68,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    await admin('staff.save',{staffId:person.id,expectedVersion:person.version,status:'approved',permissionMode});
   };
   await setMode('review');
-  await sql("update SHOP.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00'");
+  await sql("update SHOP.booking_settings set max_party_size=2,require_primary_technician=false,work_start_time='08:00',work_end_time='22:00'");
   const memberId=(await sql("insert into SHOP.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account) values($1,'FD-EDIT','ABCD123456','active','active',true) returning id",[member]))[0].id;
   await sql('update SHOP.members set is_test_account=false where id=$1',[memberId]);
   await sql("insert into SHOP.booking_service_types(name) values('FD')");
@@ -89,6 +89,15 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const options=await call('options',{bookingId:bid});
   assert.equal(options.participants[0].technicianId,a);
   assert.equal(options.services.length,2);
+  const [priceTrigger]=await h.db.query(`select pg_get_functiondef(t.tgfoid) body
+    from pg_trigger t where t.tgrelid=$1::regclass and t.tgname='booking_items_snapshot_price' and t.tgenabled<>'D'`,
+   [s+'.booking_items']).then(r=>r.rows);
+  assert.match(priceTrigger.body,/new\.unit_price_amount\s*:=/i,'fixture runs the real aggregate price trigger');
+  const aggregates=()=>sql(`select id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity
+    from SHOP.booking_items where booking_id=$1 order by service_id`,[bid]);
+  const participantItems=()=>sql(`select i.id,i.service_id,i.service_title,i.unit_duration_minutes,i.unit_price_amount,i.quantity
+    from SHOP.booking_participant_items i join SHOP.booking_participants p on p.id=i.participant_id
+    where p.booking_id=$1 order by i.service_id`,[bid]);
   const payload={bookingId:bid,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),participants:[{position:1,technicianId:b,items:[{serviceId:newService,quantity:1}]}]};
   const edited=await call('save',payload);
   assert.equal(edited.changed,true);
@@ -115,6 +124,10 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   // The modern civil roster must also preserve the chosen reservation and
   // never add a duplicate while changing duration.
   await sql('update SHOP.bookings set roster_civil_date=true where id=$1',[bid]);
+  const priceBefore=await aggregates(), personPriceBefore=await participantItems();
+  assert.equal(priceBefore.find(x=>x.service_id===newService).unit_price_amount,200,'new aggregate uses the catalog');
+  assert.equal(personPriceBefore[0].unit_price_amount,200,'new participant line uses the catalog');
+  await sql("update SHOP.booking_services set price_amount=799,title='Published new name' where id=$1",[newService]);
   const modern=await call('options',{bookingId:bid});
   const sameTech={...payload,expectedUpdatedAt:modern.updatedAt,requestId:crypto.randomUUID(),
    participants:[{position:1,technicianId:b,items:[{serviceId:newService,quantity:2}]}]};
@@ -124,11 +137,58 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await sql('delete from platform_private.technician_vacations where tenant_id=$1',[t.id]);
   const updated=await call('save',sameTech);
   assert.equal(updated.booking.participants[0].services[0].quantity,2);
+  assert.deepEqual(await aggregates(),priceBefore.map(row=>row.service_id===newService?{...row,quantity:2}:row),
+   'quantity-only change retains the historic aggregate ID, name, duration and price even though the current catalog changed');
+  assert.deepEqual(await participantItems(),personPriceBefore.map(row=>({...row,quantity:2})),
+   'quantity change retains participant item identity and snapshots');
   assert.deepEqual(await sql("select technician_id,(extract(epoch from end_at-start_at)/60)::int minutes from SHOP.booking_participant_reservations where booking_id=$1 and is_active",[bid]),[{technician_id:b,minutes:90}]);
   const techNotices=(await sql("select recipient from SHOP.notice_outbox where booking_id=$1 and channel='technician' order by created_at,recipient",[bid])).map(x=>x.recipient);
   assert.deepEqual(techNotices,[ta,tb,tb],'only the technician with the revised items receives the second edit');
+  const move=async tech=>{
+   const options=await call('options',{bookingId:bid});
+   return call('save',{bookingId:bid,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),
+    participants:[{position:1,technicianId:tech,items:[{serviceId:newService,quantity:2}]}]});
+  };
+  const readJob=async item=>{
+   await sql("update SHOP.notice_outbox set status='sending',attempt_count=1,next_attempt_at=clock_timestamp()+interval '2 minutes' where id=$1",[item.id]);
+   return rpc('platform_technician_booking_delivery',[t.id,item.id,1]);
+  };
+  const techJobs=()=>sql("select id,event_key,recipient from SHOP.notice_outbox where booking_id=$1 and channel='technician' order by split_part(event_key,':',3)::int",[bid]);
+  const qtyAggregates=await aggregates(),qtyPersonItems=await participantItems();
+  await move(c);
+  assert.deepEqual(await aggregates(),qtyAggregates,'technician-only save does not touch or reprice aggregate rows');
+  assert.deepEqual(await participantItems(),qtyPersonItems,'technician-only save does not rewrite participant rows');
+  const earlyRemoval=notices.find(x=>x.recipient===ta&&x.channel==='technician');
+  const earlyAssign=notices.find(x=>x.recipient===tb&&x.channel==='technician');
+  assert.deepEqual((await readJob(earlyRemoval)).card.changes,[{position:1,change:'removed',items:['Original']}],
+   'A still receives their pending removal after A→B→C');
+  assert.equal(await readJob(earlyAssign),null,'stale assignment to B is never sent');
+  const latestBRemoval=(await techJobs()).filter(x=>x.recipient===tb).at(-1);
+  assert.deepEqual((await readJob(latestBRemoval)).card.changes,[{position:1,change:'removed',items:['New ×2']}]);
+  await move(a);
+  assert.equal(await readJob(earlyRemoval),null,'the old removal is suppressed once A is reassigned to that position');
+  await move(c);
+  assert.equal(await readJob(earlyRemoval),null,'only the latest removal survives after assignment and re-removal');
+  const latestARemoval=(await techJobs()).filter(x=>x.recipient===ta).at(-1);
+  assert.deepEqual((await readJob(latestARemoval)).card.changes,[{position:1,change:'removed',items:['New ×2']}]);
   await sql("update SHOP.bookings set status='confirmed' where id=$1",[bid]);
   assert.deepEqual((await call('list',{})).bookings.map(x=>x.id),[bid]);
+  const group=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+4,'10:00',$3,'')).id id",
+   ['BOOK-GROUP-PRICE-'+crypto.randomUUID(),memberId,[
+    {technicianId:a,items:[{serviceId:oldService,quantity:1}]},
+    {technicianId:b,items:[{serviceId:newService,quantity:1}]},
+   ]]))[0].id;
+  await sql("update SHOP.booking_services set price_amount=899 where id=$1",[oldService]);
+  const groupOptions=await call('options',{bookingId:group});
+  await call('save',{bookingId:group,expectedUpdatedAt:groupOptions.updatedAt,requestId:crypto.randomUUID(),
+   participants:[{position:1,technicianId:a,items:[{serviceId:oldService,quantity:1}]},
+    {position:2,technicianId:b,items:[{serviceId:oldService,quantity:1},{serviceId:newService,quantity:1}]}]});
+  assert.deepEqual(await sql(`select p.position,i.unit_price_amount from SHOP.booking_participant_items i
+   join SHOP.booking_participants p on p.id=i.participant_id where p.booking_id=$1 and i.service_id=$2 order by p.position`,
+   [group,oldService]),[{position:1,unit_price_amount:100},{position:2,unit_price_amount:100}],
+   'adding an existing SKU to another participant uses its booking snapshot, not the live catalog');
+  assert.deepEqual(await sql('select quantity,unit_price_amount from SHOP.booking_items where booking_id=$1 and service_id=$2',[group,oldService]),
+   [{quantity:2,unit_price_amount:100}]);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
