@@ -27,9 +27,6 @@ async function fixture(search = '', seeded = true) {
     // Unit fixture: the member's authorized October and November responses have already arrived.
     w.__dateFixture.confirmedMonths.add('2026-10');
     w.__dateFixture.confirmedMonths.add('2026-11');
-    for (const date of ['2026-10-29','2026-10-30','2026-10-31','2026-11-01','2026-11-02','2026-11-04']) {
-      w.__dateFixture.historyDates.add(date);
-    }
   }
   await new Promise(resolve => w.addEventListener('DOMContentLoaded', resolve, { once: true }));
   const emit = (name, detail) => w.dispatchEvent(new w.CustomEvent(name, { detail }));
@@ -521,7 +518,8 @@ test('normal booking and snapshot events do not read an additional history month
     assert.deepEqual(requests,['2026-10']);
     assert.equal(el('bookingRecordDateDisclosure'),null);
     assert.equal(el('previousBookingRecordMonth'),null);
-    assert.equal(w.document.querySelector('[data-date="2026-10-31"] .calendar-record-label').textContent,'有紀錄');
+    assert.ok(w.document.querySelector('[data-date="2026-10-31"]'));
+    assert.equal(w.document.querySelector('[data-date="2026-10-31"] .calendar-record-label'),null);
     emit('booking:receipts-updated',{submissions:[{receiptId:'old',createdAt:'2026-09-01T16:00:00Z',status:'bound'}]});
     f.click('2026-10-31');
     await new Promise(setImmediate);
@@ -549,6 +547,7 @@ test('visible month refresh rejects older availability reads and coalesces booki
     w.clearTimeout=id=>{if(!timers.delete(id)) nativeClear(id);};
     const response=(month,recordDates=[])=>({ok:true,json:async()=>({ok:true,data:{
       month,today:'2026-10-30',settings:{minAdvanceDays:1,maxAdvanceDays:5},holidays:[],recordDates,
+      occupiedDates:recordDates.map(date=>({date,intervals:[{startTime:'10:00',endTime:'11:00',startAt:date,endAt:date}]})),
     }})});
     const pending=[];
     w.fetch=async (_url,init)=>{
@@ -571,7 +570,8 @@ test('visible month refresh rejects older availability reads and coalesces booki
     await new Promise(setImmediate);
     pending.shift()(['2026-11-02']);
     await new Promise(setImmediate);
-    assert.equal(w.document.querySelector('[data-date="2026-11-03"] .calendar-record-label').textContent,'有紀錄');
-    assert.equal(w.document.querySelector('[data-date="2026-11-02"] .calendar-record-label'),null);
+    assert.equal(w.document.querySelector('[data-date="2026-11-03"] .calendar-booking-times').textContent,'10:00–11:00');
+    assert.equal(w.document.querySelector('[data-date="2026-11-02"] .calendar-booking-times'),null);
+    assert.equal(w.document.querySelector('.calendar-record-label'),null);
   } finally {f.w.close();}
 });

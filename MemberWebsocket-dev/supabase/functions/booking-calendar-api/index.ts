@@ -189,7 +189,7 @@ async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, 
 async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
   const startDate = `${month}-01`;
   const endDate = nextMonthStart(month);
-  const [settingsResult, tierResult, holidaysResult, rows] = await Promise.all([
+  const [settingsResult, tierResult, holidaysResult, rows, leave] = await Promise.all([
     supabase.from("booking_settings")
       .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled")
       .eq("id", 1)
@@ -204,6 +204,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
       .order("starts_on", { ascending: true })
       .limit(HOLIDAY_LIMIT + 1),
     loadMemberMonthTimes(supabase, memberId, startDate, endDate),
+    loadTechnicianClosedDates(supabase, startDate, endDate),
   ]);
   if (settingsResult.error || !settingsResult.data) {
     throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "預約共用設定暫時無法載入。");
@@ -257,13 +258,14 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   const today = settingsResult.data.technician_hours_enabled === true ? taipeiDate()
     : currentBusinessDate(taipeiDate(), hours * 60 + minutes, settingsResult.data.work_start_time, settingsResult.data.work_end_time);
   const latestBookingDate = maxAdvanceDays > 0 ? addDays(today, maxAdvanceDays) : null;
-  const primaryTechnicianLeaveDates = settingsResult.data.require_primary_technician === true
-    ? await loadPrimaryTechnicianLeaveDates(supabase, startDate, endDate, today) : [];
+  const primaryTechnicianLeaveDates = leave.primaryDates.filter(date => date >= today);
+  const allTechnicianLeaveDates = leave.allDates.filter(date => date >= today);
   return {
     month,
     today,
     technicianLeaveSupported: true,
     primaryTechnicianLeaveDates,
+    allTechnicianLeaveDates,
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || "") },
     earliestBookingDate: addDays(today, minAdvanceDays),
     latestBookingDate,
@@ -273,27 +275,21 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
   };
 }
 
-async function loadPrimaryTechnicianLeaveDates(supabase: SupabaseClient, startDate: string, endExclusive: string, today: string): Promise<string[]> {
-  const from = startDate < today ? today : startDate;
+async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: string, endExclusive: string) {
+  const yesterdayInTaipei = addDays(taipeiDate(), -1);
+  const from = startDate < yesterdayInTaipei ? yesterdayInTaipei : startDate;
   const through = addDays(endExclusive, -1);
-  if (from > through) return [];
-  // This internal projection selects the configured, approved primary
-  // technician in the authenticated merchant; never return identities or names.
-  const result = await supabase.rpc("platform_admin_booking_primary_technician_leave_calendar", {
-    p_start_date: from, p_end_date: through,
+  if (from > through) return { primaryDates: [], allDates: [] };
+  // Both scheduling modes share one authorized lookup, parallel with other
+  // month reads. Only civil dates, never identities or leave notes, leave it.
+  const result = await supabase.rpc("platform_member_booking_technician_closed_dates",{
+    p_start_date: from,p_end_date: through,
   });
-  if (result.error || !Array.isArray(result.data)) {
-    throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "暫時無法確認主要技師的休假日。");
-  }
-  const dates = new Set<string>();
-  for (const row of result.data) {
-    const start = safeLeaveDate(row?.startDate);
-    const end = safeLeaveDate(row?.endDate);
-    if (!start || !end || start > end || end < from || start > through) continue;
-    const last = end > through ? through : end;
-    for (let date = start < from ? from : start; date <= last; date = addDays(date, 1)) dates.add(date);
-  }
-  return [...dates].sort();
+  if (result.error || !Array.isArray(result.data?.primaryDates) || !Array.isArray(result.data?.allDates))
+    throw new ApiError(503,"TECHNICIAN_LEAVE_UNAVAILABLE","暫時無法確認技師的休假日。");
+  const dates = (values: unknown[]): string[] => [...new Set(values.map(safeLeaveDate)
+    .filter(date => date && date >= from && date <= through))].sort();
+  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates) };
 }
 
 function safeLeaveDate(value: unknown): string {

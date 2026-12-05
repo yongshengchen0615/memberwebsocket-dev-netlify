@@ -20,11 +20,10 @@
     memberBookedByDate: new Map(),
     holidaysByDate: new Map(),
     primaryTechnicianLeaveDates: new Set(),
+    allTechnicianLeaveDates: new Set(),
     lastDateTrigger: null,
     holidayTrigger: null,
     historyDate: '',
-    historyDates: new Set(),
-    monthlyRecordDates: new Set(),
     linkedRecordOpened: false,
     returnToDayAfterAppointment: false,
     memberId: '',
@@ -322,12 +321,6 @@
       });
       button.append(list);
     }
-    if (intervals.length || state.monthlyRecordDates.has(date) || state.historyDates.has(date)) {
-      const record = document.createElement('small');
-      record.className = 'calendar-record-label';
-      record.textContent = '有紀錄';
-      button.append(record);
-    }
     const times = intervals.length ? `，我的預約時間：${intervals.map(item => `${item.startTime} 至 ${item.endTime}`).join('、')}` : '';
     button.dataset.dateLabel = `${formatDate(date)}${times}`;
     updateTechnicianBadges(button);
@@ -339,7 +332,7 @@
     const names = state.technicianLeaveMonth === state.month ? state.technicianLeaveByDate.get(button.dataset.date) || [] : [];
     const bookable = state.technicianLeaveMonth === state.month ? state.bookableTechniciansByDate.get(button.dataset.date) || [] : [];
     const details = [
-      ['booking-date-technician-available', bookable.length ? `可預約技師：${bookable.join('、')}` : ''],
+      ['booking-date-technician-available', bookable.join('、')],
       ['booking-date-technician-leave', names.length ? `休假技師：${names.join('、')}` : ''],
     ];
     for (const [className, label] of details) {
@@ -356,7 +349,9 @@
       }
       badge.textContent = label;
     }
-    button.setAttribute('aria-label', [button.dataset.dateLabel, ...details.map(([, label]) => label).filter(Boolean), '可開啟預約'].join('，'));
+    const spoken = details.map(([kind, label]) => label && kind === 'booking-date-technician-available'
+      ? `可預約技師：${label}` : label).filter(Boolean);
+    button.setAttribute('aria-label', [button.dataset.dateLabel, ...spoken, '可開啟預約'].join('，'));
   }
 
   function renderTechnicianLeaveStatus() {
@@ -419,14 +414,12 @@
 
   function syncMemberBookingTimes(bookings) {
     if (!Array.isArray(bookings)) return;
-    state.historyDates = new Set();
     const grouped = new Map();
     for (const booking of bookings) {
       if (!['pending', 'confirmed'].includes(booking?.status)
         || (booking.cancellationRequestedAt && !booking.cancellationReviewedAt)) continue;
       const date = String(booking.bookingDate || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-      state.historyDates.add(date);
       const startTime = String(booking?.startTime || '').slice(0, 5);
       const endTime = String(booking?.endTime || '').slice(0, 5);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) continue;
@@ -450,6 +443,7 @@
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return `休假日，無法預約：${holidays.map(item => item.title || '休假日').join('、')}`;
     if (state.primaryTechnicianLeaveDates.has(date)) return '主要技師休假，無法線上預約。';
+    if (state.allTechnicianLeaveDates.has(date)) return '當天所有技師休假，無法預約。';
     if (date < state.minimumDate) return `需提前 ${state.minAdvanceDays} 天，最早可預約 ${formatDate(state.minimumDate)}`;
     if (state.maximumDate && date > state.maximumDate) return `超過可預約範圍，最遠可預約 ${formatDate(state.maximumDate)}`;
     return '';
@@ -461,6 +455,7 @@
     if (date < state.today) return '日期已過，無法預約';
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return '休假日，無法預約';
+    if (state.allTechnicianLeaveDates.has(date)) return '當天所有技師休假，無法預約。';
     if (state.maximumDate && date > state.maximumDate) return '超過可預約範圍';
     return '';
   }
@@ -613,6 +608,7 @@
     state.confirmedMonths.clear();
     state.monthErrors.clear();
     state.primaryTechnicianLeaveDates.clear();
+    state.allTechnicianLeaveDates.clear();
     state.technicianLeaveMonth = '';
     state.technicianLeaveByDate.clear();
     state.bookableTechniciansByDate.clear();
@@ -633,8 +629,6 @@
     state.memberBookedByDate.clear();
     state.occupiedByDate.clear();
     state.holidaysByDate.clear();
-    state.historyDates.clear();
-    state.monthlyRecordDates.clear();
     els.bookingList?.replaceChildren();
     renderCalendar();
   }
@@ -710,16 +704,14 @@
       }
 
       clearMonthEntries(month);
-      for (const date of state.primaryTechnicianLeaveDates) {
-        if (date.startsWith(month + '-')) state.primaryTechnicianLeaveDates.delete(date);
-      }
-      for (const date of Array.isArray(result.primaryTechnicianLeaveDates) ? result.primaryTechnicianLeaveDates : []) {
-        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(month + '-')) {
-          state.primaryTechnicianLeaveDates.add(date);
+      for (const [set, dates] of [
+        [state.primaryTechnicianLeaveDates, result.primaryTechnicianLeaveDates],
+        [state.allTechnicianLeaveDates, result.allTechnicianLeaveDates],
+      ]) {
+        for (const date of set) if (date.startsWith(month + '-')) set.delete(date);
+        for (const date of Array.isArray(dates) ? dates : []) {
+          if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(month + '-')) set.add(date);
         }
-      }
-      for (const date of Array.isArray(result.recordDates) ? result.recordDates : []) {
-        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.startsWith(`${month}-`)) state.monthlyRecordDates.add(date);
       }
       for (const item of Array.isArray(result.occupiedDates) ? result.occupiedDates : []) {
         const date = String(item?.date || '').slice(0, 10);
@@ -737,7 +729,8 @@
       for (const raw of Array.isArray(result.holidays) ? result.holidays : []) {
         addHolidayToMonth(month, raw);
       }
-      if (state.selectedDate && (state.holidaysByDate.has(state.selectedDate) || state.primaryTechnicianLeaveDates.has(state.selectedDate))) {
+      if (state.selectedDate && (state.holidaysByDate.has(state.selectedDate) || state.primaryTechnicianLeaveDates.has(state.selectedDate) ||
+          state.allTechnicianLeaveDates.has(state.selectedDate))) {
         clearSelectedDate();
         closeAppointmentModal(false);
       }
@@ -886,9 +879,6 @@
   }
 
   function clearMonthEntries(month) {
-    for (const date of state.monthlyRecordDates) {
-      if (date.startsWith(`${month}-`)) state.monthlyRecordDates.delete(date);
-    }
     for (const date of [...state.occupiedByDate.keys()]) {
       if (String(date).startsWith(`${month}-`)) state.occupiedByDate.delete(date);
     }

@@ -24,10 +24,9 @@
 .booking-day-records .booking-snapshot-history{margin:0}
 .booking-day-records [hidden]{display:none!important}
 .booking-day-footer{flex-shrink:0;padding:14px 22px max(14px,env(safe-area-inset-bottom));border-top:1px solid var(--theme-border);background:var(--theme-surface)}
-.calendar-record-label{display:block;margin-top:5px;font-size:10px;color:var(--theme-accent);overflow-wrap:anywhere}
 .calendar-day.past-disabled,.calendar-day.advance-disabled{cursor:pointer}
 .calendar-day:focus-visible{outline:3px solid var(--theme-focus-ring);outline-offset:2px}
-@media(max-width:520px){.booking-day-card{max-height:calc(100dvh - 16px);width:calc(100vw - 16px)}.booking-day-card>.booking-modal-heading,.booking-day-records{padding:16px}.booking-day-footer{padding:12px 16px max(12px,env(safe-area-inset-bottom))}.booking-day-card h2{font-size:19px}.calendar-record-label{font-size:9px}}
+@media(max-width:520px){.booking-day-card{max-height:calc(100dvh - 16px);width:calc(100vw - 16px)}.booking-day-card>.booking-modal-heading,.booking-day-records{padding:16px}.booking-day-footer{padding:12px 16px max(12px,env(safe-area-inset-bottom))}.booking-day-card h2{font-size:19px}}
 
 
 /* Telephone booking follows the merchant date horizon, independent of online advance notice. */
@@ -179,7 +178,6 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
 .booking-date-label { flex-shrink: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
 .booking-date-item .calendar-booking-times { display: flex; flex: 1 1 auto; flex-wrap: wrap; width: auto; }
 .booking-date-item .calendar-booking-times small { white-space: normal; }
-.booking-date-item .calendar-record-label { margin: 0 0 0 auto; color: var(--theme-text-muted); }
 .booking-date-item .booking-date-technician-available,
 .booking-date-item .booking-date-technician-leave {
   flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 3px 8px; border-radius: 8px;
@@ -187,6 +185,6 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   font-size: 12px; font-weight: 750; line-height: 1.5; white-space: normal; overflow-wrap: anywhere;
 }
 .booking-date-item .booking-date-technician-available {
-  background: var(--theme-accent-soft); color: var(--theme-text);
+  background: var(--theme-positive-soft, #e7f2eb); color: var(--theme-positive-text, #276947);
 }
 #bookingView[data-booking-date-preview] #bookingDateListPhone { display: none !important; }
