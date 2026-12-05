@@ -387,7 +387,7 @@ test('booking date list matches the example and retries without showing unverifi
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
 });
 
-test('mobile date cards remain usable before technician badges arrive, and retain focus, leave names and overnight member times', async ({ page }) => {
+test('mobile date cards remain usable before technician badges arrive, and retain focus and overnight member times without displaying leave names', async ({ page }) => {
   const endpoint = 'https://fixture.supabase.co/functions/v1/booking-calendar-api';
   const leave = Promise.withResolvers();
   const requested = Promise.withResolvers();
@@ -445,14 +445,16 @@ test('mobile date cards remain usable before technician badges arrive, and retai
   await expect(otherCard.locator('.booking-date-technician-available')).toHaveText('林技師、陳技師');
   await expect(otherCard).toHaveAttribute('aria-label', /可預約技師：林技師、陳技師/);
   await expect(card.locator('.booking-date-technician-available')).toHaveCount(0);
-  await expect(card.locator('.booking-date-technician-leave')).toHaveText('休假技師：王技師、<img src=x>名字很長也能在小螢幕顯示的值');
+  await expect(card.locator('.booking-date-technician-leave')).toHaveCount(0);
+  await expect(card).not.toContainText('王技師');
   await expect(card).toBeFocused();
   expect(await card.evaluate(node => node === window.focusedDateCard)).toBe(true);
-  await expect(card).toHaveAttribute('aria-label', /我的預約時間.*休假技師：王技師.*可開啟預約/);
+  await expect(card).toHaveAttribute('aria-label', /我的預約時間.*可開啟預約/);
+  await expect(card).not.toHaveAttribute('aria-label', /休假技師|王技師/);
   await expect(card).toContainText('隔日 00:20–01:00（隔日結束）');
   await expect(card).not.toContainText('私人原因');
   await expect(card.locator('img')).toHaveCount(0);
-  await expect(page.locator('[data-date="2026-10-30"] .booking-date-technician-leave')).toContainText('王技師');
+  await expect(otherCard).not.toContainText('王技師');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   expect(requests.map(input => [input.month, input.view])).toEqual([['2026-10', undefined], ['2026-10', 'technician-leave']]);
 });
@@ -534,7 +536,8 @@ test('primary technician leave removes the card without removing a day with anot
  await expect(page.locator('#calendarGrid [data-date="2026-10-28"]')).toBeVisible();
  await expect(page.locator('#calendarGrid [data-date="2026-10-29"]')).toHaveCount(0);
  const other=page.locator('#calendarGrid [data-date="2026-10-30"]');
- await expect(other).toContainText('休假技師：其他技師');
+ await expect(other).toBeVisible();
+ await expect(other).not.toContainText('休假技師');
  await other.click();
  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
 });

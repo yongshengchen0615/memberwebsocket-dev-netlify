@@ -318,6 +318,7 @@ test('admin roster hours show as read-only and saving other settings does not su
  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('所有可服務技師班表：01:00～05:00');
  await expect(page.locator('#bookingAdminStartTime')).toBeHidden();
  await expect(page.locator('#bookingAdminEndTime')).toBeDisabled();
+ await expect(page.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
  await page.locator('#bookingAdminSlotInterval').fill('15');
  await page.locator('#bookingAdminSaveSettingsButton').click();
  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
@@ -326,4 +327,6 @@ test('admin roster hours show as read-only and saving other settings does not su
  expect(saves[0].payload).toMatchObject({slotIntervalMinutes:15});
  expect(Object.keys(saves[0].payload)).not.toContain('workStartTime');
  expect(Object.keys(saves[0].payload)).not.toContain('workEndTime');
+ expect(Object.keys(saves[0].payload)).not.toContain('slotBufferMinutes');
+ expect(Object.keys(saves[0].payload)).not.toContain('maxEndOverrunMinutes');
 });

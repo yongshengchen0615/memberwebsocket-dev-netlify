@@ -29,7 +29,7 @@ test('technician leave is a separate read-only calendar; booking rows stay indep
  assert.match(app,/if \(target\.closest\('\[data-calendar-technician-leave\]'\)\) return;/);
  assert.match(navigation,/ui\.scope === 'technician' \|\| ui\.scope === 'booking'/);
  assert.match(app,/allowsTechnicianCalendar\?\.\(business\) === true/);
- const booking = app.slice(app.indexOf('  function renderBookingOverviewCalendar('),app.indexOf('  function renderBookingStoreHolidays('));
+ const booking = app.slice(app.indexOf('  function renderBookingOverviewCalendar('),app.indexOf('  function handleScopedCalendarClick('));
  assert.match(booking,/technicianLeaves: primaryLeaveCalendarRows/);
  assert.match(app,/data\?\.scope === 'primary'/);
  assert.doesNotMatch(app,/bookingStoreHolidayCreate|openCalendarDateEditor\(date, bookingDate/);

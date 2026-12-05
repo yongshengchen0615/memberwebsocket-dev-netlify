@@ -32,7 +32,7 @@ test('four isolated calendar workspaces render their own content and keep bookin
   assert.match(app, /member-admin:booking-snapshot-request/);
   assert.match(app, /renderBookingOverviewCalendar\(\)/);
   assert.match(app, /rows: state\.operationalBookings\.filter/);
-  assert.match(app, /window\.MemberAdminCalendarScopes\.belongsToScope\('holiday', item\)/);
+  assert.doesNotMatch(app, /renderBookingStoreHolidays|data-booking-calendar-holiday-id/);
   assert.match(app, /rules\.belongsToScope\('activity', item\)/);
   assert.match(app, /rules\.belongsToScope\(kind, item\)/);
   assert.match(app, /member-admin:booking-focus/);

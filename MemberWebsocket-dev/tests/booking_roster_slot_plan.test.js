@@ -98,3 +98,79 @@ test('roster slot preview uses designated primary hours or continuous staffed ho
  vacations.push({technicianId:'A',startDate:date,endDate:date});
  assert.deepEqual(await starts('B','A'),[]);
 });
+
+test('resolved technician buffers apply to each chosen candidate and the full phone overlap period',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const date='2098-02-04',ts=time=>date+'T'+time+':00';
+ const shifts=[
+  {technicianId:'A',workStartTime:'08:00',workEndTime:'17:00',bookingBufferMinutes:0},
+  {technicianId:'B',workStartTime:'08:00',workEndTime:'17:00',bookingBufferMinutes:45},
+  {technicianId:'C',workStartTime:'08:00',workEndTime:'17:00',bookingBufferMinutes:null},
+ ];
+ let phone=[{id:'phone',start_at:ts('09:00'),end_at:ts('10:00')}], reads=[];
+ const reservations=[
+  {booking_id:'current-A',technician_id:'A',start_at:ts('13:00'),end_at:ts('14:00')},
+  {booking_id:'current-B',technician_id:'B',start_at:ts('13:00'),end_at:ts('14:00')},
+ ];
+ const client={rpc:async()=>({data:{schedules:shifts,vacations:[]}}),
+  from:table=>{
+   const q={data:table==='bookings'?[]:reservations};
+   for(const k of ['select','in','eq','limit'])q[k]=()=>q;
+   for(const k of ['gte','lte'])q[k]=(...args)=>{reads.push(args);return q;};
+   q.like=()=>{q.data=phone;return q;};return q;
+  }};
+ const participant=technicianId=>({durationMinutes:30,technicianId,services:[{}]});
+ const starts=async(...ids)=>(await readBookingRosterSlots(client,{
+  cfg:{require_primary_technician:false,slot_interval_minutes:30},duration:60,
+  staffParticipants:ids.map(participant),activeTechnicians:shifts.map(s=>({id:s.technicianId})),
+ },date,'',30,30,Error,Error)).map(s=>s.startTime);
+ assert.ok((await starts('A')).includes('10:00'),'explicit zero overrides the inherited phone gap');
+ assert.ok(!(await starts('B')).includes('10:30'),'B’s explicit phone gap is 45 minutes');
+ assert.ok((await starts('C')).includes('10:30'),'null C buffer uses 30-minute merchant gap');
+ assert.ok(!(await starts('A','B')).includes('10:30'),'all chosen technicians must clear shopwide telephone gap');
+ assert.ok((await starts(null)).includes('10:00'),'automatic assignment may choose A without applying another worker’s gap');
+ phone=[];
+ assert.ok((await starts('A')).includes('14:00'),'A can follow their own reservation immediately');
+ assert.ok(!(await starts('B')).includes('14:30') && (await starts('B')).includes('15:00'));
+ assert.ok(reads.some(([,d])=>d==='2098-02-02')&&reads.some(([,d])=>d==='2098-02-06'),
+  'parallel queries cover neighboring date offsets for explicit technician buffers');
+});
+
+test('each shift overrun is bounded and only extends an appointment begun before nominal closing',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const {buildTechnicianAvailability,technicianPolicyMinutes}=await import('../supabase/functions/_shared/technician-availability.mjs');
+ const date='2098-02-04',base=Date.parse(date+'T00:00:00Z'),clock=n=>base+n*60_000;
+ const shifts=[
+  {technicianId:'A',workStartTime:'09:00',workEndTime:'10:00',earlyBookingMinutes:30,maxEndOverrunMinutes:30},
+  {technicianId:'B',workStartTime:'09:00',workEndTime:'10:00',maxEndOverrunMinutes:0},
+  {technicianId:'N',workStartTime:'22:00',workEndTime:'02:00',maxEndOverrunMinutes:60},
+ ];
+ const data={schedules:shifts,vacations:[]};
+ const available=buildTechnicianAvailability(data,{requireShift:true});
+ assert.equal(available('A',{start:clock(570),end:clock(630)}),true);
+ assert.equal(available('A',{start:clock(600),end:clock(630)}),false);
+ assert.equal(available('N',{start:clock(90),end:clock(180)}),true,'previous overnight extension works before actual close');
+ assert.equal(available('N',{start:clock(120),end:clock(180)}),false);
+ assert.equal(buildTechnicianAvailability(data)('A',{start:clock(570),end:clock(630)}),false,'legacy reading ignores roster-only overrun');
+ assert.equal(buildTechnicianAvailability(data)('A',{start:clock(510),end:clock(540)}),false,'legacy reading ignores previously saved early opening');
+ assert.equal(available('A',{start:clock(510),end:clock(540)}),true,'roster reading can still use the same early preference');
+ assert.equal(technicianPolicyMinutes(-1,20,120),0);
+ assert.equal(technicianPolicyMinutes(181),180);
+ assert.equal(technicianPolicyMinutes(180,20,120),120);
+ assert.equal(technicianPolicyMinutes(undefined,20,120),20);
+ const client={rpc:async()=>({data}),
+  from:()=>{const q={data:[]};for(const k of ['select','gte','lte','in','eq','limit','like'])q[k]=()=>q;return q;}};
+ const starts=async(technicianId,primary='',duration=60)=>(await readBookingRosterSlots(client,{
+  cfg:{require_primary_technician:false,primary_technician_id:primary,slot_interval_minutes:30,max_end_overrun_minutes:180},
+  duration,staffParticipants:[{durationMinutes:duration-10,technicianId,services:[{}]}],activeTechnicians:shifts.map(s=>({id:s.technicianId})),
+ },date,'',0,30,Error,Error)).map(s=>s.startTime);
+ assert.ok((await starts('A','A')).includes('09:30'),'optional primary overrun applies to the full group range');
+ assert.ok(!(await starts('B','A')).includes('09:30'),'actual assignee must also fit their own overrun');
+ assert.ok((await starts('A')).includes('09:30'),'no-primary common opening coverage can extend a started booking');
+ assert.ok(!(await starts('A')).includes('10:00'),'candidate starts never originate after nominal close');
+ assert.ok((await starts('N')).includes('01:30')&&!(await starts('N')).includes('02:00'));
+ shifts[0].maxEndOverrunMinutes=null;
+ assert.ok(!(await starts('A','A')).includes('09:30'),'missing roster overrun never inherits previously unused merchant allowance');
+ data.vacations.push({technicianId:'N',startDate:'2098-02-05',endDate:'2098-02-05'});
+ assert.ok(!(await starts('N')).includes('23:30'),'overruns never consume leave dates');
+});

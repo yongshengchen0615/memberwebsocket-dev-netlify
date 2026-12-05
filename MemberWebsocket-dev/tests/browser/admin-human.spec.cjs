@@ -271,23 +271,15 @@ for(const [schedule,expiry] of [['birthday_month','month_end'],['weekly','week_e
 test('CALENDAR_NAV — previous, next, today and day view opens scoped editor',async({page:p})=>{
   await click(p,'calendarTab');const title=await p.locator('#adminCalendarMonthTitle').textContent();await click(p,'adminCalendarNextMonthButton');await expect(p.locator('#adminCalendarMonthTitle')).not.toHaveText(title);await click(p,'adminCalendarPreviousMonthButton');await expect(p.locator('#adminCalendarMonthTitle')).toHaveText(title);await click(p,'adminCalendarPreviousMonthButton');await click(p,'adminCalendarTodayButton');await expect(p.locator('#adminCalendarMonthTitle')).toHaveText(title);await p.locator('[data-admin-calendar-date]').first().click();await createOnCalendarDay(p,'adminCalendarGrid','activity');await expect(p.locator('#calendarEditorModal')).toBeVisible();
 });
-test('CALENDAR_holiday — existing holidays remain editable without a creation entry',async({page:p},info)=>{
+test('CALENDAR_holiday — legacy holidays remain stored without an edit or creation entry',async({page:p},info)=>{
   const holiday={calendarItemId:'legacy-holiday-journey',itemType:'holiday',title:'QA 既有休假',status:'active',startsOn:today(),endsOn:today(),updatedAt:version};
   info.fixture.calendarItems.push(holiday);
   await p.reload();
   await expect(p.locator('#adminView')).toBeVisible();
   await click(p,'bookingTab');
   await expect(p.locator('#bookingPanel [data-calendar-add], #bookingStoreHolidayCreate')).toHaveCount(0);
-  await p.locator('#bookingStoreHolidays summary').click();
-  await p.locator('[data-booking-calendar-holiday-id="'+holiday.calendarItemId+'"]').click();
-  await expect(p.locator('#calendarItemType')).toHaveValue('holiday');
-  await expect(p.locator('#calendarItemStartsOn')).toHaveValue(today());
-  await fill(p,'calendarItemTitle','QA 既有休假改名');
-  await click(p,'saveCalendarItemButton');
-  await expect.poll(()=>info.fixture.calendarItems[0]?.title).toBe('QA 既有休假改名');
-  expect(info.fixture.calendarItems[0].calendarItemId).toBe(holiday.calendarItemId);
-  await click(p,'deleteCalendarItemButton');
-  await expect.poll(()=>info.fixture.calendarItems.length).toBe(0);
+  await expect(p.locator('#bookingStoreHolidays, [data-booking-calendar-holiday-id]')).toHaveCount(0);
+  expect(info.fixture.calendarItems).toContainEqual(holiday);
 });
 for(const type of ['event'])test('CALENDAR_'+type+' — create, date range, audience, link, edit and delete',async({page:p},info)=>{
   await openCalendar(p,type);await fill(p,'calendarItemEndsOn',today());if(type==='event'){await p.locator('#calendarItemAllowedTiers input[value="general"]').uncheck();await p.locator('#calendarItemAllowedTiers input[value="silver"]').uncheck();await select(p,'calendarItemVisibilityPolicy','higher_preview');await fill(p,'calendarItemLinkLabel','QA link');await fill(p,'calendarItemLinkUrl','https://example.test/qa');}
@@ -673,7 +665,23 @@ test('TICKET_BOOKING_POLICY_ENTRY — point and event views explain service-spec
   await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeVisible();
 });
 test('BOOKING_SHARED_SETTINGS — overnight hours, advance window, common time without global reminder',async({page:p},info)=>{
-  await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');await expect(p.locator('#bookingAdminSlotBufferMinutes')).toHaveValue('0');await fill(p,'bookingAdminSlotBufferMinutes','10');await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');await p.locator('#bookingAdminSnapshotLocationRequired').check();await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');expect(info.fixture.settings.workEndTime).toBe('02:00');expect(info.fixture.settings.phoneBookingNumber).toBe('06-1234567');expect(info.fixture.settings.snapshotLocationRequired).toBe(true);expect(info.fixture.settings.slotBufferMinutes).toBe(10);await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');await expect(p.locator('#bookingAdminSlotBufferMinutes')).toHaveValue('10');await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();await fill(p,'bookingAdminSlotBufferMinutes','0');await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);await expect.poll(()=>info.fixture.settings.slotBufferMinutes).toBe(0);
+  Object.assign(info.fixture.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  await booking(p,'bookingAdminSettingsSubtab');await fill(p,'bookingAdminStartTime','20:00');await fill(p,'bookingAdminEndTime','02:00');await fill(p,'bookingAdminSlotInterval','15');
+  await expect(p.locator('#bookingAdminSlotBufferMinutes,#bookingAdminMaxEndOverrunMinutes')).toHaveCount(0);
+  await fill(p,'bookingAdminAdvanceDays','1');await fill(p,'bookingAdminMaxAdvanceDays','30');await fill(p,'bookingAdminPhoneNumber','06-1234567');await fill(p,'bookingAdminStoreServiceMinutes','15');
+  await p.locator('#bookingAdminSnapshotLocationRequired').check();
+  await p.evaluate(() => window.TicketLocationEditors.snapshot.set([{name:'QA 指定門市',latitude:25.033964,longitude:121.564468,radiusMeters:100}]));
+  await expect(p.locator('#bookingAdminReminderEnabled, #bookingAdminReminderTime')).toHaveCount(0);await click(p,'bookingAdminSaveSettingsButton');
+  await expect.poll(()=>calls(info.fixture,'admin.booking.settings.save').length).toBe(1);await expect(p.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
+  expect(info.fixture.settings).toMatchObject({workEndTime:'02:00',phoneBookingNumber:'06-1234567',snapshotLocationRequired:true,slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  await p.reload();await booking(p,'bookingAdminSettingsSubtab');await expect(p.locator('#bookingAdminPhoneNumber')).toHaveValue('06-1234567');
+  await expect(p.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();await p.locator('#bookingAdminSnapshotLocationRequired').uncheck();
+  await click(p,'bookingAdminSaveSettingsButton');await expect.poll(()=>info.fixture.settings.snapshotLocationRequired).toBe(false);
+  for(const call of calls(info.fixture,'admin.booking.settings.save')){
+    expect(call.payload).not.toHaveProperty('slotBufferMinutes');
+    expect(call.payload).not.toHaveProperty('maxEndOverrunMinutes');
+  }
+  expect(info.fixture.settings).toMatchObject({slotBufferMinutes:10,maxEndOverrunMinutes:30});
 });
 test('BOOKING_MESSAGES_SETTINGS — one save, reload, invalid input and conflicting drafts',async({page:p},info)=>{
   await booking(p,'bookingAdminMessagesSubtab');
@@ -1139,14 +1147,6 @@ test('CALENDAR_BONUS — retired controls absent; activities and holidays still 
   await p.locator('[data-admin-calendar-item-id="'+id+'"]').first().click();
   await expect(retired).toHaveCount(0);
   await p.locator('#calendarEditorModal .editor-modal-close').click();
-  info.fixture.calendarItems.push({calendarItemId:'legacy-holiday-bonus',itemType:'holiday',title:'QA 店休',status:'active',startsOn:today(),endsOn:today()});
-  await p.reload();
-  await expect(p.locator('#adminView')).toBeVisible();
-  await click(p,'bookingTab');
-  await p.locator('#bookingStoreHolidays summary').click();
-  await p.locator('[data-booking-calendar-holiday-id="legacy-holiday-bonus"]').click();
-  await expect(retired).toHaveCount(0);
-  await expect(p.locator('#calendarEditorModal')).not.toContainText('活動加贈點數');
 });
 test('EVENT_CALENDAR_SYNC — ticket stays in ticket calendar and not member activities; unlink retains source ticket',async({page:p},info)=>{
   await openEvent(p);

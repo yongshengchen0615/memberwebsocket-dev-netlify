@@ -40,6 +40,12 @@
   const apply = byId('applyTechnician');
   const oaLink = byId('technicianOaLink');
   const workForm = byId('workHoursForm');
+  const earlyToggle = byId('earlyBookingEnabled');
+  const earlyInput = byId('earlyBookingMinutes');
+  const scheduleMinuteFields = [
+    ['bookingBufferMinutes', byId('bookingBufferMinutes'), '預約緩衝時間', 120],
+    ['maxEndOverrunMinutes', byId('maxEndOverrunMinutes'), '最多超過結束工作時間', 180],
+  ];
   const leaveForm = byId('vacationForm');
   const leaveList = byId('vacationList');
   const leaveCalendar = byId('vacationCalendar');
@@ -68,6 +74,7 @@
       control.disabled = value;
     }
     syncVacationControls();
+    syncEarlyBookingControls();
   }
 
   function asError(message, { code = '', denied = false, uncertain = false } = {}) {
@@ -322,6 +329,12 @@
     byId('vacationEmpty').hidden = leaveList.childElementCount > 0;
   }
 
+  function syncEarlyBookingControls() {
+    byId('earlyBookingMinutesRow').hidden = !earlyToggle.checked;
+    earlyInput.disabled = busy || !earlyToggle.checked;
+    earlyInput.required = earlyToggle.checked;
+  }
+
   function resetPrivate() {
     state = null;
     byId('technicianName').textContent = '';
@@ -346,7 +359,7 @@
       data.application.linked === true && data.schedule != null && typeof data.schedule === 'object';
   }
 
-  function render(data) {
+  function render(data, { keepWorkDraft = false } = {}) {
     const person = data?.application;
     const current = person === null ? 'new' : person?.status;
     if (!Object.hasOwn(applicationStates, current)) {
@@ -376,8 +389,15 @@
       leaveList.replaceChildren();
       return;
     }
-    byId('workStartTime').value = shortTime(data.schedule?.workStartTime);
-    byId('workEndTime').value = shortTime(data.schedule?.workEndTime);
+    if (!keepWorkDraft) {
+      byId('workStartTime').value = shortTime(data.schedule?.workStartTime);
+      byId('workEndTime').value = shortTime(data.schedule?.workEndTime);
+      const earlyMinutes = Number(data.schedule?.earlyBookingMinutes || 0);
+      earlyToggle.checked = Number.isSafeInteger(earlyMinutes) && earlyMinutes > 0 && earlyMinutes <= 180;
+      earlyInput.value = earlyToggle.checked ? String(earlyMinutes) : '';
+      for (const [key, input, , max] of scheduleMinuteFields) input.value = projectedScheduleMinutes(data.schedule, key, max);
+    }
+    syncEarlyBookingControls();
     const vacations = Array.isArray(data.vacations) ? data.vacations : [];
     paintVacationCalendar(vacations);
     setBusy(busy);
@@ -386,6 +406,11 @@
   function shortTime(value) {
     const part = typeof value === 'string' ? value.slice(0, 5) : '';
     return timePattern.test(part) ? part : '';
+  }
+
+  function projectedScheduleMinutes(schedule, key, max) {
+    const value = schedule?.[key];
+    return Number.isInteger(value) && value >= 0 && value <= max ? String(value) : '';
   }
 
   function fail(error) {
@@ -431,11 +456,16 @@
       const newest = await request(action, { ...details, requestId: crypto.randomUUID() }, true);
       committed = true;
       if (epoch !== marker) return;
+      if (action === 'technician.schedule.save' &&
+        ['earlyBookingMinutes', ...scheduleMinuteFields.map(([key]) => key)].some(key =>
+          Object.hasOwn(details, key) && newest.schedule?.[key] !== details[key])) {
+        throw asError('送出後未能確認新的預約時間設定。');
+      }
       if (action === 'technician.vacation.save') {
         selectedDates.clear();
         leaveForm.reset();
       }
-      render(newest);
+      render(newest, { keepWorkDraft: action === 'technician.vacation.save' });
       setStatus(success);
     } catch (error) {
       if (epoch !== marker) return;
@@ -500,7 +530,9 @@
     if (busy) return;
     const workChanged = idToken && canEdit(state) &&
       (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
-       byId('workEndTime').value !== shortTime(state.schedule?.workEndTime));
+       byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
+       scheduleMinuteFields.some(([key, input, , max]) => input.value !== projectedScheduleMinutes(state.schedule, key, max) || input.validity.badInput) ||
+       (earlyToggle.checked ? (earlyInput.value === '' ? NaN : Number(earlyInput.value)) : 0) !== Number(state.schedule?.earlyBookingMinutes || 0));
     const leaveNotSaved = selectedDates.size > 0;
     const resolvingUnknownWrite = Boolean(unknownWrite);
     if (!resolvingUnknownWrite && (workChanged || leaveNotSaved) &&
@@ -514,6 +546,7 @@
     else void start();
   });
   apply.addEventListener('click', () => void mutate('technician.apply', {}, '已送出資格申請，請等候管理員審核。'));
+  earlyToggle.addEventListener('change', syncEarlyBookingControls);
   workForm.addEventListener('submit', event => {
     event.preventDefault();
     const workStartTime = byId('workStartTime').value;
@@ -522,7 +555,24 @@
       setStatus('請填寫不同的開始與結束時間。', true);
       return;
     }
-    void mutate('technician.schedule.save', { workStartTime, workEndTime }, '工作時間已儲存。');
+    const earlyBookingMinutes = earlyToggle.checked ? Number(earlyInput.value) : 0;
+    if (earlyToggle.checked && (!Number.isInteger(earlyBookingMinutes) || earlyBookingMinutes < 1 || earlyBookingMinutes > 180)) {
+      setStatus('請填寫 1 至 180 的整數分鐘。', true);
+      return;
+    }
+    const earlyField = Object.hasOwn(state?.schedule || {}, 'earlyBookingMinutes') || earlyToggle.checked || earlyInput.value
+      ? { earlyBookingMinutes } : {};
+    const minuteFields = {};
+    for (const [key, input, label, max] of scheduleMinuteFields) {
+      if (!Object.hasOwn(state?.schedule || {}, key) && input.value === '' && !input.validity.badInput) continue;
+      if (!/^\d{1,3}$/.test(input.value) || Number(input.value) > max) {
+        setStatus(label + '必須介於 0–' + max + ' 的整數分鐘。', true);
+        input.focus();
+        return;
+      }
+      minuteFields[key] = Number(input.value);
+    }
+    void mutate('technician.schedule.save', { workStartTime, workEndTime, ...earlyField, ...minuteFields }, '工作時間已儲存。');
   });
   const currentVacations = () => Array.isArray(state?.vacations) ? state.vacations : [];
   for (const [id, step] of [['vacationPreviousMonth',-1],['vacationNextMonth',1]]) {

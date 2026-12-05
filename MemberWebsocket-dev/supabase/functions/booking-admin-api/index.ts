@@ -395,7 +395,7 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   if (body.snapshotLocationRequired === true && snapshotLocations.length === 0) {
     throw new ApiError(400, "SNAPSHOT_LOCATION_NOT_CONFIGURED", "請先設定至少一個允許快照的地點。");
   }
-  const slotBufferMinutes = body.slotBufferMinutes ?? null;
+  const slotBufferMinutes = usesRoster ? null : body.slotBufferMinutes ?? null;
   if (slotBufferMinutes !== null && (typeof slotBufferMinutes !== "number" || !Number.isInteger(slotBufferMinutes) || slotBufferMinutes < 0 || slotBufferMinutes > 120)) {
     throw new ApiError(400, "INVALID_BOOKING_SLOT_BUFFER", "預約緩衝時間必須介於 0–120 分鐘。");
   }

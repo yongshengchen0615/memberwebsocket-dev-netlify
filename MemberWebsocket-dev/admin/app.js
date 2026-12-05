@@ -3086,34 +3086,6 @@
       titleId: 'bookingOverviewCalendarMonthTitle', summaryId: 'bookingOverviewCalendarSummary', kind: 'booking',
       technicianLeaves: primaryLeaveCalendarRows(month, options.reloadLeaves === true)
     });
-    renderBookingStoreHolidays(month);
-  }
-
-  function renderBookingStoreHolidays(month) {
-    const list = document.getElementById('bookingStoreHolidayList');
-    if (!list) return;
-    const allowed = window.BusinessWorkspace?.allows('calendar') !== false;
-    list.closest('details').hidden = !allowed;
-    const starts = toAdminIsoDate(month);
-    const end = new Date(month);
-    end.setUTCMonth(end.getUTCMonth() + 1, 0);
-    const ends = toAdminIsoDate(end);
-    const rows = allowed ? state.calendarItems.filter(item => window.MemberAdminCalendarScopes.belongsToScope('holiday', item) &&
-      item.startsOn <= ends && (item.endsOn || item.startsOn) >= starts) : [];
-    const nodes = rows.map(item => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'text-button';
-      button.dataset.bookingCalendarHolidayId = String(item.calendarItemId);
-      button.textContent = (item.startsOn || '') + (item.endsOn && item.endsOn !== item.startsOn ? ' 至 ' + item.endsOn : '') + ' · ' + String(item.title || '休假日');
-      return button;
-    });
-    if (!nodes.length && allowed) {
-      const empty = document.createElement('p');
-      empty.textContent = '此月份沒有已設定的商家休假日。';
-      nodes.push(empty);
-    }
-    list.replaceChildren(...nodes);
   }
 
   function handleScopedCalendarClick(event) {
@@ -3139,13 +3111,6 @@
       els.eventTicketStartsOn.value = date;
       updateEventTicketDateRangeUI();
       openEditorModal('eventTicket', ticketDate);
-      return;
-    }
-    const holiday = target.closest('[data-booking-calendar-holiday-id]');
-    if (holiday) {
-      if (window.BusinessWorkspace?.allows('calendar') === false) return;
-      loadCalendarItemForm(String(holiday.dataset.bookingCalendarHolidayId || ''), false);
-      openEditorModal('calendar', holiday);
       return;
     }
     const booking = target.closest('[data-booking-calendar-id]');

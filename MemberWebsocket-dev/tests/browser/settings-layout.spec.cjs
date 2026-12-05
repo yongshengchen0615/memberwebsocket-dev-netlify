@@ -36,6 +36,9 @@ for(const variant of [
   };
   await page.route('https://fixture.supabase.co/functions/v1/grant-automation',unavailableGrant);
   await page.route(host.base+'/functions/v1/grant-automation',unavailableGrant);
+  const savedPolicy=fixture();
+  Object.assign(savedPolicy.settings,{slotBufferMinutes:10,maxEndOverrunMinutes:30});
+  host.sessions.set(info.testId,savedPolicy);
   await page.goto(host.base+'/admin/?run='+info.testId);
   await expect(page.locator('#adminView')).toBeVisible();
   expect(unavailableGrantReads).toBe(0);
@@ -56,14 +59,8 @@ for(const variant of [
   const originalPhone=await draftPhone.inputValue();
   await expect(draftStatus).toContainText('尚未修改');
   await expect(page.locator('#bookingAdminDiscardSettingsButton')).toBeDisabled();
-  const overrunMinutes=page.locator('#bookingAdminMaxEndOverrunMinutes');
-  await expect(overrunMinutes).toHaveValue('0');
-  await overrunMinutes.fill('30');
-  await expect(draftStatus).toContainText('未儲存');
+  await expect(settingsForm.locator('#bookingAdminMaxEndOverrunMinutes,#bookingAdminSlotBufferMinutes')).toHaveCount(0);
   await expect(page.locator('#bookingAdminHoursPreview')).toContainText('30 分鐘');
-  await page.locator('#bookingAdminDiscardSettingsButton').click();
-  await expect(overrunMinutes).toHaveValue('0');
-  await overrunMinutes.fill('30');
   await fitsViewport(page,settingsForm);
   await draftPhone.fill('06-1234566');
   await expect(draftStatus).toContainText('未儲存');
@@ -73,12 +70,6 @@ for(const variant of [
   await page.locator('#bookingAdminDiscardSettingsButton').click();
   await expect(draftPhone).toHaveValue(originalPhone);
   await expect(draftStatus).toContainText('尚未修改');
-  await overrunMinutes.fill('30'); // Reapply the numeric limit after discarding the draft.
-  await overrunMinutes.fill('1440');
-  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('請輸入 0–1439 分鐘');
-  await page.locator('#bookingAdminSaveSettingsButton').click();
-  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('0–1439');
-  await overrunMinutes.fill('30');
   await draftPhone.fill('06-1234567');
   if(variant.name==='desktop light') {
     const transport=host.sessions.get(info.testId);
@@ -99,9 +90,10 @@ for(const variant of [
   await expect(draftStatus).toContainText('尚未修改');
   await expect(host.sessions.get(info.testId).settings.phoneBookingNumber).toBe('06-1234567');
   const policyWrites=host.sessions.get(info.testId).calls.filter(item=>item.action==='admin.booking.settings.save');
-  expect(policyWrites.at(-1).payload.maxEndOverrunMinutes).toBe(30);
+  expect(policyWrites.at(-1).payload).not.toHaveProperty('maxEndOverrunMinutes');
+  expect(policyWrites.at(-1).payload).not.toHaveProperty('slotBufferMinutes');
   expect(host.sessions.get(info.testId).settings.maxEndOverrunMinutes).toBe(30);
-  await expect(overrunMinutes).toHaveValue('30');
+  expect(host.sessions.get(info.testId).settings.slotBufferMinutes).toBe(10);
   // Transport failure may represent an unknown write result: leave the input intact.
   host.sessions.get(info.testId).fault={action:'admin.booking.settings.save',code:'API_RESPONSE_UNCERTAIN'};
   await draftPhone.fill('06-1234568');

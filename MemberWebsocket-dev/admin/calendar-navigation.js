@@ -7,7 +7,7 @@
   const labels = { activity:'會員活動', ticket:'活動票券', booking:'預約', technician:'技師休假' };
   const dateKeys = { activity:'adminCalendarDate', ticket:'ticketCalendarDate', booking:'bookingCalendarDate', technician:'technicianCalendarDate' };
   const dateAttributes = { activity:'data-admin-calendar-date', ticket:'data-ticket-calendar-date', booking:'data-booking-calendar-date', technician:'data-technician-calendar-date' };
-  const entrySelector = '[data-admin-calendar-item-id], [data-ticket-calendar-item-id], [data-booking-calendar-id], [data-booking-calendar-holiday-id]';
+  const entrySelector = '[data-admin-calendar-item-id], [data-ticket-calendar-item-id], [data-booking-calendar-id]';
 
   function parseDate(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return null;

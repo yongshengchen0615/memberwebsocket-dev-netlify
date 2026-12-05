@@ -76,9 +76,7 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  authorized=true;
  let result=await call('2026-12');
  assert.equal(result.status,200);
- assert.deepEqual(await result.json(),{ok:true,data:{month:'2026-12',technicianLeave:[
-  {displayName:'王技師',startDate:'2026-12-01',endDate:'2026-12-31'},
- ],bookableTechniciansByDate:{'2026-12-02':['林技師']}}});
+ assert.deepEqual(await result.json(),{ok:true,data:{month:'2026-12',technicianLeave:[],bookableTechniciansByDate:{'2026-12-02':['林技師']}}});
  assert.deepEqual(reads,[['platform_member_booking_date_technicians',{
   p_start_date:'2026-12-01',p_end_date:'2026-12-31',
  }]],'ignore caller-supplied tenant and range');

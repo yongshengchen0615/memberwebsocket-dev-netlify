@@ -41,15 +41,15 @@ test('AC-MIN-003: overnight closing limit and single/multi time-source parity',(
   }
 });
 
-test('AC-MIN-004/005: numeric admin field, dirty draft, save and readback',()=>{
+test('AC-MIN-004/005: solo technician overrun setting keeps legacy defaults read-only',()=>{
   const admin=read('admin/booking-panel-core.js');
   const edge=read('supabase/functions/booking-admin-api/index.ts');
-  assert.match(admin,/id="bookingAdminMaxEndOverrunMinutes" type="number" min="0" max="1439" step="1"/);
-  assert.doesNotMatch(admin,/id="bookingAdminAllowEndOverrun"/);
-  assert.match(admin,/SETTINGS_INPUT_IDS.*bookingAdminMaxEndOverrunMinutes/);
-  assert.match(admin,/bookingAdminMaxEndOverrunMinutes\.value = String\(settings\.maxEndOverrunMinutes \?\? 0\)/);
-  assert.match(admin,/maxEndOverrunMinutes,/);
-  assert.match(admin,/Number\.isInteger\(maxEndOverrunMinutes\)/);
+  const technician=read('technician/index.html');
+  const sql=read('supabase/migrations/20261205155000_technician_early_booking.sql');
+  assert.doesNotMatch(admin,/id="bookingAdmin(?:MaxEndOverrunMinutes|AllowEndOverrun)"/);
+  assert.match(technician,/id="maxEndOverrunMinutes"[^>]*min="0" max="180" step="1"/);
+  assert.match(sql,/max_end_overrun_minutes smallint check \(max_end_overrun_minutes between 0 and 180\)/);
+  assert.match(sql,/p_start<w\.nominal_close/);
   assert.match(edge,/maxEndOverrunMinutes: Number\(row\?\.max_end_overrun_minutes \?\? 0\)/);
   assert.match(edge,/INVALID_BOOKING_END_OVERRUN_MINUTES/);
   assert.match(edge,/save_booking_shared_settings_v11/);

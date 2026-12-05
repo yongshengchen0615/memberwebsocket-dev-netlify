@@ -47,7 +47,7 @@ test('AC-014: entire blank day tile opens its day view with creation limited to 
   await expect(page.locator('#calendarEditorModal')).toBeHidden();
 });
 
-test('AC-015: store holidays remain editable separately and stay out of both item calendars', async ({ page }, info) => {
+test('AC-015: legacy store holidays stay out of management without removing their data', async ({ page }, info) => {
   const date = new Date().toISOString().slice(0,10);
   const stored = {calendarItemId:'legacy-holiday',itemType:'holiday',title:'QA 店休日',status:'active',startsOn:date,endsOn:date};
   host.sessions.get(info.testId).calendarItems.push(stored);
@@ -57,13 +57,8 @@ test('AC-015: store holidays remain editable separately and stay out of both ite
   await page.locator('#bookingOverviewCalendarWorkspace [data-calendar-month-picker]').fill(date.slice(0,7));
   await expect(page.locator('#bookingOverviewCalendarWorkspace [data-calendar-entry="' + stored.calendarItemId + '"]')).toHaveCount(0);
   await expect(page.locator('#bookingOverviewCalendarWorkspace')).not.toContainText('QA 店休日');
-  await page.locator('#bookingStoreHolidays summary').click();
-  const holidayEntry = page.locator('#bookingStoreHolidayList [data-booking-calendar-holiday-id="' + stored.calendarItemId + '"]');
-  await expect(holidayEntry).toBeVisible();
-  await holidayEntry.click();
-  await expect(page.locator('#calendarItemId')).toHaveValue(stored.calendarItemId);
-  await expect(page.locator('#calendarItemType')).toHaveValue('holiday');
-  await page.locator('#calendarEditorModal .editor-modal-close').click();
+  await expect(page.locator('#bookingStoreHolidays, [data-booking-calendar-holiday-id]')).toHaveCount(0);
+  expect(host.sessions.get(info.testId).calendarItems).toContainEqual(stored);
   await page.locator('#calendarTab').click();
   await expect(page.locator('#adminCalendarGrid [data-admin-calendar-item-id="' + stored.calendarItemId + '"]')).toHaveCount(0);
 });
