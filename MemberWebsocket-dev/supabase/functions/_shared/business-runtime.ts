@@ -135,7 +135,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
        const credential=await openCredentials(current.id+':booking:notify:technician',data.envelope,key);
        if(!credential?.channelAccessToken)throw Error('TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE');
-       return {data:{recipientId:data.recipientId,startAt:data.startAt,endAt:data.endAt,token:credential.channelAccessToken},error:null};
+       return {data:{recipientId:data.recipientId,card:data.card,token:credential.channelAccessToken},error:null};
       }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
      });
    }

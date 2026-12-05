@@ -128,3 +128,87 @@ test('roster-held capacity does not notify before the desk confirms and stale al
   assert.equal(await delivery(db,tenantA,second.id),null);
  }finally{await db.close();}
 });
+
+test('only frontdesk confirmations and completed user cancellations deliver per-assignment cards; coworkers do not receive personal notes',async()=>{
+ const db=new PGlite();
+ try {
+  await setup(db);
+  const alias=schemaA;
+  for(const schema of [schemaA,schemaB]){
+   await db.exec(`alter table ${schema}.booking_technicians add column name text default '待確認';
+    alter table ${schema}.members add column display_name text,add column line_user_id text;
+    alter table ${schema}.bookings add column contact_surname text,add column contact_salutation text,
+     add column member_note text,add column cancelled_at timestamptz,add column confirmed_by text,
+     add column cancellation_decision text,add column cancellation_requested_at timestamptz,
+     add column cancellation_source_status text,add column cancellation_requested_by text;
+    alter table ${schema}.booking_participant_reservations add column participant_id uuid;
+    create table ${schema}.booking_audit_events(id bigserial primary key,target_type text,target_id text,actor_role text,actor_line_user_id text,action text,result text);
+    create table ${schema}.booking_participants(id uuid primary key,booking_id uuid,position int,member_note text);
+    create table ${schema}.booking_participant_items(id uuid default gen_random_uuid() primary key,participant_id uuid,service_id uuid,service_title text,quantity int,created_at timestamptz default now());
+    create table ${schema}.booking_items(id uuid default gen_random_uuid() primary key,booking_id uuid,service_id uuid,service_title text,quantity int,created_at timestamptz default now());`);
+  }
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205110000_technician_scoped_booking_cards.sql'),'utf8'));
+  const appC='30000000-0000-4000-8000-000000000003',staffC='U'+'d'.repeat(32),tester='U'+'e'.repeat(32);
+  const p1='50000000-0000-4000-8000-000000000001',p2='50000000-0000-4000-8000-000000000002';
+  const service1='60000000-0000-4000-8000-000000000001',service2='60000000-0000-4000-8000-000000000002';
+  const person='70000000-0000-4000-8000-000000000001';
+  const start='2099-04-01 23:30',end='2099-04-02 01:30',end2='2099-04-02 00:15';
+  await db.query("insert into platform_private.technician_applications values($1,$2,$3,'123455',$4,'approved',1,1,'123456')",
+    [appC,tenantA,tech2,staffC]);
+  await db.query(`update ${alias}.booking_technicians set name=case when id=$1 then '阿青' else '阿梅' end`,[tech]);
+  await db.query(`insert into ${alias}.members values($1,false,'訂位會員',$2)`,[person,tester]);
+  const deskConfirm=async(bid,actorRole='frontdesk')=>{
+   await db.transaction(async tx=>{
+    await tx.query(`update ${alias}.bookings set status='confirmed',confirmed_by=$1 where id=$2`,[owner,bid]);
+    await tx.query(`insert into ${alias}.booking_audit_events(target_type,target_id,actor_role,actor_line_user_id,action,result)
+     values('booking',$1,$2,$3,'BOOKING_CONFIRMED','success')`,[bid,actorRole,owner]);
+   });
+  };
+  await insert(db,alias,booking2,1,'pending',person);
+  await deskConfirm(booking2,'admin');
+  assert.equal((await queue(db,alias)).length,0,'ordinary administrator confirmations excluded');
+  await db.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp() where id=$1`,[booking2]);
+  assert.equal((await queue(db,alias)).length,0,'admin cancellation without a member request is excluded');
+  await insert(db,alias,booking,2,'pending',person);
+  await db.query(`update ${alias}.bookings set contact_surname='陳',contact_salutation='ms',member_note='總備註不可送給第二位' where id=$1`,[booking]);
+  await db.query(`insert into ${alias}.booking_participants values($1,$3,1,'第一位備註'),($2,$3,2,'第二位備註')`,[p1,p2,booking]);
+  await db.query(`insert into ${alias}.booking_participant_items(participant_id,service_id,service_title,quantity)
+   values($1,$3,'腳底服務',1),($2,$4,'身體服務',2),($1,'00000000-0000-4000-8000-000000000010','到店準備',1)`,[p1,p2,service1,service2]);
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,participant_id,technician_id,is_active,start_at,end_at)
+   values($1,$2,$4,true,$6,$7),($1,$3,$5,true,$6,$8)`,[booking,p1,p2,tech,tech2,start,end,end2]);
+  assert.equal((await queue(db,alias)).length,0,'pending hold sends no notice');
+  await deskConfirm(booking);
+  const jobs=await queue(db,alias);
+  assert.equal(jobs.length,2);
+  assert.ok(jobs.every(job=>job.message_text==='技師預約狀態通知'));
+  const first=jobs.find(x=>x.recipient===staffA), second=jobs.find(x=>x.recipient===staffC);
+  assert.ok(first&&second);
+  await claim(db,alias,first.id);await claim(db,alias,second.id);
+  assert.equal(await delivery(db,tenantB,first.id),null);
+  assert.deepEqual(await delivery(db,tenantA,first.id),{recipientId:staffA,envelope:{scope:'A'},card:{
+   kind:'confirmed',startAt:start,endAt:end,bookingName:'陳小姐',items:['腳底服務'],note:'第一位備註',
+   coworkers:[{name:'阿梅',items:['身體服務 ×2'],startAt:start,endAt:end2}],
+  }});
+  const secondView=await delivery(db,tenantA,second.id);
+  assert.equal(secondView.card.note,'第二位備註');
+  assert.deepEqual(secondView.card.items,['身體服務 ×2']);
+  assert.doesNotMatch(JSON.stringify(secondView),/第一位備註|總備註|電話|0900000000/);
+  await db.query(`update ${alias}.bookings set cancellation_requested_by=$1,cancellation_requested_at=clock_timestamp(),
+    cancellation_source_status='confirmed' where id=$2`,[tester,booking]);
+  assert.equal((await queue(db,alias)).length,2,'request pending review is not yet a cancellation');
+  await db.transaction(async tx=>{
+   await tx.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp(),cancellation_decision='approved'
+    where id=$1`,[booking]);
+   await tx.query(`update ${alias}.booking_participant_reservations set is_active=false where booking_id=$1`,[booking]);
+  });
+  assert.equal(await delivery(db,tenantA,first.id),null,'a stale confirmation cannot be delivered after cancellation');
+  const cancelled=(await queue(db,alias)).filter(x=>x.status==='pending');
+  assert.equal(cancelled.length,2);
+  const c=cancelled.find(x=>x.recipient===staffA);await claim(db,alias,c.id);
+  const cancellation=await delivery(db,tenantA,c.id);
+  assert.equal(cancellation.card.kind,'cancelled');assert.equal(cancellation.card.note,'第一位備註');
+  assert.equal(cancellation.card.coworkers[0].name,'阿梅');
+  await db.query('update platform_private.technician_applications set status=$1 where id=$2',['suspended',app]);
+  assert.equal(await delivery(db,tenantA,c.id),null,'do not send after unlink/revocation');
+ } finally {await db.close();}
+});
