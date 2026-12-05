@@ -104,6 +104,14 @@ function transport(s, action, p={}, slug='api',record=true) {
     return {eventTicket:save('eventTickets','eventTicketId',amountPreserved)};
   }
   if(action==='admin.event-tickets.delete')return del('eventTickets','eventTicketId',p.eventTicketId);
+  if(action==='admin.booking.legacy-closures.list'||action==='admin.booking.legacy-closures.archive'){
+    if(p.business!=='fixture-legacy'||s.legacyOperator)throw Object.assign(new Error('Owner required'),{code:'LEGACY_CLOSURE_FORBIDDEN'});
+    const eligible=s.calendarItems.filter(row=>row.itemType==='holiday'&&row.status==='active'&&(row.endsOn||row.startsOn)>=today());
+    if(action.endsWith('.list'))return {closures:eligible};
+    const row=eligible.find(item=>item.calendarItemId===p.calendarItemId&&item.updatedAt===p.expectedUpdatedAt);
+    if(!row)throw Object.assign(new Error('Closure revision changed'),{code:'CONFLICT'});
+    return {closure:save('calendarItems','calendarItemId',{...row,status:'archived'})};
+  }
   if(action==='admin.calendar-items.list')return {calendarItems:s.calendarItems};
   if(action==='admin.calendar-items.save')return {calendarItem:save('calendarItems','calendarItemId',p.calendarItem)};
   if(action==='admin.calendar-items.delete')return del('calendarItems','calendarItemId',p.calendarItemId);
@@ -339,7 +347,7 @@ async function startFixture() {
           }
           return originalFetch(input,init);
         };
-        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture'};
+        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:{})};
         const token='local-fixture';
         async function request(c,t,k,action,payload={}){const r=await fetch('/functions/v1/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...payload})});const v=await r.json();if(!v.ok)throw Object.assign(new Error(v.error.message),{code:v.error.code});return v.data;}
         window.MemberSystem={loadConfig:async()=>config,signIn:async()=>token,getSession:()=>({config,idToken:token}),request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){},initials:v=>String(v||'QA').slice(0,2),formatDateTime:v=>String(v||''),formatDate:v=>String(v||''),logout(){location.href='/logged-out';}};

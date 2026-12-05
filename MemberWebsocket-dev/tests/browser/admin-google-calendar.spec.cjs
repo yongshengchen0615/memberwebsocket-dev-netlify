@@ -97,10 +97,23 @@ test('Google AC-003/005: overflow button opens every booking, retains overnight 
   await expect(workspace.locator('[data-calendar-day-view] [data-calendar-entry]')).toHaveCount(6);
   await expect(workspace.locator('[data-calendar-entry="overnight"]')).toContainText('前日');
   await page.evaluate(() => window.BusinessWorkspace.apply({features:{calendar:true,booking:false},business:{slug:'fixture',name:'QA'}}));
-  await expect(workspace.locator('[data-calendar-entry]')).toHaveCount(0);
+  await expect(page.locator('#bookingTab')).toBeHidden();
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  await expect(workspace.locator('[data-calendar-entry], .admin-calendar-booking, .calendar-scope-more')).toHaveCount(0);
+
+  // The authorized activity calendar can still navigate; a late booking snapshot
+  // must not restore the revoked day/month views or leak into this workspace.
+  await page.locator('#calendarTab').click();
+  const activities = page.locator('#calendarPanel .admin-calendar');
+  await activities.locator('[data-calendar-month-picker]').fill('2027-01');
+  await page.evaluate(bookings => window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings}})), rows);
+  await expect(activities).not.toContainText(/示意會員|跨日會員/);
+  await expect(workspace.locator('[data-calendar-entry], .admin-calendar-booking, .calendar-scope-more')).toHaveCount(0);
+
+  await page.evaluate(() => window.BusinessWorkspace.apply({features:{calendar:true,booking:true},business:{slug:'fixture',name:'QA'}}));
+  await page.locator('#bookingTab').click();
   await workspace.locator('[data-calendar-view-select]').selectOption('month');
-  await expect(workspace.locator('.admin-calendar-booking')).toHaveCount(0);
-  await expect(workspace.locator('.calendar-scope-more')).toHaveCount(0);
+  await expect(workspace.locator('.admin-calendar-booking, .calendar-scope-more')).toHaveCount(0);
 });
 
 test('Google AC-003: activity and ticket overflow retains every original editor and safe full title', async ({ page }, info) => {

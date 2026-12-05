@@ -95,7 +95,7 @@ test('AC-008: unlinked tickets never appear as ongoing calendar activities, whil
 
 test('AC-009: booking calendar cannot display other records and links to booking review', () => {
   assert.match(adminApp, /rows: state\.operationalBookings\.filter/);
-  assert.match(adminApp, /window\.MemberAdminCalendarScopes\.belongsToScope\('holiday', item\)/);
+  assert.doesNotMatch(adminApp, /renderBookingStoreHolidays|data-booking-calendar-holiday-id/);
   assert.match(adminApp, /kind: 'booking'/);
   assert.match(adminApp, /member-admin:booking-focus/);
   assert.match(adminApp, /data-booking-calendar-id/);
@@ -112,15 +112,16 @@ test('AC-010: member calendar excludes per-member fixed issues and never invents
 });
 
 
-test('AC-011: booking calendar retains only existing holiday editing; day tile is an entire clickable target', () => {
-  assert.match(adminHtml, /既有商家休假日可在「預約」查看/);
+test('AC-011: retired shop holiday editor is absent; day tile remains an entire clickable target', () => {
+  assert.doesNotMatch(adminHtml, /既有商家休假日可在「預約」查看/);
   assert.match(adminHtml, /id="newCalendarItemButton"[^>]*>＋ 新增會員活動/);
   assert.match(adminHtml, /class="hidden">類型<select id="calendarItemType"/);
   assert.match(adminApp, /cell\.dataset\.adminCalendarDate = date/);
   assert.match(adminApp, /const dateKey = \{ticket:'ticketCalendarDate', booking:'bookingCalendarDate', technician:'technicianCalendarDate'\}/);
   assert.match(adminApp, /cell\.dataset\[dateKey\] = date/);
   assert.doesNotMatch(adminApp, /openCalendarDateEditor\(date, bookingDate, 'holiday'\)/);
-  assert.match(adminApp, /data-booking-calendar-holiday-id/);
+  assert.doesNotMatch(adminApp, /data-booking-calendar-holiday-id/);
+  assert.doesNotMatch(fileAt('admin/booking-panel-core.js'), /id="bookingStoreHolidays"/);
   assert.match(adminApp, /renderBookingOverviewCalendar\(\);/);
 });
 

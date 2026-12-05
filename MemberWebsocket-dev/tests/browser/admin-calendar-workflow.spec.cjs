@@ -47,25 +47,62 @@ test('AC-014: entire blank day tile opens its day view with creation limited to 
   await expect(page.locator('#calendarEditorModal')).toBeHidden();
 });
 
-test('AC-015: store holidays remain editable separately and stay out of both item calendars', async ({ page }, info) => {
-  const date = new Date().toISOString().slice(0,10);
-  const stored = {calendarItemId:'legacy-holiday',itemType:'holiday',title:'QA 店休日',status:'active',startsOn:date,endsOn:date};
-  host.sessions.get(info.testId).calendarItems.push(stored);
+test('AC-015: existing legacy closure can only be archived after confirmation', async ({ page }, info) => {
+  const date = '2099-12-01';
+  const stored = {calendarItemId:'legacy-holiday',itemType:'holiday',title:'QA 店休日',status:'active',startsOn:date,endsOn:date,updatedAt:'2026-12-05T00:00:00Z'};
+  const fixture = host.sessions.get(info.testId);
+  fixture.calendarItems.push(stored,
+    {...stored,calendarItemId:'old',title:'已過去',startsOn:'2020-01-01',endsOn:'2020-01-02'},
+    {...stored,calendarItemId:'draft',title:'未生效',status:'draft'});
+  await page.goto(page.url()+'&legacyClosureScope=1');
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'fixture-legacy'},features:{booking:true,membership:true,calendar:false}}));
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingStoreHolidays, [data-booking-calendar-holiday-id]')).toHaveCount(0);
+  await expect(page.locator('#calendarTab')).toBeHidden();
+  const panel = page.locator('#calendarLegacyClosures');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(1);
+  await expect(panel.getByRole('textbox')).toHaveCount(0);
+  await expect(page.locator('#calendarEditorModal')).toBeHidden();
+  const clear = panel.getByRole('button',{name:/解除限制：QA 店休日/});
+  page.once('dialog', dialog => dialog.dismiss());
+  await clear.click();
+  expect(fixture.calendarItems[0]).toEqual(stored);
+  expect(fixture.calls.filter(call=>call.action==='admin.booking.legacy-closures.archive')).toHaveLength(0);
+  fixture.fault = {action:'admin.booking.legacy-closures.archive',code:'CONFLICT'};
+  page.once('dialog', dialog => dialog.accept());
+  await clear.click();
+  await expect(page.locator('#calendarLegacyClosureStatus')).toContainText('重新整理');
+  expect(fixture.calendarItems[0]).toEqual(stored);
+  const current = {...stored,updatedAt:'2026-12-05T00:10:00Z'};
+  fixture.calendarItems[0] = current;
   await page.reload();
   await expect(page.locator('#adminView')).toBeVisible();
   await page.locator('#bookingTab').click();
-  await page.locator('#bookingOverviewCalendarWorkspace [data-calendar-month-picker]').fill(date.slice(0,7));
-  await expect(page.locator('#bookingOverviewCalendarWorkspace [data-calendar-entry="' + stored.calendarItemId + '"]')).toHaveCount(0);
-  await expect(page.locator('#bookingOverviewCalendarWorkspace')).not.toContainText('QA 店休日');
-  await page.locator('#bookingStoreHolidays summary').click();
-  const holidayEntry = page.locator('#bookingStoreHolidayList [data-booking-calendar-holiday-id="' + stored.calendarItemId + '"]');
-  await expect(holidayEntry).toBeVisible();
-  await holidayEntry.click();
-  await expect(page.locator('#calendarItemId')).toHaveValue(stored.calendarItemId);
-  await expect(page.locator('#calendarItemType')).toHaveValue('holiday');
-  await page.locator('#calendarEditorModal .editor-modal-close').click();
-  await page.locator('#calendarTab').click();
-  await expect(page.locator('#adminCalendarGrid [data-admin-calendar-item-id="' + stored.calendarItemId + '"]')).toHaveCount(0);
+  page.once('dialog', dialog => dialog.accept());
+  await clear.click();
+  await expect.poll(()=>fixture.calendarItems.find(row=>row.calendarItemId===stored.calendarItemId)?.status).toBe('archived');
+  expect(fixture.calendarItems[0]).toMatchObject({...stored,status:'archived',updatedAt:expect.any(String)});
+  expect(fixture.calendarItems.slice(1).map(row=>row.status)).toEqual(['active','draft']);
+  const saves=fixture.calls.filter(call=>call.action==='admin.booking.legacy-closures.archive');
+  expect(saves).toHaveLength(2);
+  expect(saves[1].payload).toMatchObject({business:'fixture-legacy',calendarItemId:stored.calendarItemId,expectedUpdatedAt:current.updatedAt});
+  expect(Object.hasOwn(saves[1].payload,'calendarItem')).toBe(false);
+  expect(fixture.calls.filter(call=>call.action==='admin.calendar-items.delete')).toHaveLength(0);
+  await expect(panel).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.locator('#bookingTab').click();
+  await expect(panel).toBeHidden();
+  fixture.legacyOperator=true;
+  fixture.calendarItems[0]={...stored};
+  await page.reload();
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.locator('#bookingTab').click();
+  await expect.poll(()=>fixture.calls.filter(call=>call.action==='admin.booking.legacy-closures.list').length).toBeGreaterThan(2);
+  await expect(panel).toBeHidden();
+  expect(fixture.calendarItems[0].status).toBe('active');
 });
 
 test('AC-016: independent member-event audience and visibility choices round-trip through the editor', async ({ page }, info) => {

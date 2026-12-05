@@ -1,3 +1,5 @@
+import { technicianEarlyMinutes, technicianPolicyMinutes } from './technician-availability.mjs';
+
 // Candidate matching for the roster-driven booking clock. Durations are
 // individual service durations, not the group total including store time.
 const FIVE_MINUTES_MS=300_000;
@@ -66,11 +68,12 @@ export function rosterShiftStarts(schedules, date, stepMinutes) {
     const open=toMinutes(shift?.workStartTime), close=toMinutes(shift?.workEndTime);
     if (open===null || close===null || open===close || open%5!==0) continue;
     const end=close<open?close+1440:close;
+    const first=open-Math.floor(Math.min(open,technicianEarlyMinutes(shift.earlyBookingMinutes))/stepMinutes)*stepMinutes;
     // Civil dates follow the day visible in the calendar: an overnight
     // shift contributes to both actual calendar dates, not to both copies
     // of the same start time in one day's slot picker.
     for(const dayOffset of (close<open?[-1440,0]:[0])) {
-      for(let minute=open+dayOffset;minute<Math.min(end+dayOffset,1440);minute+=stepMinutes) {
+      for(let minute=first+dayOffset;minute<Math.min(end+dayOffset,1440);minute+=stepMinutes) {
         if (minute>=0) starts.add(midnight+minute*MINUTE_MS);
       }
     }
@@ -78,11 +81,12 @@ export function rosterShiftStarts(schedules, date, stepMinutes) {
   return [...starts].sort((a,b)=>a-b).filter(value=>(value-midnight)%FIVE_MINUTES_MS===0);
 }
 
-// In a shop with no designated primary, adjacent staffed shifts may cover
-// the shop's extra service time, but neither gaps nor the final closing may.
+// Without a designated primary, adjacent staffed shifts may cover the
+// group (including the shop's extra service time). Any booked start must
+// still precede the nominal end of a shift whose extension it uses.
 export function rosterOpeningCoverage(data,date) {
   const day=1440*MINUTE_MS, midnight=Date.parse(date+'T00:00:00Z');
-  if(!Number.isFinite(midnight))return [];
+  if(!Number.isFinite(midnight))return ()=>false;
   const clock=value=>{
     const m=/^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(value||'');
     return m?(Number(m[1])*60+Number(m[2]))*MINUTE_MS:null;
@@ -98,20 +102,28 @@ export function rosterOpeningCoverage(data,date) {
   for(const s of data?.schedules||[]){
     const open=clock(s.workStartTime),close=clock(s.workEndTime);
     if(open===null||close===null||open===close)continue;
+    const overrun=technicianPolicyMinutes(s.maxEndOverrunMinutes)*MINUTE_MS;
     for(const anchor of [midnight-day,midnight,midnight+day]){
-      const from=anchor+open, to=anchor+close+(close<open?day:0);
+      const from=anchor+Math.max(0,open-technicianEarlyMinutes(s.earlyBookingMinutes)*MINUTE_MS);
+      const nominalEnd=anchor+close+(close<open?day:0);
       for(const civil of [midnight,midnight+day]){
         if(off.has(s.technicianId+':'+civil))continue;
-        const start=Math.max(civil,from),end=Math.min(civil+day,to);
-        if(start<end)slices.push({start,end});
+        const start=Math.max(civil,from),end=Math.min(civil+day,nominalEnd+overrun);
+        if(start<end)slices.push({start,end,nominalEnd});
       }
     }
   }
-  const ranges=[];
-  for(const slice of slices.sort((a,b)=>a.start-b.start||a.end-b.end)){
-    const last=ranges.at(-1);
-    if(last&&slice.start<=last.end)last.end=Math.max(last.end,slice.end);
-    else ranges.push(slice);
-  }
-  return ranges;
+  slices.sort((a,b)=>a.start-b.start);
+  return range=>{
+    let coveredThrough=range.start;
+    for(const slice of slices){
+      if(slice.start>coveredThrough)break;
+      // A booking starting at/after this technician's original closing
+      // cannot claim their overrun minutes, even through a merged interval.
+      if(range.start>=slice.nominalEnd)continue;
+      coveredThrough=Math.max(coveredThrough,slice.end);
+      if(coveredThrough>=range.end)return true;
+    }
+    return false;
+  };
 }

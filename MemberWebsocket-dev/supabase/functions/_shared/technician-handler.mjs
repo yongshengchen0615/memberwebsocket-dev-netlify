@@ -75,7 +75,15 @@ function requestData(action, body) {
   if (action === 'schedule.save') {
     const {workStartTime,workEndTime}=body;
     if (typeof workStartTime!=='string' || typeof workEndTime!=='string' || !time.test(workStartTime) || !time.test(workEndTime) || workStartTime===workEndTime) throw invalid();
-    return {workStartTime,workEndTime};
+    /** @type {Record<string,string|number>} */
+    const settings={workStartTime,workEndTime};
+    for (const [key,max] of [['earlyBookingMinutes',180],['bookingBufferMinutes',120],['maxEndOverrunMinutes',180]]) {
+      if (!Object.hasOwn(body,key)) continue;
+      const minutes=body[key];
+      if (!Number.isInteger(minutes)||minutes<0||minutes>max) throw invalid();
+      settings[key]=minutes;
+    }
+    return settings;
   }
   if (action === 'vacation.add') {
     const {startDate,endDate,reason=''}=body;

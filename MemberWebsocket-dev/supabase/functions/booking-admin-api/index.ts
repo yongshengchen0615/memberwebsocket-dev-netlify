@@ -1,12 +1,12 @@
 import { bookingPriceOptions, withBookingPrices, bookingPriceError, pricePublishTime } from '../_shared/booking-price-publishing.mjs';
-import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { workWindow, timeOnBusinessDate, clockTime } from "../_shared/booking-hours.ts";
 
 type Json = Record<string, unknown>;
-type Identity = { lineUserId: string; displayName: string };
+type Identity = { lineUserId: string; displayName: string; issuedAtMs: number };
 
 const MAX_REQUEST_BYTES = 80_000;
 const READ_LIMIT = 90;
@@ -395,7 +395,7 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   if (body.snapshotLocationRequired === true && snapshotLocations.length === 0) {
     throw new ApiError(400, "SNAPSHOT_LOCATION_NOT_CONFIGURED", "請先設定至少一個允許快照的地點。");
   }
-  const slotBufferMinutes = body.slotBufferMinutes ?? null;
+  const slotBufferMinutes = usesRoster ? null : body.slotBufferMinutes ?? null;
   if (slotBufferMinutes !== null && (typeof slotBufferMinutes !== "number" || !Number.isInteger(slotBufferMinutes) || slotBufferMinutes < 0 || slotBufferMinutes > 120)) {
     throw new ApiError(400, "INVALID_BOOKING_SLOT_BUFFER", "預約緩衝時間必須介於 0–120 分鐘。");
   }
@@ -635,6 +635,23 @@ async function priceAction(supabase: SupabaseClient, identity: Identity, action:
   return { publication: result.data };
 }
 
+async function legacyBookingClosures(supabase: SupabaseClient, identity: Identity, body: Json, archive: boolean): Promise<Json> {
+  const tenant = businessContext();
+  if (!tenant || tenant.owner_line_user_id !== identity.lineUserId)
+    throw new ApiError(403, "LEGACY_CLOSURE_FORBIDDEN", "僅此商家的擁有者可以解除舊休假限制。");
+  const item = archive ? asText(body.calendarItemId, 120) : null;
+  const version = archive ? asText(body.expectedUpdatedAt, 80) : null;
+  if (archive && (!item || !version || !Number.isFinite(Date.parse(version))))
+    throw new ApiError(409, "CONFLICT", "休假限制已更新，請重新整理後再操作。");
+  const result = await supabase.rpc("platform_booking_legacy_closures", {
+    p_actor: identity.lineUserId, p_issued_at: new Date(identity.issuedAtMs).toISOString(), p_item: item, p_version: version,
+  });
+  if (result.error?.message?.includes("LEGACY_CLOSURE_FORBIDDEN")) throw new ApiError(403,"LEGACY_CLOSURE_FORBIDDEN","商家預約權限已變更。");
+  if (result.error?.message?.includes("LEGACY_CLOSURE_CONFLICT")) throw new ApiError(409,"CONFLICT","休假限制已更新，請重新整理後再操作。");
+  if (result.error) throw new ApiError(503,"LEGACY_CLOSURE_UNAVAILABLE","暫時無法更新舊休假限制。");
+  return archive ? { closure: result.data } : { closures: result.data };
+}
+
 async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Promise<Json> {
   const startDate = asText(body.startDate, 15);
   const endDate = asText(body.endDate, 15);
@@ -667,6 +684,8 @@ async function technicianLeaveCalendar(supabase: SupabaseClient, body: Json): Pr
 
 async function route(supabase: SupabaseClient, identity: Identity, action: string, body: Json): Promise<Json> {
   if (["admin.booking.price.catalog", "admin.booking.price.publish", "admin.booking.price.cancel", "admin.booking.price.reschedule"].includes(action)) return await priceAction(supabase, identity, action, body);
+  if (action === "admin.booking.legacy-closures.list" || action === "admin.booking.legacy-closures.archive")
+    return await legacyBookingClosures(supabase, identity, body, action.endsWith(".archive"));
   if (action === "admin.booking.manage.bootstrap") return await bootstrap(supabase);
   if (action === "admin.booking.technician-leave.calendar") return await technicianLeaveCalendar(supabase, body);
   if (action === "admin.booking.settings.save") return await settingsSave(supabase, identity, body);
@@ -697,7 +716,7 @@ serveBusiness('booking-admin-api',async (request: Request) => {
     const identity = await verifyLineIdToken(asText(body.idToken, 5000));
     const supabase = dbClient(body);
     await authorizeAdmin(supabase, identity);
-    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar"].includes(action));
+    await consumeRateLimit(supabase, identity, !["admin.booking.manage.bootstrap", "admin.booking.price.catalog", "admin.booking.technician-leave.calendar", "admin.booking.legacy-closures.list"].includes(action));
     const data = await route(supabase, identity, action, body);
     return response(origin, { ok: true, status: 200, data });
   } catch (error) { return errorResponse(origin, error); }

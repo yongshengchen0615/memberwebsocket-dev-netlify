@@ -514,7 +514,8 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
   `);
   await db.exec(shifts);
   await db.query(`update ${disabledSchema}.booking_settings set require_primary_technician=false`);
-  for(const name of ['20261204204000_booking_roster_matching_primitives.sql','20261204204100_booking_roster_candidate_plan.sql',
+  for(const name of ['20261204193000_admin_technician_leave_calendar.sql','20261204204000_booking_roster_matching_primitives.sql',
+    '20261204204100_booking_roster_candidate_plan.sql','20261204204200_booking_roster_civil_date_cards.sql',
     '20261205113000_booking_all_technicians_leave_dates.sql','20261205150000_booking_hours_from_rosters.sql',
     '20261205152800_member_show_manual_technicians.sql'])await db.exec(migration(name));
   const one=async(q,p=[])=>(await db.query(q,p)).rows[0];
@@ -591,5 +592,104 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
   await db.query("update platform_private.technician_schedules set work_start_time='22:00',work_end_time='02:00' where tenant_id=$1 and technician_id=$2",[tid,a]);
   assert.deepEqual(await summary(),{source:'primary',startTime:'22:00',endTime:'02:00',endsNextDay:true});
   assert.equal((await one("select has_function_privilege('anon','public.platform_booking_roster_hours_summary(uuid)','execute') ok")).ok,false);
+  // Use the exact deployed portal projection and writer, even in this compact
+  // roster fixture, so this test detects migration anchors drifting.
+  const stateAndWriter=migration('20261205145000_technician_admin_leave_lock.sql');
+  const originalPortal=migration('20261204161000_technician_line_portal.sql');
+  for(const [sql,name] of [[stateAndWriter,'platform_private.technician_availability_state'],
+    [stateAndWriter,'platform_private.technician_availability_write_by_authority'],
+    [originalPortal,'public.platform_technician_booking_availability'],
+    [originalPortal,'platform_private.technician_booking_guard']]){
+   const start=sql.indexOf('function '+name+'(');
+   assert.ok(start>=0);
+   const end=sql.indexOf('$fn$;',start);
+   assert.ok(end>start);
+   await db.exec('create '+sql.slice(start,end+5));
+  }
+  await db.exec(migration('20261204204300_booking_roster_lock_plan.sql'));
+  await db.exec(`alter table platform_private.technician_vacations add column id uuid default gen_random_uuid(), add column source text default 'technician', add column reason text default ''`);
+  await db.exec('create unique index tech_schedule_active on platform_private.technician_schedules(tenant_id,technician_id) where archived_at is null');
+  await db.exec(`alter table ${s}.booking_settings add column slot_buffer_minutes integer default 15`);
+  await db.exec(`alter table ${s}.booking_technicians add column name text,add column sort_order int default 0`);
+  await db.query(`update ${s}.booking_technicians set name=case when id=$1 then '較早上班的技師' else '手動新增技師' end`,[a]);
+  await db.exec(migration('20261205155000_technician_early_booking.sql'));
+  const state=async tech=>(await one(`select platform_private.technician_availability_state(t,$2) v from platform_private.tenants t where t.id=$1`,[tid,tech])).v.schedule;
+  const save=(tech,config,isAdmin=false)=>one(`select platform_private.technician_availability_write_by_authority(t,$2,'schedule.save',$3,$4) from platform_private.tenants t where t.id=$1`,[tid,tech,config,isAdmin]);
+  const hours={workStartTime:'09:00',workEndTime:'12:00'};
+  await db.exec('delete from platform_private.technician_vacations');
+  await save(a,hours);
+  assert.deepEqual(await state(a),{...hours,earlyBookingMinutes:0,bookingBufferMinutes:15,maxEndOverrunMinutes:0});
+  assert.equal(await plan('08:30',a),null);
+  await assert.rejects(save(a,{...hours,earlyBookingMinutes:181}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(save(a,{...hours,bookingBufferMinutes:121}),/PLATFORM_INVALID_INPUT/);
+  await assert.rejects(save(a,{...hours,maxEndOverrunMinutes:'15'}),/PLATFORM_INVALID_INPUT/);
+  const custom={...hours,earlyBookingMinutes:30,bookingBufferMinutes:20,maxEndOverrunMinutes:15};
+  await save(a,custom);
+  assert.deepEqual(await state(a),custom);
+  assert.deepEqual(await summary(),{source:'primary',startTime:'08:30',endTime:'12:00',endsNextDay:false});
+  assert.equal(await plan('08:00',a),null);
+  assert.deepEqual(await plan('08:30',a),[a]);
+  assert.deepEqual(await plan('11:30',a),[a],'10 min of overrun is permitted');
+  assert.equal(await plan('12:00',a),null,'overrun never offers a start at or after closing');
+  await save(a,{...hours,earlyBookingMinutes:0,bookingBufferMinutes:0,maxEndOverrunMinutes:0},true);
+  assert.deepEqual(await state(a),custom,'manager cannot overwrite the personal early, gap or overrun values');
+  await save(b,{...hours,earlyBookingMinutes:0,bookingBufferMinutes:0,maxEndOverrunMinutes:0});
+  assert.equal(await plan('08:30',b),null,'the second technician has no early allowance');
+  assert.deepEqual(await plan('09:00',b),[b]);
+  await db.query(`insert into ${s}.booking_participant_reservations values(gen_random_uuid(),$1,true,'2099-04-01 10:15','2099-04-01 10:35')`,[a]);
+  assert.equal(await plan('09:30',a),null,'20 minutes buffer protects existing appointment');
+  assert.deepEqual(await plan('09:30',b),[b],'other technicians keep their own gap');
+  await db.exec(`delete from ${s}.booking_participant_reservations`);
+  await db.query(`insert into ${s}.bookings values(gen_random_uuid(),null,1,'confirmed','2099-04-01 10:50','2099-04-01 11:10','PHONE-roster-gap')`);
+  assert.equal(await plan('10:00',a),null,'assignee-specific gap reaches an existing shopwide phone booking');
+  assert.deepEqual(await plan('10:00',b),[b],'the same phone booking does not block an earlier non-overlapping booking with an explicit zero gap');
+  await db.exec(`create trigger early_test_guard after insert on ${s}.booking_participant_reservations
+    for each row execute function platform_private.technician_booking_guard('${tid}')`);
+  await db.query(`insert into ${s}.booking_participant_reservations values(gen_random_uuid(),$1,true,'2099-04-01 08:30','2099-04-01 09:00')`,[a]);
+  await assert.rejects(db.query(`insert into ${s}.booking_participant_reservations values(gen_random_uuid(),$1,true,'2099-04-01 08:30','2099-04-01 09:00')`,[b]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(save(a,{...custom,earlyBookingMinutes:0}),/TECHNICIAN_BOOKING_CONFLICT/);
+  assert.deepEqual(await state(a),custom,'a failed preference change cannot invalidate a confirmed existing booking');
+  await db.query("insert into platform_private.technician_vacations(tenant_id,technician_id,start_date,end_date) values($1,$2,'2099-04-01','2099-04-01')",[tid,a]);
+  assert.equal(await plan('08:30',a),null,'leave still blocks early availability');
+  assert.equal((await dates()).primaryDates[0],'2099-04-01');
+  await db.exec(`update ${s}.booking_settings set primary_technician_id=null`);
+  const available=(await one(`select public.platform_member_booking_date_technicians($1,'2099-04-01','2099-04-01') v`,[tid])).v.available;
+  assert.deepEqual(available,{'2099-04-01':['手動新增技師']},'after both migrations, date cards still include manual staff and exclude staff on leave');
+  assert.deepEqual(await plan('09:00',b),[b],'the unaffected manual schedule is still bookable after both migrations');
+  const reserve=(startAt,endAt)=>db.query(`insert into ${s}.booking_participant_reservations
+    values(gen_random_uuid(),$1,true,$2,$3)`,[a,'2099-04-02 '+startAt,'2099-04-02 '+endAt]);
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=false`);
+  assert.equal(await summary(),null,'legacy shop still exposes the legacy clock, not saved personal settings');
+  await assert.rejects(reserve('08:30','09:00'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(reserve('11:30','12:10'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await reserve('09:00','09:30');
+  await reserve('11:30','12:00');
+  await assert.rejects(save(a,{...custom,workStartTime:'09:15'}),/TECHNICIAN_BOOKING_CONFLICT/);
+  await assert.rejects(save(a,{...custom,workEndTime:'11:50'}),/TECHNICIAN_BOOKING_CONFLICT/);
+  assert.deepEqual(await state(a),custom,'opting out does not erase preferences');
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  await reserve('08:30','09:00');
+  await reserve('11:30','12:10');
+  await db.exec(`delete from ${s}.booking_participant_reservations;delete from ${s}.bookings;
+    delete from platform_private.technician_vacations`);
+  await db.query(`update ${s}.booking_technicians set allowed_service_ids='{}' where id=$1`,[b]);
+  await save(a,{workStartTime:'07:07',workEndTime:'08:55',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  await save(b,{workStartTime:'09:00',workEndTime:'12:00',earlyBookingMinutes:0,maxEndOverrunMinutes:60});
+  const card=async()=>(await one(`select public.platform_member_booking_date_technicians($1,'2099-04-01','2099-04-01') v`,[tid])).v.available;
+  assert.deepEqual(await card(),{},'no worker can serve before the common grid opens');
+  assert.deepEqual((await dates()).allDates,['2099-04-01','2099-04-02']);
+  await save(b,{workStartTime:'09:00',workEndTime:'12:00',earlyBookingMinutes:60,maxEndOverrunMinutes:60});
+  assert.deepEqual(await card(),{'2099-04-01':['較早上班的技師']},'early common-grid anchors open the date for the worker who can serve');
+  assert.deepEqual((await dates()).allDates,[]);
+  assert.deepEqual(await plan('08:00',a),[a]);
+  assert.equal(await plan('08:05',a),null,'early overlap does not change the nominal 30-minute phase');
+  await save(a,{workStartTime:'12:07',workEndTime:'12:55',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  assert.deepEqual(await card(),{},'one technician’s overtime cannot anchor a new slot past nominal closing');
+  assert.deepEqual((await dates()).allDates,['2099-04-01','2099-04-02']);
+  assert.equal(await plan('12:30',a),null);
+  const validation=await one(`select
+   platform_private.technician_shift_contains('2099-04-01 23:50','2099-04-02 00:30','00:30','08:00',60,0) prior,
+   platform_private.technician_shift_contains('2099-04-02 00:00','2099-04-02 00:30','00:30','08:00',60,0) midnight`);
+  assert.deepEqual(validation,{prior:false,midnight:true});
  } finally{await db.close();}
 });

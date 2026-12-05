@@ -133,7 +133,9 @@ test('AC-004: revoking booking access immediately removes cached day entries and
   await page.locator('#bookingOverviewCalendarGrid button[data-booking-calendar-date="2026-12-04"]').click();
   await expect(workspace.locator('[data-calendar-entry="private-booking"]')).toBeVisible();
   await page.evaluate(()=>window.BusinessWorkspace.apply({features:{calendar:true,booking:false},business:{slug:'fixture',name:'QA'}}));
-  await expect(page.locator('#bookingPanel')).toHaveClass(/business-holiday-only/);
+  await expect(page.locator('#bookingTab')).toBeHidden();
+  await expect(page.locator('#bookingPanel')).toBeHidden();
+  await expect(page.locator('#calendarTab')).toBeVisible();
   await expect(workspace.locator('[data-calendar-entry="private-booking"]')).toHaveCount(0);
   await expect(workspace.locator('[data-calendar-day-view]')).not.toContainText('撤權後不得保留的預約');
   await page.evaluate(rows=>window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings:rows}})),bookings);
