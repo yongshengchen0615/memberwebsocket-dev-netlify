@@ -250,6 +250,7 @@ test('unified membership tier editor retains correct columns after ui-polish.css
 test('roster mode hides obsolete shop hours and retains slot settings',async({page},info)=>{
   const synthetic=fixture();
   synthetic.settings.technicianHoursEnabled=true;
+  synthetic.settings.rosterHours={source:'primary',startTime:'09:00',endTime:'17:00',endsNextDay:false};
   host.sessions.set(info.testId,synthetic);
   await page.setViewportSize({width:320,height:900});
   await page.route('https://**',route=>route.abort());
@@ -260,7 +261,7 @@ test('roster mode hides obsolete shop hours and retains slot settings',async({pa
   for (const id of ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminMaxEndOverrunMinutes']) {
     await expect(page.locator('#'+id)).toBeHidden();
   }
-  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('依主要技師班表');
+  await expect(page.locator('#bookingAdminHoursPreview')).toContainText('主要技師班表：09:00～17:00');
   const interval=page.locator('#bookingAdminSlotInterval');
   await interval.fill('15');
   await page.locator('#bookingAdminSaveSettingsButton').click();
