@@ -110,6 +110,7 @@
     const isWrite = new Set([
       'platform.frontdesk.settings.save',
       'platform.frontdesk.shared-ops.save',
+      'platform.frontdesk.shared-ops.source.save',
       'platform.frontdesk.preferences.save',
       'platform.frontdesk.rejection-settings.save',
       'platform.frontdesk.staff.save',

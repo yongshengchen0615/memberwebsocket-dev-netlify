@@ -120,6 +120,7 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
  let state={version:7,portal:{enabled:false,liffId:'',loginChannelId:''},staff:[person],stores,grants:[],
   rejectionPolicy:{dropdownTitle:'新預約拒絕原因',reasons:[],modification:{dropdownTitle:'改約拒絕原因',reasons:[]}}};
  let failPortal=true, revoked=false;
+ let source={version:21,tenantId:null,sourceReady:false,stores:[stores[0]]};
  const prefix='platform.root.frontdesk-shared.';
  page.on('dialog',dialog=>dialog.accept());
  await page.setViewportSize({width:390,height:844});
@@ -145,6 +146,11 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
    if (body.action===prefix+'get') return revoked
     ? fulfill(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}})
     : fulfill(200,{ok:true,data:state});
+   if (body.action===prefix+'source.get') return fulfill(200,{ok:true,data:source});
+   if (body.action===prefix+'source.save') {
+    source={...source,tenantId:body.tenantId,sourceReady:true,version:source.version+1};
+    return fulfill(200,{ok:true,data:{version:source.version}});
+   }
    if (body.action===prefix+'portal.save' && failPortal) {
     failPortal=false;
     return fulfill(503,{ok:false,error:{code:'PLATFORM_UNAVAILABLE'}});
@@ -228,6 +234,14 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
   const storeSave=calls.find(call=>call.action===prefix+'store.save');
   expect(storeSave).toMatchObject({tenantId:'store-a',shareRejectionPolicy:true,expectedVersion:10});
   expect(storeSave).not.toHaveProperty('merchantOptedIn');
+  await ui.getByLabel('設定分類').selectOption('source');
+  await ui.getByLabel('共用入口與通知來源商家').selectOption('store-a');
+  await ui.getByRole('button',{name:'儲存來源商家'}).click();
+  await expect(ui.getByRole('status')).toContainText('設定已儲存');
+  expect(calls.find(call=>call.action===prefix+'source.save')).toMatchObject({
+   tenantId:'store-a',expectedVersion:21
+  });
+  await expect(ui.getByLabel('共用入口與通知來源商家')).toHaveValue('store-a');
   expect(await ui.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await ui.evaluate(el=>el.clientWidth+1));
   await token.fill('synthetic-token-unsaved');
   revoked=true;

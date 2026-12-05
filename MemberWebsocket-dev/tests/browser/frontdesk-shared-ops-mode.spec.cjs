@@ -19,7 +19,7 @@ test.beforeAll(async()=>{
 });
 test.afterAll(async()=>new Promise(resolve=>server.close(resolve)));
 
-async function visit(page,{operator=false,holdGet}={}){
+async function visit(page,{operator=false,holdGet,merchantRoute}={}){
  const calls=[];
  let enabled=false,rootEnabled=false,rootConfigured=false,granted=true,lostSave=false;
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>"verified-admin"};'}));
@@ -45,6 +45,12 @@ async function visit(page,{operator=false,holdGet}={}){
     if(lostSave){lostSave=false;return route.fulfill({status:503,json:{ok:false,error:{code:'NETWORK_UNCERTAIN'}}});}
     data=model();
     break;
+   case 'platform.frontdesk.shared-ops.source.get':
+    data=merchantRoute || {canManage:false};break;
+   case 'platform.frontdesk.shared-ops.source.save':
+    expect(input.sourceVersion).toBe(merchantRoute.version);
+    expect(merchantRoute.isSource).toBe(false);
+    data=merchantRoute={...merchantRoute,active:input.enabled};break;
    case 'platform.frontdesk.get':
     data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',liffId:'2010999999-local',messagingChannelId:'2010999997'},staff:[]};
     break;
@@ -125,4 +131,26 @@ test('revoking settings access discards an old in-flight owner response',async({
   await expect(ops).toBeHidden();
   await expect(ops.locator('select')).toHaveCount(0);
  }finally{release();}
+});
+
+test('source merchant is labelled and locked while another merchant can choose that entrance',async({browser})=>{
+ const source=await browser.newPage({viewport:{width:390,height:844}});
+ const receiver=await browser.newPage({viewport:{width:390,height:844}});
+ try {
+  const ready={version:2,active:false,sourceReady:true,sourceName:'來源商家 A',liffId:'2010999998-source',business:'source-a'};
+  const a=await visit(source,{merchantRoute:{...ready,isSource:true}});
+  await expect(source.getByText('此商家已被選為共用通知來源，不能選用共用通知。')).toBeVisible();
+  await expect(source.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeDisabled();
+  await expect(source.getByRole('button',{name:'儲存共用通知選擇'})).toBeDisabled();
+  expect(a.calls.some(c=>c.action.endsWith('source.save'))).toBe(false);
+  await visit(receiver,{merchantRoute:{...ready,isSource:false}});
+  receiver.on('dialog',dialog=>dialog.accept());
+  await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).check();
+  await receiver.getByRole('button',{name:'儲存共用通知選擇'}).click();
+  await expect(receiver.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toHaveAttribute('href',
+    'https://liff.line.me/2010999998-source?business=source-a');
+  await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).uncheck();
+  await receiver.getByRole('button',{name:'儲存共用通知選擇'}).click();
+  await expect(receiver.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toBeHidden();
+ } finally {await source.close();await receiver.close();}
 });

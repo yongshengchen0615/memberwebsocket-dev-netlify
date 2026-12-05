@@ -33,6 +33,13 @@
         <button type="submit" class="frontdesk-primary" disabled>儲存作業模式</button>
         <button type="button" data-shared-ops-refresh>重新讀取目前設定</button>
       </form>
+      <form data-merchant-source-form hidden>
+        <h4>商家共用入口與通知</h4>
+        <p data-merchant-source-state role="status"></p>
+        <label><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
+        <p><a data-merchant-source-entry target="_blank" rel="noopener noreferrer" hidden>開啟來源商家的櫃檯入口</a></p>
+        <button type="submit" class="frontdesk-primary" disabled>儲存共用通知選擇</button>
+      </form>
       <p data-shared-ops-status role="status" aria-live="polite"></p>`;
     const form = root.querySelector('form');
     const select = root.querySelector('select');
@@ -40,7 +47,65 @@
     const refresh = form.querySelector('[data-shared-ops-refresh]');
     const entry = root.querySelector('[data-shared-ops-entry]');
     const status = root.querySelector('[data-shared-ops-status]');
-    let model = null, busy = false;
+    let model = null, busy = false, sourceModel = null, sourceBusy = false;
+    const sourceForm = root.querySelector('[data-merchant-source-form]');
+    const sourceState = sourceForm.querySelector('[data-merchant-source-state]');
+    const sourceEnabled = sourceForm.querySelector('[data-merchant-source-enabled]');
+    const sourceEntry = sourceForm.querySelector('[data-merchant-source-entry]');
+    const sourceSave = sourceForm.querySelector('button');
+    const updateSourceControls = () => {
+      sourceEnabled.disabled = sourceBusy || !sourceModel || sourceModel.isSource || (!sourceModel.sourceReady && !sourceModel.selected);
+      sourceSave.disabled = sourceEnabled.disabled || sourceEnabled.checked === sourceModel.selected;
+    };
+    function acceptSource(data) {
+      if (!current() || data?.canManage === false || !Number.isInteger(data?.version) ||
+          typeof data.isSource !== 'boolean' || typeof data.active !== 'boolean') return;
+      sourceModel = {...data,selected:data.selected===true || data.active};
+      sourceForm.hidden = false;
+      sourceEnabled.checked = sourceModel.selected;
+      sourceState.textContent = data.isSource
+        ? '此商家已被選為共用通知來源，不能選用共用通知。'
+        : data.active
+        ? '使用「' + data.sourceName + '」的櫃檯入口與通知，預約仍屬於本商家。'
+        : !data.sourceReady
+        ? sourceModel.selected
+          ? '來源目前無法接收通知，暫用本商家設定；也可取消選用。'
+          : '目前沒有可接收通知的來源商家，保留本商家設定。'
+        : data.wasSelected
+        ? '共用來源已更換，請重新選用「' + data.sourceName + '」。'
+        : '可選用「' + data.sourceName + '」的櫃檯入口與通知。';
+      sourceEntry.hidden = !(data.active && /^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(data.liffId || '') &&
+        /^[a-z][a-z0-9-]{2,39}$/.test(data.business || ''));
+      if (sourceEntry.hidden) sourceEntry.removeAttribute('href');
+      else sourceEntry.href = 'https://liff.line.me/' + data.liffId + '?' + new URLSearchParams({business:data.business});
+      updateSourceControls();
+    }
+    async function loadSource() {
+      if (!current() || sourceBusy) return;
+      sourceBusy = true;
+      updateSourceControls();
+      try { acceptSource(await request('platform.frontdesk.shared-ops.source.get')); }
+      catch (error) { if (current() && sourceModel) sourceState.textContent = error.message; }
+      finally { sourceBusy = false; if (current()) updateSourceControls(); }
+    }
+    sourceEnabled.addEventListener('change', updateSourceControls);
+    sourceForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!current() || sourceSave.disabled) return;
+      const enabled = sourceEnabled.checked;
+      if (!window.confirm(enabled
+        ? '新預約通知會發給來源商家的櫃檯人員。預約資料及確認權限仍屬於本商家。確定選用？'
+        : '停止共用後，新的預約通知將使用本商家原本的設定。確定停止？')) return;
+      sourceBusy = true;
+      updateSourceControls();
+      try { acceptSource(await request('platform.frontdesk.shared-ops.source.save', {enabled,sourceVersion:sourceModel.version})); }
+      catch (error) {
+        if (current()) {
+          sourceState.textContent = error.message || '無法確認是否儲存，請重新讀取設定。';
+          sourceModel = null;
+        }
+      } finally { sourceBusy = false; if (current()) updateSourceControls(); }
+    });
 
     function controls() {
       form.setAttribute('aria-busy', String(busy));
@@ -89,7 +154,7 @@
       }
     }
     select.addEventListener('change', controls);
-    refresh.addEventListener('click', () => void load());
+    refresh.addEventListener('click', () => { void load(); void loadSource(); });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!current() || save.disabled) return;
@@ -113,6 +178,7 @@
       }
     });
     void load();
+    void loadSource();
   }
 
   window.FrontdeskSharedOpsMode = { mount, clear };

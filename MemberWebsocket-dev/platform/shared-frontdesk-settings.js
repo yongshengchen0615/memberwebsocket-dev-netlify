@@ -98,7 +98,7 @@
     if (!root) return;
     const editor = root.querySelector('[data-shared-frontdesk-editor]');
     const status = root.querySelector('[data-shared-frontdesk-status]');
-    let alive = true, busy = false, dirty = false, data, pending, blocked = false;
+    let alive = true, busy = false, dirty = false, data, merchantSource, pending, blocked = false;
     let tab = 'portal', storeId, staffId;
     const say = message => { status.textContent = message; };
     const refresh = button('重新讀取設定', () => {
@@ -125,7 +125,7 @@
         if (!data || busy || pending || blocked) return;
         const payload = read();
         if (!payload) return;
-        pending = {action, payload:{...payload,expectedVersion:data.version,requestId:crypto.randomUUID()}};
+        pending = {action, payload:{...payload,expectedVersion:action==='source.save'?merchantSource.version:data.version,requestId:crypto.randomUUID()}};
         void write();
       });
       return {result, save:button(caption, null, 'submit')};
@@ -175,6 +175,28 @@
         f.result.append(link);
       }
       f.result.append(f.save);
+      return f.result;
+    }
+    function sourceFromMerchant() {
+      if (!merchantSource) return node('p', '正在讀取可提供共用入口的商家…');
+      const model = merchantSource;
+      const options = [['', '不指定商家'], ...model.stores.map(row =>
+        [row.tenantId, row.name + '（' + row.business + '）'])];
+      if (model.tenantId && !model.sourceReady)
+        options.push([model.tenantId, '目前來源尚未就緒']);
+      const selected = picker('共用入口與通知來源商家', options, model.tenantId);
+      const f = form('source.save', '儲存來源商家', () => {
+        const tenantId = selected.control.value || null;
+        if (tenantId === model.tenantId) return;
+        if (model.tenantId && !window.confirm('變更來源後，其他商家必須重新選用，不會自動把預約通知改寄給新的商家。確定更換？')) return;
+        return {tenantId};
+      });
+      const selectionChanged = () => { f.save.disabled = (selected.control.value || null) === model.tenantId; };
+      selected.control.addEventListener('change', selectionChanged);
+      selectionChanged();
+      f.result.append(node('p', '指定商家既有的 LINE 櫃檯入口及通知。其他商家自行選用後，通知才會送給來源商家已驗證且開啟通知的櫃檯人員。'),
+        node('p', '選用不會授予跨商家查看、確認或拒絕預約的權限。'),
+        selected.wrap, f.save);
       return f.result;
     }
     function pickerWithChange(label, options, current, set) {
@@ -268,12 +290,12 @@
     function render() {
       if (!data) return;
       const selection = pickerWithChange('設定分類', [
-        ['portal','共用櫃檯登入入口'], ['staff','櫃檯人員申請與權限'],
+        ['portal','共用櫃檯登入入口'], ['source','指定商家入口與通知'], ['staff','櫃檯人員申請與權限'],
         ['stores','商家共用範圍'], ['grants','確認／拒絕預約與通知權限'],
         ['policy','拒絕預約設定']
-      ], tab, key => {tab = key;});
+      ], tab, key => {tab = key; if (key==='source' && !merchantSource) void load();});
       area.replaceChildren(selection.wrap,
-        tab === 'portal' ? portal() : tab === 'staff' ? staff() : tab === 'policy' ? policy() : stores(tab === 'grants'));
+        tab === 'portal' ? portal() : tab === 'source' ? sourceFromMerchant() : tab === 'staff' ? staff() : tab === 'policy' ? policy() : stores(tab === 'grants'));
       lock();
     }
     async function load(saved = false) {
@@ -286,6 +308,13 @@
         if (!alive) return;
         if (!Number.isInteger(next?.version) || !next.portal || !next.rejectionPolicy ||
             ![next.staff,next.stores,next.grants].every(Array.isArray)) throw new Error('伺服器回傳的設定不完整。');
+        if (tab === 'source') {
+          const source = await request(PREFIX + 'source.get', {});
+          if (!alive) return;
+          if (!Number.isInteger(source?.version) || !Array.isArray(source.stores))
+            throw new Error('無法讀取共用來源商家。');
+          merchantSource = source;
+        }
         data = next;
         dirty = false;
         blocked = false;
@@ -314,7 +343,7 @@
         } else {
           pending = undefined;
           blocked = error.status === 409;
-          say(blocked ? '設定已被其他總管理員更新。請重新讀取後再套用變更。' : error.message);
+          say(blocked && (!error.code || error.code==='PLATFORM_CONFLICT') ? '設定已被其他總管理員更新。請重新讀取後再套用變更。' : error.message);
         }
       } finally { busy = false; if (alive) lock(); }
     }

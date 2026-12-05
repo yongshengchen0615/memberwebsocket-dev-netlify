@@ -381,6 +381,8 @@
           unavailable.value=currentSource;sourceSelect.append(unavailable);
         }
         sourceSelect.value=currentSource;
+        sourceSelect.disabled = source.isMerchantSharedSource === true;
+        if (sourceSelect.disabled) notifications.append(node('p','此商家已被選為共用通知來源，不能選用共用通知。'));
         label.append(sourceSelect);notifications.append(label,
           node('small','選擇預設只共用通知。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider；原櫃檯權限與 Login 不會共用。'));
       }

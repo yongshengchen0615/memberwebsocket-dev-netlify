@@ -1,14 +1,15 @@
 import { PlatformError } from './platform-policy.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 
-const rootActions = new Set(['get','portal.save','store.save','staff.review','grant.save','rejection-policy.save']);
+const rootActions = new Set(['get','source.get','source.save','portal.save','store.save','staff.review','grant.save','rejection-policy.save']);
 const rootPrefix = 'platform.root.frontdesk-shared.';
 const merchantPrefix = 'platform.frontdesk.shared-ops.';
 export const sharedFrontdeskRootAction = action => typeof action==='string' && action.startsWith(rootPrefix) && rootActions.has(action.slice(rootPrefix.length));
-export const sharedFrontdeskMerchantAction = action => action===merchantPrefix+'get'||action===merchantPrefix+'save';
+export const sharedFrontdeskMerchantAction = action => ['get','save','source.get','source.save'].some(suffix=>action===merchantPrefix+suffix);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請檢查共用櫃檯設定欄位。');
 const fields = {
+  'source.save':['tenantId'],
   'portal.save':['loginChannelId','liffId','enabled'],
   'store.save':['tenantId','enabled','shareStaffRoster','shareRejectionPolicy','allowConfirm','allowReject','allowNotify'],
   'staff.review':['staffId','status','staffVersion'],
@@ -17,6 +18,10 @@ const fields = {
 };
 function sharedError(error) {
   const msg=String(error?.message??'');
+  if (msg.includes('MERCHANT_SHARED_FRONTDESK_SOURCE_NOT_READY'))
+    return new PlatformError(409,'MERCHANT_SHARED_FRONTDESK_SOURCE_NOT_READY','來源商家的櫃檯入口或可接收通知的人員尚未就緒。');
+  if (msg.includes('MERCHANT_SHARED_FRONTDESK_SELF'))
+    return new PlatformError(409,'MERCHANT_SHARED_FRONTDESK_SELF','此商家已被指定為共用來源，不能選用共用通知。');
   if (msg.includes('PLATFORM_ROOT_REQUIRED'))
     return new PlatformError(403,'PLATFORM_ROOT_REQUIRED','只有總管理員可以設定共用櫃檯。');
   if (msg.includes('SHARED_FRONTDESK_STORE_NOT_OPTED_IN'))
@@ -33,13 +38,17 @@ export async function sharedFrontdeskRoot({db,actor,body}) {
   if (!sharedFrontdeskRootAction(body.action) || body.business!==undefined) throw invalid();
   const action=body.action.slice(rootPrefix.length);
   const input={};
-  if (action!=='get') {
+  if (action!=='get' && action!=='source.get') {
     if (typeof body.requestId!=='string' || !uuid.test(body.requestId) ||
         !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion<0) throw invalid();
     Object.assign(input,{requestId:body.requestId,expectedVersion:body.expectedVersion});
+    if (action==='source.save' && body.tenantId!==null &&
+        (typeof body.tenantId!=='string'||!uuid.test(body.tenantId))) throw invalid();
     for (const key of fields[action]) if (Object.hasOwn(body,key)) input[key]=body[key];
   }
-  const result=await db.rpc('platform_root_shared_frontdesk',{p_actor:actor,p_action:action,p_body:input});
+  const source=action.startsWith('source.');
+  const result=await db.rpc(source?'platform_root_merchant_frontdesk_shared_source':'platform_root_shared_frontdesk',
+    {p_actor:actor,p_action:source?action.slice(7):action,p_body:input});
   if (result.error) throw sharedError(result.error);
   return result.data;
 }
@@ -48,13 +57,17 @@ export async function sharedFrontdeskMerchant({db,actor,issuedAt,tenant,body}) {
       !tenant.capabilities?.dataPlaneVerified || tenant.features?.booking!==true || tenant.features?.frontdesk!==true)
     throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開通櫃檯。');
   const action=body.action.slice(merchantPrefix.length);
+  const source=action.startsWith('source.');
+  const operation=source?action.slice(7):action;
   if (actor!==tenant.ownerLineUserId) {
-    if (action==='get') return {canManage:false};
+    if (operation==='get') return {canManage:false};
     throw new PlatformError(403,'FRONTDESK_SHARED_OPS_OWNER_REQUIRED','僅商家擁有者可選擇共用櫃檯。');
   }
-  if (action==='save' && typeof body.enabled!=='boolean') throw invalid();
-  const result=await db.rpc('platform_shared_frontdesk_merchant_consent',{
-    p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,p_enabled:action==='save'?body.enabled:null,
+  if (operation==='save' && (typeof body.enabled!=='boolean'||
+      (source&&body.enabled&&(!Number.isSafeInteger(body.sourceVersion)||body.sourceVersion<1)))) throw invalid();
+  const result=await db.rpc(source?'platform_merchant_frontdesk_shared_choice':'platform_shared_frontdesk_merchant_consent',{
+    p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:operation,p_enabled:operation==='save'?body.enabled:null,
+    ...(source?{p_source_version:operation==='save'&&body.enabled?body.sourceVersion:null}:{}),
   });
   if (result.error) throw sharedError(result.error);
   return {canManage:true,...result.data};
