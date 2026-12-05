@@ -11,7 +11,7 @@ for(const file of ['member-system.js','booking/common.js']){
    const h=fixture(file,withSdk);
    assert.equal(h.system.openMemberJoin({business:'merchant-a',pointsLiffId:'2010787602-Points'}),true);
    const url=h.calls[0]?.url||h.location.href;
-   assert.equal(url,'https://app.test/member/?business=merchant-a');
+   assert.equal(url,'https://app.test/member/?business=merchant-a&joinFrom=points');
    if(withSdk)assert.equal(h.calls[0].external,false);
   }
  });
@@ -22,6 +22,15 @@ for(const file of ['member-system.js','booking/common.js']){
  });
  test(file+': configured membership LIFF retains its existing LINE launch route',()=>{
   const h=fixture(file,true);assert.equal(h.system.openMemberJoin({business:'merchant-a',memberLiffId:'2010787602-Member'}),true);
-  assert.equal(h.calls[0].url,'https://liff.line.me/2010787602-Member?business=merchant-a');assert.equal(h.calls[0].external,false);
+  assert.equal(h.calls[0].url,'https://liff.line.me/2010787602-Member?business=merchant-a&joinFrom=points');assert.equal(h.calls[0].external,false);
  });
 }
+for(const file of ['member-system.js','booking/common.js'])test(file+': entry hint excludes credentials, other ports or free-form destinations',()=>{
+ const h=fixture(file,true);
+ h.location.href='https://app.test/event/index.html?code=secret&returnUrl=https://other.test/';
+ assert.equal(h.system.openMemberJoin({business:'merchant-a'}),true);
+ assert.equal(h.calls[0].url,'https://app.test/member/?business=merchant-a&joinFrom=event');
+ h.location.href='https://app.test/admin/?joinFrom=event';
+ assert.equal(h.system.openMemberJoin({business:'merchant-a'}),true);
+ assert.equal(h.calls[1].url,'https://app.test/member/?business=merchant-a');
+});

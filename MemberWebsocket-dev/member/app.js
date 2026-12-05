@@ -2,7 +2,7 @@
   'use strict';
 
   const MEMBER_TIER_STYLE_KEYS = Object.freeze(['forest', 'midnight', 'ocean', 'sunset', 'lavender', 'rose', 'gold', 'platinum', 'mint', 'cherry']);
-  const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, birthdayPicker: { opener: null } };
+  const state = { config: null, idToken: '', profile: null, lineProfile: null, profileSaveLocked: false, phoneVerificationRequired: false, phoneOtpSentTo: '', phoneOtpSending: false, terms: null, termsCheckPromise: null, joinReturn: null, birthdayPicker: { opener: null } };
   const els = {};
   let cardOpenRecorded = false;
   let avatarRenderVersion = 0;
@@ -45,7 +45,45 @@
 
   const startupMark = (stage) => window.performance?.mark?.('member-startup:' + stage);
 
+  const joinDestinations = Object.freeze({booking:'booking',points:'points',event:'events',calendar:'calendar'});
+  function captureJoinReturn() {
+    try {
+      const current = new URL(window.location.href);
+      const top = current.searchParams;
+      const raw = top.get('liff.state');
+      const callback = raw ? new URL(raw, current.origin) : null;
+      if (callback && callback.origin !== current.origin) return null;
+      const nested = callback?.searchParams;
+      for (const key of ['joinFrom','business']) {
+        if (top.getAll(key).length > 1 || (nested?.getAll(key).length || 0) > 1 ||
+          (top.has(key) && nested?.has(key) && top.get(key) !== nested.get(key))) return null;
+      }
+      const entry = top.get('joinFrom') ?? nested?.get('joinFrom');
+      const business = top.get('business') ?? nested?.get('business') ?? '';
+      return Object.hasOwn(joinDestinations, entry) && (!business || /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business))
+        ? {entry,business} : null;
+    } catch { return null; }
+  }
+  function verifiedJoinReturn() {
+    const saved=state.joinReturn;
+    if (!saved || !state.config || saved.business !== String(state.config.business||'') ||
+      state.config.grantedFeatures?.[joinDestinations[saved.entry]] === false) return null;
+    return saved;
+  }
+  function returnAfterJoin(profile) {
+    if (profile?.profileComplete !== true || profile.membershipRequired !== false || profile.status !== 'active')
+      return false;
+    const saved=verifiedJoinReturn();
+    if (!saved) return false;
+    const next = new URL('/'+saved.entry+'/', window.location.origin);
+    if (saved.business) next.searchParams.set('business',saved.business);
+    try { window.location.replace(next.href); } catch { return false; }
+    state.joinReturn=null;
+    return true;
+  }
+
   async function boot() {
+    state.joinReturn = captureJoinReturn();
     startupMark('start');
     setView('loading');
     try {
@@ -54,6 +92,15 @@
       startupMark('config-ready');
       startLoginProgress('正在驗證 LINE 身分…', 48);
       state.idToken = await window.MemberSystem.signIn(state.config, 'member', { deferPresence: true });
+      const returning = verifiedJoinReturn();
+      if (returning) {
+        const current = new URL(window.location.href);
+        if (!current.searchParams.has('joinFrom')) {
+          current.searchParams.set('joinFrom',returning.entry);
+          if (returning.business) current.searchParams.set('business',returning.business);
+          try { window.history.replaceState(window.history.state,'',current.pathname+current.search+current.hash); } catch (_) {}
+        }
+      }
       startLoginProgress('正在同步會員資料…', 92);
       startupMark('bootstrap-start');
       const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap', { view: 'first-screen' });
@@ -79,6 +126,7 @@
         announceTourReady(state.profile);
         return;
       }
+      if (returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       await completeLoginProgress('會員資料已準備完成');
       showStartupView('member');
@@ -114,6 +162,7 @@
         if (!els.memberView.classList.contains('hidden')) setView('profileSetup');
         return;
       }
+      if (returnAfterJoin(profile)) return;
       renderProfile(profile);
       setView('member');
     };
@@ -295,7 +344,7 @@
         state.phoneOtpSentTo ? '重新發送驗證碼' : '發送簡訊驗證碼');
     }
     if (!state.profileSaveLocked) {
-      els.saveProfileButton.textContent = state.phoneVerificationRequired ? '驗證手機並加入會員' : '加入會員並開啟會員卡';
+      els.saveProfileButton.textContent = state.phoneVerificationRequired ? '驗證手機並加入會員' : verifiedJoinReturn() ? '加入會員並返回原入口' : '加入會員並開啟會員卡';
     }
   }
 
@@ -376,6 +425,7 @@
       }
       const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname: String(document.getElementById('profileSurname').value || '').trim(), salutation: document.getElementById('profileSalutation').value, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
+      if (returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);
@@ -526,6 +576,7 @@
       });
       updateTerms(result.terms);
       state.profile = result.profile || state.profile;
+      if (returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);
@@ -546,7 +597,7 @@
     } finally { finishFeedback?.(); els.renewTermsButton.disabled = !state.terms; els.renewTermsButton.textContent=originalLabel; }
   }
 
-  function setSaving(saving) { els.saveProfileButton.disabled = saving || state.profileSaveLocked || !state.terms; els.saveProfileButton.textContent = saving ? '加入中…' : state.profileSaveLocked ? '請重新整理確認' : state.phoneVerificationRequired ? '驗證手機並加入會員' : '加入會員並開啟會員卡'; }
+  function setSaving(saving) { els.saveProfileButton.disabled = saving || state.profileSaveLocked || !state.terms; els.saveProfileButton.textContent = saving ? '加入中…' : state.profileSaveLocked ? '請重新整理確認' : state.phoneVerificationRequired ? '驗證手機並加入會員' : verifiedJoinReturn() ? '加入會員並返回原入口' : '加入會員並開啟會員卡'; }
   function showUncertainSaveMessage() { showMessage('無法確認資料是否已儲存。請先重新整理確認；在確認前請勿再次送出。'); els.refreshProfileButton.classList.remove('hidden'); els.saveProfileButton.disabled = true; els.saveProfileButton.textContent = '請重新整理確認'; }
   function showMessage(message) { els.profileFormMessage.textContent = message; els.profileFormMessage.classList.remove('hidden'); }
   function hideMessage() { els.profileFormMessage.textContent = ''; els.profileFormMessage.classList.add('hidden'); if (!state.profileSaveLocked) els.refreshProfileButton.classList.add('hidden'); }
