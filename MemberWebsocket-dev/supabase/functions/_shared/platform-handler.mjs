@@ -69,7 +69,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, renderTechnicianReviewNotice = null }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
