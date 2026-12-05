@@ -49,3 +49,16 @@ test('AC-ADM-LINE-SPEED-002: normal admin rejection and frontdesk-origin notific
  }
  assert.deepEqual(seen,actions.map(action=>({action,id:'tenant-a'})));
 });
+
+test('technician workspace wakes only after committed completion and only for the trusted merchant',async()=>{
+ const {wakeBookingNotifications}=await import('../supabase/functions/_shared/booking-notification-wake.mjs');
+ const calls=[];
+ const base={name:'tech-portal-api',context:{id:'verified-merchant'},body:{action:'technician.booking.complete',recipient:'spoofed'},
+  response:Response.json({ok:true}),dispatch:async id=>{calls.push(id);return{data:true};}};
+ assert.equal(await wakeBookingNotifications(base),true);
+ for(const action of ['technician.booking.preview','technician.booking.list','technician.schedule.save']){
+  assert.equal(await wakeBookingNotifications({...base,body:{action}}),false);
+ }
+ assert.equal(await wakeBookingNotifications({...base,response:Response.json({ok:false},{status:409})}),false);
+ assert.deepEqual(calls,['verified-merchant']);
+});

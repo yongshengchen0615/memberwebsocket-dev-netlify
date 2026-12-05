@@ -1,7 +1,9 @@
 const endpoints=new Set(['booking-api','booking-group-api','booking-admin-operations','booking-cancellation-api']);
 function eligible({name,context,body,response}) {
-  if(!context || !endpoints.has(name) || !response.ok) return false;
+  if(!context || !response.ok) return false;
   const action=String(body?.action||'');
+  if(name==='tech-portal-api') return action==='technician.booking.complete';
+  if(!endpoints.has(name)) return false;
   return action==='admin.booking.reject-walkin'
     || action==='user.booking.cancel'
     || action==='admin.booking.completed.correct'

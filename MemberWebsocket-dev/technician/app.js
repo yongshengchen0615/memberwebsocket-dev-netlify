@@ -15,7 +15,7 @@
   const applicationStates = {
     new: ['尚未申請', '請用本人 LINE 帳號送出申請。商家管理員會確認技師身分及排班權限。'],
     pending: ['待審核', '申請已送出。商家管理員核准後，即可在這裡設定工作時間與休假。'],
-    approved: ['已核准', '你只能管理自己的工作時間與休假。這裡不會顯示顧客或其他技師的資料。'],
+    approved: ['已核准', '可管理自己的排班，並查看分配給你的預約。'],
     rejected: ['未通過', '申請未通過。若需確認原因，請聯絡商家管理員。'],
     suspended: ['已停用', '目前無法調整排班。若需重新開通，請聯絡商家管理員。'],
   };
@@ -64,6 +64,20 @@
   let epoch = 0;
   let lifecycle = new AbortController();
   let unknownWrite = null;
+  const bookingPanel = byId('bookingWorkspace');
+  const bookingList = byId('bookingWorkspaceList');
+  const bookingStatus = byId('bookingWorkspaceStatus');
+  const bookingDialog = byId('bookingCompletionDialog');
+  const bookingConfirm = byId('bookingCompletionSave');
+  const bookingMore = byId('bookingMore');
+  const bookingTabs = {confirmed:byId('bookingConfirmed'),cancelled:byId('bookingCancelled')};
+  let selectedBookingStatus = '';
+  let bookingCursor = null;
+  let bookingSequence = 0;
+  let bookingBusy = false;
+  let agendaUncertain = false;
+  let completion = null;
+  const visibleBookings = new Map();
 
   function setStatus(text, error = false) {
     status.textContent = text;
@@ -77,6 +91,7 @@
     }
     syncVacationControls();
     syncEarlyBookingControls();
+    syncBookingButtons();
   }
 
   function asError(message, { code = '', denied = false, uncertain = false } = {}) {
@@ -314,6 +329,8 @@
     byId('vacationsPanel').hidden = true;
     workForm.reset();
     resetVacationDraft();
+    clearBookings();
+    bookingPanel.hidden = true;
   }
 
   function canReapply(data) {
@@ -359,7 +376,9 @@
     apply.textContent = canReapply(data) ? '重新驗證官方帳號並申請' : '送出技師資格申請';
     byId('workHoursPanel').hidden = !approved;
     byId('vacationsPanel').hidden = !approved;
+    bookingPanel.hidden = !approved;
     if (!approved) {
+      clearBookings();
       workForm.reset();
       resetVacationDraft();
       return;
@@ -377,6 +396,187 @@
     paintVacationCalendar(vacations);
     setBusy(busy);
   }
+
+  function syncBookingButtons() {
+    for (const button of Object.values(bookingTabs)) button.disabled = busy || bookingBusy || agendaUncertain;
+    for (const button of bookingList.querySelectorAll('button')) button.disabled = busy || bookingBusy || agendaUncertain;
+    bookingMore.disabled = busy || bookingBusy || agendaUncertain;
+    refresh.disabled = busy || bookingBusy;
+    bookingConfirm.disabled = bookingBusy || agendaUncertain || !completion?.ready;
+    byId('bookingCompletionCancel').disabled = bookingBusy;
+  }
+
+  function clearBookings() {
+    bookingSequence++;
+    bookingBusy = false;
+    agendaUncertain = false;
+    selectedBookingStatus = '';
+    bookingCursor = null;
+    visibleBookings.clear();
+    bookingList.replaceChildren();
+    bookingStatus.textContent = '';
+    byId('bookingCompletionItems').replaceChildren();
+    byId('bookingCompletionSummary').textContent = '';
+    byId('bookingCompletionError').textContent = '';
+    for (const button of Object.values(bookingTabs)) button.setAttribute('aria-pressed','false');
+    bookingMore.hidden = true;
+    completion = null;
+    if (bookingDialog.open) bookingDialog.close();
+    syncBookingButtons();
+  }
+
+  function displayBookingTime(value) {
+    return typeof value === 'string' ? value.replace('T',' ').slice(0,16) : '';
+  }
+
+  function appendBooking(row) {
+    const li = document.createElement('li');
+    const name = document.createElement('strong');
+    name.textContent = row.bookingName || '會員';
+    li.append(name);
+    for (const assignment of Array.isArray(row.assignments) ? row.assignments : []) {
+      const detail = document.createElement('p');
+      const timing = displayBookingTime(assignment.startAt) + ' 至 ' + displayBookingTime(assignment.endAt);
+      const items = Array.isArray(assignment.items) ? assignment.items.join('、') : '';
+      detail.textContent = items ? timing + '｜' + items : timing;
+      li.append(detail);
+    }
+    if (selectedBookingStatus === 'confirmed' && row.canComplete === true) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '確認完成服務';
+      button.addEventListener('click', () => void previewCompletion(row,button));
+      li.append(button);
+    }
+    bookingList.append(li);
+  }
+
+  async function loadBookings(nextStatus, {append = false,fromReload = false} = {}) {
+    if ((!fromReload && busy) || bookingBusy || agendaUncertain || !canEdit(state) || !Object.hasOwn(bookingTabs,nextStatus)) return;
+    if (append && (!bookingCursor || selectedBookingStatus !== nextStatus)) return;
+    selectedBookingStatus = nextStatus;
+    for (const [key,button] of Object.entries(bookingTabs)) button.setAttribute('aria-pressed',String(key===nextStatus));
+    if (!append) {
+      visibleBookings.clear();
+      bookingList.replaceChildren();
+      bookingCursor = null;
+      bookingMore.hidden = true;
+    }
+    const current = ++bookingSequence;
+    bookingBusy = true;
+    syncBookingButtons();
+    bookingStatus.textContent = '正在載入預約…';
+    try {
+      const data = await request('technician.booking.list', {status:nextStatus,...(append?{cursor:bookingCursor}:{})});
+      if (current !== bookingSequence) return;
+      if (!Array.isArray(data?.bookings)) throw asError('預約清單格式不正確，請重試。');
+      for (const row of data.bookings) {
+        if (!row?.id || visibleBookings.has(row.id)) continue;
+        visibleBookings.set(row.id,row);
+        appendBooking(row);
+      }
+      bookingCursor = data.nextCursor || null;
+      bookingMore.hidden = !bookingCursor;
+      bookingStatus.textContent = visibleBookings.size ? '' :
+        (nextStatus === 'confirmed' ? '沒有已確認的預約。' : '沒有已取消的預約。');
+    } catch (error) {
+      if (current !== bookingSequence) return;
+      if (error.denied) { fail(error); return; }
+      bookingStatus.textContent = error.message || '暫時無法載入預約，請再試一次。';
+    } finally {
+      if (current === bookingSequence) {
+        bookingBusy = false;
+        syncBookingButtons();
+      }
+    }
+  }
+
+  async function previewCompletion(row,button) {
+    if (busy || bookingBusy || agendaUncertain || selectedBookingStatus !== 'confirmed' ||
+      visibleBookings.get(row.id) !== row || row.canComplete !== true) return;
+    const current = ++bookingSequence;
+    bookingBusy = true;
+    syncBookingButtons();
+    bookingStatus.textContent = '正在讀取服務結算明細…';
+    const params = {bookingId:row.id,expectedUpdatedAt:row.updatedAt};
+    try {
+      const data = await request('technician.booking.preview',params);
+      if (current !== bookingSequence) return;
+      if (data?.bookingId !== row.id || !Array.isArray(data.items)) throw asError('無法確認服務明細。');
+      completion = {params,button,ready:data.items.length>0};
+      byId('bookingCompletionSummary').textContent =
+        '預約人數：'+data.people+' 位｜服務總金額（未扣優惠）：'+data.totalAmount+' 元｜待核銷優惠：'+data.pendingBenefits+' 筆';
+      const items = data.items.map(item => {
+        const li = document.createElement('li');
+        li.textContent = '第 '+item.position+' 位：'+item.name+'，'+item.minutes+' 分鐘 × '+item.quantity+'，單價 '+item.price+' 元';
+        return li;
+      });
+      byId('bookingCompletionItems').replaceChildren(...items);
+      byId('bookingCompletionError').textContent = completion.ready ? '' : '無法取得服務明細，請由管理端處理。';
+      bookingStatus.textContent = '';
+      bookingDialog.showModal();
+    } catch (error) {
+      if (current !== bookingSequence) return;
+      if (error.denied) { fail(error); return; }
+      bookingStatus.textContent = error.message || '暫時無法預覽結算。';
+    } finally {
+      if (current === bookingSequence) {
+        bookingBusy = false;
+        syncBookingButtons();
+      }
+    }
+  }
+
+  async function completeService() {
+    if (bookingBusy || busy || agendaUncertain || !completion?.ready || !bookingDialog.open) return;
+    const current = ++bookingSequence;
+    bookingBusy = true;
+    syncBookingButtons();
+    byId('bookingCompletionError').textContent = '正在確認完成並結算…';
+    try {
+      const result = await request('technician.booking.complete',completion.params,true);
+      if (current !== bookingSequence) return;
+      if (result?.completed !== true || result.bookingId !== completion.params.bookingId)
+        throw asError('暫時無法確認結果。請重新整理，不要重複送出。',{uncertain:true});
+      bookingDialog.close();
+      bookingBusy = false;
+      await loadBookings('confirmed');
+      if (current+1 === bookingSequence) setStatus('服務已完成並結算。');
+    } catch (error) {
+      if (current !== bookingSequence) return;
+      if (error.denied) { fail(error); return; }
+      completion.ready = false;
+      agendaUncertain = error.uncertain === true;
+      byId('bookingCompletionError').textContent = agendaUncertain
+        ? '暫時無法確認結果。請關閉視窗後，按「重新整理」核對，不要重複送出。'
+        : (error.message || '暫時無法結算，請重新載入預約清單。');
+    } finally {
+      if (current === bookingSequence) {
+        bookingBusy = false;
+        syncBookingButtons();
+      }
+    }
+  }
+
+  for (const [key,button] of Object.entries(bookingTabs))
+    button.addEventListener('click', () => void loadBookings(key));
+  bookingMore.addEventListener('click', () => void loadBookings(selectedBookingStatus,{append:true}));
+  bookingConfirm.addEventListener('click', () => void completeService());
+  byId('bookingCompletionCancel').addEventListener('click', () => {
+    if (!bookingBusy) bookingDialog.close();
+  });
+  bookingDialog.addEventListener('cancel', event => {
+    if (bookingBusy) event.preventDefault();
+  });
+  bookingDialog.addEventListener('close', () => {
+    const trigger = completion?.button;
+    completion = null;
+    byId('bookingCompletionItems').replaceChildren();
+    byId('bookingCompletionSummary').textContent = '';
+    byId('bookingCompletionError').textContent = '';
+    syncBookingButtons();
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+  });
 
   function shortTime(value) {
     const part = typeof value === 'string' ? value.slice(0, 5) : '';
@@ -398,7 +598,7 @@
   }
 
   async function reload({ background = false } = {}) {
-    if (!idToken || busy) return;
+    if (!idToken || busy || bookingBusy) return;
     const marker = epoch;
     setBusy(true);
     if (!background) setStatus('正在確認最新的技師資格與排班…');
@@ -406,6 +606,11 @@
       const data = await request('technician.bootstrap');
       if (epoch !== marker) return;
       render(data);
+      if (selectedBookingStatus && canEdit(state)) {
+        const selected = selectedBookingStatus;
+        clearBookings();
+        void loadBookings(selected, {fromReload:true});
+      }
       unknownWrite = null;
       if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
@@ -569,7 +774,7 @@
   }
 
   refresh.addEventListener('click', () => {
-    if (busy) return;
+    if (busy || bookingBusy) return;
     const workChanged = idToken && canEdit(state) &&
       (byId('workStartTime').value !== shortTime(state.schedule?.workStartTime) ||
        byId('workEndTime').value !== shortTime(state.schedule?.workEndTime) ||
