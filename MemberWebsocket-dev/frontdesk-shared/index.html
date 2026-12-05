@@ -9,10 +9,11 @@
  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
  <title>共用櫃檯｜商家預約工作台</title>
  <link rel="stylesheet" href="../theme.css">
- <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-20261204-3">
+ <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-edit-parity-20261205-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <script src="./app.js?v=shared-frontdesk-20261204-3" defer></script>
+ <script src="../frontdesk-edit-form.js?v=20261205-1" defer></script>
+ <script src="./app.js?v=shared-frontdesk-edit-parity-20261205-1" defer></script>
 </head>
 <body>
  <main class="shared-shell">
@@ -47,6 +48,7 @@
     <h2 id="bookingHeading">待處理預約</h2>
     <button id="refreshBookings" class="secondary" type="button">更新預約</button>
    </div>
+   <label>預約狀態 <select id="sharedBookingView"><option value="pending">待審核</option><option value="confirmed">已確認</option></select></label>
    <p id="bookingStatus" class="muted" role="status" aria-live="polite"></p>
    <div id="bookingList" class="booking-list"></div>
    <div id="bookingPagination" class="booking-pagination" role="group" aria-label="待處理預約分頁" hidden>
@@ -62,6 +64,7 @@
    </details>
   </section>
  </main>
+ <dialog id="sharedBookingEditor" class="frontdesk-edit-dialog" aria-labelledby="sharedBookingEditorTitle"></dialog>
  <dialog id="reviewDialog" aria-labelledby="reviewTitle"></dialog>
 </body>
 </html>

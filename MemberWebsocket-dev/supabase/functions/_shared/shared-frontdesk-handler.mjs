@@ -1,6 +1,7 @@
 import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
+import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 
 const issuer = 'https://access.line.me';
@@ -16,6 +17,8 @@ const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇�
 const actionMap = new Map(Object.entries({
   'shared-frontdesk.public':'public','shared-frontdesk.bootstrap':'bootstrap','shared-frontdesk.apply':'apply',
   'shared-frontdesk.notifications.verify':'notifications.verify','shared-frontdesk.bookings':'bookings','shared-frontdesk.history':'history','shared-frontdesk.sync.status':'sync.status',
+  'shared-frontdesk.booking.edit.list':'booking.edit.list','shared-frontdesk.booking.edit.options':'booking.edit.options',
+  'shared-frontdesk.booking.edit.save':'booking.edit.save',
   'shared-frontdesk.booking.update':'booking.update','shared-frontdesk.booking.reject-phone':'booking.reject_phone',
 }));
 const sharedErrors = new Map([
@@ -32,6 +35,7 @@ function dbError(error) {
   return frontdeskDatabaseError(error);
 }
 function fieldsFor(action,body) {
+  if (action.startsWith('booking.edit.')) return bookingEditInput(body,action.slice('booking.edit.'.length));
   if (['bookings','history'].includes(action)) {
     if (body.bookingId!==undefined && (typeof body.bookingId!=='string'||!uuid.test(body.bookingId))) throw invalid();
     if (body.date!==undefined && !date(body.date)) throw invalid();
@@ -107,7 +111,7 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       const identity=await verifyIdentity(body.idToken,portal.loginChannelId);
       if(!/^U[0-9a-f]{32}$/.test(identity?.lineUserId||'')||!Number.isFinite(identity.issuedAtMs))
         throw new PlatformError(401,'SHARED_FRONTDESK_AUTH_INVALID','共用櫃檯登入已失效，請重新登入。');
-      await rate('shared-frontdesk:actor:'+identity.lineUserId,action==='apply'||action==='notifications.verify'||action.startsWith('booking.'));
+      await rate('shared-frontdesk:actor:'+identity.lineUserId,action==='apply'||action==='notifications.verify'||['booking.update','booking.reject_phone','booking.edit.save'].includes(action));
       const identityArgs={p_actor:identity.lineUserId,p_channel_id:portal.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
       if (action==='bootstrap') {
