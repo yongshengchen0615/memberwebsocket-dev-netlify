@@ -32,8 +32,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
         expect(payload.expectedVersion).toBe(avail.version);
         availabilityWrites.push({action,...payload});
         if(action.endsWith('schedule.save')) avail.schedule={workStartTime:payload.workStartTime,workEndTime:payload.workEndTime};
-        if(action.endsWith('vacation.add')) avail.vacations=[{id:'avail-1',startDate:payload.startDate,endDate:payload.endDate}];
-        if(action.endsWith('vacation.remove')) avail.vacations=[];
+        if(action.endsWith('vacation.save')) avail.vacations=payload.dates.map((day,i)=>({id:'avail-'+i,startDate:day,endDate:day}));
+        if(action.endsWith('vacation.remove')) avail.vacations=avail.vacations.filter(row=>row.id!==payload.vacationId);
         avail.version=(avail.version[0]==='a'?'b':'a').repeat(64);
       }
       return route.fulfill({json:{ok:true,data:avail}});
@@ -91,18 +91,34 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await availability.getByLabel('上班結束').fill('02:00');
   await availability.getByRole('button',{name:'儲存上班時段'}).click();
   await expect(availability.getByRole('status')).toHaveText('已儲存上班時段。');
-  await availability.getByLabel('休假日期',{exact:true}).fill('2027-01-08');
+  const calendar=availability.getByRole('group',{name:'技師休假月曆'});
+  const first=calendar.locator('button:not([disabled])').first();
+  const firstDay=await first.getAttribute('data-vacation-date');
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await availability.getByRole('button',{name:'下一個月'}).click();
+  const later=calendar.locator('button:not([disabled])').last();
+  const nextDay=await later.getAttribute('data-vacation-date');
+  await later.click();
+  await expect(availability.getByText('已選 2 天（含其他月份）')).toBeVisible();
   await availability.getByRole('button',{name:'儲存技師休假'}).click();
-  const day=availability.getByRole('button',{name:'移除技師休假 2027-01-08'});
+  await expect(availability.getByRole('status')).toHaveText('已儲存 2 天技師休假。');
+  await expect(calendar.getByRole('button',{name:nextDay+'（已儲存休假）'})).toBeDisabled();
+  const day=availability.getByRole('button',{name:'移除技師休假 '+nextDay});
   await expect(day).toBeVisible();
+  await expect(availability.getByRole('button',{name:'移除技師休假 '+firstDay})).toHaveCount(0);
   await day.click();
   await availability.getByRole('button',{name:'返回',exact:true}).click();
   await expect(day).toBeVisible();
   await day.click();
   await availability.getByRole('button',{name:'確定移除休假'}).click();
   await expect(availability.getByRole('status')).toHaveText('已移除技師休假。');
+  await expect(availability.getByText('本月沒有已設定的技師休假。')).toBeVisible();
+  await availability.getByRole('button',{name:'上一個月'}).click();
+  await expect(availability.getByRole('button',{name:'移除技師休假 '+firstDay})).toBeVisible();
   expect(availabilityWrites.map(call=>call.action)).toEqual(['platform.technician.availability.schedule.save',
-    'platform.technician.availability.vacation.add','platform.technician.availability.vacation.remove']);
+    'platform.technician.availability.vacation.save','platform.technician.availability.vacation.remove']);
+  expect(availabilityWrites[1].dates).toEqual([firstDay,nextDay]);
   await page.keyboard.press('Escape');
   await expect(availability).toBeHidden();
   await expect(availability.locator('form')).toHaveCount(0);
