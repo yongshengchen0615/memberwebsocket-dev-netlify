@@ -184,3 +184,19 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   font-size: 12px; font-weight: 750; line-height: 1.5; white-space: normal; overflow-wrap: anywhere;
 }
 #bookingView[data-booking-date-preview] #bookingDateListPhone { display: none !important; }
+
+/* Keep the date, existing reservations and roster names distinct on phones. */
+@media (max-width: 480px) {
+  #bookingView #bookingDateList .booking-date-item.calendar-day {
+    position: relative; column-gap: 9px; row-gap: 5px;
+    padding: 11px 32px 11px 12px;
+  }
+  #bookingDateList .booking-date-item::after {
+    content: ''; position: absolute; inset-inline-end: 13px; inset-block-start: 18px;
+    width: 7px; height: 7px; border-block-start: 2px solid currentColor;
+    border-inline-end: 2px solid currentColor; opacity: .55; transform: rotate(45deg);
+    pointer-events: none;
+  }
+  #bookingDateList .booking-date-label,
+  #bookingDateList .booking-date-item .calendar-booking-times { flex-basis: 100%; }
+}

@@ -351,3 +351,63 @@ test('AC-BOOK-PALETTE: compact modal rows match all ten source palettes in light
     expect(await page.evaluate(()=>BookingBenefits.selectionPayload())).toEqual([{kind:'event',id:'CLAIM'}]);
   }
 });
+
+for (const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']]) {
+ test(`client display settings keep title and version controls readable at ${width}px ${theme}`,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const full=fs.readFileSync(path.join(root,'admin/index.html'),'utf8');
+  const markup=full.match(/<section id="clientPageTitleShortcut"[\s\S]*?<\/section>/)?.[0];
+  expect(markup).toBeTruthy();
+  await page.route(base+'/client-display-fixture',route=>route.fulfill({contentType:'text/html',
+   body:`<!doctype html><html lang="zh-Hant" data-theme="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/admin/styles.css"><link rel="stylesheet" href="/theme.css">
+    <main>${markup}</main><script src="/admin/client-title-shortcut.js"></script></html>`}));
+  const calls=[];
+  const tenant={slug:'fixture-shop',name:'測試商家',status:'active',version:2,siteTitle:null,
+   clientVersionVisibility:{membership:true,points:true,events:true,calendar:true,booking:false},
+   clientVersionFeatures:['membership','points','calendar','booking']};
+  await page.route('https://title-fixture.example/functions/v1/platform-api',async route=>{
+   const headers={'access-control-allow-origin':base,'access-control-allow-headers':'apikey,content-type',
+    'access-control-allow-methods':'POST,OPTIONS'};
+   if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+   const body=route.request().postDataJSON();
+   calls.push(body);
+   const data=body.action==='platform.settings.access'?{permissions:{clientPageTitle:true},tenant}:
+    {tenant:{...tenant,version:3,siteTitle:body.title,clientVersionVisibility:{...tenant.clientVersionVisibility,...body.versionVisibility}}};
+   return route.fulfill({headers,json:{ok:true,data}});
+  });
+  await page.goto(base+'/client-display-fixture');
+  const pane=page.locator('#clientPageTitleShortcut');
+  await page.evaluate(()=>window.ClientPageTitleShortcut.sync({
+   productizedAdmin:true,business:'fixture-shop',supabaseFunctionUrl:'https://title-fixture.example/functions/v1/api',
+   supabasePublishableKey:'fixture-key'},'fixture-token'));
+  await pane.evaluate(el=>{el.hidden=false;el.classList.remove('hidden');});
+  const name=pane.getByRole('textbox',{name:'顯示名稱'});
+  await expect(name).toBeEnabled();
+  await expect(pane.getByRole('group',{name:'各頁面的版本號'})).toBeVisible();
+  await expect(pane.getByRole('checkbox',{name:'活動票券'})).toHaveCount(0);
+  const booking=pane.getByRole('checkbox',{name:'預約'});
+  await expect(booking).not.toBeChecked();
+  const card=booking.locator('..');
+  await expect(card.getByText('已隱藏')).toBeVisible();
+  await booking.focus();
+  await page.keyboard.press('Space');
+  await expect(booking).toBeChecked();
+  await expect(card.getByText('顯示中')).toBeVisible();
+  expect((await card.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  const title='手技保養與預約'.repeat(7);
+  await name.fill(title);
+  await expect(pane.locator('#clientPageTitlePreview')).toHaveText(title+'｜預約');
+  for(const selector of ['.client-display-title-grid','.client-display-preview','.client-display-options','.client-display-actions']){
+   await fits(pane.locator(selector));
+  }
+  const save=pane.getByRole('button',{name:'儲存用戶端設定'});
+  if(width<660) expect(Math.abs((await save.boundingBox()).width-(await pane.locator('.client-display-actions').boundingBox()).width)).toBeLessThan(2);
+  expect(calls.filter(c=>c.action==='platform.settings.access')).toHaveLength(1);
+  await save.click();
+  await expect(pane.locator('#clientPageTitleStatus')).toContainText('已儲存');
+  const changes=calls.filter(c=>c.action!=='platform.settings.access');
+  expect(changes).toHaveLength(1);
+  expect(changes[0]).toMatchObject({title,versionVisibility:{booking:true}});
+ });
+}

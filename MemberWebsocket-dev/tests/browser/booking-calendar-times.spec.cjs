@@ -351,7 +351,9 @@ for (const variant of [
   });
 }
 
-test('booking date list matches the example and retries without showing unverified dates',async({page},info)=>{
+test.describe('non-Taiwan device timezone',()=>{
+ test.use({timezoneId:'America/Los_Angeles'});
+ test('booking date list matches the example and retries without showing unverified dates',async({page},info)=>{
   await page.clock.setFixedTime(new Date('2026-12-01T03:00:00Z'));
   await page.setViewportSize({width:390,height:844});
   let fail=true;
@@ -372,7 +374,8 @@ test('booking date list matches the example and retries without showing unverifi
   fail=false;
   await list.getByRole('button',{name:'重新載入日期'}).click();
   const labels=list.locator('.booking-date-label');
-  await expect(labels).toHaveText(['12/1','12/2','12/3','12/5','12/6']);
+  await expect(labels).toHaveText(['12/1(二)','12/2(三)','12/3(四)','12/5(六)','12/6(日)']);
+  await expect(list.locator('[data-date="2026-12-01"]')).toHaveAccessibleName(/2026-12-01，星期二/);
   await expect(list.locator('#bookingDateCount')).toHaveText('5');
   await expect(list.locator('#nextMonthButton')).toBeHidden();
   await expect(page.locator('.calendar-weekdays,[role=grid]')).toHaveCount(0);
@@ -385,6 +388,7 @@ test('booking date list matches the example and retries without showing unverifi
   await list.screenshot({path:info.outputPath('date-cards.png')});
   await list.locator('[data-date="2026-12-05"]').click();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+ });
 });
 
 test('mobile date cards remain usable before technician badges arrive, and retain focus and overnight member times without displaying leave names', async ({ page }) => {

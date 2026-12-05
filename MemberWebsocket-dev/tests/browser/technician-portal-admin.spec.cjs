@@ -193,3 +193,70 @@ test('AC-TA-006 legacy admin keeps access to the technician roster without readi
  await expect(panel.locator('#technicianRosterRoot')).toHaveCount(1);
  expect(await page.evaluate(()=>legacyReviewRequests)).toBe(0);
 });
+
+test('technician review searches locally and submits checked services even when they are filtered out',async({page})=>{
+ await page.setViewportSize({width:320,height:850});
+ await prepare(page);
+ await page.evaluate(()=>{
+  document.documentElement.dataset.theme='dark';
+  const reviewServices=[
+   {id:'foot',name:'腳底按摩'},
+   {id:'body',name:'身體指壓'},
+   {id:'neck',name:'肩頸放鬆'},
+   {id:'care',name:'足部修護'},
+   {id:'long',name:'手技保養與預約'.repeat(8)},
+  ];
+  const row={id:'app-local',displayName:'測試技師',status:'pending',version:4};
+  window.serviceReviewCalls=[];
+  const review=window.TechnicianPortalAdmin.mount(document.getElementById('review'),{
+   mode:'review',business:'shop-a',request:async(action,payload)=>{
+    window.serviceReviewCalls.push({action,payload});
+    if(action==='platform.technician.review'){
+      row.status='approved';row.technicianId='new-tech';return {createdTechnicianId:'new-tech'};
+    }
+    return {canReview:true,reviewServices,applications:[row],technicians:row.technicianId?[{id:'new-tech',name:'測試技師'}]:[]};
+   },
+  });
+  window.serviceReviewUi=review;
+  void review.load();
+ });
+ const picker=page.getByRole('group',{name:'可服務項目'});
+ const search=picker.getByRole('searchbox',{name:'搜尋服務項目'});
+ const filter=picker.getByRole('button',{name:'只看已選'});
+ await expect(picker.getByText('已選 0 / 5 項')).toBeVisible();
+ await search.fill('足部');
+ await expect(picker.getByRole('checkbox')).toHaveCount(1);
+ expect(await page.evaluate(()=>window.serviceReviewUi.hasUnsaved())).toBe(false);
+ await picker.getByRole('checkbox',{name:'足部修護'}).check();
+ await expect(picker.getByText('已選 1 / 5 項')).toBeVisible();
+ await search.fill('腳底');
+ await expect(picker.getByRole('checkbox',{name:'足部修護'})).toHaveCount(0);
+ await picker.getByRole('checkbox',{name:'腳底按摩'}).check();
+ await expect(picker.getByText('已選 2 / 5 項')).toBeVisible();
+ await search.fill('沒有的項目');
+ await expect(picker.getByText('找不到符合的項目，請更換搜尋文字。')).toBeVisible();
+ await search.fill('');
+ await filter.click();
+ await expect(filter).toHaveAttribute('aria-pressed','true');
+ await expect(picker.getByRole('checkbox')).toHaveCount(2);
+ const foot=picker.getByRole('checkbox',{name:'腳底按摩'});
+ expect((await foot.locator('..').boundingBox()).height).toBeGreaterThanOrEqual(44);
+ await foot.focus();
+ await page.keyboard.press('Space');
+ await expect(filter).toBeFocused();
+ await expect(picker.getByText('已選 1 / 5 項')).toBeVisible();
+ await filter.click();
+ await foot.check();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:1280,height:900});
+ await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ await search.fill('肩頸');
+ await page.getByRole('combobox',{name:'技師性別'}).selectOption('female');
+ await search.press('Enter');
+ expect(await page.evaluate(()=>window.serviceReviewCalls.map(x=>x.action))).toEqual(['platform.technician.get']);
+ await page.getByRole('button',{name:'核准並建立技師'}).click();
+ await expect(page.getByText('審核狀態：已核准')).toBeVisible();
+ const calls=await page.evaluate(()=>window.serviceReviewCalls);
+ expect(calls.map(x=>x.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
+ expect(calls[1].payload.roster).toMatchObject({gender:'female',allowedServiceIds:['care','foot']});
+});

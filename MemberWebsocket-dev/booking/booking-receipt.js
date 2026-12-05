@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const snapshotModeAllowed=()=>window.BookingAccessibility?.snapshotModeAllowed?.() ??
+    ['points','events','calendar'].some(feature=>window.BusinessContext?.allows?.(feature)!==false);
   const defaultSubmitLabel = '上傳收據並送出審核';
   const state = {
     receiptsByBooking: new Map(),
@@ -407,6 +409,7 @@
   }
 
   function openAccessible() {
+    if (!snapshotModeAllowed()) return Promise.resolve(false);
     openModal('', '', true, { skipCamera: true });
     return authorizeSnapshot().then(ready => {
       if (ready) void loadSnapshotTickets();
@@ -877,6 +880,7 @@
   }
 
   async function submitReceipt() {
+    if (state.accessible && !snapshotModeAllowed()) return;
     if (state.busy || !state.photoCanSubmit || !state.selectedFile || (!state.selectedBookingId && !state.accessible)) return;
     if (state.accessible && state.ticketsLoading) { setMessage('票券仍在讀取中，請稍候。', true); return; }
     const currentSession = session();
@@ -907,7 +911,7 @@
       const selectedBenefits = state.accessible ? [...document.querySelectorAll('[data-snapshot-id]:checked')].filter(check=>window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind)!==false).map(check=>({kind:check.dataset.snapshotKind,id:check.dataset.snapshotId})) : [];
       const featureGeneration=state.featureGeneration;
       const assertCurrentFeatures=()=>{
-        if(featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false)throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
+        if(featureGeneration!==state.featureGeneration||window.BusinessContext?.allows?.('booking')===false||(state.accessible&&!snapshotModeAllowed()))throw Object.assign(Error('功能開通設定已更新，請確認可用項目後重新送出；收據照片已保留。'),{code:'FEATURES_CHANGED'});
       };
       assertCurrentFeatures();
       const requestId = state.requestId || (state.requestId = newRequestId());
@@ -1000,6 +1004,7 @@
         [submit, cancel, close, imageInput].forEach((button) => { if (button) button.disabled = false; });
         [retake, discard].forEach(button => { if (button) button.disabled = false; });
         if (submit) submit.textContent = errorRetryLabel;
+        if (state.accessible && !snapshotModeAllowed()) closeModal();
       }
     }
   }
@@ -1144,6 +1149,10 @@
       if(window.BusinessContext?.allowsBenefit?.(check.dataset.snapshotKind)===false){
         check.checked=false;check.disabled=true;check.closest('.snapshot-ticket-option')?.remove();
       }
+    }
+    if(state.accessible&&!snapshotModeAllowed()){
+      if(!state.busy&&!document.getElementById('bookingReceiptModal')?.classList.contains('hidden'))closeModal();
+      return;
     }
     if(state.busy){const summary=document.getElementById('snapshotTicketSelectionSummary');if(summary)summary.textContent='功能設定已更新，正在重新確認可用項目。';}
     if(state.accessible&&!state.busy)void loadSnapshotTickets();

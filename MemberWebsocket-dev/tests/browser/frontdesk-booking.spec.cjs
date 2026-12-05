@@ -1428,7 +1428,7 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
 });
 
 test('frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
- await page.setViewportSize({width:390,height:844});
+ await page.setViewportSize({width:320,height:520});
  const id='30000000-0000-4000-8000-000000000001',version='2099-01-01T01:00:00+08:00',calls=[];
  let lose=true;
  const booking={id,status:'confirmed',updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試會員',
@@ -1458,6 +1458,14 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  await page.getByRole('combobox',{name:'預約清單狀態'}).selectOption('confirmed');
  await page.getByRole('button',{name:'修改預約',exact:true}).click();
  const form=page.getByRole('dialog',{name:'修改預約'});
+ await expect(form.locator('.frontdesk-edit-original-time')).toHaveText('2099/01/02 10:00');
+ await expect(form.getByRole('heading',{name:'修改預約'})).toBeFocused();
+ await expect.poll(()=>form.evaluate(dialog=>{
+  const fields=dialog.querySelector('.frontdesk-edit-fields'),footer=dialog.querySelector('.frontdesk-edit-footer');
+  const a=fields.getBoundingClientRect(),b=footer.getBoundingClientRect(),d=dialog.getBoundingClientRect();
+  return a.bottom<=b.top+1&&b.bottom<=innerHeight&&d.width<=innerWidth&&fields.scrollWidth<=fields.clientWidth;
+ })).toBe(true);
+ if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/02-frontdesk.png'});
  await form.getByRole('combobox',{name:'預約技師'}).selectOption('tech-b');
  await form.getByRole('button',{name:'移除 腳底按摩'}).click();
  await form.getByRole('combobox',{name:'加入服務項目'}).selectOption('service-new');

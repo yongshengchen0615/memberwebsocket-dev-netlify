@@ -19,6 +19,15 @@
   let historySubmissions = [];
   let lastLocationState={};
   const ticketFeaturesEnabled=()=>window.BusinessContext?.allows?.('points')!==false||window.BusinessContext?.allows?.('events')!==false;
+  const snapshotModeAllowed=()=>['points','events','calendar'].some(feature=>window.BusinessContext?.allows?.(feature)!==false);
+  function syncSnapshotModeAvailability() {
+    const toggle=el('bookingAccessibleToggle');
+    if (!toggle) return;
+    const allowed=snapshotModeAllowed();
+    toggle.hidden=!allowed;
+    toggle.disabled=!allowed;
+    toggle.classList.toggle('hidden',!allowed);
+  }
   function snapshotChatFeedback(result) {
     if (result?.alreadyApplied === true) return '此快照先前已送出，不會重複傳送 LINE 訊息。';
     if (result?.chatPending === true) return '正在同步 LINE 官方帳號聊天，可先返回一般預約。';
@@ -27,7 +36,7 @@
       return '目前不是從 LINE 官方帳號聊天內開啟，未自動傳送聊天訊息；可回到官方帳號聊天告知管理員。';
     return 'LINE 聊天訊息未成功傳送，請回到官方帳號聊天告知管理員；快照送審不受影響。';
   }
-  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '' });
+  window.BookingAccessibility = Object.freeze({ getPreferenceKey: () => memberId ? keyPrefix + memberId : '', snapshotModeAllowed });
   function renderLocationState({ status = 'idle', message = '' } = {}) {
     lastLocationState={status,message};
     const statusLabel = el('bookingSnapshotLocationStatus');
@@ -47,7 +56,8 @@
   }
 
   function setMode(value) {
-    enabled = Boolean(value);
+    enabled = Boolean(value) && snapshotModeAllowed();
+    syncSnapshotModeAvailability();
     historyDate = '';
     const history = el('bookingSnapshotHistory');
     const host = enabled ? el('bookingAccessiblePanel') : el('bookingDayModal')?.querySelector('.booking-day-records');
@@ -402,6 +412,8 @@
   window.addEventListener('pagehide', () => { if (enabled) setMode(false); });
   window.addEventListener('booking:benefits-loaded', event => renderTickets(event.detail?.items));
   window.addEventListener('business:features-changed',()=>{
+    if (enabled && !snapshotModeAllowed()) setMode(false);
+    else syncSnapshotModeAvailability();
     renderLocationState(lastLocationState);renderStatus(historySubmissions);
     renderTickets(window.BookingBenefits?.getItems?.()||[]);
   });

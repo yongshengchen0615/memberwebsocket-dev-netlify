@@ -57,6 +57,57 @@
       copy('複製技師申請連結',invite.href);
     }
   }
+  function reviewServicePicker(services) {
+    const fieldset=el('fieldset','','technician-review-service-picker');
+    fieldset.append(el('legend','可服務項目'));
+    const total=el('p','','technician-review-service-total');
+    total.setAttribute('aria-live','polite');
+    fieldset.append(total);
+    const tools=el('div','','technician-review-service-tools');
+    const searchLabel=el('label','搜尋服務項目'), search=el('input');
+    search.type='search';search.placeholder='輸入項目名稱';search.maxLength=120;search.autocomplete='off';
+    searchLabel.append(search);
+    const selectedOnly=button('只看已選');
+    selectedOnly.setAttribute('aria-pressed','false');
+    tools.append(searchLabel,selectedOnly);
+    if(services.length>=5)fieldset.append(tools);
+    const list=el('div','','technician-review-service-list');
+    const empty=el('p','','technician-review-service-empty');
+    empty.hidden=true;
+    fieldset.append(list,empty);
+    const normalize=text=>text.normalize('NFKC').trim().toLocaleLowerCase('zh-Hant');
+    const rows=services.map(({id,name})=>{
+      const label=el('label','','technician-review-service-choice'), checkbox=el('input');
+      checkbox.type='checkbox';checkbox.name='technicianService';checkbox.value=id;
+      label.append(checkbox,el('span',name));list.append(label);
+      return {label,checkbox,match:normalize(name)};
+    });
+    function update() {
+      const words=normalize(search.value).split(/\s+/);
+      const only=selectedOnly.getAttribute('aria-pressed')==='true';
+      let selected=0,visible=0;
+      for(const {label,checkbox,match} of rows){
+        if(checkbox.checked)selected++;
+        const focusWasHere=checkbox===document.activeElement;
+        label.hidden=!(words.every(word=>match.includes(word))&&(!only||checkbox.checked));
+        if(!label.hidden)visible++;
+        else if(focusWasHere)selectedOnly.focus();
+      }
+      const text=`已選 ${selected} / ${rows.length} 項`;
+      if(total.textContent!==text)total.textContent=text;
+      empty.hidden=visible!==0;
+      empty.textContent=only&&!selected?'目前沒有已選項目。':'找不到符合的項目，請更換搜尋文字。';
+    }
+    search.addEventListener('input',event=>{event.stopPropagation();update();});
+    search.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing)event.preventDefault();});
+    selectedOnly.addEventListener('click',()=>{
+      selectedOnly.setAttribute('aria-pressed',String(selectedOnly.getAttribute('aria-pressed')!=='true'));
+      update();
+    });
+    list.addEventListener('change',update);
+    return {fieldset,update,choices:rows.map(row=>row.checkbox),
+      focusFirst:()=>(rows.find(row=>!row.label.hidden)?.checkbox||search).focus()};
+  }
   function mount(root,{mode,business,request}) {
     const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const reload=button('重新載入技師資料'), content=el('div');
@@ -187,13 +238,8 @@
             genderLabel.append(gender);form.append(genderLabel);
             const order=input(form,'technicianSortOrder','顯示排序','number');
             order.min='0';order.max='9999';order.step='1';order.value='0';order.required=true;
-            const fieldset=el('fieldset');
-            fieldset.append(el('legend','可服務項目'));
-            for(const item of services){
-              const checkbox=input(fieldset,'technicianService',item.name,'checkbox');
-              checkbox.value=item.id;
-            }
-            const allChoices=[...fieldset.querySelectorAll('input[type=checkbox]')];
+            const picker=reviewServicePicker(services);
+            const allChoices=picker.choices;
             const draft=reviewDrafts.get(row.id);
             if(draft){
               name.value=draft.name;gender.value=['male','female'].includes(draft.gender)?draft.gender:'';order.value=draft.order;
@@ -201,7 +247,8 @@
               if(draft.selected.some(id=>!services.some(item=>item.id===id)))
                 form.append(el('p','有草稿項目已不再開放，請確認剩餘可服務項目再送出。'));
             }
-            form.append(fieldset);
+            picker.update();
+            form.append(picker.fieldset);
             const approve=button(row.status==='approved'?'建立並連結技師':'核准並建立技師',true);
             approve.type='submit';form.append(approve);
             const selected=()=>allChoices.filter(node=>node.checked).map(node=>node.value).sort();
@@ -213,7 +260,7 @@
               const allowedServiceIds=selected();
               if(!name.value.trim()){notify('請輸入技師名稱。');name.focus();return;}
               if(!['male','female'].includes(gender.value)){notify('請選擇技師性別。');gender.focus();return;}
-              if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');fieldset.querySelector('input')?.focus();return;}
+              if(!allowedServiceIds.length){notify('請勾選至少一項可服務項目。');picker.focusFirst();return;}
               run('approved',{name:name.value.trim(),gender:gender.value,sortOrder:Number(order.value),allowedServiceIds});
             });
           }

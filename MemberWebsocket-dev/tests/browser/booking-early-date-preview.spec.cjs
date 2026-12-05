@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,rosterHours}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,rosterHours}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
@@ -52,7 +52,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
   let data={};
-  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true},line};
+  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...(snapshotGrant?{points:true}:{})},line};
   if((input.action==='user.booking.bootstrap'&&input.view!=='day-history')||input.action==='user.member.bootstrap')await hold.wait;
   if(input.action==='user.booking.bootstrap'){
     if(input.view==='day-history'){
@@ -146,13 +146,21 @@ test('booking shows authenticated date choices before service/history bootstrap 
 });
 test('first available batch can be selected before the latter batch and completion',async({page})=>{
  await page.setViewportSize({width:390,height:844});
+ await page.setViewportSize({width:320,height:720});
  const h=await fixture(page,{slotStreaming:true,holdBenefits:true});
  const available=(hour)=>({startTime:hour+':00',endTime:hour+':40',startAt:h.open+'T'+hour+':00:00+08:00',
   endAt:h.open+'T'+hour+':40:00+08:00',available:true});
  try{
   h.hold.release();
   await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
-  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  const dateCard=page.locator('#calendarGrid [data-date="'+h.open+'"]');
+  await expect(dateCard).toBeVisible();
+  expect(await dateCard.evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
+  if(process.env.DOT_VISUAL_OUT) {
+   await dateCard.scrollIntoViewIfNeeded();
+   await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/01-member-dates.png'});
+  }
+  await dateCard.click();
   await page.locator('#startDayBookingButton').click();
   await page.locator('#servicePicker .service-category-trigger').first().click();
   await page.locator('#servicePicker .service-add-button:visible').first().click();
@@ -161,6 +169,16 @@ test('first available batch can be selected before the latter batch and completi
   const frame=JSON.stringify({type:'batch',slots:[available('10')]})+'\n';
   await page.evaluate(v=>{fixtureSlotStreams[0].fragment(v.slice(0,18)); fixtureSlotStreams[0].fragment(v.slice(18));},frame);
   const first=page.locator('#slotGrid').getByRole('button',{name:'10:00–10:40'});
+  await expect(first).toBeVisible();
+  const geometry=await first.evaluate(el=>({
+   width:el.offsetWidth,height:el.offsetHeight,
+   columns:getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length,
+  }));
+  expect(geometry.columns).toBe(2);
+  expect(geometry.width).toBeGreaterThanOrEqual(44);
+  expect(geometry.height).toBeGreaterThanOrEqual(44);
+  await first.scrollIntoViewIfNeeded();
+  if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/01b-member-slots.png'});
   await first.click();
   await expect(first).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#slotGrid')).toHaveAttribute('data-loading','true');
@@ -294,7 +312,7 @@ test('test-site-only opt-in reports first usable dates before details and includ
 });
 
 test('the third-party Storage SDK cannot delay booking dates and is only requested after snapshot entry',async({page})=>{
- const h=await fixture(page,{holdBookingSdk:true});
+ const h=await fixture(page,{holdBookingSdk:true,snapshotGrant:true});
  try{
   await expect(page.locator('#bookingDatePreviewStatus')).toBeVisible({timeout:4000});
   expect(h.sdkRequests).toHaveLength(0);
@@ -312,7 +330,7 @@ test('the third-party Storage SDK cannot delay booking dates and is only request
 
 
 test('AC-SNAPSHOT-DEFER: normal booking does not request standalone receipts and snapshot mode reads once on demand',async({page})=>{
-  const h=await fixture(page,{holdSnapshotHistory:true});
+  const h=await fixture(page,{holdSnapshotHistory:true,snapshotGrant:true});
   const reads=()=>h.requests.filter(x=>x.action==='user.booking.receipt.list');
   const host=page.locator('#bookingSnapshotHistory');
   const toggle=page.locator('#bookingAccessibleToggle');
@@ -351,6 +369,7 @@ test('AC-SNAPSHOT-LINK: explicit receipt notification requests and renders only 
   try {
     h.hold.release();
     await expect(page.locator('#bookingDayModal')).toBeVisible();
+    await expect(page.locator('#bookingAccessibleToggle')).toBeHidden();
     const host=page.locator('#bookingDayModal #bookingSnapshotHistory');
     await expect(host).toBeVisible();
     await expect(host.locator('details[data-receipt-id]')).toHaveCount(1);
