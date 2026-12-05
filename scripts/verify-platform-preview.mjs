@@ -153,7 +153,7 @@ export async function verifyPlatformPreview({
     await check(endpoint, { method: 'POST', redirect: 'error', headers: { Origin: origin, 'Content-Type': 'application/json' },
       // Match the handler's action-to-clientType contract before asserting missing-auth rejection.
       body: JSON.stringify({ action: new URL(endpoint).pathname.endsWith('/member-growth-api')
-        ? 'member.friend.list' : 'user.member.profile.save', clientType: 'member' }),
+        ? 'member.line.official-account' : 'user.member.profile.save', clientType: 'member' }),
     }, (response, body) => {
       let payload;
       try { payload = JSON.parse(body); } catch { throw new Error('member API authentication response must contain valid JSON'); }

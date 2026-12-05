@@ -88,9 +88,15 @@ test('canonical member APIs must pass preflight and reject missing LINE identity
     }
     // Growth validates its action allowlist before authentication. A profile
     // write cannot prove that the growth endpoint rejects missing identity.
-    if (String(url).endsWith('/member-growth-api') && options.method === 'POST'
-      && JSON.parse(options.body).action !== 'member.friend.list') {
-      return Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, { status: 403 });
+    if (String(url).endsWith('/member-growth-api') && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.action !== 'member.line.official-account' || body.clientType !== 'member') {
+        return Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, { status: 403 });
+      }
+      assert.deepEqual(body, { action: 'member.line.official-account', clientType: 'member' });
+      const headers = new Headers(options.headers);
+      assert.equal(headers.has('authorization'), false);
+      assert.equal(headers.has('apikey'), false);
     }
     return options.method === 'OPTIONS'
       ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': base, 'access-control-allow-methods': 'POST,OPTIONS', 'access-control-allow-headers': 'content-type,apikey', vary:'Origin' } })
@@ -99,6 +105,13 @@ test('canonical member APIs must pass preflight and reject missing LINE identity
   const result = await verifyPlatformPreview({ ...f.options, memberApis: endpoints, fetchImpl });
   assert.equal(result.passedChecks, previewPages.length + previewAssets.length + 3 + 6);
   assert.equal(calls.length, 6);
+  const growth = endpoints.find(url => url.endsWith('/member-growth-api'));
+  await assert.rejects(verifyPlatformPreview({ ...f.options, memberApis: endpoints,
+    fetchImpl: (url, options) => String(url) === growth && options.method === 'POST'
+      ? Response.json({ error: { code: 'CLIENT_ACTION_MISMATCH' } }, {
+        status: 403, headers: { 'access-control-allow-origin': base, 'cache-control': 'no-store' },
+      }) : fetchImpl(url, options),
+  }), /must reject without identity/);
   await assert.rejects(verifyPlatformPreview({ ...f.options, memberApis: endpoints,
     fetchImpl: (url, options) => endpoints.includes(String(url)) && options.method === 'OPTIONS'
       ? new Response(null,{status:204,headers:{'access-control-allow-origin':base}}) : fetchImpl(url,options),
