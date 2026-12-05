@@ -597,3 +597,16 @@
 @media (max-width: 360px) {
   #appointmentPanel .slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Allow zoom and text enlargement without making the whole page scroll sideways. */
+.app-shell { -webkit-text-size-adjust: auto; text-size-adjust: auto; }
+#bookingView :is(.topbar,.account-menu,.section-heading,.booking-day-footer) {
+ flex-wrap: wrap; min-inline-size: 0;
+}
+#bookingView :is(.topbar,.section-heading) > div { min-inline-size: 0; }
+#bookingView :is(h1,h2,h3,button,legend,.slot-unit,#memberName), #appointmentPanel :is(h2,button,legend) {
+ min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+#appointmentPanel :is(.booking-selection-modal-heading,.booking-selection-modal-footer) {
+ min-inline-size: 0; overflow-wrap: anywhere;
+}

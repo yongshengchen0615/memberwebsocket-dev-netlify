@@ -135,3 +135,11 @@ a { color: var(--theme-link); }
 .frontdesk-edit-review-people p { margin: .25rem 0 0; }
 
 .frontdesk-edit-add-person { border: 0; min-width: 0; margin: 0; padding: 0; }
+
+/* Columns with headings/actions may become separate rows for larger text. */
+body { font-size: 1rem; }
+.shared-header, .shared-status, .shared-card-heading { flex-wrap: wrap; }
+.shared-header > div, .shared-status > p { flex: 1 1 11em; }
+.shared-shell :is(h1,h2,h3,h4,button,.shared-badge,label,summary), .frontdesk-edit-dialog :is(h2,legend,button) {
+ min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere;
+}

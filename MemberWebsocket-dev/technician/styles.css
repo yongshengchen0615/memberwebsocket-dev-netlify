@@ -183,3 +183,14 @@ html[data-theme="dark"] :is(.vacation-row, .vacation-calendar button)[data-manag
 #applicationChatChoice { grid-template-columns: auto minmax(0, 1fr); align-items: start; padding-block: 6px; cursor: pointer; }
 #applicationChatConsent { min-height: 0; width: 20px; height: 20px; padding: 0; margin: 2px 0 0; }
 #applicationChatDraft { margin-block-start: 12px; }
+
+/* Keep all controls available when the device enlarges its text. */
+body { font-size: 1rem; }
+.portal-heading, .portal-status, .card-heading, .vacation-toolbar, .vacation-selection, .vacation-row { flex-wrap: wrap; }
+.technician-shell :is(h1,h2,h3,.application-badge,button,a,label) {
+ min-inline-size: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.portal-heading > div, .portal-status > p { flex: 1 1 11em; }
+.vacation-toolbar h3 { flex: 1 1 6em; }
+.form-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); }
+.early-booking-toggle input { flex: 0 0 20px; }

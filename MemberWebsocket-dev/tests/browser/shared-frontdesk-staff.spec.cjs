@@ -500,3 +500,27 @@ test('lost confirmation response does not block editing after the same booking i
  await expect(card.getByRole('button',{name:'修改預約',exact:true})).toBeEnabled();
  expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(1);
 });
+
+test('shared workbench keeps technician tabs and actions accessible with large text at 320px',async({page})=>{
+ const f=await setup(page,{width:320});
+ f.technicianWorkspace=true;
+ f.techRosters={
+  'shop-a':{business:'shop-a',storeName:'較長名稱的測試商家',technicians:[{technicianId:vacationTech,name:'專業足部保養技師 10 號',pendingCount:1}]},
+  'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[]},
+ };
+ f.bookings['shop-a'][0].technicianId=vacationTech;
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(page.getByText('甲客戶')).toBeVisible();
+ await page.evaluate(()=>document.documentElement.style.fontSize='200%');
+ const tech=page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/專業足部保養技師/});
+ const confirm=page.getByRole('button',{name:'確認預約',exact:true});
+ await expect(tech).toBeVisible();
+ expect(await confirm.evaluate(b=>{
+  const box=b.getBoundingClientRect();
+  return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth+1
+   &&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1;
+ })).toBe(true);
+ await confirm.click();
+ await expect(page.getByRole('dialog',{name:'確認預約',exact:true})).toBeVisible();
+ expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(0);
+});

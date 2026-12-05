@@ -255,3 +255,26 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   .merchant-operator-toolbar>button{white-space:nowrap}
 }
 @media(prefers-reduced-motion:reduce){.merchant-operator-person summary::after{transition:none}}
+
+/* Merchant card controls. Rows should grow with system text, not clip it. */
+#tenantList .tenant-card { min-inline-size: 0; overflow-wrap: anywhere; }
+#tenantList .tenant-card-actions {
+ display: grid; gap: .8rem; min-inline-size: 0;
+}
+.tenant-settings-actions, .tenant-lifecycle-actions {
+ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5em), 1fr));
+ gap: .55rem; min-inline-size: 0;
+}
+.tenant-lifecycle-actions {
+ border-block-start: 1px solid var(--platform-border-strong,#dbe2d8);
+ padding-block-start: .8rem;
+}
+#tenantList .tenant-card-actions button {
+ display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+ inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; min-block-size: 44px;
+ gap: .2em .45em; padding: .55em .7em;
+ line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+}
+#tenantList .tenant-card-actions .merchant-operator-danger {
+ border: 1px solid currentColor; background: transparent;
+}

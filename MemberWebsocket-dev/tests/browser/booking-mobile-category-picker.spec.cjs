@@ -154,3 +154,28 @@ test('AC-005 desktop Chromium: original full service list remains visible', asyn
   await expect(categories.nth(1).locator(':scope > .service-picker')).toBeVisible();
   await expect(page.locator('#servicePicker .service-add-button')).toHaveCount(24);
 });
+
+test('doubled text keeps the long service and confirmation controls readable and clickable',async({page})=>{
+ await mount(page,320);
+ const trigger=page.locator('#servicePicker .service-category-trigger').first();
+ const footer=page.locator('#submitBookingButton');
+ await page.evaluate(()=>{
+  document.querySelector('#appointmentPanel h2').textContent='修改這一次的預約項目與預約時間';
+  document.querySelector('#submitBookingButton').textContent='確認本次預約內容並送出';
+  for(const active of document.querySelectorAll('#appointmentPanel h2,#appointmentPanel legend,#appointmentPanel button')){
+   active.dataset.normalFont=getComputedStyle(active).fontSize;
+  }
+  for(const active of document.querySelectorAll('[data-normal-font]'))active.style.fontSize=(2*parseFloat(active.dataset.normalFont))+'px';
+  window.buttonClicked=false;
+  document.querySelector('#submitBookingButton').onclick=()=>{window.buttonClicked=true;};
+ });
+ await trigger.click();
+ await expect(trigger).toHaveAttribute('aria-expanded','true');
+ expect(await footer.evaluate(b=>{
+  const box=b.getBoundingClientRect();
+  return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth+1
+   &&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1;
+ })).toBe(true);
+ await footer.click();
+ expect(await page.evaluate(()=>window.buttonClicked)).toBe(true);
+});

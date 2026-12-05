@@ -631,16 +631,24 @@
       for (const [key,label] of Object.entries(state.features)) if (visibleFeatureKeys.includes(key) && tenant.features[key]) {const tag=document.createElement('span');tag.textContent=permissionLabel(key,label);featureList.append(tag);}
       if (!featureList.childNodes.length) featureList.textContent='尚未開放任何功能';
       const footer=document.createElement('footer');
+      footer.className='tenant-card-actions';
+      const actionGroup=(label,className)=>{
+        const group=document.createElement('div');group.className=className;
+        group.setAttribute('role','group');group.setAttribute('aria-label',label);
+        footer.append(group);return group;
+      };
+      const settings=actionGroup('商家設定','tenant-settings-actions');
+      const lifecycle=actionGroup('商家狀態與移除','tenant-lifecycle-actions');
       const managerButton=document.createElement('button');managerButton.type='button';managerButton.className='secondary merchant-operator-entry';
       managerButton.dataset.merchantOperatorOpen=tenant.id;
       managerButton.append(document.createTextNode('一般管理員審核與權限'));
       const pendingBadge=document.createElement('span');pendingBadge.className='merchant-operator-pending-badge';
       pendingBadge.dataset.merchantOperatorPending='';pendingBadge.hidden=true;managerButton.append(pendingBadge);
-      managerButton.addEventListener('click',()=>openMerchantOperatorReview(tenant));footer.append(managerButton);
-      const rootLineButton=document.createElement('button');rootLineButton.type='button';rootLineButton.className='secondary';rootLineButton.textContent='設定 LINE 登入與通知';rootLineButton.addEventListener('click',()=>openRootLineDialog(tenant));footer.append(rootLineButton);
-      const edit=document.createElement('button');edit.type='button';edit.textContent='調整開放功能';edit.addEventListener('click',()=>openGrantDialog(tenant));footer.append(edit);
+      managerButton.addEventListener('click',()=>openMerchantOperatorReview(tenant));settings.append(managerButton);
+      const rootLineButton=document.createElement('button');rootLineButton.type='button';rootLineButton.className='secondary';rootLineButton.textContent='設定 LINE 登入與通知';rootLineButton.addEventListener('click',()=>openRootLineDialog(tenant));settings.append(rootLineButton);
+      const edit=document.createElement('button');edit.type='button';edit.textContent='調整開放功能';edit.addEventListener('click',()=>openGrantDialog(tenant));settings.append(edit);
       const expiry=document.createElement('button');expiry.type='button';expiry.className='secondary';expiry.textContent='設定使用期限';
-      expiry.addEventListener('click',()=>openExpiryDialog(tenant));footer.append(expiry);
+      expiry.addEventListener('click',()=>openExpiryDialog(tenant));settings.append(expiry);
       const access=document.createElement('button');access.type='button';access.className='secondary';
       const suspended=tenant.status==='suspended';access.textContent=suspended?'復權':'停用商家';let pending=null,working=false;
       access.addEventListener('click',async()=>{
@@ -656,11 +664,11 @@
           if(error.uncertain){access.textContent='重試相同'+(suspended?'復權':'停用')+'操作';}
           else{pending=null;await refresh().catch(()=>{});}
         }finally{working=false;access.disabled=false;if(!pending)for(const button of footer.querySelectorAll('button'))button.disabled=false;}
-      });footer.append(access);
+      });lifecycle.append(access);
       if(!merchantEntry){
         const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
         remove.textContent='永久移除商家';remove.dataset.removeMerchant=tenant.id;
-        remove.addEventListener('click',()=>openMerchantRemoval(tenant));footer.append(remove);
+        remove.addEventListener('click',()=>openMerchantRemoval(tenant));lifecycle.append(remove);
       }
       const expiryInfo=document.createElement('div');expiryInfo.className='tenant-expiry-summary';
       renderExpirySummary(expiryInfo,tenant);

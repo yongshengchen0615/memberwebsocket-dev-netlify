@@ -42,3 +42,14 @@
 .frontdesk-page .frontdesk-participant p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .frontdesk-page .frontdesk-participant .frontdesk-note{margin-top:10px}
 @media(max-width:650px){.frontdesk-page .frontdesk-participant{padding:12px}}
+
+/* Preserve text and actions at increased system font sizes. */
+.frontdesk-page :is(.frontdesk-header,.frontdesk-toolbar,.frontdesk-card-heading,.frontdesk-conflict-heading) {
+ flex-wrap: wrap;
+}
+.frontdesk-page :is(.frontdesk-header-content,.frontdesk-toolbar-title) {
+ min-inline-size: 0; flex: 1 1 10em;
+}
+.frontdesk-page :is(h1,h2,h3,button,legend,.frontdesk-review-kind) {
+ min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere;
+}
