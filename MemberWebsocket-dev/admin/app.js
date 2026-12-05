@@ -166,8 +166,11 @@
     els.adminCalendarGrid.addEventListener('click', handleAdminCalendarGridClick);
     document.addEventListener('click', handleScopedCalendarClick);
     window.addEventListener('member-admin:booking-snapshot', handleOperationalBookingSnapshot);
-    window.addEventListener('member-admin:booking-calendar-opened', () => renderBookingOverviewCalendar({ reloadLeaves: true }));
-    window.addEventListener('member-admin:booking-calendar-closed', () => { primaryLeaveCalendarRequest = null; });
+    window.addEventListener('member-admin:booking-calendar-opened', () => {
+      renderBookingOverviewCalendar({ reloadLeaves: true });
+      void loadLegacyClosures();
+    });
+    window.addEventListener('member-admin:booking-calendar-closed', () => { primaryLeaveCalendarRequest = null; resetLegacyClosures(); });
     window.addEventListener('member-admin:technician-calendar-opened', () => renderTechnicianLeaveCalendar({ reloadLeaves: true }));
     window.addEventListener('booking-admin:technicians-revoke', () => {
       renderBookingOverviewCalendar();
@@ -175,6 +178,7 @@
     });
     window.addEventListener('member-admin:features-updated', () => {
       if (window.BusinessWorkspace?.allows('booking') === false) {
+        resetLegacyClosures();
         state.operationalBookings = [];
       }
       renderBookingOverviewCalendar();
@@ -2746,6 +2750,92 @@
     return button;
   }
 
+  let legacyClosureRows = [];
+  let legacyClosureRequest = 0;
+  let archivingLegacyClosure = false;
+
+  function activeLegacyClosures() {
+    return window.BusinessWorkspace?.allows('booking') === false ? [] : legacyClosureRows;
+  }
+
+  function resetLegacyClosures() {
+    legacyClosureRequest++;
+    legacyClosureRows = [];
+    const message = document.getElementById('calendarLegacyClosureStatus');
+    if (message) message.textContent = '';
+    renderLegacyClosures();
+  }
+
+  async function loadLegacyClosures() {
+    resetLegacyClosures();
+    const api = window.MemberAdminBookingLegacyClosures;
+    if (!api || !state.config?.business || window.BusinessWorkspace?.allows('booking') === false) return;
+    const serial = legacyClosureRequest;
+    const scope = legacyClosureScope();
+    try {
+      const result = await api.list(state.config.business);
+      if (serial !== legacyClosureRequest || scope !== legacyClosureScope() || window.BusinessWorkspace?.allows('booking') === false) return;
+      legacyClosureRows = Array.isArray(result?.closures) ? result.closures : [];
+      renderLegacyClosures();
+    } catch (_) { /* Older backend and non-owner sessions have no legacy tools. */ }
+  }
+
+  function renderLegacyClosures() {
+    const section = document.getElementById('calendarLegacyClosures');
+    if (!section) return;
+    const list = document.getElementById('calendarLegacyClosureList');
+    const rows = activeLegacyClosures();
+    const renderedScope = legacyClosureScope();
+    section.hidden = !rows.length;
+    list.replaceChildren(...rows.map(item => {
+      const row = document.createElement('li');
+      const period = item.endsOn && item.endsOn !== item.startsOn ? item.startsOn + ' 至 ' + item.endsOn : item.startsOn;
+      const label = (item.title || '休假') + ' · ' + period;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-button';
+      button.textContent = '解除限制';
+      button.setAttribute('aria-label', '解除限制：' + label);
+      button.disabled = archivingLegacyClosure || state.writeConfirmationRequired;
+      button.addEventListener('click', () => { if (legacyClosureScope() === renderedScope) void archiveLegacyClosure(item, label); });
+      row.append(document.createTextNode(label + ' '), button);
+      return row;
+    }));
+  }
+
+  function legacyClosureScope() {
+    return JSON.stringify([state.idToken, state.config?.business, window.BusinessContext?.slug, window.BusinessContext?.generation]);
+  }
+
+  async function archiveLegacyClosure(item, label) {
+    const message = document.getElementById('calendarLegacyClosureStatus');
+    if (archivingLegacyClosure || requireRefreshBeforeWrite(message) || !state.idToken
+        || !state.config || !activeLegacyClosures().some(row => row.calendarItemId === item.calendarItemId && row.updatedAt === item.updatedAt)) return;
+    if (!window.confirm('確定解除「' + label + '」的休假限制嗎？原紀錄將封存。')) return;
+    const scope = legacyClosureScope();
+    const serial = legacyClosureRequest;
+    const current = () => serial === legacyClosureRequest && legacyClosureScope() === scope && window.BusinessWorkspace?.allows('booking') !== false;
+    archivingLegacyClosure = true;
+    message.textContent = '正在解除休假限制…';
+    renderLegacyClosures();
+    try {
+      const result = await window.MemberAdminBookingLegacyClosures.archive(state.config.business, item.calendarItemId, item.updatedAt);
+      if (!current()) return;
+      if (result?.closure?.calendarItemId !== item.calendarItemId || result.closure.status !== 'archived') {
+        throw Object.assign(new Error('無法確認封存結果，請重新整理確認。'), { code: 'API_RESPONSE_UNCERTAIN' });
+      }
+      legacyClosureRows = legacyClosureRows.filter(row => row.calendarItemId !== item.calendarItemId);
+      message.textContent = '';
+      renderLegacyClosures();
+      await refreshAfterSuccessfulWrite('已解除休假限制並封存原紀錄。', message);
+    } catch (error) {
+      if (current()) handleActionError(error, message);
+    } finally {
+      archivingLegacyClosure = false;
+      if (current()) renderLegacyClosures();
+    }
+  }
+
   function renderAdminCalendar() {
     const month = currentAdminCalendarMonth();
     state.adminCalendarMonth = toAdminIsoDate(month);
@@ -3086,34 +3176,6 @@
       titleId: 'bookingOverviewCalendarMonthTitle', summaryId: 'bookingOverviewCalendarSummary', kind: 'booking',
       technicianLeaves: primaryLeaveCalendarRows(month, options.reloadLeaves === true)
     });
-    renderBookingStoreHolidays(month);
-  }
-
-  function renderBookingStoreHolidays(month) {
-    const list = document.getElementById('bookingStoreHolidayList');
-    if (!list) return;
-    const allowed = window.BusinessWorkspace?.allows('calendar') !== false;
-    list.closest('details').hidden = !allowed;
-    const starts = toAdminIsoDate(month);
-    const end = new Date(month);
-    end.setUTCMonth(end.getUTCMonth() + 1, 0);
-    const ends = toAdminIsoDate(end);
-    const rows = allowed ? state.calendarItems.filter(item => window.MemberAdminCalendarScopes.belongsToScope('holiday', item) &&
-      item.startsOn <= ends && (item.endsOn || item.startsOn) >= starts) : [];
-    const nodes = rows.map(item => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'text-button';
-      button.dataset.bookingCalendarHolidayId = String(item.calendarItemId);
-      button.textContent = (item.startsOn || '') + (item.endsOn && item.endsOn !== item.startsOn ? ' 至 ' + item.endsOn : '') + ' · ' + String(item.title || '休假日');
-      return button;
-    });
-    if (!nodes.length && allowed) {
-      const empty = document.createElement('p');
-      empty.textContent = '此月份沒有已設定的商家休假日。';
-      nodes.push(empty);
-    }
-    list.replaceChildren(...nodes);
   }
 
   function handleScopedCalendarClick(event) {
@@ -3139,13 +3201,6 @@
       els.eventTicketStartsOn.value = date;
       updateEventTicketDateRangeUI();
       openEditorModal('eventTicket', ticketDate);
-      return;
-    }
-    const holiday = target.closest('[data-booking-calendar-holiday-id]');
-    if (holiday) {
-      if (window.BusinessWorkspace?.allows('calendar') === false) return;
-      loadCalendarItemForm(String(holiday.dataset.bookingCalendarHolidayId || ''), false);
-      openEditorModal('calendar', holiday);
       return;
     }
     const booking = target.closest('[data-booking-calendar-id]');

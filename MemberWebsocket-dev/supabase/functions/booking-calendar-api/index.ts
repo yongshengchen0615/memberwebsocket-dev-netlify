@@ -323,18 +323,9 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
     p_start_date: startDate, p_end_date: endDate,
   });
   if (result.error || !Array.isArray(result.data?.leave))
-    throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "技師休假標記暫時無法載入。");
-  const technicianLeave = result.data.leave.flatMap((value: unknown) => {
-    if (!value || typeof value !== "object") return [];
-    const row = value as Json;
-    const displayName = safeTechnicianDisplayName(row.displayName);
-    const firstDay = safeLeaveDate(row.startDate);
-    const lastDay = safeLeaveDate(row.endDate);
-    if (!displayName || !firstDay || !lastDay || firstDay > lastDay ||
-        lastDay < startDate || firstDay > endDate) return [];
-    return [{ displayName, startDate: firstDay < startDate ? startDate : firstDay,
-      endDate: lastDay > endDate ? endDate : lastDay }];
-  });
+    throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "可預約技師名單暫時無法載入。");
+  // Keep the old response key empty for cached clients. Leave names and
+  // ranges remain internal; members receive bookable staff only.
   const bookableTechniciansByDate = Object.fromEntries(
     Object.entries(result.data.available || {}).flatMap(([date, names]) => {
       if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(names)) return [];
@@ -342,7 +333,7 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
       return safeNames.length ? [[date, safeNames]] : [];
     }),
   );
-  return { month, technicianLeave, bookableTechniciansByDate };
+  return { month, technicianLeave: [], bookableTechniciansByDate };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {

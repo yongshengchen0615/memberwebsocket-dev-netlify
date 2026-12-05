@@ -1,6 +1,6 @@
 import type { SupabaseClient } from './business-runtime.ts';
 import { assignBookingRoster, rosterShiftStarts, rosterOpeningCoverage } from './booking-roster-slot-plan.mjs';
-import { buildTechnicianAvailability } from './technician-availability.mjs';
+import { buildTechnicianAvailability, technicianPolicyMinutes } from './technician-availability.mjs';
 import { bookingTechnicianViolation } from './booking-technician-eligibility.mjs';
 import { clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from './booking-hours.ts';
 
@@ -16,7 +16,10 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   defaultInterval:number,ErrorType:SlotError,errorFromDb:(error:any)=>Error) {
   const ids=g.activeTechnicians.map((row:any)=>String(row.id));
   if (!ids.length) return [];
-  const padding=occupiedDatePaddingDays(slotBufferMinutes);
+  // We fetch schedules and occupancy in parallel. Always include the
+  // adjacent booking-date offsets that a technician's 120-minute buffer
+  // could reach across a civil/overnight boundary.
+  const padding=occupiedDatePaddingDays(120);
   const bounds={from:addDays(date,-padding),to:addDays(date,padding)};
   const [shiftResult,individual,legacy,phone]=await Promise.all([
     s.rpc("platform_technician_booking_availability",{p_technician_ids:ids,p_date:date}),
@@ -49,23 +52,35 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   // The stored merchant clock is independent of whether this request assigns the primary.
   const primaryClock=String(g.cfg.primary_technician_id||'');
   const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryClock||row.technicianId===primaryClock);
-  const openRanges=primaryClock?[]:rosterOpeningCoverage({schedules:source,vacations:shiftResult.data?.vacations},date);
+  const hasOpeningCoverage=rosterOpeningCoverage({schedules:source,vacations:shiftResult.data?.vacations},date);
+  const buffers=new Map<string,number>((shiftResult.data?.schedules||[]).map((row:any)=>[
+    String(row.technicianId),technicianPolicyMinutes(row.bookingBufferMinutes,slotBufferMinutes,120),
+  ]));
   const out:Record<string,unknown>[]=[];
   const midnight=localRange(date,0,1).start;
   for (const start of rosterShiftStarts(source,date,Number(g.cfg.slot_interval_minutes||defaultInterval))) {
     const cursor=(start-midnight)/60_000;
-    if (slotHasPassed(date,cursor)) continue;
+    if (slotHasPassed(date,cursor) || cursor+g.duration>=2880) continue;
     const groupRange={start,end:start+g.duration*60_000};
     if (primaryClock ? !shiftCalendar(primaryClock,groupRange)
-      : !openRanges.some(range=>range.start<=groupRange.start&&range.end>=groupRange.end)) continue;
-    if (phoneOccupied.some(range=>overlapsWithBookingBuffer(groupRange,range,slotBufferMinutes))) continue;
+      : !hasOpeningCoverage(groupRange)) continue;
+    const phoneBlockedByBuffer=new Map<number,boolean>();
+    const phoneBlocked=(buffer:number)=>{
+      if (!phoneBlockedByBuffer.has(buffer)) {
+        phoneBlockedByBuffer.set(buffer,phoneOccupied.some(occupied=>overlapsWithBookingBuffer(groupRange,occupied,buffer)));
+      }
+      return phoneBlockedByBuffer.get(buffer);
+    };
     const assigned=assignBookingRoster(g.staffParticipants,g.activeTechnicians,start,{
       primaryId:g.primaryId,requirePrimary:primaryRequired,
       eligible:(p:any,t:any)=>!bookingTechnicianViolation({...p,technicianId:t.id},t,p.services),
-      available:(id:string,range:{start:number;end:number})=>shiftCalendar(id,range)&&
-        !(occupiedByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(range,occupied,slotBufferMinutes))&&
-        !(parentsByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(
-          namedSingle===id ? groupRange : range,occupied,slotBufferMinutes)),
+      available:(id:string,range:{start:number;end:number})=>{
+        if (!shiftCalendar(id,range)) return false;
+        const gap=buffers.get(id) ?? slotBufferMinutes;
+        return !phoneBlocked(gap) &&
+          !(occupiedByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(range,occupied,gap)) &&
+          !(parentsByTech.get(id)||[]).some(occupied=>overlapsWithBookingBuffer(namedSingle===id ? groupRange : range,occupied,gap));
+      },
     });
     if (!assigned) continue;
     const finish=cursor+g.duration;

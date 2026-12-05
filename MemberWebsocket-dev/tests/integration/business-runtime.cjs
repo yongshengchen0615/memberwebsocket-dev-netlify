@@ -101,3 +101,41 @@ test('AC-018: newly provisioned merchant keeps independent visibility columns an
   assert.deepEqual(constraints,['calendar_items_visibility_policy_allowed','event_tickets_visibility_policy_allowed']);
  }finally{await h.db.close();}
 });
+
+test('booking owner can archive only current legacy holiday rows in their own merchant',async()=>{
+ const h=await require('./business-platform-fixture.cjs')();
+ try {
+  await h.db.exec(require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../supabase/migrations/20261205155500_archive_legacy_booking_closures.sql'),'utf8'));
+  const a=await h.approve('U'+'2'.repeat(32),'legacy-archive-a');
+  const b=await h.approve('U'+'3'.repeat(32),'legacy-archive-b');
+  const id='CAL-SHARED-LEGACY',updatedAt='2026-12-05T00:00:00Z';
+  const issuedAt=new Date(Date.now()+1000).toISOString();
+  for (const t of [a,b]) {
+   await h.db.query(`insert into ${t.runtime_schema}.calendar_items
+    (calendar_item_id,title,item_type,status,starts_on,ends_on,created_by,updated_by,updated_at)
+    values($1,'Legacy closure','holiday','active','2099-12-01','2099-12-03',$2,$2,$3),
+    ('CAL-EVENT','Event','event','active','2099-12-01','2099-12-03',$2,$2,$3),
+    ('CAL-PAST','Past closure','holiday','active','2020-01-01',null,$2,$2,$3)`,[id,t.owner_line_user_id,updatedAt]);
+  }
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','false') where id=$1",[a.id]);
+  const apply=(t,actor,version=null,item=null,tokenTime=issuedAt)=>h.db.query(
+    'select public.platform_booking_legacy_closures($1,$2,$3,$4,$5) result',[t.id,actor,tokenTime,item,version]);
+  const status=async(t)=>(await h.db.query(`select status from ${t.runtime_schema}.calendar_items where calendar_item_id=$1`,[id])).rows[0].status;
+  const grant=(await h.db.query("select has_function_privilege('anon','public.platform_booking_legacy_closures(uuid,text,timestamptz,text,timestamptz)','EXECUTE') allowed")).rows[0];
+  assert.equal(grant.allowed,false);
+  await assert.rejects(apply(a,b.owner_line_user_id),/LEGACY_CLOSURE_FORBIDDEN/);
+  assert.deepEqual((await apply(a,a.owner_line_user_id)).rows[0].result.map(row=>row.calendarItemId),[id]);
+  await assert.rejects(apply(a,a.owner_line_user_id,updatedAt,'CAL-EVENT'),/LEGACY_CLOSURE_CONFLICT/);
+  await assert.rejects(apply(a,a.owner_line_user_id,updatedAt,'CAL-PAST'),/LEGACY_CLOSURE_CONFLICT/);
+  await assert.rejects(apply(a,a.owner_line_user_id,'2025-12-05T00:00:00Z',id),/LEGACY_CLOSURE_CONFLICT/);
+  assert.equal(await status(a),'active');
+  await h.db.exec('set role service_role');
+  try {
+   assert.deepEqual((await apply(a,a.owner_line_user_id,updatedAt,id)).rows[0].result,{calendarItemId:id,status:'archived'});
+  } finally {await h.db.exec('reset role');}
+  assert.equal(await status(a),'archived');
+  assert.equal(await status(b),'active');
+  await h.db.query("update platform_private.tenants set access_revoked_before=$2 where id=$1",[a.id,issuedAt]);
+  await assert.rejects(apply(a,a.owner_line_user_id),/LEGACY_CLOSURE_FORBIDDEN/);
+ } finally {await h.db.close();}
+});

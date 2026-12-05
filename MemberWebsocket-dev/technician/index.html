@@ -9,10 +9,10 @@
  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
  <title>技師｜工作時間與休假</title>
  <link rel="stylesheet" href="../theme.css">
- <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1-vacation-calendar-20261204-3&admin-leave=20261205-1">
+ <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1-vacation-calendar-20261204-3&admin-leave=20261205-1-early-booking-20261205-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1" defer></script>
+ <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1-early-booking-20261205-1" defer></script>
 </head>
 <body>
  <main class="technician-shell">
@@ -50,6 +50,23 @@
     <div class="form-pair">
      <label for="workStartTime">開始時間<input id="workStartTime" name="workStartTime" type="time" required></label>
      <label for="workEndTime">結束時間<input id="workEndTime" name="workEndTime" type="time" required></label>
+    </div>
+    <div class="early-booking-field">
+     <label class="early-booking-toggle"><input id="earlyBookingEnabled" type="checkbox" aria-controls="earlyBookingMinutesRow">允許上班前預約</label>
+     <label id="earlyBookingMinutesRow" for="earlyBookingMinutes" hidden>可提前的分鐘數
+      <input id="earlyBookingMinutes" type="number" inputmode="numeric" min="1" max="180" step="1" placeholder="例如 30" aria-describedby="earlyBookingHelp">
+     </label>
+     <p id="earlyBookingHelp" class="help">例如 09:00 上班，提前 30 分鐘，最早可約 08:30。依店家時段間隔顯示，不提前到前一天；這個選項不改變下班時間。</p>
+    </div>
+    <div class="form-pair">
+     <label for="bookingBufferMinutes">預約緩衝時間（分鐘）
+      <input id="bookingBufferMinutes" name="bookingBufferMinutes" type="number" inputmode="numeric" min="0" max="120" step="1" placeholder="0" aria-describedby="bookingBufferHelp">
+      <small id="bookingBufferHelp" class="help">影響會員端可選時段，送出時會再確認，不延長服務；0 表示不保留額外時間。</small>
+     </label>
+     <label for="maxEndOverrunMinutes">最多超過結束工作時間（分鐘）
+      <input id="maxEndOverrunMinutes" name="maxEndOverrunMinutes" type="number" inputmode="numeric" min="0" max="180" step="1" placeholder="0" aria-describedby="maxEndOverrunHelp">
+      <small id="maxEndOverrunHelp" class="help">例如 19:00 下班，填 30 分鐘，服務最晚可於 19:30 完成。0 表示不得超過。</small>
+     </label>
     </div>
     <button type="submit">儲存工作時間</button>
    </form>

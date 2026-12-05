@@ -106,7 +106,10 @@ async function mockPortal(page, overrides = {}) {
     if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
     if (input.action === 'technician.schedule.save') {
-      fixture.schedule = { workStartTime: input.workStartTime, workEndTime: input.workEndTime };
+      fixture.schedule = { ...fixture.schedule, workStartTime: input.workStartTime, workEndTime: input.workEndTime };
+      for (const key of ['earlyBookingMinutes','bookingBufferMinutes','maxEndOverrunMinutes']) {
+        if (Object.hasOwn(input,key) && fixture.omittedScheduleField!==key) fixture.schedule[key]=input[key];
+      }
     } else if (input.action === 'technician.vacation.save') {
       expect(input.expectedVersion).toBe('a'.repeat(64));
       fixture.vacations = fixture.vacations.filter(vacation => !input.removeDates.includes(vacation.startDate));
@@ -177,6 +180,71 @@ test('AC-TECH-UI-002: approved own schedule supports overnight, rejects equal ti
   await expect(page.locator('#portalStatus')).toHaveText('已有預約與新工時衝突。');
   await expect(page.getByLabel('開始時間')).toHaveValue('20:00');
   expect(fixture.schedule.workStartTime).toBe('18:00');
+});
+
+test('independent booking buffer and overtime load, keep their draft through a leave save and reject invalid minutes', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
+  const fixture = await mockPortal(page);
+  fixture.application = { status: 'approved', linked: true, displayName: '測試技師' };
+  Object.assign(fixture.schedule,{bookingBufferMinutes:10,maxEndOverrunMinutes:15});
+  await page.goto(origin + '/technician/?business=shop-a');
+  const buffer=page.getByLabel('預約緩衝時間（分鐘）');
+  const overtime=page.getByLabel('最多超過結束工作時間（分鐘）');
+  const save=page.getByRole('button',{name:'儲存工作時間'});
+  const scheduleCalls=()=>fixture.requests.filter(input=>input.action==='technician.schedule.save');
+  await expect(buffer).toHaveValue('10');
+  await expect(overtime).toHaveValue('15');
+  await buffer.fill('121');
+  await save.click();
+  expect(scheduleCalls()).toHaveLength(0);
+  await buffer.fill('0');
+  await overtime.fill('181');
+  await save.click();
+  expect(scheduleCalls()).toHaveLength(0);
+  await overtime.fill('180');
+  await page.locator('[data-vacation-date="2026-12-05"]').click();
+  await page.getByRole('button',{name:'儲存休假日'}).click();
+  await expect(page.locator('#portalStatus')).toContainText('已儲存');
+  await expect(buffer).toHaveValue('0');
+  await expect(overtime).toHaveValue('180');
+  await save.click();
+  await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
+  expect(scheduleCalls()).toHaveLength(1);
+  expect(scheduleCalls()[0]).toMatchObject({bookingBufferMinutes:0,maxEndOverrunMinutes:180});
+  fixture.omittedScheduleField='bookingBufferMinutes';
+  await buffer.fill('20');
+  await save.click();
+  await expect(page.locator('#portalStatus')).toContainText('尚未讀回最新資料');
+  await expect(buffer).toHaveValue('20');
+  expect(fixture.schedule.bookingBufferMinutes).toBe(0);
+});
+
+test('the technician can enable a bounded early opening and turn it off without moving their scheduled hours', async ({page}) => {
+  const fixture = await mockPortal(page, {width:320});
+  fixture.application = {status:'approved', linked:true, displayName:'測試技師'};
+  fixture.schedule.earlyBookingMinutes=0;
+  await page.goto(origin + '/technician/?business=shop-a');
+  const enabled=page.getByRole('checkbox',{name:'允許上班前預約'});
+  const minutes=page.getByLabel('可提前的分鐘數');
+  const save=page.getByRole('button',{name:'儲存工作時間'});
+  const writes=()=>fixture.requests.filter(request=>request.action==='technician.schedule.save');
+  await expect(enabled).not.toBeChecked();
+  await expect(minutes).toBeHidden();
+  await enabled.check();
+  await minutes.fill('181');
+  await save.click();
+  expect(writes()).toHaveLength(0);
+  await minutes.fill('30');
+  await save.click();
+  await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
+  expect(writes()[0]).toMatchObject({earlyBookingMinutes:30,workStartTime:'09:00',workEndTime:'18:00'});
+  await expect(minutes).toHaveValue('30');
+  await enabled.uncheck();
+  await expect(minutes).toBeHidden();
+  await save.click();
+  await expect.poll(()=>writes().length).toBe(2);
+  expect(writes()[1]).toMatchObject({earlyBookingMinutes:0,workStartTime:'09:00',workEndTime:'18:00'});
+  await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
 });
 
 test('AC-TECH-UI-003: pick days across months and save once; conflict and uncertain write keep the draft safe', async ({ page }) => {

@@ -42,14 +42,16 @@ test('AC-004: bad buffer values fail closed at the scheduling boundary', () => {
   }
 });
 
-test('AC-005: admin settings and server contract require a separate persisted buffer', () => {
+test('AC-005: the technician setting owns the booking gap; former store settings are preserved', () => {
   const admin = read('admin/booking-panel-core.js');
   const api = read('supabase/functions/booking-admin-api/index.ts');
   const member = read('supabase/functions/booking-api/index.ts');
-  assert.match(admin, /id="bookingAdminSlotBufferMinutes" type="number" min="0" max="120" step="1" value="0"/);
-  assert.match(admin, /SETTINGS_INPUT_IDS.*bookingAdminSlotBufferMinutes/);
-  assert.match(admin, /slotBufferMinutes:.*|slotBufferMinutes,/);
-  assert.match(admin, /settings\.slotBufferMinutes \?\? 0/);
+  const technician = read('technician/index.html');
+  const roster = read('supabase/functions/_shared/booking-roster-slots.ts');
+  assert.doesNotMatch(admin, /id="bookingAdminSlotBufferMinutes"/);
+  assert.match(technician, /id="bookingBufferMinutes"[^>]*min="0" max="120" step="1"/);
+  assert.match(roster, /bookingBufferMinutes/);
+  assert.match(api, /const slotBufferMinutes = usesRoster \? null : body\.slotBufferMinutes/);
   assert.match(api, /slotBufferMinutes: Number\(row\?\.slot_buffer_minutes \?\? 0\)/);
   assert.match(api, /save_booking_shared_settings_v11/);
   assert.match(api, /p_slot_buffer_minutes: slotBufferMinutes/);
