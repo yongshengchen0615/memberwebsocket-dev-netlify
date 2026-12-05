@@ -84,6 +84,54 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeVisible();
   const manual=page.locator('.booking-admin-technician-row').filter({hasText:'QA primary'});
   await manual.locator('[data-booking-admin-action="edit-technician"]').click();
+  const editor=page.locator('#bookingAdminTechnicianModal');
+  const opener=page.locator('[data-booking-admin-action="edit-technician"]').first();
+  const name=editor.getByLabel('技師名稱');
+  const sort=editor.getByLabel('顯示排序');
+  const gender=editor.getByLabel('技師性別');
+  const close=editor.getByRole('button',{name:'關閉'});
+  const save=editor.getByRole('button',{name:'儲存修改'});
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(editor.locator('#bookingAdminTechnicianAvailability summary')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await name.fill(' ');
+  await save.click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請輸入技師名稱。');
+  await name.focus();
+  await name.fill('測試名稱');
+  await expect(name).toHaveValue('測試名稱');
+  await page.keyboard.press('Tab');
+  await expect(sort).toBeFocused();
+  await sort.fill('');
+  await save.click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('技師排序必須是 0–9999 的整數。');
+  await sort.fill('2');
+  await expect(sort).toHaveValue('2');
+  await gender.focus();
+  await expect(gender).toBeFocused();
+  await page.evaluate(()=>{
+    const vv=window.visualViewport;
+    Object.defineProperties(vv,{
+      offsetTop:{configurable:true,value:30},
+      height:{configurable:true,value:350},
+    });
+    vv.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(async()=>editor.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return [Math.round(rect.top),Math.round(rect.bottom)];
+  })).toEqual([30,380]);
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.evaluate(()=>{
+    delete window.visualViewport.height;
+    delete window.visualViewport.offsetTop;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await opener.click();
   const availability=page.locator('#bookingAdminTechnicianAvailability');
   await availability.locator('summary').click();
   await expect(availability.getByLabel('上班開始')).toHaveValue('09:00');
