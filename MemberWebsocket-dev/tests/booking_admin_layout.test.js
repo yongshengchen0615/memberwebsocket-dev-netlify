@@ -34,7 +34,7 @@ assert.match(core, /function actionButton\(label, className, handler\)/);
 assert.match(core, /function appendNote\(card, text, admin\)/);
 assert.match(core, /const PRIMARY_TAB_IDS = \['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'testModeTab'\]/);
 assert.match(core, /const PRIMARY_PANEL_IDS = \['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'testModePanel'\]/);
-assert.match(core, /const anchor = \[lineSettingsTab, testModeTab\]/);
+assert.match(core, /const anchor = \[technicianTab, lineSettingsTab, testModeTab\]/);
 assert.match(core, /nav\.insertBefore\(tab, anchor\)/);
 assert.doesNotMatch(core, /#booking/);
 assert.match(loader, /MemberAdminInitialPanel = 'booking'/);

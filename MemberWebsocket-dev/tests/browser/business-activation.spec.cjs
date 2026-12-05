@@ -46,6 +46,10 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await expect(manager.locator('#pendingMerchantList')).toContainText('等待商家審核');
   expect((await h.db.query('select count(*)::int n from platform_private.applications')).rows[0].n).toBe(1);
   await platform.reload();await platform.locator('#applicationList [data-review-decision="approved"]').click();
+  await expect(platform.locator('#v2ReviewFeatures [data-v2-feature]')).toHaveCount(7);
+  expect(await platform.locator('#v2ReviewFeatures [data-v2-feature]').evaluateAll(
+    nodes => nodes.map(node => node.dataset.v2Feature)
+  )).toEqual(['membership','points','events','calendar','booking','technician','frontdesk']);
   await platform.locator('[data-v2-feature="membership"]').check();await platform.locator('[data-v2-feature="points"]').check();await platform.locator('#confirmV2Review').click();await expect(platform.locator('#v2ReviewDialog')).not.toBeVisible();
   await expect(platform.locator('#tenantList')).toContainText('可立即使用');
   const row=(await h.db.query('select * from platform_private.tenants')).rows[0];expect(row.status).toBe('active');expect(row.credentials_configured).toBe(false);expect(row.features.technician).toBe(false);
@@ -60,7 +64,7 @@ test('BUSINESS_APPROVAL_ACTIVATES — real approval/SQL immediately opens grant-
   await expect(manager.locator('#bookingTab')).toHaveCount(1);
   expect(await manager.locator('#adminView .surface-nav > button[role="tab"]').evaluateAll(
     nodes => nodes.map(node => node.id)
-  )).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','lineSettingsTab','clientPageTitleTab','technicianTab']);
+  )).toEqual(['membersTab','cardsTab','eventsTab','calendarTab','bookingTab','technicianTab','lineSettingsTab','clientPageTitleTab']);
   await expect(manager.locator('#clientPageTitleTab')).toHaveCount(1);
   await expect(manager.locator('#membersTab')).toBeVisible();await expect(manager.locator('#cardsTab')).toBeVisible();await expect(manager.locator('#eventsTab')).toBeHidden();await expect(manager.locator('#bookingTab')).toBeHidden();
   await expect(manager.locator('#memberUsageTab')).toBeVisible();

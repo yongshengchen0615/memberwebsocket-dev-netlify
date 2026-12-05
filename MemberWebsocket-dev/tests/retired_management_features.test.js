@@ -17,7 +17,7 @@ test('AC-202: integration API no longer fetches audit timelines, but persists re
 });
 test('AC-203: legacy grants cannot re-enable retired testing and audit products via merchant UI',()=>{
  const app=read('platform/app.js');
- assert.match(app,/const visibleFeatureKeys=featureKeys\.filter/);
+ assert.match(app,/const visibleFeatureKeys=\['membership','points','events','calendar','booking','technician','frontdesk'\]/);
  assert.match(app,/visibleFeatureKeys\.includes\(key\) &&/);
  assert.match(app,/merchantPanel=feature==='shared'\|\|\(Object\.keys\(featureLiffNames\)\.includes\(feature\)/);
 });

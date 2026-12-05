@@ -8,7 +8,8 @@ const source=fs.readFileSync(path.join(__dirname,'../platform/app.js'),'utf8');
 const startPosition=source.lastIndexOf('  async function start() {');
 const endPosition=source.lastIndexOf('  void start();');
 assert.ok(startPosition>0&&endPosition>startPosition,'platform must retain a named async start function');
-const startExpression='('+source.slice(startPosition,endPosition).trim()+')';
+const featureSelection=source.split('\n').filter(line=>/^  const visibleFeature(?:Keys|Entries)=/.test(line)).join('\n');
+const startExpression=featureSelection+'\n('+source.slice(startPosition,endPosition).trim()+')';
 
 function entry({merchantEntry, inClient=false, returned=false, rejected=false, loggedIn=true, idToken='synthetic-line-id-token',version=1,business='',configuredLiff,globalLiffId='2010791619-testAdmin',platformLiffId='2012065297-testPlatform'}={}) {
   const calls=[];
