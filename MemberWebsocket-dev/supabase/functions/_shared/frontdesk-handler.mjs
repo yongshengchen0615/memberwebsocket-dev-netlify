@@ -4,11 +4,11 @@ import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
 import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
-const actions=new Map([['frontdesk.public','public'],['frontdesk.source.stores','source.stores'],['frontdesk.apply','apply'],['frontdesk.bootstrap','bootstrap'],['frontdesk.bookings','bookings'],['frontdesk.history','history'],['frontdesk.sync.status','sync.status'],['frontdesk.booking.update','booking.update'],['frontdesk.booking.edit.list','list'],['frontdesk.booking.edit.options','options'],['frontdesk.booking.edit.save','save'],['frontdesk.booking.reject-phone','booking.reject_phone'],['frontdesk.phone.catalog','phone.catalog'],['frontdesk.phone.slots','phone.slots'],['frontdesk.phone.create','phone.create'],['frontdesk.notifications.set','notifications.set']]);
+const actions=new Map([['frontdesk.public','public'],['frontdesk.source.stores','source.stores'],['frontdesk.apply','apply'],['frontdesk.bootstrap','bootstrap'],['frontdesk.bookings','bookings'],['frontdesk.history','history'],['frontdesk.sync.status','sync.status'],['frontdesk.booking.update','booking.update'],['frontdesk.booking.edit.list','list'],['frontdesk.booking.edit.options','options'],['frontdesk.booking.edit.slots','slots'],['frontdesk.booking.edit.save','save'],['frontdesk.booking.reject-phone','booking.reject_phone'],['frontdesk.phone.catalog','phone.catalog'],['frontdesk.phone.slots','phone.slots'],['frontdesk.phone.create','phone.create'],['frontdesk.notifications.set','notifications.set']]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const delegatedActions=new Set(['frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
- 'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.save']);
-const editActions=new Set(['frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.save']);
+ 'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
+const editActions=new Set(['frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
 const rejectionId=/^(?:technician_leave|unrecorded_phone_booking|custom_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
 export function frontdeskDatabaseError(error){
  const text=String(error?.message||'');

@@ -26,6 +26,7 @@ test.beforeAll(async () => {
     '/frontdesk-shared/': ['frontdesk-shared/index.html', 'text/html; charset=utf-8'],
     '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
+    '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
     '/theme.js': ['theme.js', 'application/javascript'],
     '/theme.css': ['theme.css', 'text/css'],
   };
@@ -107,6 +108,9 @@ async function setup(page, options = {}) {
         rejectionSettings: fixture.policies[input.business] || {},
       });
     }
+    if (input.action==='shared-frontdesk.booking.edit.options') return ok(fixture.editOptions);
+    if (input.action==='shared-frontdesk.booking.edit.slots') return ok(fixture.editSlots);
+    if (input.action==='shared-frontdesk.booking.edit.save') return ok({changed:true});
     if (input.action === 'shared-frontdesk.history')
       return store.canReject ? ok({items: fixture.history[input.business] || []})
         : fail(403, 'SHARED_FRONTDESK_STORE_FORBIDDEN');
@@ -382,4 +386,47 @@ test('AC-SHARED-STAFF-010: pending pages are loaded manually with a tenant-scope
   } finally {hold.released.resolve();}
   expect(reads().at(-1)).toEqual({action:'shared-frontdesk.bookings',business:'shop-b',idToken:token});
   await expect(list).not.toContainText('甲商家第二頁客戶');
+});
+
+test('shared editor keeps the original date and sends same-day time, people and new technician to the selected shop',async({page})=>{
+ const fixture=await setup(page,{width:320});
+ fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
+  updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
+  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆',type:'腳底'}],
+  participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
+ fixture.editSlots={bookingId:bookingA,bookingDate:'2026-12-05',slots:[
+  {startTime:'10:00',endTime:'11:00',available:false},{startTime:'14:00',endTime:'15:00',available:true}]};
+ page.on('dialog',dialog=>dialog.accept());
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'修改預約'});
+ await expect(editor).toContainText('原日期及預約狀態不變');
+ await expect(editor.locator('input[type="date"]')).toHaveCount(0);
+ await editor.getByRole('button',{name:'甲技師',exact:true}).click();
+ await editor.getByRole('button',{name:'增加預約人'}).click();
+ const second=editor.getByRole('group',{name:'第 2 位預約'});
+ await second.getByRole('button',{name:'女性',exact:true}).click();
+ await second.getByRole('button',{name:'腳底放鬆',exact:true}).click();
+ await editor.getByRole('button',{name:'查看可預約時段'}).click();
+ await expect(editor.getByRole('button',{name:'10:00 ～ 11:00'})).toHaveCount(0);
+ await editor.getByRole('button',{name:'14:00 ～ 15:00'}).click();
+ fixture.error={action:'shared-frontdesk.booking.edit.save',business:'shop-a',status:503,message:'結果不明，稍後重試。'};
+ await editor.getByRole('button',{name:'儲存修改'}).click();
+ await expect(editor.getByRole('button',{name:'重試相同操作'})).toBeEnabled();
+ await editor.getByRole('button',{name:'取消'}).click();
+ await expect(editor).toBeHidden();
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const restored=editor.getByRole('button',{name:'重試相同操作'});
+ await expect(restored).toBeEnabled();
+ await expect(editor.getByRole('button',{name:'增加預約人'})).toBeDisabled();
+ await restored.click();
+ await expect(editor).toBeHidden();
+ const writes=fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.save');
+ expect(writes).toHaveLength(2);
+ expect(writes[1]).toEqual(writes[0]);
+ const [sent]=writes;
+ expect(sent).toMatchObject({business:'shop-a',bookingId:bookingA,startTime:'14:00',
+  participants:[{position:1,technicianId:vacationTech},{position:2,technicianId:null,gender:'female'}]});
+ expect(sent.bookingDate).toBeUndefined();
 });

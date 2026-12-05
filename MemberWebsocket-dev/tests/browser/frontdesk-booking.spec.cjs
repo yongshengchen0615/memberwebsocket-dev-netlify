@@ -1435,18 +1435,20 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
   participants:[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]}]};
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
   "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
- page.on('dialog',d=>{expect(d.message()).toContain('儲存技師與服務項目');return d.accept();});
+ page.on('dialog',d=>{expect(d.message()).toContain('儲存這筆預約的修改');return d.accept();});
  await page.route('https://fixture.supabase.co/**',route=>{
   const p=route.request().postDataJSON();calls.push(p);let data;
   if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.source.stores')data={stores:[]};
   else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
   else if(p.action==='frontdesk.sync.status')data={revision:'1'};
   else if(p.action==='frontdesk.bookings')data={bookings:[]};
   else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
-  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,
+  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',maxPartySize:3,
    technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'}],
    services:[{id:'service-old',name:'腳底按摩',active:true},{id:'service-new',name:'身體指壓',active:true}],
    participants:[{position:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1,title:'腳底按摩'}]}]};
+  else if(p.action==='frontdesk.booking.edit.slots')data={bookingId:id,bookingDate:'2099-01-02',slots:[{startTime:'10:30',endTime:'11:30',available:true}]};
   else if(p.action==='frontdesk.booking.edit.save'){
    if(lose){lose=false;return route.abort('failed');}
    booking.participants=[{position:1,technician:'技師乙',services:[{title:'身體指壓',quantity:1}]}];
@@ -1466,12 +1468,18 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
   return a.bottom<=b.top+1&&b.bottom<=innerHeight&&d.width<=innerWidth&&fields.scrollWidth<=fields.clientWidth;
  })).toBe(true);
  if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/02-frontdesk.png'});
- await form.getByRole('combobox',{name:'預約技師'}).selectOption('tech-b');
- await form.getByRole('button',{name:'移除 腳底按摩'}).click();
- await form.getByRole('combobox',{name:'加入服務項目'}).selectOption('service-new');
- await form.getByRole('button',{name:'加入',exact:true}).click();
+ await expect(form.locator('input[type="date"]')).toHaveCount(0);
+ await form.getByRole('button',{name:'技師乙',exact:true}).click();
+ await form.getByRole('button',{name:'腳底按摩',exact:true}).click();
+ await form.getByRole('button',{name:'身體指壓',exact:true}).click();
+ await form.getByRole('button',{name:'增加預約人',exact:true}).click();
+ const extra=form.getByRole('group',{name:'第 2 位預約'});
+ await extra.getByRole('button',{name:'女性',exact:true}).click();
+ await extra.getByRole('button',{name:'腳底按摩',exact:true}).click();
+ await form.getByRole('button',{name:'查看可預約時段'}).click();
+ await form.getByRole('button',{name:'10:30 ～ 11:30'}).click();
  await form.getByRole('button',{name:'儲存修改'}).click();
- await expect(form.getByRole('combobox',{name:'預約技師'})).toBeDisabled();
+ await expect(form.getByRole('button',{name:'技師乙',exact:true})).toBeDisabled();
  await expect(form.getByRole('button',{name:'取消'})).toBeDisabled();
  await form.getByRole('button',{name:'重試相同操作'}).click();
  await expect(page.locator('#status')).toContainText('預約已修改');
@@ -1480,8 +1488,9 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  const writes=calls.filter(x=>x.action==='frontdesk.booking.edit.save');
  expect(writes).toHaveLength(2);
  expect(writes[1]).toEqual(writes[0]);
- expect(writes[0]).toMatchObject({bookingId:id,expectedUpdatedAt:version,
-  participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1}]}]});
+ expect(writes[0]).toMatchObject({bookingId:id,expectedUpdatedAt:version,startTime:'10:30',
+  participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1}]},{position:2,technicianId:null,gender:'female',items:[{serviceId:'service-old',quantity:1}]}]});
+ expect(writes[0].bookingDate).toBeUndefined();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 

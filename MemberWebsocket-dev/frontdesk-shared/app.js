@@ -589,21 +589,23 @@
       const options=await request('shared-frontdesk.booking.edit.options',{active,details:{bookingId:booking.id}});
       if(!isCurrent())return;
       if(options?.bookingId!==booking.id||!options.updatedAt||!options.participants?.length)throw Error('無法確認預約資料，請重新整理。');
-      heading.append(node('p','只更改技師和服務，原日期、開始時間及預約狀態不變。'));
+      heading.append(node('p','可調整人數、技師、服務及同日時間，原日期及預約狀態不變。'));
       close.remove();feedback.textContent='儲存後會通知相關人員。';
-      const {form,readers,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeSharedBookingEditor});
+      const {form,readSelection,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeSharedBookingEditor,
+       onSlotError:error=>{if(error.status===401||error.status===403){handleScopeError(error,active,feedback);return true;}return false;},
+       loadSlots:participants=>request('shared-frontdesk.booking.edit.slots',{active,details:{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,participants}})});
       const inputs=()=>form.querySelectorAll('fieldset');
-      const freeze=()=>{for(const input of inputs())input.disabled=true;save.textContent='重試相同操作';feedback.textContent='尚未確認儲存結果，請重試相同操作。';};
+      const freeze=()=>{for(const input of inputs())input.disabled=true;save.disabled=false;save.textContent='重試相同操作';feedback.textContent='尚未確認儲存結果，請重試相同操作。';};
       if(editAttempts.has(key))freeze();
       form.onsubmit=async event=>{
         event.preventDefault();
         if(!isCurrent()||state.saving)return;
         let body=editAttempts.get(key);
         if(!body){
-          const participants=readers.map(read=>read());
-          if(participants.some(person=>!person.items.length)){feedback.textContent='每位預約人都要保留至少一項服務。';return;}
-          if(!window.confirm('確定儲存技師與服務項目的修改，並通知相關人員？'))return;
-          body={bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),participants};
+          const selection=readSelection();
+          if(!selection){feedback.textContent='請選擇一個可預約時段。';return;}
+          if(!window.confirm('確定儲存這筆預約的修改，並通知相關人員？'))return;
+          body={bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),...selection};
           editAttempts.set(key,body);
         }
         state.saving=true;

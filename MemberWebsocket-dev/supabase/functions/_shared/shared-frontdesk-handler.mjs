@@ -18,7 +18,7 @@ const actionMap = new Map(Object.entries({
   'shared-frontdesk.public':'public','shared-frontdesk.bootstrap':'bootstrap','shared-frontdesk.apply':'apply',
   'shared-frontdesk.notifications.verify':'notifications.verify','shared-frontdesk.bookings':'bookings','shared-frontdesk.history':'history','shared-frontdesk.sync.status':'sync.status',
   'shared-frontdesk.booking.edit.list':'booking.edit.list','shared-frontdesk.booking.edit.options':'booking.edit.options',
-  'shared-frontdesk.booking.edit.save':'booking.edit.save',
+  'shared-frontdesk.booking.edit.slots':'booking.edit.slots','shared-frontdesk.booking.edit.save':'booking.edit.save',
   'shared-frontdesk.booking.update':'booking.update','shared-frontdesk.booking.reject-phone':'booking.reject_phone',
 }));
 const sharedErrors = new Map([

@@ -118,3 +118,20 @@ a { color: var(--theme-link); }
  .frontdesk-edit-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.55fr); }
  .frontdesk-edit-actions button { min-width: 0; }
 }
+
+.frontdesk-edit-people { display: grid; gap: .8rem; }
+.frontdesk-edit-choices { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .35rem; }
+.frontdesk-edit-choice { border: 1px solid var(--theme-border-strong,#bdc9c2); border-radius: .65rem; padding: .4rem .7rem; background: var(--theme-surface-raised,#fff); color: var(--theme-text,#172521); min-height: 44px; }
+.frontdesk-edit-choice[aria-pressed="true"] { border-color: #276553; background: #e0f2e8; color: #173d33; font-weight: 700; }
+.frontdesk-edit-option { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
+.frontdesk-edit-option select { width: auto; }
+
+.frontdesk-edit-participant-card { min-width: 0; border: 1px solid var(--theme-border-strong,#bdc9c2); border-radius: .85rem; background: var(--theme-surface-raised,#fff); }
+.frontdesk-edit-participant-card > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .65rem; padding: .75rem .85rem; cursor: pointer; }
+.frontdesk-edit-participant-card > summary span { margin-inline-start: auto; color: var(--theme-text-muted,#4c5c54); font-size: .85rem; }
+.frontdesk-edit-participant-card > fieldset { border: 0; border-top: 1px solid var(--theme-border,#dce5df); border-radius: 0; }
+.frontdesk-edit-review-people { display: grid; gap: .5rem; }
+.frontdesk-edit-review-people > div { border-top: 1px solid var(--theme-border,#dce5df); padding-top: .4rem; }
+.frontdesk-edit-review-people p { margin: .25rem 0 0; }
+
+.frontdesk-edit-add-person { border: 0; min-width: 0; margin: 0; padding: 0; }
