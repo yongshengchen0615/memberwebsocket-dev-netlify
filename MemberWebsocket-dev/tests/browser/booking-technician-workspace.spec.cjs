@@ -85,7 +85,10 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await page.locator('#bookingAdminTechniciansSubtab').click();
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeVisible();
   const manual=page.locator('.booking-admin-technician-row').filter({hasText:'QA primary'});
-  await manual.locator('[data-booking-admin-action="edit-technician"]').click();
+  const originalManualEdit=manual.locator('[data-booking-admin-action="edit-technician"]');
+  await originalManualEdit.scrollIntoViewIfNeeded();
+  const rosterScroll=await page.evaluate(()=>window.scrollY);
+  await originalManualEdit.click();
   const editor=page.locator('#bookingAdminTechnicianModal');
   const opener=page.locator('[data-booking-admin-action="edit-technician"]').first();
   const name=editor.getByLabel('技師名稱');
@@ -119,42 +122,48 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await save.click();
   await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請選擇技師性別。');
   await expect(gender).toBeFocused();
-  await page.evaluate(()=>{
+  // iPhone/LINE may pan the visible viewport while the keyboard animates,
+  // without resizing the document. Focusing the name must not rebuild or
+  // move the form based on those viewport events.
+  await name.click();
+  await expect(name).toBeFocused();
+  const documentTop=()=>editor.evaluate(el=>Math.round(window.scrollY+el.getBoundingClientRect().top));
+  const beforeKeyboardTop=await documentTop();
+  await page.evaluate(async()=>{
     const vv=window.visualViewport;
     Object.defineProperties(vv,{
-      offsetTop:{configurable:true,value:30},
-      height:{configurable:true,value:350},
+      offsetTop:{configurable:true,value:64},
+      height:{configurable:true,value:208},
     });
     vv.dispatchEvent(new Event('resize'));
+    vv.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   });
-  await expect.poll(async()=>editor.evaluate(el=>{
-    const rect=el.getBoundingClientRect();
-    return [Math.round(rect.top),Math.round(rect.bottom)];
-  })).toEqual([30,380]);
-  await expect(editor).toHaveClass(/technician-editor-keyboard-open/);
-  await expect(page.locator('html')).toHaveClass(/technician-editor-scroll-lock/);
-  await name.focus();
-  // A reduced and shifted software keyboard viewport must keep the actual
-  // focused name control inside the scroll body, independently of actions.
-  await page.evaluate(()=>{
-    document.querySelector('.booking-admin-technician-editor-scroll').scrollTop=500;
-    window.visualViewport.dispatchEvent(new Event('resize'));
-  });
-  await expect.poll(()=>name.evaluate(el=>{
-    const field=el.getBoundingClientRect();
-    const pane=el.closest('.booking-admin-technician-editor-scroll').getBoundingClientRect();
-    const footer=document.querySelector('.booking-admin-technician-editor-footer').getBoundingClientRect();
-    return field.top>=pane.top-1&&field.bottom<=pane.bottom+1&&pane.bottom<=footer.top+1&&footer.bottom<=380&&
-      parseFloat(getComputedStyle(el).fontSize)>=16;
-  })).toBe(true);
+  expect(await documentTop()).toBe(beforeKeyboardTop);
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('測試名稱');
+  await expect(page.locator('#app')).toBeHidden();
+  expect(await name.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  await page.setViewportSize({width:320,height:360});
+  await expect(name).toHaveValue('測試名稱');
+  await expect(name).toBeInViewport();
+  expect(await editor.evaluate(el=>({
+    position:getComputedStyle(el).position,
+    nestedOverflow:getComputedStyle(el.querySelector('.booking-admin-technician-editor-scroll')).overflowY,
+    overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth,
+  }))).toEqual({position:'static',nestedOverflow:'visible',overflow:false});
+  await save.scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport();
+  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeGreaterThan(0);
+  await page.setViewportSize({width:390,height:844});
   await page.keyboard.press('Escape');
   await expect(editor).toBeHidden();
-  await expect(page.locator('html')).not.toHaveClass(/technician-editor-scroll-lock/);
+  await expect(page.locator('#app')).toBeVisible();
   await expect(opener).toBeFocused();
+  await expect.poll(()=>page.evaluate(()=>Math.round(window.scrollY))).toBe(Math.round(rosterScroll));
   await page.evaluate(()=>{
     delete window.visualViewport.height;
     delete window.visualViewport.offsetTop;
-    window.visualViewport.dispatchEvent(new Event('resize'));
   });
   await opener.click();
   const availability=page.locator('#bookingAdminTechnicianAvailability');
