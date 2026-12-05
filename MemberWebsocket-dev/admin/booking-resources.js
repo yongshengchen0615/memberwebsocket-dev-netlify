@@ -20,6 +20,8 @@
     lifecycleAttempt: null,
     lifecycleBusy: false,
     stopAvailability: null,
+    stopTechnicianViewport: null,
+    technicianOpener: null,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -267,16 +269,32 @@
       for (const checkbox of document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]') || []) checkbox.checked = action === 'all';
       updateTechnicianServiceCount();
     });
-    document.getElementById(ids.technicianNew)?.addEventListener('click', openNewTechnicianModal);
-    document.getElementById(ids.technicianModalClose)?.addEventListener('click', closeTechnicianModal);
-    document.getElementById(ids.technicianModalCancel)?.addEventListener('click', closeTechnicianModal);
+    document.getElementById(ids.technicianNew)?.addEventListener('click', event => openNewTechnicianModal(event.currentTarget));
+    document.getElementById(ids.technicianModalClose)?.addEventListener('click', () => closeTechnicianModal());
+    document.getElementById(ids.technicianModalCancel)?.addEventListener('click', () => closeTechnicianModal());
     document.getElementById(ids.technicianActiveTab)?.addEventListener('click', () => setTechnicianTab('active'));
     document.getElementById(ids.technicianDisabledTab)?.addEventListener('click', () => setTechnicianTab('disabled'));
     document.getElementById(ids.technicianModal)?.addEventListener('click', (event) => {
       if (event.target === event.currentTarget && window.matchMedia('(max-width: 768px)').matches) closeTechnicianModal();
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !document.getElementById(ids.technicianModal)?.classList.contains('hidden')) closeTechnicianModal();
+      const modal = document.getElementById(ids.technicianModal);
+      if (!modal || modal.classList.contains('hidden') || event.defaultPrevented) return;
+      if (event.key === 'Escape') return closeTechnicianModal();
+      if (event.key !== 'Tab') return;
+      const controls = [...modal.querySelectorAll('button, input, select, textarea, summary, [tabindex]')]
+        .filter(node => {
+          const collapsed = node.closest('details:not([open])');
+          const summary = collapsed?.querySelector(':scope > summary');
+          if (collapsed && !summary?.contains(node)) return false;
+          return (node.tabIndex >= 0 || (node === summary && !node.hasAttribute('tabindex')))
+            && !node.matches(':disabled') && node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+        });
+      const edge = event.shiftKey ? controls[0] : controls.at(-1);
+      if (edge && (document.activeElement === edge || !modal.contains(document.activeElement))) {
+        event.preventDefault();
+        (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+      }
     });
     document.getElementById('bookingAdminResourceRefreshButton')?.addEventListener('click', () => refresh(true));
   }
@@ -452,12 +470,12 @@
     event.preventDefault();
     if (state.savingTechnician || state.lifecycleBusy) return;
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
-    const sortOrder = Number(document.getElementById(ids.technicianSortOrder)?.value);
+    const sortOrder = document.getElementById(ids.technicianSortOrder)?.valueAsNumber;
     const gender = String(document.getElementById(ids.technicianGender)?.value || 'unspecified');
     const allowedServiceIds = [...(document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]:checked') || [])].map((node) => node.value);
+    if (!name) return showTechnicianModalMessage('請輸入技師名稱。', 'error');
+    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。', 'error');
     if (Boolean(document.getElementById(ids.technicianActive)?.checked) && !allowedServiceIds.length) return showTechnicianModalMessage('公開技師前，請至少勾選一項可預約服務。', 'error');
-    if (!name) return showMessage('請輸入技師名稱。', 'error');
-    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showMessage('技師排序必須是 0–9999 的整數。', 'error');
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
@@ -485,9 +503,17 @@
       if (index >= 0) rows[index] = saved; else rows.push(saved);
       rows.sort(sortTechnicians);
       state.data.technicians = rows;
+      const activeElement = document.activeElement;
+      const restoreFocus = activeElement === document.body || document.getElementById(ids.technicianModal)?.contains(activeElement);
+      const opener = state.technicianOpener;
       renderPrimaryOptions();
-      renderTechnicians();
+      const updatedEditButton = renderTechnicians(technicianId ? saved.technicianId : null);
       closeTechnicianModal(true);
+      if (restoreFocus) {
+        const target = [updatedEditButton, opener, document.getElementById(ids.technicianNew)]
+          .find((element) => element?.isConnected && element.getClientRects().length);
+        target?.focus({preventScroll:true});
+      }
       const needsPrimary = state.data.settings?.requirePrimaryTechnician !== false && !state.data.settings?.primaryTechnicianId && rows.some((item) => item.isActive);
       showMessage(needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : '技師設定已儲存。', needsPrimary ? 'error' : 'success');
     } catch (error) {
@@ -501,7 +527,8 @@
     }
   }
 
-  function renderTechnicians() {
+  function renderTechnicians(focusTechnicianId = null) {
+    let focusButton = null;
     const list = document.getElementById(ids.technicianList);
     if (!list) return;
     const add=document.getElementById(ids.technicianNew);
@@ -561,7 +588,8 @@
       badge.className = `booking-admin-resource-status ${technician.isActive ? 'active' : 'inactive'}`;
       badge.textContent = technician.technicianId === primaryId ? '主要' : technician.isActive ? '公開' : '停用';
       edit.append(copy, badge);
-      edit.addEventListener('click', () => openEditTechnicianModal(technician));
+      if (technician.technicianId === focusTechnicianId) focusButton = edit;
+      edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
       row.append(edit);
 
       const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId || state.lifecycleBusy);
@@ -592,6 +620,7 @@
       }
       list.append(row);
     });
+    return focusButton;
   }
 
   function lifecycleManager() {
@@ -675,7 +704,7 @@
       window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
       if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
-      else document.getElementById(ids.technicianName)?.focus();
+      else document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
     } catch (error) {
       if (current()) message(error?.message || '目前無法確認操作結果，請再試。','error');
       if (current() && error?.code === 'PLATFORM_CONFLICT') {
@@ -789,7 +818,7 @@
     }
   }
 
-  function openEditTechnicianModal(technician) {
+  function openEditTechnicianModal(technician, opener) {
     const form = document.getElementById(ids.technicianForm);
     if (!form || !technician) return;
     form.reset();
@@ -803,11 +832,11 @@
     renderTechnicianServiceChoices(technician.allowedServiceIds);
     document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = '儲存修改';
-    showTechnicianModal();
+    showTechnicianModal(opener);
     configureAvailability(technician.technicianId);
   }
 
-  function openNewTechnicianModal() {
+  function openNewTechnicianModal(opener) {
     if(!bookingGranted())return;
     state.stopAvailability?.();
     const form = document.getElementById(ids.technicianForm);
@@ -822,7 +851,7 @@
     renderTechnicianServiceChoices([]);
     document.getElementById(ids.technicianTitle).textContent = merchantBooking()?'手動新增未綁 LINE 技師':'新增技師';
     document.getElementById(ids.technicianSave).textContent = '儲存技師';
-    showTechnicianModal();
+    showTechnicianModal(opener);
   }
 
   function renderLinkedTechnician() {
@@ -1104,11 +1133,48 @@
     };
   }
 
-  function showTechnicianModal() {
-    clearTechnicianModalMessage();
+  function trackTechnicianViewport(modal) {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const mobile = window.matchMedia('(max-width: 640px)');
+    let frame = 0;
+    const clear = () => {
+      modal.style.removeProperty('--technician-viewport-top');
+      modal.style.removeProperty('--technician-viewport-height');
+    };
+    const apply = () => {
+      frame = 0;
+      // Do not take control of the viewport when the user pinches to zoom.
+      if (!mobile.matches || viewport.scale !== 1 || viewport.height <= 0) return clear();
+      modal.style.setProperty('--technician-viewport-top', `${Math.max(0, viewport.offsetTop)}px`);
+      modal.style.setProperty('--technician-viewport-height', `${viewport.height}px`);
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(apply);
+    };
+    viewport.addEventListener('resize', schedule);
+    viewport.addEventListener('scroll', schedule);
+    apply();
+    state.stopTechnicianViewport = () => {
+      viewport.removeEventListener('resize', schedule);
+      viewport.removeEventListener('scroll', schedule);
+      if (frame) window.cancelAnimationFrame(frame);
+      clear();
+      state.stopTechnicianViewport = null;
+    };
+  }
+
+  function showTechnicianModal(opener) {
     const modal = document.getElementById(ids.technicianModal);
-    modal?.classList.remove('hidden');
-    window.requestAnimationFrame(() => document.getElementById(ids.technicianName)?.focus());
+    if (!modal) return;
+    clearTechnicianModalMessage();
+    state.technicianOpener = opener;
+    state.stopTechnicianViewport?.();
+    modal.classList.remove('hidden');
+    modal.querySelector('.booking-admin-technician-modal-card').scrollTop = 0;
+    trackTechnicianViewport(modal);
+    // Focus a non-editable control. Let tapping an input open the native keyboard.
+    document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
   }
 
   function clearRevokedTechnicianData() {
@@ -1132,9 +1198,15 @@
 
   function closeTechnicianModal(force = false) {
     if (!force && state.savingTechnician) return;
+    const modal = document.getElementById(ids.technicianModal);
+    const restoreFocus = !force && modal?.contains(document.activeElement);
+    const opener = state.technicianOpener;
+    state.technicianOpener = null;
     state.stopAvailability?.();
-    document.getElementById(ids.technicianModal)?.classList.add('hidden');
+    state.stopTechnicianViewport?.();
+    modal?.classList.add('hidden');
     clearTechnicianModalMessage();
+    if (restoreFocus && opener?.isConnected && opener.getClientRects().length) opener.focus({preventScroll:true});
   }
 
   function showTechnicianModalMessage(message, type) {

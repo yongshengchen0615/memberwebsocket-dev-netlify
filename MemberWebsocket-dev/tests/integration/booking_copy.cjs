@@ -214,8 +214,11 @@ test('technician editor retains draft choices when the catalog updates before an
     const choice = id => d.querySelector('#bookingAdminTechnicianServices input[value="' + id + '"]');
     broadcast([old]);
     d.getElementById('bookingAdminNewTechnicianButton').click();
-    assert.ok(await waitFor(() => d.activeElement.id === 'bookingAdminTechnicianName'));
-    d.activeElement.value = '編輯中的技師';
+    assert.ok(await waitFor(() => d.activeElement.id === 'bookingAdminTechnicianModalClose'));
+    const name = d.getElementById('bookingAdminTechnicianName');
+    name.focus();
+    assert.equal(d.activeElement, name);
+    name.value = '編輯中的技師';
     choice(old.serviceId).checked = true;
     choice(old.serviceId).focus();
     broadcast([old, newService, { serviceId: 'inactive', title: '已停用', isActive: false },
