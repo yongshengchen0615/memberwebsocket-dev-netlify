@@ -204,18 +204,28 @@
  async function openBookingEditor(booking,opener){
   if(!editor||busy||pending.size||editAttempt||!idToken)return;
   editor.replaceChildren();editor.opener=opener;
-  const title=node('h2','修改預約');title.id='frontdeskEditBookingTitle';
-  const feedback=node('p','正在載入可選項目…');feedback.setAttribute('role','status');
+  const title=node('h2','修改預約');title.id='frontdeskEditBookingTitle';title.tabIndex=-1;
+  const heading=node('header');heading.className='frontdesk-edit-heading';heading.append(title);
+  const date=String(booking.bookingDate||booking.startAt||'').slice(0,10);
+  const time=String(booking.startTime||String(booking.startAt||'').slice(11,16)).slice(0,5);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&/^\d{2}:\d{2}$/.test(time)){
+   const context=node('p',date.replaceAll('-','/')+' '+time);
+   context.className='frontdesk-edit-original-time';
+   heading.append(context);
+  }
+  const feedback=node('p','正在載入可選項目…');feedback.className='frontdesk-edit-feedback';feedback.setAttribute('role','status');
   const close=node('button','關閉');close.type='button';close.onclick=()=>closeBookingEditor();
-  editor.append(title,feedback,close);editor.showModal();
+  editor.append(heading,feedback,close);editor.showModal();
   const token=idToken, editVersion=++editEpoch;
   try{
    const options=await request('frontdesk.booking.edit.options',{bookingId:booking.id});
    if(!editor.open||token!==idToken||editVersion!==editEpoch)return;
    if(options?.bookingId!==booking.id||!options.updatedAt||!Array.isArray(options.participants)||!options.participants.length)
     throw Error('無法確認預約資料，請重新整理。');
-   close.remove();feedback.textContent='可修改技師與項目。原日期、開始時間及預約狀態不變。';
+   close.remove();feedback.textContent='儲存後會通知相關人員。';
+   const hint=node('p','只更改技師和服務，原日期、開始時間及預約狀態不變。');heading.append(hint);
    const form=node('form'), readers=[];
+   const fields=node('div');fields.className='frontdesk-edit-fields';
    const services=Array.isArray(options.services)?options.services:[];
    const serviceMap=new Map(services.map(item=>[item.id,item]));
    const option=(select,value,label)=>{const x=node('option',label);x.value=value;select.append(x);};
@@ -257,9 +267,11 @@
     add.onclick=()=>{if(catalog.value){addItem(catalog.value,1);catalog.value='';catalog.focus();}};
     readers.push(()=>({position:p.position,technicianId:tech.value||null,
      items:[...chosen].map(([serviceId,x])=>({serviceId,quantity:Number(x.quantity.value)}))}));
-    form.append(field);
+    fields.append(field);
    }
-   const controls=node('div');controls.className='frontdesk-edit-actions';controls.append(cancel,save);form.append(controls);
+   const controls=node('div');controls.className='frontdesk-edit-actions';controls.append(cancel,save);
+   const footer=node('footer');footer.className='frontdesk-edit-footer';footer.append(feedback,controls);
+   form.append(fields,footer);
    form.onsubmit=async event=>{
     event.preventDefault();
     if(busy||token!==idToken||editVersion!==editEpoch)return;
@@ -302,7 +314,7 @@
     }finally{save.dataset.frontdeskLockPrevious=save.dataset.frontdeskLockPrevious==='disabled'&&
      feedback.textContent.includes('重新整理後再修改')?'disabled':'enabled';lock(false);}
    };
-   editor.append(form);form.querySelector('select')?.focus();
+   editor.append(form);title.focus({preventScroll:true});
   }catch(error){
    if(!editor.open||editVersion!==editEpoch)return;
    if(error.denied){failure(error);return;}

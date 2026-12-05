@@ -110,3 +110,67 @@ html[data-workspace="merchant"]:not([data-theme]){
  .business-shared-unavailable{margin:18px 16px}
  .business-line-shared .business-shared-actions{margin:20px 16px;grid-template-columns:minmax(0,1fr)}
 }
+
+/* Technician application review: keep search and choices in the existing approval form. */
+.technician-review-service-picker {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0;
+  padding: .75rem;
+  border: 1px solid var(--theme-border-strong, #cbd6ce);
+  border-radius: .875rem;
+  background: var(--theme-surface-muted, #edf1ed);
+}
+.technician-review-service-picker legend {
+  padding-inline: .375rem;
+  color: var(--theme-text, #18241f);
+  font-weight: 700;
+}
+.technician-review-service-picker [hidden] { display: none !important; }
+.technician-review-service-total,
+.technician-review-service-empty {
+  margin: 0;
+  color: var(--theme-text-muted, #4e5d54);
+  font-size: .875rem;
+}
+.technician-review-service-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  align-items: end;
+  margin-block: .625rem;
+}
+.technician-review-service-tools input[type="search"] { min-inline-size: 0; font-size: 1rem; }
+.technician-review-service-tools .button { min-block-size: 44px; }
+.technician-review-service-tools [aria-pressed="true"] {
+  border-color: var(--theme-positive-text, #276947);
+  background: var(--theme-positive-soft, #e7f2eb);
+  color: var(--theme-positive-text, #276947);
+}
+.technician-review-service-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  margin-block-start: .625rem;
+}
+.business-line-settings .technician-review-service-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .625rem;
+  min-block-size: 48px;
+  padding: .5rem .625rem;
+  border: 1px solid var(--theme-border-strong, #cbd6ce);
+  border-radius: .625rem;
+  background: var(--theme-surface-raised, #fff);
+  color: var(--theme-text, #18241f);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.technician-review-service-choice:focus-within {
+  outline: 2px solid var(--theme-accent, #b14f39);
+  outline-offset: 2px;
+}
+@media (max-width: 659px) {
+  .technician-review-service-list { grid-template-columns: minmax(0, 1fr); }
+}

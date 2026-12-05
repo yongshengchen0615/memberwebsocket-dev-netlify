@@ -589,3 +589,11 @@
     min-height: 46px;
   }
 }
+
+@media (max-width: 540px) {
+  #appointmentPanel .slot-button { padding: 6px 4px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+  #appointmentPanel .slot-button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
+}
+@media (max-width: 360px) {
+  #appointmentPanel .slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

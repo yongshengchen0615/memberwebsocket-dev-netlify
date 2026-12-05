@@ -36,6 +36,7 @@ test('admin removes the obsolete global switch and snapshot remains a separate f
   assert.doesNotMatch(core, /bookingAdminTicketBookingRequired|handleTicketBookingPolicyNavigation|ticketBookingRequired:/);
   assert.doesNotMatch(html, /data-open-ticket-booking-policy/);
   assert.match(html, /未指定項目可直接使用。快照模式維持原規則/);
-  assert.match(core, /snapshotLocationRequired: els\.bookingAdminSnapshotLocationRequired\.checked/);
+  assert.match(core, /snapshotAllowed \? els\.bookingAdminSnapshotLocationRequired\.checked\s*: state\.booking\.settings\?\.snapshotLocationRequired === true/);
+  assert.match(core, /snapshotLocationRequired,\s*snapshotLocations,/);
   assert.match(read('supabase/functions/booking-receipt-api/index.ts'), /data=\{\.\.\.catalog,ticketBookingRequired:false\}/);
 });

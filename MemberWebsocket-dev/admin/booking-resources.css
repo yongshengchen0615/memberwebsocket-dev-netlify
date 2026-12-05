@@ -704,3 +704,16 @@
   border-style: dashed;
   text-decoration: line-through;
 }
+
+@media (max-width: 640px) {
+  #bookingAdminTechnicianModal .booking-admin-technician-section-heading { align-items: flex-start; flex-wrap: wrap; }
+  #bookingAdminTechnicianModal .booking-admin-technician-service-quick-actions button { min-height: 44px; }
+  #bookingAdminTechnicianModal .booking-admin-technician-modal-actions {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.45fr);
+  }
+}
+@media (max-width: 390px) {
+  #bookingAdminTechnicianModal .booking-admin-technician-identity-fields { grid-template-columns: minmax(0,1fr); }
+  #bookingAdminTechnicianModal .booking-admin-technician-section,
+  #bookingAdminTechnicianModal .booking-admin-technician-services { padding-inline: 12px; }
+}

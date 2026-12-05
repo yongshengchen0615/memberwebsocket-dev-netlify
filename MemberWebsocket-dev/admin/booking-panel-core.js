@@ -43,6 +43,7 @@
     messagesDraftVersion: '',
     messagesSaving: false,
   };
+  const snapshotModeAllowed=()=>['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
@@ -89,7 +90,7 @@
       <section class="booking-admin-stats" aria-label="預約概況">
         <div><span>預約項目</span><strong id="bookingAdminServiceCount">0</strong><small>目前可管理項目</small></div>
         <div><span>一般待確認</span><strong id="bookingAdminPendingCount">0</strong><small>會員正常預約流程</small></div>
-        <div><span>快照待審核</span><strong id="bookingAdminAccessiblePendingCount">0</strong><small>收據補登審核</small></div>
+        <div id="bookingAdminAccessibleStat"><span>快照待審核</span><strong id="bookingAdminAccessiblePendingCount">0</strong><small>收據補登審核</small></div>
         <div><span>已確認</span><strong id="bookingAdminConfirmedCount">0</strong><small>已確認的一般預約</small></div>
       </section>
 
@@ -168,7 +169,7 @@
                 </label>
               </section>
 
-              <section class="booking-admin-settings-block booking-admin-settings-rule" aria-labelledby="bookingAdminSnapshotHeading">
+              <section id="bookingAdminSnapshotSettings" class="booking-admin-settings-block booking-admin-settings-rule" aria-labelledby="bookingAdminSnapshotHeading">
                 <div class="booking-admin-settings-block-heading"><h4 id="bookingAdminSnapshotHeading">快照模式</h4></div>
                 <label class="booking-admin-toggle"><input id="bookingAdminSnapshotLocationRequired" type="checkbox"><span><strong>快照前必須取得定位</strong><small>啟用後，會員拍攝及送出快照前必須位於下方任一指定地點的範圍內；請先新增至少一個地點。一般預約與票券的獨立定位規則不受影響。</small></span></label><div id="bookingAdminSnapshotLocationControls" class="coupon-location-controls hidden"><div class="coupon-map-search"><label for="bookingAdminSnapshotAddressSearch">地址搜尋</label><div><input id="bookingAdminSnapshotAddressSearch" type="search" maxlength="240" autocomplete="street-address" placeholder="輸入地址或地標，例如：台南火車站"><button id="bookingAdminSnapshotAddressSearchButton" type="button" class="button button-outline">搜尋地址</button><button id="bookingAdminSnapshotUseCurrentLocationButton" type="button" class="button button-outline">使用目前 GPS 選點</button></div><div id="bookingAdminSnapshotAddressResults" class="coupon-map-results" aria-live="polite"></div></div><div id="bookingAdminSnapshotLocationMap" class="coupon-location-map" role="region" aria-label="使用地點地圖，點選可選擇候選位置"></div><p id="bookingAdminSnapshotMapStatus" class="field-help" aria-live="polite">先用地址搜尋、目前 GPS 或地圖點選位置；找不到精確地址時會自動顯示附近／近似候選，再確認地點與半徑範圍後新增。</p><section id="bookingAdminSnapshotLocationDraft" class="coupon-location-draft hidden" aria-label="待確認使用地點"><div class="coupon-location-draft-heading"><div><strong>待確認位置</strong><small>地圖圓圈即快照半徑範圍，可拖曳地圖標記微調位置。</small></div><span>尚未加入</span></div><div class="coupon-location-draft-fields"><label>地點名稱<input id="bookingAdminSnapshotLocationDraftName" type="text" maxlength="100" placeholder="例如：台南門市"></label><label>快照半徑（公尺）<input id="bookingAdminSnapshotLocationDraftRadius" type="number" min="50" max="2000" step="10" value="100"></label></div><div class="coupon-location-draft-actions"><button id="clearBookingAdminSnapshotLocationDraftButton" class="button button-outline" type="button">取消選點</button><button id="addBookingAdminSnapshotLocationButton" class="button button-dark" type="button">＋ 新增地點</button></div></section><div class="coupon-location-heading"><strong>允許快照地點</strong><span id="bookingAdminSnapshotLocationCount">0 / 20 個使用地點</span></div><div id="bookingAdminSnapshotLocationRows" class="coupon-location-rows"></div><p class="field-help">符合任一地點的快照半徑即可使用。座標只在背景保存供快照判斷，不在管理介面顯示。地圖與地址搜尋資料由 OpenStreetMap 提供。</p></div>
               </section>
@@ -314,7 +315,7 @@
         </section>
         <section id="bookingAdminQueuePanel" class="booking-admin-card booking-admin-operations-panel hidden" role="tabpanel" aria-labelledby="bookingAdminQueueSubtab">
           <div class="booking-admin-section-heading booking-admin-operations-heading">
-            <div><p class="kicker">Booking operations</p><h3>預約處理</h3><p>一般預約與快照收據採不同審核流程，請先選擇要處理的工作類型。</p></div>
+            <div><p class="kicker">Booking operations</p><h3>預約處理</h3><p id="bookingAdminSnapshotModeHint">一般預約與快照收據採不同審核流程，請先選擇要處理的工作類型。</p></div>
           </div>
           <nav class="booking-admin-queue-modes" role="tablist" aria-label="預約處理模式">
             <button id="bookingAdminStandardMode" class="booking-admin-queue-mode active" type="button" role="tab" aria-selected="true" aria-controls="bookingAdminStandardQueueView">
@@ -401,6 +402,7 @@
 
     cacheElements();
     bindEvents();
+    syncSnapshotModeAvailability();
     setSubtab(state.subtab);
     if (els.bookingAdminTechniciansSubtab) setTechnicianSubtab(state.technicianSubtab);
     if (els.technicianPanel) {
@@ -506,8 +508,30 @@
     window.addEventListener('admin:accessible-receipts-updated', handleAccessibleReceiptsUpdated);
   }
 
+  function syncSnapshotModeAvailability() {
+    const allowed=snapshotModeAllowed();
+    const active=document.activeElement;
+    const focusedSnapshot=active===els.bookingAdminAccessibleMode || document.getElementById('accessibleAdminQueue')?.contains(active);
+    for (const id of ['bookingAdminSnapshotSettings','bookingAdminAccessibleStat','bookingAdminAccessibleMode','bookingAdminSnapshotModeHint']) {
+      const node=document.getElementById(id);
+      if (!node) continue;
+      node.hidden=!allowed;
+      node.classList.toggle('hidden',!allowed);
+    }
+    if (els.bookingAdminAccessibleMode) els.bookingAdminAccessibleMode.disabled=!allowed;
+    if (!allowed && state.queueMode==='accessible') {
+      for(const id of ['accessibleAdminModal','accessibleAdminRecordModal']){
+        const modal=document.getElementById(id);
+        if(modal&&!modal.classList.contains('hidden'))modal.dispatchEvent(new CustomEvent('business-access-revoked',{bubbles:true}));
+      }
+      setQueueMode('standard');
+      if(focusedSnapshot)els.bookingAdminStandardMode?.focus();
+    }
+    if (els.bookingTab && els.bookingAdminPendingCount) renderBookingPendingBadge(state.unreadCount,state.pendingCount);
+    updateSettingsDraft();
+  }
   function setQueueMode(mode) {
-    state.queueMode = mode === 'accessible' ? 'accessible' : 'standard';
+    state.queueMode = mode === 'accessible' && snapshotModeAllowed() ? 'accessible' : 'standard';
     const standard = state.queueMode === 'standard';
     els.bookingAdminStandardMode?.classList.toggle('active', standard);
     els.bookingAdminStandardMode?.setAttribute('aria-selected', String(standard));
@@ -601,11 +625,12 @@
   function renderBookingPendingBadge(unreadCount, pendingCount, accessiblePendingCount = state.accessiblePendingCount) {
     const unread = Math.max(0, Number(unreadCount || 0));
     const pending = Math.max(0, Number(pendingCount || 0));
-    const accessiblePending = Math.max(0, Number(accessiblePendingCount || 0));
+    const receivedAccessiblePending = Math.max(0, Number(accessiblePendingCount || 0));
+    const accessiblePending = snapshotModeAllowed() ? receivedAccessiblePending : 0;
     const totalActionable = pending + accessiblePending;
     state.unreadCount = unread;
     state.pendingCount = pending;
-    state.accessiblePendingCount = accessiblePending;
+    state.accessiblePendingCount = receivedAccessiblePending;
     els.bookingAdminPendingCount.textContent = String(pending);
     if (els.bookingAdminAccessiblePendingCount) els.bookingAdminAccessiblePendingCount.textContent = String(accessiblePending);
     if (els.bookingAdminStandardModeCount) els.bookingAdminStandardModeCount.textContent = String(pending);
@@ -978,17 +1003,21 @@
 
   function renderAll() { renderSettings(); renderTypes(); renderServices(); renderStats(); renderBookings(); }
   function currentSettingsSignature() {
-    return JSON.stringify({
+    return {
       fields: SETTINGS_INPUT_IDS.map((id) => {
         const input = els[id];
         return input?.type === 'checkbox' ? Boolean(input.checked) : String(input?.value || '');
       }),
       locations: window.TicketLocationEditors?.snapshot?.get?.() || [],
-    });
+    };
+  }
+  function compareSettingsSignature(signature) {
+    return JSON.stringify(snapshotModeAllowed() ? signature : signature.fields.filter((_,index)=>
+      SETTINGS_INPUT_IDS[index]!=='bookingAdminSnapshotLocationRequired'));
   }
   function updateSettingsDraft() {
     if (state.settingsBaseline === null || !els.bookingAdminDraftStatus) return;
-    state.settingsDirty = currentSettingsSignature() !== state.settingsBaseline;
+    state.settingsDirty = compareSettingsSignature(currentSettingsSignature()) !== compareSettingsSignature(state.settingsBaseline);
     els.bookingAdminDiscardSettingsButton.disabled = state.busy || !state.settingsDirty;
     if (!state.busy) {
       const serverVersion = String(state.booking.settings?.updatedAt || '');
@@ -1472,8 +1501,14 @@
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
-    const snapshotLocations = window.TicketLocationEditors?.snapshot?.get() || [];
-    if (els.bookingAdminSnapshotLocationRequired.checked && !snapshotLocations.length) return showMessage(els.bookingAdminSettingsMessage, '請先新增至少一個快照允許地點，才能啟用定位限制。', 'error');
+    const snapshotAllowed = snapshotModeAllowed();
+    // Unrelated settings saves must round-trip the stored snapshot policy, not
+    // a hidden editor, while these feature grants are disabled.
+    const snapshotLocationRequired = snapshotAllowed ? els.bookingAdminSnapshotLocationRequired.checked
+      : state.booking.settings?.snapshotLocationRequired === true;
+    const snapshotLocations = snapshotAllowed ? (window.TicketLocationEditors?.snapshot?.get() || [])
+      : (state.booking.settings?.snapshotLocations || []);
+    if (snapshotLocationRequired && !snapshotLocations.length) return showMessage(els.bookingAdminSettingsMessage, '請先新增至少一個快照允許地點，才能啟用定位限制。', 'error');
     state.busy = true; const finishPending = window.AdminBookingUX?.begin?.(); clearMessage(els.bookingAdminSettingsMessage);
     const previousDisabled = new Map([...els.bookingAdminSettingsForm.querySelectorAll('input,select,textarea,button')].map((control) => [control, control.disabled]));
     for (const control of previousDisabled.keys()) control.disabled = true;
@@ -1493,7 +1528,7 @@
         maxAdvanceDays,
         phoneBookingNumber,
         storeServiceMinutes,
-        snapshotLocationRequired: els.bookingAdminSnapshotLocationRequired.checked,
+        snapshotLocationRequired,
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
@@ -1523,6 +1558,7 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    syncSnapshotModeAvailability();
     if (window.BusinessWorkspace?.allows('booking') === false) clearCatalogPriceRefresh();
     if (technicianPanelVisible() && window.BusinessWorkspace?.allows('booking') !== false) void refreshTechnicianCatalog();
     const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;

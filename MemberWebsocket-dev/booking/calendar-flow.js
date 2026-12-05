@@ -297,11 +297,12 @@
     button.type = 'button';
     button.className = 'calendar-day booking-date-item';
     button.dataset.date = date;
-    const month = Number(date.slice(5,7));
-    const day = Number(date.slice(8,10));
+    const [year, month, day] = date.split('-').map(Number);
+    // The service supplies a Taiwan calendar date, not a device-local instant.
+    const weekday = '日一二三四五六'[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
     const label = document.createElement('strong');
     label.className = 'booking-date-label';
-    label.textContent = `${month}/${day}`;
+    label.textContent = `${month}/${day}(${weekday})`;
     button.append(label);
     const intervals = memberIntervals(date);
     if (date === state.today) button.classList.add('today');
@@ -321,7 +322,7 @@
       button.append(list);
     }
     const times = intervals.length ? `，我的預約時間：${intervals.map(item => `${item.startTime} 至 ${item.endTime}`).join('、')}` : '';
-    button.dataset.dateLabel = `${formatDate(date)}${times}`;
+    button.dataset.dateLabel = `${formatDate(date)}，星期${weekday}${times}`;
     updateTechnicianBadges(button);
     button.addEventListener('click', () => openDayModal(date, button));
     return button;

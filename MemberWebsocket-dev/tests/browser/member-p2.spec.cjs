@@ -3,17 +3,29 @@ const root=path.resolve(__dirname,'../..');let server,base;const fixtures=new Ma
 test.beforeAll(async()=>{
  server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/functions/v1/platform-api'&&req.method==='POST'){
+   let raw='';req.on('data',chunk=>{raw+=chunk;});req.on('end',()=>{
+    const request=JSON.parse(raw);
+    const scoped=request.action==='platform.business.public'&&request.feature==='booking'&&
+      ['fixture-tour-benefits','fixture-tour-no-benefits'].includes(request.business);
+    if(!scoped){res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:false}));return;}
+    const points=request.business==='fixture-tour-benefits';
+    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,data:{
+      business:request.business,name:'QA 預約商家',features:{booking:true,membership:true,points,events:false,calendar:false},line:{}
+    }}));
+   });return;
+  }
   if(['/member/','/points/','/event/','/calendar/','/booking/'].includes(url.pathname)){
    const surface=url.pathname.slice(1,-1);let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
-   const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabasePublishableKey:'fixture'};
+   const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabaseFunctionUrl:location.origin+'/functions/v1/api',supabasePublishableKey:'fixture'};
     async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';return {status:'pending'};}
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};${surface==='booking'?'window.BookingSystem={getSession:()=>({config,idToken:"fixture"})};window.fetch=async(u,o)=>({ok:true,json:async()=>({ok:true,data:await request(null,null,null,JSON.parse(o.body).action,JSON.parse(o.body))})});':''}
-    window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
+    window.addEventListener('DOMContentLoaded',()=>setTimeout(async()=>{if('${surface}'==='booking')await BusinessContext.configure(config);document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
     const grid=document.getElementById('calendarGrid');if(grid)grid.innerHTML='<button type="button">預約日期</button>';
     const events=document.getElementById('eventList');if(events)events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
-   fixtures.set(surface,fixture);html=html.replace('</body>',`<script src="/p2-fixture.js?surface=${surface}"></script><script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
+   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(url.pathname==='/p2-fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixtures.get(url.searchParams.get('surface')));return;}
@@ -25,7 +37,7 @@ test.afterAll(async()=>new Promise(r=>server.close(r)));
 test.beforeEach(async({page})=>page.route('https://**',r=>r.abort()));
 for(const surface of ['booking','event'])for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light'],[1280,'dark']])test('tour '+surface+' '+width+' '+theme+' target stays clear and opt-out survives replay',async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
- await page.goto(base+'/'+surface+'/');
+ await page.goto(base+'/'+surface+'/'+(surface==='booking'?'?business=fixture-tour-benefits':''));
  await expect(page.locator(surface==='event'?'#eventList .event-ticket button':'#bookingAccessibleToggle')).toBeVisible();
  await expect(page.locator('#memberTourDialog')).toBeHidden();
  await page.locator('#openMemberTour').evaluate(button => button.click());
@@ -310,4 +322,20 @@ test('former service recipient can read past appointment time and status on a na
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile:{lineUserId:'QA-B',profileComplete:true}}})));
  await expect(history).not.toHaveAttribute('open','');
  await expect(history.getByRole('listitem')).toHaveCount(0);
+});
+
+test('booking tour skips the unavailable snapshot step when no benefit grant is enabled',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/booking/?business=fixture-tour-no-benefits');
+ await expect(page.locator('#bookingView')).toBeVisible();
+ await expect(page.locator('#bookingAccessibleToggle')).toBeHidden();
+ await expect(page.locator('#bookingAccessibleToggle')).toBeDisabled();
+ await page.locator('#openMemberTour').evaluate(button=>button.click());
+ await expect(page.locator('#memberTourDialog')).toBeVisible();
+ await expect(page.locator('#memberTourTitle')).toHaveText('查看本月階級優惠');
+ await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('閱讀預約說明');
+ await page.locator('#memberTourNext').click();
+ await expect(page.locator('#memberTourTitle')).toHaveText('選擇預約日期');
+ expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });

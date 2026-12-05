@@ -94,6 +94,10 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const close=editor.getByRole('button',{name:'關閉'});
   const save=editor.getByRole('button',{name:'儲存修改'});
   await expect(close).toBeFocused();
+  expect(await editor.locator('.booking-admin-technician-identity-fields').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
+  expect(await editor.getByRole('button',{name:'全選'}).evaluate(el=>el.offsetHeight)).toBeGreaterThanOrEqual(44);
+  expect(await editor.locator('.booking-admin-technician-modal-actions').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
+  if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/03-admin-technician.png'});
   await page.keyboard.press('Shift+Tab');
   await expect(save).toBeFocused();
   await page.keyboard.press('Tab');
@@ -329,4 +333,51 @@ test('admin roster hours show as read-only and saving other settings does not su
  expect(Object.keys(saves[0].payload)).not.toContain('workEndTime');
  expect(Object.keys(saves[0].payload)).not.toContain('slotBufferMinutes');
  expect(Object.keys(saves[0].payload)).not.toContain('maxEndOverrunMinutes');
+});
+
+test('snapshot settings and review appear only if there is a booking benefit grant',async({page},info)=>{
+  const run=String(info.testId);
+  const coordinates=[{name:'既存地點',latitude:25.03,longitude:121.56,radiusMeters:120}];
+  await page.route('https://**',route=>route.abort());
+  await page.goto(host.base+'/admin/?run='+run);
+  await expect(page.locator('#adminView')).toBeVisible();
+  const fixture=host.sessions.get(run);
+  fixture.settings.snapshotLocationRequired=true;
+  fixture.settings.snapshotLocations=coordinates;
+  const apply=features=>page.evaluate(features=>window.BusinessWorkspace.apply({
+    business:{slug:'shop-a',name:'QA 商家'},features:{booking:true,membership:true,...features},
+  }),features);
+  const settings=page.locator('#bookingAdminSnapshotSettings');
+  const mode=page.locator('#bookingAdminAccessibleMode');
+  const stat=page.locator('#bookingAdminAccessibleStat');
+  await page.locator('#bookingTab').click();
+  await page.locator('#bookingAdminQueueSubtab').click();
+  // The unscoped legacy entry retains default behavior.
+  await expect(mode).toBeVisible();
+  await mode.click();
+  await expect(page.locator('#accessibleAdminQueue')).toBeVisible();
+  await apply({});
+  await expect(mode).toBeHidden();
+  await expect(stat).toBeHidden();
+  await expect(page.locator('#accessibleAdminQueue')).toBeHidden();
+  await expect(page.locator('#bookingAdminStandardQueueView')).toBeVisible();
+  await page.locator('#bookingAdminSettingsSubtab').click();
+  await expect(settings).toBeHidden();
+  await page.locator('#bookingAdminPhoneNumber').fill('061234567');
+  await page.locator('#bookingAdminSaveSettingsButton').click();
+  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('已儲存');
+  const saves=fixture.calls.filter(call=>call.action==='admin.booking.settings.save');
+  expect(saves).toHaveLength(1);
+  expect(saves[0].payload).toMatchObject({snapshotLocationRequired:true,snapshotLocations:coordinates});
+  for(const grant of ['points','events','calendar']){
+    await apply({[grant]:true});
+    await expect(settings).toBeVisible();
+    await expect(page.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();
+    await page.locator('#bookingAdminQueueSubtab').click();
+    await expect(mode).toBeVisible();
+    await apply({});
+    await expect(mode).toBeHidden();
+    await page.locator('#bookingAdminSettingsSubtab').click();
+    await expect(settings).toBeHidden();
+  }
 });
