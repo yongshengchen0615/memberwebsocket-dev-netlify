@@ -4,8 +4,7 @@ type Context=Record<string,any>;
 export const scope=new AsyncLocalStorage<Context>();
 export const businessContext=()=>scope.getStore();
 /** Read tenant branding only from the verified server-side routing context. */
-export function memberSystemFooter():string {
-  const tenant=scope.getStore();
+export function memberSystemFooter(tenant:Context|undefined=scope.getStore()):string {
   const value=String(tenant?.site_title || tenant?.name || '')
     .replace(/[\u0000-\u001f\u007f]/g,'').trim();
   const brand=Array.from(value).slice(0,60).join('');
