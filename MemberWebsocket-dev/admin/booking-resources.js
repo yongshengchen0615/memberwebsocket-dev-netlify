@@ -925,7 +925,15 @@
     if(!panel||!body||!technicianId||!business||!window.TechnicianPortalAdmin?.managerRequest)return;
     const request=window.TechnicianPortalAdmin.managerRequest(business);
     panel.hidden=false;panel.classList.remove('hidden');
-    let current=true,busy=false,version='';
+    let current=true,busy=false,version='',month='',vacations=[];
+    const selectedDates=new Set();
+    const maxVacationDates=62;
+    const isoDate=date=>date.toISOString().slice(0,10);
+    const civilDay=day=>new Date(day+'T00:00:00Z');
+    const shift=(day,amount)=>isoDate(new Date(civilDay(day).getTime()+amount*86_400_000));
+    const todayTaipei=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const monthTitle=new Intl.DateTimeFormat('zh-TW',{timeZone:'UTC',year:'numeric',month:'long'});
+    const nextMonth=(step)=>{const date=civilDay(month);date.setUTCMonth(date.getUTCMonth()+step);return isoDate(date);};
     const scoped=()=>current&&bookingGranted()&&generation===window.BusinessContext?.generation&&
       business===String(window.BusinessContext?.slug||state.config?.business||'')&&
       document.getElementById(ids.technicianId)?.value===technicianId;
@@ -941,19 +949,68 @@
         <button class="button button-dark" type="submit">儲存上班時段</button>
       </form>
       <form data-leave class="booking-admin-form hidden" hidden>
-        <div class="booking-admin-form-grid">
-          <label>休假日期<input name="leaveStart" type="date" required></label>
-          <label>休假結束（選填）<input name="leaveEnd" type="date"></label>
+        <h4>選擇休假日期</h4>
+        <p>在月曆點選一天或多天，可以切換月份後一起儲存。</p>
+        <div class="booking-admin-technician-vacation-toolbar">
+          <button class="button button-outline" type="button" data-prev aria-label="上一個月">‹</button>
+          <strong data-month aria-live="polite"></strong>
+          <button class="button button-outline" type="button" data-next aria-label="下一個月">›</button>
         </div>
-        <button class="button button-dark" type="submit">儲存技師休假</button>
+        <div class="booking-admin-technician-vacation-grid booking-admin-technician-vacation-week" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+        <div class="booking-admin-technician-vacation-grid" data-calendar role="group" aria-label="技師休假月曆"></div>
+        <p data-selection aria-live="polite"></p>
+        <div class="booking-admin-technician-vacation-toolbar">
+          <button class="button button-outline" type="button" data-clear-dates>清除選擇</button>
+          <button class="button button-dark" type="submit" data-save-dates>儲存技師休假</button>
+        </div>
       </form>
       <ul data-vacations aria-label="已設定的技師休假"></ul>`;
     const find=selector=>body.querySelector(selector);
     const schedule=find('[data-schedule]'),leave=find('[data-leave]'),list=find('[data-vacations]');
     const status=find('[data-status]'),reload=find('[data-reload]');
+    const calendar=find('[data-calendar]'),prev=find('[data-prev]'),next=find('[data-next]');
+    const clearDates=find('[data-clear-dates]'),saveDates=find('[data-save-dates]');
+    function syncCalendar() {
+      const today=todayTaipei(),last=shift(today,730);
+      const canSelect=Boolean(version && !busy && month);
+      prev.disabled=!canSelect||month.slice(0,7)<=today.slice(0,7);
+      next.disabled=!canSelect||month.slice(0,7)>=last.slice(0,7);
+      clearDates.disabled=saveDates.disabled=!canSelect||!selectedDates.size;
+      find('[data-selection]').textContent=selectedDates.size
+        ? '已選 '+selectedDates.size+' 天（含其他月份）' : '尚未選擇日期';
+      for(const button of calendar.querySelectorAll('button[data-vacation-date]'))
+        button.disabled=!canSelect||button.dataset.unavailable==='true';
+    }
+    function drawCalendar() {
+      const today=todayTaipei(),last=shift(today,730);
+      const first=today.slice(0,7)+'-01';
+      if(!month||month<first) month=first;
+      const limit=nextMonth(1);
+      find('[data-month]').textContent=monthTitle.format(civilDay(month));
+      const saved=day=>vacations.some(row=>row.startDate<=day&&day<=row.endDate);
+      for(const day of selectedDates) if(day<today||day>last||saved(day)) selectedDates.delete(day);
+      const cells=Array.from({length:civilDay(month).getUTCDay()},()=>{
+        const blank=document.createElement('span');blank.setAttribute('aria-hidden','true');return blank;
+      });
+      for(let day=month;day<limit;day=shift(day,1)){
+        const button=document.createElement('button'),onLeave=saved(day);
+        button.type='button';
+        button.dataset.vacationDate=day;button.dataset.saved=String(onLeave);
+        button.dataset.unavailable=String(onLeave||day<today||day>last);
+        button.setAttribute('aria-label',day+(onLeave?'（已儲存休假）':''));
+        button.setAttribute('aria-pressed',String(onLeave||selectedDates.has(day)));
+        if(day===today)button.setAttribute('aria-current','date');
+        button.textContent=String(Number(day.slice(8)));cells.push(button);
+      }
+      const focused=calendar.contains(document.activeElement)?document.activeElement.dataset.vacationDate:'';
+      calendar.replaceChildren(...cells);
+      drawVacationList(month,limit);
+      syncCalendar();
+      if(focused)calendar.querySelector('[data-vacation-date="'+focused+'"]')?.focus({preventScroll:true});
+    }
     function clear() {
-      version='';schedule.reset();leave.reset();schedule.hidden=leave.hidden=true;
-      schedule.classList.add('hidden');leave.classList.add('hidden');list.replaceChildren();
+      version='';month='';vacations=[];selectedDates.clear();schedule.reset();schedule.hidden=leave.hidden=true;
+      schedule.classList.add('hidden');leave.classList.add('hidden');list.replaceChildren();calendar.replaceChildren();
     }
     function draw(reply) {
       if(!reply||!/^[a-f0-9]{64}$/.test(reply.version)||!Array.isArray(reply.vacations))
@@ -962,9 +1019,15 @@
       schedule.elements.workStart.value=reply.schedule?.workStartTime||'';
       schedule.elements.workEnd.value=reply.schedule?.workEndTime||'';
       schedule.hidden=leave.hidden=false;
-      schedule.classList.remove('hidden');leave.classList.remove('hidden');list.replaceChildren();
-      for(const row of reply.vacations){
-        if(!row?.id||!row.startDate||!row.endDate)continue;
+      schedule.classList.remove('hidden');leave.classList.remove('hidden');
+      vacations=reply.vacations.filter(row=>typeof row?.id==='string'&&
+        /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(row.startDate||'')&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(row.endDate||''));
+      drawCalendar();
+    }
+    function drawVacationList(first,limit) {
+      list.replaceChildren();
+      for(const row of vacations){
+        if(row.endDate<first||row.startDate>=limit)continue;
         const li=document.createElement('li');const dates=row.startDate===row.endDate?row.startDate:row.startDate+' ～ '+row.endDate;
         li.append(document.createTextNode(dates+' '));
         const remove=document.createElement('button');
@@ -983,7 +1046,7 @@
         confirm.append(prompt,back,yes);li.append(remove,confirm);list.append(li);
       }
       if(!list.childElementCount){
-        const li=document.createElement('li');li.textContent='目前沒有已設定的技師休假。';list.append(li);
+        const li=document.createElement('li');li.textContent='本月沒有已設定的技師休假。';list.append(li);
       }
     }
     async function change(action,fields={},success='') {
@@ -993,8 +1056,8 @@
       try{
         const data=await request('platform.technician.availability.'+action,{technicianId,...fields,...(action==='get'?{}:{expectedVersion:version})});
         if(!scoped())return;
+        if(action==='vacation.save')selectedDates.clear();
         draw(data);status.textContent=success;
-        if(action.startsWith('vacation.'))leave.reset();
         if(action!=='get'){
           window.dispatchEvent(new Event('member-admin:booking-calendar-opened'));
           window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
@@ -1007,6 +1070,7 @@
       }finally{if(scoped()){
         busy=false;
         for(const el of body.querySelectorAll('button,input'))el.disabled=el!==reload&&!version;
+        syncCalendar();
       }}
     }
     panel.ontoggle=()=>{if(panel.open&&!version)void change('get');};
@@ -1015,10 +1079,24 @@
       event.preventDefault();
       void change('schedule.save',{workStartTime:schedule.elements.workStart.value,workEndTime:schedule.elements.workEnd.value},'已儲存上班時段。');
     };
+    prev.onclick=()=>{if(!prev.disabled&&scoped()){month=nextMonth(-1);drawCalendar();}};
+    next.onclick=()=>{if(!next.disabled&&scoped()){month=nextMonth(1);drawCalendar();}};
+    calendar.onclick=event=>{
+      const button=event.target.closest('button[data-vacation-date]');
+      if(!button||button.disabled||busy||!scoped())return;
+      const day=button.dataset.vacationDate;
+      if(selectedDates.has(day))selectedDates.delete(day);
+      else if(selectedDates.size<maxVacationDates)selectedDates.add(day);
+      else{status.textContent='每次最多儲存 '+maxVacationDates+' 天，可先儲存這批日期。';return;}
+      button.setAttribute('aria-pressed',String(selectedDates.has(day)));
+      syncCalendar();
+    };
+    clearDates.onclick=()=>{if(!clearDates.disabled&&scoped()){selectedDates.clear();drawCalendar();}};
     leave.onsubmit=event=>{
       event.preventDefault();
-      const startDate=leave.elements.leaveStart.value;
-      void change('vacation.add',{startDate,endDate:leave.elements.leaveEnd.value||startDate},'已儲存技師休假。');
+      if(saveDates.disabled)return;
+      const dates=[...selectedDates].sort();
+      void change('vacation.save',{dates},'已儲存 '+dates.length+' 天技師休假。');
     };
     state.stopAvailability=()=>{
       current=false;panel.ontoggle=null;panel.open=false;panel.hidden=true;panel.classList.add('hidden');

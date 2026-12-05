@@ -18,7 +18,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
     add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
   for(const file of [sqlPath,'20261204163000_technician_leave_calendar.sql',
     '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
-    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql'])
+    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql'])
    await executeMigration(h.db,file);
   const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
   const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
@@ -28,6 +28,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
    if(r.error)throw r.error;
    return r.data;
   };
+  const fixtureDate=async(n)=>(await h.db.query("select (timezone('Asia/Taipei',now())::date+$1::int)::text as iso_day",[n])).rows[0].iso_day;
   const defs=await run('get');
   assert.match(defs.version,/^[a-f0-9]{64}$/);
   assert.deepEqual(defs.vacations,[]);
@@ -66,5 +67,15 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.equal((await run('get')).version,leave.version);
   const empty=await run('vacation.remove',{expectedVersion:leave.version,vacationId:leave.vacations[0].id});
   assert.deepEqual(empty.vacations,[]);
+  const freeEarly=await fixtureDate(1),next=await fixtureDate(2),otherDay=await fixtureDate(7);
+  await run('vacation.save',{expectedVersion:empty.version,dates:[freeEarly,later]},owner,t.id,/TECHNICIAN_BOOKING_CONFLICT/);
+  assert.deepEqual((await run('get')).vacations,[],'a later conflict rolls the earlier selected range back');
+  await run('vacation.save',{expectedVersion:empty.version,dates:[next,next]},owner,t.id,/PLATFORM_INVALID_INPUT/);
+  await run('vacation.save',{expectedVersion:empty.version,dates:[freeEarly]},stranger,t.id,/BUSINESS_FORBIDDEN/);
+  const monthSelection=await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay,next,freeEarly],reason:'do not persist'});
+  assert.deepEqual(monthSelection.vacations.map(({startDate,endDate})=>[startDate,endDate]),[[freeEarly,next],[otherDay,otherDay]]);
+  assert.equal(monthSelection.vacations.some(row=>'reason' in row),false);
+  await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay]},owner,t.id,/PLATFORM_CONFLICT/);
+
  }finally{await h.db.close();}
 });
