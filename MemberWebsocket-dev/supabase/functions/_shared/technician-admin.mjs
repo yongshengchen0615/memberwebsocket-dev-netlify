@@ -24,7 +24,7 @@ const officialId = /^@[a-zA-Z0-9._-]{2,80}$/;
 const invalid = message => new PlatformError(400,'PLATFORM_INVALID_INPUT',message);
 const id = value => typeof value==='string' && technicianIdPattern.test(value);
 
-export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl}) {
+export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,renderTechnicianReviewNotice=null}) {
   const action=actions.get(body.action);
   if (!tenant?.id || tenant.features?.booking!==true) throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家未開通預約與技師功能。');
   if (tenant.features.technician===false) throw new PlatformError(403,'FEATURE_DISABLED','總管理員尚未開放此商家的技師功能。');
@@ -158,14 +158,21 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
   const {recipientId,status,eventId,messagingChannelId,revision}=notification;
   let notificationStatus='not_sent';
   try {
-    const messages={approved:result.createdTechnicianId?'你的技師資格已核准，可從商家的技師入口設定上班時間及休假。':'你的技師資格已核准。請從此商家的技師入口查看審核結果與排班權限。',rejected:'你的技師申請未通過。如有疑問，請聯絡此商家。'};
-    if (lineId.test(recipientId||'') && id(eventId) && Object.hasOwn(messages,status)) {
+    const notices={
+      approved:{title:'技師申請已核准',accent:'#2F8F61',text:result.createdTechnicianId
+        ? '你的技師資格已核准，可從商家的技師入口設定上班時間及休假。'
+        : '你的技師資格已核准。請從此商家的技師入口查看審核結果與排班權限。'},
+      rejected:{title:'技師申請未通過',accent:'#A85543',text:'你的技師申請未通過。如有疑問，請聯絡此商家。'},
+    };
+    if (typeof renderTechnicianReviewNotice==='function' && lineId.test(recipientId||'') && id(eventId) && Object.hasOwn(notices,status)) {
       const credentials=await technicianCredential({db,encryptionKey,tenantId:tenant.id,messagingChannelId,revision});
       if (credentials?.channelAccessToken) {
+        const {title,accent,text}=notices[status];
+        const message=renderTechnicianReviewNotice(text,{title,accent,eyebrow:'TECHNICIAN REVIEW'},tenant);
         const response=await fetchImpl('https://api.line.me/v2/bot/message/push',{
           method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
           headers:{Authorization:'Bearer '+credentials.channelAccessToken,'Content-Type':'application/json','X-Line-Retry-Key':eventId},
-          body:JSON.stringify({to:recipientId,messages:[{type:'text',text:messages[status]}]}),
+          body:JSON.stringify({to:recipientId,messages:[message]}),
         });
         if (response.ok || (response.status===409 && response.headers.get('x-line-accepted-request-id'))) notificationStatus='accepted';
       }

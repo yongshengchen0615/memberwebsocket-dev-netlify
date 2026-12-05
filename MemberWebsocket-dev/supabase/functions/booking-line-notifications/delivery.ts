@@ -56,11 +56,14 @@ type LineFlexMessage = {
   contents: Record<string, unknown>;
 };
 
+const CONFIRMATION_GREEN = '#2F8F61';
 const TITLE_STYLES: Record<string, { color: string; eyebrow: string }> = {
   '預約': { color: '#DF6B4D', eyebrow: 'NEW BOOKING' },
   '預約申請': { color: '#397AA3', eyebrow: 'PENDING CONFIRMATION' },
   '修改預約': { color: '#C56E32', eyebrow: 'BOOKING UPDATED' },
-  '櫃檯確認預約': { color: '#2F8F61', eyebrow: 'FRONTDESK REVIEW' },
+  '櫃檯確認預約': { color: CONFIRMATION_GREEN, eyebrow: 'FRONTDESK REVIEW' },
+  '技師預約已確認': { color: CONFIRMATION_GREEN, eyebrow: 'BOOKING CONFIRMED' },
+  '用戶已取消預約': { color: '#68756F', eyebrow: 'BOOKING CANCELLED' },
   '櫃檯確認修改': { color: '#2F8F61', eyebrow: 'FRONTDESK MODIFICATION' },
   '櫃檯拒絕修改': { color: '#A85543', eyebrow: 'FRONTDESK MODIFICATION' },
   '確認修改預約': { color: '#2F8F61', eyebrow: 'MODIFICATION APPROVED' },
@@ -710,7 +713,9 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     : pendingHistoricalRequest ? '取消申請待審核'
     : job.channel === 'frontdesk' && parsed.title === '取消預約申請' ? '預約取消' : parsed.title;
   const style = TITLE_STYLES[displayTitle] || TITLE_STYLES[parsed.title] || { color: '#315D50', eyebrow: 'BOOKING NOTICE' };
-  const channelLabel = job.channel === 'admin' ? '管理端預約通知' : job.channel === 'frontdesk' ? '櫃檯預約通知' : '會員預約通知';
+  const channelLabel = job.channel === 'admin' ? '管理端預約通知'
+    : job.channel === 'frontdesk' ? '櫃檯預約通知'
+      : job.channel === 'technician' ? '技師預約通知' : '會員預約通知';
   const bodyContents: Array<Record<string, unknown>> = [];
 
   const schedule = scheduleCard(parsed, style.color);

@@ -196,3 +196,46 @@ test('TECH-008 merchant availability accepts only the intended roster fields and
     p_technician_id:techId,p_action:'schedule.save',p_body:{expectedVersion:'a'.repeat(64),workStartTime:'19:00',workEndTime:'02:00'}
   }]]);
 });
+
+test('TECH-009 existing technician review pushes use standard Flex cards without widening delivery',async()=>{
+ const {technicianAdmin,sealCredentials,technicianCredentialScope}=await imports();
+ const {renderTechnicianReviewNotice}=await import('../supabase/functions/_shared/technician-review-notice.ts');
+ const envelope=await sealCredentials(technicianCredentialScope(tenantId),{channelAccessToken:token},key);
+ let sent;
+ const recipient='U'+'b'.repeat(32);
+ for (const [status,title,message,accent] of [
+  ['approved','技師申請已核准','你的技師資格已核准，可從商家的技師入口設定上班時間及休假。','#2F8F61'],
+  ['rejected','技師申請未通過','你的技師申請未通過。如有疑問，請聯絡此商家。','#A85543'],
+ ]) {
+  sent=null;
+  const result=await technicianAdmin({tenant:{...tenant,name:'合成商家',siteTitle:'合成店名'},actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),
+   renderTechnicianReviewNotice,encryptionKey:()=>key,body:{action:'platform.technician.review',applicationId:techId,expectedVersion:2,status,
+    ...(status==='approved'?{requestId:techId,roster:{name:'已核准技師',gender:'unspecified',sortOrder:1,allowedServiceIds:[vacationId]}}:{})},
+   db:{rpc:async(name,args)=>{
+    if(name==='platform_technician_credentials') {
+     assert.equal(args.p_tenant_id,tenantId);
+     return {data:{envelope}};
+    }
+    return {data:{version:3,...(status==='approved'?{createdTechnicianId:techId}:{}),
+     notification:{recipientId:recipient,status,eventId:vacationId,messagingChannelId:'20002',revision:2,note:'do not send'}}};
+   }},
+   fetchImpl:async(url,options)=>{sent={url,options};return new Response(null,{status:200});},
+  });
+  assert.equal(result.notificationStatus,'accepted');
+  assert.equal(result.notification,undefined);
+  assert.equal(sent.url,'https://api.line.me/v2/bot/message/push');
+  assert.equal(sent.options.headers['X-Line-Retry-Key'],vacationId);
+  assert.equal(sent.options.headers.Authorization,'Bearer '+token);
+  assert.equal(sent.options.redirect,'error');
+  const payload=JSON.parse(sent.options.body);
+  assert.equal(payload.to,recipient);
+  assert.equal(payload.messages.length,1);
+  const card=payload.messages[0];
+  assert.equal(card.type,'flex');
+  assert.equal(card.contents.header.backgroundColor,accent);
+  assert.ok(card.contents.header.contents.some(x=>x.text===title));
+  assert.match(JSON.stringify(card.contents.body),new RegExp(message));
+  assert.match(JSON.stringify(card),/合成店名 會員系統/);
+  assert.doesNotMatch(JSON.stringify(card),/do not send|https:\/\/|fixture-credential|已核准技師/);
+ }
+});

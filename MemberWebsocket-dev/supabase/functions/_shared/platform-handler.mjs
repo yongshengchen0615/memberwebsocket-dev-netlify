@@ -69,7 +69,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -676,7 +676,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         try { assertTenantIdentity({access_revoked_before:scopedBusiness.accessRevokedBefore},identity); }
         catch(error) { throw new PlatformError(error.status,error.code,error.message); }
         const data=await technicianAdmin({db,body,actor,issuedAt:new Date(identity.issuedAtMs).toISOString(),
-          tenant:scopedBusiness,encryptionKey,fetchImpl});
+          tenant:scopedBusiness,encryptionKey,fetchImpl,renderTechnicianReviewNotice});
         return json({ok:true,data});
       }
       if (frontdeskAction) {
