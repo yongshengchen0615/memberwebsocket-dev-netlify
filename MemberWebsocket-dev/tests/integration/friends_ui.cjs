@@ -57,7 +57,7 @@ test('reward and legacy invite links prefill only after a complete member, witho
 });
 test('growth API allows invite actions, not friend writes; existing gift recipients can still be read',()=>{
   const api=read('supabase/functions/member-growth-api/index.ts');
-  assert.match(api,/member: new Set\(\["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account"\]\)/);
+  assert.match(api,/member: new Set\(\["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.received-bookings.list"\]\)/);
   assert.doesNotMatch(api,/member\.friend\.(lookup|request|accept|remove|block)/);
   assert.match(api,/else if \(action === "member.friend.list"\)[\s\S]*?p_operation:"list",p_code:""/);
   assert.match(api,/event: new Set\(\["event.today-usable","member.friend.list"\]\)/);

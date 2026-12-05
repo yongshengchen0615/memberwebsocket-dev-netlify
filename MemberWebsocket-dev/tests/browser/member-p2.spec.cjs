@@ -6,7 +6,7 @@ test.beforeAll(async()=>{
   if(['/member/','/points/','/event/','/calendar/','/booking/'].includes(url.pathname)){
    const surface=url.pathname.slice(1,-1);let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
    const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabasePublishableKey:'fixture'};
-    async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';return {status:'pending'};}
+    async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';return {status:'pending'};}
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};${surface==='booking'?'window.BookingSystem={getSession:()=>({config,idToken:"fixture"})};window.fetch=async(u,o)=>({ok:true,json:async()=>({ok:true,data:await request(null,null,null,JSON.parse(o.body).action,JSON.parse(o.body))})});':''}
     window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
     const grid=document.getElementById('calendarGrid');if(grid)grid.innerHTML='<button type="button">預約日期</button>';
@@ -294,3 +294,20 @@ for (const surface of ['member','points','event','calendar','booking']) for (con
     await info.attach('compact-monthly-tier-'+surface,{body:await widget.screenshot(),contentType:'image/png'});
   });
 }
+
+test('former service recipient can read past appointment time and status on a narrow screen without proxy actions',async({page})=>{
+ await page.setViewportSize({width:320,height:700});
+ await openMember(page);
+ const history=page.locator('#memberReceivedBookingHistory');
+ const summary=history.getByText('過往受預約紀錄');
+ await expect(summary).toBeVisible();
+ expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+ await history.locator('summary').focus();
+ await page.keyboard.press('Enter');
+ await expect(history.getByRole('listitem')).toHaveText('2026-12-01　09:30　已完成');
+ expect(await page.evaluate(()=>p2Calls)).toEqual([{action:'member.received-bookings.list',payload:{}}]);
+ await expect(history.locator('button,a,input')).toHaveCount(0);
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile:{lineUserId:'QA-B',profileComplete:true}}})));
+ await expect(history).not.toHaveAttribute('open','');
+ await expect(history.getByRole('listitem')).toHaveCount(0);
+});

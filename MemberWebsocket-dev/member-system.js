@@ -46,7 +46,7 @@
     'admin.calendar-items.list', 'admin.summary', 'admin.integration-overview',
     'admin.ticket-visibility.get', 'admin.service-grants.catalog', 'admin.service-grants.preview',
     'admin.booking.receipt.list', 'admin.booking.receipt.options',
-    'member.friend.list', 'member.invitation.summary', 'event.today-usable',
+    'member.friend.list', 'member.received-bookings.list', 'member.invitation.summary', 'event.today-usable',
     'points.transfer.options', 'points.transfer.receiver',
   ]);
 
@@ -485,7 +485,7 @@
     if (clientType === 'admin' && action === 'admin.member-grants.add') {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/grant-automation';
     }
-    if (String(action || '').startsWith('member.friend.') || String(action || '').startsWith('member.invitation.') || ['event.today-usable','member.referral.bind','points.transfer.options','points.transfer.receiver','points.transfer.create'].includes(action)) {
+    if (String(action || '').startsWith('member.friend.') || String(action || '').startsWith('member.invitation.') || ['event.today-usable','member.received-bookings.list','member.referral.bind','points.transfer.options','points.transfer.receiver','points.transfer.create'].includes(action)) {
       return String(config.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/member-growth-api';
     }
     if (clientType === 'admin' && String(action || '').startsWith('admin.booking.receipt.')) {
