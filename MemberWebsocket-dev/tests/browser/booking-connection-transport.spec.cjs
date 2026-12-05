@@ -21,6 +21,11 @@ async function mount(page) {
     window.fixtureConfig = config;
     window.fixtureSlots = (date = '2026-11-11', token = 'identity-A') => BookingSystem.request(config, 'member', token, 'user.booking.slots', { bookingDate: date, items: [{ serviceId: 'S', quantity: 1 }] });
     await BookingSystem.request(config, 'member', 'identity-A', 'user.booking.bootstrap');
+    // Use the same verified member profile event as the booking entrypoint.
+    // The group wrapper won't call availability without a valid guest gender.
+    window.dispatchEvent(new CustomEvent('booking:member-loaded', {
+      detail: { profile: { salutation: 'mr' } },
+    }));
   }, config);
   return { calls, hold() { hold = true; }, stopHolding() { hold = false; }, release() { hold = false; waiting.splice(0).forEach(resolve => resolve()); }, fail(value, error) { status = value; code = error; } };
 }
@@ -33,7 +38,7 @@ for (const width of [390, 1280]) test(`AC-001 Chromium ${width}: actual group wr
     const call = h.calls.at(-1);
     expect(call.url).toBe(config.supabaseUrl + '/functions/v1/booking-group-slots-api');
     expect(call.body.expectedPrices).toEqual([{ serviceId: 'S', priceAmount: 100, priceVersion: 4 }]);
-    expect(call.body.participants[0]).toEqual({ technicianId: null, gender: '', items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
+    expect(call.body.participants[0]).toEqual({ technicianId: null, gender: 'male', items: [{ serviceId: 'S', quantity: 1 }], memberNote: '' });
     h.release(); expect((await page.evaluate(() => window.burst)).length).toBe(100);
     await page.evaluate(() => window.fixtureSlots()); expect(h.calls.length - before).toBe(2);
     h.hold(); const separate = h.calls.length;
