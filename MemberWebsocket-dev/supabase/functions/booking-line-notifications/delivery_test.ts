@@ -1,5 +1,6 @@
 import { buildBookingFlexMessage, deliver } from './delivery.ts';
-import { sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
+import { sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
+import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { scope, memberSystemFooter } from '../_shared/business-scope.ts';
 
 
@@ -1042,4 +1043,27 @@ Deno.test('shared operations notice discards any queued details and links only t
  assert(!flex.includes('bookingId')&&!flex.includes('PRIVATE')&&!flex.includes('untrusted'),'no queued details passed through');
  assert(notice.recipient===verified.recipientId,'exact provider-proved recipient');
  assert(sharedFrontdeskOperationsNotice(job,{...verified,business:'shop-a&business=shop-b'})===null,'invalid business link rejected');
+});
+
+Deno.test('frontdesk booking edit uses the same LINE title in all four channels',async()=>{
+ const title='櫃檯修改預約',recipient='U'+'b'.repeat(32);
+ const job={id:'30000000-0000-4000-8000-000000000001',recipient,attempt_count:1,event_key:'frontdesk-edit:12',
+   message_text:'【'+title+'】\n日期：2099-01-02\n時段：10:00–11:00\n技師或服務項目已更新。'};
+ for(const channel of ['admin','member','frontdesk']){
+  const message=buildBookingFlexMessage({...job,channel});
+  assert(message.altText.includes(title),channel+' preview shows the edit title');
+ }
+ const basic=sharedFrontdeskDeliveryJob(job,{business:'shop-a',liffId:'2010999999-desk',permissionMode:'review'});
+ assert(basic.message_text.includes(title)&&!basic.message_text.includes('2099'), 'shared OA gets only the safe signal');
+ const operations=sharedFrontdeskOperationsNotice(job,{business:'shop-a',liffId:'2010999999-desk',recipientId:recipient,bookingBusinessName:'測試店'});
+ assert(operations?.message_text.includes(title)&&!operations?.message_text.includes('2099'),'shared operations use the same approved title');
+ let captured='';
+ const send:typeof fetch=async(_url,init)=>{
+  captured=String(init?.body);
+  return new Response(null,{status:200});
+ };
+ const result=await deliverTechnicianBookingNotice(job.id,{recipientId:recipient,token:'synthetic',
+  card:{kind:'frontdesk-edited',startAt:'2099-01-02 10:00',endAt:'2099-01-02 11:00',
+   bookingName:'測試會員',changes:[{position:1,change:'removed',items:['原服務']}]}},send);
+ assert(result.accepted&&captured.includes(title)&&captured.includes('已取消你的分配')&&captured.includes('原服務'),'affected technician receives its own role and item');
 });

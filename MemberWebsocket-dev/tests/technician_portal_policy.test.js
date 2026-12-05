@@ -239,3 +239,28 @@ test('TECH-009 existing technician review pushes use standard Flex cards without
   assert.doesNotMatch(JSON.stringify(card),/do not send|https:\/\/|fixture-credential|已核准技師/);
  }
 });
+
+test('TECH-LEAVE-EDIT batches date additions/removals with the verified technician scope and version',async()=>{
+  const {createTechnicianHandler}=await imports(), writes=[];
+  const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,verifyIdentity:async()=>identity,
+    db:{rpc:async(name,args)=>{
+      if(name==='platform_technician_public')return {data:context};
+      if(name==='consume_api_rate_limit')return {data:true};
+      assert.equal(name,'platform_technician_request');writes.push(args);
+      return {error:{message:'TECHNICIAN_VACATION_MANAGED'}};
+    }},fetchImpl:async()=>assert.fail('not an OA operation')});
+  const expectedVersion='a'.repeat(64), valid={addDates:['2030-03-02','2030-02-02'],removeDates:['2030-03-03'],expectedVersion};
+  for(const draft of [
+    {...valid,expectedVersion:'missing'},
+    {...valid,removeDates:['2030-02-02']},
+    {...valid,addDates:['2030-02-30']},
+    {...valid,addDates:[],removeDates:[]},
+  ]) assert.equal((await handle(memberWrite('technician.vacation.save',draft))).status,400);
+  assert.equal(writes.length,0);
+  const denied=await handle(memberWrite('technician.vacation.save',{...valid,technicianId:techId,source:'admin',canRemove:true}));
+  assert.equal(denied.status,409);
+  assert.equal((await denied.json()).error.code,'TECHNICIAN_VACATION_MANAGED');
+  assert.deepEqual(writes,[{p_actor:lineUserId,p_tenant_id:tenantId,p_channel_id:context.loginChannelId,
+    p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'vacation.edit',
+    p_body:{addDates:['2030-02-02','2030-03-02'],removeDates:['2030-03-03'],expectedVersion}}]);
+});

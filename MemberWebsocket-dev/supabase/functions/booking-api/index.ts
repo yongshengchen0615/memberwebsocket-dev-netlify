@@ -1062,11 +1062,13 @@ async function userCancel(supabase: SupabaseClient, identity: Identity, member: 
 }
 
 async function adminSettingsSave(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
-  const workStartTime = normalizeTime(body.workStartTime);
-  const workEndTime = normalizeTime(body.workEndTime);
+  const current = await bookingSettings(supabase);
+  const usesRoster = current.technician_hours_enabled === true;
+  const workStartTime = usesRoster ? String(current.work_start_time).slice(0,5) : normalizeTime(body.workStartTime);
+  const workEndTime = usesRoster ? String(current.work_end_time).slice(0,5) : normalizeTime(body.workEndTime);
   const minAdvanceDays = Number(body.minAdvanceDays);
   const maxAdvanceDays = Number(body.maxAdvanceDays);
-  if (timeToMinutes(workEndTime) - timeToMinutes(workStartTime) < SLOT_START_INTERVAL_MINUTES) {
+  if (!usesRoster && timeToMinutes(workEndTime) - timeToMinutes(workStartTime) < SLOT_START_INTERVAL_MINUTES) {
     throw new ApiError(400, "INVALID_WORK_HOURS", "結束工作時間必須晚於開始工作時間至少 30 分鐘。");
   }
   if (!Number.isInteger(minAdvanceDays) || minAdvanceDays < 0 || minAdvanceDays > 365) {
@@ -1079,7 +1081,6 @@ async function adminSettingsSave(supabase: SupabaseClient, identity: Identity, b
     throw new ApiError(400, "INVALID_ADVANCE_WINDOW", "最遠可預約天數不可小於需要提前的天數。");
   }
 
-  const current = await bookingSettings(supabase);
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
   if (expectedUpdatedAt && current.updated_at !== expectedUpdatedAt) {
     throw new ApiError(409, "CONFLICT", "預約共用設定已被其他操作更新，請重新整理後再試。");

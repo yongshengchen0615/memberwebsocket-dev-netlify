@@ -474,3 +474,73 @@ test('collective leave requires a nonempty active roster and covers every portio
   assert.equal((await db.query("select has_function_privilege('anon','public.platform_member_booking_technician_closed_dates(uuid,date,date)','execute') yes")).rows[0].yes,false);
  } finally {await db.close();}
 });
+
+test('merchant roster clock replaces manual hours, keeps an optional primary boundary and closes unstaffed dates',async()=>{
+ const db=new PGlite();
+ try{
+  const tid='10000000-0000-4000-8000-000000000011',empty='10000000-0000-4000-8000-000000000012';
+  const owner='U'+'1'.repeat(32),s='business_'+tid.replaceAll('-',''),emptySchema='business_'+empty.replaceAll('-','');
+  const a='10000000-0000-4000-8000-000000000021',b='10000000-0000-4000-8000-000000000022';
+  const service='10000000-0000-4000-8000-000000000033';
+  const shifts=migration('20261204161000_technician_line_portal.sql').match(
+   /create function platform_private\.technician_shift_contains[\s\S]+?\$fn\$;/)[0];
+  await db.exec(`
+   create schema platform_private; create schema ${s};create schema ${emptySchema};create role anon;create role authenticated;create role service_role;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz,owner_line_user_id text);
+   create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+   create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create function public.platform_provision_business(p_tenant_id uuid) returns void language sql as $$select null::void$$;
+   insert into platform_private.admin_qualifications values('${owner}','approved');
+   insert into platform_private.tenants values('${tid}','${s}','active','{"booking":true}',null,'${owner}'),
+    ('${empty}','${emptySchema}','active','{"booking":true}',null,'${owner}');
+  `);
+  for(const schema of [s,emptySchema])await db.exec(`
+   create table ${schema}.booking_settings(id int, work_start_time time, work_end_time time, slot_interval_minutes int,
+     require_primary_technician bool,primary_technician_id uuid,max_party_size int,technician_hours_enabled bool);
+   create table ${schema}.booking_services(id uuid,duration_minutes int,is_active bool,deleted_at timestamptz,female_requires_female_technician bool);
+   create table ${schema}.booking_technicians(id uuid,gender text,allowed_service_ids uuid[],is_active bool);
+   create table ${schema}.bookings(id uuid,technician_id uuid,party_size int,status text,start_at timestamp,end_at timestamp,request_id text);
+   create table ${schema}.booking_participant_reservations(booking_id uuid,technician_id uuid,is_active bool,start_at timestamp,end_at timestamp);
+   insert into ${schema}.booking_settings values(1,'09:00','17:00',30,true,null,4,false);
+  `);
+  await db.exec(`
+    insert into ${s}.booking_services values('${service}',30,true,null,false),
+     ('00000000-0000-4000-8000-000000000010',10,true,null,false);
+    insert into ${s}.booking_technicians values('${a}','female',null,true),('${b}','male',null,true);
+    insert into platform_private.technician_schedules values('${tid}','${a}','01:00','03:00',null),('${tid}','${b}','03:00','05:00',null);
+  `);
+  await db.exec(shifts);
+  for(const name of ['20261204204000_booking_roster_matching_primitives.sql','20261204204100_booking_roster_candidate_plan.sql',
+    '20261205113000_booking_all_technicians_leave_dates.sql','20261205150000_booking_hours_from_rosters.sql'])await db.exec(migration(name));
+  const one=async(q,p=[])=>(await db.query(q,p)).rows[0];
+  const summary=async(tenant=tid)=>(await one('select public.platform_booking_roster_hours_summary($1) v',[tenant])).v;
+  const dates=async(tenant=tid)=>(await one("select public.platform_member_booking_technician_closed_dates($1,'2099-04-01','2099-04-02') v",[tenant])).v;
+  const plan=async(start,tech=b)=>(await one('select platform_private.booking_roster_candidate_plan($1,$2,$3,null,0) v',[tid,
+   '2099-04-01T'+start,[{gender:'male',technicianId:tech,items:[{serviceId:service,quantity:1}]}]])).v;
+  assert.deepEqual(await one(`select work_start_time,work_end_time,technician_hours_enabled,require_primary_technician from ${s}.booking_settings`),
+   {work_start_time:'09:00:00',work_end_time:'17:00:00',technician_hours_enabled:true,require_primary_technician:false});
+  assert.deepEqual(await summary(),{source:'roster',startTime:'01:00',endTime:'05:00',endsNextDay:false});
+  assert.deepEqual(await plan('03:00'),[b]);
+  assert.deepEqual(await plan('02:30',a),[a],'adjacent shifts cover the shop time after the named service');
+  assert.equal(await plan('04:30'),null,'no booking can finish after the last shift');
+  assert.equal(await plan('05:00'),null);
+  await db.query("update platform_private.technician_schedules set work_start_time='03:30' where tenant_id=$1 and technician_id=$2",[tid,b]);
+  assert.equal(await plan('02:30',a),null,'a gap cannot cover the shop time');
+  await db.query("update platform_private.technician_schedules set work_start_time='03:00' where tenant_id=$1 and technician_id=$2",[tid,b]);
+  assert.deepEqual((await dates(empty)).allDates,['2099-04-01','2099-04-02']);
+  assert.equal((await summary(empty)).startTime,null);
+  await db.query(`update ${s}.booking_settings set primary_technician_id=$1`,[a]);
+  assert.deepEqual(await summary(),{source:'primary',startTime:'01:00',endTime:'03:00',endsNextDay:false});
+  assert.equal(await plan('03:00'),null,'even optional primary controls the shared booking clock');
+  assert.equal(await plan('02:30',a),null,'store time must also fit within the primary shift');
+  await db.query("update platform_private.technician_schedules set work_start_time='02:00' where tenant_id=$1 and technician_id=$2",[tid,b]);
+  assert.deepEqual(await plan('02:00'),[b],'optional primary does not force that technician for the service');
+  await db.query("insert into platform_private.technician_vacations values($1,$2,'2099-04-01','2099-04-01',null)",[tid,a]);
+  assert.equal(await plan('02:00'),null);
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01']);
+  await db.query("update platform_private.technician_schedules set work_start_time='22:00',work_end_time='02:00' where tenant_id=$1 and technician_id=$2",[tid,a]);
+  assert.deepEqual(await summary(),{source:'primary',startTime:'22:00',endTime:'02:00',endsNextDay:true});
+  assert.equal((await one("select has_function_privilege('anon','public.platform_booking_roster_hours_summary(uuid)','execute') ok")).ok,false);
+ } finally{await db.close();}
+});

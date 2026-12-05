@@ -18,7 +18,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
     add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
   for(const file of [sqlPath,'20261204163000_technician_leave_calendar.sql',
     '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
-    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql'])
+    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql'])
    await executeMigration(h.db,file);
   const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
   const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
@@ -41,6 +41,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const {leave_day:day,later}=(await h.db.query("select (timezone('Asia/Taipei',now())::date+4)::text as leave_day,(timezone('Asia/Taipei',now())::date+5)::text later")).rows[0];
   const leave=await run('vacation.add',{expectedVersion:saved.version,startDate:day,endDate:day,reason:'not trusted'});
   assert.equal(leave.vacations[0].startDate,day);
+  assert.equal(leave.vacations[0].source,'admin');
   assert.equal(Object.hasOwn(leave.vacations[0],'reason'),false);
   const query=(name,args)=>h.rpc(name,args).then(r=>{if(r.error)throw r.error;return r.data;});
   const p_date={p_tenant_id:t.id,p_start_date:day,p_end_date:later};
@@ -75,6 +76,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const monthSelection=await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay,next,freeEarly],reason:'do not persist'});
   assert.deepEqual(monthSelection.vacations.map(({startDate,endDate})=>[startDate,endDate]),[[freeEarly,next],[otherDay,otherDay]]);
   assert.equal(monthSelection.vacations.some(row=>'reason' in row),false);
+  assert.ok(monthSelection.vacations.every(row=>row.source==='admin'&&!row.canRemove));
   await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay]},owner,t.id,/PLATFORM_CONFLICT/);
 
  }finally{await h.db.close();}

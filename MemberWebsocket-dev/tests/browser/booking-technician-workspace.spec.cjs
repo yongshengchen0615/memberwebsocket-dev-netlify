@@ -1,5 +1,5 @@
 const {test,expect}=require('playwright/test');
-const {startFixture,version}=require('./admin-fixture.cjs');
+const {startFixture,fixture,version}=require('./admin-fixture.cjs');
 let host;
 test.beforeAll(async()=>{host=await startFixture();});
 test.afterAll(async()=>host.close());
@@ -32,8 +32,10 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
         expect(payload.expectedVersion).toBe(avail.version);
         availabilityWrites.push({action,...payload});
         if(action.endsWith('schedule.save')) avail.schedule={workStartTime:payload.workStartTime,workEndTime:payload.workEndTime};
-        if(action.endsWith('vacation.save')) avail.vacations=payload.dates.map((day,i)=>({id:'avail-'+i,startDate:day,endDate:day}));
-        if(action.endsWith('vacation.remove')) avail.vacations=avail.vacations.filter(row=>row.id!==payload.vacationId);
+        if(action.endsWith('vacation.save')){
+          avail.vacations=avail.vacations.filter(row=>!payload.removeDates.includes(row.startDate));
+          avail.vacations.push(...payload.addDates.map(day=>({id:'avail-'+day,startDate:day,endDate:day,source:'admin',canRemove:false})));
+        }
         avail.version=(avail.version[0]==='a'?'b':'a').repeat(64);
       }
       return route.fulfill({json:{ok:true,data:avail}});
@@ -93,7 +95,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const save=editor.getByRole('button',{name:'儲存修改'});
   await expect(close).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(editor.locator('#bookingAdminTechnicianAvailability summary')).toBeFocused();
+  await expect(save).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();
   await name.fill(' ');
@@ -123,8 +125,25 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
     const rect=el.getBoundingClientRect();
     return [Math.round(rect.top),Math.round(rect.bottom)];
   })).toEqual([30,380]);
+  await expect(editor).toHaveClass(/technician-editor-keyboard-open/);
+  await expect(page.locator('html')).toHaveClass(/technician-editor-scroll-lock/);
+  await name.focus();
+  // A reduced and shifted software keyboard viewport must keep the actual
+  // focused name control inside the scroll body, independently of actions.
+  await page.evaluate(()=>{
+    document.querySelector('.booking-admin-technician-editor-scroll').scrollTop=500;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(()=>name.evaluate(el=>{
+    const field=el.getBoundingClientRect();
+    const pane=el.closest('.booking-admin-technician-editor-scroll').getBoundingClientRect();
+    const footer=document.querySelector('.booking-admin-technician-editor-footer').getBoundingClientRect();
+    return field.top>=pane.top-1&&field.bottom<=pane.bottom+1&&pane.bottom<=footer.top+1&&footer.bottom<=380&&
+      parseFloat(getComputedStyle(el).fontSize)>=16;
+  })).toBe(true);
   await page.keyboard.press('Escape');
   await expect(editor).toBeHidden();
+  await expect(page.locator('html')).not.toHaveClass(/technician-editor-scroll-lock/);
   await expect(opener).toBeFocused();
   await page.evaluate(()=>{
     delete window.visualViewport.height;
@@ -148,25 +167,28 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const later=calendar.locator('button:not([disabled])').last();
   const nextDay=await later.getAttribute('data-vacation-date');
   await later.click();
-  await expect(availability.getByText('已選 2 天（含其他月份）')).toBeVisible();
+  await expect(availability.getByText('待新增 2 天，待取消 0 天（含其他月份）')).toBeVisible();
   await availability.getByRole('button',{name:'儲存技師休假'}).click();
-  await expect(availability.getByRole('status')).toHaveText('已儲存 2 天技師休假。');
-  await expect(calendar.getByRole('button',{name:nextDay+'（已儲存休假）'})).toBeDisabled();
-  const day=availability.getByRole('button',{name:'移除技師休假 '+nextDay});
-  await expect(day).toBeVisible();
-  await expect(availability.getByRole('button',{name:'移除技師休假 '+firstDay})).toHaveCount(0);
-  await day.click();
-  await availability.getByRole('button',{name:'返回',exact:true}).click();
-  await expect(day).toBeVisible();
-  await day.click();
-  await availability.getByRole('button',{name:'確定移除休假'}).click();
-  await expect(availability.getByRole('status')).toHaveText('已移除技師休假。');
+  await expect(availability.getByRole('status')).toHaveText('已儲存 2 天技師休假異動。');
+  const saved=calendar.getByRole('button',{name:nextDay+'（已儲存休假）'});
+  await expect(saved).toBeEnabled();
+  await expect(availability.getByRole('button',{name:/移除技師休假/})).toHaveCount(0);
+  await saved.click();
+  const pending=calendar.getByRole('button',{name:nextDay+'（待取消休假）'});
+  await expect(pending).toHaveAttribute('aria-pressed','false');
+  await pending.click();
+  await expect(saved).toHaveAttribute('aria-pressed','true');
+  await expect(availability.getByRole('button',{name:'儲存技師休假'})).toBeDisabled();
+  await saved.click();
+  await availability.getByRole('button',{name:'儲存技師休假'}).click();
+  await expect(availability.getByRole('status')).toHaveText('已儲存 1 天技師休假異動。');
   await expect(availability.getByText('本月沒有已設定的技師休假。')).toBeVisible();
   await availability.getByRole('button',{name:'上一個月'}).click();
-  await expect(availability.getByRole('button',{name:'移除技師休假 '+firstDay})).toBeVisible();
+  await expect(calendar.getByRole('button',{name:firstDay+'（已儲存休假）'})).toBeEnabled();
   expect(availabilityWrites.map(call=>call.action)).toEqual(['platform.technician.availability.schedule.save',
-    'platform.technician.availability.vacation.save','platform.technician.availability.vacation.remove']);
-  expect(availabilityWrites[1].dates).toEqual([firstDay,nextDay]);
+    'platform.technician.availability.vacation.save','platform.technician.availability.vacation.save']);
+  expect(availabilityWrites[1]).toMatchObject({addDates:[firstDay,nextDay],removeDates:[]});
+  expect(availabilityWrites[2]).toMatchObject({addDates:[],removeDates:[nextDay]});
   await page.keyboard.press('Escape');
   await expect(availability).toBeHidden();
   await expect(availability.locator('form')).toHaveCount(0);
@@ -267,4 +289,27 @@ test('TECH-GRANT-001: revoked technician grant keeps catalog and booking reachab
   await expect(tab).toHaveText('預約項目');
   await expect(page.locator('#bookingAdminTechniciansPanel')).toBeHidden();
   await expect(page.locator('#bookingAdminServicesPanel')).toBeVisible();
+});
+
+test('admin roster hours show as read-only and saving other settings does not submit manual times',async({page},info)=>{
+ await page.setViewportSize({width:390,height:844});
+ const run=String(info.testId),scenario=fixture();
+ Object.assign(scenario.settings,{technicianHoursEnabled:true,rosterHours:{source:'roster',startTime:'01:00',endTime:'05:00',endsNextDay:false}});
+ host.sessions.set(run,scenario);
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+run);
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.locator('#bookingTab').click();
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ await expect(page.locator('#bookingAdminHoursPreview')).toContainText('所有可服務技師班表：01:00～05:00');
+ await expect(page.locator('#bookingAdminStartTime')).toBeHidden();
+ await expect(page.locator('#bookingAdminEndTime')).toBeDisabled();
+ await page.locator('#bookingAdminSlotInterval').fill('15');
+ await page.locator('#bookingAdminSaveSettingsButton').click();
+ await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('儲存');
+ const saves=host.sessions.get(run).calls.filter(x=>x.action==='admin.booking.settings.save');
+ expect(saves).toHaveLength(1);
+ expect(saves[0].payload).toMatchObject({slotIntervalMinutes:15});
+ expect(Object.keys(saves[0].payload)).not.toContain('workStartTime');
+ expect(Object.keys(saves[0].payload)).not.toContain('workEndTime');
 });

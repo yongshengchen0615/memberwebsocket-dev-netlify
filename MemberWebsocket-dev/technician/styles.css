@@ -147,3 +147,30 @@ input {
   color: var(--theme-text-muted);
   text-decoration: underline;
 }
+
+/* Text labels in the list and calendar accessibility names accompany this color. */
+.vacation-row[data-managed="true"],
+.vacation-calendar button[data-managed="true"] {
+  background: #eef1ff;
+  border-color: #7e89cc;
+  color: #323d80;
+}
+
+.vacation-source-badge {
+  display: block;
+  margin-top: .25rem;
+  font-size: .8125rem;
+  font-weight: 650;
+}
+
+html[data-theme="dark"] :is(.vacation-row, .vacation-calendar button)[data-managed="true"] {
+  background: #292f53;
+  border-color: #9ba7ed;
+  color: #e5e9ff;
+}
+
+.vacation-calendar button[data-change="remove"] {
+  color: var(--theme-text);
+  border-style: dashed;
+  text-decoration: line-through;
+}

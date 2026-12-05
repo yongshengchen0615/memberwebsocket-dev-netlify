@@ -71,3 +71,27 @@ test('named one-person booking cannot overlap the existing parent store-service 
  assert.ok(!available.includes('09:00')&&!available.includes('11:00'));
  assert.ok((await starts('first')).includes('11:00'));
 });
+
+test('roster slot preview uses designated primary hours or continuous staffed hours including store time',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const date='2098-02-04';
+ const shifts=[{technicianId:'A',workStartTime:'01:00',workEndTime:'03:00'},
+  {technicianId:'B',workStartTime:'03:00',workEndTime:'05:00'}];
+ const vacations=[];
+ const client={rpc:async()=>({data:{schedules:shifts,vacations}}),
+  from:()=>{const q={data:[]};for(const k of ['select','gte','lte','in','eq','limit','like'])q[k]=()=>q;return q;}};
+ const cfg={require_primary_technician:false,slot_interval_minutes:30};
+ const options={cfg,duration:40,activeTechnicians:[{id:'A'},{id:'B'}]};
+ const starts=async(technicianId,primaryId='')=>(await readBookingRosterSlots(client,{...options,primaryId,
+  staffParticipants:[{durationMinutes:30,technicianId,services:[{}]}]},date,'',0,30,Error,Error)).map(x=>x.startTime);
+ assert.deepEqual(await starts('A'),['01:00','01:30','02:00','02:30']);
+ assert.deepEqual(await starts('B'),['03:00','03:30','04:00']);
+ assert.deepEqual(await starts('A','A'),['01:00','01:30','02:00']);
+ assert.deepEqual(await starts('B','A'),[]);
+ shifts[1].workStartTime='03:30';
+ assert.deepEqual(await starts('A'),['01:00','01:30','02:00'],'uncovered gap must not be bridged');
+ shifts[1].workStartTime='02:00';
+ assert.deepEqual(await starts('B','A'),['02:00'],'optional primary controls the clock, not the service assignment');
+ vacations.push({technicianId:'A',startDate:date,endDate:date});
+ assert.deepEqual(await starts('B','A'),[]);
+});

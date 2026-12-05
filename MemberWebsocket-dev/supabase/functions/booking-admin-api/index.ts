@@ -193,6 +193,13 @@ async function audit(supabase: SupabaseClient, identity: Identity, action: strin
   const result = await supabase.from("booking_audit_events").insert({ actor_line_user_id: identity.lineUserId, actor_role: "admin", action, target_type: targetType, target_id: targetId, result: "success", metadata });
   if (result.error) console.error("booking admin audit failed");
 }
+async function manageRosterHours(supabase: SupabaseClient, enabled: boolean): Promise<Json> {
+  if(!enabled)return {};
+  // This projection is optional for the settings editor; a transient read
+  // cannot turn a roster-managed merchant back into editable legacy hours.
+  const result=await supabase.rpc("platform_booking_roster_hours_summary");
+  return {rosterHours:result.error?null:(result.data??null)};
+}
 async function bootstrap(supabase: SupabaseClient): Promise<Json> {
   const [settings, types, services, storeService, rewards, cards] = await Promise.all([
     supabase.from("booking_settings").select("*").eq("id", 1).maybeSingle(),
@@ -219,7 +226,8 @@ async function bootstrap(supabase: SupabaseClient): Promise<Json> {
   );
 
   return {
-    settings: settingsClient(settings.data, storeService.data),
+    settings: { ...settingsClient(settings.data, storeService.data),
+      ...await manageRosterHours(supabase,settings.data.technician_hours_enabled===true) },
     serviceTypes: (types.data || []).map((row: any) => {
       const reward = rewardByType.get(String(row.id));
       return typeClient(row, reward, reward ? cardById.get(String(reward.point_card_id)) : null);
@@ -393,7 +401,7 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   }
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
   const result = await supabase.rpc("save_booking_shared_settings_v11", {
-    p_max_end_overrun_minutes: body.maxEndOverrunMinutes ?? null,
+    p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
     p_slot_buffer_minutes: slotBufferMinutes,
     p_phone_booking_number: phoneBookingNumber,
     p_snapshot_locations: snapshotLocations,
@@ -413,7 +421,7 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
   });
   if (result.error) throw mapDatabaseError(result.error);
   const settings = settingsClient(result.data, { duration_minutes: storeServiceMinutes });
-  if (usesRoster) return {settings,preview:null};
+  if (usesRoster) return {settings:{...settings,...await manageRosterHours(supabase,true)},preview:null};
   const previewDate = taipeiDateText();
   const window = workWindow(workStartTime, workEndTime);
   return { settings, preview: { businessDate: previewDate, startAt: timeOnBusinessDate(previewDate, window.start), endAt: timeOnBusinessDate(previewDate, window.end), firstSlots: Array.from({ length: Math.min(4, Math.ceil((window.end - window.start) / slotIntervalMinutes)) }, (_, n) => clockTime(window.start + n * slotIntervalMinutes)) } };

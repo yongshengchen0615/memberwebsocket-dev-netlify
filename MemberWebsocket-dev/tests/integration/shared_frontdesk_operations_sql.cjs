@@ -66,6 +66,22 @@ test('shared frontdesk foundation: root-only explicit grants, current Login iden
   assert.equal((await h.db.query('select public.platform_is_super_admin($1) allowed',[operator])).rows[0].allowed,true);
   await rootCall('get',{},operator,'PLATFORM_ROOT_REQUIRED');
   await rootCall('get',{},owner,'PLATFORM_ROOT_REQUIRED');
+  // The browser consults the same singleton predicate, not the broader platform policy.
+  const bootstrap=await h.call({action:'platform.bootstrap'});
+  assert.equal(bootstrap.status,200);
+  assert.equal(bootstrap.body.data.canManageSharedFrontdesk,true);
+  const rootSettings=await h.call({action:'platform.root.frontdesk-shared.get'});
+  assert.equal(rootSettings.status,200);
+  assert.equal(rootSettings.body.data.version,(await rootCall('get')).version);
+  await h.call({action:'platform.bootstrap'},'manager'); // Register the verified fixture manager.
+  await h.db.query('update platform_private.super_admins set enabled=true where line_user_id=$1',[owner]);
+  const delegate=await h.call({action:'platform.bootstrap',canManageSharedFrontdesk:true},'manager');
+  assert.equal(delegate.status,200);
+  assert.equal(delegate.body.data.canManageSharedFrontdesk,false);
+  const denied=await h.call({action:'platform.root.frontdesk-shared.get'},'manager');
+  assert.equal(denied.status,403);
+  assert.equal(denied.body.error.code,'PLATFORM_ROOT_REQUIRED');
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[owner]);
   const start={enabled:true,loginChannelId:channel,liffId:channel+'-shared'};
   await mutate('portal.save',start,null,owner,'PLATFORM_ROOT_REQUIRED');
   await mutate('portal.save',start);

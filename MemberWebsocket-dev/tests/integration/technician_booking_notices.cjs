@@ -31,7 +31,7 @@ async function setup(db){
   create table ${s}.booking_participant_reservations(id uuid default gen_random_uuid() primary key,booking_id uuid,technician_id uuid,
    is_active boolean,start_at timestamp,end_at timestamp);
   create table ${s}.notice_outbox(id uuid primary key default gen_random_uuid(),booking_id uuid,event_key text,channel text,recipient text,
-   message_text text,status text default 'pending',attempt_count integer default 0,unique(event_key,channel,recipient),
+   message_text text,status text default 'pending',attempt_count integer default 0,next_attempt_at timestamptz default now(),unique(event_key,channel,recipient),
    constraint notice_outbox_channel_check check(channel in ('admin','member','frontdesk')));
   insert into ${s}.booking_technicians values('${tech}',true),('${tech2}',true);`);
  for(const sql of migrations)await db.exec(sql);
@@ -50,7 +50,7 @@ async function insert(db,s,id,party=1,status='pending',memberId=null){
    [id,tech,party,status,memberId]);
 }
 async function queue(db,s){return (await db.query(`select id,booking_id,channel,recipient,message_text,status from ${s}.notice_outbox order by booking_id`)).rows;}
-async function claim(db,s,id){await db.query(`update ${s}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[id]);}
+async function claim(db,s,id,attempt=1){await db.query(`update ${s}.notice_outbox set status='sending',attempt_count=$2,next_attempt_at=now()+interval '2 minutes' where id=$1`,[id,attempt]);}
 async function delivery(db,tenant,id,attempt=1){
  return (await db.query('select public.platform_technician_booking_delivery($1,$2,$3) result',[tenant,id,attempt])).rows[0].result;
 }
@@ -148,6 +148,7 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
     create table ${schema}.booking_items(id uuid default gen_random_uuid() primary key,booking_id uuid,service_id uuid,service_title text,quantity int,created_at timestamptz default now());`);
   }
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205110000_technician_scoped_booking_cards.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205152000_technician_notice_live_lease.sql'),'utf8'));
   const appC='30000000-0000-4000-8000-000000000003',staffC='U'+'d'.repeat(32),tester='U'+'e'.repeat(32);
   const p1='50000000-0000-4000-8000-000000000001',p2='50000000-0000-4000-8000-000000000002';
   const service1='60000000-0000-4000-8000-000000000001',service2='60000000-0000-4000-8000-000000000002';
@@ -185,7 +186,9 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   assert.ok(first&&second);
   await claim(db,alias,first.id);await claim(db,alias,second.id);
   assert.equal(await delivery(db,tenantB,first.id),null);
-  assert.deepEqual(await delivery(db,tenantA,first.id),{recipientId:staffA,envelope:{scope:'A'},card:{
+  const {leaseUntil,...firstView}=await delivery(db,tenantA,first.id);
+  assert.ok(Date.parse(leaseUntil)>Date.now());
+  assert.deepEqual(firstView,{recipientId:staffA,envelope:{scope:'A'},card:{
    kind:'confirmed',startAt:start,endAt:end,bookingName:'陳小姐',items:['腳底服務'],note:'第一位備註',
    coworkers:[{name:'阿梅',items:['身體服務 ×2'],startAt:start,endAt:end2}],
   }});
@@ -193,6 +196,12 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   assert.equal(secondView.card.note,'第二位備註');
   assert.deepEqual(secondView.card.items,['身體服務 ×2']);
   assert.doesNotMatch(JSON.stringify(secondView),/第一位備註|總備註|電話|0900000000/);
+  await db.query(`update ${alias}.notice_outbox set next_attempt_at=clock_timestamp()-interval '1 second' where id=$1`,[second.id]);
+  assert.deepEqual(await delivery(db,tenantA,second.id),{leaseExpired:true},'expired leases expose neither card nor envelope');
+  assert.equal((await queue(db,alias)).find(row=>row.id===second.id).status,'sending','expiry is a transient state, not skipped');
+  await claim(db,alias,second.id,2);
+  assert.equal(await delivery(db,tenantA,second.id),null,'old attempt remains fenced after the normal re-claim');
+  assert.equal((await delivery(db,tenantA,second.id,2)).card.note,'第二位備註','fresh lease may deliver normal scoped data');
   await db.query(`update ${alias}.bookings set cancellation_requested_by=$1,cancellation_requested_at=clock_timestamp(),
     cancellation_source_status='confirmed' where id=$2`,[tester,booking]);
   assert.equal((await queue(db,alias)).length,2,'request pending review is not yet a cancellation');

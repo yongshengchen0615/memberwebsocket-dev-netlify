@@ -54,9 +54,35 @@
     return !rejectedLoginReturn && Number.isFinite(issuedAt) && issuedAt>0
       && Date.now()>=issuedAt && Date.now()-issuedAt<=LOGIN_RETURN_TTL_MS;
   }
+  let sharedFrontdeskCapability;
+  function syncSharedFrontdeskCapability(capability, displayName) {
+    if (merchantEntry || !isV2()) return;
+    const access = typeof capability === 'boolean' ? capability : null;
+    const notice = el('rootSharedFrontdeskAccess');
+    if (access !== sharedFrontdeskCapability) {
+      sharedFrontdeskCapability = access;
+      if (access === true) window.RootSharedFrontdeskSettings?.mount(el('rootSharedFrontdeskSettings'),request);
+      else window.RootSharedFrontdeskSettings?.clear();
+    }
+    if (notice) {
+      notice.hidden = access === true;
+      const text = access === false
+        ? '目前登入的 LINE 帳號可使用平台管理功能，但只有原始總管理員能設定共用櫃檯。請使用原始總管理員的 LINE 帳號。'
+        : access === null ? '暫時無法確認共用櫃檯權限。其他平台功能不受影響，請稍候或按「立即同步待審申請」。' : '';
+      if (notice.textContent !== text) notice.textContent = text;
+    }
+    if (displayName) {
+      const status = el('platformStatus');
+      const role = access === true ? '總管理員' : '平台管理員';
+      const text = role+' '+displayName+'，已登入。';
+      if (status && status.textContent !== text) status.textContent = text;
+    }
+  }
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
     state.idToken='';
     window.RootSharedFrontdeskSettings?.clear();
+    sharedFrontdeskCapability=undefined;
+    if(el('rootSharedFrontdeskAccess'))el('rootSharedFrontdeskAccess').hidden=true;
     clearRootDesk();
     rootRevision++;
     rootSnapshot='';
@@ -168,6 +194,11 @@
           || ['PLATFORM_DATABASE_UNAVAILABLE','PLATFORM_UNAVAILABLE'].includes(body.error?.code)
         )) throw uncertainError();
         if(response.status===403 && body.error?.code==='PLATFORM_ADMIN_REQUIRED'&&!merchantEntry)showAuthorizationDenied();
+        if(response.status===403 && body.error?.code==='PLATFORM_ROOT_REQUIRED'
+           && !merchantEntry && action.startsWith('platform.root.frontdesk-shared.')) {
+          rootRevision++;
+          syncSharedFrontdeskCapability(false);
+        }
         if(isV2()&&merchantEntry&&[403,404].includes(response.status)&&body.error?.code!=='MERCHANT_SETTING_FORBIDDEN'){
           clearPrivateMerchant();clearAccount();
           if(isAccount()){el('qualificationWorkspace').hidden=false;el('qualificationStatus').textContent=body.error?.message||'目前無法確認管理員資格，請重新檢查。';}
@@ -1443,6 +1474,7 @@
       render();renderApplications();
     }
     rootSnapshot=snapshot;
+    syncSharedFrontdeskCapability(data.canManageSharedFrontdesk,data.profile?.displayName);
     return {...data,changed};
   }
   function rootCanRefresh(){
@@ -2193,7 +2225,6 @@
       for(const [key,label] of Object.entries(data.features).filter(([key])=>visibleFeatureKeys.includes(key))) {const wrap=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.dataset.feature=key;wrap.append(input,document.createTextNode(label));el('featureFields').append(wrap);}
       el('platformWorkspace').hidden=false;
       void loadRootDesk();
-      if(isV2()) window.RootSharedFrontdeskSettings?.mount(el('rootSharedFrontdeskSettings'),request);
       void loadGlobalLogin().catch(error=>{
         el('globalAdminLoginSave').disabled=true;
         el('globalAdminLoginMessage').textContent='讀取全域共用 LIFF 失敗：'+error.message;
@@ -2201,7 +2232,7 @@
       void refreshMerchantOperatorReview();
       try{const assigned=await request('platform.root.admin-line.assignments');state.adminLineAssignments=assigned.assignments||[];state.adminLineEndpoints=assigned.endpoints||[];state.adminNoticeLogins=assigned.recipientLogins||[];}
       catch(error){el('platformStatus').textContent='LINE 指派資料暫時無法讀取：'+error.message;}
-      el('platformStatus').textContent=`總管理員 ${data.profile.displayName}，已登入。`;
+      if(!isV2())el('platformStatus').textContent=`總管理員 ${data.profile.displayName}，已登入。`;
       if(refreshTimer)clearInterval(refreshTimer);
       refreshTimer=setInterval(()=>{if(!document.hidden)void refreshRoot();},5000);
       try { window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY); } catch {}

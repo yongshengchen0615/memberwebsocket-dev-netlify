@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,rosterHours}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
@@ -108,7 +108,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['王技師','林技師']}}}});
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
-   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
+   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25,...(rosterHours===undefined?{}:{rosterHours})},earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
     occupiedDates:lazyHistory?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
   if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
@@ -425,4 +425,21 @@ test('a date where all technicians are on leave is never rendered, but a date wi
   expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view!=='technician-leave')).toHaveLength(1);
   expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view==='technician-leave')).toHaveLength(1);
  } finally {h.hold.release();}
+});
+
+for(const [rosterHours,label] of [
+ [{source:'roster',startTime:'01:00',endTime:'05:00',endsNextDay:false},'01:00～05:00'],
+ [{source:'primary',startTime:'22:00',endTime:'02:00',endsNextDay:true},'22:00～隔日 02:00'],
+ [{source:'primary',startTime:null,endTime:null,endsNextDay:false},'尚未設定可預約的技師班表']
+]) test('member shows the authorized roster hours without another request: '+label,async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{rosterHours});
+ try{
+  await expect(page.locator('#bookingView')).toBeVisible();
+  await expect(page.locator('#workHoursBadge')).toContainText(label);
+  h.hold.release();
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect(page.locator('#workHoursBadge')).toContainText(label);
+  expect(h.requests.filter(x=>x.action==='user.booking.calendar')).toHaveLength(1);
+ }finally{h.hold.release();}
 });

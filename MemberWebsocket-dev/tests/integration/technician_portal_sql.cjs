@@ -261,6 +261,87 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(batchRows.map(row=>[row.startDate,row.endDate]),[[batchA,batchB],[batchC,batchC]]);
   for(const row of batchRows)await self('vacation.remove',{vacationId:row.id});
 
+  // Legacy administrator audit had no vacation ID or dates. Match the
+  // tenant AND technician, preserving proven self-service notes.
+  await executeMigration(h.db,'20261205104000_admin_technician_leave_calendar.sql');
+  const legacyDates=(await h.db.query(`select array(
+    select (($1::date+offset_days)::text) from generate_series(20,34) offset_days order by offset_days) ds`,[day])).rows[0].ds;
+  const otherTech=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name)
+    values('其他技師：來源仍可區分') returning id`)).rows[0].id;
+  const oldLeave=async(techId,date,reason='')=>(await h.db.query(`insert into platform_private.technician_vacations
+    (tenant_id,technician_id,start_date,end_date,reason) values($1,$2,$3,$3,$4) returning id`,[t.id,techId,date,reason])).rows[0].id;
+  const legacyId=await oldLeave(tech.technicianId,legacyDates[0]);
+  const oldSelfId=await oldLeave(tech.technicianId,legacyDates[1],'技師自行填寫');
+  const anotherSelfId=await oldLeave(otherTech,legacyDates[2]);
+  await h.db.query(`insert into platform_private.audit_events(actor,tenant_id,action,detail)
+   values($1,$2,'TECHNICIAN_AVAILABILITY_UPDATED',jsonb_build_object('technicianId',$3::text,'operation','vacation.save')),
+         ($1,$4,'TECHNICIAN_AVAILABILITY_UPDATED',jsonb_build_object('technicianId',$5::text,'operation','vacation.save'))`,
+   [owner,t.id,tech.technicianId,other.id,otherTech]);
+  await executeMigration(h.db,'20261205145000_technician_admin_leave_lock.sql');
+  const current=(await self('bootstrap')).vacations;
+  assert.deepEqual(current.find(row=>row.id===legacyId),
+    {id:legacyId,startDate:legacyDates[0],endDate:legacyDates[0],reason:'',source:'legacy',canRemove:false});
+  assert.equal(current.find(row=>row.id===oldSelfId).source,'technician');
+  assert.equal((await h.db.query('select source from platform_private.technician_vacations where id=$1',[anotherSelfId])).rows[0].source,'technician');
+  await self('vacation.remove',{vacationId:legacyId,source:'technician',canRemove:true},worker,'TECHNICIAN_VACATION_MANAGED');
+  await self('vacation.remove',{vacationId:oldSelfId},worker);
+
+  const managerAvailability=(p_action,p_body={},actor=owner,error)=>rpc('platform_admin_technician_availability',
+   {p_actor:actor,p_tenant_id:t.id,p_issued_at:tokenTime(),p_technician_id:tech.technicianId,p_action,p_body},error);
+  const getVersion=()=>managerAvailability('get').then(x=>x.version);
+  await managerAvailability('vacation.remove',{expectedVersion:await getVersion(),vacationId:legacyId},stranger,'BUSINESS_FORBIDDEN');
+  await managerAvailability('vacation.remove',{expectedVersion:await getVersion(),vacationId:legacyId});
+  const selfNew=(await self('vacation.add',{startDate:legacyDates[3],endDate:legacyDates[3],source:'admin'}))
+   .vacations.find(row=>row.startDate===legacyDates[3]);
+  assert.equal(selfNew.source,'technician','client fields cannot create managed leave');
+  const draftVersion=await getVersion();
+  const managed=await managerAvailability('vacation.save',{expectedVersion:draftVersion,dates:[legacyDates[3],legacyDates[5]]});
+  assert.notEqual(managed.version,draftVersion);
+  const managedRows=managed.vacations.filter(row=>[legacyDates[3],legacyDates[5]].includes(row.startDate));
+  assert.ok(managedRows.every(row=>row.source==='admin'&&!row.canRemove&&!Object.hasOwn(row,'reason')));
+  const lockedId=managedRows[0].id;
+  await self('vacation.remove',{vacationId:lockedId,source:'technician',p_admin:true},worker,'TECHNICIAN_VACATION_MANAGED');
+  const managerEnd=await managerAvailability('vacation.remove',{expectedVersion:await getVersion(),vacationId:lockedId});
+  assert.equal(managerEnd.vacations.some(row=>row.id===lockedId),false);
+  const explicitlyKept=(await self('vacation.add',{startDate:legacyDates[6],endDate:legacyDates[6]}))
+   .vacations.find(row=>row.startDate===legacyDates[6]);
+  const ownershipBefore=await getVersion();
+  await managerAvailability('vacation.add',{expectedVersion:ownershipBefore,startDate:legacyDates[6],endDate:legacyDates[6]});
+  const after=(await self('bootstrap')).vacations.find(row=>row.id===explicitlyKept.id);
+  assert.equal(after.source,'admin','same-date manager save takes ownership without changing the row ID');
+  assert.notEqual(await getVersion(),ownershipBefore,'source changes participate in optimistic concurrency');
+  await self('vacation.add',{startDate:legacyDates[6],endDate:legacyDates[6]});
+  await self('vacation.remove',{vacationId:after.id},worker,'TECHNICIAN_VACATION_MANAGED');
+  await managerAvailability('vacation.remove',{expectedVersion:await getVersion(),vacationId:after.id});
+
+  await self('vacation.add',{startDate:legacyDates[7],endDate:legacyDates[9],reason:'保留兩側備註'});
+  const optimistic=(await self('bootstrap')).version;
+  await self('vacation.edit',{expectedVersion:'0'.repeat(64),addDates:[],removeDates:[legacyDates[8]]},worker,'PLATFORM_CONFLICT');
+  await self('vacation.edit',{expectedVersion:optimistic,addDates:[legacyDates[12]],removeDates:[legacyDates[5]]},
+   worker,'TECHNICIAN_VACATION_MANAGED');
+  await self('vacation.edit',{expectedVersion:optimistic,addDates:[plusTwo],removeDates:[legacyDates[8]]},
+   worker,'TECHNICIAN_BOOKING_CONFLICT');
+  assert.equal((await self('bootstrap')).version,optimistic,'a failed addition rolls back the range split');
+  const mixed=await self('vacation.edit',{expectedVersion:optimistic,addDates:[legacyDates[12]],removeDates:[legacyDates[8]]});
+  const rest=mixed.vacations.filter(row=>[legacyDates[7],legacyDates[9],legacyDates[12]].includes(row.startDate));
+  assert.deepEqual(rest.map(row=>[row.startDate,row.endDate,row.reason,row.source]),[
+   [legacyDates[7],legacyDates[7],'保留兩側備註','technician'],
+   [legacyDates[9],legacyDates[9],'保留兩側備註','technician'],
+   [legacyDates[12],legacyDates[12],'','technician'],
+  ]);
+  const adminRange=await managerAvailability('vacation.save',{expectedVersion:await getVersion(),
+   addDates:[legacyDates[1],legacyDates[2],legacyDates[3]],removeDates:[legacyDates[5]]});
+  const adminSplit=await managerAvailability('vacation.save',{expectedVersion:adminRange.version,
+   addDates:[],removeDates:[legacyDates[2]]});
+  const exact=adminSplit.vacations.filter(row=>[legacyDates[1],legacyDates[3]].includes(row.startDate));
+  assert.deepEqual(exact.map(row=>[row.startDate,row.endDate,row.source,row.canRemove]),
+   [[legacyDates[1],legacyDates[1],'admin',false],[legacyDates[3],legacyDates[3],'admin',false]]);
+  assert.equal(adminSplit.vacations.some(row=>row.startDate===legacyDates[5]),false);
+  await managerAvailability('vacation.save',{expectedVersion:adminSplit.version,
+   addDates:[],removeDates:[legacyDates[1],legacyDates[3]]});
+
+
+
   await self('schedule.save',{workStartTime:'19:00',workEndTime:'02:00'},worker,'TECHNICIAN_BOOKING_CONFLICT');
   await apply('技師乙',replacement);
   const b=(await admin('get')).applications.find(x=>x.displayName==='技師乙');
@@ -280,7 +361,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await self('bootstrap',{},replacement)).application.linked,true);
   assert.deepEqual((await self('bootstrap',{},replacement)).vacations,[],'new LINK principal cannot see previous leave reason');
   assert.deepEqual(await read(),{schedules:[],vacations:[]});
-  assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_vacations where archived_at is not null')).rows[0].n,1);
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_vacations where archived_at is not null')).rows[0].n,4,'pairing archives all remaining active leave rows');
   const inactive=await admin('roster.update',{...edit,requestId:crypto.randomUUID(),
    expectedUpdatedAt:updated.technician.updatedAt,isActive:false});
   assert.equal(inactive.technician.isActive,false);
