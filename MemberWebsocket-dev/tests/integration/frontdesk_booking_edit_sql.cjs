@@ -162,6 +162,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const earlyAssign=notices.find(x=>x.recipient===tb&&x.channel==='technician');
   assert.deepEqual((await readJob(earlyRemoval)).card.changes,[{position:1,change:'removed',items:['Original']}],
    'A still receives their pending removal after A→B→C');
+  assert.equal((await readJob(earlyRemoval)).card.bookingName,'','a historical removal never shares the latest contact name');
   assert.equal(await readJob(earlyAssign),null,'stale assignment to B is never sent');
   const latestBRemoval=(await techJobs()).filter(x=>x.recipient===tb).at(-1);
   assert.deepEqual((await readJob(latestBRemoval)).card.changes,[{position:1,change:'removed',items:['New ×2']}]);

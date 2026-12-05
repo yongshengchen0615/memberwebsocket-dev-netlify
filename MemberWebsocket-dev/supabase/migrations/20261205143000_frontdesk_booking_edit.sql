@@ -304,7 +304,9 @@ begin
  if s is distinct from ('business_'||replace(tid::text,'-','')) then return;end if;
  return query execute format($query$
   with event as (
-   select b.start_at,b.end_at,coalesce(nullif(btrim(b.contact_surname),''),'會員') booking_name,e.metadata,e.created_at=b.updated_at is_current
+   select b.start_at,b.end_at,case when e.created_at=b.updated_at
+     then coalesce(nullif(btrim(b.contact_surname),''),'會員') else '' end booking_name,
+     e.metadata,e.created_at=b.updated_at is_current
     from %1$I.bookings b join %1$I.booking_audit_events e on e.target_id=b.id::text
      and e.target_type='booking' and e.id=$3 and e.actor_role='frontdesk'
      and e.action='FRONTDESK_BOOKING_EDITED' and e.result='success'
