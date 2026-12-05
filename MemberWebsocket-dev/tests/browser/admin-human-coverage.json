@@ -65,6 +65,7 @@
   "merchantSharedFrontdeskSourceReview": "2026-12-05：新增總管理員指定商家為共用櫃檯入口／通知，商家擁有者獨立選用，來源商家顯示提示並禁止選用自身。保留既有人工操作與商家權限。platform-access.spec.cjs 覆蓋來源選擇與獨立版本，frontdesk-shared-ops-mode.spec.cjs 覆蓋手機提示與取消選用。合成資料驗證 B 預約通知路由到 A、不帶客戶資料、撤回通知與切換來源不復用舊通知。真實 LINE 與正式站未操作。",
   "adminTechnicianVacationCalendarReview": "2026-12-05：管理端手動新增技師的排休改為與技師端相同的月曆多選與跨月保留；已設定的休假只顯示所選月份。維持上班時段、取消休假、商家權限、原有日曆作業及已完成的工作流程。TECH-ROSTER-001 覆蓋手機跨月一次送出、已儲存標記及切月清單；admin_technician_availability_sql.cjs 覆蓋多日資料合併、衝突整批回滾、版本與商家界線。",
   "clientVersionVisibilityReview": "2026-12-05：用戶端網頁抬頭增加逐頁版本號開關，沿用已核准商家設定權限及單次儲存，保留預設版本顯示和部署識別。既有會員/管理端旅程不改。",
+  "technicianEditorCompatibilityFollowUp": "2026-12-05 PR #703：窄版技師編輯使用單頁原生捲動；無 matchMedia 時保留原編輯視窗。現有 BOOKING_TECHNICIAN 旅程與新增 TECH-ROSTER-001 鍵盤模擬維持原欄位、儲存及權限，booking_copy.cjs 覆蓋相容分支的開啟、聚焦與草稿保留。",
   "reviewedSources": {
     "admin/client-title-shortcut.js": "e0f3255fb4863323445a7f8386daca959647f4ba4607cb79d58d069db3773ede",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
@@ -81,7 +82,7 @@
     "admin/event-ticket-redemption-limit.js": "ccb235e5b13b2411a9775bffd9f10cb4fbc7876db2ad765875ef67a2f4052548",
     "admin/booking-panel.js": "08653576da594abb97d800eb2ff73532c693daee5bab40f9f2c1b1b65bbdb429",
     "admin/booking-panel-core.js": "2496a9c182c7e13e98c96f08c59f7048a959852fa99b4fff9d62550db85028fe",
-    "admin/booking-resources.js": "f56e796ea62c60cca8682289e96cb80564f5f9170206615d692e4f8c1e2428c9",
+    "admin/booking-resources.js": "6cdb4e3ffe387ab5d485cd03d91d378f9de8419a1be4c27214a9f2250d0fd341",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "51731cdb64565fc23ce7e40d525d799ef5f3e3c305bd190d97c6dca478efe58a",
     "admin/booking-receipt-admin.js": "b5873c2753c0f2f9c267d0d13583405c2205cc70c0f2103f5899f741a74cf920",
