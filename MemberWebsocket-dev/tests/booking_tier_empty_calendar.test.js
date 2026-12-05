@@ -12,7 +12,10 @@ assert.ok(start>0&&finish>start,'read actual calendar implementation');
 const occupiedStart=source.indexOf('async function loadMemberMonthTimes(');
 const occupiedFinish=source.indexOf('\n}\n',occupiedStart)+2;
 assert.ok(occupiedStart>0&&occupiedFinish>occupiedStart,'read actual scoped booking lookup');
-const implementation=stripTypeScriptTypes(source.slice(occupiedStart,occupiedFinish)+'\n'+source.slice(start,finish));
+const closure=source.indexOf('async function loadTechnicianClosedDates(');
+const closureEnd=source.indexOf('function safeTechnicianDisplayName(',closure);
+assert.ok(closure>0&&closureEnd>closure,'read actual scoped leave-date lookup and validator');
+const implementation=stripTypeScriptTypes(source.slice(occupiedStart,occupiedFinish)+'\n'+source.slice(start,finish)+'\n'+source.slice(closure,closureEnd));
 // Execute the real calendar date helper and derive its pagination limits from
 // the actual endpoint source. Do not replace the production contract with mocks.
 const helperStart=source.indexOf('function nextMonthStart(');
@@ -49,6 +52,10 @@ function harness({min=13,tier=3,tierMin=null,merchant=50,holidays=[],bookings=[]
     return q;
   };
   const db={from,rpc(name,args){
+    if(name==='platform_member_booking_technician_closed_dates'){
+      calls.push(name);
+      return Promise.resolve({data:{primaryDates:[],allDates:[]},error:null});
+    }
     assert.equal(name,'member_booking_tier_privileges');
     assert.equal(args.p_member_id,'member-ci');
     return Promise.resolve(tierError?{error:{message:'failed'}}:{data:{maxOnlineBookingDays:tier,minOnlineBookingDays:tierMin},error:null});
@@ -72,7 +79,7 @@ test('AC-013: empty tier window is a normal calendar response including holidays
   assert.ok(result.earliestBookingDate>result.latestBookingDate,'no eligible online date');
   assert.equal(result.holidays.length,1,'holiday decoration remains available');
   assert.equal(result.occupiedDates.length,1,'existing member booking still appears');
-  assert.deepEqual(h.calls,['booking_settings','calendar_items','bookings']);
+  assert.deepEqual(h.calls,['booking_settings','calendar_items','bookings','platform_member_booking_technician_closed_dates']);
 });
 test('AC-014: inherited and overlapping valid tier windows retain previous behavior',async()=>{
   const inherited=await harness({min:2,tier:0,merchant:30}).load();

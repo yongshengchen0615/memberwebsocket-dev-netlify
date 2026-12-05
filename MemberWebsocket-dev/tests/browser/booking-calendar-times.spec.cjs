@@ -153,7 +153,6 @@ for (const width of [390, 1280]) {
     const dates = await page.evaluate(() => {
       const today = '2026-11-07';
       window.__dateFixture.confirmedMonths.add(today.slice(0,7));
-      for (const date of ['2026-11-06','2026-11-07','2026-11-08','2026-11-13']) window.__dateFixture.historyDates.add(date);
       const offset = (days) => {
         const date = new Date(today + 'T00:00:00Z');
         date.setUTCDate(date.getUTCDate() + days);

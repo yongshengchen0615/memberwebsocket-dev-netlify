@@ -10,7 +10,9 @@ const result={
 test('booking calendar starts all independent scoped reads before waiting for settings',async()=>{
  const read=[],filters=[];let letSettingsComplete;
  const hold=new Promise(r=>{letSettingsComplete=r;});
- const db={rpc:function(name,args){read.push(name);assert.equal(args.p_member_id,'real-member');return Promise.resolve({data:{minOnlineBookingDays:3,maxOnlineBookingDays:12},error:null});},
+ const db={rpc:function(name,args){read.push(name);
+   if(name==='platform_member_booking_technician_closed_dates')return Promise.resolve({data:{primaryDates:[],allDates:['2026-12-10']},error:null});
+   assert.equal(args.p_member_id,'real-member');return Promise.resolve({data:{minOnlineBookingDays:3,maxOnlineBookingDays:12},error:null});},
   from(table){
    read.push(table);let rows=result[table].data;const q={select(){return q;},eq(...args){filters.push([table,...args]);return q;},in(field,values){filters.push([table,field,values]);if(table==='bookings')rows=rows.filter(row=>values.includes(row[field]));return q;},lt(){return q;},gte(){return q;},
     range(){return q;},or(expression){if(table==='bookings'){filters.push([table,'or',expression]);rows=rows.filter(row=>!row.cancellation_requested_at||row.cancellation_reviewed_at);}return q;},order(){return q;},limit(){return q;},
@@ -20,14 +22,16 @@ test('booking calendar starts all independent scoped reads before waiting for se
   }};
  const ctx={activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery,Intl,Date,serveBusiness(){},currentBusinessDate:()=> '2026-12-01'};
  vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
+ ctx.taipeiDate=()=> '2026-12-01';
  const pending=ctx.loadCalendar(db,'2026-12','real-member');
  try{
   for(let i=0;i<12;i++)await Promise.resolve();
-  assert.deepEqual([...read].sort(),['booking_settings','bookings','calendar_items','member_booking_tier_privileges'].sort());
+  assert.deepEqual([...read].sort(),['booking_settings','bookings','calendar_items','member_booking_tier_privileges','platform_member_booking_technician_closed_dates'].sort());
  }finally{letSettingsComplete();}
  const data=await pending;
  assert.equal(data.earliestBookingDate,'2026-12-04');
  assert.equal(data.latestBookingDate,'2026-12-13');
+ assert.deepEqual(Array.from(data.allTechnicianLeaveDates),['2026-12-10']);
  assert.equal(data.holidays[0].title,'休假');
  assert.deepEqual(Array.from(data.occupiedDates, row=>row.date),['2026-12-13']);
  assert.deepEqual(Array.from(data.recordDates),['2026-12-13']);
@@ -90,10 +94,11 @@ test('staff leave calendar remains a separately authorized minimal projection fo
  assert.equal((await result.json()).error.code,'TECHNICIAN_LEAVE_UNAVAILABLE');
 });
 
-test('mandatory primary technician leave blocks only scoped days and never reveals staff identity',async()=>{
+test('primary and collective leave block only scoped days and never reveal staff identity',async()=>{
  const context={Date,Intl,serveBusiness(){},currentBusinessDate:()=> '2026-12-01',
   activeMemberBookingQuery:require('../supabase/functions/_shared/member-active-bookings.mjs').activeMemberBookingQuery};
  vm.createContext(context);vm.runInContext(stripTypeScriptTypes(source),context);
+ context.taipeiDate=()=> '2026-12-01';
  const calls=[];let required=false;let unavailable=false;
  const db={
   from(table){
@@ -105,20 +110,22 @@ test('mandatory primary technician leave blocks only scoped days and never revea
   rpc:async(name,params)=>{
    if(name==='member_booking_tier_privileges')return{data:{}};
    calls.push([name,JSON.parse(JSON.stringify(params))]);
-   return unavailable?{error:Error('synthetic')}:{data:[
-    {startDate:'2026-11-30',endDate:'2026-12-03',technicianId:'private',displayName:'primary',reason:'private'},
-    {startDate:'2026-12-05',endDate:'2026-12-05'},
-    {startDate:'2026-12-99',endDate:'2026-12-99'},
-    {startDate:'2027-01-01',endDate:'2027-01-02'},
-   ]};
+   return unavailable?{error:Error('synthetic')}:{data:{
+    primaryDates:required?['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-05','2026-12-99','2027-01-01']:[],
+    allDates:required?[]:['2026-12-09','2026-12-09','2026-12-31','2026-12-99'],
+    technicianId:'private-identity',reason:'private-note',
+   }};
   },
  };
  const optional=await context.loadCalendar(db,'2026-12','joined-member');
  assert.deepEqual(Array.from(optional.primaryTechnicianLeaveDates),[]);
- assert.equal(calls.length,0,'optional mode does not add a startup request');
+ assert.deepEqual(Array.from(optional.allTechnicianLeaveDates),['2026-12-09','2026-12-31']);
+ assert.equal(calls.length,1,'optional mode has one parallel closure lookup');
+ assert.doesNotMatch(JSON.stringify(optional),/private/);
  required=true;
  const mandatory=await context.loadCalendar(db,'2026-12','joined-member');
- assert.deepEqual(calls,[['platform_admin_booking_primary_technician_leave_calendar',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}]]);
+ assert.deepEqual(calls,[['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}],
+  ['platform_member_booking_technician_closed_dates',{p_start_date:'2026-12-01',p_end_date:'2026-12-31'}]]);
  assert.deepEqual(Array.from(mandatory.primaryTechnicianLeaveDates),['2026-12-01','2026-12-02','2026-12-03','2026-12-05']);
  assert.doesNotMatch(JSON.stringify(mandatory),/technicianId|displayName|private/);
  unavailable=true;

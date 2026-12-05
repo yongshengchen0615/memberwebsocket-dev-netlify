@@ -429,3 +429,48 @@ test('private group clock variants use the living tenant contract without changi
   assert.equal(permission.p,false);
  } finally {await h.db.close();}
 });
+
+test('collective leave requires a nonempty active roster and covers every portion of the business day',async()=>{
+ const db=new PGlite();
+ try{
+  const tenant='10000000-0000-4000-8000-000000000101',other='10000000-0000-4000-8000-000000000102';
+  const a='10000000-0000-4000-8000-000000000103',b='10000000-0000-4000-8000-000000000104',c='10000000-0000-4000-8000-000000000105';
+  const s='business_'+tenant.replaceAll('-',''),d='2030-12-01',next='2030-12-02';
+  await db.exec(`
+   create schema platform_private;create schema ${s};create role anon;create role authenticated;create role service_role;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,expires_at timestamptz,features jsonb,owner_line_user_id text);
+   create table platform_private.admin_qualifications(applicant_line_user_id text,status text);
+   create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create table ${s}.booking_settings(id int,work_start_time time,work_end_time time,technician_hours_enabled bool,require_primary_technician bool);
+   create table ${s}.booking_technicians(id uuid primary key,is_active bool,allowed_service_ids uuid[]);
+   create table ${s}.booking_services(id uuid,is_active bool,deleted_at text);
+   create function public.platform_admin_booking_primary_technician_leave_calendar(uuid,date,date) returns jsonb
+    language sql as $$select '[{"startDate":"2030-12-01","endDate":"2030-12-01","displayName":"never expose"}]'::jsonb$$;
+   insert into platform_private.tenants values('${tenant}','${s}','active',null,'{"booking":true}','owner');
+   insert into platform_private.admin_qualifications values('owner','approved');
+   insert into ${s}.booking_settings values(1,'09:00','19:00',false,false);
+   insert into ${s}.booking_technicians values('${a}',true,null),('${b}',true,null),('${c}',true,'{}');
+  `);
+  await db.exec(migration('20261205113000_booking_all_technicians_leave_dates.sql'));
+  const get=async(id=tenant)=>(await db.query('select public.platform_member_booking_technician_closed_dates($1,$2,$3) v',[id,d,next])).rows[0].v;
+  const leave=async(id,tech,day)=>db.query('insert into platform_private.technician_vacations values($1,$2,$3,$3,null)',[id,tech,day]);
+  assert.deepEqual(await get(),{primaryDates:[],allDates:[]});
+  await leave(tenant,a,d);await leave(other,b,d);
+  assert.deepEqual((await get()).allDates,[],'one working technician or foreign vacation does not hide a date');
+  await leave(tenant,b,d);
+  assert.deepEqual((await get()).allDates,[d],'a technician explicitly offering no services does not retain the card');
+  assert.deepEqual((await get(other)).allDates,[]);
+  await db.exec(`update ${s}.booking_settings set work_start_time='19:00',work_end_time='02:00'`);
+  assert.deepEqual((await get()).allDates,[],'the uncovered overnight portion retains the date');
+  await leave(tenant,a,next);await leave(tenant,b,next);
+  assert.deepEqual((await get()).allDates,[d]);
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  assert.deepEqual((await get()).allDates,[],'empty roster with no configured shift is not proof of collective leave');
+  await db.query("insert into platform_private.technician_schedules values($1,$2,'19:00','02:00',null)",[tenant,a]);
+  assert.deepEqual((await get()).allDates,[d,next],'roster mode uses civil dates');
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual(await get(),{primaryDates:[d],allDates:[]});
+  assert.equal((await db.query("select has_function_privilege('anon','public.platform_member_booking_technician_closed_dates(uuid,date,date)','execute') yes")).rows[0].yes,false);
+ } finally {await db.close();}
+});
