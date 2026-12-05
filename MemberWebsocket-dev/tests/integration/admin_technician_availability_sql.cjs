@@ -15,10 +15,11 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const t=await h.approve(owner,'admin-availability');
   const second=await h.approve(user('3'),'availability-other');
   await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
-    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
-  for(const file of [sqlPath,'20261204163000_technician_leave_calendar.sql',
+    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[];
+    alter table ${second.runtime_schema}.booking_technicians add column allowed_service_ids uuid[]`);
+  for(const file of [sqlPath,'20261204163000_technician_leave_calendar.sql','20261204204000_booking_roster_matching_primitives.sql',
     '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
-    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql'])
+    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql','20261205152800_member_show_manual_technicians.sql'])
    await executeMigration(h.db,file);
   const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
   const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
@@ -29,6 +30,18 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
    return r.data;
   };
   const fixtureDate=async(n)=>(await h.db.query("select (timezone('Asia/Taipei',now())::date+$1::int)::text as iso_day",[n])).rows[0].iso_day;
+  await h.db.query(`insert into ${t.runtime_schema}.booking_service_types(name) values('測試')`);
+  const {id:service}=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,created_by,service_type)
+    values('時段測試',$1,'測試') returning id`,[owner])).rows[0];
+  const {leave_day:day,later}=(await h.db.query("select (timezone('Asia/Taipei',now())::date+4)::text as leave_day,(timezone('Asia/Taipei',now())::date+5)::text later")).rows[0];
+  const query=(name,args)=>h.rpc(name,args).then(r=>{if(r.error)throw r.error;return r.data;});
+  const p_date={p_tenant_id:t.id,p_start_date:day,p_end_date:later};
+  const names=async()=> (await query('platform_member_booking_date_technicians',p_date)).available;
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_settings add column technician_hours_enabled bool not null default false;
+    update ${t.runtime_schema}.booking_settings set require_primary_technician=false,work_start_time='09:00',work_end_time='22:00'`);
+  assert.deepEqual(await names(),{[day]:['手動新增'],[later]:['手動新增']},'legacy shop hours apply even without a LINE account or personal schedule');
+  await h.db.exec(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=true`);
+  assert.deepEqual(await names(),{},'a roster-hours shop should not advertise an unscheduled technician');
   const defs=await run('get');
   assert.match(defs.version,/^[a-f0-9]{64}$/);
   assert.deepEqual(defs.vacations,[]);
@@ -38,13 +51,27 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const saved=await run('schedule.save',work);
   assert.deepEqual(saved.schedule,{workStartTime:'18:00',workEndTime:'02:00'});
   await run('schedule.save',work,owner,t.id,/PLATFORM_CONFLICT/);
-  const {leave_day:day,later}=(await h.db.query("select (timezone('Asia/Taipei',now())::date+4)::text as leave_day,(timezone('Asia/Taipei',now())::date+5)::text later")).rows[0];
+  assert.deepEqual(await names(),{[day]:['手動新增'],[later]:['手動新增']},'saved schedules are public without a LINE account');
+  const {id:oddTech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('非五分鐘格線') returning id`)).rows[0];
+  const oddBase=await run('get',{},owner,t.id,undefined,oddTech);
+  const oddSaved=await run('schedule.save',{workStartTime:'09:07',workEndTime:'18:00',expectedVersion:oddBase.version},
+    owner,t.id,undefined,oddTech);
+  assert.equal(oddSaved.schedule.workStartTime,'09:07','previously valid schedule writes are not rewritten or blocked by the projection');
+  assert.deepEqual(await names(),{[day]:['手動新增'],[later]:['手動新增']},'only the valid shift is listed when a 09:07 shift exists');
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=false where id=$1`,[tech]);
+  assert.deepEqual(await names(),{},'only a 09:07 shift must not produce a bookable name');
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=false where id=$1`,[oddTech]);
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=true where id=$1`,[tech]);
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set allowed_service_ids='{}' where id=$1`,[tech]);
+  assert.deepEqual(await names(),{},'technicians without a bookable service are not advertised');
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set allowed_service_ids=ARRAY[$2::uuid],is_active=false where id=$1`,[tech,service]);
+  assert.deepEqual(await names(),{},'disabled technicians are not advertised');
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=true where id=$1`,[tech]);
+  assert.deepEqual((await query('platform_member_booking_date_technicians',{...p_date,p_tenant_id:second.id})).available,{});
   const leave=await run('vacation.add',{expectedVersion:saved.version,startDate:day,endDate:day,reason:'not trusted'});
   assert.equal(leave.vacations[0].startDate,day);
   assert.equal(leave.vacations[0].source,'admin');
   assert.equal(Object.hasOwn(leave.vacations[0],'reason'),false);
-  const query=(name,args)=>h.rpc(name,args).then(r=>{if(r.error)throw r.error;return r.data;});
-  const p_date={p_tenant_id:t.id,p_start_date:day,p_end_date:later};
   assert.equal((await query('platform_admin_booking_technician_leave_calendar',p_date))[0].technicianId,tech);
   await h.db.query(`update ${t.runtime_schema}.booking_settings set primary_technician_id=$1 where id=1`,[tech]);
   assert.equal((await query('platform_admin_booking_primary_technician_leave_calendar',p_date))[0].technicianId,tech);
@@ -54,9 +81,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.deepEqual(available[later],['手動新增']);
   assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_applications where tenant_id=$1',[t.id])).rows[0].n,0);
   // Real overlapping occupancy: no need for LINE linkage to keep the DB guard.
-  await h.db.query(`insert into ${t.runtime_schema}.booking_service_types(name) values('測試')`);
-  const {id:service}=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,created_by,service_type)
-    values('時段測試',$1,'測試') returning id`,[owner])).rows[0];
+  await h.db.exec(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=false`);
   const {id:member}=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,member_code) values($1,'TECH-AVAIL-QA') returning id`,[user('a')])).rows[0];
   const {id:terms}=(await h.db.query(`insert into ${t.runtime_schema}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
     values('avail-test','技師測試條款','測試用途','active',now(),$1,$1) returning id`,[owner])).rows[0];

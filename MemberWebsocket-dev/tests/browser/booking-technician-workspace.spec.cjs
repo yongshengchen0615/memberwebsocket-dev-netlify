@@ -237,6 +237,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
   const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');
   await expect(newManual).toBeVisible();
+  await expect(page.getByText(/儲存班表。不用綁 LINE，即可開放會員預約。/)).toBeVisible();
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
   await manualEdit.click();
   await expect(availability.locator('summary')).toBeVisible();

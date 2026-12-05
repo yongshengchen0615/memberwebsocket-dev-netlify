@@ -522,7 +522,10 @@
         target?.focus({preventScroll:true});
       }
       const needsPrimary = state.data.settings?.requirePrimaryTechnician !== false && !state.data.settings?.primaryTechnicianId && rows.some((item) => item.isActive);
-      showMessage(needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : '技師設定已儲存。', needsPrimary ? 'error' : 'success');
+      const scheduleHint = !technicianId && saved.isActive && merchantBooking() && window.TechnicianPortalAdmin?.managerRequest
+        ? '請到該技師的「修改」→「上班時段與休假」儲存班表。不用綁 LINE，即可開放會員預約。' : '';
+      const savedMessage = needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : '技師設定已儲存。';
+      showMessage(savedMessage + scheduleHint, needsPrimary ? 'error' : 'success');
     } catch (error) {
       if (!stillCurrent()) return;
       showTechnicianModalMessage(error?.code === 'CONFLICT' ? '技師資料已被其他管理者更新，請重新開啟技師資料。' : error?.message || '技師設定儲存失敗。', 'error');
