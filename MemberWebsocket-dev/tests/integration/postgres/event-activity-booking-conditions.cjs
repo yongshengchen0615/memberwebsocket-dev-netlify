@@ -235,5 +235,39 @@ test('PG17 AC-PARTY-001..008: real booking eligibility, tenant isolation, defaul
     assert.equal((await h.db.query('select count(*)::integer n from '+s+'.point_entries where request_id=$1',['booking-tier-activity:'+booking])).rows[0].n,1);
     assert.equal((await h.db.query('select stamps from '+s+'.point_balances where member_id=$1 and point_card_id=$2',[member,card])).rows[0].stamps,2);
   });
+  await t.test('Only the actually assigned primary’s service items qualify for booking benefits',async()=>{
+    // Install the exact live helper without replacing any eligibility fixture.
+    const helper=sql('20261204204600_booking_roster_internal_base_writers.sql').match(
+      /create function platform_private\.booking_roster_replace_once[\s\S]+?\$[a-z]*\$;/)[0];
+    await h.db.exec(helper);
+    await h.db.exec(sql('20261205161800_booking_primary_benefit_services.sql'));
+    const get=async (q,p=[]) => (await h.db.query(q,p)).rows[0];
+    const outsider=(await get('insert into '+s+".booking_technicians(name,is_active) values('Activity QA other',true) returning id")).id;
+    const payload=JSON.stringify([
+      {technicianId:tech,items:[{serviceId:ids[0],quantity:1}]},
+      {technicianId:outsider,items:[{serviceId:ids[1],quantity:1}]},
+    ]);
+    await h.db.query('update '+s+'.booking_settings set max_party_size=2');
+    const mixed=(await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
+      ['BOOK-'+uuid(),member,date,'15:00',payload,''])).id;
+    const eligible=async({required='{}',groups='[]',mode='none',amount=0}={})=>(await get(
+      'select '+s+".booking_meets_activity_usage($1,$2,$3::uuid[],'all',$4::jsonb,$5,$6,'{}',2,2) v",
+      [mixed,member,required,groups,mode,amount])).v;
+    assert.equal(await eligible({required:'{'+ids[0]+'}',mode:'total',amount:150}),true);
+    assert.equal(await eligible({required:'{'+ids[1]+'}'}),false);
+    assert.equal(await eligible({groups:JSON.stringify([[ids[0],ids[1]]])}),false);
+    assert.equal(await eligible({mode:'total',amount:151}),false);
+    assert.equal((await get("select has_function_privilege('anon',$1,'execute') v",[s+'.booking_benefit_items(uuid)'])).v,false);
+    await h.db.query('update '+s+'.booking_settings set require_primary_technician=false');
+    const noPrimary=(await get('select ('+s+'.create_group_booking_request_v2($1,$2,$3,$4,$5,$6)).id id',
+      ['BOOK-'+uuid(),member,date,'16:00',JSON.stringify([{technicianId:outsider,items:[{serviceId:ids[1],quantity:1}]}]),''])).id;
+    assert.equal((await get('select '+s+'.booking_benefit_in_scope($1) v',[noPrimary])).v,false);
+    await assert.rejects(h.db.query('insert into '+s+".booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref) values($1,$2,'points','synthetic')",
+      [noPrimary,member]),/BOOKING_BENEFIT_SERVICE_REQUIRED/);
+    await h.db.query('update '+s+'.booking_settings set primary_technician_id=null');
+    assert.equal(await eligible({groups:JSON.stringify([[ids[0],ids[1]]]),mode:'total',amount:350}),true);
+    const future=await h.approve('U'+'5'.repeat(32),'primary-benefit-'+uuid().slice(0,8));
+    assert.ok((await get('select to_regprocedure($1) v',[future.runtime_schema+'.booking_benefit_items(uuid)'])).v);
+  });
  }finally {await h.db.close();}
 });

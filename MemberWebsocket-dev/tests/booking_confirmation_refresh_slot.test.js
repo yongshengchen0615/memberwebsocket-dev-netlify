@@ -114,10 +114,11 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
     section('  function bootstrapView(', '\n  function pruneSelections('),
     section('  function invalidateSlotRead(', '\n  function selectSlot('),
     section('  function selectSlot(', '\n  function reminderPreference('),
+    section('  function skipsBenefitReview(', '\n  function updateConfirmationAction('),
     section('  async function openBenefitStep(', '\n  function closeBenefitStep('),
     '({refresh, loadSlots, selectSlot, openBenefitStep})',
   ].join('\n'), context);
-  return { state, els, messages, requests, functions };
+  return { state, els, messages, requests, functions, setSkipReview(value) { window.BookingGroupUI.skipsBenefitReview=()=>value; } };
 }
 
 test('AC-001: a background booking refresh retains an unchanged available slot on the confirmation step', async () => {
@@ -171,4 +172,15 @@ test('AC-004: an outdated slot candidate never restores for a different date or 
     assert.equal(h.state.selectedSlot, null, 'do not carry over a time from another form selection');
     assert.equal(h.els.slotGrid.children.filter((node) => node.classList.contains('selected')).length, 0);
   }
+});
+
+test('a refreshed primary rule never turns the reviewed next-step button into a direct submit',async()=>{
+  const h=createHarness();
+  h.state.confirmationDirect=false;
+  h.setSkipReview(true);
+  await h.functions.openBenefitStep();
+  assert.equal(h.els.bookingConfirmModal.classList.contains('hidden'),false);
+  assert.equal(h.els.bookingBenefitModal.classList.contains('hidden'),true);
+  assert.match(h.messages[0],/優惠資格已變更/);
+  assert.deepEqual(h.requests,[]);
 });

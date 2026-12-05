@@ -264,10 +264,17 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     month,
     today,
     technicianLeaveSupported: true,
+    hoursByDate: leave.hoursByDate,
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
     settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
-      ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {}) },
+      ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {
+        legacyHours: {
+          startTime: String(settingsResult.data.work_start_time || "").slice(0,5),
+          endTime: String(settingsResult.data.work_end_time || "").slice(0,5),
+          endsNextDay: String(settingsResult.data.work_end_time || "") < String(settingsResult.data.work_start_time || ""),
+        },
+      }) },
     earliestBookingDate: addDays(today, minAdvanceDays),
     latestBookingDate,
     recordDates: [...recordDates],
@@ -280,7 +287,7 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
   const yesterdayInTaipei = addDays(taipeiDate(), -1);
   const from = startDate < yesterdayInTaipei ? yesterdayInTaipei : startDate;
   const through = addDays(endExclusive, -1);
-  if (from > through) return { primaryDates: [], allDates: [], rosterHours:null };
+  if (from > through) return { primaryDates: [], allDates: [], rosterHours:null, hoursByDate:{} };
   // Both scheduling modes share one authorized lookup, parallel with other
   // month reads. Only civil dates, never identities or leave notes, leave it.
   const result = await supabase.rpc("platform_member_booking_technician_closed_dates",{
@@ -294,7 +301,13 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
   const hhmm=(input:unknown)=>typeof input==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(input)?input:null;
   const rosterHours=raw&&(raw.source==='primary'||raw.source==='roster')
     ? {source:raw.source,startTime:hhmm(raw.startTime),endTime:hhmm(raw.endTime),endsNextDay:raw.endsNextDay===true} : null;
-  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates), rosterHours };
+  const hoursByDate = Object.fromEntries(Object.entries(result.data.hoursByDate ?? {}).flatMap(([day, value]) => {
+    if (!safeLeaveDate(day) || day < from || day > through || !value || typeof value !== "object") return [];
+    const hours = value as Record<string, unknown>;
+    const startTime = hhmm(hours.startTime), endTime = hhmm(hours.endTime);
+    return startTime && endTime ? [[day, { startTime, endTime, endsNextDay: hours.endsNextDay === true }]] : [];
+  }));
+  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates), rosterHours, hoursByDate };
 }
 
 function safeLeaveDate(value: unknown): string {

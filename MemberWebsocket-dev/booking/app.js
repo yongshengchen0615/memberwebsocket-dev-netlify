@@ -34,13 +34,7 @@
     serverClockMonotonicMs: 0,
     serverClockOffsetMs: 0,
   };
-  let calendarRosterHours;
   const els = {};
-  window.addEventListener('booking:roster-hours-updated',event=>{
-    calendarRosterHours=event.detail === null ? undefined : event.detail;
-    if(els.workHoursBadge)renderSettings();
-  });
-
 
   const STATUS_LABELS = {
     pending: '等待管理端確認',
@@ -55,7 +49,7 @@
   window.addEventListener('DOMContentLoaded', () => {
     [
       'loadingView', 'errorView', 'errorTitle', 'errorMessage', 'joinMemberButton', 'retryButton', 'bookingView',
-      'memberName', 'memberProfileName', 'memberCode', 'memberTier', 'workHoursBadge',
+      'memberName', 'memberProfileName', 'memberCode', 'memberTier',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
       'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
@@ -367,7 +361,6 @@
       }
       renderMemberProfile();
       renderBookingRestriction();
-      renderSettings();
       renderServices();
       // Read-only catalog for dates requiring a telephone reservation.
       window.dispatchEvent(new CustomEvent('booking:services-updated', {
@@ -430,24 +423,6 @@
     els.memberProfileName.textContent = name;
     els.memberCode.textContent = String(profile.memberCode || '—');
     els.memberTier.textContent = String(profile.tier || '銅級會員');
-  }
-
-  function renderSettings() {
-    const settings = state.data.settings || {};
-    const rosterHours = settings.technicianHoursEnabled === true || calendarRosterHours !== undefined;
-    const derived = calendarRosterHours;
-    const times = derived?.startTime && derived?.endTime
-      ? `${derived.startTime}～${derived.endsNextDay ? '隔日 ' : ''}${derived.endTime}` : '';
-    const hours = rosterHours ? times || (derived?.source ? '尚未設定可預約的技師班表' : '依技師上班時間開放') : settings.workStartTime && settings.workEndTime
-      ? `${settings.workStartTime}–${settings.workEndTime}`
-      : '上班時間未設定';
-    const advanceDays = Number(settings.minAdvanceDays || 0);
-    const maxAdvanceDays = Number(settings.maxAdvanceDays || 0);
-    const labels = [hours];
-    if (!rosterHours && settings.workStartTime && settings.workEndTime && settings.workEndTime < settings.workStartTime) labels.push('隔日結束');
-    if (advanceDays > 0) labels.push(`提前 ${advanceDays} 天`);
-    if (maxAdvanceDays > 0) labels.push(`可預約 ${maxAdvanceDays} 天內`);
-    els.workHoursBadge.textContent = labels.join(' · ');
   }
 
   function primaryTechnicianOffers(serviceId) {
@@ -897,7 +872,6 @@
       syncServerClock(result.serverNow);
       if (result.settings) {
         state.data.settings = { ...state.data.settings, ...result.settings };
-        renderSettings();
         window.dispatchEvent(new CustomEvent('booking:settings-updated', { detail: { settings: state.data.settings, today: state.data.today } }));
       }
       // Settings received with the result can close an out-of-policy date.
@@ -982,9 +956,19 @@
       ? `前一天 LINE 提醒：${reminderTime}（台北時間）`
       : '前一天 LINE 提醒：不提醒';
     renderConfirmation(items);
+    updateConfirmationAction();
     clearConfirmMessage();
     els.bookingConfirmModal.classList.remove('hidden');
     els.confirmBookingButton.focus();
+  }
+
+  function skipsBenefitReview() {
+    return window.BookingGroupUI?.skipsBenefitReview?.() === true;
+  }
+
+  function updateConfirmationAction() {
+    state.confirmationDirect = skipsBenefitReview();
+    els.confirmBookingButton.textContent = state.confirmationDirect ? '確認預約送出' : '下一步：選擇優惠';
   }
 
   function renderConfirmation(items) {
@@ -1052,6 +1036,11 @@
     if (!state.selectedSlot) {
       return showConfirmMessage('原預約時段已無法使用，請返回重新選擇時間。', 'error');
     }
+    const direct = state.confirmationDirect === true;
+    if (direct !== skipsBenefitReview()) {
+      return showConfirmMessage('優惠資格已變更，請返回重新確認預約內容。', 'error');
+    }
+    if (direct) return confirmBooking(false, true);
     clearConfirmMessage();
     els.bookingConfirmModal.classList.add('hidden');
     els.bookingBenefitModal.classList.remove('hidden');
@@ -1103,10 +1092,13 @@
     }
   }
 
-  async function confirmBooking(useBenefits) {
-    if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
+  async function confirmBooking(useBenefits, direct = false) {
+    const modal = direct ? els.bookingConfirmModal : els.bookingBenefitModal;
+    if (state.submitting || modal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
-    if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
+    if (state.submitting || modal.classList.contains('hidden')) return;
+    if ((direct && !skipsBenefitReview()) || (useBenefits && skipsBenefitReview()))
+      return showConfirmMessage('預約內容已變更，請返回重新確認優惠資格。', 'error');
     const benefits = useBenefits ? (window.BookingBenefits?.selectionPayload?.() || []) : [];
     if (useBenefits && !benefits.length) {
       showConfirmMessage('請先勾選本次要使用的優惠，或選擇不使用優惠送出。', 'error');
@@ -1217,6 +1209,7 @@
         els.bookingBenefitModal.classList.add('hidden');
         if (state.selectedSlot) {
           renderConfirmation(selectedServiceRows());
+          updateConfirmationAction();
           els.bookingConfirmModal.classList.remove('hidden');
           els.confirmBookingButton.focus();
         } else els.bookingConfirmModal.classList.add('hidden');

@@ -1265,6 +1265,8 @@
     renderControls: renderGroupControls,
     partySize: () => state.partySize,
     primaryTechnicianSelected: () => Boolean(state.participantTechnicians[0]),
+    skipsBenefitReview: () => Boolean(state.primaryTechnicianId) && !state.requirePrimaryTechnician &&
+      !state.participantTechnicians.slice(0, state.partySize).includes(state.primaryTechnicianId),
     primaryTechnicianOffers: (serviceId) => technicianOffersService(technicianById(state.participantTechnicians[0]), serviceId),
     notesSnapshot: () => state.participantNotes.slice(0, state.partySize),
     gendersSnapshot: () => state.participantGenders.slice(0, state.partySize),
@@ -1280,13 +1282,15 @@
       if (!id || !Number.isSafeInteger(count) || count < 1) return;
       quantities.set(id, (quantities.get(id) || 0) + count);
     };
-    for (const item of state.primaryItems) include(item?.serviceId, item?.quantity || 1);
-    for (const selections of state.extras) {
-      for (const selection of Array.isArray(selections) ? selections : [])
-        include(selection?.serviceId, 1);
+    const inScope = index => !state.primaryTechnicianId ||
+      state.participantTechnicians[index] === state.primaryTechnicianId;
+    if (inScope(0)) for (const item of state.primaryItems) include(item?.serviceId, item?.quantity || 1);
+    for (let index = 1; index < state.partySize; index += 1) {
+      if (!inScope(index)) continue;
+      for (const selection of state.extras[index - 1] || []) include(selection?.serviceId, 1);
     }
     // The store service is inserted once per booking, not per participant.
-    if (quantities.size && state.services.some((service) => service.serviceId === STORE_SERVICE_ID))
+    if (!state.primaryTechnicianId && quantities.size && state.services.some((service) => service.serviceId === STORE_SERVICE_ID))
       include(STORE_SERVICE_ID, 1);
     const amounts = new Map(state.services.map((service) => [String(service.serviceId), Number(service.priceAmount || 0)]));
     const context = [...quantities].map(([serviceId, quantity]) => ({

@@ -8,18 +8,19 @@ const root = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 const html = read('booking/index.html');
 const css = read('booking/styles.css');
-const app = read('booking/app.js');
+const calendarFlow = read('booking/calendar-flow.js');
+const calendarApi = read('supabase/functions/booking-calendar-api/index.ts');
 
-test('AC-001: booking hours are directly below the booking notice, before the calendar', () => {
-  const start = html.indexOf('<section class="booking-card" data-booking-standard');
-  const notice = html.indexOf('id="bookingNotice"', start);
-  const banner = html.indexOf('class="booking-availability-banner"', notice);
-  const badge = html.indexOf('id="workHoursBadge"', banner);
-  const calendar = html.indexOf('class="calendar-shell"', badge);
-  assert.ok(start >= 0 && start < notice && notice < banner && banner < badge && badge < calendar);
-  assert.equal(html.split('id="workHoursBadge"').length - 1, 1, 'renderSettings must still have one unique target');
-  assert.match(html.slice(notice, calendar), /<strong class="booking-availability-title">預約時間與開放範圍<\/strong>/);
-  assert.match(html.slice(notice, calendar), /id="workHoursBadge"[^>]*aria-live="polite"/);
+test('AC-001: booking hours appear at the top of the expanded date rather than below the general notice', () => {
+  const list = html.indexOf('id="bookingDateList"');
+  const day = html.indexOf('id="bookingDayModal"');
+  const banner = html.indexOf('id="bookingDayAvailability"',day);
+  const badge = html.indexOf('id="bookingDayAvailabilityDetails"',banner);
+  const records = html.indexOf('id="myBookingsTitle"',badge);
+  assert.ok(list >= 0 && list < day && day < banner && banner < badge && badge < records);
+  assert.equal(html.split('id="bookingDayAvailability"').length - 1,1);
+  assert.match(html.slice(day,records), /<strong class="booking-availability-title">預約時間與開放範圍<\/strong>/);
+  assert.match(html.slice(day,records), /id="bookingDayAvailabilityDetails"[^>]*aria-live="polite"/);
 });
 
 test('AC-002: compact summary uses neutral theme colors and wraps on small screens', () => {
@@ -39,26 +40,30 @@ test('AC-002: compact summary uses neutral theme colors and wraps on small scree
   assert.match(html, /styles\.css\?v=[^"']+booking-hours-banner=20261130-2/);
 });
 
-test('AC-003: the explanation shows hours, lead time and maximum advance days', () => {
-  assert.match(app, /settings\.workStartTime && settings\.workEndTime/);
-  assert.match(app, /if \(advanceDays > 0\) labels\.push/);
-  assert.match(app, /if \(maxAdvanceDays > 0\) labels\.push/);
-  assert.match(app, /可預約 \$\{maxAdvanceDays\} 天內/);
-  assert.match(app, /els\.workHoursBadge\.textContent = labels\.join/);
+function renderDate(date,hours,legacyHours,reason='') {
+  const vm=require('node:vm');
+  const source=calendarFlow.slice(calendarFlow.indexOf('  function renderDayAvailability'),calendarFlow.indexOf('  function updateDayAction'));
+  const els={bookingDayAvailability:{hidden:true},bookingDayAvailabilityDetails:{textContent:''}};
+  const state={hoursByDate:new Map(hours),legacyHours,minAdvanceDays:1,maxAdvanceDays:7};
+  vm.runInNewContext(source+'\nrenderDayAvailability(date,reason)',{els,state,date,reason});
+  return {hidden:els.bookingDayAvailability.hidden,label:els.bookingDayAvailabilityDetails.textContent};
+}
+
+test('AC-003: the selected date shows its hours, lead time and maximum advance days', () => {
+  const day='2026-12-05',late='2026-12-06';
+  const hours=[[day,{startTime:'01:00',endTime:'05:00'}],[late,{startTime:'22:00',endTime:'02:00',endsNextDay:true}]];
+  assert.deepEqual(renderDate(day,hours),{hidden:false,label:'01:00～05:00 · 提前 1 天 · 可預約 7 天內 · 實際時段依服務與空位為準'});
+  assert.match(renderDate(late,hours).label,/^22:00～隔日 02:00 ·/);
+  assert.deepEqual(renderDate('2026-12-07',hours),{hidden:true,label:''});
+  assert.deepEqual(renderDate(day,hours,null,'休假日'),{hidden:true,label:''});
 });
 
 
 test('AC-004: roster scheduling does not show legacy shop hours; older merchants retain them', () => {
-  const vm = require('node:vm');
-  const source = app.slice(app.indexOf('  function renderSettings()'), app.indexOf('  function renderServices()'));
-  const settings = {workStartTime:'18:00',workEndTime:'02:00',minAdvanceDays:1,maxAdvanceDays:7};
-  const rendered = (enabled,calendarRosterHours) => {
-    const els = {workHoursBadge:{textContent:''}};
-    vm.runInNewContext(source+'\nrenderSettings()', {els,calendarRosterHours,state:{data:{settings:{...settings,technicianHoursEnabled:enabled}}}});
-    return els.workHoursBadge.textContent;
-  };
-  assert.equal(rendered(false),'18:00–02:00 · 隔日結束 · 提前 1 天 · 可預約 7 天內');
-  assert.equal(rendered(true),'依技師上班時間開放 · 提前 1 天 · 可預約 7 天內');
-  assert.equal(rendered(true,{source:'roster',startTime:'01:00',endTime:'05:00'}),'01:00～05:00 · 提前 1 天 · 可預約 7 天內');
-  assert.match(html, /&roster-hours=20261204-1&roster-clock=20261205-1/);
+  const day='2026-12-05';
+  const shared={startTime:'18:00',endTime:'02:00',endsNextDay:true};
+  assert.match(renderDate(day,[],shared).label,/^18:00～隔日 02:00 ·/);
+  assert.deepEqual(renderDate(day,[],null),{hidden:true,label:''});
+  assert.match(calendarApi,/technician_hours_enabled === true \? \{rosterHours:leave\.rosterHours\} : \{\s+legacyHours/);
+  assert.match(html,/calendar-flow\.js\?v=[^"]+&day-envelope=20261205-2"/);
 });

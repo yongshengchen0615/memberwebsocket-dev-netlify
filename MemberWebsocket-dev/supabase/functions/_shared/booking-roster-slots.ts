@@ -49,8 +49,8 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   const namedSingle=g.staffParticipants.length===1 ? g.staffParticipants[0].technicianId : null;
   const shiftCalendar=buildTechnicianAvailability(shiftResult.data,{requireShift:true});
   const primaryRequired=g.cfg.require_primary_technician!==false;
-  // The stored merchant clock is independent of whether this request assigns the primary.
-  const primaryClock=String(g.cfg.primary_technician_id||'');
+  // A designated technician only owns the booking clock when required.
+  const primaryClock=primaryRequired ? String(g.cfg.primary_technician_id||'') : '';
   const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryClock||row.technicianId===primaryClock);
   const hasOpeningCoverage=rosterOpeningCoverage({schedules:source,vacations:shiftResult.data?.vacations},date);
   const buffers=new Map<string,number>((shiftResult.data?.schedules||[]).map((row:any)=>[

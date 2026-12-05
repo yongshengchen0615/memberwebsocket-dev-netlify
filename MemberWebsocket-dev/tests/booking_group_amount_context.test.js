@@ -23,6 +23,9 @@ function generalBookingAmountContext(state) {
 const state = (primaryItems,extras) => ({
   primaryItems,
   extras,
+  partySize: extras.length+1,
+  primaryTechnicianId: '',
+  participantTechnicians: [],
   services: [
     {serviceId:'A',priceAmount:100},
     {serviceId:'B',priceAmount:200},
@@ -66,10 +69,23 @@ test('AC-013: adding and removing another participant immediately updates amount
   update();
   assert.equal(total(),150);
   stateValue.extras=[[{serviceId:'B'},{serviceId:'B'}]];
+  stateValue.partySize=2;
   update();
   assert.equal(total(),550);
   stateValue.extras=[];
+  stateValue.partySize=1;
   update();
   assert.equal(total(),150);
   assert.equal(emissions.length,3);
+});
+
+test('eligible amounts exclude other technicians and store time, including when the primary is the second participant',()=>{
+  const mixed=state([{serviceId:'A',quantity:2}],[[{serviceId:'B'},{serviceId:'B'}]]);
+  mixed.primaryTechnicianId='MAIN';
+  mixed.participantTechnicians=['OTHER','MAIN'];
+  assert.deepEqual(generalBookingAmountContext(mixed),{B:400});
+  mixed.participantTechnicians=['MAIN','OTHER'];
+  assert.deepEqual(generalBookingAmountContext(mixed),{A:200});
+  mixed.participantTechnicians=['OTHER',''];
+  assert.deepEqual(generalBookingAmountContext(mixed),{});
 });
