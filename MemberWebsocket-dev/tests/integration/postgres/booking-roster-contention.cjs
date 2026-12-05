@@ -63,3 +63,44 @@ test('parallel roster reservations and cross-midnight telephone occupancy share 
   assert.ok((await reserve(two,'2099-01-09 01:00')).rows.length,'non-overlapping overnight capacity remains usable');
  }finally{await db.close();}
 });
+
+test('PG17 concurrent technician completion revalidates assignment and settles at most once',async()=>{
+ const {db}=await database();
+ const actor='U'+'a'.repeat(32),owner='U'+'b'.repeat(32),booking='10000000-0000-4000-8000-000000000040';
+ try {
+  await db.exec('create schema platform_private; create schema '+s+';');
+  await db.exec("create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz,owner_line_user_id text,access_revoked_before timestamptz);"+
+   "create table platform_private.admin_qualifications(applicant_line_user_id text,status text);"+
+   "create table platform_private.technician_routes(tenant_id uuid,messaging_channel_id text,config jsonb);"+
+   "create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,login_channel_id text,line_user_id text,status text,proof_channel_id text,proof_revision int,access_revoked_before timestamptz);"+
+   "create table platform_private.audit_events(actor text,tenant_id uuid,action text,detail jsonb);");
+  await db.query('insert into platform_private.tenants values($1,$2,$3,$4,null,$5,null)',[tenant,s,'active',{booking:true,membership:true,points:true,events:true,calendar:true},owner]);
+  await db.query("insert into platform_private.admin_qualifications values($1,'approved')",[owner]);
+  await db.query('insert into platform_private.technician_routes values($1,$2,$3)',[tenant,'12346',{enabled:true,loginChannelId:'12345',messagingChannelId:'12346',identityRevision:1}]);
+  await db.query("insert into platform_private.technician_applications values($1,$2,'12345',$3,'approved','12346',1,null)",[tenant,staff,actor]);
+  await db.exec('create table '+s+'.booking_settings(id int,primary_technician_id uuid);'+
+   'create table '+s+'.booking_technicians(id uuid,is_active bool);'+
+   'create table '+s+'.bookings(id uuid primary key,technician_id uuid,party_size int,status text,start_at timestamp,end_at timestamp,updated_at timestamptz,cancellation_requested_at timestamptz,cancellation_reviewed_at timestamptz);'+
+   'create table '+s+'.booking_participants(id uuid,booking_id uuid,technician_id uuid);'+
+   'create table '+s+'.booking_participant_reservations(booking_id uuid,participant_id uuid,technician_id uuid,is_active bool,start_at timestamp,end_at timestamp);'+
+   'create table '+s+'.booking_receipts(booking_id uuid,status text);'+
+   'create table '+s+'.completion_calls(booking_id uuid);');
+  await db.query('insert into '+s+'.booking_settings values(1,$1);',[staff]);
+  await db.query('insert into '+s+'.booking_technicians values($1,true);',[staff]);
+  await db.query("insert into "+s+".bookings values($1,$2,1,'confirmed','2020-01-01 10:00','2020-01-01 11:00','2020-01-01 01:00Z',null,null)",[booking,staff]);
+  await db.exec("create function "+s+".complete_booking_with_benefits_request(uuid,timestamptz,text,text) returns jsonb language plpgsql as $$"+
+   "begin insert into "+s+".completion_calls values($1); update "+s+".bookings set status='completed',updated_at=clock_timestamp() where id=$1; return '{}'::jsonb; end $$;");
+  await db.exec(migration('20261204201000_merchant_technician_feature_grant.sql').match(
+   /create or replace function platform_private\.technician_tenant[\s\S]+?\$fn\$;/)[0]);
+  await db.exec(migration('20261205161900_technician_booking_completion.sql'));
+  const a=await db.connect(),b=await db.connect();
+  const apply=(client)=>client.query("select public.platform_technician_booking_workspace($1,$2,'12345',clock_timestamp(),'booking.complete',$3) result",
+   [tenant,actor,{bookingId:booking,expectedUpdatedAt:'2020-01-01T01:00:00Z'}]);
+  const results=await Promise.allSettled([apply(a),apply(b)]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(results.find(x=>x.status==='fulfilled').value.rows[0].result.completed,true);
+  assert.match(results.find(x=>x.status==='rejected').reason.message,/BOOKING_CONFLICT/);
+  assert.deepEqual((await db.query('select * from '+s+'.completion_calls')).rows,[{booking_id:booking}]);
+  assert.equal((await db.query("select count(*)::int n from platform_private.audit_events where action='TECHNICIAN_BOOKING_COMPLETED'")).rows[0].n,1);
+ } finally {await db.close();}
+});

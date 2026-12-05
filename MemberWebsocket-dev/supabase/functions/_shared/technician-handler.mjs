@@ -13,6 +13,11 @@ const date = value => {
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0,10) === value;
 };
 const errors = [
+  ['FEATURE_DISABLED',403,'總管理員尚未核准這筆預約所需的功能，請聯絡管理員。'],
+  ['TECHNICIAN_BOOKING_NOT_AVAILABLE',404,'找不到可由你處理的預約。'],
+  ['BOOKING_CANCELLATION_PENDING',409,'這筆預約正在處理取消，請聯絡管理員。'],
+  ['BOOKING_NOT_FINISHED_YET',409,'預約時段尚未結束，無法確認完成。'],
+  ['BOOKING_CONFLICT',409,'預約已更新，請重新開啟預約清單。'],
   ['TECHNICIAN_REAUTH_REQUIRED',401,'技師 LINE 登入已失效，請重新登入。'],
   ['TECHNICIAN_LINK_REQUIRED',403,'管理員尚未分配技師資料。'],
   ['TECHNICIAN_REVIEW_REQUIRED',403,'你的技師申請尚未核准或已停用。'],
@@ -58,6 +63,8 @@ export async function technicianRpc(db, name, args) {
 
 const actions = new Map(Object.entries({
   'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
+  'technician.booking.list':'booking.list','technician.booking.preview':'booking.preview',
+  'technician.booking.complete':'booking.complete',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
   'technician.vacation.remove':'vacation.remove','technician.vacation.save':'vacation.save',
 }));
@@ -71,7 +78,26 @@ export function vacationDateChanges(body) {
   return {addDates:[...addDates].sort(),removeDates:[...removeDates].sort(),expectedVersion};
 }
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
+const bookingReadActions = new Set(['bootstrap','booking.list','booking.preview']);
+const bookingVersion = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
+const civilCursorDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/;
+const bookingInvalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','預約清單或版本不正確，請重新開啟。');
 function requestData(action, body) {
+  if (action === 'booking.list') {
+    const {status,cursor}=body;
+    if (status!=='confirmed' && status!=='cancelled') throw bookingInvalid();
+    if (cursor===undefined) return {status};
+    if (!cursor || typeof cursor.id!=='string' || !technicianIdPattern.test(cursor.id) ||
+      typeof cursor.startAt!=='string' || !civilCursorDate.test(cursor.startAt)) throw bookingInvalid();
+    return {status,cursor:{id:cursor.id.toLowerCase(),startAt:cursor.startAt}};
+  }
+  if (action==='booking.preview' || action==='booking.complete') {
+    const {bookingId,expectedUpdatedAt}=body;
+    if (typeof bookingId!=='string' || !technicianIdPattern.test(bookingId) ||
+      typeof expectedUpdatedAt!=='string' || !bookingVersion.test(expectedUpdatedAt) ||
+      !Number.isFinite(Date.parse(expectedUpdatedAt))) throw bookingInvalid();
+    return {bookingId:bookingId.toLowerCase(),expectedUpdatedAt};
+  }
   if (action === 'schedule.save') {
     const {workStartTime,workEndTime}=body;
     if (typeof workStartTime!=='string' || typeof workEndTime!=='string' || !time.test(workStartTime) || !time.test(workEndTime) || workStartTime===workEndTime) throw invalid();
@@ -117,6 +143,7 @@ export async function technicianCredential({db,encryptionKey,tenantId,messagingC
   return stored?.envelope ? await openCredentials(technicianCredentialScope(tenantId),stored.envelope,await encryptionKey()) : null;
 }
 export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchImpl=fetch,
+  wakeCompletion=async (_tenantId,_response)=>{},
   verifyIdentity=(idToken,channel)=>verifyTechnicianIdToken({idToken,fetchImpl},channel)}) {
   const rate = async (bucket,write,limit) => {
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(bucket))),value=>value.toString(16).padStart(2,'0')).join('');
@@ -140,7 +167,7 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
         throw new PlatformError(400,'INVALID_ACTION','技師入口或操作不正確。');
       const action=actions.get(body.action);
       const input=requestData(action,body);
-      if (typeof body.requestId==='string' && technicianIdPattern.test(body.requestId)) input.requestId=body.requestId;
+      if (typeof body.requestId==='string' && technicianIdPattern.test(body.requestId) && !action.startsWith('booking.')) input.requestId=body.requestId;
       await rate('technician:ingress:'+body.business+':'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false,120);
       const context=await technicianRpc(db,'platform_technician_public',{p_slug:body.business});
       if (!context?.enabled) throw new PlatformError(403,'TECHNICIAN_UNAVAILABLE','此商家的技師入口尚未開放或已停用。');
@@ -148,7 +175,7 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
       const identity=await verifyIdentity(body.idToken,context.loginChannelId);
       if (!lineId.test(identity?.lineUserId||'') || !Number.isFinite(identity.issuedAtMs))
         throw new PlatformError(401,'AUTH_INVALID','技師 LINE 登入已失效。');
-      await rate('technician:actor:'+context.tenantId+':'+identity.lineUserId,action!=='bootstrap',60);
+      await rate('technician:actor:'+context.tenantId+':'+identity.lineUserId,!bookingReadActions.has(action),60);
       if (action==='apply') {
         const credentials=await technicianCredential({db,encryptionKey,tenantId:context.tenantId,messagingChannelId:context.messagingChannelId,revision:context.revision});
         let profile;
@@ -171,10 +198,16 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
         p_tenant_id:context.tenantId,p_actor:identity.lineUserId,p_channel_id:context.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_body:input,
       };
-      const data=action==='vacation.save'&&!Object.hasOwn(input,'addDates')
+      const data=action.startsWith('booking.')
+        ? await technicianRpc(db,'platform_technician_booking_workspace',{...args,p_action:action})
+        : action==='vacation.save'&&!Object.hasOwn(input,'addDates')
         ? await technicianRpc(db,'platform_technician_vacations_add_batch',args)
         : await technicianRpc(db,'platform_technician_request',{...args,p_action:action==='vacation.save'?'vacation.edit':action});
-      return json({ok:true,data},200);
+      const response=json({ok:true,data},200);
+      if (action==='booking.complete' && data?.completed===true && data.bookingId===input.bookingId) {
+        try { await wakeCompletion(context.tenantId,response); } catch { /* Existing outbox retries independently. */ }
+      }
+      return response;
     } catch(error) {
       const known=error instanceof PlatformError?error:new PlatformError(503,'TECHNICIAN_UNAVAILABLE','目前無法讀取技師入口。');
       return json({ok:false,error:{code:known.code,message:known.message}},known.status);

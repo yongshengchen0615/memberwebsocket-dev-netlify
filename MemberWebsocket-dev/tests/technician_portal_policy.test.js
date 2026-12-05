@@ -269,3 +269,32 @@ test('TECH-LEAVE-EDIT batches date additions/removals with the verified technici
     p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'vacation.edit',
     p_body:{addDates:['2030-02-02','2030-03-02'],removeDates:['2030-03-03'],expectedVersion}}]);
 });
+
+test('TECH-AGENDA edge scopes all booking actions to the verified subject, never caller role or recipient',async()=>{
+ const {createTechnicianHandler}=await imports(),record=[],rates=[];
+ const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,
+  verifyIdentity:async(_token,channel)=>{assert.equal(channel,context.loginChannelId);return identity;},
+  fetchImpl:async()=>assert.fail('booking operations must not call a client-selected provider'),
+  db:{rpc:async(name,args)=>{
+   if(name==='platform_technician_public')return {data:context};
+   if(name==='consume_api_rate_limit'){rates.push(args.p_is_write);return {data:true};}
+   assert.equal(name,'platform_technician_booking_workspace');
+   record.push(args);
+   return args.p_action==='booking.complete'?{error:{message:'BOOKING_CONFLICT'}}:{data:{}};
+  }}});
+ const bookingId=vacationId,expectedUpdatedAt='2026-12-01T00:00:00.123456+00:00';
+ for(const [action,body] of [['list',{status:'completed'}],['list',{status:'confirmed',cursor:{id:bookingId,startAt:'x'}}],
+  ['complete',{bookingId}],['preview',{bookingId,expectedUpdatedAt:'not-a-date'}]]){
+  assert.equal((await handle(memberWrite('technician.booking.'+action,body))).status,400);
+ }
+ assert.equal(record.length,0);
+ assert.equal((await handle(memberWrite('technician.booking.list',{status:'cancelled',technicianId:techId}))).status,200);
+ assert.equal((await handle(memberWrite('technician.booking.preview',{bookingId,expectedUpdatedAt}))).status,200);
+ const res=await handle(memberWrite('technician.booking.complete',{bookingId,expectedUpdatedAt,
+  requestId:techId,tenantId:'wrong',recipient:lineUserId,role:'admin',technicianId:techId}));
+ assert.equal(res.status,409);
+ assert.equal((await res.json()).error.code,'BOOKING_CONFLICT');
+ assert.deepEqual(record.map(x=>x.p_body),[{status:'cancelled'},{bookingId,expectedUpdatedAt},{bookingId,expectedUpdatedAt}]);
+ assert.ok(record.every(x=>x.p_tenant_id===tenantId && x.p_actor===lineUserId && x.p_channel_id===context.loginChannelId));
+ assert.deepEqual(rates,[false,false,false,false,false,true]);
+});

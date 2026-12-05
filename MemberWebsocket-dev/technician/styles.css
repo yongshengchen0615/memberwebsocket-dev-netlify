@@ -172,3 +172,19 @@ body { font-size: 1rem; }
 .vacation-toolbar h3 { flex: 1 1 6em; }
 .form-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); }
 .early-booking-toggle input { flex: 0 0 20px; }
+
+.booking-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.booking-switch [aria-pressed="true"] { border-color: var(--theme-accent); text-decoration: underline; }
+.own-bookings { list-style: none; padding: 0; display: grid; gap: 8px; }
+.own-bookings > li { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--theme-border); border-radius: 10px; }
+.own-bookings p { margin: 0; }
+#bookingCompletionDialog {
+  color: var(--theme-text);
+  background: var(--theme-surface-raised);
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  max-inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: 85vh;
+  overflow: auto;
+}
+#bookingWorkspace :is(p,li,strong) { overflow-wrap: anywhere; }

@@ -115,6 +115,18 @@ async function mockPortal(page, overrides = {}) {
     }
     if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
+    if (input.action === 'technician.booking.list')
+      return reply(200,{ok:true,data:{bookings:fixture.bookingRows?.[input.status]??[],nextCursor:null}});
+    if (input.action === 'technician.booking.preview' || input.action === 'technician.booking.complete') {
+      const row = fixture.bookingRows?.confirmed.find(row=>row.id===input.bookingId && row.updatedAt===input.expectedUpdatedAt);
+      if (!row?.canComplete) return fail(404,'TECHNICIAN_BOOKING_NOT_AVAILABLE','找不到可由你處理的預約。');
+      if (input.action === 'technician.booking.preview') {
+        return reply(200,{ok:true,data:{bookingId:row.id,people:1,totalAmount:600,pendingBenefits:1,
+          items:[{position:1,name:'腳底按摩',minutes:40,quantity:1,price:600}]}});
+      }
+      fixture.bookingRows.confirmed=fixture.bookingRows.confirmed.filter(item=>item.id!==row.id);
+      return reply(200,{ok:true,data:{bookingId:row.id,completed:true}});
+    }
     if (input.action === 'technician.schedule.save') {
       fixture.schedule = { ...fixture.schedule, workStartTime: input.workStartTime, workEndTime: input.workEndTime };
       for (const key of ['earlyBookingMinutes','bookingBufferMinutes','maxEndOverrunMinutes']) {
@@ -634,4 +646,64 @@ test('large text fits the technician schedule and an actual schedule control rem
  await save.click();
  await expect(page.locator('#portalStatus')).toHaveText('工作時間已儲存。');
  expect(fixture.schedule.workEndTime).toBe('20:00');
+});
+
+test('assigned agendas load on demand; only a primary row can preview and explicitly confirm completion',async({page})=>{
+  const fixture=await mockPortal(page,{width:320});
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  const id='10000000-0000-4000-8000-000000000010';
+  const expectedUpdatedAt='2026-12-01T00:00:00+00:00';
+  const row={id,bookingName:'陳先生',updatedAt:expectedUpdatedAt,canComplete:true,
+    assignments:[{startAt:'2026-12-01T14:00:00',endAt:'2026-12-01T14:40:00',items:['腳底按摩']}]};
+  fixture.bookingRows={confirmed:[row,{...row,id:id.slice(0,-1)+'1',bookingName:'王小姐',canComplete:false}],
+    cancelled:[{...row,id:id.slice(0,-1)+'2',bookingName:'林先生',canComplete:false}]};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const agenda=page.getByRole('region',{name:'我的預約'});
+  const bookingCalls=()=>fixture.requests.filter(x=>x.action.startsWith('technician.booking.'));
+  await expect(agenda).toBeVisible();
+  expect(bookingCalls()).toHaveLength(0);
+  await agenda.getByRole('button',{name:'已取消預約'}).click();
+  await expect(agenda.getByText('林先生')).toBeVisible();
+  await expect(agenda.getByRole('button',{name:'確認完成服務',exact:true})).toHaveCount(0);
+  await agenda.getByRole('button',{name:'已確認預約'}).click();
+  await expect(agenda.getByText('王小姐')).toBeVisible();
+  await expect(agenda.getByText('林先生')).toHaveCount(0);
+  const open=agenda.getByRole('button',{name:'確認完成服務',exact:true});
+  await expect(open).toHaveCount(1);
+  await open.click();
+  const dialog=page.getByRole('dialog',{name:'確認完成服務'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('待核銷優惠：1 筆');
+  await expect(dialog).toContainText('腳底按摩');
+  await dialog.getByRole('button',{name:'返回'}).click();
+  expect(bookingCalls().filter(x=>x.action.endsWith('.complete'))).toHaveLength(0);
+  await open.click();
+  await dialog.getByRole('button',{name:'確認完成並結算'}).click();
+  await expect(dialog).toBeHidden();
+  await expect(agenda.getByText('陳先生')).toHaveCount(0);
+  await expect(page.locator('#portalStatus')).toHaveText('服務已完成並結算。');
+  const writes=bookingCalls().filter(x=>x.action.endsWith('.complete'));
+  expect(writes).toEqual([{action:'technician.booking.complete',business:'shop-a',idToken:staffToken,bookingId:id,expectedUpdatedAt}]);
+});
+
+test('a settlement feature denial keeps the technician signed in and the booking unchanged',async({page})=>{
+  const fixture=await mockPortal(page);
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  fixture.bookingRows={confirmed:[{id:'10000000-0000-4000-8000-000000000009',bookingName:'陳先生',
+    updatedAt:'2026-12-01T00:00:00+00:00',canComplete:true,
+    assignments:[{startAt:'2026-12-01T14:00:00',endAt:'2026-12-01T14:40:00',items:['腳底按摩']}]}]};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const agenda=page.getByRole('region',{name:'我的預約'});
+  await agenda.getByRole('button',{name:'已確認預約'}).click();
+  await agenda.getByRole('button',{name:'確認完成服務',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'確認完成服務'});
+  fixture.error={action:'technician.booking.complete',status:403,code:'FEATURE_DISABLED',message:'此預約所需的功能尚未核准。'};
+  const confirm=dialog.getByRole('button',{name:'確認完成並結算'});
+  await confirm.click();
+  await expect(dialog.getByRole('status')).toHaveText('此預約所需的功能尚未核准。');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button',{name:'返回'}).click();
+  await expect(agenda.getByText('陳先生')).toBeVisible();
+  await expect(page.locator('#applicationBadge')).toHaveText('已核准');
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.complete')).toHaveLength(1);
 });
