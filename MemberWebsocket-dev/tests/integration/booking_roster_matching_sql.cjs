@@ -515,7 +515,8 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
   await db.exec(shifts);
   await db.query(`update ${disabledSchema}.booking_settings set require_primary_technician=false`);
   for(const name of ['20261204204000_booking_roster_matching_primitives.sql','20261204204100_booking_roster_candidate_plan.sql',
-    '20261205113000_booking_all_technicians_leave_dates.sql','20261205150000_booking_hours_from_rosters.sql'])await db.exec(migration(name));
+    '20261205113000_booking_all_technicians_leave_dates.sql','20261205150000_booking_hours_from_rosters.sql',
+    '20261205152800_member_show_manual_technicians.sql'])await db.exec(migration(name));
   const one=async(q,p=[])=>(await db.query(q,p)).rows[0];
   const summary=async(tenant=tid)=>(await one('select public.platform_booking_roster_hours_summary($1) v',[tenant])).v;
   const dates=async(tenant=tid)=>(await one("select public.platform_member_booking_technician_closed_dates($1,'2099-04-01','2099-04-02') v",[tenant])).v;
@@ -524,6 +525,39 @@ test('merchant roster clock replaces manual hours, keeps an optional primary bou
   assert.deepEqual(await one(`select work_start_time,work_end_time,technician_hours_enabled,require_primary_technician from ${s}.booking_settings`),
    {work_start_time:'09:00:00',work_end_time:'17:00:00',technician_hours_enabled:true,require_primary_technician:false});
   assert.deepEqual(await summary(),{source:'roster',startTime:'01:00',endTime:'05:00',endsNextDay:false});
+  await db.query("update platform_private.technician_schedules set work_start_time='09:07',work_end_time='18:00' where tenant_id=$1 and technician_id=$2",[tid,a]);
+  assert.deepEqual(await summary(),{source:'roster',startTime:'03:00',endTime:'05:00',endsNextDay:false},
+   'invalid shift must not expand the opening or closing bounds when a valid shift remains');
+  assert.deepEqual((await dates()).allDates,[]);
+  assert.equal(await plan('09:07',a),null);
+  assert.deepEqual(await plan('03:00',b),[b]);
+  await db.query("update platform_private.technician_schedules set work_start_time='09:00',work_end_time='11:00' where tenant_id=$1 and technician_id=$2",[tid,b]);
+  assert.deepEqual(await plan('10:00',a),[a],'09:07 technician can take a slot on the 09:00 coworker’s grid');
+  await db.query(`update ${s}.booking_technicians set allowed_service_ids='{}' where id=$1`,[b]);
+  assert.deepEqual(await plan('10:00',a),[a],'a non-serving coworker still anchors the grid');
+  assert.deepEqual((await dates()).allDates,[],'the month still has valid candidates when only the off-grid worker can serve');
+  assert.deepEqual(await summary(),{source:'roster',startTime:'09:07',endTime:'18:00',endsNextDay:false});
+  await db.query(`update ${s}.booking_settings set primary_technician_id=$1`,[b]);
+  assert.deepEqual(await summary(),{source:'primary',startTime:'09:00',endTime:'11:00',endsNextDay:false});
+  await db.query("insert into platform_private.technician_vacations values($1,$2,'2099-04-01','2099-04-01',null)",[tid,b]);
+  assert.equal(await plan('10:00',a),null,'a designated optional primary cannot anchor on their leave day');
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01']);
+  await db.query(`update ${s}.booking_settings set primary_technician_id=null`);
+  assert.deepEqual(await plan('10:00',a),[a],'a non-primary anchors even on leave when the worker is on duty');
+  assert.deepEqual((await dates()).allDates,[],'no-primary month dates agree with the shared grid and actual worker');
+  await db.query('delete from platform_private.technician_vacations where tenant_id=$1 and technician_id=$2',[tid,b]);
+  await db.query(`update ${s}.booking_technicians set allowed_service_ids=null where id=$1`,[b]);
+  await db.query("update platform_private.technician_schedules set work_start_time='03:00',work_end_time='05:00' where tenant_id=$1 and technician_id=$2",[tid,b]);
+  await db.query(`update ${s}.booking_settings set primary_technician_id=$1`,[a]);
+  assert.deepEqual(await summary(),{source:'primary',startTime:null,endTime:null,endsNextDay:false});
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01','2099-04-02'],'an invalid chosen primary closes every date');
+  await db.query(`update ${s}.booking_settings set primary_technician_id=null`);
+  await db.query("update platform_private.technician_schedules set archived_at=now() where tenant_id=$1 and technician_id=$2",[tid,b]);
+  assert.deepEqual(await summary(),{source:'roster',startTime:null,endTime:null,endsNextDay:false});
+  assert.deepEqual((await dates()).allDates,['2099-04-01','2099-04-02'],'only an invalid shift closes every date');
+  assert.equal(await plan('09:10',a),null);
+  await db.query("update platform_private.technician_schedules set archived_at=null where tenant_id=$1 and technician_id=$2",[tid,b]);
+  await db.query("update platform_private.technician_schedules set work_start_time='01:00',work_end_time='03:00' where tenant_id=$1 and technician_id=$2",[tid,a]);
   assert.deepEqual(await plan('03:00'),[b]);
   assert.deepEqual(await plan('02:30',a),[a],'adjacent shifts cover the shop time after the named service');
   assert.equal(await plan('04:30'),null,'no booking can finish after the last shift');
