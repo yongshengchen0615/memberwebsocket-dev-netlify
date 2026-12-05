@@ -53,14 +53,14 @@ h3 { font-size: 1rem; }
   background: var(--theme-danger-soft);
   color: var(--theme-danger-text);
 }
-button, .apply-actions a, input {
+button, .apply-actions a, #applicationChatDraft, input {
   min-height: 46px;
   max-width: 100%;
   border: 1px solid transparent;
   border-radius: 10px;
   font: inherit;
 }
-button, .apply-actions a {
+button, .apply-actions a, #applicationChatDraft {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -72,7 +72,7 @@ button, .apply-actions a {
   font-weight: 700;
   cursor: pointer;
 }
-button.secondary, .apply-actions a.secondary {
+button.secondary, .apply-actions a.secondary, #applicationChatDraft {
   color: var(--theme-text);
   border-color: var(--theme-border-strong);
   background: var(--theme-surface-raised);
@@ -179,3 +179,7 @@ html[data-theme="dark"] :is(.vacation-row, .vacation-calendar button)[data-manag
 .early-booking-toggle { display: flex; align-items: center; gap: 10px; width: fit-content; min-height: 44px; cursor: pointer; }
 .early-booking-toggle input { width: 20px; min-height: 20px; height: 20px; margin: 0; padding: 0; }
 .early-booking-field .help { margin: 0; }
+
+#applicationChatChoice { grid-template-columns: auto minmax(0, 1fr); align-items: start; padding-block: 6px; cursor: pointer; }
+#applicationChatConsent { min-height: 0; width: 20px; height: 20px; padding: 0; margin: 2px 0 0; }
+#applicationChatDraft { margin-block-start: 12px; }

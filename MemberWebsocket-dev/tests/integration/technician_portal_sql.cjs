@@ -278,6 +278,17 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
          ($1,$4,'TECHNICIAN_AVAILABILITY_UPDATED',jsonb_build_object('technicianId',$5::text,'operation','vacation.save'))`,
    [owner,t.id,tech.technicianId,other.id,otherTech]);
   await executeMigration(h.db,'20261205145000_technician_admin_leave_lock.sql');
+  await executeMigration(h.db,'20261205160000_technician_application_chat_receipt.sql');
+  const newApplicant=user('c');
+  const parallelApplications=await Promise.all([apply('通知測試技師',newApplicant),apply('通知測試技師',newApplicant)]);
+  assert.deepEqual(parallelApplications.map(x=>x.applicationSubmitted).sort(),[false,true],
+   'two submits may both return pending, but only the actual transition owns the receipt flag');
+  assert.ok(parallelApplications.every(x=>x.application.status==='pending'));
+  assert.equal((await apply('再次送出不重送',newApplicant)).applicationSubmitted,false);
+  assert.equal(Object.hasOwn(await self('bootstrap',{},newApplicant),'applicationSubmitted'),false,
+   'bootstrap cannot replay the transient receipt flag');
+  await self('apply',{oaVerified:false,applicationSubmitted:true},newApplicant,'TECHNICIAN_OA_REQUIRED');
+  await self('apply',{oaVerified:true,applicationSubmitted:true},newApplicant,'TECHNICIAN_UNAVAILABLE',other.id);
   const current=(await self('bootstrap')).vacations;
   assert.deepEqual(current.find(row=>row.id===legacyId),
     {id:legacyId,startDate:legacyDates[0],endDate:legacyDates[0],reason:'',source:'legacy',canRemove:false});
@@ -424,7 +435,10 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await admin('review',{applicationId:b.id,expectedVersion:invalidProof.version,status:'approved'},
    owner,t.id,'TECHNICIAN_OA_REQUIRED');
   const renewed={displayName:'技師甲',oaVerified:true,verifiedMessagingChannelId:'2010777777',verifiedConfigRevision:routeVersion+1};
-  assert.equal((await self('apply',renewed)).application.status,'pending');
+  const reopened=await Promise.all([self('apply',renewed),self('apply',renewed)]);
+  assert.ok(reopened.every(x=>x.application.status==='pending'));
+  assert.deepEqual(reopened.map(x=>x.applicationSubmitted).sort(),[false,true],
+   'only the first valid OA-rotation reapplication owns a receipt');
   await self('apply',renewed,replacement,'TECHNICIAN_REVIEW_REQUIRED');
   const triggers=(await h.db.query(`select count(*)::int n from pg_trigger g join pg_class c on c.oid=g.tgrelid
     join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($1,$2) and tgname='technician_availability_guard'`,

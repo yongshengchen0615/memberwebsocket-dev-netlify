@@ -39,6 +39,10 @@
   const refresh = byId('refreshPortal');
   const apply = byId('applyTechnician');
   const oaLink = byId('technicianOaLink');
+  const chatChoice = byId('applicationChatChoice');
+  const chatConsent = byId('applicationChatConsent');
+  const chatDraft = byId('applicationChatDraft');
+  let technicianOaId = '';
   const workForm = byId('workHoursForm');
   const earlyToggle = byId('earlyBookingEnabled');
   const earlyInput = byId('earlyBookingMinutes');
@@ -70,7 +74,7 @@
 
   function setBusy(value) {
     busy = value;
-    for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #refreshPortal, #vacationList button')) {
+    for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #applicationChatConsent, #refreshPortal, #vacationList button')) {
       control.disabled = value;
     }
     syncVacationControls();
@@ -337,6 +341,9 @@
 
   function resetPrivate() {
     state = null;
+    chatConsent.checked = false;
+    chatDraft.hidden = true;
+    chatDraft.removeAttribute('href');
     byId('technicianName').textContent = '';
     byId('technicianAccount').hidden = true;
     byId('workHoursPanel').hidden = true;
@@ -380,6 +387,12 @@
     byId('technicianName').hidden = !person?.displayName;
     byId('technicianName').textContent = person?.displayName || '';
     byId('applyActions').hidden = !canApply(data);
+    chatChoice.hidden = !technicianOaId || !currentOneToOneChat();
+    chatConsent.checked = false;
+    if (current !== 'pending') {
+      chatDraft.hidden = true;
+      chatDraft.removeAttribute('href');
+    }
     apply.textContent = canReapply(data) ? '重新驗證官方帳號並申請' : '送出技師資格申請';
     byId('workHoursPanel').hidden = !approved;
     byId('vacationsPanel').hidden = !approved;
@@ -441,6 +454,49 @@
     }
   }
 
+  function currentOneToOneChat() {
+    try {
+      const sdk = window.liff;
+      return sdk?.isInClient?.() === true && sdk.getContext?.()?.type === 'utou';
+    } catch {
+      return false;
+    }
+  }
+
+  function applicationReceiptText() {
+    const name = Array.from(String(byId('businessName').textContent || '')
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 60).join('') || '商家';
+    return `我已送出 ${name} 技師申請，請等候管理員審核。`;
+  }
+
+  function showApplicationChatDraft() {
+    if (!technicianOaId) return;
+    chatDraft.href = 'https://line.me/R/oaMessage/' + encodeURIComponent(technicianOaId) + '/?' +
+      encodeURIComponent(applicationReceiptText());
+    chatDraft.hidden = false;
+  }
+
+  async function sendApplicationReceipt(stillCurrent) {
+    // Like member registration, LIFF can send only to the current one-to-one
+    // chat, not a configurable destination. Never include applicant details.
+    try {
+      const sdk = window.liff;
+      if (!technicianOaId || !currentOneToOneChat() || typeof sdk.sendMessages !== 'function') return 'unavailable';
+      const context = sdk.getContext?.();
+      if (context?.type !== 'utou' || !Array.isArray(context.scope) || !context.scope.includes('chat_message.write'))
+        return 'unavailable';
+      const permission = await sdk.permission?.query?.('chat_message.write');
+      if (permission?.state !== 'granted') return 'unavailable';
+      if (!stillCurrent()) return 'stale';
+      if (!currentOneToOneChat()) return 'unavailable';
+      await sdk.sendMessages([{ type: 'text', text: applicationReceiptText() }]);
+      return 'sent';
+    } catch {
+      // A provider refusal or lost response never authorizes another send.
+      return 'uncertain';
+    }
+  }
+
   async function mutate(action, details, success) {
     if (busy || !idToken || !state) return;
     if (action === 'technician.apply' ? !canApply(state) : !canEdit(state)) return;
@@ -448,6 +504,9 @@
       setStatus('前一筆操作的結果尚未確認，請先重新整理，再決定是否送出。', true);
       return;
     }
+    const sendApplicationChat = action === 'technician.apply' && !chatChoice.hidden &&
+      chatConsent.checked && currentOneToOneChat();
+    if (action === 'technician.apply') chatConsent.checked = false;
     const marker = epoch;
     setBusy(true);
     setStatus(action === 'technician.apply' ? '正在送出技師資格申請…' : '正在儲存…');
@@ -467,6 +526,23 @@
       }
       render(newest, { keepWorkDraft: action === 'technician.vacation.save' });
       setStatus(success);
+      if (action === 'technician.apply' && newest?.applicationSubmitted === true && newest.application?.status === 'pending') {
+        if (!sendApplicationChat) {
+          showApplicationChatDraft();
+          if (!technicianOaId) setStatus(success + ' 若要回覆商家，請手動開啟原本的技師官方帳號對話。');
+          return;
+        }
+        const currentReceipt = () => epoch === marker && state === newest && status.textContent === success;
+        void sendApplicationReceipt(currentReceipt).then(result => {
+          if (!currentReceipt()) return;
+          if (result === 'sent') setStatus(success + ' 已同步到 LINE 對話。');
+          if (result === 'unavailable') {
+            showApplicationChatDraft();
+            setStatus(success + ' 此入口無法傳送 LINE 對話訊息；不必重新申請。');
+          }
+          if (result === 'uncertain') setStatus(success + ' 暫時無法確認 LINE 訊息是否送達；不必重新申請。');
+        });
+      }
     } catch (error) {
       if (epoch !== marker) return;
       if (error.denied) {
@@ -491,6 +567,8 @@
     unknownWrite = null;
     resetPrivate();
     refresh.hidden = true;
+    technicianOaId = '';
+    byId('applicationChatOaId').textContent = '';
     oaLink.hidden = true;
     oaLink.removeAttribute('href');
     setBusy(true);
@@ -507,6 +585,8 @@
       byId('businessName').textContent = merchant.name || '技師工作台';
       const oaId = String(merchant.oaId || '');
       if (/^@[A-Za-z0-9._-]{3,40}$/.test(oaId)) {
+        technicianOaId = oaId;
+        byId('applicationChatOaId').textContent = oaId;
         oaLink.href = 'https://line.me/R/ti/p/' + encodeURIComponent(oaId);
         oaLink.hidden = false;
       }

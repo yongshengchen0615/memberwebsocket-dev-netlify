@@ -48,15 +48,17 @@ test.afterAll(async () => {
 });
 
 async function mockPortal(page, overrides = {}) {
-  const options = { inClient: true, loggedIn: true, ...overrides };
+  const options = { inClient: true, loggedIn: true, chatType: 'utou',
+    chatPermission: 'granted', chatScope: ['chat_message.write'], ...overrides };
   const fixture = {
     requests: [], application: null, schedule: { ...defaultSchedule }, vacations: [], enabled: true, error: null,
   };
   await page.setViewportSize({ width: options.width || 390, height: 844 });
   await page.route('https://static.line-scdn.net/**', route => route.fulfill({ body: '' }));
-  await page.addInitScript(({ inClient, loggedIn, staffToken }) => {
+  await page.addInitScript(({ inClient, loggedIn, chatType, chatPermission, chatScope, sendFails, staffToken }) => {
     let signedIn = loggedIn;
     window.lineActions = [];
+    window.applicationMessages = [];
     window.liff = {
       async init(input) { lineActions.push(['init', input.liffId]); },
       isInClient: () => inClient,
@@ -64,8 +66,15 @@ async function mockPortal(page, overrides = {}) {
       login({ redirectUri }) { lineActions.push(['login', redirectUri]); },
       logout() { lineActions.push(['logout']); signedIn = false; },
       getIDToken() { lineActions.push(['token']); return staffToken; },
+      getContext: () => ({ type: chatType, scope: chatScope }),
+      permission: { query: async key => ({ state: key === 'chat_message.write' ? chatPermission : 'denied' }) },
+      async sendMessages(messages) {
+        applicationMessages.push(messages);
+        if (sendFails) throw Error('simulated uncertain LIFF result');
+      },
     };
-  }, { inClient: options.inClient, loggedIn: options.loggedIn, staffToken });
+  }, { inClient: options.inClient, loggedIn: options.loggedIn, chatType: options.chatType,
+    chatPermission: options.chatPermission, chatScope: options.chatScope, sendFails: options.sendFails, staffToken });
   await page.route(endpoint, async route => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: {
@@ -84,7 +93,7 @@ async function mockPortal(page, overrides = {}) {
       return fail(403, 'WRONG_SCOPE', '測試商家不符。');
     if (input.action === 'technician.public')
       return fixture.enabled
-        ? reply(200, { ok: true, data: publicData })
+        ? reply(200, { ok: true, data: { ...publicData, oaId: options.oaId ?? publicData.oaId } })
         : fail(403, 'TECHNICIAN_UNAVAILABLE', '此商家尚未開放技師入口。');
     if (input.idToken !== staffToken) return fail(401, 'AUTH_INVALID', 'LINE 登入已失效。');
     if (fixture.error?.action === input.action) {
@@ -101,7 +110,8 @@ async function mockPortal(page, overrides = {}) {
     if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
     if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
       fixture.application = { status: 'pending', displayName: '測試技師', linked: false };
-      return reply(200, { ok: true, data: output() });
+      if (fixture.loseApplyResponse) return fail(503, 'TECHNICIAN_UNAVAILABLE', '模擬回應中斷');
+      return reply(200, { ok: true, data: { ...output(), applicationSubmitted: fixture.applySubmitted ?? true } });
     }
     if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
@@ -155,6 +165,119 @@ test('AC-TECH-UI-001: tenant LIFF entry applies, shows pending and unlocks only 
   await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '休假設定' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+});
+
+test('AC-TECH-CHAT-000: forwarded one-to-one entry sends nothing by default, but offers the configured OA draft', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#applicationChatConsent')).toBeVisible();
+  await expect(page.locator('#applicationChatConsent')).not.toBeChecked();
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(page.locator('#portalStatus')).toHaveText('已送出資格申請，請等候管理員審核。');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+  const draft = page.getByRole('link', { name: '開啟技師官方帳號的 LINE 訊息草稿（由我送出）' });
+  await expect(draft).toBeVisible();
+  const url = new URL(await draft.getAttribute('href'));
+  expect(url.origin + url.pathname).toBe('https://line.me/R/oaMessage/%40qa-desk/');
+  expect(decodeURIComponent(url.search.slice(1))).toBe(`我已送出 ${publicData.name} 技師申請，請等候管理員審核。`);
+  expect(fixture.requests.filter(input => input.action === 'technician.apply')).toHaveLength(1);
+  await page.reload();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(draft).toBeHidden();
+});
+
+test('AC-TECH-CHAT unavailable OA metadata: never invents a draft destination', async ({ page }) => {
+  await mockPortal(page, { oaId: 'https://lin.ee/opaque' });
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  await expect(page.locator('#applicationChatConsent')).toBeHidden();
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(page.locator('#portalStatus')).toContainText('請手動開啟原本的技師官方帳號對話');
+  await expect(page.locator('#applicationChatDraft')).toBeHidden();
+  expect(await page.locator('#applicationChatDraft').getAttribute('href')).toBeNull();
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+});
+
+test('AC-TECH-CHAT-001: a committed new application sends once only after express current OA chat confirmation', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  await page.goto(origin + '/technician/?business=shop-a');
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+  await page.getByRole('checkbox', { name: /我確認目前的 LINE 對話是這家商家的技師官方帳號/ }).check();
+  await page.locator('#applyTechnician').evaluate(button => {
+    button.click();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true })); // deliberate repeat while busy
+  });
+  await expect(page.locator('#portalStatus')).toContainText('已同步到 LINE 對話');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([
+    [{ type: 'text', text: `我已送出 ${publicData.name} 技師申請，請等候管理員審核。` }],
+  ]);
+  expect(fixture.requests.filter(input => input.action === 'technician.apply')).toHaveLength(1);
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#portalStatus')).toContainText('已更新');
+  expect(await page.evaluate(() => applicationMessages.length)).toBe(1);
+  await page.reload();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+});
+
+for (const [scenario, options, expected, attempts] of [
+  ['外部瀏覽器沒有對話', { inClient: false, chatType: 'external' }, '已送出資格申請', 0],
+  ['群組不是單聊', { chatType: 'group' }, '已送出資格申請', 0],
+  ['未授權 LINE scope', { chatScope: [] }, '此入口無法傳送 LINE 對話訊息', 0],
+  ['LINE 權限未同意', { chatPermission: 'prompt' }, '此入口無法傳送 LINE 對話訊息', 0],
+  ['送達結果不明', { sendFails: true }, '暫時無法確認 LINE 訊息是否送達', 1],
+]) test('AC-TECH-CHAT scope/failure: ' + scenario, async ({ page }) => {
+  const fixture = await mockPortal(page, options);
+  await page.goto(origin + '/technician/?business=shop-a');
+  if (options.inClient === false) {
+    await expect.poll(() => page.evaluate(() => lineActions.find(item => item[0] === 'login')?.[1])).toBeTruthy();
+    await page.goto(await page.evaluate(() => lineActions.find(item => item[0] === 'login')[1]));
+  }
+  const consent = page.locator('#applicationChatConsent');
+  if (options.inClient === false || options.chatType === 'group') await expect(consent).toBeHidden();
+  else await consent.check();
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(page.locator('#portalStatus')).toContainText('已送出資格申請');
+  await expect(page.locator('#portalStatus')).toContainText(expected);
+  if (expected !== '已送出資格申請') await expect(page.locator('#portalStatus')).toContainText('不必重新申請');
+  if (options.sendFails) await expect(page.locator('#applicationChatDraft')).toBeHidden();
+  else await expect(page.locator('#applicationChatDraft')).toBeVisible();
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#portalStatus')).toContainText('已更新');
+  expect(await page.evaluate(() => applicationMessages.length)).toBe(attempts);
+  expect(fixture.requests.filter(input => input.action === 'technician.apply')).toHaveLength(1);
+});
+
+test('AC-TECH-CHAT replay and lost response: application readback never triggers a chat send', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  await page.goto(origin + '/technician/?business=shop-a');
+  fixture.error = { action: 'technician.apply', status: 409, code: 'TECHNICIAN_OA_REQUIRED', message: '請先加入技師官方帳號好友' };
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#portalStatus')).toHaveText('請先加入技師官方帳號好友');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+  fixture.loseApplyResponse = true;
+  await page.locator('#applicationChatConsent').check();
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#portalStatus')).toContainText('不要重複送出');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
+  // Another browser that loaded the form before the previous submission can
+  // still get HTTP 200/pending without owning the application transition.
+  fixture.application = null;
+  fixture.loseApplyResponse = false;
+  fixture.applySubmitted = false;
+  await page.reload();
+  await page.locator('#applicationChatConsent').check();
+  await page.locator('#applyTechnician').click();
+  await expect(page.locator('#applicationBadge')).toHaveText('待審核');
+  await expect(page.locator('#portalStatus')).toHaveText('已送出資格申請，請等候管理員審核。');
+  expect(await page.evaluate(() => applicationMessages)).toEqual([]);
 });
 
 test('AC-TECH-UI-002: approved own schedule supports overnight, rejects equal times and respects committed/conflict results', async ({ page }) => {
