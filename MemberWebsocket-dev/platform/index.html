@@ -51,7 +51,7 @@
         <header>
           <p class="eyebrow">LINE SETTINGS</p>
           <h3 id="rootDefaultFrontdeskTitle">預設櫃檯通知</h3>
-          <p>共用登入入口與通知官方帳號分開儲存。商家選用預設通知後，不會因此開放預約資料或共用人員權限。</p>
+          <p>共用登入入口與通知官方帳號分開儲存。全站預設通知只共用通知帳號，不會開放預約資料或共用人員權限。若要指定商家提供入口與通知，請到「櫃檯 LINE 登入與營運設定」。</p>
         </header>
         <div class="root-frontdesk-grid">
           <p id="rootSharedFrontdeskAccess" class="root-frontdesk-card hint" role="status" hidden></p>
@@ -63,7 +63,7 @@
           </details>
           <form id="rootDefaultFrontdeskForm" class="root-frontdesk-card" aria-labelledby="rootDefaultFrontdeskChannelTitle">
             <h4 id="rootDefaultFrontdeskChannelTitle">櫃檯 LINE 通知</h4>
-            <label class="shared-frontdesk-check"><input id="rootDefaultFrontdeskEnabled" type="checkbox">開啟預設櫃檯通知</label>
+            <label class="shared-frontdesk-check"><input id="rootDefaultFrontdeskEnabled" type="checkbox">開啟全站預設櫃檯通知（僅通知）</label>
             <label>通知用 Messaging API Channel ID<input id="rootDefaultFrontdeskChannel" inputmode="numeric" pattern="[0-9]{5,30}" maxlength="30" autocomplete="off" spellcheck="false"></label>
             <label>通知用 Channel access token<input id="rootDefaultFrontdeskToken" type="password" maxlength="4000" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="rootDefaultFrontdeskTokenHint"></label>
             <p id="rootDefaultFrontdeskTokenHint" class="hint">已儲存的 Token 不會顯示。保留原 Token 可留空，更換 Channel 則須輸入新 Token。</p>

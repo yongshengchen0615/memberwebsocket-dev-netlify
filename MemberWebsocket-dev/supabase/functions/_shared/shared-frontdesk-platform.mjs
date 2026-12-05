@@ -59,7 +59,9 @@ export async function sharedFrontdeskMerchant({db,actor,issuedAt,tenant,body}) {
   const action=body.action.slice(merchantPrefix.length);
   const source=action.startsWith('source.');
   const operation=source?action.slice(7):action;
-  if (actor!==tenant.ownerLineUserId) {
+  // Source selection (not the independent operations consent) uses the same
+  // atomic DB authorization as merchant frontdesk settings.
+  if (!source && actor!==tenant.ownerLineUserId) {
     if (operation==='get') return {canManage:false};
     throw new PlatformError(403,'FRONTDESK_SHARED_OPS_OWNER_REQUIRED','僅商家擁有者可選擇共用櫃檯。');
   }

@@ -33,6 +33,10 @@
     historyPanel.hidden = true;
     content.id = 'frontdesk-line-panel';
     content.setAttribute('role', 'tabpanel');
+    const assignedSource = node('div', '', 'frontdesk-shared-ops');
+    assignedSource.dataset.frontdeskAssignedSource = '';
+    assignedSource.hidden = true;
+    content.append(assignedSource);
     const rejectionPanel = node('section', '', 'frontdesk-rejection-panel');
     rejectionPanel.id = 'frontdesk-rejection-panel';
     rejectionPanel.setAttribute('role', 'tabpanel');
@@ -219,7 +223,9 @@
     }
     function lock() {
       for (const control of details.querySelectorAll('input,textarea,select,button:not([role="tab"])')) {
+        if (assignedSource.contains(control)) continue;
         control.disabled = busy || Boolean(pending) ||
+          (control.name === 'notificationSource' && data?.notificationSource?.isMerchantSharedSource === true) ||
           (control.classList.contains('frontdesk-staff-save-all') && control.dataset.hasChanges !== 'true');
       }
       const retry = details.querySelector('[data-frontdesk-retry]');
@@ -292,7 +298,9 @@
     function render() {
       const staffSearch = staffPanel.querySelector('[name="staffSearch"]')?.value || '';
       const staffFilter = staffPanel.querySelector('[name="staffFilter"]')?.value || 'all';
-      content.replaceChildren();
+      // The assigned-source editor owns its own authorization, draft and save.
+      // Keep it mounted when the local LINE/staff settings refresh.
+      for (const child of [...content.children]) if (child !== assignedSource) child.remove();
       rejectionPanel.replaceChildren();
       staffPanel.replaceChildren();
       const cfg = data.frontdesk || {};
@@ -369,7 +377,7 @@
       if(source){
         const label=node('label','櫃檯通知來源');
         const own=node('option','商家自訂');own.value='custom';
-        const preset=node('option','總管理員預設');preset.value='default';
+        const preset=node('option','總管理員預設（僅通知）');preset.value='default';
         preset.disabled=!source.defaultAvailable && !usingDefault;
         sourceSelect.append(own,preset);
         for(const share of source.offeredShares || []){
@@ -384,7 +392,10 @@
         sourceSelect.disabled = source.isMerchantSharedSource === true;
         if (sourceSelect.disabled) notifications.append(node('p','此商家已被選為共用通知來源，不能選用共用通知。'));
         label.append(sourceSelect);notifications.append(label,
-          node('small','選擇預設只共用通知。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider；原櫃檯權限與 Login 不會共用。'));
+          node('small','這個選單只切換通知帳號，不共用登入或人員權限。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider。'));
+        if (!source.defaultAvailable && !sourceSelect.disabled) {
+          notifications.append(node('p','總管理員尚未啟用全站預設通知。若要使用總管理員指定的商家入口與通知，請由有此商家櫃檯設定權限的管理員在上方「總管理員指定的共用櫃檯」選用。'));
+        }
       }
       const disableLabel = node('label', '', 'business-notification-toggle frontdesk-notification-toggle');
       const disabled = node('input');

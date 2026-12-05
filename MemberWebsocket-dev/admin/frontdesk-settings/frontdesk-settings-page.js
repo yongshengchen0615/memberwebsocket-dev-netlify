@@ -229,7 +229,9 @@
       setStatus('已確認管理員身分及櫃檯權限。');
       sessionStorage.removeItem(ATTEMPT_KEY);
       window.FrontdeskSettings.mount({ root, request, business });
-      window.FrontdeskSharedOpsMode?.mount({ root: sharedOpsRoot, request });
+      window.FrontdeskSharedOpsMode?.mount({
+        root: sharedOpsRoot, sourceRoot: root.querySelector('[data-frontdesk-assigned-source]'), request
+      });
       const details = root.querySelector('[data-frontdesk-settings]');
       // The panel's toggle handler owns its initial load.
       if (details) details.open = true;

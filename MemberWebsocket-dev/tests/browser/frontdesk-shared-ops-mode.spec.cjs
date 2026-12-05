@@ -19,7 +19,7 @@ test.beforeAll(async()=>{
 });
 test.afterAll(async()=>new Promise(resolve=>server.close(resolve)));
 
-async function visit(page,{operator=false,holdGet,merchantRoute}={}){
+async function visit(page,{operator=false,holdGet,holdSourceGet,failSourceGet=false,merchantRoute,notificationSource}={}){
  const calls=[];
  let enabled=false,rootEnabled=false,rootConfigured=false,granted=true,lostSave=false;
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isLoggedIn:()=>true,isInClient:()=>true,getIDToken:()=>"verified-admin"};'}));
@@ -46,13 +46,15 @@ async function visit(page,{operator=false,holdGet,merchantRoute}={}){
     data=model();
     break;
    case 'platform.frontdesk.shared-ops.source.get':
-    data=merchantRoute || {canManage:false};break;
+    if(holdSourceGet)await holdSourceGet;
+    if(failSourceGet){failSourceGet=false;return route.fulfill({status:503,json:{ok:false,error:{code:'TEMPORARY_ERROR'}}});}
+    data=merchantRoute || (operator?{canManage:false}:{canManage:true,version:1,active:false,isSource:false,sourceReady:false});break;
    case 'platform.frontdesk.shared-ops.source.save':
     expect(input.sourceVersion).toBe(merchantRoute.version);
     expect(merchantRoute.isSource).toBe(false);
-    data=merchantRoute={...merchantRoute,active:input.enabled};break;
+    data=merchantRoute={...merchantRoute,active:input.enabled,selected:input.enabled,wasSelected:input.enabled};break;
    case 'platform.frontdesk.get':
-    data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',liffId:'2010999999-local',messagingChannelId:'2010999997'},staff:[]};
+    data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',liffId:'2010999999-local',messagingChannelId:'2010999997'},staff:[],...(notificationSource?{notificationSource}:{})};
     break;
    default: throw Error('Unexpected '+input.action);
   }
@@ -109,7 +111,10 @@ for(const operator of [true,'denied'])test('delegated local settings operator re
  const scenario=await visit(page,{operator});
  await expect.poll(()=>scenario.calls.filter(call=>call.action==='platform.frontdesk.shared-ops.get').length).toBe(1);
  await expect(page.locator('#frontdeskSharedOpsRoot')).toBeHidden();
- await expect(page.locator('#frontdeskSharedOpsRoot select')).toHaveCount(0);
+ await expect(page.locator('#frontdeskSharedOpsRoot select')).toBeHidden();
+ await expect(page.locator('#frontdesk-line-panel [data-merchant-source-state]')).toHaveText('目前無法確認你有此商家的櫃檯設定權限。');
+ await expect(page.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'儲存共用通知選擇'})).toBeHidden();
  await expect(page.locator('#frontdeskPageGate')).toBeHidden();
  await expect(page.locator('[name=liffId]')).toHaveValue('2010999999-local');
 });
@@ -117,7 +122,8 @@ for(const operator of [true,'denied'])test('delegated local settings operator re
 test('revoking settings access discards an old in-flight owner response',async({page})=>{
  let release;
  const holdGet=new Promise(resolve=>{release=resolve;});
- const scenario=await visit(page,{holdGet});
+ const scenario=await visit(page,{holdGet,holdSourceGet:holdGet,
+   merchantRoute:{version:2,isSource:false,active:false,sourceReady:true,sourceName:'總管理員指定來源'}});
  try {
   const ops=page.locator('#frontdeskSharedOpsRoot');
   await expect.poll(()=>scenario.calls.filter(call=>call.action==='platform.frontdesk.shared-ops.get').length).toBe(1);
@@ -125,9 +131,11 @@ test('revoking settings access discards an old in-flight owner response',async({
   scenario.configure({granted:false});
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
   await expect(page.locator('#frontdeskPageGate')).toBeVisible();
-  const received=page.waitForResponse(response=>response.request().postDataJSON()?.action==='platform.frontdesk.shared-ops.get');
+  const received=Promise.all(['get','source.get'].map(suffix=>
+    page.waitForResponse(response=>response.request().postDataJSON()?.action==='platform.frontdesk.shared-ops.'+suffix)));
   release();
   await received;
+  await expect(page.locator('[data-merchant-source-form]')).toHaveCount(0);
   await expect(ops).toBeHidden();
   await expect(ops.locator('select')).toHaveCount(0);
  }finally{release();}
@@ -138,12 +146,23 @@ test('source merchant is labelled and locked while another merchant can choose t
  const receiver=await browser.newPage({viewport:{width:390,height:844}});
  try {
   const ready={version:2,active:false,sourceReady:true,sourceName:'來源商家 A',liffId:'2010999998-source',business:'source-a'};
-  const a=await visit(source,{merchantRoute:{...ready,isSource:true}});
-  await expect(source.getByText('此商家已被選為共用通知來源，不能選用共用通知。')).toBeVisible();
+  const a=await visit(source,{merchantRoute:{...ready,isSource:true},
+    notificationSource:{mode:'custom',enabled:true,defaultAvailable:true,isMerchantSharedSource:true}});
+  await expect(source.locator('[name=notificationSource]')).toBeDisabled();
+  await expect(source.locator('[data-merchant-source-state]')).toHaveText('此商家已被選為共用通知來源，不能選用共用通知。');
   await expect(source.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeDisabled();
   await expect(source.getByRole('button',{name:'儲存共用通知選擇'})).toBeDisabled();
   expect(a.calls.some(c=>c.action.endsWith('source.save'))).toBe(false);
-  await visit(receiver,{merchantRoute:{...ready,isSource:false}});
+  const scenario=await visit(receiver,{merchantRoute:{...ready,isSource:false},
+    notificationSource:{mode:'custom',enabled:true,defaultAvailable:false,offeredShares:[]}});
+  const line=receiver.getByRole('tabpanel',{name:'LINE 設定'});
+  await expect(line.getByRole('heading',{name:'總管理員指定的共用櫃檯'})).toBeVisible();
+  await expect(line.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeEnabled();
+  await expect(line.getByText(/總管理員尚未啟用全站預設通知/)).toBeVisible();
+  await expect(line.locator('[name=notificationSource] option[value=default]')).toHaveAttribute('disabled','');
+  await receiver.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
+  await expect(receiver.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeHidden();
+  await receiver.getByRole('tab',{name:'LINE 設定'}).click();
   receiver.on('dialog',dialog=>dialog.accept());
   await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).check();
   await receiver.getByRole('button',{name:'儲存共用通知選擇'}).click();
@@ -152,5 +171,49 @@ test('source merchant is labelled and locked while another merchant can choose t
   await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).uncheck();
   await receiver.getByRole('button',{name:'儲存共用通知選擇'}).click();
   await expect(receiver.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toBeHidden();
+  expect(scenario.calls.filter(c=>c.action.endsWith('.save')).map(c=>[c.action,c.enabled,c.sourceVersion])).toEqual([
+    ['platform.frontdesk.shared-ops.source.save',true,2],['platform.frontdesk.shared-ops.source.save',false,2]]);
+  expect(await receiver.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  } finally {await source.close();await receiver.close();}
+});
+
+test('configured global notification remains selectable without adopting another merchant',async({page})=>{
+ const scenario=await visit(page,{notificationSource:{mode:'custom',enabled:true,defaultAvailable:true,offeredShares:[]}});
+ const selector=page.getByLabel('櫃檯通知來源');
+ await selector.selectOption('default');
+ await expect(selector).toHaveValue('default');
+ await expect(page.locator('[name=channelAccessToken]')).toBeHidden();
+ const assigned=page.getByRole('checkbox',{name:'使用共用入口與通知'});
+ await expect(assigned).not.toBeChecked();
+ await expect(assigned).toBeDisabled();
+ expect(scenario.calls.filter(c=>c.action.endsWith('.save'))).toHaveLength(0);
+});
+
+test('assigned source read failure is visible and only explicit retry can reopen the choice',async({page})=>{
+ const scenario=await visit(page,{failSourceGet:true,
+   merchantRoute:{version:2,isSource:false,active:false,sourceReady:true,sourceName:'來源商家 A'}});
+ const line=page.getByRole('tabpanel',{name:'LINE 設定'});
+ await expect(line.locator('[data-merchant-source-state]')).toHaveText('暫時無法載入共用來源。請重新讀取再試。');
+ await expect(line.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeHidden();
+ await line.getByRole('button',{name:'重新讀取共用來源'}).click();
+ await expect(line.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeEnabled();
+ expect(scenario.calls.filter(c=>c.action.endsWith('source.get'))).toHaveLength(2);
+ expect(scenario.calls.filter(c=>c.action.endsWith('.save'))).toHaveLength(0);
+});
+
+test('approved settings operator can adopt the source while owner-only operations remain hidden',async({page})=>{
+ const scenario=await visit(page,{operator:true,
+   merchantRoute:{canManage:true,version:4,isSource:false,active:false,sourceReady:true,sourceName:'來源商家 A',
+    liffId:'2010999998-source',business:'source-a'}});
+ await expect(page.locator('#frontdeskSharedOpsRoot')).toBeHidden();
+ const source=page.getByRole('tabpanel',{name:'LINE 設定'});
+ const enabled=source.getByRole('checkbox',{name:'使用共用入口與通知'});
+ await expect(enabled).toBeEnabled();
+ page.on('dialog',dialog=>dialog.accept());
+ await enabled.check();
+ await source.getByRole('button',{name:'儲存共用通知選擇'}).click();
+ await expect(source.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toBeVisible();
+ expect(scenario.calls.filter(c=>c.action.endsWith('.save')).map(c=>[c.action,c.enabled,c.sourceVersion])).toEqual([
+  ['platform.frontdesk.shared-ops.source.save',true,4]]);
+ await expect(page.locator('#frontdeskSharedOpsRoot')).toBeHidden();
 });
