@@ -60,6 +60,7 @@
     els.retryButton.addEventListener('click', () => window.location.reload());
     els.joinMemberButton.addEventListener('click', () => window.BookingSystem.openMemberJoin(state.config));
     els.bookingDate.addEventListener('change', dateChanged);
+    window.addEventListener('booking:primary-service-filter-changed', renderServices);
     els.retryBookingSlotsButton?.addEventListener('click', () => void loadSlots());
     window.addEventListener('member:access-ended', invalidateSlotRead);
     window.addEventListener('pagehide', invalidateSlotRead);
@@ -439,8 +440,13 @@
     els.workHoursBadge.textContent = labels.join(' · ');
   }
 
+  function primaryTechnicianOffers(serviceId) {
+    return window.BookingGroupUI?.primaryTechnicianOffers?.(serviceId) !== false;
+  }
+
   function renderServices() {
-    const services = userServices();
+    const catalog = userServices();
+    const services = catalog.filter((service) => primaryTechnicianOffers(service.serviceId));
     const selectedIds = new Set(state.selections.map((selection) => selection.serviceId));
     const available = services.filter((service) => !selectedIds.has(service.serviceId));
     els.servicePicker.replaceChildren();
@@ -462,7 +468,9 @@
     const allSelected = services.length > 0 && available.length === 0;
     els.serviceEmpty.classList.toggle('hidden', !noServices && !allSelected);
     const emptyTitle = els.serviceEmpty.querySelector('strong');
-    if (emptyTitle) emptyTitle.textContent = allSelected ? '可選項目已全部加入目前選擇' : '目前沒有開放的預約項目';
+    if (emptyTitle) emptyTitle.textContent = allSelected ? '可選項目已全部加入目前選擇'
+      : catalog.length && window.BookingGroupUI?.primaryTechnicianSelected?.()
+        ? '此技師目前沒有可預約的項目' : '目前沒有開放的預約項目';
 
     renderSelectedServices();
     window.BookingBenefits?.setServiceContext?.(
@@ -586,6 +594,7 @@
   }
 
   function addSelection(service, restoreFocus) {
+    if (!primaryTechnicianOffers(service.serviceId)) return;
     const existingServices = selectedServiceRows().map((item) => item.service);
     if (service.requiresCompanionService && !existingServices.some((item) => !item.requiresCompanionService)) {
       window.BookingSystem.showNotice(`${service.title} 是加購項目，請先選擇一個一般項目後再加入。`, { title: '加購項目提醒' });
