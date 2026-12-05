@@ -197,6 +197,7 @@
             <button id="${ids.technicianModalClose}" class="booking-admin-modal-close" type="button" aria-label="關閉">×</button>
           </div>
 
+          <div class="booking-admin-technician-editor-scroll">
           <form id="${ids.technicianForm}" class="booking-admin-form booking-admin-technician-modal-form" novalidate>
             <input id="${ids.technicianId}" type="hidden">
             <input id="${ids.technicianExpectedUpdatedAt}" type="hidden">
@@ -242,16 +243,19 @@
                 <span><strong>公開給會員預約</strong><small>關閉後會移到「已停用」；主要技師不可直接停用，請先變更主要技師。</small></span>
               </label>
             </section>
-            <div id="${ids.technicianModalMessage}" class="form-message hidden" role="status" aria-live="polite"></div>
-            <div class="booking-admin-modal-actions booking-admin-technician-modal-actions">
-              <button id="${ids.technicianModalCancel}" class="button button-outline" type="button">取消</button>
-              <button id="${ids.technicianSave}" class="button button-dark" type="submit">儲存技師</button>
-            </div>
           </form>
           <details id="bookingAdminTechnicianAvailability" class="booking-admin-technician-section hidden" hidden>
             <summary>上班時段與休假</summary>
             <div id="bookingAdminTechnicianAvailabilityBody"></div>
           </details>
+          </div>
+          <div class="booking-admin-technician-editor-footer">
+            <div id="${ids.technicianModalMessage}" class="form-message hidden" role="status" aria-live="polite"></div>
+            <div class="booking-admin-modal-actions booking-admin-technician-modal-actions">
+              <button id="${ids.technicianModalCancel}" class="button button-outline" type="button">取消</button>
+              <button id="${ids.technicianSave}" class="button button-dark" type="submit" form="${ids.technicianForm}">儲存技師</button>
+            </div>
+          </div>
         </div>`;
       document.body.appendChild(modal);
     }
@@ -487,6 +491,9 @@
     state.savingTechnician = true;
     const finishPending = window.AdminBookingUX?.begin?.();
     setButtonBusy(button, true, '儲存中…');
+    const editingField=document.activeElement;
+    if(document.getElementById(ids.technicianForm)?.contains(editingField)&&
+      editingField.matches('input:not([type="checkbox"]),textarea'))editingField.blur();
     try {
       const fields = { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
       const result = await request('admin.booking.resources.technician.save', {
@@ -955,7 +962,7 @@
     const request=window.TechnicianPortalAdmin.managerRequest(business);
     panel.hidden=false;panel.classList.remove('hidden');
     let current=true,busy=false,version='',month='',vacations=[];
-    const selectedDates=new Set();
+    const selectedDates=new Map();
     const maxVacationDates=62;
     const isoDate=date=>date.toISOString().slice(0,10);
     const civilDay=day=>new Date(day+'T00:00:00Z');
@@ -979,7 +986,7 @@
       </form>
       <form data-leave class="booking-admin-form hidden" hidden>
         <h4>選擇休假日期</h4>
-        <p>在月曆點選一天或多天，可以切換月份後一起儲存。</p>
+        <p>點選日期新增休假，或點已儲存的休假日期取消。可跨月份調整後一次儲存。</p>
         <div class="booking-admin-technician-vacation-toolbar">
           <button class="button button-outline" type="button" data-prev aria-label="上一個月">‹</button>
           <strong data-month aria-live="polite"></strong>
@@ -1005,8 +1012,9 @@
       prev.disabled=!canSelect||month.slice(0,7)<=today.slice(0,7);
       next.disabled=!canSelect||month.slice(0,7)>=last.slice(0,7);
       clearDates.disabled=saveDates.disabled=!canSelect||!selectedDates.size;
+      const adding=[...selectedDates.values()].filter(Boolean).length;
       find('[data-selection]').textContent=selectedDates.size
-        ? '已選 '+selectedDates.size+' 天（含其他月份）' : '尚未選擇日期';
+        ? '待新增 '+adding+' 天，待取消 '+(selectedDates.size-adding)+' 天（含其他月份）' : '尚未選擇日期';
       for(const button of calendar.querySelectorAll('button[data-vacation-date]'))
         button.disabled=!canSelect||button.dataset.unavailable==='true';
     }
@@ -1017,17 +1025,19 @@
       const limit=nextMonth(1);
       find('[data-month]').textContent=monthTitle.format(civilDay(month));
       const saved=day=>vacations.some(row=>row.startDate<=day&&day<=row.endDate);
-      for(const day of selectedDates) if(day<today||day>last||saved(day)) selectedDates.delete(day);
+      for(const [day,desired] of selectedDates) if(day<today||day>last||saved(day)===desired) selectedDates.delete(day);
       const cells=Array.from({length:civilDay(month).getUTCDay()},()=>{
         const blank=document.createElement('span');blank.setAttribute('aria-hidden','true');return blank;
       });
       for(let day=month;day<limit;day=shift(day,1)){
         const button=document.createElement('button'),onLeave=saved(day);
         button.type='button';
+        const change=selectedDates.get(day);
         button.dataset.vacationDate=day;button.dataset.saved=String(onLeave);
-        button.dataset.unavailable=String(onLeave||day<today||day>last);
-        button.setAttribute('aria-label',day+(onLeave?'（已儲存休假）':''));
-        button.setAttribute('aria-pressed',String(onLeave||selectedDates.has(day)));
+        if(change!==undefined)button.dataset.change=change?'add':'remove';
+        button.dataset.unavailable=String(day<today||day>last);
+        button.setAttribute('aria-label',day+(change===true?'（待新增休假）':change===false?'（待取消休假）':onLeave?'（已儲存休假）':''));
+        button.setAttribute('aria-pressed',String(change??onLeave));
         if(day===today)button.setAttribute('aria-current','date');
         button.textContent=String(Number(day.slice(8)));cells.push(button);
       }
@@ -1058,21 +1068,7 @@
       for(const row of vacations){
         if(row.endDate<first||row.startDate>=limit)continue;
         const li=document.createElement('li');const dates=row.startDate===row.endDate?row.startDate:row.startDate+' ～ '+row.endDate;
-        li.append(document.createTextNode(dates+' '));
-        const remove=document.createElement('button');
-        remove.type='button';remove.className='button button-outline';remove.textContent='移除';
-        remove.setAttribute('aria-label','移除技師休假 '+dates);
-        const confirm=document.createElement('span');
-        const prompt=document.createElement('span');
-        const back=document.createElement('button');
-        const yes=document.createElement('button');
-        confirm.hidden=true;prompt.textContent='確定移除 '+dates+' 的技師休假？ ';
-        back.type=yes.type='button';back.className='button button-outline';yes.className='button button-dark';
-        back.textContent='返回';yes.textContent='確定移除休假';
-        remove.onclick=()=>{if(!busy){remove.hidden=true;confirm.hidden=false;back.focus();}};
-        back.onclick=()=>{confirm.hidden=true;remove.hidden=false;remove.focus();};
-        yes.onclick=()=>void change('vacation.remove',{vacationId:row.id},'已移除技師休假。');
-        confirm.append(prompt,back,yes);li.append(remove,confirm);list.append(li);
+        li.textContent=dates;list.append(li);
       }
       if(!list.childElementCount){
         const li=document.createElement('li');li.textContent='本月沒有已設定的技師休假。';list.append(li);
@@ -1115,17 +1111,18 @@
       if(!button||button.disabled||busy||!scoped())return;
       const day=button.dataset.vacationDate;
       if(selectedDates.has(day))selectedDates.delete(day);
-      else if(selectedDates.size<maxVacationDates)selectedDates.add(day);
+      else if(selectedDates.size<maxVacationDates)selectedDates.set(day,button.dataset.saved!=='true');
       else{status.textContent='每次最多儲存 '+maxVacationDates+' 天，可先儲存這批日期。';return;}
-      button.setAttribute('aria-pressed',String(selectedDates.has(day)));
-      syncCalendar();
+      drawCalendar();
     };
     clearDates.onclick=()=>{if(!clearDates.disabled&&scoped()){selectedDates.clear();drawCalendar();}};
     leave.onsubmit=event=>{
       event.preventDefault();
       if(saveDates.disabled)return;
-      const dates=[...selectedDates].sort();
-      void change('vacation.save',{dates},'已儲存 '+dates.length+' 天技師休假。');
+      const changes=[...selectedDates].sort(([a],[b])=>a.localeCompare(b));
+      const addDates=changes.filter(([,desired])=>desired).map(([day])=>day);
+      const removeDates=changes.filter(([,desired])=>!desired).map(([day])=>day);
+      void change('vacation.save',{addDates,removeDates},'已儲存 '+changes.length+' 天技師休假異動。');
     };
     state.stopAvailability=()=>{
       current=false;panel.ontoggle=null;panel.open=false;panel.hidden=true;panel.classList.add('hidden');
@@ -1135,32 +1132,54 @@
 
   function trackTechnicianViewport(modal) {
     const viewport = window.visualViewport;
-    if (!viewport) return;
-    const mobile = window.matchMedia('(max-width: 640px)');
-    let frame = 0;
-    const clear = () => {
+    const mobile = window.matchMedia?.('(max-width: 640px)');
+    if (!mobile) return;
+    const scroller=modal.querySelector('.booking-admin-technician-editor-scroll');
+    const root=document.documentElement;
+    let frame=0, bodyLocked=false;
+    const clear=()=>{
       modal.style.removeProperty('--technician-viewport-top');
       modal.style.removeProperty('--technician-viewport-height');
+      modal.classList.remove('technician-editor-keyboard-open');
     };
-    const apply = () => {
-      frame = 0;
-      // Do not take control of the viewport when the user pinches to zoom.
-      if (!mobile.matches || viewport.scale !== 1 || viewport.height <= 0) return clear();
-      modal.style.setProperty('--technician-viewport-top', `${Math.max(0, viewport.offsetTop)}px`);
-      modal.style.setProperty('--technician-viewport-height', `${viewport.height}px`);
+    const setBodyLock=value=>{
+      if(value===bodyLocked)return;
+      bodyLocked=value;
+      root.classList.toggle('technician-editor-scroll-lock',value);
     };
-    const schedule = () => {
-      if (!frame) frame = window.requestAnimationFrame(apply);
+    const revealFocusedInput=()=>{
+      const active=document.activeElement;
+      if(!scroller?.contains(active)||!active.matches('input:not([type="checkbox"]):not([type="hidden"]),textarea'))return;
+      const pane=scroller.getBoundingClientRect(),field=active.getBoundingClientRect(),margin=8;
+      // Don't move the page or invoke iOS' additional automatic scroll.
+      if(field.top<pane.top+margin)scroller.scrollTop+=field.top-pane.top-margin;
+      else if(field.bottom>pane.bottom-margin)scroller.scrollTop+=field.bottom-pane.bottom+margin;
     };
-    viewport.addEventListener('resize', schedule);
-    viewport.addEventListener('scroll', schedule);
+    const apply=()=>{
+      frame=0;
+      const normalScale=!viewport||Math.abs(viewport.scale-1)<=0.01;
+      setBodyLock(mobile.matches&&normalScale);
+      if(!mobile.matches||!viewport||!normalScale||viewport.height<=0)return clear();
+      modal.style.setProperty('--technician-viewport-top',`${Math.max(0,viewport.offsetTop)}px`);
+      modal.style.setProperty('--technician-viewport-height',`${viewport.height}px`);
+      const reduced=viewport.height+100<root.clientHeight;
+      modal.classList.toggle('technician-editor-keyboard-open',reduced);
+      if(reduced)revealFocusedInput();
+    };
+    const schedule=()=>{if(!frame)frame=window.requestAnimationFrame(apply);};
+    viewport?.addEventListener('resize',schedule);
+    viewport?.addEventListener('scroll',schedule);
+    mobile.addEventListener?.('change',schedule);
+    modal.addEventListener('focusin',schedule);
     apply();
-    state.stopTechnicianViewport = () => {
-      viewport.removeEventListener('resize', schedule);
-      viewport.removeEventListener('scroll', schedule);
-      if (frame) window.cancelAnimationFrame(frame);
-      clear();
-      state.stopTechnicianViewport = null;
+    state.stopTechnicianViewport=()=>{
+      viewport?.removeEventListener('resize',schedule);
+      viewport?.removeEventListener('scroll',schedule);
+      mobile.removeEventListener?.('change',schedule);
+      modal.removeEventListener('focusin',schedule);
+      if(frame)window.cancelAnimationFrame(frame);
+      setBodyLock(false);clear();
+      state.stopTechnicianViewport=null;
     };
   }
 
@@ -1171,7 +1190,7 @@
     state.technicianOpener = opener;
     state.stopTechnicianViewport?.();
     modal.classList.remove('hidden');
-    modal.querySelector('.booking-admin-technician-modal-card').scrollTop = 0;
+    modal.querySelector('.booking-admin-technician-editor-scroll').scrollTop = 0;
     trackTechnicianViewport(modal);
     // Focus a non-editable control. Let tapping an input open the native keyboard.
     document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
@@ -1202,6 +1221,8 @@
     const restoreFocus = !force && modal?.contains(document.activeElement);
     const opener = state.technicianOpener;
     state.technicianOpener = null;
+    if(modal?.contains(document.activeElement)&&document.activeElement.matches('input:not([type="checkbox"]),textarea'))
+      document.activeElement.blur();
     state.stopAvailability?.();
     state.stopTechnicianViewport?.();
     modal?.classList.add('hidden');

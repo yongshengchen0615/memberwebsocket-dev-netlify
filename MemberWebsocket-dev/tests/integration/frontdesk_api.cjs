@@ -333,3 +333,33 @@ test('frontdesk queue pages: SQL keyset reaches all pending bookings and preserv
   assert.equal((await apiPage({cursor:first.nextCursor})).status,403);
  }finally{await h.db.close();}
 });
+
+test('frontdesk edit transport validates the selection, binds the tenant and actor, and only wakes after the write',async()=>{
+ const {createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
+ const tid=crypto.randomUUID(),bookingId=crypto.randomUUID(),technicianId=crypto.randomUUID(),serviceId=crypto.randomUUID();
+ const channel='2010999999',staff='U'+'4'.repeat(32);
+ const calls=[];
+ const handler=createFrontdeskHandler({
+  allowedOrigins:new Set(['https://allowed.test']),
+  verifyIdentity:async(token,aud)=>{assert.equal(token,'staff-token');assert.equal(aud,channel);return {lineUserId:staff,issuedAtMs:0};},
+  db:{rpc:async(name,args)=>{
+   calls.push({name,args});
+   if(name==='platform_frontdesk_context')return {data:{id:tid,frontdesk:{loginChannelId:channel}}};
+   if(name==='platform_frontdesk_booking_edit')return {data:{changed:true}};
+   return {data:true};
+  }},
+ });
+ const send=body=>handler(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+  body:JSON.stringify({...body,business:'desk-api',idToken:'staff-token'})}));
+ const request={action:'frontdesk.booking.edit.save',bookingId,expectedUpdatedAt:'2099-01-01T01:00:00Z',requestId:crypto.randomUUID(),
+  participants:[{position:1,technicianId,items:[{serviceId,quantity:1}]}]};
+ assert.equal((await send({...request,participants:request.participants.concat(request.participants)})).status,400);
+ assert.equal(calls.length,0);
+ const result=await send({...request,actor:'fake',tenantId:'outside',status:'confirmed'});
+ assert.equal(result.status,200);
+ const edit=calls.find(x=>x.name==='platform_frontdesk_booking_edit').args;
+ assert.deepEqual(edit,{p_tenant_id:tid,p_actor:staff,p_channel_id:channel,p_issued_at:'1970-01-01T00:00:00.000Z',p_action:'save',
+  p_body:{bookingId,expectedUpdatedAt:request.expectedUpdatedAt,requestId:request.requestId,participants:request.participants}});
+ assert.ok(calls.some(x=>x.name==='consume_api_rate_limit'&&x.args.p_is_write));
+ assert.deepEqual(calls.at(-1),{name:'platform_dispatch_booking',args:{p_tenant_id:tid}});
+});

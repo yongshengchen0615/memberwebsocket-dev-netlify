@@ -689,6 +689,9 @@
       if (!Array.isArray(result.holidays)) throw new Error('BOOKING_DATES_UNAVAILABLE');
       if (result.settings || result.today) {
         applyGlobalSettings({ settings: result.settings || {}, today: result.today || state.today });
+        if (result.settings && (result.settings.rosterHours || !Object.hasOwn(result.settings, 'rosterHours'))) {
+          window.dispatchEvent(new CustomEvent('booking:roster-hours-updated',{detail:result.settings.rosterHours??null}));
+        }
       }
       // The existing scoped calendar endpoint also serves the notice on older booking-api deployments.
       if (Object.prototype.hasOwnProperty.call(result.settings || {}, 'bookingNotice')) {

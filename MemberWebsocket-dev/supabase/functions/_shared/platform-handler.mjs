@@ -1103,13 +1103,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         return json({ok:true,data:{qualification:result.data}});
       }
       if (body.action === 'platform.bootstrap') {
-        const [tenants,applications] = await Promise.all([
+        const [tenants,applications,sharedFrontdeskAccess] = await Promise.all([
           db.rpc('platform_list_tenants',{p_actor:actor}),
           db.rpc('platform_list_applications',{p_actor:actor}),
+          // Match the strict predicate used by both shared-frontdesk SQL RPCs.
+          // The broader platform approval check above does not grant this tool.
+          Promise.resolve(db.rpc('platform_is_root_super_admin',{p_actor:actor})).catch(() => null),
         ]);
         if (tenants.error) throw databaseError(tenants.error);
         if (applications.error) throw databaseError(applications.error);
         return json({ok:true,data:{profile:{displayName:identity.displayName},
+          canManageSharedFrontdesk:!sharedFrontdeskAccess?.error && typeof sharedFrontdeskAccess?.data==='boolean'
+            ? sharedFrontdeskAccess.data : null,
           features:FEATURES,tenants:(tenants.data || []).map(publicTenant),
           applications:(applications.data || []).map(application => ({...merchantResponse(application),
             applicantLineUserId:application.applicantLineUserId,tenantId:application.tenantId}))}});

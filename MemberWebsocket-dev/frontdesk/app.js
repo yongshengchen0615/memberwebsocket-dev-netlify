@@ -3,7 +3,9 @@
  const params=new URLSearchParams(location.search),nested=new URLSearchParams((params.get('liff.state')||'').split('?').pop());
  const business=params.get('business')||nested.get('business'),bookingId=params.get('bookingId')||nested.get('bookingId');
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
- let pageCursors=[null],nextCursor=null;
+ let pageCursors=[null],nextCursor=null,bookingView='pending';
+ const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
+ let editAttempt=null,editEpoch=0;
  const status=document.getElementById('status'),account=document.getElementById('account'),list=document.getElementById('bookings'),refresh=document.getElementById('refresh');
  let config,idToken,busy=false,epoch=0,historyEpoch=0,historyLoaded=false,frontdeskPolicy={};const pending=new Map();
  const legacyRejectionReasons=[
@@ -97,7 +99,7 @@
    progress.append(step);
   }
  }
- function showBookingToolbar(visible){if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ function showBookingToolbar(visible){if(viewPicker)viewPicker.hidden=!visible||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
@@ -112,7 +114,7 @@
  }
  // Coalesce only overlapping authorized reads, never a completed response or
  // a write. The key includes every credential, tenant and query input.
- const frontdeskReadActions=new Set(['frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status']);
+ const frontdeskReadActions=new Set(['frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options']);
  const pendingReads=new Map();
  async function request(action,body={}){
   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
@@ -148,7 +150,7 @@
   const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
+   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -175,6 +177,138 @@
   catch(error){if(generation!==epoch)return;let refreshed=false;if(!error.uncertain){pending.delete(key);try{await load();refreshed=true;}catch{}}else button.textContent='重試相同操作';failure(error,refreshed);}
   finally{finishFeedback?.();lock(false);}
  }
+ function readBookingPage(cursor){
+  if(bookingId)return request('frontdesk.bookings',{bookingId});
+  return request(bookingView==='confirmed'?'frontdesk.booking.edit.list':'frontdesk.bookings',cursor?{cursor}:{});
+ }
+ viewPicker?.addEventListener('change',async()=>{
+  if(busy||pending.size||editAttempt||!idToken){viewPicker.value=bookingView;return;}
+  const oldView=bookingView;bookingView=viewPicker.value==='confirmed'?'confirmed':'pending';
+  const generation=++epoch;lock(true);
+  try{
+   const result=await readBookingPage(null);
+   if(generation!==epoch)return;
+   pageCursors=[null];renderBookingPage(result);
+  }catch(error){if(generation===epoch){bookingView=oldView;viewPicker.value=oldView;failure(error);}}
+  finally{lock(false);}
+ });
+ function closeBookingEditor(force=false){
+  if(!editor||(!force&&editAttempt))return;
+  const opener=editor.opener;
+  editEpoch++;editor.opener=null;editor.replaceChildren();
+  if(editor.open)editor.close();
+  editAttempt=null;
+  if(!force)(opener?.isConnected?opener:refresh)?.focus({preventScroll:true});
+ }
+ editor?.addEventListener('cancel',event=>{event.preventDefault();closeBookingEditor();});
+ async function openBookingEditor(booking,opener){
+  if(!editor||busy||pending.size||editAttempt||!idToken)return;
+  editor.replaceChildren();editor.opener=opener;
+  const title=node('h2','修改預約');title.id='frontdeskEditBookingTitle';
+  const feedback=node('p','正在載入可選項目…');feedback.setAttribute('role','status');
+  const close=node('button','關閉');close.type='button';close.onclick=()=>closeBookingEditor();
+  editor.append(title,feedback,close);editor.showModal();
+  const token=idToken, editVersion=++editEpoch;
+  try{
+   const options=await request('frontdesk.booking.edit.options',{bookingId:booking.id});
+   if(!editor.open||token!==idToken||editVersion!==editEpoch)return;
+   if(options?.bookingId!==booking.id||!options.updatedAt||!Array.isArray(options.participants)||!options.participants.length)
+    throw Error('無法確認預約資料，請重新整理。');
+   close.remove();feedback.textContent='可修改技師與項目。原日期、開始時間及預約狀態不變。';
+   const form=node('form'), readers=[];
+   const services=Array.isArray(options.services)?options.services:[];
+   const serviceMap=new Map(services.map(item=>[item.id,item]));
+   const option=(select,value,label)=>{const x=node('option',label);x.value=value;select.append(x);};
+   const save=node('button','儲存修改');save.type='submit';save.className='frontdesk-primary';
+   const cancel=node('button','取消');cancel.type='button';cancel.onclick=()=>closeBookingEditor();
+   for(const p of options.participants){
+    const field=node('fieldset');field.className='frontdesk-edit-person';
+    field.append(node('legend','第 '+p.position+' 位預約'));
+    const techLabel=node('label','預約技師'),tech=node('select');
+    option(tech,'','現場安排');
+    for(const x of (options.technicians||[]))option(tech,x.id,x.name);
+    if(p.technicianId&&!Array.from(tech.options).some(x=>x.value===p.technicianId))
+     option(tech,p.technicianId,'原技師（請重新選擇）');
+    tech.value=p.technicianId||'';techLabel.append(tech);field.append(techLabel);
+    const items=node('div');items.className='frontdesk-edit-items';
+    const serviceLabel=node('label','加入服務項目'),catalog=node('select');
+    option(catalog,'','選擇項目');
+    for(const item of services.filter(x=>x.active===true))
+     option(catalog,item.id,[item.type,item.name,item.durationMinutes&&item.durationMinutes+' 分'].filter(Boolean).join('・'));
+    serviceLabel.append(catalog);
+    const add=node('button','加入');add.type='button';
+    const addRow=node('div');addRow.className='frontdesk-edit-add';
+    addRow.append(serviceLabel,add);field.append(items,addRow);
+    const chosen=new Map();
+    function addItem(id,count,title){
+     if(chosen.has(id))return;
+     const item=serviceMap.get(id),name=item?.name||title||'原服務項目';
+     const row=node('div');row.className='frontdesk-edit-item';
+     const label=node('label',name),quantity=node('select');
+     quantity.setAttribute('aria-label',name+'數量');
+     option(quantity,'1','1 份');option(quantity,'2','2 份');quantity.value=String(count);
+     if(item?.active!==true)quantity.disabled=true;
+     label.append(quantity);
+     const remove=node('button','移除');remove.type='button';remove.setAttribute('aria-label','移除 '+name);
+     remove.onclick=()=>{chosen.delete(id);row.remove();catalog.focus();};
+     row.append(label,remove);items.append(row);chosen.set(id,{quantity});
+    }
+    for(const item of p.items||[])addItem(item.serviceId,item.quantity,item.title);
+    add.onclick=()=>{if(catalog.value){addItem(catalog.value,1);catalog.value='';catalog.focus();}};
+    readers.push(()=>({position:p.position,technicianId:tech.value||null,
+     items:[...chosen].map(([serviceId,x])=>({serviceId,quantity:Number(x.quantity.value)}))}));
+    form.append(field);
+   }
+   const controls=node('div');controls.className='frontdesk-edit-actions';controls.append(cancel,save);form.append(controls);
+   form.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy||token!==idToken||editVersion!==editEpoch)return;
+    const participants=readers.map(x=>x());
+    if(!editAttempt&&participants.some(x=>!x.items.length)){feedback.textContent='每位預約人都要保留至少一項服務。';return;}
+    if(!editAttempt&&!window.confirm('確定儲存技師與服務項目的修改，並通知相關人員？'))return;
+    editAttempt=editAttempt||{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),participants};
+    // While an outcome is unknown, only retry this same exact operation.
+    for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
+    cancel.disabled=true;save.disabled=true;lock(true);feedback.textContent='正在儲存修改…';
+    try{
+     const data=await request('frontdesk.booking.edit.save',editAttempt);
+     if(token!==idToken||editVersion!==editEpoch||!editor.open)return;
+     if(data?.changed===true||data?.changed===false){
+      editAttempt=null;closeBookingEditor();
+      const resultText=data.changed?'預約已修改，通知已排程。':'預約內容未變更，不會發送通知。';
+      try{
+       const allowed=await load();
+       if(allowed&&token===idToken)status.textContent=resultText;
+      }catch(error){
+       if(error.denied)failure(error);
+       else if(token===idToken)status.textContent=resultText+' 清單暫時無法更新，可重新整理。';
+      }
+     }else throw Object.assign(Error('無法確認結果，請重試相同操作。'),{uncertain:true});
+    }catch(error){
+     if(token!==idToken||editVersion!==editEpoch)return;
+     if(error.denied){failure(error);return;}
+     if(!error.uncertain){
+      editAttempt=null;
+      for(const field of form.querySelectorAll('fieldset'))field.disabled=false;
+      if(error.code==='BOOKING_CONFLICT'){
+       feedback.textContent='預約已被更新，請關閉並重新整理後再修改。';
+       save.dataset.frontdeskLockPrevious='disabled';
+      }else feedback.textContent=error.message;
+      cancel.dataset.frontdeskLockPrevious='enabled';
+     }else{
+      feedback.textContent='尚未確認儲存結果，請重試相同操作。';
+      save.textContent='重試相同操作';
+     }
+    }finally{save.dataset.frontdeskLockPrevious=save.dataset.frontdeskLockPrevious==='disabled'&&
+     feedback.textContent.includes('重新整理後再修改')?'disabled':'enabled';lock(false);}
+   };
+   editor.append(form);form.querySelector('select')?.focus();
+  }catch(error){
+   if(!editor.open||editVersion!==editEpoch)return;
+   if(error.denied){failure(error);return;}
+   feedback.textContent=error.message;if(!close.isConnected)editor.append(close);close.focus();
+  }
+ }
  function renderBookingPage(result){
   if(result.rejectionSettings&&Array.isArray(result.rejectionSettings.reasons)){
    rejectionSettings=result.rejectionSettings;
@@ -199,7 +333,7 @@
   lock(true);
   const finish=window.AsyncActionFeedback?.begin('正在載入待審核預約…');
   try{
-   const result=await request('frontdesk.bookings',cursor?{cursor}:{});
+   const result=await readBookingPage(cursor);
    if(generation!==epoch||!idToken||!syncEnabled)return;
    pageCursors=next;
    renderBookingPage(result);
@@ -218,7 +352,7 @@
   if(summary)summary.textContent=bookings.length?`${pageCursors.length>1||nextCursor?'本頁':'共'} ${bookings.length} 筆預約，請依狀態處理。`:'目前沒有需要處理的預約';
   if(!bookings.length){
    const empty=node('div');empty.className='frontdesk-empty';
-   empty.append(node('h3','目前沒有待處理的預約'),node('p','新預約送達後會顯示在這裡。'));
+   empty.append(node('h3',bookingView==='confirmed'?'目前沒有尚未開始的已確認預約':'目前沒有待處理的預約'),node('p',bookingView==='confirmed'?'完成預約確認後，可在這裡修改技師和服務項目。':'新預約送達後會顯示在這裡。'));
    list.append(empty);return;
   }
   const labels={pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消',completed:'已完成'};
@@ -280,6 +414,11 @@
     card.append(actions);
    }else if(booking.cancellationPending){
     const hint=node('p','取消申請待審核，請交由商家管理員處理。');hint.className='frontdesk-cancellation';card.append(hint);
+   }
+   if(editor&&['pending','confirmed'].includes(booking.status)&&!booking.cancellationPending&&
+      (booking.participants||[]).length){
+    const edit=node('button','修改預約');edit.type='button';edit.className='frontdesk-refresh';
+    edit.addEventListener('click',()=>void openBookingEditor(booking,edit));card.append(edit);
    }
    list.append(card);
   }
@@ -670,7 +809,7 @@
   // Authorized booking sync is not a logout: keep already loaded history visible.
   // Permission downgrade is a privacy boundary and always purges history.
   if(!person||person.status!=='approved'||person.permissionMode!=='review'){
-   clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   closeBookingEditor(true);clearPrivateHistory();pageCursors=[null];nextCursor=null;
   }
    if(!person||person.status!=='approved'||person.permissionMode!=='review')stopSync();
   if(!person){
@@ -761,11 +900,11 @@
    showBookingToolbar(true);
    if(history)history.hidden=false;
    const cursor=pageCursors.at(-1);
-   const result=await request('frontdesk.bookings',bookingId?{bookingId}:cursor?{cursor}:{});if(stale())return false;
+   const result=await readBookingPage(cursor);if(stale())return false;
    renderBookingPage(result);
    if(bookingId&&!historyLoaded){historyLoaded=true;void loadConflictHistory();}
     startSync();
-   status.textContent='審核已通過，可處理目前商家的待確認預約。';
+   status.textContent='審核已通過，可處理目前商家的預約。';
   }else{
    account.append(node('p','管理員已核准「僅接收預約訊息」，不會顯示會員資料與預約操作。'));
    status.textContent=noticeEnabled?'審核已通過，已開通 LINE 預約通知權限。':'已核准櫃檯資格，目前暫停 LINE 預約通知。';
@@ -774,7 +913,7 @@
  }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;idToken=null;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   stopSync();epoch++;closeBookingEditor(true);idToken=null;historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
@@ -787,12 +926,12 @@
    await load({syncLineName:true});
   }catch(error){failure(error);}finally{finishFeedback?.();lock(false);window.dispatchEvent(new CustomEvent('frontdesk-ready'));}
  }
- refresh.onclick=async()=>{if(busy||pending.size){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
+ refresh.onclick=async()=>{if(busy||pending.size||editAttempt){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')suspendSync();else resumeSync();});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',resumeSync);
  window.addEventListener('focus',resumeSync);
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopSync();epoch++;idToken=null;list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

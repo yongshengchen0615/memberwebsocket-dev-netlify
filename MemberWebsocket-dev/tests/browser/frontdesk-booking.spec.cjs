@@ -1426,3 +1426,53 @@ test('FRONTDESK_PENDING_PAGES — merchant LINE queue opens without booking filt
  await expect(cards).toHaveCount(0);
  await expect(page.locator('#frontdeskBookingPages')).toBeHidden();
 });
+
+test('frontdesk edits a confirmed booking, preserving the same payload after a lost response',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const id='30000000-0000-4000-8000-000000000001',version='2099-01-01T01:00:00+08:00',calls=[];
+ let lose=true;
+ const booking={id,status:'confirmed',updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試會員',
+  participants:[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]}]};
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ page.on('dialog',d=>{expect(d.message()).toContain('儲存技師與服務項目');return d.accept();});
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const p=route.request().postDataJSON();calls.push(p);let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.bookings')data={bookings:[]};
+  else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
+  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,
+   technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'}],
+   services:[{id:'service-old',name:'腳底按摩',active:true},{id:'service-new',name:'身體指壓',active:true}],
+   participants:[{position:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1,title:'腳底按摩'}]}]};
+  else if(p.action==='frontdesk.booking.edit.save'){
+   if(lose){lose=false;return route.abort('failed');}
+   booking.participants=[{position:1,technician:'技師乙',services:[{title:'身體指壓',quantity:1}]}];
+   data={changed:true,alreadyApplied:true};
+  }else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await page.getByRole('combobox',{name:'預約清單狀態'}).selectOption('confirmed');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const form=page.getByRole('dialog',{name:'修改預約'});
+ await form.getByRole('combobox',{name:'預約技師'}).selectOption('tech-b');
+ await form.getByRole('button',{name:'移除 腳底按摩'}).click();
+ await form.getByRole('combobox',{name:'加入服務項目'}).selectOption('service-new');
+ await form.getByRole('button',{name:'加入',exact:true}).click();
+ await form.getByRole('button',{name:'儲存修改'}).click();
+ await expect(form.getByRole('combobox',{name:'預約技師'})).toBeDisabled();
+ await expect(form.getByRole('button',{name:'取消'})).toBeDisabled();
+ await form.getByRole('button',{name:'重試相同操作'}).click();
+ await expect(page.locator('#status')).toContainText('預約已修改');
+ await expect(form).toBeHidden();
+ await expect(page.getByText('預約技師：技師乙')).toBeVisible();
+ const writes=calls.filter(x=>x.action==='frontdesk.booking.edit.save');
+ expect(writes).toHaveLength(2);
+ expect(writes[1]).toEqual(writes[0]);
+ expect(writes[0]).toMatchObject({bookingId:id,expectedUpdatedAt:version,
+  participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1}]}]});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

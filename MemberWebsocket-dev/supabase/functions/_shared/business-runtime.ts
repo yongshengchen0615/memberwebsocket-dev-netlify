@@ -95,6 +95,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    if(name==='platform_member_booking_technician_closed_dates'||name==='platform_member_booking_date_technicians'||name==='platform_booking_technician_leave_calendar'||name==='platform_admin_booking_technician_leave_calendar'||name==='platform_admin_booking_primary_technician_leave_calendar')return control().rpc(name,{
     p_tenant_id:current.id,p_start_date:params?.p_start_date,p_end_date:params?.p_end_date,
    });
+   if(name==='platform_booking_roster_hours_summary')return control().rpc(name,{p_tenant_id:current.id});
    if(name==='platform_technician_booking_availability')return control().rpc(name,{
     p_tenant_id:current.id,p_technician_ids:params?.p_technician_ids,p_date:params?.p_date,
    });
@@ -131,11 +132,15 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
     return db.rpc(name,{p_tenant_id:current.id,p_id:params?.p_id,p_attempt:params?.p_attempt})
      .then(async ({data,error}:any)=>{
       if(error||!data)return {data:null,error};
+      const leaseUntil=typeof data.leaseUntil==='string'?Date.parse(data.leaseUntil):NaN;
+      if(data.leaseExpired===true||!Number.isFinite(leaseUntil)||leaseUntil<=Date.now())
+       return {data:{leaseExpired:true},error:null};
       try{
        const key=await resolvePlatformEncryptionKey({configuredKey:rawEnv('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db});
+       if(leaseUntil<=Date.now())return {data:{leaseExpired:true},error:null};
        const credential=await openCredentials(current.id+':booking:notify:technician',data.envelope,key);
        if(!credential?.channelAccessToken)throw Error('TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE');
-       return {data:{recipientId:data.recipientId,card:data.card,token:credential.channelAccessToken},error:null};
+       return {data:{recipientId:data.recipientId,card:data.card,token:credential.channelAccessToken,leaseUntil},error:null};
       }catch{return {data:null,error:{message:'TECHNICIAN_OA_CREDENTIALS_UNAVAILABLE'}};}
      });
    }

@@ -52,12 +52,13 @@ test('AC-004: roster scheduling does not show legacy shop hours; older merchants
   const vm = require('node:vm');
   const source = app.slice(app.indexOf('  function renderSettings()'), app.indexOf('  function renderServices()'));
   const settings = {workStartTime:'18:00',workEndTime:'02:00',minAdvanceDays:1,maxAdvanceDays:7};
-  const rendered = (enabled) => {
+  const rendered = (enabled,calendarRosterHours) => {
     const els = {workHoursBadge:{textContent:''}};
-    vm.runInNewContext(source+'\nrenderSettings()', {els,state:{data:{settings:{...settings,technicianHoursEnabled:enabled}}}});
+    vm.runInNewContext(source+'\nrenderSettings()', {els,calendarRosterHours,state:{data:{settings:{...settings,technicianHoursEnabled:enabled}}}});
     return els.workHoursBadge.textContent;
   };
   assert.equal(rendered(false),'18:00–02:00 · 隔日結束 · 提前 1 天 · 可預約 7 天內');
   assert.equal(rendered(true),'依技師上班時間開放 · 提前 1 天 · 可預約 7 天內');
-  assert.match(html, /&roster-hours=20261204-1/);
+  assert.equal(rendered(true,{source:'roster',startTime:'01:00',endTime:'05:00'}),'01:00～05:00 · 提前 1 天 · 可預約 7 天內');
+  assert.match(html, /&roster-hours=20261204-1&roster-clock=20261205-1/);
 });

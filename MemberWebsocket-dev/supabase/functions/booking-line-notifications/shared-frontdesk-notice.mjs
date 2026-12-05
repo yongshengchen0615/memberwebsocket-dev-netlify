@@ -5,7 +5,9 @@ export function sharedFrontdeskDeliveryJob(job, entry) {
   const business = String(entry?.business || '');
   return {
     id: job.id, recipient: job.recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
-    message_text: '【櫃檯預約通知】\n請開啟你所屬商家的櫃檯頁面查看。',
+    message_text: /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
+      ? '【櫃檯修改預約】\n請開啟你所屬商家的櫃檯頁面查看。'
+      : '【櫃檯預約通知】\n請開啟你所屬商家的櫃檯頁面查看。',
     frontdeskCanReview: entry?.permissionMode === 'review',
     frontdeskUri: /^[0-9]{5,30}-[A-Za-z0-9_-]{1,80}$/.test(liff) &&
       /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business) && business.length<=40
@@ -28,7 +30,9 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
     : '';
   return {
     id: job.id, recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
-    message_text: bookingBusiness
+    message_text: /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
+      ? '【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。'
+      : bookingBusiness
       ? '【共用櫃檯預約通知】\n'+bookingBusiness+' 有待處理的預約。請依該商家的櫃檯處理流程確認。'
       : '【櫃檯預約通知】\n有待處理的預約，請開啟所屬商家的共用櫃檯。',
     sharedFrontdeskPortal: true,

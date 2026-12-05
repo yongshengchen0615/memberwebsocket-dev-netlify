@@ -96,6 +96,7 @@ async function mockPortal(page, overrides = {}) {
       application: fixture.application,
       schedule: fixture.application?.linked ? fixture.schedule : null,
       vacations: fixture.application?.linked ? fixture.vacations : [],
+      version: 'a'.repeat(64),
     });
     if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
     if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
@@ -107,12 +108,12 @@ async function mockPortal(page, overrides = {}) {
     if (input.action === 'technician.schedule.save') {
       fixture.schedule = { workStartTime: input.workStartTime, workEndTime: input.workEndTime };
     } else if (input.action === 'technician.vacation.save') {
-      fixture.vacations.push(...input.dates.map((date,index)=>({
+      expect(input.expectedVersion).toBe('a'.repeat(64));
+      fixture.vacations = fixture.vacations.filter(vacation => !input.removeDates.includes(vacation.startDate));
+      fixture.vacations.push(...input.addDates.map((date,index)=>({
         id:'10000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
         startDate:date,endDate:date
       })));
-    } else if (input.action === 'technician.vacation.remove') {
-      fixture.vacations = fixture.vacations.filter(vacation => vacation.id !== input.vacationId);
     } else return fail(400, 'UNEXPECTED_ACTION', '測試路由沒有此操作。');
     return reply(200, { ok: true, data: output() });
   });
@@ -190,7 +191,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   const calls = ()=>fixture.requests.filter(input=>input.action==='technician.vacation.save');
   await expect(save).toBeDisabled();
   await expect(day('2026-12-03')).toBeDisabled();
-  await expect(day('2026-12-06')).toBeDisabled();
+  await expect(day('2026-12-06')).toBeEnabled();
   await expect(day('2026-12-06')).toHaveAttribute('aria-pressed','true');
   const normal=await day('2026-12-05').evaluate(node=>getComputedStyle(node).backgroundColor);
   const red=await day('2026-12-05').evaluate(node=>{
@@ -212,7 +213,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   await day('2026-12-08').click();
   await page.getByRole('button',{name:'下一個月'}).click();
   await day('2027-01-07').click();
-  await expect(page.locator('#vacationSelection')).toContainText('已選 3 天');
+  await expect(page.locator('#vacationSelection')).toContainText('待新增 3 天，待取消 0 天');
   await page.getByRole('button',{name:'上一個月'}).click();
   await expect(day('2026-12-05')).toHaveAttribute('aria-pressed','true');
   await day('2026-12-08').click();
@@ -222,7 +223,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   fixture.error = { action:'technician.vacation.save', status:409, code:'TECHNICIAN_BOOKING_CONFLICT', message:'這段時間已有預約' };
   await save.click();
   await expect(page.locator('#portalStatus')).toContainText('已有預約');
-  await expect(page.locator('#vacationSelection')).toContainText('已選 2 天');
+  await expect(page.locator('#vacationSelection')).toContainText('待新增 2 天，待取消 0 天');
   expect(fixture.vacations).toHaveLength(1);
   fixture.error = { action:'technician.vacation.save', status:503, code:'UNAVAILABLE', message:'讀取逾時' };
   await save.click();
@@ -231,20 +232,26 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   expect(calls()).toHaveLength(2);
   await page.getByRole('button',{name:'重新整理'}).click();
   await expect(save).toBeEnabled();
-  await expect(page.locator('#vacationSelection')).toContainText('已選 2 天');
+  await expect(page.locator('#vacationSelection')).toContainText('待新增 2 天，待取消 0 天');
   await save.click();
   await expect(page.locator('#portalStatus')).toContainText('已儲存 2 天');
   await expect(save).toBeDisabled();
   expect(calls()).toHaveLength(3);
-  expect(calls()[2].dates).toEqual(['2026-12-05','2027-01-07']);
+  expect(calls()[2].addDates).toEqual(['2026-12-05','2027-01-07']);
+  expect(calls()[2].removeDates).toEqual([]);
   expect(calls()[2]).not.toHaveProperty('reason');
-  await expect(day('2026-12-05')).toBeDisabled();
+  await expect(day('2026-12-05')).toBeEnabled();
   await expect(page.locator('#vacationList')).toContainText('<img src=x onerror=alert(1)>');
   await expect(page.locator('#vacationList img')).toHaveCount(0);
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button',{name:'移除休假 2026-12-05'}).click();
-  await expect(day('2026-12-05')).toBeEnabled();
-  expect(fixture.vacations.map(v=>v.startDate)).toEqual(['2026-12-06','2027-01-07']);
+  await expect(page.getByRole('button',{name:/移除休假/})).toHaveCount(0);
+  await day('2026-12-05').click();
+  await expect(day('2026-12-05')).toHaveAccessibleName('2026-12-05（待取消休假）');
+  await day('2026-12-07').click();
+  expect(calls()).toHaveLength(3);
+  await save.click();
+  await expect(page.locator('#portalStatus')).toContainText('已儲存 2 天休假異動');
+  expect(calls()[3]).toMatchObject({addDates:['2026-12-07'],removeDates:['2026-12-05']});
+  expect(fixture.vacations.map(v=>v.startDate).sort()).toEqual(['2026-12-06','2026-12-07','2027-01-07']);
 });
 
 test('AC-TECH-UI-011: saved vacation list follows the viewed month without new requests', async ({ page }) => {
@@ -372,4 +379,41 @@ test('technician theme toggle works before LINE login and persists both choices'
   await page.reload();
   await expect(html).toHaveAttribute('data-theme','light');
   expect(fixture.requests).toEqual([]);
+});
+
+test('admin-managed holidays are labelled, visually distinct and read-only for the technician', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
+  const fixture = await mockPortal(page, { width: 320 });
+  fixture.application = { status: 'approved', linked: true, displayName: '測試技師' };
+  fixture.vacations = [
+    {id:'mine',startDate:'2026-12-06',endDate:'2026-12-06',source:'technician',canRemove:true},
+    {id:'managed',startDate:'2026-12-31',endDate:'2027-01-02',source:'admin',canRemove:false},
+    {id:'legacy',startDate:'2027-01-05',endDate:'2027-01-05',source:'legacy',canRemove:false},
+  ];
+  await page.goto(origin + '/technician/?business=shop-a');
+  const list=page.locator('#vacationList');
+  const managed=page.getByRole('button',{name:'2026-12-31（管理端設定，不可移除）'});
+  const mine=page.getByRole('button',{name:'2026-12-06（已儲存休假）'});
+  await expect(managed).toBeDisabled();
+  await expect(list.getByText('管理端設定・不可移除')).toBeVisible();
+  await expect(list.getByRole('button',{name:'移除休假 2026-12-31 ～ 2027-01-02'})).toHaveCount(0);
+  await expect(list.getByRole('button',{name:/移除休假/})).toHaveCount(0);
+  await expect(mine).toBeEnabled();
+  for(const theme of ['light','dark']){
+    await page.locator('html').evaluate((el,value)=>{el.dataset.theme=value;},theme);
+    const fill=element=>element.evaluate(el=>getComputedStyle(el).backgroundColor);
+    expect(await fill(managed)).not.toEqual(await fill(mine));
+  }
+  await page.getByRole('button',{name:'下一個月'}).click();
+  await expect(list.getByText('管理端設定・不可移除')).toBeVisible();
+  await expect(list.getByText('舊休假・請由管理端處理・不可移除')).toBeVisible();
+  await expect(list.getByRole('button',{name:/移除休假/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'2027-01-01（管理端設定，不可移除）'})).toBeDisabled();
+  await page.getByRole('button',{name:'上一個月'}).click();
+  await mine.click();
+  await page.getByRole('button',{name:'儲存休假日'}).click();
+  await expect(list.getByText('2026-12-06')).toHaveCount(0);
+  expect(fixture.requests.filter(x=>x.action==='technician.vacation.save')).toEqual([
+    expect.objectContaining({addDates:[],removeDates:['2026-12-06']}),
+  ]);
 });

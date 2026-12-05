@@ -29,6 +29,7 @@ const errors = [
   ['TECHNICIAN_ROUTE_STALE',409,'技師 LINE 設定已變更，請重新開啟。'],
   ['TECHNICIAN_BOOKING_CONFLICT',409,'這段時間已有預約，請先聯絡管理員處理。'],
   ['TECHNICIAN_VACATION_OVERLAP',409,'這段休假已與既有休假重疊。'],
+  ['TECHNICIAN_VACATION_MANAGED',409,'這筆休假只能由管理端移除，請聯絡管理員。'],
   ['TECHNICIAN_CHANNEL_CONFLICT',409,'此技師 LINE 通道已綁定其他商家。'],
   ['TECHNICIAN_ALREADY_LINKED',409,'這位技師已分配資料，請重新整理。'],
   ['TECHNICIAN_UNAVAILABLE',403,'此商家的技師入口尚未開放或已停用。'],
@@ -59,6 +60,15 @@ const actions = new Map(Object.entries({
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
   'technician.vacation.remove':'vacation.remove','technician.vacation.save':'vacation.save',
 }));
+export function vacationDateChanges(body) {
+  const {addDates,removeDates,expectedVersion}=body;
+  if (!Array.isArray(addDates)||!Array.isArray(removeDates)||
+    addDates.length+removeDates.length<1||addDates.length+removeDates.length>62||
+    typeof expectedVersion!=='string'||!/^[a-f0-9]{64}$/.test(expectedVersion)) return null;
+  const all=[...addDates,...removeDates];
+  if (!all.every(date)||new Set(all).size!==all.length) return null;
+  return {addDates:[...addDates].sort(),removeDates:[...removeDates].sort(),expectedVersion};
+}
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
 function requestData(action, body) {
   if (action === 'schedule.save') {
@@ -72,6 +82,11 @@ function requestData(action, body) {
     return {startDate,endDate,reason:reason.trim()};
   }
   if (action === 'vacation.save') {
+    if (Object.hasOwn(body,'addDates') || Object.hasOwn(body,'removeDates')) {
+      const edit=vacationDateChanges(body);
+      if (!edit) throw invalid();
+      return edit;
+    }
     const {dates}=body;
     if (!Array.isArray(dates) || dates.length<1 || dates.length>62 || !dates.every(date) ||
         new Set(dates).size!==dates.length) throw invalid();
@@ -147,9 +162,9 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
         p_tenant_id:context.tenantId,p_actor:identity.lineUserId,p_channel_id:context.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_body:input,
       };
-      const data=action==='vacation.save'
+      const data=action==='vacation.save'&&!Object.hasOwn(input,'addDates')
         ? await technicianRpc(db,'platform_technician_vacations_add_batch',args)
-        : await technicianRpc(db,'platform_technician_request',{...args,p_action:action});
+        : await technicianRpc(db,'platform_technician_request',{...args,p_action:action==='vacation.save'?'vacation.edit':action});
       return json({ok:true,data},200);
     } catch(error) {
       const known=error instanceof PlatformError?error:new PlatformError(503,'TECHNICIAN_UNAVAILABLE','目前無法讀取技師入口。');

@@ -77,3 +77,41 @@ export function rosterShiftStarts(schedules, date, stepMinutes) {
   }
   return [...starts].sort((a,b)=>a-b).filter(value=>(value-midnight)%FIVE_MINUTES_MS===0);
 }
+
+// In a shop with no designated primary, adjacent staffed shifts may cover
+// the shop's extra service time, but neither gaps nor the final closing may.
+export function rosterOpeningCoverage(data,date) {
+  const day=1440*MINUTE_MS, midnight=Date.parse(date+'T00:00:00Z');
+  if(!Number.isFinite(midnight))return [];
+  const clock=value=>{
+    const m=/^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(value||'');
+    return m?(Number(m[1])*60+Number(m[2]))*MINUTE_MS:null;
+  };
+  const off=new Set();
+  for(const v of data?.vacations||[]){
+    for(const civil of [midnight,midnight+day]){
+      const key=new Date(civil).toISOString().slice(0,10);
+      if(v.startDate<=key&&v.endDate>=key)off.add(v.technicianId+':'+civil);
+    }
+  }
+  const slices=[];
+  for(const s of data?.schedules||[]){
+    const open=clock(s.workStartTime),close=clock(s.workEndTime);
+    if(open===null||close===null||open===close)continue;
+    for(const anchor of [midnight-day,midnight,midnight+day]){
+      const from=anchor+open, to=anchor+close+(close<open?day:0);
+      for(const civil of [midnight,midnight+day]){
+        if(off.has(s.technicianId+':'+civil))continue;
+        const start=Math.max(civil,from),end=Math.min(civil+day,to);
+        if(start<end)slices.push({start,end});
+      }
+    }
+  }
+  const ranges=[];
+  for(const slice of slices.sort((a,b)=>a.start-b.start||a.end-b.end)){
+    const last=ranges.at(-1);
+    if(last&&slice.start<=last.end)last.end=Math.max(last.end,slice.end);
+    else ranges.push(slice);
+  }
+  return ranges;
+}

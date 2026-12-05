@@ -43,7 +43,7 @@
   const leaveForm = byId('vacationForm');
   const leaveList = byId('vacationList');
   const leaveCalendar = byId('vacationCalendar');
-  const selectedDates = new Set();
+  const selectedDates = new Map();
   const maxSelectedDates = 62;
   const tpeDay = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Taipei', year:'numeric', month:'2-digit', day:'2-digit'});
   const monthTitle = new Intl.DateTimeFormat('zh-Hant-TW', {timeZone:'UTC', year:'numeric', month:'long'});
@@ -222,10 +222,20 @@
     byId('vacationPreviousMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) <= today.slice(0, 7);
     byId('vacationNextMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) >= last.slice(0, 7);
     byId('vacationClearSelection').disabled = !canSelect || !selectedDates.size;
-    byId('saveVacation').disabled = !canSelect || !selectedDates.size;
-    byId('vacationSelection').textContent = selectedDates.size ? '已選 ' + selectedDates.size + ' 天（含其他月份）' : '尚未選擇日期';
+    byId('saveVacation').disabled = !canSelect || !selectedDates.size ||
+      !/^[a-f0-9]{64}$/.test(state?.version || '');
+    const adding = [...selectedDates.values()].filter(Boolean).length;
+    byId('vacationSelection').textContent = selectedDates.size
+      ? '待新增 ' + adding + ' 天，待取消 ' + (selectedDates.size - adding) + ' 天（含其他月份）'
+      : '尚未選擇日期';
     for (const button of leaveCalendar.querySelectorAll('button[data-vacation-date]'))
       button.disabled = !canSelect || button.dataset.unavailable === 'true';
+  }
+
+  function managedVacation(vacation) {
+    if (vacation?.source === 'admin') return '管理端設定';
+    if (vacation?.source === 'legacy' || vacation?.canRemove === false) return '舊休假・請由管理端處理';
+    return '';
   }
 
   function paintVacationCalendar(vacations) {
@@ -235,8 +245,11 @@
     if (!leaveMonth || leaveMonth < fromMonth) leaveMonth = fromMonth;
     const month = dayUtc(leaveMonth);
     byId('vacationMonthLabel').textContent = monthTitle.format(month);
-    const saved = day => vacations.some(v => v?.startDate <= day && day <= v?.endDate);
-    for (const day of selectedDates) if (day < today || day > last || saved(day)) selectedDates.delete(day);
+    const covering = day => vacations.find(v => v?.startDate <= day && day <= v?.endDate);
+    for (const [day, desired] of selectedDates) {
+      const vacation = covering(day);
+      if (day < today || day > last || managedVacation(vacation) || Boolean(vacation) === desired) selectedDates.delete(day);
+    }
     const cells = Array.from({length:month.getUTCDay()}, () => {
       const blank = document.createElement('span');
       blank.setAttribute('aria-hidden', 'true');
@@ -247,10 +260,17 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.vacationDate = day;
-      button.dataset.saved = String(saved(day));
-      button.dataset.unavailable = String(saved(day) || day < today || day > last);
-      button.setAttribute('aria-label', day + (saved(day) ? '（已儲存休假）' : ''));
-      button.setAttribute('aria-pressed', String(saved(day) || selectedDates.has(day)));
+      const vacation = covering(day);
+      const managed = managedVacation(vacation);
+      const change = selectedDates.get(day);
+      button.dataset.saved = String(Boolean(vacation));
+      button.dataset.managed = String(Boolean(managed));
+      if (change !== undefined) button.dataset.change = change ? 'add' : 'remove';
+      button.dataset.unavailable = String(Boolean(managed) || day < today || day > last);
+      button.setAttribute('aria-label', day + (managed ? '（' + managed + '，不可移除）'
+        : change === true ? '（待新增休假）' : change === false ? '（待取消休假）'
+          : vacation ? '（已儲存休假）' : ''));
+      button.setAttribute('aria-pressed', String(change ?? Boolean(vacation)));
       if (day === today) button.setAttribute('aria-current','date');
       button.textContent = String(Number(day.slice(8)));
       cells.push(button);
@@ -288,17 +308,15 @@
         note.textContent = String(vacation.reason);
         copy.append(note);
       }
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'secondary';
-      remove.textContent = '移除';
-      remove.setAttribute('aria-label', '移除休假 ' + dates.textContent);
-      remove.addEventListener('click', () => {
-        if (busy || !canEdit(state)) return;
-        if (window.confirm('確定移除 ' + dates.textContent + ' 的休假？'))
-          void mutate('technician.vacation.remove', { vacationId: vacation.id }, '休假已移除。');
-      });
-      row.append(copy, remove);
+      row.append(copy);
+      const managed = managedVacation(vacation);
+      if (managed) {
+        row.dataset.managed = 'true';
+        const label = document.createElement('span');
+        label.className = 'vacation-source-badge';
+        label.textContent = managed + '・不可移除';
+        copy.append(label);
+      }
       leaveList.append(row);
     }
     byId('vacationEmpty').hidden = leaveList.childElementCount > 0;
@@ -519,10 +537,9 @@
     if (!button || button.disabled || busy || unknownWrite || !canEdit(state)) return;
     const day = button.dataset.vacationDate;
     if (selectedDates.has(day)) selectedDates.delete(day);
-    else if (selectedDates.size < maxSelectedDates) selectedDates.add(day);
+    else if (selectedDates.size < maxSelectedDates) selectedDates.set(day, button.dataset.saved !== 'true');
     else { setStatus('每次最多儲存 ' + maxSelectedDates + ' 天，可先儲存這批日期。', true); return; }
-    button.setAttribute('aria-pressed', String(selectedDates.has(day)));
-    syncVacationControls();
+    paintVacationCalendar(currentVacations());
   });
   byId('vacationClearSelection').addEventListener('click', () => {
     if (busy || unknownWrite || !canEdit(state)) return;
@@ -531,9 +548,12 @@
   });
   leaveForm.addEventListener('submit', event => {
     event.preventDefault();
-    if (!selectedDates.size) return;
-    const dates = [...selectedDates].sort();
-    void mutate('technician.vacation.save', { dates }, '已儲存 ' + dates.length + ' 天休假。');
+    if (byId('saveVacation').disabled) return;
+    const changes = [...selectedDates].sort(([a], [b]) => a.localeCompare(b));
+    const addDates = changes.filter(([, desired]) => desired).map(([day]) => day);
+    const removeDates = changes.filter(([, desired]) => !desired).map(([day]) => day);
+    void mutate('technician.vacation.save', { addDates, removeDates, expectedVersion: state.version },
+      '已儲存 ' + changes.length + ' 天休假異動。');
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

@@ -18,25 +18,29 @@ test.afterAll(async()=>new Promise(resolve=>server.close(resolve)));
 
 test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Editor toggle activates and revokes in a real browser',async({context})=>{
  const h=await businessFixture();h.allowedOrigins.add(base);
- const pages=[];
+ const pages=[],actions=[];
+ let reportCapability=true;
  async function open(actor){
   const page=await context.newPage();pages.push(page);
   await page.addInitScript(()=>sessionStorage.setItem('platform-line-login-return-v1',String(Date.now())));
   await page.route('**/config.json',route=>route.fulfill({json:{
    supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
    supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
-   memberLiffId:'2010787602-member',platformLiffId:'2012065297-VunxFBj8'
+   memberLiffId:'2010787602-member',platformLiffId:'2012065297-VunxFBj8',merchantApprovalVersion:2
   }}));
   await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:
    'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'+JSON.stringify(actor)+'};'}));
   await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:''}));
   await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
-   const body=route.request().postDataJSON();
+   const body=route.request().postDataJSON();actions.push(body.action);
    const headers=new Headers(route.request().headers());headers.set('Origin',base);
    const response=await h.handler(new Request(route.request().url(),{
     method:'POST',headers,body:JSON.stringify(body)
    }));
-   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+   let json=await response.json();
+   if (!reportCapability && body.action==='platform.bootstrap' && json.data)
+     json={...json,data:{...json.data,canManageSharedFrontdesk:null}};
+   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),json});
   });
   await page.goto(base+'/platform/');
   return page;
@@ -59,6 +63,16 @@ test('AC-PLAT-207: LINE creates super_admins pending; only a Supabase Table Edit
   await manager.reload();
   await expect(manager.locator('#platformWorkspace')).toBeVisible();
   await expect(manager.locator('#platformAccessPanel')).toHaveCount(0,'not approved through Platform UI');
+  await expect(manager.locator('#rootSharedFrontdeskAccess')).toContainText('只有原始總管理員能設定共用櫃檯');
+  await expect(manager.locator('#rootSharedFrontdeskSettings')).toBeHidden();
+  await expect(manager.locator('#platformStatus')).toHaveText('平台管理員 商家管理員，已登入。');
+  expect(actions.some(action=>action.startsWith('platform.root.frontdesk-shared.'))).toBe(false);
+  reportCapability=false;
+  await manager.locator('#rootSyncNow').click();
+  await expect(manager.locator('#rootSharedFrontdeskAccess')).toContainText('暫時無法確認共用櫃檯權限');
+  await expect(manager.locator('#rootSharedFrontdeskSettings')).toBeHidden();
+  await expect(manager.locator('#platformWorkspace')).toBeVisible();
+  reportCapability=true;
   await h.db.exec("update platform_private.super_admins set enabled=false where line_user_id='U22222222222222222222222222222222'");
   await manager.reload();
   await expect(manager.locator('#platformAuthorizationNotice')).toBeVisible();
@@ -119,7 +133,7 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
  ];
  let state={version:7,portal:{enabled:false,liffId:'',loginChannelId:''},staff:[person],stores,grants:[],
   rejectionPolicy:{dropdownTitle:'新預約拒絕原因',reasons:[],modification:{dropdownTitle:'改約拒絕原因',reasons:[]}}};
- let failPortal=true, revoked=false;
+ let failPortal=true, revoked='';
  let source={version:21,tenantId:null,sourceReady:false,stores:[stores[0]]};
  const prefix='platform.root.frontdesk-shared.';
  page.on('dialog',dialog=>dialog.accept());
@@ -144,7 +158,7 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
    calls.push(body);
    const fulfill=(status,json)=>route.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json});
    if (body.action===prefix+'get') return revoked
-    ? fulfill(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}})
+    ? fulfill(403,{ok:false,error:{code:revoked}})
     : fulfill(200,{ok:true,data:state});
    if (body.action===prefix+'source.get') return fulfill(200,{ok:true,data:source});
    if (body.action===prefix+'source.save') {
@@ -243,8 +257,21 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
   });
   await expect(ui.getByLabel('共用入口與通知來源商家')).toHaveValue('store-a');
   expect(await ui.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await ui.evaluate(el=>el.clientWidth+1));
+  // A strict revocation between bootstrap and a settings RPC clears the
+  // editor immediately but does not dismiss the wider Platform workspace.
+  revoked='PLATFORM_ROOT_REQUIRED';
+  await ui.getByRole('button',{name:'重新讀取設定'}).click();
+  await expect(ui).toBeHidden();
+  await expect(ui.locator('[data-shared-frontdesk-editor]')).toBeEmpty();
+  await expect(page.locator('#rootSharedFrontdeskAccess')).toContainText('只有原始總管理員能設定共用櫃檯');
+  await expect(page.locator('#platformWorkspace')).toBeVisible();
+  revoked='';
+  await page.locator('#rootSyncNow').click();
+  await expect(ui).toBeVisible();
+  await ui.locator('summary').click();
+  await expect(ui.getByRole('button',{name:'重新讀取設定'})).toBeEnabled();
   await token.fill('synthetic-token-unsaved');
-  revoked=true;
+  revoked='PLATFORM_ADMIN_REQUIRED';
   await ui.getByRole('button',{name:'重新讀取設定'}).click();
   await expect(page.locator('#platformAuthorizationNotice')).toBeVisible();
   await expect(ui).toBeHidden();

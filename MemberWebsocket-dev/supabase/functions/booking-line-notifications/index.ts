@@ -187,13 +187,16 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         if (job.channel==='technician') {
           const current=await db.rpc('platform_technician_booking_delivery',{p_id:job.id,p_attempt:job.attempt_count});
           if (current.error) { failed++; return; } // Keep the lease retryable.
+          if (current.data?.leaseExpired===true) return;
           if (!current.data) {
             const dropped=await db.from('notice_outbox').update({status:'skipped',last_error:'TECHNICIAN_ASSIGNMENT_OR_ROUTE_CHANGED'})
-              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count).select('id');
+              .eq('id',job.id).eq('status','sending').eq('attempt_count',job.attempt_count)
+              .gt('next_attempt_at',new Date().toISOString()).select('id');
             if (dropped.error || dropped.data?.length!==1) failed++;
             else skipped++;
             return;
           }
+          if (!Number.isFinite(current.data.leaseUntil) || current.data.leaseUntil<=Date.now()) return;
           const result=await deliverTechnicianBookingNotice(job.id,current.data);
           const finish=await db.rpc('finish_booking_notification',{
             p_id:job.id,p_attempt:job.attempt_count,p_accepted:result.accepted,

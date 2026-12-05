@@ -63,6 +63,8 @@ test('tech dispatch neither falls back to member/admin token nor enriches custom
  assert.ok(start>0 && end>start);
  const branch=src.slice(start,end);
  assert.match(branch,/platform_technician_booking_delivery/);
+ assert.match(branch,/if \(current\.data\?\.leaseExpired===true\) return;[\s\S]*if \(!current\.data\)/);
+ assert.match(branch,/if \(!Number\.isFinite\(current\.data\.leaseUntil\) \|\| current\.data\.leaseUntil<=Date\.now\(\)\) return;[\s\S]*deliverTechnicianBookingNotice/);
  assert.match(branch,/finish_booking_notification/);
  assert.match(branch,/deliverTechnicianBookingNotice\(job.id,current.data\)/);
  assert.doesNotMatch(branch,/job\.message_text|MEMBER_CHANNEL|ADMIN_CHANNEL|phone|members|participant/i);

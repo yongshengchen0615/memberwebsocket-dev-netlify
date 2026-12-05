@@ -266,7 +266,8 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     technicianLeaveSupported: true,
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,
-    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || "") },
+    settings: { minAdvanceDays, maxAdvanceDays, bookingNotice, holidayNotice, outOfRangeNotice, phoneBookingNumber: String(settingsResult.data.phone_booking_number || ""),
+      ...(settingsResult.data.technician_hours_enabled === true ? {rosterHours:leave.rosterHours} : {}) },
     earliestBookingDate: addDays(today, minAdvanceDays),
     latestBookingDate,
     recordDates: [...recordDates],
@@ -279,7 +280,7 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
   const yesterdayInTaipei = addDays(taipeiDate(), -1);
   const from = startDate < yesterdayInTaipei ? yesterdayInTaipei : startDate;
   const through = addDays(endExclusive, -1);
-  if (from > through) return { primaryDates: [], allDates: [] };
+  if (from > through) return { primaryDates: [], allDates: [], rosterHours:null };
   // Both scheduling modes share one authorized lookup, parallel with other
   // month reads. Only civil dates, never identities or leave notes, leave it.
   const result = await supabase.rpc("platform_member_booking_technician_closed_dates",{
@@ -289,7 +290,11 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
     throw new ApiError(503,"TECHNICIAN_LEAVE_UNAVAILABLE","暫時無法確認技師的休假日。");
   const dates = (values: unknown[]): string[] => [...new Set(values.map(safeLeaveDate)
     .filter(date => date && date >= from && date <= through))].sort();
-  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates) };
+  const raw=result.data?.rosterHours;
+  const hhmm=(input:unknown)=>typeof input==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(input)?input:null;
+  const rosterHours=raw&&(raw.source==='primary'||raw.source==='roster')
+    ? {source:raw.source,startTime:hhmm(raw.startTime),endTime:hhmm(raw.endTime),endsNextDay:raw.endsNextDay===true} : null;
+  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates), rosterHours };
 }
 
 function safeLeaveDate(value: unknown): string {

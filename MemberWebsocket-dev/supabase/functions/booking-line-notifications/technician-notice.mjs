@@ -3,7 +3,7 @@ import { buildBookingFlexMessage } from './delivery.ts';
 const lineId=/^U[0-9a-f]{32}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const time=/^[0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
-const noticeKinds = new Map([['confirmed','技師預約已確認'],['cancelled','用戶已取消預約']]);
+const noticeKinds = new Map([['confirmed','技師預約已確認'],['cancelled','用戶已取消預約'],['frontdesk-edited','櫃檯修改預約']]);
 
 // Phone fields never leave the database projection. Also redact common phone
 // numbers volunteered in display text; do not erase dates or normal durations.
@@ -48,6 +48,16 @@ export async function deliverTechnicianBookingNotice(jobId, current, send=fetch)
     if (name) lines.push('預約人：'+name);
     if (note) lines.push('備註：'+note);
     lines.push(...people);
+    if(card.kind==='frontdesk-edited'){
+      const labels=new Map([['removed','已取消你的分配'],['assigned','新分配給你'],['changed','服務項目已更新']]);
+      for(const change of (Array.isArray(card.changes)?card.changes:[]).slice(0,10)){
+        const label=labels.get(change?.change);
+        if(!label||!Number.isInteger(change.position)||change.position<1||change.position>10)continue;
+        lines.push('第 '+change.position+' 位：'+label);
+        const services=assignedItems(change.items);
+        if(services.length)lines.push('預約項目：',...services);
+      }
+    }
     if (items.length) lines.push('預約項目：',...items);
     const message=buildBookingFlexMessage({
       id:jobId,recipient:current.recipientId,channel:'technician',attempt_count:0,

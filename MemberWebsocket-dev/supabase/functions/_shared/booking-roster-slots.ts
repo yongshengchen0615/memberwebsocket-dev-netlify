@@ -1,5 +1,5 @@
 import type { SupabaseClient } from './business-runtime.ts';
-import { assignBookingRoster, rosterShiftStarts } from './booking-roster-slot-plan.mjs';
+import { assignBookingRoster, rosterShiftStarts, rosterOpeningCoverage } from './booking-roster-slot-plan.mjs';
 import { buildTechnicianAvailability } from './technician-availability.mjs';
 import { bookingTechnicianViolation } from './booking-technician-eligibility.mjs';
 import { clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from './booking-hours.ts';
@@ -46,13 +46,18 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   const namedSingle=g.staffParticipants.length===1 ? g.staffParticipants[0].technicianId : null;
   const shiftCalendar=buildTechnicianAvailability(shiftResult.data,{requireShift:true});
   const primaryRequired=g.cfg.require_primary_technician!==false;
-  const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryRequired||row.technicianId===g.primaryId);
+  // The stored merchant clock is independent of whether this request assigns the primary.
+  const primaryClock=String(g.cfg.primary_technician_id||'');
+  const source=(shiftResult.data?.schedules||[]).filter((row:any)=>!primaryClock||row.technicianId===primaryClock);
+  const openRanges=primaryClock?[]:rosterOpeningCoverage({schedules:source,vacations:shiftResult.data?.vacations},date);
   const out:Record<string,unknown>[]=[];
   const midnight=localRange(date,0,1).start;
   for (const start of rosterShiftStarts(source,date,Number(g.cfg.slot_interval_minutes||defaultInterval))) {
     const cursor=(start-midnight)/60_000;
     if (slotHasPassed(date,cursor)) continue;
     const groupRange={start,end:start+g.duration*60_000};
+    if (primaryClock ? !shiftCalendar(primaryClock,groupRange)
+      : !openRanges.some(range=>range.start<=groupRange.start&&range.end>=groupRange.end)) continue;
     if (phoneOccupied.some(range=>overlapsWithBookingBuffer(groupRange,range,slotBufferMinutes))) continue;
     const assigned=assignBookingRoster(g.staffParticipants,g.activeTechnicians,start,{
       primaryId:g.primaryId,requirePrimary:primaryRequired,

@@ -118,13 +118,13 @@
 
       <div class="booking-admin-subtab-panels">
         <section id="bookingAdminSettingsPanel" class="booking-admin-card booking-admin-settings-panel hidden" role="tabpanel" aria-labelledby="bookingAdminSettingsSubtab">
-          <div class="booking-admin-section-heading"><div><p class="kicker">Booking settings</p><h3 id="bookingAdminHoursTitle">預約共用設定</h3><p>集中管理所有預約共同使用的工作時間、可預約日期範圍與服務規則。</p></div></div>
+          <div class="booking-admin-section-heading"><div><p class="kicker">Booking settings</p><h3 id="bookingAdminHoursTitle">預約共用設定</h3><p>集中設定時段切分、可預約日期範圍與服務規則。</p></div></div>
           <form id="bookingAdminSettingsForm" class="booking-admin-form booking-admin-settings-form" novalidate>
             <div class="booking-admin-settings-layout">
               <section class="booking-admin-settings-block booking-admin-settings-hours" aria-labelledby="bookingAdminWorkingHoursHeading">
                 <div class="booking-admin-settings-block-heading">
-                  <div><span class="booking-admin-settings-eyebrow">營業時段</span><h4 id="bookingAdminWorkingHoursHeading">工作時間</h4></div>
-                  <span class="booking-admin-settings-badge">每日共用</span>
+                  <div><span class="booking-admin-settings-eyebrow">營業時段</span><h4 id="bookingAdminWorkingHoursHeading">可預約時段</h4></div>
+                  <span id="bookingAdminHoursSourceBadge" class="booking-admin-settings-badge">每日共用</span>
                 </div>
                 <div class="booking-admin-form-grid booking-admin-global-settings-grid booking-admin-time-grid">
                   <label class="booking-admin-settings-field" data-legacy-booking-hours><span>開始工作時間</span><input id="bookingAdminStartTime" type="time" step="300" value="09:00" required><small>會員端可選擇的第一個開始時段。</small></label>
@@ -1094,13 +1094,17 @@
     const settings = state.booking.settings || {};
     renderMessages();
     window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
-    if (state.settingsDirty && !force) {
-      updateSettingsDraft();
-      return;
-    }
     for (const field of els.bookingAdminSettingsForm.querySelectorAll('[data-legacy-booking-hours]')) {
       field.hidden = settings.technicianHoursEnabled === true;
       field.classList.toggle('hidden', field.hidden);
+      for(const input of field.querySelectorAll('input'))input.disabled=field.hidden;
+    }
+    const badge=document.getElementById('bookingAdminHoursSourceBadge');
+    if(badge)badge.textContent=settings.technicianHoursEnabled===true?'依技師班表':'每日共用';
+    if (state.settingsDirty && !force) {
+      if(settings.technicianHoursEnabled===true)renderHoursPreview();
+      updateSettingsDraft();
+      return;
     }
     els.bookingAdminStartTime.value = String(settings.workStartTime || '09:00');
     els.bookingAdminEndTime.value = String(settings.workEndTime || '17:00');
@@ -1121,7 +1125,12 @@
   }
   function renderHoursPreview() {
     if (state.booking.settings?.technicianHoursEnabled === true) {
-      els.bookingAdminHoursPreview.textContent = '設為必須預約主要技師時依主要技師班表；非必選時依可服務技師的班表。可到「技師」確認排班。';
+      const hours=state.booking.settings.rosterHours;
+      const source=hours?.source==='primary'?'主要技師班表':'所有可服務技師班表';
+      const range=hours?.startTime&&hours?.endTime
+        ? `${hours.startTime}～${hours.endsNextDay?'隔日 ':''}${hours.endTime}`
+        : '尚未設定可預約班表';
+      els.bookingAdminHoursPreview.textContent = `${source}：${range}。實際時段仍依上班、休假與已有預約判斷。可到「技師」調整班表。`;
       return;
     }
     const start = els.bookingAdminStartTime.value;

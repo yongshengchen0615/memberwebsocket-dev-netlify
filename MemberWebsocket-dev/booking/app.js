@@ -34,7 +34,14 @@
     serverClockMonotonicMs: 0,
     serverClockOffsetMs: 0,
   };
+  let calendarRosterHours;
   const els = {};
+  window.addEventListener('booking:roster-hours-updated',event=>{
+    calendarRosterHours=event.detail === null ? undefined : event.detail;
+    if(els.workHoursBadge)renderSettings();
+  });
+
+
   const STATUS_LABELS = {
     pending: '等待管理端確認',
     confirmed: '已確認',
@@ -427,8 +434,11 @@
 
   function renderSettings() {
     const settings = state.data.settings || {};
-    const rosterHours = settings.technicianHoursEnabled === true;
-    const hours = rosterHours ? '依技師上班時間開放' : settings.workStartTime && settings.workEndTime
+    const rosterHours = settings.technicianHoursEnabled === true || calendarRosterHours !== undefined;
+    const derived = calendarRosterHours;
+    const times = derived?.startTime && derived?.endTime
+      ? `${derived.startTime}～${derived.endsNextDay ? '隔日 ' : ''}${derived.endTime}` : '';
+    const hours = rosterHours ? times || (derived?.source ? '尚未設定可預約的技師班表' : '依技師上班時間開放') : settings.workStartTime && settings.workEndTime
       ? `${settings.workStartTime}–${settings.workEndTime}`
       : '上班時間未設定';
     const advanceDays = Number(settings.minAdvanceDays || 0);

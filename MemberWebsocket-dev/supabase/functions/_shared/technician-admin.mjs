@@ -1,7 +1,7 @@
 import { PlatformError } from './platform-policy.mjs';
 import { sealCredentials } from './platform-crypto.mjs';
 import { verifyNotificationToken } from './notification-routes.mjs';
-import { technicianCredential, technicianCredentialScope, technicianIdPattern, technicianRpc } from './technician-handler.mjs';
+import { vacationDateChanges, technicianCredential, technicianCredentialScope, technicianIdPattern, technicianRpc } from './technician-handler.mjs';
 
 const actions = new Map(Object.entries({
   'platform.technician.get':'get',
@@ -124,6 +124,10 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
       if (!match(startDate,day)||!match(endDate,day)||endDate<startDate)
         throw invalid('請輸入正確的休假日期範圍。');
       Object.assign(form,{startDate,endDate});
+    } else if (target==='vacation.save' && (Object.hasOwn(body,'addDates') || Object.hasOwn(body,'removeDates'))) {
+      const edit=vacationDateChanges(body);
+      if (!edit) throw invalid('請在月曆選擇 1 到 62 個新增或移除的休假日。');
+      Object.assign(form,edit);
     } else if (target==='vacation.save') {
       const dates=body.dates;
       const day=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
