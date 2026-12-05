@@ -2,6 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const fixture=require('./business-platform-fixture.cjs');
 const {key}=require('./platform-fixture.cjs');
 const ownerA='U'+'2'.repeat(32),ownerB='U'+'3'.repeat(32),staff='U'+'4'.repeat(32);
+const userId=c=>'U'+c.repeat(32);
 const loginA='2010999999',loginB='2010666666',custom='2010888888',preset='2010777777',rotated='2010555555';
 
 test('default frontdesk: root-only, merchant opt-in, current OA proof, tenant fences, reversible custom selection',async()=>{
@@ -314,7 +315,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   for(const name of ['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
    '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql',
    '20261204184000_merchant_share_frontdesk_oa.sql','20261204184200_frontdesk_shared_legacy_fallback_guard.sql',
-   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql'])await h.db.exec(migration(name));
+   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql','20261205103000_merchant_shared_frontdesk_source.sql'])await h.db.exec(migration(name));
   for(const [t,channel] of [[a,loginA],[b,loginB]]){
    await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
     module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',
@@ -395,5 +396,76 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal(borrowed.mode,'borrowed');assert.equal(borrowed.credentialTenantId,b.id);
   await h.db.query('update platform_private.frontdesk_notification_shares set active=false where source_tenant_id=$1 and recipient_tenant_id=$2',[b.id,a.id]);
   assert.deepEqual((await route()).data,{enabled:false});
+
+  // A different, opt-in flow shares A's existing entrance and verified A
+  // recipients, but tests the actual B booking trigger and B delivery lease.
+  await h.db.query("update platform_private.frontdesk_notification_source set mode='custom',source_tenant_id=null where tenant_id=$1",[a.id]);
+  const source=(action,body={},actor=h.root)=>h.rpc('platform_root_merchant_frontdesk_shared_source',{
+   p_actor:actor,p_action:action,p_body:body,
+  });
+  const choice=(tenant,actor,enabled=null,version=null)=>h.rpc('platform_merchant_frontdesk_shared_choice',{
+   p_actor:actor,p_tenant_id:tenant.id,p_issued_at:new Date(Date.now()+300).toISOString(),
+   p_action:enabled===null?'get':'save',p_enabled:enabled,p_source_version:version,
+  });
+  assert.match((await source('get',{},ownerA)).error.message,/ROOT_REQUIRED/);
+  const setup={tenantId:a.id,expectedVersion:(await source('get')).data.version,requestId:crypto.randomUUID()};
+  const selected=(await source('save',setup)).data;
+  assert.ok(selected.version);
+  assert.deepEqual((await source('save',setup)).data,selected,'root retry is idempotent');
+  assert.doesNotMatch(JSON.stringify((await source('get')).data),/envelope|loginChannelId/,'management response contains no credentials');
+  assert.equal((await choice(a,ownerA)).data.isSource,true);
+  assert.match((await choice(a,ownerA,true,selected.version)).error.message,/SHARED_FRONTDESK_SELF/);
+  await assert.rejects(h.db.query("update platform_private.frontdesk_notification_source set mode='default' where tenant_id=$1",[a.id]),/SHARED_FRONTDESK_SELF/);
+  assert.match((await choice(b,ownerA,true,selected.version)).error.message,/PLATFORM_TENANT_NOT_FOUND/);
+  assert.match((await choice(b,ownerB,true,selected.version)).error.message,/SOURCE_NOT_READY/);
+  assert.equal((await choice(b,ownerB)).data.active,false);
+  const providerStaff=userId('7');
+  const localStaff=(await h.db.query(`insert into platform_private.frontdesk_staff(tenant_id,login_channel_id,line_user_id,display_name,oa_verified_at,status)
+    values($1,$2,$3,'Source approved staff',clock_timestamp(),'approved') returning id`,[a.id,loginA,providerStaff])).rows[0].id;
+  const localKey=(await h.db.query("select platform_private.frontdesk_effective_notification(t)->>'key' key from platform_private.tenants t where id=$1",[a.id])).rows[0].key;
+  await h.db.query('insert into platform_private.frontdesk_notification_proofs(staff_id,source_key) values($1,$2)',[localStaff,localKey]);
+  const z=b.runtime_schema;
+  await h.db.exec(`update ${z}.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00';
+    insert into ${z}.booking_service_types(name) values('FD')`);
+  const bMember=(await h.db.query(`insert into ${z}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)
+    values($1,'FD-B','ABCD543216','active','active',true) returning id`,[userId('8')])).rows[0].id;
+  await h.db.query(`update ${z}.members set is_test_account=false where id=$1`,[bMember]);
+  const bService=(await h.db.query(`insert into ${z}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+    values('private B service',30,100,'FD',$1) returning id`,[ownerB])).rows[0].id;
+  const bookB=async(days)=>(await h.db.query(`select (${z}.create_group_booking_request_v2($1,$2,current_date+$3::int,'10:00',$4,'Private B note')).id id`,
+    ['MERCHANT-SHARED-'+crypto.randomUUID(),bMember,days,[{technicianId:null,items:[{serviceId:bService,quantity:1}]}]])).rows[0].id;
+  const queuedB=async id=>(await h.db.query(`select * from ${z}.notice_outbox where booking_id=$1 and channel='shared_frontdesk'`,[id])).rows;
+  assert.deepEqual(await queuedB(await bookB(4)),[],'root selection alone does not forward B notices');
+  assert.match((await choice(b,ownerB,true,selected.version-1)).error.message,/PLATFORM_CONFLICT/);
+  const opted=(await choice(b,ownerB,true,selected.version)).data;
+  assert.equal(opted.active,true);
+  assert.equal(opted.liffId,loginA+'-local');
+  assert.equal(opted.business,a.slug);
+  assert.equal(opted.envelope,undefined);
+  const bId=await bookB(5);
+  const bJobs=await queuedB(bId);
+  assert.equal(bJobs.length,1);assert.equal(bJobs[0].recipient,providerStaff);
+  await h.db.query(`update ${z}.notice_outbox set status='sending',attempt_count=1 where id=$1`,[bJobs[0].id]);
+  const bDelivery=await claim(bJobs[0].id,b);
+  assert.equal(bDelivery.error,null);
+  assert.equal(bDelivery.data.credentialTenantId,a.id);
+  assert.equal(bDelivery.data.bookingBusinessName,b.name);
+  assert.equal(bDelivery.data.business,a.slug);
+  assert.doesNotMatch(JSON.stringify(bDelivery.data),/Private B|bookingId|memberId/);
+  assert.equal((await claim(bJobs[0].id,a)).data,null,'B booking never belongs to A');
+  const oldLocal=await h.rpc('platform_frontdesk_notification_claim_route',{
+   p_tenant_id:b.id,p_actor:staff,p_id:bJobs[0].id,p_attempt:1,
+  });
+  assert.deepEqual(oldLocal.data,{allowed:false});
+  await h.db.query('update platform_private.frontdesk_staff set receive_notifications=false,updated_at=clock_timestamp() where id=$1',[localStaff]);
+  assert.equal((await claim(bJobs[0].id,b)).data,null);
+  await h.db.query('update platform_private.frontdesk_staff set receive_notifications=true,updated_at=clock_timestamp() where id=$1',[localStaff]);
+  assert.equal((await claim(bJobs[0].id,b)).data,null,'paused jobs are not revived');
+  const switched=(await source('save',{tenantId:b.id,expectedVersion:selected.version,requestId:crypto.randomUUID()})).data;
+  assert.equal((await choice(b,ownerB)).data.isSource,true);
+  assert.equal((await choice(b,ownerB)).data.active,false);
+  assert.equal((await choice(a,ownerA)).data.active,false,'A is not opted in implicitly when source changes');
+  assert.equal((await claim(bJobs[0].id,b)).data,null);
+  assert.match((await choice(b,ownerB,true,switched.version)).error.message,/SHARED_FRONTDESK_SELF/);
  }finally{await h.db.close();}
 });

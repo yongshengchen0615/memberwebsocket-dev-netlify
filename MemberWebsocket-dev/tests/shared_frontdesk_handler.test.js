@@ -117,3 +117,33 @@ test('shared notification verification binds the own LINE subject and current ro
  assert.deepEqual(success.data,{verified:true});
  assert.equal(JSON.stringify(success).includes('sealed-token-only'),false);
 });
+
+test('merchant source actions accept only a chosen merchant ID and verified owning actor',async()=>{
+ const calls=[];
+ const db={rpc:async(name,args)=>{calls.push({name,args});return {data:{version:23}};}};
+ const rootBody={action:'platform.root.frontdesk-shared.source.save',requestId:booking,
+  expectedVersion:22,tenantId:tenant,liffId:'untrusted',envelope:'untrusted'};
+ await sharedFrontdeskRoot({db,actor:user,body:rootBody});
+ assert.deepEqual(calls[0],{name:'platform_root_merchant_frontdesk_shared_source',
+  args:{p_actor:user,p_action:'save',p_body:{requestId:booking,expectedVersion:22,tenantId:tenant}}});
+ const workspace={id:tenant,ownerLineUserId:user,features:{booking:true,frontdesk:true},capabilities:{dataPlaneVerified:true}};
+ const method={action:'platform.frontdesk.shared-ops.source.save',enabled:true,sourceVersion:23,tenantId:'untrusted'};
+ await assert.rejects(sharedFrontdeskMerchant({db,actor:'U'+'b'.repeat(32),tenant:workspace,body:method}),e=>e.status===403);
+ await assert.rejects(sharedFrontdeskMerchant({db,actor:user,tenant:workspace,body:{...method,sourceVersion:undefined}}),e=>e.status===400);
+ await sharedFrontdeskMerchant({db,actor:user,tenant:workspace,issuedAt:new Date(issued).toISOString(),body:method});
+ assert.deepEqual(calls[1],{name:'platform_merchant_frontdesk_shared_choice',
+  args:{p_actor:user,p_tenant_id:tenant,p_issued_at:new Date(issued).toISOString(),
+   p_action:'save',p_enabled:true,p_source_version:23}});
+ assert.equal(calls.length,2);
+});
+
+test('merchant-source notice names only the originating store and links to the selected entrance',()=>{
+ const {sharedFrontdeskOperationsNotice}=require('../supabase/functions/booking-line-notifications/shared-frontdesk-notice.mjs');
+ const result=sharedFrontdeskOperationsNotice({id:booking,attempt_count:1,message_text:'private job note'},{
+  liffId:channel+'-local',business:'source-a',recipientId:user,bookingBusinessName:'商家 B',bookingId:booking,contact:'private data',
+ });
+ assert.match(result.message_text,/商家 B/);
+ assert.doesNotMatch(result.message_text,/private/);
+ assert.equal(result.frontdeskUri,'https://liff.line.me/'+channel+'-local?business=source-a');
+ assert.doesNotMatch(result.frontdeskUri,/bookingId|contact/);
+});

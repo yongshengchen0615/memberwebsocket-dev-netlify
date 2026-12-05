@@ -23,9 +23,14 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
   if (!/^U[0-9a-f]{32}$/.test(recipient) ||
       !/^[0-9]{5,30}-[A-Za-z0-9_-]{1,80}$/.test(liff) ||
       !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business) || business.length > 40) return null;
+  const bookingBusiness = typeof entry.bookingBusinessName === 'string'
+    ? Array.from(entry.bookingBusinessName.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 100).join('')
+    : '';
   return {
     id: job.id, recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
-    message_text: '【櫃檯預約通知】\n有待處理的預約，請開啟所屬商家的共用櫃檯。',
+    message_text: bookingBusiness
+      ? '【共用櫃檯預約通知】\n'+bookingBusiness+' 有待處理的預約。請依該商家的櫃檯處理流程確認。'
+      : '【櫃檯預約通知】\n有待處理的預約，請開啟所屬商家的共用櫃檯。',
     sharedFrontdeskPortal: true,
     frontdeskUri: 'https://liff.line.me/' + liff + '?' + new URLSearchParams({business}),
   };
