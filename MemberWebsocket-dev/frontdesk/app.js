@@ -6,7 +6,7 @@
  const sourcePicker=document.getElementById('frontdeskSourceStore');
  const sourceStoreRow=document.getElementById('frontdeskSourceStoreRow');
  const scopedActions=new Set(['frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
-  'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.save']);
+  'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
  let pageCursors=[null],nextCursor=null,bookingView='pending';
  const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
@@ -121,7 +121,7 @@
  }
  // Coalesce only overlapping authorized reads, never a completed response or
  // a write. The key includes every credential, tenant and query input.
- const frontdeskReadActions=new Set(['frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options']);
+ const frontdeskReadActions=new Set(['frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots']);
  const pendingReads=new Map();
  async function request(action,body={}){
   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
@@ -230,15 +230,17 @@
    if(options?.bookingId!==booking.id||!options.updatedAt||!Array.isArray(options.participants)||!options.participants.length)
     throw Error('無法確認預約資料，請重新整理。');
    close.remove();feedback.textContent='儲存後會通知相關人員。';
-   const hint=node('p','只更改技師和服務，原日期、開始時間及預約狀態不變。');heading.append(hint);
-   const {form,readers,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor});
+   const hint=node('p','可調整人數、技師、服務及同日時間，原日期及預約狀態不變。');heading.append(hint);
+   const {form,readSelection,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor,
+    onSlotError:error=>{if(error.denied){failure(error);return true;}return false;},
+    loadSlots:participants=>request('frontdesk.booking.edit.slots',{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,participants})});
    form.onsubmit=async event=>{
     event.preventDefault();
     if(busy||token!==idToken||editVersion!==editEpoch)return;
-    const participants=readers.map(x=>x());
-    if(!editAttempt&&participants.some(x=>!x.items.length)){feedback.textContent='每位預約人都要保留至少一項服務。';return;}
-    if(!editAttempt&&!window.confirm('確定儲存技師與服務項目的修改，並通知相關人員？'))return;
-    editAttempt=editAttempt||{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),participants};
+    const selection=readSelection();
+    if(!editAttempt&&!selection){feedback.textContent='請選擇一個可預約時段。';return;}
+    if(!editAttempt&&!window.confirm('確定儲存這筆預約的修改，並通知相關人員？'))return;
+    editAttempt=editAttempt||{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,requestId:crypto.randomUUID(),...selection};
     // While an outcome is unknown, only retry this same exact operation.
     for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
     cancel.disabled=true;save.disabled=true;lock(true);feedback.textContent='正在儲存修改…';

@@ -190,6 +190,61 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    'adding an existing SKU to another participant uses its booking snapshot, not the live catalog');
   assert.deepEqual(await sql('select quantity,unit_price_amount from SHOP.booking_items where booking_id=$1 and service_id=$2',[group,oldService]),
    [{quantity:2,unit_price_amount:100}]);
+  await h.db.exec(`
+   create function public.platform_shared_frontdesk_request(p_actor text,p_channel_id text,p_issued_at timestamptz,
+    p_slug text,p_action text,p_body jsonb) returns jsonb language plpgsql as $$
+   declare v_id uuid;v_result jsonb;
+   begin
+    if jsonb_typeof(p_body) is distinct from 'object' or p_action is null then return null;end if;
+    return null;
+   end $$;
+  `);
+  await h.db.exec(source('20261205161000_shared_frontdesk_booking_edit_parity.sql'));
+  const clockMigration=source('20261205155000_technician_early_booking.sql');
+  await h.db.exec(clockMigration.slice(clockMigration.indexOf('create function platform_private.technician_early_open'),clockMigration.indexOf('revoke all')));
+  await h.db.exec(`create function public.platform_merchant_source_frontdesk_request(p_source uuid,p_actor text,p_channel_id text,
+    p_issued_at timestamptz,p_slug text,p_action text,p_body jsonb) returns jsonb language sql as $$
+   select case when p_action in ('booking.edit.list','booking.edit.options','booking.edit.save') then '{}'::jsonb end
+  $$`);
+  const sharedNotice=source('20261205161200_shared_frontdesk_review_notice_parity.sql');
+  await h.db.exec(sharedNotice.slice(sharedNotice.indexOf('create function platform_private.shared_frontdesk_review_message')));
+  await h.db.exec(source('20261205161300_frontdesk_same_day_group_edit.sql'));
+  const expand=await call('options',{bookingId:bid});
+  assert.equal(expand.startTime,'10:00');
+  assert.equal(expand.maxPartySize,2);
+  const party=[{position:1,technicianId:c,items:[{serviceId:newService,quantity:2}]},
+    {position:2,gender:'female',technicianId:b,items:[{serviceId:oldService,quantity:1}]}];
+  const request={bookingId:bid,expectedUpdatedAt:expand.updatedAt,participants:party};
+  const slots=await call('slots',request);
+  assert.equal(slots.bookingDate,expand.bookingDate);
+  assert.ok(slots.slots.some(x=>x.startTime==='14:00'&&x.available));
+  assert.equal((await call('options',{bookingId:bid})).updatedAt,expand.updatedAt,'preview does not update or reserve');
+  await assert.rejects(call('save',{...request,requestId:crypto.randomUUID(),bookingDate:'2099-01-01',startTime:'14:00'}),/PLATFORM_INVALID_INPUT/);
+  const conflict=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+3,'14:00',$3,'')).id id",
+    ['BOOK-OTHER-'+crypto.randomUUID(),memberId,[{technicianId:c,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+  assert.equal((await call('slots',request)).slots.some(x=>x.startTime==='14:00'),false);
+  await assert.rejects(call('save',{...request,requestId:crypto.randomUUID(),startTime:'14:00'}),/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
+  assert.equal((await call('options',{bookingId:bid})).startTime,'10:00','a raced slot leaves original booking untouched');
+  await sql("update SHOP.bookings set status='rejected' where id=$1",[conflict]);
+  await sql('update SHOP.booking_participant_reservations set is_active=false where booking_id=$1',[conflict]);
+  const moved=await call('save',{...request,requestId:crypto.randomUUID(),startTime:'14:00'});
+  assert.equal(moved.booking.bookingDate,expand.bookingDate);
+  assert.equal(moved.booking.startTime,'14:00');
+  assert.equal(moved.booking.partySize,2);
+  assert.equal(moved.booking.status,'confirmed');
+  assert.deepEqual((await sql('select technician_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active order by technician_id',[bid])).map(x=>x.technician_id).sort(),[b,c].sort());
+  const shrinkOptions=await call('options',{bookingId:bid});
+  const shrunk=await call('save',{bookingId:bid,expectedUpdatedAt:shrinkOptions.updatedAt,requestId:crypto.randomUUID(),
+    startTime:'15:00',participants:party.slice(0,1)});
+  assert.equal(shrunk.booking.partySize,1);
+  assert.equal(shrunk.booking.startTime,'15:00');
+  assert.equal(shrunk.booking.status,'confirmed');
+  const [lastEdit]=await sql(`select message_text from SHOP.notice_outbox
+   where booking_id=$1 and channel='member' and event_key like 'frontdesk-edit:%' order by created_at desc limit 1`,[bid]);
+  assert.match(lastEdit.message_text,/時段：15:00/);
+  assert.match(lastEdit.message_text,/預約人數：1 位/);
+  const newestTechEdit=await techJobs();
+  assert.ok(newestTechEdit.slice(-2).some(x=>x.recipient===tb),'the removed technician is included when party shrinks');
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
