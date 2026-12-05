@@ -316,6 +316,9 @@ test('independent booking buffer and overtime load, keep their draft through a l
   const save=page.getByRole('button',{name:'儲存工作時間'});
   const scheduleCalls=()=>fixture.requests.filter(input=>input.action==='technician.schedule.save');
   await expect(buffer).toHaveValue('10');
+  await expect(buffer).toHaveAccessibleName('預約緩衝時間（分鐘）');
+  await expect(buffer).toHaveAccessibleDescription(/上一筆 14:00 結束，下一筆最早 14:10 開始/);
+  await expect(page.locator('#bookingBufferHelp')).toBeVisible();
   await expect(overtime).toHaveValue('15');
   await buffer.fill('121');
   await save.click();

@@ -64,9 +64,9 @@
      <p id="earlyBookingHelp" class="help">例如 09:00 上班，提前 30 分鐘，最早可約 08:30。依店家時段間隔顯示，不提前到前一天；這個選項不改變下班時間。</p>
     </div>
     <div class="form-pair">
-     <label for="bookingBufferMinutes">預約緩衝時間（分鐘）
-      <input id="bookingBufferMinutes" name="bookingBufferMinutes" type="number" inputmode="numeric" min="0" max="120" step="1" placeholder="0" aria-describedby="bookingBufferHelp">
-      <small id="bookingBufferHelp" class="help">影響會員端可選時段，送出時會再確認，不延長服務；0 表示不保留額外時間。</small>
+     <label for="bookingBufferMinutes"><span id="bookingBufferLabel">預約緩衝時間（分鐘）</span>
+      <input id="bookingBufferMinutes" name="bookingBufferMinutes" type="number" inputmode="numeric" min="0" max="120" step="1" placeholder="0" aria-labelledby="bookingBufferLabel" aria-describedby="bookingBufferHelp">
+      <small id="bookingBufferHelp" class="help">兩筆預約之間至少要留的時間。例如填 10 分鐘，上一筆 14:00 結束，下一筆最早 14:10 開始。填 0 不留緩衝，服務時長不變。</small>
      </label>
      <label for="maxEndOverrunMinutes">最多超過結束工作時間（分鐘）
       <input id="maxEndOverrunMinutes" name="maxEndOverrunMinutes" type="number" inputmode="numeric" min="0" max="180" step="1" placeholder="0" aria-describedby="maxEndOverrunHelp">
