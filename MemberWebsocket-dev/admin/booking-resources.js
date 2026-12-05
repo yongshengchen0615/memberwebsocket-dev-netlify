@@ -19,6 +19,7 @@
     refreshAfterProvision: false,
     lifecycleAttempt: null,
     lifecycleBusy: false,
+    stopAvailability: null,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -245,6 +246,10 @@
               <button id="${ids.technicianSave}" class="button button-dark" type="submit">儲存技師</button>
             </div>
           </form>
+          <details id="bookingAdminTechnicianAvailability" class="booking-admin-technician-section hidden" hidden>
+            <summary>上班時段與休假</summary>
+            <div id="bookingAdminTechnicianAvailabilityBody"></div>
+          </details>
         </div>`;
       document.body.appendChild(modal);
     }
@@ -455,7 +460,6 @@
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showMessage('技師排序必須是 0–9999 的整數。', 'error');
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
-    if (!technicianId && merchantBooking()) return showTechnicianModalMessage('請在技師申請審核建立技師。', 'error');
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
@@ -502,8 +506,9 @@
     if (!list) return;
     const add=document.getElementById(ids.technicianNew);
     if(add){
-      add.hidden=!state.idToken||merchantBooking();
+      add.hidden=!state.idToken;
       add.classList.toggle('hidden',add.hidden);
+      add.textContent=merchantBooking()?'手動新增未綁 LINE 技師':'＋ 新增技師';
     }
 
     const allRows = Array.isArray(state.data?.technicians) ? state.data.technicians.slice().sort(sortTechnicians) : [];
@@ -799,10 +804,12 @@
     document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = '儲存修改';
     showTechnicianModal();
+    configureAvailability(technician.technicianId);
   }
 
   function openNewTechnicianModal() {
-    if(merchantBooking())return;
+    if(!bookingGranted())return;
+    state.stopAvailability?.();
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
     form.reset();
@@ -813,7 +820,7 @@
     document.getElementById(ids.technicianActive).checked = true;
     document.getElementById(ids.technicianGender).value = 'unspecified';
     renderTechnicianServiceChoices([]);
-    document.getElementById(ids.technicianTitle).textContent = '新增技師';
+    document.getElementById(ids.technicianTitle).textContent = merchantBooking()?'手動新增未綁 LINE 技師':'新增技師';
     document.getElementById(ids.technicianSave).textContent = '儲存技師';
     showTechnicianModal();
   }
@@ -909,6 +916,116 @@
     document.getElementById(ids.technicianForm)?.querySelectorAll('[data-technician-select]').forEach((button) => { button.disabled = options.length === 0; });
   }
 
+  function configureAvailability(technicianId) {
+    state.stopAvailability?.();
+    const panel=document.getElementById('bookingAdminTechnicianAvailability');
+    const body=document.getElementById('bookingAdminTechnicianAvailabilityBody');
+    const business=String(window.BusinessContext?.slug||state.config?.business||'');
+    const generation=window.BusinessContext?.generation;
+    if(!panel||!body||!technicianId||!business||!window.TechnicianPortalAdmin?.managerRequest)return;
+    const request=window.TechnicianPortalAdmin.managerRequest(business);
+    panel.hidden=false;panel.classList.remove('hidden');
+    let current=true,busy=false,version='';
+    const scoped=()=>current&&bookingGranted()&&generation===window.BusinessContext?.generation&&
+      business===String(window.BusinessContext?.slug||state.config?.business||'')&&
+      document.getElementById(ids.technicianId)?.value===technicianId;
+    body.innerHTML=`
+      <p data-status role="status" aria-live="polite"></p>
+      <button class="button button-outline" type="button" data-reload>重新載入班表</button>
+      <form data-schedule class="booking-admin-form hidden" hidden>
+        <div class="booking-admin-form-grid">
+          <label>上班開始<input name="workStart" type="time" required></label>
+          <label>上班結束<input name="workEnd" type="time" required></label>
+        </div>
+        <p>結束時間早於開始時間時，會跨到隔天。</p>
+        <button class="button button-dark" type="submit">儲存上班時段</button>
+      </form>
+      <form data-leave class="booking-admin-form hidden" hidden>
+        <div class="booking-admin-form-grid">
+          <label>休假日期<input name="leaveStart" type="date" required></label>
+          <label>休假結束（選填）<input name="leaveEnd" type="date"></label>
+        </div>
+        <button class="button button-dark" type="submit">儲存技師休假</button>
+      </form>
+      <ul data-vacations aria-label="已設定的技師休假"></ul>`;
+    const find=selector=>body.querySelector(selector);
+    const schedule=find('[data-schedule]'),leave=find('[data-leave]'),list=find('[data-vacations]');
+    const status=find('[data-status]'),reload=find('[data-reload]');
+    function clear() {
+      version='';schedule.reset();leave.reset();schedule.hidden=leave.hidden=true;
+      schedule.classList.add('hidden');leave.classList.add('hidden');list.replaceChildren();
+    }
+    function draw(reply) {
+      if(!reply||!/^[a-f0-9]{64}$/.test(reply.version)||!Array.isArray(reply.vacations))
+        throw Error('無法確認班表資料，請重新載入。');
+      version=reply.version;
+      schedule.elements.workStart.value=reply.schedule?.workStartTime||'';
+      schedule.elements.workEnd.value=reply.schedule?.workEndTime||'';
+      schedule.hidden=leave.hidden=false;
+      schedule.classList.remove('hidden');leave.classList.remove('hidden');list.replaceChildren();
+      for(const row of reply.vacations){
+        if(!row?.id||!row.startDate||!row.endDate)continue;
+        const li=document.createElement('li');const dates=row.startDate===row.endDate?row.startDate:row.startDate+' ～ '+row.endDate;
+        li.append(document.createTextNode(dates+' '));
+        const remove=document.createElement('button');
+        remove.type='button';remove.className='button button-outline';remove.textContent='移除';
+        remove.setAttribute('aria-label','移除技師休假 '+dates);
+        const confirm=document.createElement('span');
+        const prompt=document.createElement('span');
+        const back=document.createElement('button');
+        const yes=document.createElement('button');
+        confirm.hidden=true;prompt.textContent='確定移除 '+dates+' 的技師休假？ ';
+        back.type=yes.type='button';back.className='button button-outline';yes.className='button button-dark';
+        back.textContent='返回';yes.textContent='確定移除休假';
+        remove.onclick=()=>{if(!busy){remove.hidden=true;confirm.hidden=false;back.focus();}};
+        back.onclick=()=>{confirm.hidden=true;remove.hidden=false;remove.focus();};
+        yes.onclick=()=>void change('vacation.remove',{vacationId:row.id},'已移除技師休假。');
+        confirm.append(prompt,back,yes);li.append(remove,confirm);list.append(li);
+      }
+      if(!list.childElementCount){
+        const li=document.createElement('li');li.textContent='目前沒有已設定的技師休假。';list.append(li);
+      }
+    }
+    async function change(action,fields={},success='') {
+      if(busy||!scoped()||(action!=='get'&&!version))return;
+      busy=true;status.textContent=action==='get'?'正在載入班表…':'正在儲存班表…';
+      for(const el of body.querySelectorAll('button,input'))el.disabled=true;
+      try{
+        const data=await request('platform.technician.availability.'+action,{technicianId,...fields,...(action==='get'?{}:{expectedVersion:version})});
+        if(!scoped())return;
+        draw(data);status.textContent=success;
+        if(action.startsWith('vacation.'))leave.reset();
+        if(action!=='get'){
+          window.dispatchEvent(new Event('member-admin:booking-calendar-opened'));
+          window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
+        }
+      }catch(error){
+        if(!scoped())return;
+        if(['BUSINESS_FORBIDDEN','AUTH_REQUIRED','AUTH_INVALID','TECHNICIAN_UNAVAILABLE','TECHNICIAN_NOT_FOUND'].includes(error?.code))clear();
+        if(error?.code==='PLATFORM_CONFLICT')version='';
+        status.textContent=error?.code==='PLATFORM_CONFLICT'?'班表已更新，請重新載入再修改。':error?.message||'目前無法完成班表操作。';
+      }finally{if(scoped()){
+        busy=false;
+        for(const el of body.querySelectorAll('button,input'))el.disabled=el!==reload&&!version;
+      }}
+    }
+    panel.ontoggle=()=>{if(panel.open&&!version)void change('get');};
+    reload.onclick=()=>void change('get');
+    schedule.onsubmit=event=>{
+      event.preventDefault();
+      void change('schedule.save',{workStartTime:schedule.elements.workStart.value,workEndTime:schedule.elements.workEnd.value},'已儲存上班時段。');
+    };
+    leave.onsubmit=event=>{
+      event.preventDefault();
+      const startDate=leave.elements.leaveStart.value;
+      void change('vacation.add',{startDate,endDate:leave.elements.leaveEnd.value||startDate},'已儲存技師休假。');
+    };
+    state.stopAvailability=()=>{
+      current=false;panel.ontoggle=null;panel.open=false;panel.hidden=true;panel.classList.add('hidden');
+      body.replaceChildren();state.stopAvailability=null;
+    };
+  }
+
   function showTechnicianModal() {
     clearTechnicianModalMessage();
     const modal = document.getElementById(ids.technicianModal);
@@ -937,6 +1054,7 @@
 
   function closeTechnicianModal(force = false) {
     if (!force && state.savingTechnician) return;
+    state.stopAvailability?.();
     document.getElementById(ids.technicianModal)?.classList.add('hidden');
     clearTechnicianModalMessage();
   }

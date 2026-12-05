@@ -11,6 +11,10 @@ const actions = new Map(Object.entries({
   'platform.technician.roster.update':'roster.update',
   'platform.technician.roster.unlink':'roster.unlink',
   'platform.technician.roster.remove':'roster.remove',
+  'platform.technician.availability.get':'availability.get',
+  'platform.technician.availability.schedule.save':'availability.schedule.save',
+  'platform.technician.availability.vacation.add':'availability.vacation.add',
+  'platform.technician.availability.vacation.remove':'availability.vacation.remove',
 }));
 export const isTechnicianAdminAction = action => actions.has(action);
 const channel = /^[0-9]{5,30}$/;
@@ -101,6 +105,31 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender:gender||'unspecified',
       serviceIds:allowedServiceIds,isActive,requestId,
       ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{})};
+  }
+  if (action?.startsWith('availability.')) {
+    const target=action.slice('availability.'.length);
+    const {technicianId,expectedVersion,workStartTime,workEndTime,startDate,endDate,vacationId}=body;
+    const match=(value,pattern)=>typeof value==='string'&&pattern.test(value);
+    if (!id(technicianId) || (target!=='get'&&!match(expectedVersion,/^[a-f0-9]{64}$/)))
+      throw invalid('請重新讀取這位技師的排班資料再試。');
+    const form=target==='get'?{}:{expectedVersion};
+    if (target==='schedule.save') {
+      const clock=/^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+      if (!match(workStartTime,clock)||!match(workEndTime,clock)||workStartTime===workEndTime)
+        throw invalid('請填寫不同的開始與結束時間。');
+      Object.assign(form,{workStartTime,workEndTime});
+    } else if (target==='vacation.add') {
+      const day=/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+      if (!match(startDate,day)||!match(endDate,day)||endDate<startDate)
+        throw invalid('請輸入正確的休假日期範圍。');
+      Object.assign(form,{startDate,endDate});
+    } else if (target==='vacation.remove') {
+      if(!id(vacationId))throw invalid('無法確認要移除的休假。');
+      Object.assign(form,{vacationId});
+    }
+    return technicianRpc(db,'platform_admin_technician_availability',{
+      p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_technician_id:technicianId,p_action:target,p_body:form,
+    });
   }
   if (action==='roster.unlink' || action==='roster.remove') {
     const {technicianId,expectedUpdatedAt,expectedApplicationId,requestId}=body;

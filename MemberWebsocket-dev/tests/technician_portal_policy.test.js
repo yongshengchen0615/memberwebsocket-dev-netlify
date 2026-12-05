@@ -179,3 +179,20 @@ test('TECH-007 review with profile validates once and sends only the authorized 
     p_actor:lineUserId,p_tenant_id:tenant.id,p_issued_at:new Date(issuedAtMs).toISOString(),p_action:'get',p_body:{}
   }]);
 });
+
+test('TECH-008 merchant availability accepts only the intended roster fields and requires a current version',async()=>{
+  const {technicianAdmin}=await imports();
+  const calls=[];
+  const fn=body=>technicianAdmin({tenant,actor:lineUserId,issuedAt:new Date(issuedAtMs).toISOString(),body,encryptionKey:()=>key,
+    db:{rpc:async(name,args)=>{calls.push([name,args]);return {data:{version:'a'.repeat(64),vacations:[]}};}},
+    fetchImpl:async()=>assert.fail('availability never sends LINE')});
+  const action='platform.technician.availability.schedule.save';
+  await assert.rejects(fn({action,technicianId:techId,workStartTime:'19:00',workEndTime:'02:00'}),e=>e.status===400);
+  await assert.rejects(fn({action,technicianId:techId,expectedVersion:'a'.repeat(64),workStartTime:'19:00',workEndTime:'19:00'}),e=>e.status===400);
+  assert.equal(calls.length,0);
+  await fn({action,technicianId:techId,expectedVersion:'a'.repeat(64),workStartTime:'19:00',workEndTime:'02:00',tenantId:'other',actor:'forged'});
+  assert.deepEqual(calls,[['platform_admin_technician_availability',{
+    p_actor:lineUserId,p_tenant_id:tenant.id,p_issued_at:new Date(issuedAtMs).toISOString(),
+    p_technician_id:techId,p_action:'schedule.save',p_body:{expectedVersion:'a'.repeat(64),workStartTime:'19:00',workEndTime:'02:00'}
+  }]]);
+});

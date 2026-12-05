@@ -1,0 +1,70 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const fixture=require('./business-platform-fixture.cjs');
+const migrations=path.resolve(__dirname,'../../supabase/migrations');
+const executeMigration=(db,name)=>db.exec(fs.readFileSync(path.join(migrations,name),'utf8'));
+const user=(n)=>'U'+n.repeat(32);
+const tokenTime=()=>new Date(Date.now()+1000).toISOString(); // strictly past the route-change revocation marker, permitted 60s skew
+const owner=user('2'), stranger=user('6');
+const sqlPath='20261204161000_technician_line_portal.sql';
+test('TECH-AVAIL delegation schedules an unlinked roster record and retains concurrent and booking guards',async()=>{
+ const h=await fixture();
+ try{
+  const t=await h.approve(owner,'admin-availability');
+  const second=await h.approve(user('3'),'availability-other');
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
+    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  for(const file of [sqlPath,'20261204163000_technician_leave_calendar.sql',
+    '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
+    '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql'])
+   await executeMigration(h.db,file);
+  const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
+  const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
+   const r=await h.rpc('platform_admin_technician_availability',{
+    p_actor,p_tenant_id,p_issued_at:tokenTime(),p_technician_id,p_action,p_body});
+   if(expected){assert.match(r.error?.message||'missing error',expected);return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const defs=await run('get');
+  assert.match(defs.version,/^[a-f0-9]{64}$/);
+  assert.deepEqual(defs.vacations,[]);
+  await run('get',{},stranger,t.id,/BUSINESS_FORBIDDEN/);
+  await run('get',{},user('3'),second.id,/TECHNICIAN_NOT_FOUND/);
+  const work={workStartTime:'18:00',workEndTime:'02:00',expectedVersion:defs.version};
+  const saved=await run('schedule.save',work);
+  assert.deepEqual(saved.schedule,{workStartTime:'18:00',workEndTime:'02:00'});
+  await run('schedule.save',work,owner,t.id,/PLATFORM_CONFLICT/);
+  const {leave_day:day,later}=(await h.db.query("select (timezone('Asia/Taipei',now())::date+4)::text as leave_day,(timezone('Asia/Taipei',now())::date+5)::text later")).rows[0];
+  const leave=await run('vacation.add',{expectedVersion:saved.version,startDate:day,endDate:day,reason:'not trusted'});
+  assert.equal(leave.vacations[0].startDate,day);
+  assert.equal(Object.hasOwn(leave.vacations[0],'reason'),false);
+  const query=(name,args)=>h.rpc(name,args).then(r=>{if(r.error)throw r.error;return r.data;});
+  const p_date={p_tenant_id:t.id,p_start_date:day,p_end_date:later};
+  assert.equal((await query('platform_admin_booking_technician_leave_calendar',p_date))[0].technicianId,tech);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set primary_technician_id=$1 where id=1`,[tech]);
+  assert.equal((await query('platform_admin_booking_primary_technician_leave_calendar',p_date))[0].technicianId,tech);
+  await h.db.exec(`update ${t.runtime_schema}.booking_settings set require_primary_technician=false,work_start_time='09:00',work_end_time='22:00'`);
+  const available=(await query('platform_member_booking_date_technicians',p_date)).available;
+  assert.equal(available[day],undefined);
+  assert.deepEqual(available[later],['手動新增']);
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_applications where tenant_id=$1',[t.id])).rows[0].n,0);
+  // Real overlapping occupancy: no need for LINE linkage to keep the DB guard.
+  await h.db.query(`insert into ${t.runtime_schema}.booking_service_types(name) values('測試')`);
+  const {id:service}=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,created_by,service_type)
+    values('時段測試',$1,'測試') returning id`,[owner])).rows[0];
+  const {id:member}=(await h.db.query(`insert into ${t.runtime_schema}.members(line_user_id,member_code) values($1,'TECH-AVAIL-QA') returning id`,[user('a')])).rows[0];
+  const {id:terms}=(await h.db.query(`insert into ${t.runtime_schema}.membership_terms(version,title,body,status,activated_at,created_by,updated_by)
+    values('avail-test','技師測試條款','測試用途','active',now(),$1,$1) returning id`,[owner])).rows[0];
+  await h.db.query(`select ${t.runtime_schema}.accept_membership_terms($1,$2,'avail-test',true,'1990-01-01','+12025550123','測試','mr')`,[user('a'),terms]);
+  await h.db.query(`select id from ${t.runtime_schema}.create_group_booking_request_v2($1,$2,$3,$4,$5)`,
+    [crypto.randomUUID(),member,later,'19:00',JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]}])]);
+  await run('vacation.add',{expectedVersion:leave.version,startDate:later,endDate:later},owner,t.id,/TECHNICIAN_BOOKING_CONFLICT/);
+  await run('schedule.save',{expectedVersion:leave.version,workStartTime:'09:00',workEndTime:'17:00'},owner,t.id,/TECHNICIAN_BOOKING_CONFLICT/);
+  assert.equal((await run('get')).version,leave.version);
+  const empty=await run('vacation.remove',{expectedVersion:leave.version,vacationId:leave.vacations[0].id});
+  assert.deepEqual(empty.vacations,[]);
+ }finally{await h.db.close();}
+});
