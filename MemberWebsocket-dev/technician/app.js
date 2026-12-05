@@ -12,7 +12,6 @@
   const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
   const liffPattern = /^\d{5,30}-[A-Za-z0-9_-]+$/;
   const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
   const applicationStates = {
     new: ['尚未申請', '請用本人 LINE 帳號送出申請。商家管理員會確認技師身分及排班權限。'],
     pending: ['待審核', '申請已送出。商家管理員核准後，即可在這裡設定工作時間與休假。'],
@@ -51,7 +50,6 @@
     ['maxEndOverrunMinutes', byId('maxEndOverrunMinutes'), '最多超過結束工作時間', 180],
   ];
   const leaveForm = byId('vacationForm');
-  const leaveList = byId('vacationList');
   const leaveCalendar = byId('vacationCalendar');
   const selectedDates = new Map();
   const maxSelectedDates = 62;
@@ -74,7 +72,7 @@
 
   function setBusy(value) {
     busy = value;
-    for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #applicationChatConsent, #refreshPortal, #vacationList button')) {
+    for (const control of document.querySelectorAll('form input, form button, #applyTechnician, #applicationChatConsent, #refreshPortal')) {
       control.disabled = value;
     }
     syncVacationControls();
@@ -288,7 +286,6 @@
     }
     const focused = leaveCalendar.contains(document.activeElement) ? document.activeElement.dataset.vacationDate : '';
     leaveCalendar.replaceChildren(...cells);
-    renderVacations(vacations, leaveMonth, next);
     syncVacationControls();
     if (focused) leaveCalendar.querySelector('[data-vacation-date="' + focused + '"]')?.focus({preventScroll:true});
   }
@@ -298,39 +295,6 @@
     leaveMonth = '';
     leaveCalendar.replaceChildren();
     leaveForm.reset();
-  }
-
-  function renderVacations(vacations, firstDay, nextMonth) {
-    leaveList.replaceChildren();
-    for (const vacation of [...vacations].sort((a, b) => String(a?.startDate).localeCompare(String(b?.startDate)))) {
-      if (!vacation || !datePattern.test(vacation.startDate || '') ||
-          !datePattern.test(vacation.endDate || '') || typeof vacation.id !== 'string' ||
-          vacation.endDate < firstDay || vacation.startDate >= nextMonth) continue;
-      // Keep the full span visible so removing a cross-month record is unambiguous.
-      const row = document.createElement('li');
-      row.className = 'vacation-row';
-      const copy = document.createElement('div');
-      const dates = document.createElement('strong');
-      dates.textContent = vacation.startDate === vacation.endDate ? vacation.startDate :
-        vacation.startDate + ' ～ ' + vacation.endDate;
-      copy.append(dates);
-      if (vacation.reason) {
-        const note = document.createElement('p');
-        note.textContent = String(vacation.reason);
-        copy.append(note);
-      }
-      row.append(copy);
-      const managed = managedVacation(vacation);
-      if (managed) {
-        row.dataset.managed = 'true';
-        const label = document.createElement('span');
-        label.className = 'vacation-source-badge';
-        label.textContent = managed + '・不可移除';
-        copy.append(label);
-      }
-      leaveList.append(row);
-    }
-    byId('vacationEmpty').hidden = leaveList.childElementCount > 0;
   }
 
   function syncEarlyBookingControls() {
@@ -350,7 +314,6 @@
     byId('vacationsPanel').hidden = true;
     workForm.reset();
     resetVacationDraft();
-    leaveList.replaceChildren();
   }
 
   function canReapply(data) {
@@ -399,7 +362,6 @@
     if (!approved) {
       workForm.reset();
       resetVacationDraft();
-      leaveList.replaceChildren();
       return;
     }
     if (!keepWorkDraft) {

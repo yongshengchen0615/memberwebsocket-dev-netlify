@@ -435,8 +435,9 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   expect(calls()[2].removeDates).toEqual([]);
   expect(calls()[2]).not.toHaveProperty('reason');
   await expect(day('2026-12-05')).toBeEnabled();
-  await expect(page.locator('#vacationList')).toContainText('<img src=x onerror=alert(1)>');
-  await expect(page.locator('#vacationList img')).toHaveCount(0);
+  await expect(day('2026-12-06')).toHaveAttribute('data-saved', 'true');
+  await expect(page.locator('#vacationsPanel img')).toHaveCount(0);
+  await expect(page.locator('#vacationsPanel')).not.toContainText('<img src=x onerror=alert(1)>');
   await expect(page.getByRole('button',{name:/移除休假/})).toHaveCount(0);
   await day('2026-12-05').click();
   await expect(day('2026-12-05')).toHaveAccessibleName('2026-12-05（待取消休假）');
@@ -448,7 +449,7 @@ test('AC-TECH-UI-003: pick days across months and save once; conflict and uncert
   expect(fixture.vacations.map(v=>v.startDate).sort()).toEqual(['2026-12-06','2026-12-07','2027-01-07']);
 });
 
-test('AC-TECH-UI-011: saved vacation list follows the viewed month without new requests', async ({ page }) => {
+test('AC-TECH-UI-011: saved vacation dates appear only on the calendar without new requests', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-04T23:00:00+08:00'));
   const fixture = await mockPortal(page, { width:320 });
   fixture.application = { status:'approved', linked:true, displayName:'測試技師' };
@@ -458,23 +459,28 @@ test('AC-TECH-UI-011: saved vacation list follows the viewed month without new r
     {id:'jan',startDate:'2027-01-07',endDate:'2027-01-07'},
   ];
   await page.goto(origin + '/technician/?business=shop-a');
-  const list=page.locator('#vacationList');
-  const empty=page.locator('#vacationEmpty');
+  const panel=page.locator('#vacationsPanel');
+  const saved=panel.locator('[data-vacation-date][data-saved="true"]');
+  const dates=async()=>saved.evaluateAll(items=>items.map(el=>el.dataset.vacationDate));
   const next=page.getByRole('button',{name:'下一個月'});
   const prev=page.getByRole('button',{name:'上一個月'});
-  await expect(list.locator('strong')).toHaveText(['2026-12-06','2026-12-31 ～ 2027-01-02']);
+  await expect(saved).toHaveCount(2);
+  expect(await dates()).toEqual(['2026-12-06','2026-12-31']);
+  await expect(panel.locator('#vacationList, #vacationEmpty, #vacationListHeading')).toHaveCount(0);
+  await expect(panel.getByRole('heading',{name:'已設定的休假'})).toHaveCount(0);
   const initialCalls=fixture.requests.length;
   await next.click();
-  await expect(list.locator('strong')).toHaveText(['2026-12-31 ～ 2027-01-02','2027-01-07']);
+  await expect(saved).toHaveCount(3);
+  expect(await dates()).toEqual(['2027-01-01','2027-01-02','2027-01-07']);
   await expect(page.locator('[data-vacation-date="2027-01-01"]')).toHaveAttribute('data-saved','true');
   await next.click();
-  await expect(list).toBeEmpty();
-  await expect(empty).toHaveText('本月沒有已設定的休假。');
-  await expect(empty).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  await expect(panel).not.toContainText('本月沒有已設定的休假');
   await prev.click();
-  await expect(empty).toBeHidden();
+  await expect(saved).toHaveCount(3);
   await prev.click();
-  await expect(list.locator('strong')).toHaveText(['2026-12-06','2026-12-31 ～ 2027-01-02']);
+  await expect(saved).toHaveCount(2);
+  expect(await dates()).toEqual(['2026-12-06','2026-12-31']);
   expect(fixture.requests).toHaveLength(initialCalls);
 });
 
@@ -484,11 +490,13 @@ test('AC-TECH-UI-004: revocation clears private content and never falls back to 
   fixture.application = { status: 'approved', linked: true, displayName: '只限本人姓名' };
   fixture.vacations.push({ id: 'vacation-1', startDate: '2026-12-05', endDate: '2026-12-05', reason: '僅限本人' });
   await page.goto(origin + '/technician/?business=shop-a');
-  await expect(page.locator('#vacationList')).toContainText('僅限本人');
+  await expect(page.getByRole('button', { name: '2026-12-05（已儲存休假）' })).toBeVisible();
+  await expect(page.locator('#vacationsPanel')).not.toContainText('僅限本人');
   fixture.error = { action: 'technician.bootstrap', status: 403, code: 'TECHNICIAN_SUSPENDED', message: '目前沒有權限。' };
   await page.getByRole('button', { name: '重新整理' }).click();
   await expect(page.locator('#portalStatus')).toHaveText('目前沒有權限。');
-  await expect(page.locator('#vacationList')).toBeEmpty();
+  await expect(page.locator('#vacationCalendar')).toBeEmpty();
+  await expect(page.locator('#vacationsPanel')).toBeHidden();
   await expect(page.locator('#technicianName')).toBeEmpty();
   await expect(page.getByRole('heading', { name: '工作時間', exact: true })).toBeHidden();
   await expect(page.getByLabel('開始時間')).toHaveValue('');
@@ -585,13 +593,10 @@ test('admin-managed holidays are labelled, visually distinct and read-only for t
     {id:'legacy',startDate:'2027-01-05',endDate:'2027-01-05',source:'legacy',canRemove:false},
   ];
   await page.goto(origin + '/technician/?business=shop-a');
-  const list=page.locator('#vacationList');
   const managed=page.getByRole('button',{name:'2026-12-31（管理端設定，不可移除）'});
   const mine=page.getByRole('button',{name:'2026-12-06（已儲存休假）'});
   await expect(managed).toBeDisabled();
-  await expect(list.getByText('管理端設定・不可移除')).toBeVisible();
-  await expect(list.getByRole('button',{name:'移除休假 2026-12-31 ～ 2027-01-02'})).toHaveCount(0);
-  await expect(list.getByRole('button',{name:/移除休假/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/移除休假/})).toHaveCount(0);
   await expect(mine).toBeEnabled();
   for(const theme of ['light','dark']){
     await page.locator('html').evaluate((el,value)=>{el.dataset.theme=value;},theme);
@@ -599,14 +604,14 @@ test('admin-managed holidays are labelled, visually distinct and read-only for t
     expect(await fill(managed)).not.toEqual(await fill(mine));
   }
   await page.getByRole('button',{name:'下一個月'}).click();
-  await expect(list.getByText('管理端設定・不可移除')).toBeVisible();
-  await expect(list.getByText('舊休假・請由管理端處理・不可移除')).toBeVisible();
-  await expect(list.getByRole('button',{name:/移除休假/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'2027-01-05（舊休假・請由管理端處理，不可移除）'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/移除休假/})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'2027-01-01（管理端設定，不可移除）'})).toBeDisabled();
   await page.getByRole('button',{name:'上一個月'}).click();
   await mine.click();
   await page.getByRole('button',{name:'儲存休假日'}).click();
-  await expect(list.getByText('2026-12-06')).toHaveCount(0);
+  await expect(page.locator('[data-vacation-date="2026-12-06"]')).toHaveAttribute('data-saved','false');
+  await expect(managed).toBeDisabled();
   expect(fixture.requests.filter(x=>x.action==='technician.vacation.save')).toEqual([
     expect.objectContaining({addDates:[],removeDates:['2026-12-06']}),
   ]);
