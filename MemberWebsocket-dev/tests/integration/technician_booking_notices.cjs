@@ -150,6 +150,7 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205110000_technician_scoped_booking_cards.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205152000_technician_notice_live_lease.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205153000_technician_booking_contact_name.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205161400_technician_member_cancellation_notice.sql'),'utf8'));
   const appC='30000000-0000-4000-8000-000000000003',staffC='U'+'d'.repeat(32),tester='U'+'e'.repeat(32);
   const p1='50000000-0000-4000-8000-000000000001',p2='50000000-0000-4000-8000-000000000002';
   const service1='60000000-0000-4000-8000-000000000001',service2='60000000-0000-4000-8000-000000000002';
@@ -228,6 +229,29 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   const cancellation=await delivery(db,tenantA,c.id);
   assert.equal(cancellation.card.kind,'cancelled');assert.equal(cancellation.card.note,'第一位備註');
   assert.equal(cancellation.card.coworkers[0].name,'阿梅');
+  // A real member-origin pending cancellation still releases the already
+  // assigned technician, but a stale inactive reservation must not deliver.
+  const pendingId='40000000-0000-4000-8000-000000000004';
+  await insert(db,alias,pendingId,1,'pending',person);
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+   values($1,$2,true,$4,$5),($1,$3,false,$4::timestamp-interval '3 hours',$5::timestamp-interval '3 hours')`,
+   [pendingId,tech,tech2,start,end]);
+  await db.query(`update ${alias}.bookings set cancellation_requested_by=$1,cancellation_requested_at=clock_timestamp(),
+    cancellation_source_status='pending' where id=$2`,[tester,pendingId]);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===pendingId).length,0);
+  await db.transaction(async tx=>{
+   await tx.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp(),cancellation_decision='approved'
+     where id=$1`,[pendingId]);
+   await tx.query(`update ${alias}.booking_participant_reservations set is_active=false where booking_id=$1`,[pendingId]);
+  });
+  const pendingJobs=(await queue(db,alias)).filter(x=>x.booking_id===pendingId);
+  assert.deepEqual(pendingJobs.map(x=>x.recipient),[staffA]);
+  await claim(db,alias,pendingJobs[0].id);
+  const pendingNotice=await delivery(db,tenantA,pendingJobs[0].id);
+  assert.equal(pendingNotice.card.kind,'cancelled');
+  assert.doesNotMatch(JSON.stringify(pendingNotice),/0900000000|阿梅/);
+  await db.query(`update ${alias}.bookings set status='cancelled' where id=$1`,[pendingId]);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===pendingId).length,1,'same cancellation never duplicates the job');
   await db.query('update platform_private.technician_applications set status=$1 where id=$2',['suspended',app]);
   assert.equal(await delivery(db,tenantA,c.id),null,'do not send after unlink/revocation');
  } finally {await db.close();}

@@ -89,9 +89,9 @@ test('AC-002..004, AC-007: direct cancellation is tenant-authorized, atomic and 
     const service = (await q(
       "insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by) values('CANCEL SERVICE',30,100,'CANCEL-TYPE',$1) returning id",
       [owner]))[0].id;
-    const makeBooking = async () => (await q(
+    const makeBooking = async (technicianId = null) => (await q(
       "select (S.create_group_booking_request_v2($1,$2,current_date+3,'10:00',$3,'')).id id",
-      ['CANCEL-' + crypto.randomUUID(), member, [{ technicianId: null, items: [{ serviceId: service, quantity: 1 }] }]]
+      ['CANCEL-' + crypto.randomUUID(), member, [{ technicianId, items: [{ serviceId: service, quantity: 1 }] }]]
     ))[0].id;
     const callCancel = (booking, actor = memberActor, memberId = member, tenantId = tenant.id, revision = null) =>
       invoke('platform_member_direct_cancel_booking', [tenantId, booking, memberId, actor, revision]);
@@ -153,6 +153,37 @@ test('AC-002..004, AC-007: direct cancellation is tenant-authorized, atomic and 
       invoke('platform_member_direct_cancel_booking', [tenant.id, booking, member, intruder, null]),
       /MEMBERSHIP_REQUIRED/, 'idempotent reply must not bypass principal check');
 
+    // Exercise production direct-cancel SQL and the real technician outbox
+    // trigger in the same disposable tenant, without sending to LINE.
+    await h.db.exec(`
+     create table platform_private.technician_routes(tenant_id uuid,messaging_channel_id text,envelope jsonb,config jsonb);
+     create table platform_private.technician_applications(id uuid,tenant_id uuid,technician_id uuid,login_channel_id text,
+       line_user_id text,status text,version int,proof_revision int,proof_channel_id text);
+     create function public.platform_technician_credentials(uuid,text,int) returns jsonb language sql as
+       $$select jsonb_build_object('envelope',jsonb_build_object('fixture',true))$$;
+    `);
+    await q('alter table S.notice_outbox drop constraint notice_outbox_channel_check');
+    await q("alter table S.notice_outbox add constraint notice_outbox_channel_check check(channel in ('admin','member','frontdesk','technician'))");
+    for(const f of ['20261205110000_technician_scoped_booking_cards.sql','20261205153000_technician_booking_contact_name.sql','20261205161400_technician_member_cancellation_notice.sql'])await migration(h.db,f);
+    const techLine='U'+'b'.repeat(32), otherTechLine='U'+'c'.repeat(32);
+    const techs=(await q("insert into S.booking_technicians(name) values('已分配'),('未分配') returning id")).map(x=>x.id);
+    for(const [index,recipient] of [techLine,otherTechLine].entries())await q(
+      "insert into platform_private.technician_applications values(gen_random_uuid(),$1,$2,'2010888877',$3,'approved',1,1,'2010888878')",
+      [tenant.id,techs[index],recipient]);
+    await q("insert into platform_private.technician_routes values($1,'2010888878','{\"fixture\":true}','{\"enabled\":true,\"loginChannelId\":\"2010888877\",\"revision\":1,\"identityRevision\":1}')",[tenant.id]);
+    const withTech=await makeBooking(techs[0]);
+    const ownJobs=()=>q("select id,recipient from S.notice_outbox where booking_id=$1 and channel='technician'",[withTech]);
+    assert.deepEqual(await ownJobs(),[],'a pending hold does not send a confirmation');
+    assert.equal((await callCancel(withTech)).status,'cancelled');
+    const jobs=await ownJobs();
+    assert.deepEqual(jobs.map(x=>x.recipient),[techLine]);
+    await q("update S.notice_outbox set status='sending',attempt_count=1 where id=$1",[jobs[0].id]);
+    const card=await invoke('platform_technician_booking_delivery',[tenant.id,jobs[0].id,1]);
+    assert.equal(card.card.kind,'cancelled');
+    assert.equal(card.recipientId,techLine);
+    assert.equal(Object.hasOwn(card.card,'phone'),false);
+    assert.equal((await callCancel(withTech)).alreadyCancelled,true);
+    assert.equal((await ownJobs()).length,1);
     const second = await makeBooking();
     await admin('settings.save', { ...config, enabled: false, expectedVersion: 2 });
     await assert.rejects(callCancel(second), /FRONTDESK_DIRECT_CANCELLATION_DISABLED/,
