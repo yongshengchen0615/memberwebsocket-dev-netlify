@@ -36,7 +36,7 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   const s=t.runtime_schema,q=async(sql,args=[])=>(await h.db.query(sql.replaceAll('S.',s+'.'),args)).rows;
   await q("update S.booking_settings set require_primary_technician=false,work_start_time='08:00',work_end_time='22:00'");
   const m=(await q("insert into S.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account)values($1,'FD-M','ABCD123456','active','active',true)returning id",['U'+'3'.repeat(32)]))[0].id;
-  await q('update S.members set is_test_account=false where id=$1',[m]);
+  await q("update S.members set is_test_account=false,surname='王',salutation='ms',display_name='不是預約名' where id=$1",[m]);
   await q("insert into S.booking_service_types(name)values('FD')");
   const svc=(await q("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by)values('FD service',30,100,'FD',$1)returning id",[owner]))[0].id;
   const make=async()=>(await q('select (S.create_group_booking_request_v2($1,$2,current_date+3,\'10:00\',$3,\'\')).id id',['FD-'+crypto.randomUUID(),m,[{technicianId:null,items:[{serviceId:svc,quantity:1}]}]]))[0].id;
@@ -64,6 +64,8 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   const confirmationNotices=await q("select * from S.notice_outbox where booking_id=$1 and event_key=$2 and channel='admin'",[b,'frontdesk.confirmed:'+body.requestId]);
   assert.equal(confirmationNotices.length,1,'confirmed frontdesk reservation creates one administrator notification');
   assert.match(confirmationNotices[0].message_text,/^【櫃檯確認預約】/);
+  assert.match(confirmationNotices[0].message_text,/預約人：王小姐\n/);
+  assert.doesNotMatch(confirmationNotices[0].message_text,/不是預約名/);
   assert.match(confirmationNotices[0].message_text,/預約日期：/);
   assert.match(confirmationNotices[0].message_text,/預約項目：FD service/);
   // The original LINE notification includes an additional 10-minute store-service item.
@@ -87,6 +89,10 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   const noAdmin=await make(),solo=await q('select * from S.notice_outbox where booking_id=$1',[noAdmin]);assert.equal(solo.length,1);assert.equal(solo[0].channel,'frontdesk');
   const before=(await q('select updated_at from S.bookings where id=$1',[noAdmin]))[0].updated_at;
   const rejected=await req('booking.update',{bookingId:noAdmin,status:'rejected',expectedUpdatedAt:before,requestId:crypto.randomUUID()});assert.equal(rejected.booking.status,'rejected');
+  const rejectedMember=await q("select message_text from S.notice_outbox where booking_id=$1 and channel='member'",[noAdmin]);
+  assert.equal(rejectedMember.length,1);
+  assert.match(rejectedMember[0].message_text,/預約人：王小姐\n/);
+  assert.doesNotMatch(rejectedMember[0].message_text,/不是預約名/);
   const foreign=await h.approve(other,'foreign-desk');await assert.rejects(req('bookings',{},staff,foreign.id),/FRONTDESK_/);
   await assert.rejects(call('platform_frontdesk_admin',[other,t.id,now(),'get',{}]),/PLATFORM_/);
   people=(await admin('get')).staff;await admin('staff.save',{staffId:people[0].id,expectedVersion:people[0].version,status:'approved',permissionMode:'notify_only'});

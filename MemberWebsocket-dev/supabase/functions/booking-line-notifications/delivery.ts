@@ -661,7 +661,7 @@ function frontdeskRejectionCards(source: string): Array<Record<string, unknown>>
     });
   const originalLabels:Array<[string,string]>=[
       ['預約編號', '預約編號'], ['日期', '預約日期'], ['時間', '預約時間'],
-      ['原預約會員', '原預約會員'], ['電話', '電話'], ['人數', '預約人數'],
+      ['預約人', '原預約會員'], ['電話', '電話'], ['人數', '預約人數'],
       ...(!originalPeople.length?[['項目', '預約項目'], ['技師', '預約技師']] as Array<[string,string]>:[]),
       ['會員備註', '會員備註'], ['管理端說明', '管理端說明'],
   ];

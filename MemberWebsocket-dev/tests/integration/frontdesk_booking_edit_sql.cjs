@@ -210,6 +210,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await h.db.exec(sharedNotice.slice(sharedNotice.indexOf('create function platform_private.shared_frontdesk_review_message')));
   await h.db.exec(source('20261205161300_frontdesk_same_day_group_edit.sql'));
   await h.db.exec(source('20261205163150_frontdesk_edit_notice_comparison.sql'));
+  await h.db.exec(source('20261205163160_frontdesk_technician_edit_booker_name.sql'));
   const expand=await call('options',{bookingId:bid});
   assert.equal(expand.startTime,'10:00');
   assert.equal(expand.maxPartySize,2);
@@ -233,6 +234,14 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.equal(moved.booking.startTime,'14:00');
   assert.equal(moved.booking.partySize,2);
   assert.equal(moved.booking.status,'confirmed');
+  const [currentAudit]=await sql("select id from SHOP.booking_audit_events where target_id=$1 and action='FRONTDESK_BOOKING_EDITED' order by id desc limit 1",[bid]);
+  const currentCards=await sql("select recipient,card from platform_private.frontdesk_edit_technician_cards($1,$2,$3)",
+   [t.id,bid,currentAudit.id]);
+  assert.ok(currentCards.length);
+  for(const {card} of currentCards){
+   assert.equal(card.bookingName,'測試先生','standard member booking has no contact surname override; use profile surname + salutation');
+   assert.equal('phone' in card,false,'technician card must not expose the member phone');
+  }
   assert.deepEqual((await sql('select technician_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active order by technician_id',[bid])).map(x=>x.technician_id).sort(),[b,c].sort());
   const [originalNotice]=await sql(`select event_key,message_text from SHOP.notice_outbox
    where booking_id=$1 and channel='admin' and event_key like 'frontdesk-edit:%'
