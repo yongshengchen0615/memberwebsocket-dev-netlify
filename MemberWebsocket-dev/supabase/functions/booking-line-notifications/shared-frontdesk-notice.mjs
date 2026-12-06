@@ -40,6 +40,7 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
   };
   return {
     id: job.id, recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
+    ...(isReviewer && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') ? { event_key: job.event_key } : {}),
     message_text: isReviewer ? withLabel(entry.reviewMessage)
       : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
       ? withLabel('【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。')
