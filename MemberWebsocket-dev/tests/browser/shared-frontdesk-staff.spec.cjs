@@ -636,3 +636,32 @@ test('AC-SHARED-RESUME-002: a late foreground snapshot cannot restore a scope de
  await expect(page.getByRole('combobox',{name:'商家',exact:true}).locator('option')).toHaveText(['請選擇一家商家','乙商家','丙商家']);
  expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.bookings'&&x.business==='shop-a')).toHaveLength(1);
 });
+
+test('AC-SHARED-RESUME-003: refreshed permissions follow the selected shop after closing a draft',async({page})=>{
+ const fixture=await setup(page);
+ fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
+  updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
+  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆'}],
+  participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'修改預約'});
+ const cancel=editor.getByRole('button',{name:'取消',exact:true});
+ await expect(cancel).toBeEnabled();
+ // The current permission response retains only the other authorized shop.
+ fixture.stores=fixture.stores.filter(x=>x.business!=='shop-a');
+ const hold={started:Promise.withResolvers(),released:Promise.withResolvers()};
+ fixture.bootstrapHold=hold;
+ const picker=page.getByRole('combobox',{name:'商家',exact:true});
+ try{
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await hold.started.promise;
+  await cancel.click();
+  await picker.selectOption('shop-b');
+  await expect(page.locator('#bookingList')).toContainText('乙客戶');
+ } finally {hold.released.resolve();}
+ await expect(picker.locator('option')).toHaveText(['請選擇一家商家','乙商家','丙商家']);
+ await expect(picker).toHaveValue('shop-b');
+ await expect(page.locator('#bookingList')).toContainText('乙客戶');
+});

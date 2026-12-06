@@ -29,7 +29,7 @@
     validSlug(directBusiness || nestedBusiness || '') ? directBusiness || nestedBusiness : '';
 
   let config, endpoint, idToken = '', staff = null;
-  let portalEpoch = 0, portalBusy = false, portalSignal = new AbortController();
+  let portalEpoch = 0, accessDenialEpoch = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null;
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
   const techNav=byId('sharedTechnicianTabs'),statusTabs=byId('sharedStatusTabs');
@@ -402,7 +402,7 @@
     preserveActiveDraft = false } = {}) {
     if (portalBusy) return;
     if (!idToken) { await start(); return; }
-    const marker = portalEpoch;
+    const marker = portalEpoch, denialMarker = accessDenialEpoch;
     const draftScope = preserveActiveDraft && (editing || reviewDialog.open) ? scope : null;
     let recheckAfterDenial = false;
     portalBusy = true;
@@ -414,14 +414,18 @@
       if (marker !== portalEpoch) return;
       // An authorization denial from the active operation is stronger than
       // any bootstrap response that was already in flight.
-      if (draftScope?.accessDenied) { recheckAfterDenial = Boolean(idToken); return; }
-      if (draftScope && !current(draftScope)) return;
+      if (denialMarker !== accessDenialEpoch) { recheckAfterDenial = Boolean(idToken); return; }
       if (!preserveStatus) message(portalStatus, '已更新共用櫃檯資格與商家權限。');
       // An authenticated, identical grant set needs no DOM or queue rebuild.
       // When grants differ or cannot be verified, discard the old scope.
-      if (draftScope && (editing || reviewDialog.open) && sameApprovedScope(draftScope, data)) return;
+      const latestScope = scope;
+      if (draftScope && (latestScope !== draftScope || editing || reviewDialog.open) &&
+          sameApprovedScope(latestScope, data)) return;
+      // A selected shop can change before bootstrap returns. Apply the
+      // refreshed grants to the latest selection, never restore the old one.
+      const currentSelection = draftScope ? latestScope?.store.business || storePicker.value || '' : selection;
       if (draftScope) clearPortal();
-      renderPortal(data, selection);
+      renderPortal(data, currentSelection);
     } catch (error) {
       if (marker === portalEpoch) {
         if (draftScope) clearPortal();
@@ -439,10 +443,10 @@
   function handleScopeError(error, active, surface) {
     if (!current(active)) return;
     if (error.status === 401) {
-      active.accessDenied = true;
+      accessDenialEpoch++;
       handlePortalError(error);
     } else if (error.status === 403) {
-      active.accessDenied = true;
+      accessDenialEpoch++;
       const deniedBusiness = active.store.business;
       for (const key of pending.keys()) if (key.startsWith(deniedBusiness + ':')) pending.delete(key);
       clearScope();
