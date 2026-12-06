@@ -363,4 +363,14 @@ test('frontdesk edit transport validates the selection, binds the tenant and act
   p_body:{bookingId,expectedUpdatedAt:request.expectedUpdatedAt,requestId:request.requestId,participants:request.participants}});
  assert.ok(calls.some(x=>x.name==='consume_api_rate_limit'&&x.args.p_is_write));
  assert.deepEqual(calls.at(-1),{name:'platform_dispatch_booking',args:{p_tenant_id:tid}});
+ const people=[...request.participants.map(p=>({...p,sourcePosition:1})),
+  {position:2,sourcePosition:3,technicianId:null,items:[{serviceId,quantity:2}]}];
+ const n=calls.length;
+ for(const broken of [
+  [people[0],{...people[1],sourcePosition:1}], [{...people[0],sourcePosition:'1'},people[1]],
+  [{...people[0],sourcePosition:null,gender:'male'},people[1]], [request.participants[0],people[1]],
+ ])assert.equal((await send({...request,participants:broken})).status,400);
+ assert.equal(calls.length,n);
+ assert.equal((await send({...request,requestId:crypto.randomUUID(),participants:people})).status,200);
+ assert.deepEqual(calls.slice(n).find(x=>x.name==='platform_frontdesk_booking_edit').args.p_body.participants,people);
 });

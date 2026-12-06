@@ -540,3 +540,37 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  await expect(page.getByRole('dialog',{name:'確認預約',exact:true})).toBeVisible();
  expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(0);
 });
+
+test('AC-DESK-PERSON-003: shared desk can remove the first person, but never the last remaining person',async({page})=>{
+ const f=await setup(page,{width:390});
+ const first='tech-a',second='tech-b',item='service-old';
+ const a=f.bookings['shop-a'][0];
+ a.participants=[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]},
+  {position:2,technician:'技師乙',services:[{title:'腳底按摩',quantity:2}]}];
+ const bookingDate=a.bookingDate||'2027-01-01';
+ f.editOptions={bookingId:a.id,updatedAt:a.updatedAt,bookingDate,maxPartySize:3,
+  technicians:[{id:first,name:'技師甲'},{id:second,name:'技師乙'}],
+  services:[{id:item,name:'腳底按摩',active:true}],
+  participants:[{position:1,technicianId:first,items:[{serviceId:item,quantity:1}]},
+   {position:2,technicianId:second,items:[{serviceId:item,quantity:2}]}]};
+ f.editSlots={bookingId:a.id,bookingDate,slots:[{startTime:'10:30',endTime:'11:30',available:true}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const form=page.getByRole('dialog',{name:'修改預約'});
+ await form.getByRole('button',{name:'移除第 1 位預約人',exact:true}).click();
+ await expect(form.locator('[data-edit-person]')).toHaveCount(1);
+ await expect(form.locator('[data-edit-person="0"] summary')).toContainText('技師乙');
+ await expect(form.getByRole('button',{name:/移除.*預約人/})).toHaveCount(0);
+ await expect(form.getByText('原預約 2 份')).toBeVisible();
+ await expect(form.locator('select')).toHaveCount(0);
+ await form.getByRole('button',{name:'查看可預約時段'}).click();
+ await form.getByRole('button',{name:'10:30 ～ 11:30'}).click();
+ page.once('dialog',dialog=>dialog.accept());
+ await form.getByRole('button',{name:'儲存修改'}).click();
+ await expect(form).toBeHidden();
+ const writes=f.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.save');
+ expect(writes).toHaveLength(1);
+ expect(writes[0]).toMatchObject({business:'shop-a',bookingId:a.id,startTime:'10:30',
+  participants:[{position:1,sourcePosition:2,technicianId:second,items:[{serviceId:item,quantity:2}]}]});
+ expect(writes[0].bookingDate).toBeUndefined();
+});

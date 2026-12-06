@@ -9,6 +9,7 @@
   const technicians=options.technicians||[],primary=options.primaryTechnicianId||null;
   const makeSelection=(p={})=>({
    position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,
+   originalItems:new Map((p.items||[]).map(item=>[item.serviceId,item])),
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
   const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(people.length,Number(options.maxPartySize)||1));
@@ -18,7 +19,7 @@
   const count=node('fieldset');count.className='frontdesk-edit-person';
   count.append(node('legend','預約人數'));
   const countActions=node('div');countActions.className='frontdesk-edit-actions';
-  const readCount=node('strong');
+  const readCount=node('strong');readCount.setAttribute('aria-live','polite');
   const peopleFields=node('div');peopleFields.className='frontdesk-edit-people';
   const slotField=node('fieldset');slotField.className='frontdesk-edit-person';
   slotField.append(node('legend','選擇時段'));
@@ -31,12 +32,16 @@
   const summaryText=node('p'),summaryPeople=node('div');summaryPeople.className='frontdesk-edit-review-people';summary.append(summaryText,summaryPeople);
   const save=node('button','儲存修改');save.type='submit';save.className='frontdesk-primary';save.disabled=true;
   const cancel=button('取消',close);
-  const readPeople=()=>people.map((p,i)=>({position:i+1,technicianId:p.technicianId,
-   ...(!p.existing?{gender:p.gender}:{}),
-   items:[...p.items.values()].map(({serviceId,quantity})=>({serviceId,quantity})),
-  }));
-  const complete=()=>people.every(p=>p.items.size && (p.existing||p.gender)&&
-   (!options.primaryRequired || p.position!==1 || !!p.technicianId));
+  const readPeople=()=>{
+   const mapped=people.length<options.participants.length||people.some((p,i)=>p.existing?p.position!==i+1:i<options.participants.length);
+   return people.map((p,i)=>({position:i+1,technicianId:p.technicianId,
+    ...(mapped?{sourcePosition:p.existing?p.position:null}:{}),
+    ...(!p.existing?{gender:p.gender}:{}),
+    items:[...p.items.values()].map(({serviceId,quantity})=>({serviceId,quantity})),
+   }));
+  };
+  const complete=()=>people.every((p,i)=>p.items.size && (p.existing||p.gender)&&
+   (!options.primaryRequired || i!==0 || (primary&&p.technicianId===primary)));
   const choice=(label,active,handler)=>{
    const b=button(label,handler,'frontdesk-edit-choice');
    b.setAttribute('aria-pressed',String(active));return b;
@@ -84,15 +89,24 @@
     }
    }finally{if(seq===slotEpoch&&form.isConnected)slotButton.disabled=!complete();}
   }
-  const minus=button('減少一位預約人',()=>{if(people.length>1){people.pop();expanded.delete(people.length);renderPeople();invalidate();}});
+  function removePerson(index){
+   if(people.length<=1)return;
+   people.splice(index,1);
+   const previous=[...expanded];expanded.clear();
+   for(const i of previous)if(i!==index)expanded.add(i>index?i-1:i);
+   const remaining=Math.min(index,people.length-1);
+   expanded.add(remaining);
+   renderPeople();invalidate();
+   peopleFields.querySelector('[data-edit-person="'+remaining+'"] summary')?.focus();
+  }
   const plus=button('增加預約人',()=>{
    if(people.length<max){people.push({...makeSelection(),position:people.length+1});expanded.add(people.length-1);renderPeople();invalidate();
     peopleFields.querySelector('[data-edit-person="'+(people.length-1)+'"]')?.scrollIntoView({block:'start',behavior:'smooth'});}
   });
   const addPerson=node('fieldset');addPerson.className='frontdesk-edit-add-person';addPerson.append(plus);
-  countActions.append(minus,readCount);count.append(countActions);
+  countActions.append(readCount);count.append(countActions);
   function renderPeople(){
-   readCount.textContent=people.length+' 位';minus.disabled=people.length<=1;plus.hidden=people.length>=max;
+   readCount.textContent=people.length+' 位';plus.hidden=people.length>=max;
    peopleFields.replaceChildren();
    for(const [index,p] of people.entries()){
     const title='第 '+(index+1)+' 位預約';
@@ -144,16 +158,17 @@
       const label=[service.name,service.durationMinutes&&service.durationMinutes+' 分'].filter(Boolean).join('・');
       card.append(choice(label,!!entry,()=>{
        if(p.items.has(service.id))p.items.delete(service.id);
-       else p.items.set(service.id,{serviceId:service.id,quantity:1});refresh();
+       else p.items.set(service.id,{...(p.originalItems.get(service.id)||{serviceId:service.id,quantity:1})});refresh();
       }));
-      if(entry&&service.active){
-       const q=node('select');q.setAttribute('aria-label',service.name+'數量');
-       for(const n of [1,2]){const option=node('option',n+' 份');option.value=String(n);q.append(option);}
-       q.value=String(entry.quantity);q.onchange=()=>{entry.quantity=Number(q.value);invalidate();};card.append(q);
-      }
+      if(entry?.quantity>1)card.append(node('small','原預約 '+entry.quantity+' 份'));
       items.append(card);
      }
      person.append(section);
+    }
+    if(people.length>1){
+     const actions=node('div');actions.className='frontdesk-edit-actions';
+     actions.append(button('移除第 '+(index+1)+' 位預約人',()=>removePerson(index)));
+     person.append(actions);
     }
     peopleFields.append(card);
     if(index===0)peopleFields.append(addPerson);

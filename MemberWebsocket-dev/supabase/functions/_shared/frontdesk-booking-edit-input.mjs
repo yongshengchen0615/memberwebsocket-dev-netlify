@@ -16,12 +16,18 @@ export function bookingEditInput(body, action){
  if((action==='save'&&(typeof body.requestId!=='string'||!uuid.test(body.requestId)))||typeof body.expectedUpdatedAt!=='string'||
     body.expectedUpdatedAt.length>50||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))return invalid();
  if(!Array.isArray(body.participants)||body.participants.length<1||body.participants.length>10)return invalid();
- let positions=new Set();
+ const positions=new Set(),sources=new Set();
+ const mapped=body.participants.some(p=>p&&Object.hasOwn(p,'sourcePosition'));
  const participants=body.participants.map(p=>{
   if(!p||!Number.isInteger(p.position)||p.position<1||p.position>10||positions.has(p.position)||
     !(p.technicianId===null||(typeof p.technicianId==='string'&&uuid.test(p.technicianId)))||
     !Array.isArray(p.items)||!p.items.length||p.items.length>20)return invalid();
   positions.add(p.position);
+  if(mapped){
+   const source=p.sourcePosition;
+   if(source!==null&&(!Number.isInteger(source)||source<p.position||source>10||sources.has(source)))return invalid();
+   if(source!==null)sources.add(source);
+  }
   const services=new Set();
   const items=p.items.map(i=>{
    if(!i||typeof i.serviceId!=='string'||!uuid.test(i.serviceId)||services.has(i.serviceId.toLowerCase())||
@@ -30,8 +36,16 @@ export function bookingEditInput(body, action){
    return {serviceId:i.serviceId.toLowerCase(),quantity:i.quantity};
   }).sort((a,b)=>a.serviceId.localeCompare(b.serviceId));
   if(p.gender!==undefined&&p.gender!==null&&!['male','female','unspecified'].includes(p.gender))return invalid();
-  return {position:p.position,technicianId:p.technicianId?.toLowerCase()??null,items,...(p.gender!==undefined?{gender:p.gender}:{})};
+  return {position:p.position,technicianId:p.technicianId?.toLowerCase()??null,items,...(mapped?{sourcePosition:p.sourcePosition}:{}),...(p.gender!==undefined?{gender:p.gender}:{})};
  }).sort((a,b)=>a.position-b.position);
+ if(mapped){
+  let last=0,added=false;
+  for(const p of participants){
+   if(p.sourcePosition===null){added=true;continue;}
+   if(added||p.sourcePosition<=last)return invalid();
+   last=p.sourcePosition;
+  }
+ }
  if(body.bookingDate!==undefined)return invalid();
  if(action==='slots'){
   if(body.startTime!==undefined||body.requestId!==undefined)return invalid();

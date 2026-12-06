@@ -1612,3 +1612,58 @@ test('frontdesk cancellation detail link remains scoped until the reviewer opens
  await expect(page.getByText('預約人：取消紀錄測試')).toHaveCount(0);
  expect(new URL(page.url()).searchParams.has('bookingId')).toBe(false);
 });
+
+test('AC-DESK-PERSON-001: remove the chosen person without a quantity editor or a draft write',async({page})=>{
+ await page.setViewportSize({width:320,height:640});
+ const id='30000000-0000-4000-8000-000000000088',version='2099-01-01T01:00:00+08:00',calls=[];
+ const people=[{position:1,technicianId:'tech-a',gender:'female',items:[{serviceId:'service-old',quantity:1}]},
+  {position:2,technicianId:'tech-b',gender:'male',items:[{serviceId:'service-old',quantity:1}]},
+  {position:3,technicianId:'tech-c',gender:'female',items:[{serviceId:'service-old',quantity:2}]}];
+ const booking={id,status:'confirmed',updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'測試團體',partySize:3,participants:people.map(p=>({position:p.position,services:[{title:'腳底按摩',quantity:p.items[0].quantity}]}))};
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const p=route.request().postDataJSON();calls.push(p);let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.source.stores')data={stores:[]};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
+  else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.bookings')data={bookings:[]};
+  else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
+  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',maxPartySize:3,
+   technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'},{id:'tech-c',name:'技師丙'}],
+   services:[{id:'service-old',name:'腳底按摩',active:true}],participants:people};
+  else if(p.action==='frontdesk.booking.edit.slots')data={bookingId:id,bookingDate:'2099-01-02',slots:[{startTime:'10:00',endTime:'11:00',available:true}]};
+  else if(p.action==='frontdesk.booking.edit.save')data={changed:true};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await page.getByRole('combobox',{name:'預約清單狀態'}).selectOption('confirmed');
+ const open=()=>page.getByRole('button',{name:'修改預約',exact:true}).click();
+ await open();
+ const form=page.getByRole('dialog',{name:'修改預約'});
+ const middle=form.locator('[data-edit-person="1"]');
+ await middle.locator('summary').click();
+ await middle.getByRole('button',{name:'移除第 2 位預約人'}).click();
+ await expect(form.locator('[data-edit-person]')).toHaveCount(2);
+ await expect(form.locator('[data-edit-person="1"] summary')).toContainText('技師丙');
+ await expect(form.locator('select')).toHaveCount(0);
+ await expect(form.getByRole('button',{name:'儲存修改'})).toBeDisabled();
+ await form.getByRole('button',{name:'取消',exact:true}).click();
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.save')).toHaveLength(0);
+ await open();
+ await expect(form.locator('[data-edit-person="1"] summary')).toContainText('技師乙');
+ await middle.locator('summary').click();
+ await middle.getByRole('button',{name:'移除第 2 位預約人'}).click();
+ await form.getByRole('button',{name:'查看可預約時段'}).click();
+ await form.getByRole('button',{name:'10:00 ～ 11:00'}).click();
+ page.once('dialog',dialog=>dialog.accept());
+ await form.getByRole('button',{name:'儲存修改'}).click();
+ await expect(form).toBeHidden();
+ const expected=[{position:1,sourcePosition:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1}]},
+  {position:2,sourcePosition:3,technicianId:'tech-c',items:[{serviceId:'service-old',quantity:2}]}];
+ expect(calls.find(x=>x.action==='frontdesk.booking.edit.slots').participants).toEqual(expected);
+ expect(calls.find(x=>x.action==='frontdesk.booking.edit.save')).toMatchObject({bookingId:id,startTime:'10:00',participants:expected});
+ expect(calls.find(x=>x.action==='frontdesk.booking.edit.save').bookingDate).toBeUndefined();
+});

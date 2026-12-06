@@ -245,6 +245,67 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.match(lastEdit.message_text,/預約人數：1 位/);
   const newestTechEdit=await techJobs();
   assert.ok(newestTechEdit.slice(-2).some(x=>x.recipient===tb),'the removed technician is included when party shrinks');
+  // AC-DESK-PERSON-002: business SQL keeps stable retained participant rows,
+  // snapshots, reservations and recipient differences when the middle is removed.
+  await sql('update SHOP.booking_settings set max_party_size=3');
+  const groupId=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+6,'11:00',$3,'')).id id",
+   ['BOOK-REMOVE-PERSON-'+crypto.randomUUID(),memberId,[
+    {technicianId:a,items:[{serviceId:oldService,quantity:1}]},
+    {technicianId:b,items:[{serviceId:newService,quantity:1}]},
+    {technicianId:c,items:[{serviceId:oldService,quantity:2}]},
+   ]]))[0].id;
+  await sql("update SHOP.booking_participants set member_note='筆記'||position::text,gender=case when position=2 then 'male' else 'female' end where booking_id=$1",[groupId]);
+  const snapshot=()=>sql(`select p.id,p.position,p.gender,p.member_note,i.quantity,i.unit_price_amount,
+   r.technician_id,r.start_at::text,r.end_at::text from SHOP.booking_participants p
+   join SHOP.booking_participant_items i on i.participant_id=p.id
+   join SHOP.booking_participant_reservations r on r.participant_id=p.id and r.is_active
+   where p.booking_id=$1 order by p.position`,[groupId]);
+  const roster=await snapshot();
+  assert.equal(roster.length,3);
+  const details=await call('options',{bookingId:groupId});
+  const kept=details.participants.filter(x=>x.position!==2).map((p,i)=>({position:i+1,sourcePosition:p.position,
+   technicianId:p.technicianId,items:p.items.map(({serviceId,quantity})=>({serviceId,quantity}))}));
+  const draft={bookingId:groupId,expectedUpdatedAt:details.updatedAt,participants:kept};
+  await assert.rejects(call('slots',draft),/INVALID_BOOKING_PARTICIPANTS/,
+   'the deployed baseline understands only positional replacement, not chosen removal');
+  await h.db.exec(source('20261205162900_frontdesk_remove_selected_participant.sql'));
+  assert.ok((await call('slots',draft)).slots.some(x=>x.startTime==='11:00'&&x.available));
+  assert.deepEqual(await snapshot(),roster,'preview and cancelling editing leave all rows unchanged');
+  for(const bad of [
+   [{...kept[0],sourcePosition:3},kept[1]], [{...kept[0],sourcePosition:4},kept[1]],
+   [kept[0],(({sourcePosition,...p})=>p)(kept[1])], [],
+  ])await assert.rejects(call('save',{...draft,participants:bad,startTime:'11:00',requestId:crypto.randomUUID()}),
+   /INVALID_BOOKING_PARTICIPANTS|PLATFORM_INVALID_INPUT/);
+  await assert.rejects(call('save',{...draft,expectedUpdatedAt:'2001-01-01T00:00:00Z',startTime:'11:00',requestId:crypto.randomUUID()}),/BOOKING_CONFLICT/);
+  assert.deepEqual(await snapshot(),roster);
+  const remove={...draft,startTime:'11:00',requestId:crypto.randomUUID()};
+  const result=await call('save',remove);
+  assert.equal(result.booking.partySize,2);assert.equal(result.booking.bookingDate,details.bookingDate);
+  assert.equal(result.booking.startTime,'11:00');
+  assert.deepEqual(await snapshot(),[roster[0],{...roster[2],position:2}],'third person keeps original ID, sex, notes, price snapshot, portions, tech, and times');
+  assert.equal((await call('save',remove)).alreadyApplied,true);
+  const groupJobs=await sql(`select recipient from SHOP.notice_outbox where booking_id=$1 and channel='technician'
+   and event_key like 'frontdesk-edit:technician:%'`,[groupId]);
+  assert.deepEqual(groupJobs,[{recipient:tb}],'only the removed technician gets an edit notice');
+  assert.equal((await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+6,'11:00',$3,'')).id id",
+    ['BOOK-REMOVED-SLOT-'+crypto.randomUUID(),memberId,[{technicianId:b,items:[{serviceId:newService,quantity:1}]}]])).length,1);
+  const assigned=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+7,'11:00',$3,'')).id id",
+   ['BOOK-REMOVED-ASSIGNED-'+crypto.randomUUID(),memberId,[
+    {technicianId:a,items:[{serviceId:oldService,quantity:1}]},
+    {technicianId:c,items:[{serviceId:oldService,quantity:1}]},
+   ]]))[0].id;
+  await sql('update SHOP.bookings set roster_civil_date=true where id=$1',[assigned]);
+  // Emulate a customer who chose on-site assignment; C is reserved internally.
+  const [assignedRow]=await sql('update SHOP.booking_participants set technician_id=null where booking_id=$1 and position=2 returning id',[assigned]);
+  const confirmed=await call('options',{bookingId:assigned});
+  const replacement={bookingId:assigned,expectedUpdatedAt:confirmed.updatedAt,participants:[
+   {position:1,sourcePosition:2,technicianId:null,items:[{serviceId:oldService,quantity:1}]}
+  ]};
+  assert.ok((await call('slots',replacement)).slots.some(x=>x.startTime==='11:00'));
+  await call('save',{...replacement,startTime:'11:00',requestId:crypto.randomUUID()});
+  assert.deepEqual(await sql(`select p.id,p.position,p.technician_id,r.technician_id assigned
+   from SHOP.booking_participants p join SHOP.booking_participant_reservations r on r.participant_id=p.id
+   where p.booking_id=$1 and r.is_active`,[assigned]),[{id:assignedRow.id,position:1,technician_id:null,assigned:c}]);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
