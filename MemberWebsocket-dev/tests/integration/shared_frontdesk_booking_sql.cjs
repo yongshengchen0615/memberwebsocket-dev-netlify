@@ -278,6 +278,20 @@ test('shared switched store: validated consent, own pending queue, independently
   const pendingForTech=await adopted('booking.technician.list',{technicianId:worker,status:'pending'});
   assert.deepEqual(pendingForTech.bookings.map(x=>x.id),[foreign.id]);
   assert.deepEqual((await adopted('booking.technician.list',{technicianId:null,status:'pending'})).bookings,[]);
+  const onsite=await booking(b,plus(18),'16:00','16:30');
+  await toTenant(b,`with person as (
+    insert into SHOP.booking_participants(booking_id,position,technician_id)
+     values($1,1,null) on conflict(booking_id,position) do update set technician_id=null returning id)
+    insert into SHOP.booking_participant_reservations(participant_id,booking_id,technician_id,booking_date,start_time,end_time,is_active)
+    select person.id,bk.id,$2,bk.booking_date,bk.start_time,bk.end_time,true
+    from person cross join SHOP.bookings bk where bk.id=$1`,[onsite.id,worker]);
+  assert.ok((await adopted('booking.technician.list',{technicianId:worker,status:'pending'})).bookings.some(x=>x.id===onsite.id),
+    'baseline groups an onsite booking under the temporary roster hold');
+  await h.db.exec(sql('20261205163172_frontdesk_onsite_booking_workspace.sql'));
+  assert.ok((await adopted('booking.technician.list',{technicianId:null,status:'pending'})).bookings.some(x=>x.id===onsite.id));
+  assert.ok(!(await adopted('booking.technician.list',{technicianId:worker,status:'pending'})).bookings.some(x=>x.id===onsite.id));
+  assert.deepEqual((await adopted('booking.technicians')).technicians.map(x=>[x.technicianId,x.pendingCount]),[[worker,1],[null,1]]);
+  await toTenant(b,'delete from SHOP.bookings where id=$1',[onsite.id]);
   assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker,status:'confirmed'})).bookings,[]);
   await adopted('booking.technician.list',{status:'pending'},'PLATFORM_INVALID_INPUT');
   await adopted('booking.technician.list',{technicianId:null,status:'rejected'},'PLATFORM_INVALID_INPUT');
