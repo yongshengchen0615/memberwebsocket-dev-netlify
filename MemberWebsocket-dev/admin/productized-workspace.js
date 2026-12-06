@@ -28,7 +28,7 @@
     nav.setAttribute('aria-label','總管理員已核准功能的 LINE 設定');
     document.documentElement.dataset.workspace='merchant';
     const link=document.createElement('link');
-    link.rel='stylesheet';link.href='../platform/platform.css?v=merchant-expiry-readonly-20261101-1-central-ui-20261202-1';
+    link.rel='stylesheet';link.href='../platform/platform.css?v=merchant-expiry-readonly-20261101-1-central-ui-20261202-1&activity-ticket-types=20261206-1';
     document.head.append(link);
     try {
       // /admin/ mounts only workspace body nodes; deferred scripts from workspace.html
@@ -40,7 +40,7 @@
         document.head.append(script);
       });
       if(!window.PlatformExpiryTerm)await loadScript('../platform/expiry-term.js?v=expiry-term-20261101-1');
-      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-2&admin-feature-order=20261206-1');
+      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-2&admin-feature-order=20261206-1&activity-ticket-types=20261206-1');
       legacy.hidden=true;
       host.hidden=false;
       document.documentElement.dataset.productizedAdmin='true';

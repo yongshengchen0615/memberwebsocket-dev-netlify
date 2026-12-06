@@ -165,6 +165,8 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .grant-number-field>span{font-size:13px}
 .grant-number-field input{width:100%;min-width:0;min-height:48px;font-variant-numeric:tabular-nums}
 .grant-number-field small{display:block;line-height:1.6}
+.grant-ticket-types{min-inline-size:0;margin:12px 0 0;border:0;padding:0}
+.grant-ticket-types legend{font-weight:700;font-size:14px}
 .grant-switch{display:flex;flex-direction:row;align-items:flex-start;gap:12px;padding:12px;border-radius:10px;background:var(--platform-surface-raised,#fff);border:1px solid var(--platform-border-strong,#dfe6db);cursor:pointer}
 .grant-entitlement-card .grant-switch+ .grant-switch,.grant-entitlement-card .grant-number-field+.grant-switch{margin-top:14px}
 .grant-switch input{flex:0 0 20px;width:20px;min-width:20px;height:20px;min-height:20px;margin:1px 0 0;accent-color:var(--platform-primary,#1e5941)}

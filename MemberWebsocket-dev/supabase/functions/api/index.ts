@@ -151,6 +151,7 @@ function mapDatabaseError(error: unknown): ApiError {
   const message = String((error as { message?: string })?.message || "");
   const rules: Array<[string, number, string, string]> = [
     ["PLATFORM_QUOTA_EXCEEDED",409,"PLATFORM_QUOTA_EXCEEDED","已達總管理員設定的數量上限，請調整已啟用項目或聯絡總管理員。"],
+    ["EVENT_TICKET_TYPE_DISABLED",403,"EVENT_TICKET_TYPE_DISABLED","總管理員目前未開放此活動票券類型。"],
     ["PLATFORM_LOTTERY_DISABLED",403,"PLATFORM_LOTTERY_DISABLED","此商家未開放抽獎券，優惠券仍可使用。"],
     ["PLATFORM_ENTITLEMENTS_UNAVAILABLE",503,"PLATFORM_ENTITLEMENTS_UNAVAILABLE","暫時無法確認商家功能配額，請稍後再試。"],
     ["BOOKING_CONFLICT",409,"BOOKING_CONFLICT","預約已被更新，請重新載入票券後再選擇。"],
@@ -638,7 +639,8 @@ async function profileFor(supabase: SupabaseClient, member: any): Promise<Json> 
     tierSettings(supabase),
     serviceMinutesForMembers(supabase,[member.id]),
   ]);
-  return profileFrom(member,settings,totals.get(member.id) || 0);
+  return {...profileFrom(member,settings,totals.get(member.id) || 0),
+    referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")};
 }
 
 async function authorizeAdmin(supabase: SupabaseClient, identity: { lineUserId: string; displayName: string }): Promise<any> {
@@ -1539,6 +1541,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     // An unissued higher-tier campaign may be previewed, but is not a physical claim.
     // Never preview private referral or fixed templates, or another member's inventory.
     if (!claimRow && typeof businessContext === 'function' && (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)) return [];
+    if (!claimRow && typeof businessContext === "function" && businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)) return [];
     if (!claimRow && !shouldPreviewUnissuedHigherTierTicket(row,profile.tierKey,today)) return [];
     if (claimRow && String(claimRow.status || "") === "used") return [];
     const ticket = {

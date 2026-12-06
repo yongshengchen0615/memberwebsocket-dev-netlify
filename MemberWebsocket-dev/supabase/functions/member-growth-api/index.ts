@@ -292,6 +292,10 @@ serveBusiness('member-growth-api',async (request: Request) => {
     const write = action === "member.invitation.create" || action === "member.invitation.retry" || action === "member.referral.bind" || action === "points.transfer.create";
     await consumeRateLimit(supabase, identity, write);
     const member = await requireMember(supabase, identity);
+    if (["member.invitation.create","member.invitation.retry","member.referral.bind"].includes(action)
+      && businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")) {
+      throw new ApiError(403, "REFERRAL_REWARD_UNAVAILABLE", "此商家目前未開放邀請優惠。");
+    }
 
     let data: Json;
     if (action.startsWith("member.invitation.")) {

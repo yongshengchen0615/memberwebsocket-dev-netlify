@@ -11,6 +11,7 @@
   let busy = false;
   let renderingList = false;
   let loadTemplatesPromise = null;
+  let disabledEventTypes = [];
 
   function ready(callback) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', callback, { once: true });
@@ -127,6 +128,14 @@
         selectedUpdatedAt = '';
       }
       updateFixedUI();
+    });
+    window.addEventListener('activity-ticket-types-changed', event => {
+      disabledEventTypes = Array.isArray(event.detail?.disabled) ? event.detail.disabled : [];
+      const fixedOption = type.querySelector('option[value="fixed"]');
+      if (fixedOption) fixedOption.disabled = fixedOption.hidden = ['fixed','birthday'].every(kind => disabledEventTypes.includes(kind));
+      for (const option of document.getElementById('fixedTicketScheduleType').options)
+        option.disabled = option.hidden = disabledEventTypes.includes(option.value === 'birthday_month' ? 'birthday' : 'fixed');
+      updateFixedScheduleUI();
     });
     document.getElementById('fixedTicketScheduleType').addEventListener('change', updateFixedScheduleUI);
     document.getElementById('fixedTicketScheduleMonth').addEventListener('change', updateFixedScheduleUI);
@@ -399,6 +408,11 @@
     section?.classList.toggle('hidden', !fixed);
     document.querySelector('#eventTicketForm .date-range-control')?.classList.toggle('hidden', fixed);
     if (fixed) {
+      const schedule=document.getElementById('fixedTicketScheduleType');
+      if (!selectedFixedTicketId && schedule?.selectedOptions?.[0]?.disabled) {
+        const option=Array.from(schedule.options).find(item=>!item.disabled);
+        if (option) schedule.value=option.value;
+      }
       document.getElementById('eventTicketStartsOn').value = '';
       document.getElementById('eventTicketEndsOn').value = '';
       document.getElementById('eventTicketPrizeEditor')?.classList.add('hidden');
@@ -569,6 +583,10 @@
 
   async function runFixedNow() {
     if (busy || !selectedFixedTicketId) return;
+    const selected = templates.find(template => String(template.fixedTicketId || '') === selectedFixedTicketId);
+    if (selected && disabledEventTypes.includes(selected.scheduleType === 'birthday_month' ? 'birthday' : 'fixed')) {
+      showMessage('總管理員目前未開放這種固定票券的發放。'); return;
+    }
     setBusy(true);
     hideMessage();
     try {

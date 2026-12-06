@@ -1565,11 +1565,16 @@
       input.value=value===null||value===undefined?'':String(value);
     }
     grantForm.querySelector('[data-grant-lottery]').checked=settings.pointLotteryEnabled===true;
+    const disabledTicketTypes=settings.disabledEventTicketTypes??[];
+    for(const input of grantForm.querySelectorAll('[data-grant-event-ticket-type]'))
+      input.checked=!disabledTicketTypes.includes(input.dataset.grantEventTicketType);
   }
   function readGrantEntitlements() {
     const entitlements={membershipTiers:[...defaultEntitlements.membershipTiers],
       membershipTierEnabled:grantForm.querySelector('[data-grant-tier-enabled]').checked,
-      pointLotteryEnabled:grantForm.querySelector('[data-grant-lottery]').checked};
+      pointLotteryEnabled:grantForm.querySelector('[data-grant-lottery]').checked,
+      disabledEventTicketTypes:Array.from(grantForm.querySelectorAll('[data-grant-event-ticket-type]'))
+        .filter(input=>!input.checked).map(input=>input.dataset.grantEventTicketType)};
     for(const input of grantForm.querySelectorAll('[data-grant-limit]'))
       entitlements[input.dataset.grantLimit]=input.value.trim()===''?null:Number(input.value);
     return entitlements;
@@ -1605,7 +1610,7 @@
       const proposed=readGrantEntitlements();
       const baseline=grantTenant.entitlements||defaultEntitlements;
       const entitlementsChanged=Object.keys(proposed).some(key=>
-        Array.isArray(proposed[key])?JSON.stringify(proposed[key])!==JSON.stringify(baseline[key]):proposed[key]!==baseline[key]);
+        Array.isArray(proposed[key])?JSON.stringify(proposed[key])!==JSON.stringify(key==='disabledEventTicketTypes'?(baseline[key]??[]):baseline[key]):proposed[key]!==baseline[key]);
       grantPending={
         tenantId:grantTenant.id,expectedVersion:grantTenant.version,requestId:crypto.randomUUID(),
         features:Object.fromEntries(featureKeys.map(key=>[key,visibleFeatureKeys.includes(key) && Boolean(grantForm.querySelector('[data-grant-feature="'+key+'"]')?.checked)])),
