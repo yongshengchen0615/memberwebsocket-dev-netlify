@@ -666,7 +666,10 @@
             if(targetScope==='member')await window.BusinessContext?.refresh?.(config);
             if(stale())return;
             refreshing=true;
-            await onUpdate();if(stale())return;
+            const updated=await onUpdate();if(stale())return;
+            // A failed or superseded projection must not consume the revision.
+            // Void callbacks remain successful; only an explicit false retries.
+            if(updated===false)throw Error('BOOKING_SYNC_UPDATE_INCOMPLETE');
             if(typeof onBenefitsUpdate==='function')await onBenefitsUpdate({scope:'all',eventType:'business.reconcile'});
             if(stale())return;
             revision=current.revision;

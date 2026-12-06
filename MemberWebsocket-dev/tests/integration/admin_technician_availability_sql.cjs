@@ -21,6 +21,11 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
     '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
     '20261204201000_merchant_technician_feature_grant.sql','20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql','20261205152800_member_show_manual_technicians.sql'])
    await executeMigration(h.db,file);
+  // This older fixture stops before the early-booking functions. Use the
+  // deployed schedule-column definition before applying the new trigger.
+  const early=fs.readFileSync(path.join(migrations,'20261205155000_technician_early_booking.sql'),'utf8');
+  await h.db.exec(early.slice(early.indexOf('alter table'),early.indexOf('create function')));
+  await executeMigration(h.db,'20261205163100_technician_availability_revision.sql');
   const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
   const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
    const r=await h.rpc('platform_admin_technician_availability',{
@@ -48,7 +53,16 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await run('get',{},stranger,t.id,/BUSINESS_FORBIDDEN/);
   await run('get',{},user('3'),second.id,/TECHNICIAN_NOT_FOUND/);
   const work={workStartTime:'18:00',workEndTime:'02:00',expectedVersion:defs.version};
+  const emitted=async tenant=>(await h.db.query(`select scope,event_type from ${tenant.runtime_schema}.realtime_events
+    where event_type='booking.technician.availability.changed' order by id`)).rows;
+  assert.deepEqual(await emitted(t),[]);
   let saved=await run('schedule.save',work);
+  const scopedEvent=['admin','member'];
+  assert.deepEqual((await emitted(t)).map(e=>e.scope).sort(),scopedEvent,'committed schedule creates the member and admin revision');
+  assert.deepEqual(await emitted(second),[],'a different business receives no schedule notification');
+  await run('schedule.save',{...work,expectedVersion:saved.version});
+  assert.equal((await emitted(t)).length,2,'identical saved hours do not create another revision');
+
   assert.deepEqual(saved.schedule,{workStartTime:'18:00',workEndTime:'02:00'});
   await run('schedule.save',work,owner,t.id,/PLATFORM_CONFLICT/);
   assert.deepEqual(await names(),{[day]:['手動新增'],[later]:['手動新增']},'saved schedules are public without a LINE account');
@@ -65,7 +79,11 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await h.db.query("update platform_private.technician_schedules set work_end_time='09:08' where tenant_id=$1 and technician_id=$2",[t.id,oddTech]);
   assert.deepEqual(await names(),{[day]:['手動新增'],[later]:['手動新增']},'a small overlap without an actual grid tick is not enough');
   await h.db.query("update platform_private.technician_schedules set work_end_time='18:00' where tenant_id=$1 and technician_id=$2",[t.id,oddTech]);
+  const beforeLeave=(await emitted(t)).length;
   const providerLeave=await run('vacation.add',{expectedVersion:saved.version,startDate:day,endDate:day});
+  assert.equal((await emitted(t)).length,beforeLeave+2,'saved leave emits one revision per audience');
+  assert.deepEqual(await emitted(second),[]);
+
   assert.deepEqual((await names())[day],['非五分鐘格線'],'with no primary, an off-duty coworker still anchors the common grid');
   assert.deepEqual(new Set((await names())[later]),new Set(['手動新增','非五分鐘格線']));
   saved=await run('vacation.remove',{expectedVersion:providerLeave.version,vacationId:providerLeave.vacations[0].id});
@@ -124,7 +142,9 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const empty=await run('vacation.remove',{expectedVersion:leave.version,vacationId:leave.vacations[0].id});
   assert.deepEqual(empty.vacations,[]);
   const freeEarly=await fixtureDate(1),next=await fixtureDate(2),otherDay=await fixtureDate(7);
+  const beforeBatch=(await emitted(t)).length;
   await run('vacation.save',{expectedVersion:empty.version,dates:[freeEarly,later]},owner,t.id,/TECHNICIAN_BOOKING_CONFLICT/);
+  assert.equal((await emitted(t)).length,beforeBatch,'a rolled-back batch leaves no visible revision');
   assert.deepEqual((await run('get')).vacations,[],'a later conflict rolls the earlier selected range back');
   await run('vacation.save',{expectedVersion:empty.version,dates:[next,next]},owner,t.id,/PLATFORM_INVALID_INPUT/);
   await run('vacation.save',{expectedVersion:empty.version,dates:[freeEarly]},stranger,t.id,/BUSINESS_FORBIDDEN/);
@@ -132,6 +152,8 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.deepEqual(monthSelection.vacations.map(({startDate,endDate})=>[startDate,endDate]),[[freeEarly,next],[otherDay,otherDay]]);
   assert.equal(monthSelection.vacations.some(row=>'reason' in row),false);
   assert.ok(monthSelection.vacations.every(row=>row.source==='admin'&&!row.canRemove));
+  assert.equal((await emitted(t)).length,beforeBatch+2,'distinct leave ranges emit only one revision per audience');
+  assert.deepEqual(await emitted(second),[]);
   await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay]},owner,t.id,/PLATFORM_CONFLICT/);
 
  }finally{await h.db.close();}
