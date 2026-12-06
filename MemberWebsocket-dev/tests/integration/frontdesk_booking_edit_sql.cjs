@@ -210,6 +210,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await h.db.exec(sharedNotice.slice(sharedNotice.indexOf('create function platform_private.shared_frontdesk_review_message')));
   await h.db.exec(source('20261205161300_frontdesk_same_day_group_edit.sql'));
   await h.db.exec(source('20261205163150_frontdesk_edit_notice_comparison.sql'));
+  await h.db.exec(source('20261205163160_frontdesk_technician_edit_booker_name.sql'));
   const expand=await call('options',{bookingId:bid});
   assert.equal(expand.startTime,'10:00');
   assert.equal(expand.maxPartySize,2);
@@ -233,6 +234,14 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.equal(moved.booking.startTime,'14:00');
   assert.equal(moved.booking.partySize,2);
   assert.equal(moved.booking.status,'confirmed');
+  const [currentAudit]=await sql("select id from SHOP.booking_audit_events where target_id=$1 and action='FRONTDESK_BOOKING_EDITED' order by id desc limit 1",[bid]);
+  const currentCards=await sql("select recipient,card from platform_private.frontdesk_edit_technician_cards($1,$2,$3)",
+   [t.id,bid,currentAudit.id]);
+  assert.ok(currentCards.length);
+  for(const {card} of currentCards){
+   assert.equal(card.bookingName,'測試先生','standard member booking has no contact surname override; use profile surname + salutation');
+   assert.equal('phone' in card,false,'technician card must not expose the member phone');
+  }
   assert.deepEqual((await sql('select technician_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active order by technician_id',[bid])).map(x=>x.technician_id).sort(),[b,c].sort());
   const [originalNotice]=await sql(`select event_key,message_text from SHOP.notice_outbox
    where booking_id=$1 and channel='admin' and event_key like 'frontdesk-edit:%'
@@ -346,6 +355,18 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await sql('update SHOP.booking_services set female_requires_female_technician=false where id=$1',[newService]);
   const [persistedFemale]=await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[s,femaleBooking,femaleNotice.event_key]);
   assert.equal(persistedFemale.message,femaleNotice.message_text);
+  for(const migration of ['20261205163170_onsite_booking_roster_capacity.sql','20261205163171_onsite_booking_roster_persistence.sql',
+   '20261205163173_frontdesk_onsite_booking_edit.sql'])await h.db.exec(source(migration));
+  const currentOnsite=await call('options',{bookingId:assigned});
+  assert.equal(currentOnsite.participants[0].technicianId,null);
+  const [onsiteSnapshot]=await sql('select platform_private.frontdesk_edit_sources($1,$2) sources',[s,assigned]);
+  assert.equal(onsiteSnapshot.sources[0].assigned,null,'an old hold is never an actual technician assignment');
+  const updatedOnsite={bookingId:assigned,expectedUpdatedAt:currentOnsite.updatedAt,requestId:crypto.randomUUID(),
+    startTime:'12:00',participants:[{position:1,sourcePosition:1,technicianId:null,items:[{serviceId:oldService,quantity:1}]}]};
+  assert.ok((await call('slots',{bookingId:assigned,expectedUpdatedAt:currentOnsite.updatedAt,participants:updatedOnsite.participants})).slots.some(x=>x.startTime==='12:00'&&x.available));
+  await call('save',updatedOnsite);
+  assert.deepEqual(await sql('select participant_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active',[assigned]),[]);
+  assert.equal((await sql('select technician_id from SHOP.booking_participants where booking_id=$1',[assigned]))[0].technician_id,null);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });

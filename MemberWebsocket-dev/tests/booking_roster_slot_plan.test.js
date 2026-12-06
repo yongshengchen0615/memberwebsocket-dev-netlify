@@ -7,17 +7,21 @@ test('named primary is required and explicit assignments cannot be changed',asyn
  const tech=[{id:'A'},{id:'B'}], participants=[{technicianId:'B',durationMinutes:30},{durationMinutes:60}];
  const options={available:()=>true,eligible:()=>true,primaryId:'A',requirePrimary:true};
  assert.equal(assignBookingRoster(participants,tech,noon,options),null);
- assert.deepEqual(assignBookingRoster([{...participants[0],technicianId:'A'},participants[1]],tech,noon,options),['A','B']);
+ assert.deepEqual(assignBookingRoster([{...participants[0],technicianId:'A'},participants[1]],tech,noon,options),['A',null]);
  assert.equal(assignBookingRoster(participants,tech,noon,{...options,requirePrimary:false,available:id=>id!=='B'}),null);
 });
-test('unnamed group matches distinct eligible technicians for each actual duration',async()=>{
+test('onsite positions do not consult or consume even a one-person roster',async()=>{
  const {assignBookingRoster}=await implementation();
- const parts=[{durationMinutes:30,services:['general']},{durationMinutes:60,services:['special']}];
- const tech=[{id:'A',services:['general','special']},{id:'B',services:['general']},{id:'C',services:['special']}];
- const options={available:(id,range)=>id!=='C'&&range.end-noon<=(id==='B'?30:60)*60_000,
-  eligible:(p,t)=>p.services.every(service=>t.services.includes(service))};
- assert.deepEqual(assignBookingRoster(parts,tech,noon,options),['B','A']);
- assert.equal(assignBookingRoster(parts,tech.slice(0,1),noon,options),null);
+ const parts=[{durationMinutes:30},{durationMinutes:60}];
+ const tech=[{id:'A'}];
+ const options={available:()=>{throw Error('unassigned must not read capacity');},
+  eligible:()=>{throw Error('unassigned must not check roster');}};
+ assert.deepEqual(assignBookingRoster(parts,tech,noon,options),[null,null]);
+ assert.deepEqual(assignBookingRoster(parts,[],noon,options),[null,null]);
+ const named={...parts[0],technicianId:'A'};
+ const open={available:()=>true,eligible:()=>true};
+ assert.deepEqual(assignBookingRoster([named,...parts],tech,noon,open),['A',null,null]);
+ assert.equal(assignBookingRoster([named,named],tech,noon,open),null);
 });
 test('independent shifts keep gaps closed and overnight starts appear on the actual calendar date',async()=>{
  const {rosterShiftStarts}=await implementation();
@@ -27,7 +31,7 @@ test('independent shifts keep gaps closed and overnight starts appear on the act
  assert.deepEqual(rosterShiftStarts(shifts,'2027-02-31',30),[]);
 });
 
-test('gated Edge preview uses civil-date starts and honors unassigned phone reservations and buffer',async()=>{
+test('gated Edge preview uses civil-date starts and honors the shopwide phone fence without an unassigned technician buffer',async()=>{
  const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
  const date='2098-02-04';
  const shifts=[
@@ -48,7 +52,8 @@ test('gated Edge preview uses civil-date starts and honors unassigned phone rese
  assert.ok(single.includes('00:00')&&single.includes('19:00')&&single.includes('21:00'));
  assert.ok(!single.includes('10:00')&&!single.includes('19:30')&&!single.includes('20:00'));
  const buffered=await starts({...g,staffParticipants:[participant,participant]},10);
- assert.ok(!buffered.includes('00:00')&&!buffered.includes('19:00')&&!buffered.includes('21:00'));
+ assert.ok(buffered.includes('00:00')&&buffered.includes('19:00')&&buffered.includes('21:00'));
+ assert.ok(!buffered.includes('19:30')&&!buffered.includes('20:00'));
  await assert.rejects(readBookingRosterSlots({...client,rpc:async()=>({error:new Error()})},
   g,date,'',0,30,class extends Error{constructor(a,code){super(code);}},Error),/TECHNICIAN_AVAILABILITY_UNAVAILABLE/);
 });
@@ -131,12 +136,37 @@ test('resolved technician buffers apply to each chosen candidate and the full ph
  assert.ok(!(await starts('B')).includes('10:30'),'B’s explicit phone gap is 45 minutes');
  assert.ok((await starts('C')).includes('10:30'),'null C buffer uses 30-minute merchant gap');
  assert.ok(!(await starts('A','B')).includes('10:30'),'all chosen technicians must clear shopwide telephone gap');
- assert.ok((await starts(null)).includes('10:00'),'automatic assignment may choose A without applying another worker’s gap');
+ assert.ok((await starts(null)).includes('10:00'),'onsite neither chooses A nor applies any worker’s gap');
  phone=[];
  assert.ok((await starts('A')).includes('14:00'),'A can follow their own reservation immediately');
  assert.ok(!(await starts('B')).includes('14:30') && (await starts('B')).includes('15:00'));
  assert.ok(reads.some(([,d])=>d==='2098-02-02')&&reads.some(([,d])=>d==='2098-02-06'),
   'parallel queries cover neighboring date offsets for explicit technician buffers');
+});
+
+test('member slot reads offer onsite even with fully occupied staff, but named requests still conflict',async()=>{
+ const {readBookingRosterSlots}=await import('../supabase/functions/_shared/booking-roster-slots.ts');
+ const date='2098-02-04',ts=time=>date+'T'+time+':00';
+ const phone=[{id:'phone',start_at:ts('11:00'),end_at:ts('12:00')}];
+ const staff=[{booking_id:'named',technician_id:'A',start_at:ts('10:00'),end_at:ts('10:30')}];
+ const reads=[];
+ const client={rpc:async()=>({data:{schedules:[{technicianId:'A',workStartTime:'09:00',workEndTime:'13:00'}],vacations:[]}}),
+  from:table=>{reads.push(table);const q={data:table==='bookings'?[]:staff};
+   for(const k of ['select','gte','lte','in','eq','limit'])q[k]=()=>q;
+   q.like=()=>{q.data=phone;return q;};return q;}};
+ const onsite={durationMinutes:30,gender:'female',services:[{female_requires_female_technician:true}]};
+ const named={...onsite,technicianId:'A'};
+ const starts=async(parts,excluded='')=>(await readBookingRosterSlots(client,{
+  cfg:{require_primary_technician:false,slot_interval_minutes:30},duration:30,
+  staffParticipants:parts,activeTechnicians:[{id:'A',gender:'female'}],
+ },date,excluded,0,30,class extends Error{constructor(_status,code){super(code);}},Error)).map(s=>s.startTime);
+ const allOnsite=await starts([onsite,onsite,onsite]);
+ assert.deepEqual(reads,['bookings'],'onsite only needs shopwide occupancy, not roster reservations');
+ assert.ok(allOnsite.includes('10:00')&&!allOnsite.includes('11:00')&&allOnsite.includes('12:00'));
+ assert.ok(!(await starts([onsite,named])).includes('10:00'));
+ assert.ok((await starts([onsite,named])).includes('10:30'));
+ assert.ok((await starts([onsite,named],'named')).includes('10:00'));
+ await assert.rejects(starts([{...onsite,gender:''}]),/BOOKING_PARTICIPANT_GENDER_REQUIRED/);
 });
 
 test('each shift overrun is bounded and only extends an appointment begun before nominal closing',async()=>{

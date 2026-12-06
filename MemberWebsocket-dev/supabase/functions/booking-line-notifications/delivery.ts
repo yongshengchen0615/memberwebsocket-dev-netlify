@@ -661,7 +661,7 @@ function frontdeskRejectionCards(source: string): Array<Record<string, unknown>>
     });
   const originalLabels:Array<[string,string]>=[
       ['預約編號', '預約編號'], ['日期', '預約日期'], ['時間', '預約時間'],
-      ['原預約會員', '原預約會員'], ['電話', '電話'], ['人數', '預約人數'],
+      ['預約人', '原預約會員'], ['電話', '電話'], ['人數', '預約人數'],
       ...(!originalPeople.length?[['項目', '預約項目'], ['技師', '預約技師']] as Array<[string,string]>:[]),
       ['會員備註', '會員備註'], ['管理端說明', '管理端說明'],
   ];
@@ -770,15 +770,15 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
       const target = typeof targetBusiness === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness) && targetBusiness.length<=40;
       entry.search = new URLSearchParams({business:merchant,...(target ? {targetBusiness} : {})}).toString();
       entry.hash = '';
-      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:target?'查看所有待審核預約':'開啟共用櫃檯',uri:entry.toString()}});
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:target?'查看所有預約':'開啟共用櫃檯',uri:entry.toString()}});
     } else if (pendingReview && merchant) {
       // Reuse the trusted LIFF and merchant from delivery authorization, but
       // discard the per-booking filter and any other state from the button.
       entry.search = new URLSearchParams({business:merchant}).toString();
       entry.hash = '';
-      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看所有待審核預約',uri:entry.toString()}});
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看所有預約',uri:entry.toString()}});
     } else if (!pendingReview) {
-      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看／處理預約',uri:job.frontdeskUri}});
+      footerActions.push({type:'button',height:'sm',style:'primary',action:{type:'uri',label:'查看所有預約',uri:job.frontdeskUri}});
     }
   }
   if (!memberPending && (memberConfirmation || memberCustomNotice)) {
