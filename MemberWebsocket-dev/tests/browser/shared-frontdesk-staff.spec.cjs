@@ -84,8 +84,14 @@ async function setup(page, options = {}) {
     const fail = (status, code, message, details) => route.fulfill({ status, headers, json: { ok: false, error: { code, message, details } } });
     if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId });
     if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
-    if (input.action === 'shared-frontdesk.bootstrap')
-      return ok({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}) });
+    if (input.action === 'shared-frontdesk.bootstrap') {
+      const state=structuredClone({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}) });
+      if(fixture.bootstrapHold){
+        const hold=fixture.bootstrapHold;fixture.bootstrapHold=null;
+        hold.started.resolve();await hold.released.promise;
+      }
+      return ok(state);
+    }
     if (input.action === 'shared-frontdesk.apply') {
       fixture.staff = { status: 'pending', displayName: '測試人員' };
       return ok(fixture.staff);
@@ -577,4 +583,85 @@ test('AC-DESK-PERSON-003: shared desk can remove the first person, but never the
  expect(writes[0]).toMatchObject({business:'shop-a',bookingId:a.id,startTime:'10:30',
   participants:[{position:1,sourcePosition:2,technicianId:second,items:[{serviceId:item,quantity:2}]}]});
  expect(writes[0].bookingDate).toBeUndefined();
+});
+
+test('AC-SHARED-RESUME-001: foreground revalidates permissions without discarding a same-scope edit draft',async({page})=>{
+ const fixture=await setup(page,{width:320});
+ fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
+  updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
+  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆',type:'腳底'}],
+  participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'修改預約'});
+ await editor.getByRole('button',{name:'甲技師',exact:true}).click();
+ const count=action=>fixture.requests.filter(x=>x.action===action).length;
+ const initialBoot=count('shared-frontdesk.bootstrap'),initialReads=count('shared-frontdesk.bookings');
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect.poll(()=>count('shared-frontdesk.bootstrap')).toBe(initialBoot+1);
+ await expect(page.getByRole('button',{name:'重新整理權限'})).toBeEnabled();
+ await expect(editor.getByRole('button',{name:'甲技師',exact:true})).toHaveAttribute('aria-pressed','true',{timeout:2500});
+ expect(count('shared-frontdesk.bookings')).toBe(initialReads);
+ fixture.stores=fixture.stores.filter(x=>x.business!=='shop-a');
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect(editor).toBeHidden();
+ await expect(page.locator('#bookingList')).not.toContainText('甲客戶');
+});
+
+test('AC-SHARED-RESUME-002: a late foreground snapshot cannot restore a scope denied during an edit',async({page})=>{
+ const fixture=await setup(page);
+ fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
+  updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
+  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆'}],
+  participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'修改預約'});
+ await expect(editor.getByRole('button',{name:'查看可預約時段'})).toBeEnabled();
+ const bootCount=()=>fixture.requests.filter(x=>x.action==='shared-frontdesk.bootstrap').length;
+ const before=bootCount();
+ const hold={started:Promise.withResolvers(),released:Promise.withResolvers()};
+ fixture.bootstrapHold=hold;
+ try{
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await hold.started.promise;
+  fixture.stores=fixture.stores.filter(x=>x.business!=='shop-a');
+  await editor.getByRole('button',{name:'查看可預約時段'}).click();
+  await expect(editor).toBeHidden();
+  await expect(page.locator('#bookingList')).not.toContainText('甲客戶');
+ } finally {hold.released.resolve();}
+ await expect.poll(bootCount).toBe(before+2);
+ await expect(page.getByRole('combobox',{name:'商家',exact:true}).locator('option')).toHaveText(['請選擇一家商家','乙商家','丙商家']);
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.bookings'&&x.business==='shop-a')).toHaveLength(1);
+});
+
+test('AC-SHARED-RESUME-003: refreshed permissions follow the selected shop after closing a draft',async({page})=>{
+ const fixture=await setup(page);
+ fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
+ fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
+  updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
+  technicians:[{id:vacationTech,name:'甲技師'}],services:[{id:conflictId,active:true,name:'腳底放鬆'}],
+  participants:[{position:1,technicianId:null,items:[{serviceId:conflictId,quantity:1}]}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.getByRole('button',{name:'修改預約',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'修改預約'});
+ const cancel=editor.getByRole('button',{name:'取消',exact:true});
+ await expect(cancel).toBeEnabled();
+ // The current permission response retains only the other authorized shop.
+ fixture.stores=fixture.stores.filter(x=>x.business!=='shop-a');
+ const hold={started:Promise.withResolvers(),released:Promise.withResolvers()};
+ fixture.bootstrapHold=hold;
+ const picker=page.getByRole('combobox',{name:'商家',exact:true});
+ try{
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await hold.started.promise;
+  await cancel.click();
+  await picker.selectOption('shop-b');
+  await expect(page.locator('#bookingList')).toContainText('乙客戶');
+ } finally {hold.released.resolve();}
+ await expect(picker.locator('option')).toHaveText(['請選擇一家商家','乙商家','丙商家']);
+ await expect(picker).toHaveValue('shop-b');
+ await expect(page.locator('#bookingList')).toContainText('乙客戶');
 });
