@@ -695,6 +695,10 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   const visibleText = job.channel === 'admin' ? recipientSafeText :
     recipientSafeText.replace(/^(?:預約編號|原預約編號|新增預約編號|訂單編號)[：:][^\r\n]*(?:\r?\n|$)/gm, '');
   const parsed = parseBookingMessage(visibleText);
+  const comparison = parsed.title === '櫃檯修改預約' && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '')
+    ? visibleText.match(/^【櫃檯修改預約】\n([\s\S]*?)^【原預約】\n([\s\S]*?)^【修改後預約】\n([\s\S]+)$/m)
+    : null;
+  const comparedAfter = comparison ? parseBookingMessage(comparison[3]) : null;
   // Presentation only: the trusted frontdesk mode never changes the stored event.
   // The event key distinguishes an actual cancellation from an older pending
   // request: enabling frontdesk must never present the latter as completed.
@@ -739,6 +743,12 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     bodyContents.push(...buildMemberPendingCards(parsed, style.color));
   } else if (rejection) {
     bodyContents.push(...rejection);
+  } else if (comparison) {
+    const [, contact, before, after] = comparison;
+    for (const [label, section] of [['原預約', before], ['修改後預約', after]]) {
+      bodyContents.push(frontdeskLine(label, true),
+        ...frontdeskCards(parseBookingMessage(`【櫃檯修改預約】\n${contact}${section}`)));
+    }
   } else if (job.channel === 'frontdesk') {
     bodyContents.push(...frontdeskCards(parsed));
   } else {
@@ -816,7 +826,9 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
 
   return {
     type: 'flex',
-    altText: job.channel === 'frontdesk'
+    altText: comparedAfter
+      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter).slice(0, 2)].join('｜'), MAX_ALT_TEXT)
+      : job.channel === 'frontdesk'
       ? truncate([displayTitle, ...frontdeskSummaryLines(parsed).slice(0, 2),
         ...(parsed.participants[0]?.gender ? ['性別：' + parsed.participants[0].gender] : []),
         ...(parsed.participants[0]?.technician === '現場安排女技師' ? ['現場安排女技師'] : []),

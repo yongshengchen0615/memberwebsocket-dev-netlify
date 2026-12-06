@@ -399,7 +399,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         // the existing recipient/booking authorization guards. The outbox can
         // be queued before participant rows exist; never infer gender from
         // notification prose or the signed-in person's profile.
-        if (job.booking_id) {
+        // Rich edit comparisons already carry both snapshots. Do not use a
+        // live participant projection to replace historical labels or gender.
+        const editComparison = /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') &&
+          /^【原預約】$/m.test(deliveryJob.message_text) && /^【修改後預約】$/m.test(deliveryJob.message_text);
+        if (job.booking_id && !editComparison) {
           try {
             const bookingId = String(job.booking_id);
             if (!participantDisplayCache.has(bookingId)) {
