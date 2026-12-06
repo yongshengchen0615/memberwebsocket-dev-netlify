@@ -90,13 +90,13 @@ Deno.test('frontdesk review opens the merchant queue, while cancellation and per
  for(const [kind,title] of [['created','預約'],['modified:42','修改預約'],['modified:42','預約']]){
    const pending={...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail};
    const review=action({...pending,frontdeskCanReview:true});
-   assert(review?.label==='查看所有待審核預約'&&review?.uri===base,'review must use the real tenant LIFF and must not carry bookingId');
+   assert(review?.label==='查看所有預約'&&review?.uri===base,'review must use the real tenant LIFF and must not carry bookingId');
    assert(!action({...pending,frontdeskCanReview:false}),'notify-only must have no management action');
    assert(!action({...pending,frontdeskCanReview:true,frontdeskUri:'https://example.test/?business=shop-a'}),'non-LIFF routes are rejected');
  }
  for(const [kind,title] of [['cancel_requested:42','取消預約申請'],['cancelled:42','取消預約']]){
    const history=action({...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail,frontdeskCanReview:true});
-   assert(history?.label==='查看／處理預約'&&history?.uri===detail,'specific cancellation records retain their former link');
+   assert(history?.label==='查看所有預約'&&history?.uri===detail,'specific cancellation records retain their former link');
  }
 });
 
@@ -786,7 +786,7 @@ Deno.test('AC-001/002: frontdesk rejection is three readable Flex cards, no mixe
   const after=textFields(groups[2]).join('|');
   assert(summary.includes('執行人員')&&summary.includes('櫃檯人員')&&summary.includes('補登狀態')&&summary.includes('已確認'),
     'summary must describe who acted and that replacement is confirmed');
-  assert(before.includes('原預約資料')&&before.includes('已拒絕')&&before.includes('陳先生')&&before.includes('0900000000')&&before.includes('身體60')&&before.includes(originalId),
+  assert(before.includes('原預約資料')&&before.includes('已拒絕')&&before.includes('預約人|陳先生')&&before.includes('0900000000')&&before.includes('身體60')&&before.includes(originalId),
     'original card must retain actual customer and all original service details');
   assert(after.includes('櫃檯新增預約')&&after.includes('10:30')&&after.includes('肩頸30')&&after.includes('11技師')&&after.includes(addedId),
     'replacement card must retain correct new service and start time');
@@ -1067,6 +1067,7 @@ Deno.test('frontdesk booking edit uses the same LINE title in all four channels'
   const content=JSON.stringify(buildBookingFlexMessage(reviewedWithLabel));
   assert(content.includes('商家：顯示分店'),'actual LINE Flex keeps the merchant display name');
   assert(content.includes('targetBusiness=shop-b'),'merchant display name does not change the review target');
+  assert(content.includes('查看所有預約')&&!content.includes('查看所有待審核預約'),'authorized shared frontdesk uses the same booking CTA');
  }
  let captured='';
  const send:typeof fetch=async(_url,init)=>{
