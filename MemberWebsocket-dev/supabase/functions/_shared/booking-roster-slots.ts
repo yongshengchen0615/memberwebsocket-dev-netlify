@@ -16,6 +16,14 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   defaultInterval:number,ErrorType:SlotError,errorFromDb:(error:any)=>Error) {
   const ids=g.activeTechnicians.map((row:any)=>String(row.id));
   if (!ids.length) return [];
+  for (const participant of g.staffParticipants) {
+    if (participant.technicianId) continue;
+    const violation=bookingTechnicianViolation(participant,null,participant.services);
+    if (violation) throw new ErrorType(409,violation.code,violation.message);
+  }
+  const namedIds=[...new Set<string>(g.staffParticipants
+    .map((participant:any)=>String(participant.technicianId||'')).filter(Boolean))];
+  const empty=Promise.resolve({data:[],error:null});
   // We fetch schedules and occupancy in parallel. Always include the
   // adjacent booking-date offsets that a technician's 120-minute buffer
   // could reach across a civil/overnight boundary.
@@ -23,10 +31,10 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
   const bounds={from:addDays(date,-padding),to:addDays(date,padding)};
   const [shiftResult,individual,legacy,phone]=await Promise.all([
     s.rpc("platform_technician_booking_availability",{p_technician_ids:ids,p_date:date}),
-    s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at")
-      .gte("booking_date",bounds.from).lte("booking_date",bounds.to).in("technician_id",ids).eq("is_active",true).limit(1000),
-    s.from("bookings").select("id,technician_id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
-      .in("technician_id",ids).eq("party_size",1).in("status",["pending","confirmed"]).limit(1000),
+    namedIds.length ? s.from("booking_participant_reservations").select("booking_id,technician_id,start_at,end_at")
+      .gte("booking_date",bounds.from).lte("booking_date",bounds.to).in("technician_id",namedIds).eq("is_active",true).limit(1000) : empty,
+    namedIds.length ? s.from("bookings").select("id,technician_id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
+      .in("technician_id",namedIds).eq("party_size",1).in("status",["pending","confirmed"]).limit(1000) : empty,
     s.from("bookings").select("id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
       .like("request_id","PHONE-%").in("status",["pending","confirmed"]).limit(1000),
   ]);
@@ -71,6 +79,9 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
       }
       return phoneBlockedByBuffer.get(buffer);
     };
+    // A phone record blocks the whole shop even when no worker was named.
+    // The extra gap below belongs only to an explicitly chosen worker.
+    if (phoneBlocked(0)) continue;
     const assigned=assignBookingRoster(g.staffParticipants,g.activeTechnicians,start,{
       primaryId:g.primaryId,requirePrimary:primaryRequired,
       eligible:(p:any,t:any)=>!bookingTechnicianViolation({...p,technicianId:t.id},t,p.services),

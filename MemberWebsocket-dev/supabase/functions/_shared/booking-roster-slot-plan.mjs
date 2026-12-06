@@ -1,6 +1,6 @@
 import { technicianEarlyMinutes, technicianPolicyMinutes } from './technician-availability.mjs';
 
-// Candidate matching for the roster-driven booking clock. Durations are
+// Explicit assignments for the roster-driven booking clock. Durations are
 // individual service durations, not the group total including store time.
 const FIVE_MINUTES_MS=300_000;
 const MINUTE_MS=60_000;
@@ -20,37 +20,20 @@ export function assignBookingRoster(participants, technicians, start, {
       !Number.isFinite(start) || typeof available!=='function' || typeof eligible!=='function') return null;
   const roster=new Map(technicians.filter(row=>row?.id).map(row=>[row.id,row]));
   const result=Array(participants.length).fill(null), locked=new Set();
-  const candidates=[];
   for (const [index,participant] of participants.entries()) {
-    if (!Number.isSafeInteger(participant.durationMinutes) || participant.durationMinutes<1) return null;
+    if (!Number.isSafeInteger(participant.durationMinutes) ||
+        participant.durationMinutes<1 || participant.durationMinutes>1439) return null;
+    const id=participant.technicianId;
+    // Onsite is not a roster assignment. Leave the position empty without
+    // consulting a worker's qualifications, leave, or occupancy.
+    if (!id) continue;
     const range={start,end:start+participant.durationMinutes*MINUTE_MS};
-    const permitted=id=>Boolean(roster.has(id) && eligible(participant,roster.get(id)) && available(id,range));
-    if (participant.technicianId) {
-      const id=participant.technicianId;
-      if (locked.has(id) || !permitted(id)) return null;
-      locked.add(id);
-      result[index]=id;
-      candidates[index]=[];
-    } else {
-      candidates[index]=[...roster.keys()].filter(permitted);
-    }
+    if (locked.has(id) || !roster.has(id) ||
+        !eligible(participant,roster.get(id)) || !available(id,range)) return null;
+    locked.add(id);
+    result[index]=id;
   }
-  // Required primary must be selected explicitly. Do not silently switch
-  // the customer's selected technician or put the same one in two places.
   if (requirePrimary && !locked.has(primaryId)) return null;
-  const matched=new Map();
-  function match(index,seen) {
-    for (const id of candidates[index]) {
-      if (locked.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      if (matched.has(id) && !match(matched.get(id),seen)) continue;
-      matched.set(id,index);
-      return true;
-    }
-    return false;
-  }
-  for (const [index,id] of result.entries()) if (!id && !match(index,new Set())) return null;
-  for (const [id,index] of matched) result[index]=id;
   return result;
 }
 

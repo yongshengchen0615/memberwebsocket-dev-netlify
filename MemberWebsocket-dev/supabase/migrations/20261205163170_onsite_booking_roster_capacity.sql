@@ -22,6 +22,18 @@ declare
           or (r.requested is null and r.requires_female and r.gender='')
           or (r.requested is not null and not exists(select 1 from eligible e where e.pos=r.pos and e.id=r.requested))
      )
+     -- With no assigned staff there is no technician buffer, but an
+     -- active shopwide phone booking still owns its actual time range.
+     and not exists (
+       select 1 from %1$I.bookings b
+       where b.request_id like 'PHONE-%%' and b.status in ('pending','confirmed')
+         and b.id is distinct from $4
+         and b.start_at<$2+make_interval(mins=>
+           (select max(duration) from requested_services)+coalesce($8,(
+             select duration_minutes from %1$I.booking_services
+             where id='00000000-0000-4000-8000-000000000010'::uuid),0))
+         and b.end_at>$2
+     )
      and exists$new$;
 begin
  select pg_get_functiondef('platform_private.booking_roster_candidate_plan(uuid,timestamp,jsonb,uuid,integer,uuid[],boolean,integer)'::regprocedure)

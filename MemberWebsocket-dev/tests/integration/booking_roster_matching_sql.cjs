@@ -682,6 +682,15 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   await db.query(`insert into ${s}.bookings values(gen_random_uuid(),null,1,'confirmed','2099-04-01 10:50','2099-04-01 11:10','PHONE-roster-gap')`);
   assert.equal(await plan('10:00',a),null,'assignee-specific gap reaches an existing shopwide phone booking');
   assert.deepEqual(await plan('10:00',b),[b],'the same phone booking does not block an earlier non-overlapping booking with an explicit zero gap');
+  await db.exec(migration('20261205163170_onsite_booking_roster_capacity.sql'));
+  const planOnsite=async (start,excluded=null)=>(await one(
+   'select to_jsonb(platform_private.booking_roster_candidate_plan($1,$2,$3,$4,25)) v',
+   [tid,'2099-04-01T'+start,[{gender:'female',items:[{serviceId:service,quantity:1}]}],excluded])).v;
+  assert.deepEqual(await planOnsite('10:00'),[null],'no worker buffer on an onsite appointment ending before a phone booking');
+  assert.equal(await planOnsite('10:30'),null,'the shopwide phone fence also covers all-onsite previews');
+  const phoneId=(await one(`select id from ${s}.bookings where request_id='PHONE-roster-gap'`)).id;
+  assert.deepEqual(await planOnsite('10:30',phoneId),[null],'the excluded booking does not block its own preview');
+  assert.equal(await plan('10:00',a),null,'named-specific buffer still applies after the onsite change');
   await db.exec(`create trigger early_test_guard after insert on ${s}.booking_participant_reservations
     for each row execute function platform_private.technician_booking_guard('${tid}')`);
   await db.query(`insert into ${s}.booking_participant_reservations values(gen_random_uuid(),$1,true,'2099-04-01 08:30','2099-04-01 09:00')`,[a]);
