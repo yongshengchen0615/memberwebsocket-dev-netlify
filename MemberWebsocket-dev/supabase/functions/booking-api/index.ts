@@ -457,8 +457,8 @@ function bookingClient(row: any, items: any[] = [], benefits: any[] = [], frontd
     memberId: row.member_id,
     bookingSource: !row.member_id && String(row.request_id || "").startsWith("PHONE-") ? "phone" : "member",
     frontdeskReplacement, // Verified from paired frontdesk audit events, not user-controlled notes alone.
-    memberDisplayName: member?.display_name || "",
-    memberCode: member?.member_code || "",
+    memberDisplayName: frontdeskReplacement ? "櫃檯人員預約" : member?.display_name || "",
+    memberCode: frontdeskReplacement ? "" : member?.member_code || "",
     bookingDate: row.booking_date,
     startTime: String(row.start_time || "").slice(0, 5),
     endTime: String(row.end_time || "").slice(0, 5),
@@ -486,56 +486,82 @@ function bookingClient(row: any, items: any[] = [], benefits: any[] = [], frontd
   };
 }
 
-// Identify frontdesk replacement bookings by the two audited actions, the
-// original booking's rejected state/reason, and the same verified LINE actor.
-// A forged admin_note or surname alone cannot grant frontdesk provenance.
+// Match the same durable audit pair as the desk/technician SQL projections.
+// Changing presentation, scheduling fields or notes does not change origin.
 async function verifiedFrontdeskReplacements(supabase: SupabaseClient, rows: any[]): Promise<Set<string>> {
-  const pattern = /^原預約 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) 拒絕後的現場／電話預約$/i;
-  const candidates = rows.flatMap((row: any) => {
-    const match = pattern.exec(String(row.admin_note || ""));
-    return !row.member_id && String(row.request_id || "").startsWith("PHONE-") && match
-      ? [{ row, originalId: match[1].toLowerCase() }] : [];
-  });
-  if (!candidates.length) return new Set();
-  const originalIds = [...new Set(candidates.map(({ originalId }) => originalId))];
-  const auditIds = [...new Set([...candidates.map(({ row }) => String(row.id)), ...originalIds])];
-  const [originals, audits] = await Promise.all([
-    supabase.from("bookings").select("id,status,rejection_reason,rejected_by,booking_date").in("id", originalIds),
-    supabase.from("booking_audit_events")
-      .select("target_id,action,actor_role,actor_line_user_id,created_at")
-      .in("target_id", auditIds).in("action", ["BOOKING_PHONE_CREATED", "BOOKING_REJECTED"])
-      .eq("actor_role", "frontdesk"),
-  ]);
-  if (originals.error) throw mapDatabaseError(originals.error);
-  if (audits.error) throw mapDatabaseError(audits.error);
-  const originalsById = new Map((originals.data || []).map((item: any) => [String(item.id), item]));
-  const eventsById = new Map<string, any[]>();
-  for (const event of audits.data || []) {
-    const events = eventsById.get(String(event.target_id)) || [];
-    events.push(event);
-    eventsById.set(String(event.target_id), events);
+  const auditUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const candidates = new Map<string, any>(rows.filter((row) => {
+    const request = String(row.request_id || "");
+    return !row.member_id && !row.service_recipient_member_id && request.startsWith("PHONE-")
+      && auditUuid.test(request.slice(6));
+  }).map((row) => [String(row.id), row]));
+  if (!candidates.size) return new Set();
+
+  // Bound PostgREST query-string size on the largest admin history page.
+  const readBatches = async (
+    keys: string[],
+    run: (chunk: string[]) => PromiseLike<{ data: any[] | null; error: any }>,
+  ): Promise<any[]> => {
+    const chunks: string[][] = [];
+    for (let i = 0; i < keys.length; i += 80) chunks.push(keys.slice(i, i + 80));
+    const results = await Promise.all(chunks.map(run));
+    for (const result of results) if (result.error) throw mapDatabaseError(result.error);
+    return results.flatMap((result) => result.data || []);
+  };
+  const auditFields = "target_id,actor_role,actor_line_user_id,created_at,metadata";
+  const creations = await readBatches([...candidates.keys()], (ids) =>
+    supabase.from("booking_audit_events").select(auditFields)
+      .in("target_id", ids).eq("target_type", "booking").eq("result", "success")
+      .eq("action", "BOOKING_PHONE_CREATED").in("actor_role", ["frontdesk", "admin"]));
+  const legacyLink = /^原預約 [0-9a-f-]{36} 拒絕後的現場／電話預約$/;
+  const createdEvents = creations.filter((event) =>
+    event.metadata?.source === "phone" && (typeof event.metadata?.durationMinutes === "number"
+      || legacyLink.test(String(candidates.get(String(event.target_id))?.admin_note || ""))));
+  if (!createdEvents.length) return new Set();
+
+  const rejections = await readBatches([...new Set(createdEvents.map((event) => String(event.created_at)))], (times) =>
+    supabase.from("booking_audit_events").select(auditFields)
+      .in("created_at", times).eq("target_type", "booking").eq("result", "success")
+      .eq("action", "BOOKING_REJECTED").in("actor_role", ["frontdesk", "admin"])
+      .eq("metadata->>rejectionReason", "unrecorded_phone_booking"));
+  const rejectedEvents = rejections.filter((event) => auditUuid.test(String(event.target_id)));
+  if (!rejectedEvents.length) return new Set();
+
+  const originals = await readBatches([...new Set(rejectedEvents.map((event) => String(event.target_id)))], (ids) =>
+    supabase.from("bookings").select("id,status,rejection_reason,rejected_by,rejected_at,booking_date").in("id", ids));
+  const originalsById = new Map(originals.map((original) => [String(original.id), original]));
+  const matched = new Map<string, Set<string>>();
+  const auditKey = (event: any) => JSON.stringify([event.created_at, event.actor_role, event.actor_line_user_id]);
+  const rejectedByAudit = new Map<string, any[]>();
+  for (const rejected of rejectedEvents) {
+    const key = auditKey(rejected);
+    const events = rejectedByAudit.get(key) || [];
+    events.push(rejected);
+    rejectedByAudit.set(key, events);
   }
-  const verified = new Set<string>();
-  for (const { row, originalId } of candidates) {
-    const original = originalsById.get(originalId);
-    if (!original || original.status !== "rejected" || original.rejection_reason !== "unrecorded_phone_booking"
-      || original.booking_date !== row.booking_date || String(original.id) === String(row.id)) continue;
-    const sourceEvents = (eventsById.get(originalId) || [])
-      .filter((event) => event.action === "BOOKING_REJECTED" && event.actor_line_user_id === original.rejected_by);
-    const createdEvents = (eventsById.get(String(row.id)) || [])
-      .filter((event) => event.action === "BOOKING_PHONE_CREATED" && event.actor_line_user_id === original.rejected_by);
-    if (createdEvents.some((created) => sourceEvents.some((rejected) =>
-      created.created_at === rejected.created_at && created.actor_line_user_id === rejected.actor_line_user_id))) {
-      verified.add(String(row.id));
+  for (const created of createdEvents) {
+    const id = String(created.target_id);
+    const row = candidates.get(id);
+    if (!row) continue;
+    for (const rejected of rejectedByAudit.get(auditKey(created)) || []) {
+      const original = originalsById.get(String(rejected.target_id));
+      if (!original || original.status !== "rejected" || original.rejection_reason !== "unrecorded_phone_booking"
+        || !original.rejected_at || original.booking_date !== row.booking_date || String(original.id) === id
+        || original.rejected_by !== rejected.actor_line_user_id) continue;
+      if (typeof created.metadata?.durationMinutes !== "number"
+        && row.admin_note !== `原預約 ${original.id} 拒絕後的現場／電話預約`) continue;
+      const origins = matched.get(id) || new Set<string>();
+      origins.add(String(original.id));
+      matched.set(id, origins);
     }
   }
-  return verified;
+  return new Set([...matched].filter(([, origins]) => origins.size === 1).map(([id]) => id));
 }
 
 async function hydrateBookings(supabase: SupabaseClient, rows: any[]): Promise<Json[]> {
   if (!rows.length) return [];
   const bookingIds = rows.map((row) => row.id);
-  const [itemResult, benefitResult] = await Promise.all([
+  const [itemResult, benefitResult, verified] = await Promise.all([
     supabase.from("booking_items")
       .select("booking_id,service_id,service_title,service_type,counts_toward_membership,unit_duration_minutes,unit_price_amount,quantity")
       .in("booking_id", bookingIds)
@@ -544,6 +570,7 @@ async function hydrateBookings(supabase: SupabaseClient, rows: any[]): Promise<J
       .select("booking_id,benefit_kind,benefit_ref,title_snapshot,status,redeemed_at,selected_at,result")
       .in("booking_id", bookingIds)
       .order("selected_at", { ascending: true }),
+    verifiedFrontdeskReplacements(supabase, rows),
   ]);
   if (itemResult.error) throw mapDatabaseError(itemResult.error);
   if (benefitResult.error) throw mapDatabaseError(benefitResult.error);
@@ -560,7 +587,6 @@ async function hydrateBookings(supabase: SupabaseClient, rows: any[]): Promise<J
     values.push(benefit);
     benefitGrouped.set(benefit.booking_id, values);
   }
-  const verified = await verifiedFrontdeskReplacements(supabase, rows);
   return rows.map((row) => bookingClient(row, grouped.get(row.id) || [],
     benefitGrouped.get(row.id) || [], verified.has(String(row.id))));
 }

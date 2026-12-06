@@ -248,6 +248,20 @@ test('shared switched store: validated consent, own pending queue, independently
   assert.equal(managerCreated.phoneBookingStatus,'confirmed');
   assert.equal((await manager(managerBody)).phoneBookingId,managerCreated.phoneBookingId);
 
+  // Only the two actual, atomically paired conflict rows receive the canonical
+  // label. The original rejected member still retains their identity.
+  await h.db.exec(sql('20261205162500_frontdesk_conflict_identity.sql'));
+  const deskDetails=async id=>(await h.db.query(
+   'select platform_private.frontdesk_booking_json($1,$2) as data',[b.runtime_schema,id])).rows[0].data;
+  assert.equal((await deskDetails(candidate.id)).status,'rejected');
+  assert.notEqual((await deskDetails(candidate.id)).name,'櫃檯人員預約');
+  for(const id of [created.phoneBookingId,managerCreated.phoneBookingId]){
+   const details=await deskDetails(id);
+   assert.equal(details.name,'櫃檯人員預約');
+   assert.equal(details.phone,'');
+  }
+
+
 
   assert.equal((await adopted('booking.technicians')).storeName,b.name,'legacy choices still show the official name');
   await h.db.query('update platform_private.merchant_frontdesk_shared_choices set display_name=$2 where tenant_id=$1',[b.id,'共用櫃檯 B 分店']);

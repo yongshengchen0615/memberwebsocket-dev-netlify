@@ -140,9 +140,11 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
     alter table ${schema}.bookings add column contact_surname text,add column contact_salutation text,add column contact_source text,
      add column member_note text,add column cancelled_at timestamptz,add column confirmed_by text,
      add column cancellation_decision text,add column cancellation_requested_at timestamptz,
-     add column cancellation_source_status text,add column cancellation_requested_by text;
+     add column cancellation_source_status text,add column cancellation_requested_by text,
+     add column booking_date date default '2099-04-01',add column request_id text,add column rejected_by text,add column admin_note text,
+     add column rejection_reason text,add column rejected_at timestamptz;
     alter table ${schema}.booking_participant_reservations add column participant_id uuid;
-    create table ${schema}.booking_audit_events(id bigserial primary key,target_type text,target_id text,actor_role text,actor_line_user_id text,action text,result text);
+    create table ${schema}.booking_audit_events(id bigserial primary key,target_type text,target_id text,actor_role text,actor_line_user_id text,action text,result text,metadata jsonb,created_at timestamptz default now());
     create table ${schema}.booking_participants(id uuid primary key,booking_id uuid,position int,member_note text);
     create table ${schema}.booking_participant_items(id uuid default gen_random_uuid() primary key,participant_id uuid,service_id uuid,service_title text,quantity int,created_at timestamptz default now());
     create table ${schema}.booking_items(id uuid default gen_random_uuid() primary key,booking_id uuid,service_id uuid,service_title text,quantity int,created_at timestamptz default now());`);
@@ -151,6 +153,11 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205152000_technician_notice_live_lease.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205153000_technician_booking_contact_name.sql'),'utf8'));
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205161400_technician_member_cancellation_notice.sql'),'utf8'));
+  const identityMigration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205162500_frontdesk_conflict_identity.sql'),'utf8');
+  const projectionMigration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205162600_technician_conflict_display_name.sql'),'utf8');
+  // This fixture loads notice tables but not the unrelated desk/workspace RPCs.
+  await db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
+  await db.exec(projectionMigration.slice(projectionMigration.indexOf('do $notice$')));
   const appC='30000000-0000-4000-8000-000000000003',staffC='U'+'d'.repeat(32),tester='U'+'e'.repeat(32);
   const p1='50000000-0000-4000-8000-000000000001',p2='50000000-0000-4000-8000-000000000002';
   const service1='60000000-0000-4000-8000-000000000001',service2='60000000-0000-4000-8000-000000000002';
@@ -252,6 +259,27 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   assert.doesNotMatch(JSON.stringify(pendingNotice),/0900000000|阿梅/);
   await db.query(`update ${alias}.bookings set status='cancelled' where id=$1`,[pendingId]);
   assert.equal((await queue(db,alias)).filter(x=>x.booking_id===pendingId).length,1,'same cancellation never duplicates the job');
+  // Synthetic historical audit pair: presentation uses neither a mutable
+  // surname nor the rejected original's name or phone.
+  const conflictId='40000000-0000-4000-8000-000000000005';
+  await insert(db,alias,conflictId);
+  await db.query(`update ${alias}.bookings set request_id=$2,contact_surname='不應引用原會員',contact_salutation='ms'
+    where id=$1`,[conflictId,'PHONE-'+conflictId]);
+  await insert(db,alias,booking3,1,'rejected',person);
+  await db.query(`update ${alias}.bookings set rejection_reason='unrecorded_phone_booking',rejected_by=$2,rejected_at=now()
+    where id=$1`,[booking3,owner]);
+  await db.query(`insert into ${alias}.booking_audit_events
+    (target_type,target_id,actor_role,actor_line_user_id,action,result,metadata) values
+    ('booking',$1,'frontdesk',$3,'BOOKING_PHONE_CREATED','success','{"source":"phone","durationMinutes":32}'),
+    ('booking',$2,'frontdesk',$3,'BOOKING_REJECTED','success','{"rejectionReason":"unrecorded_phone_booking"}')`,
+   [conflictId,booking3,owner]);
+  await deskConfirm(conflictId);
+  const conflictNotice=(await queue(db,alias)).find(row=>row.booking_id===conflictId);
+  assert.equal(conflictNotice.recipient,staffA);
+  await claim(db,alias,conflictNotice.id);
+  const conflictCard=(await delivery(db,tenantA,conflictNotice.id)).card;
+  assert.equal(conflictCard.bookingName,'櫃檯人員預約');
+  assert.doesNotMatch(JSON.stringify(conflictCard),/不應引用原會員|0900000000|陳先生/);
   await db.query('update platform_private.technician_applications set status=$1 where id=$2',['suspended',app]);
   assert.equal(await delivery(db,tenantA,c.id),null,'do not send after unlink/revocation');
  } finally {await db.close();}

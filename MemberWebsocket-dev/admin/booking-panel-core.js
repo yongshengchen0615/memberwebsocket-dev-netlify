@@ -2400,7 +2400,7 @@
           })) : [],
         })),
       });
-      card.dataset.bookingCopyContactName = isFrontdeskReplacement(booking) ? '櫃檯人員' : bookingContactName(booking);
+      card.dataset.bookingCopyContactName = isFrontdeskReplacement(booking) ? '櫃檯人員預約' : bookingContactName(booking);
       card.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(booking) || '';
       card.dataset.bookingCopyFirstParticipantGender = String(booking.firstParticipantGender || '');
       card.dataset.bookingCopyPhone = isFrontdeskReplacement(booking) ? '' : String(booking.contactPhone || '—');
@@ -2559,7 +2559,7 @@
     }
     memberMeta.appendChild(idMeta);
     if (isPhoneBooking(booking)) {
-      memberMeta.append(summaryMetaItem('預約來源', isFrontdeskReplacement(booking) ? '櫃檯人員' : '管理端登記 · 非會員'));
+      memberMeta.append(summaryMetaItem('預約來源', isFrontdeskReplacement(booking) ? '櫃檯人員預約' : '管理端登記 · 非會員'));
     } else {
       memberMeta.append(
         summaryMetaItem('LINE 名稱', String(booking.memberDisplayName || '未取得')),
@@ -2607,7 +2607,7 @@
     copyButton.className = 'booking-copy-button';
     copyButton.dataset.bookingAdminAction = 'copy-booking';
     copyButton.textContent = '複製預約內容';
-    copyButton.setAttribute('aria-label', `複製 ${isFrontdeskReplacement(booking) ? '櫃檯人員' : bookingContactName(booking)} 的預約內容`);
+    copyButton.setAttribute('aria-label', `複製 ${isFrontdeskReplacement(booking) ? '櫃檯人員預約' : bookingContactName(booking)} 的預約內容`);
     summary.appendChild(copyButton);
 
     return summary;

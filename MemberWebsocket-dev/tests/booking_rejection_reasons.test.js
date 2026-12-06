@@ -214,11 +214,11 @@ test('AC-FR-010: administration only treats audit-proven paired booking as front
  assert.match(api,/BOOKING_REJECTED/);
  assert.match(api,/original\.status !== "rejected"/);
  assert.match(api,/original\.rejection_reason !== "unrecorded_phone_booking"/);
- assert.match(api,/created\.created_at === rejected\.created_at/);
- assert.match(api,/created\.actor_line_user_id === rejected\.actor_line_user_id/);
+ assert.match(api,/auditKey = .*event\.created_at, event\.actor_role, event\.actor_line_user_id/);
+ assert.match(api,/original\.rejected_by !== rejected\.actor_line_user_id/);
  assert.match(api,/frontdeskReplacement, \/\/ Verified from paired frontdesk audit events/);
  assert.match(ui,/booking\.frontdeskReplacement === true/);
- assert.match(ui,/預約來源', isFrontdeskReplacement\(booking\) \? '櫃檯人員'/);
+ assert.match(ui,/預約來源', isFrontdeskReplacement\(booking\) \? '櫃檯人員預約'/);
  assert.match(ui,/if \(!isFrontdeskReplacement\(booking\)\)/);
  assert.match(ui,/card\.dataset\.bookingFrontdeskReplacement = String\(isFrontdeskReplacement\(booking\)\)/);
  assert.match(ui,/isFrontdeskReplacement\(booking\) \? '' : String\(booking\.contactPhone/);

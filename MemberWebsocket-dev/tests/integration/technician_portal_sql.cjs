@@ -246,6 +246,12 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const groupId=await booking(day,'23:15','00:05',{duration:50,participantEnd:'23:45'});
   const bookingId=await booking(plusTwo,'18:00','18:30');
   await executeMigration(h.db,'20261205161900_technician_booking_completion.sql');
+  const identityMigration=fs.readFileSync(path.join(migrations,'20261205162500_frontdesk_conflict_identity.sql'),'utf8');
+  const projectionMigration=fs.readFileSync(path.join(migrations,'20261205162600_technician_conflict_display_name.sql'),'utf8');
+  // The portal fixture uses the actual workspace RPC without the desk/LINE routes.
+  await h.db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
+  await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
+
   const workspace=(p_action,p_body,p_actor=worker,error,p_tenant_id=t.id)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body
   },error);
@@ -310,6 +316,30 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(completionNotices,[{channel:'member',recipient:user('9')}],'one canonical notification to the booking member');
   const cancelled=await booking(historyDay,'19:00','19:30',{participantEnd:'19:30',historical:'cancelled'});
   assert.deepEqual((await workspace('booking.list',{status:'cancelled'})).bookings.map(x=>[x.id,x.canComplete]),[[cancelled,false]]);
+  // This reduced tenant fixture predates the production rejection column.
+  await h.db.exec(`alter table ${schema}.bookings add column if not exists rejection_reason text`);
+  const originalConflict=await booking(historyDay,'20:00','20:30',{participantEnd:'20:30',historical:'rejected'});
+  const shiftedConflict=await booking(historyDay,'21:00','21:30',{participantEnd:'21:30',historical:'confirmed'});
+  await h.db.query(`update ${schema}.bookings set rejection_reason='unrecorded_phone_booking',rejected_by=$2,rejected_at=now()
+    where id=$1`,[originalConflict,owner]);
+  await h.db.query(`update ${schema}.bookings set member_id=null,request_id=$2,contact_source='custom',
+    contact_surname='不可顯示的舊名稱',contact_salutation='mr',admin_note='修改後內部備註' where id=$1`,
+    [shiftedConflict,'PHONE-'+shiftedConflict]);
+  await h.db.query(`insert into ${schema}.booking_audit_events
+    (target_type,target_id,actor_role,actor_line_user_id,action,result,metadata) values
+    ('booking',$1,'admin',$3,'BOOKING_PHONE_CREATED','success','{"source":"phone","durationMinutes":30}'),
+    ('booking',$2,'admin',$3,'BOOKING_REJECTED','success','{"rejectionReason":"unrecorded_phone_booking"}')`,
+    [shiftedConflict,originalConflict,owner]);
+  const displayedConflict=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===shiftedConflict);
+  assert.equal(displayedConflict.bookingName,'櫃檯人員預約');
+  assert.deepEqual(displayedConflict.assignments[0].items,['服務']);
+  await h.db.query(`insert into ${schema}.admins(line_user_id,display_name,role,status) values($1,'測試管理員','admin','active')
+    on conflict(line_user_id) do update set role='admin',status='active'`,[owner]);
+  await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now()
+    where id=$1`,[shiftedConflict,owner]);
+  const cancelledConflict=(await workspace('booking.list',{status:'cancelled'})).bookings.find(row=>row.id===shiftedConflict);
+  assert.equal(cancelledConflict.bookingName,'櫃檯人員預約','origin is retained after a status change');
+
   await h.db.query(`update ${schema}.bookings set status='pending' where id=$1`,[bookingId]);
   await h.db.query('update '+schema+'.booking_settings set primary_technician_id=$1,require_primary_technician=false where id=1',[savedPrimary.primary_technician_id]);
   await h.db.query('update '+schema+'.booking_settings set require_primary_technician=$1 where id=1',[savedPrimary.require_primary_technician]);
