@@ -90,13 +90,13 @@ Deno.test('frontdesk review opens the merchant queue, while cancellation and per
  for(const [kind,title] of [['created','預約'],['modified:42','修改預約'],['modified:42','預約']]){
    const pending={...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail};
    const review=action({...pending,frontdeskCanReview:true});
-   assert(review?.label==='查看所有待審核預約'&&review?.uri===base,'review must use the real tenant LIFF and must not carry bookingId');
+   assert(review?.label==='查看所有預約'&&review?.uri===base,'review must use the real tenant LIFF and must not carry bookingId');
    assert(!action({...pending,frontdeskCanReview:false}),'notify-only must have no management action');
    assert(!action({...pending,frontdeskCanReview:true,frontdeskUri:'https://example.test/?business=shop-a'}),'non-LIFF routes are rejected');
  }
  for(const [kind,title] of [['cancel_requested:42','取消預約申請'],['cancelled:42','取消預約']]){
    const history=action({...job,event_key:job.booking_id+':'+kind,message_text:job.message_text.replace('【預約】','【'+title+'】'),frontdeskUri:detail,frontdeskCanReview:true});
-   assert(history?.label==='查看／處理預約'&&history?.uri===detail,'specific cancellation records retain their former link');
+   assert(history?.label==='查看所有預約'&&history?.uri===detail,'specific cancellation records retain their former link');
  }
 });
 
@@ -1067,6 +1067,7 @@ Deno.test('frontdesk booking edit uses the same LINE title in all four channels'
   const content=JSON.stringify(buildBookingFlexMessage(reviewedWithLabel));
   assert(content.includes('商家：顯示分店'),'actual LINE Flex keeps the merchant display name');
   assert(content.includes('targetBusiness=shop-b'),'merchant display name does not change the review target');
+  assert(content.includes('查看所有預約')&&!content.includes('查看所有待審核預約'),'authorized shared frontdesk uses the same booking CTA');
  }
  let captured='';
  const send:typeof fetch=async(_url,init)=>{
