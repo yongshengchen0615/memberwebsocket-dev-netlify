@@ -7,9 +7,8 @@ test.beforeAll(async()=>{
  server=http.createServer((request,response)=>{
   const pathname=new URL(request.url,'http://127.0.0.1').pathname;
   const send=(type,body)=>{response.setHeader('Content-Type',type);response.end(body);};
-  if(pathname==='/config/config.json')return send('application/json',JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'}));
-  if(pathname==='/business-context.js')return send('text/javascript',"window.BusinessContext={slug:new URLSearchParams(location.search).get('business'),configure:async base=>({...base,adminLiffId:'2010999999-admin'})}");
-  if(pathname==='/member-system.js')return send('text/javascript','window.MemberSystem={validateConfig(){}}');
+  if(pathname==='/config/config.json')return send('application/json',JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'fixture'}));
+  if(pathname==='/business-context.js')return send('text/javascript',"window.BusinessContext={slug:new URLSearchParams(location.search).get('business'),configure:async base=>Object.assign(base,{adminLiffId:'2010999999-admin'})}");
   const file=path.resolve(root,'.'+pathname+(pathname.endsWith('/')?'index.html':''));
   if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){response.writeHead(404);return response.end();}
   return send(file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',fs.readFileSync(file));

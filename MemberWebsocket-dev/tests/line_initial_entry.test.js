@@ -169,7 +169,12 @@ test('AC-LINE-021: SDK primary/secondary redirects are untouched before init, in
 test('AC-ROLL-017: Nov22 entrypoints initialize each LIFF without a pre-init redirect',()=>{
  for(const file of ['platform/app.js','member-system.js','booking/common.js','booking/liff-fresh-login.js','frontdesk/app.js','admin/frontdesk-settings/frontdesk-settings-page.js']){
   const code=fs.readFileSync(path.join(root,file),'utf8');
-  assert.ok(code.includes('window.liff.init('),'LIFF initialization must remain: '+file);
+  const shared=file==='booking/liff-fresh-login.js'?'booking/common.js':
+   file==='admin/frontdesk-settings/frontdesk-settings-page.js'?'member-system.js':null;
+  if(shared){
+   assert.match(code,/window\.(BookingSystem|MemberSystem)\.initializeLine\(liffId\)/);
+   assert.match(fs.readFileSync(path.join(root,shared),'utf8'),/window\.liff\.init\(\{ liffId \}\)/);
+  }else assert.ok(code.includes('window.liff.init('),'LIFF initialization must remain: '+file);
   assert.doesNotMatch(code,/enterBeforeInit|LineInitialEntry/,'no Nov23 pre-init redirect: '+file);
  }
 });

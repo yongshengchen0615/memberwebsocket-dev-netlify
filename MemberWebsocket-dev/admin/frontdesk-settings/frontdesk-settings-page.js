@@ -192,18 +192,13 @@
     setStatus('正在確認 LINE 身分與商家授權…');
     try {
       resolveBusiness();
-      const response = await fetch('../../config/config.json', {
-        cache: 'no-store', signal: AbortSignal.timeout(15000)
-      });
-      if (!response.ok) throw new Error('無法載入商家公開設定。');
-      const base = await response.json();
-      config = await window.BusinessContext.configure({ ...base });
+      config = await window.MemberSystem.loadConfig();
       if (epoch !== currentEpoch) return;
       const liffId = String(config.adminLiffId || '').trim();
       if (!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId)) throw new Error('尚未設定有效的商家管理端 LIFF ID。');
       window.MemberSystem.validateConfig({ ...config, adminLiffId: liffId }, 'admin');
       if (!window.liff) throw new Error('無法載入 LINE LIFF SDK。');
-      await window.liff.init({ liffId });
+      await window.MemberSystem.initializeLine(liffId);
       if (epoch !== currentEpoch) return;
       const returned = consumeReturn();
       // Navigation from My Merchants must reuse the existing LIFF session.

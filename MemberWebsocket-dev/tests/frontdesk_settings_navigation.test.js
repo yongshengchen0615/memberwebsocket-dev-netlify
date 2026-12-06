@@ -39,8 +39,11 @@ test('AC-FD-NAV-002: frontdesk settings is a standalone document, not a workbenc
 
 test('AC-FD-NAV-003: separate page validates LINE identity and server-side merchant permissions',()=>{
   const script=read('admin/frontdesk-settings/frontdesk-settings-page.js');
-  assert.match(script,/BusinessContext\.configure\(/);
-  assert.match(script,/liff\.init\(/);
+  const shared=read('member-system.js');
+  assert.match(script,/await window\.MemberSystem\.loadConfig\(\)/);
+  assert.match(shared,/await window\.BusinessContext\.configure\(config\)/);
+  assert.match(script,/await window\.MemberSystem\.initializeLine\(liffId\)/);
+  assert.match(shared,/withTimeout\(window\.liff\.init\(\{ liffId \}\)/);
   assert.match(script,/liff\.getIDToken\(/);
   assert.match(script,/platform\.frontdesk\.access/);
   assert.match(script,/application\?\.status\s*!==\s*'approved'/);

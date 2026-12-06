@@ -6,9 +6,15 @@
     const host=document.getElementById('productizedAdmin');
     const legacy=document.getElementById('app');
     if(!host||!legacy)throw new Error('管理端頁面缺少必要的登入容器。');
-    const response=await fetch('./workspace.html',{cache:'no-store',signal:AbortSignal.timeout(15000)});
-    if(!response.ok)throw new Error('無法載入管理端功能設定，請重新整理。');
-    const parsed=new DOMParser().parseFromString(await response.text(),'text/html');
+    let html;
+    try {
+      const response=await fetch('./workspace.html',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw new Error();
+      html=await response.text();
+    } catch {
+      throw new Error('無法載入管理端功能設定，請確認連線後重新整理。');
+    }
+    const parsed=new DOMParser().parseFromString(html,'text/html');
     const source=parsed.querySelector('main.shell');
     if(!source||!source.querySelector('#applicationWorkspace')||!source.querySelector('#merchantFeatureNav')||!source.querySelector('#merchantLineForm'))
       throw new Error('管理端功能設定版本不相容，請重新整理。');
@@ -40,7 +46,7 @@
         document.head.append(script);
       });
       if(!window.PlatformExpiryTerm)await loadScript('../platform/expiry-term.js?v=expiry-term-20261101-1');
-      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-2&admin-feature-order=20261206-1&activity-ticket-types=20261206-1');
+      await loadScript('../platform/app.js?v=merchant-expiry-readonly-20261101-1-merchant-entry-20261202-1-central-20261202-1&own-line=20261202-1&notification-proof=20261203-1&operator-review=20261203-635-remove-1&global-admin-login=20261203-1&member-line-settings=20261204-1&setting-grants=20261204-2&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&startup-recovery=20261206-2');
       legacy.hidden=true;
       host.hidden=false;
       document.documentElement.dataset.productizedAdmin='true';

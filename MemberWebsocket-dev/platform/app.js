@@ -2200,9 +2200,13 @@
   window.addEventListener('pageshow',event=>{if(event.persisted&&merchantEntry){showLoginGate('正在重新確認 LINE 身分…');void start();}});
   async function start() {
     try {
-      const response=await fetch('../config/config.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)});
-      if(!response.ok)throw new Error('無法讀取平台公開設定。');
-      state.config=await response.json();
+      try {
+        const response=await fetch('../config/config.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)});
+        if(!response.ok)throw new Error();
+        state.config=await response.json();
+      } catch {
+        throw new Error('無法讀取平台公開設定，請確認連線後重新整理。');
+      }
       if(merchantEntry&&!selectedBusiness){
         // Only the unscoped /admin/ portal uses the root-owned global LIFF.
         // Merchants keep their independently assigned LIFF and never depend on
