@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "sharedDeskForegroundReconciliationReview": "2026-12-07：共用櫃檯回到前景仍走 LINE 驗證與商家授權；僅在同一已核准帳號、同一範圍且全部授權相符時保留編輯草稿，不重讀清單。撤權、失效及較晚到達的舊授權回覆維持清除，既有人工重新整理及其他管理旅程不變。新增 AC-SHARED-RESUME-001／002。",
   "frontdeskMemberEditParityReview": "2026-12-06：既有獨立及共用櫃檯改單沿用逐位卡片，日期與份數不改；服務選擇按用戶端類型色盤，同一位同類型不可重複，保留一般項目搭配加購。預覽與儲存使用該筆預約商家的有效人數上限；既有超限資料不自動移除。保留商家授權、狀態、原始資料、通知與重試機制；由原櫃檯與共用入口瀏覽器旅程及 SQL 交易測試驗證。",
   "merchantOperatorActionReview": "總管理員在此管理員獨立功能權限設定操作細項；原申請管理員沿用商家功能編輯器，LINE 及網頁抬頭仍用原有獨立授權。未變更既有管理旅程及商家額度。AC-DETAILS-001～003 涵蓋 scope 分流、舊權限相容與手機同商家儲存、不影響他店；完整發布驗收另以實際結果為準。",
   "lineDisplayNameReview": "2026-12-02 PR #619：已檢查原有 admin-human-coverage.json 之 62 組管理員工作旅程及 admin-human.spec.cjs 對應案例，名稱變更不新增、刪除或改名任何管理操作。僅在已經 LINE 驗證的會員、一般管理員資格和櫃檯登入時，更新 cosmetic display_name。Admin 原登入、功能授權、會員名冊、預約、活動、櫃檯確認／拒絕／通知的主要動線保留；LINE User ID、權限角色、商家 tenant 與登入 Channel 均維持原核驗。API 檔案 SHA256 是因防止 LINE 佔位名稱覆寫既有姓名而變更，已重算並記錄；新增 AC-LINE-NAME-001～006 針對名稱同步、Fallback、DB 故障及櫃檯權限。完整 CI 和真人 LINE 改名沙盒需另外驗證，不能以此文字宣稱通過。",
@@ -75,9 +76,10 @@
   "frontdeskConflictCadenceReview": "2026-12-06：保留既有管理端拒絕預約旅程；現場衝突開始時間與服務時長取同商家設定，未設定時保留原 10 分鐘選單；拒絕與通知仍是相同授權交易。新增獨立與共用櫃檯隔離瀏覽器案例與資料庫回歸，不新增 API 查詢。",
   "frontdeskConflictIdentityReview": "2026-12-06：衝突衍生預約從原有稽核辨識，日曆、管理端、櫃檯端、技師清單與既有技師通知顯示「櫃檯人員預約」。區分原會員與衍生預約，不改原會員拒絕通知、顧客聯絡欄位、角色、發送對象或既有工作旅程；以隔離資料庫與 DOM 驗證。",
   "reviewedSources": {
+    "frontdesk-shared/app.js": "3f21690818d0e31796f83831e1360968849cc47293951b150dce98481f05be0c",
     "frontdesk-edit-form.css": "1fdf5c562414513e4bf13739cf2bacea836d595014d0318b068dcce182ac3954",
     "frontdesk-edit-form.js": "df26a7803e046200fad59d6bbb294364cfe1cecedd6618e156a5138fec718792",
-    "frontdesk-shared/index.html": "79bf6af29bc0f10d8c6f4e4125a3c3d4a3580c01d4b9e6328bd8c8875a6dd7e5",
+    "frontdesk-shared/index.html": "c91b5f7d48e5426cd19b3f7a5be37d071477523212708c6bc76048454124a4be",
     "admin/client-title-shortcut.js": "e0f3255fb4863323445a7f8386daca959647f4ba4607cb79d58d069db3773ede",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
     "admin/index.html": "c174ed984dffa6ca33e0aa712e6f96536c9f257efb1b7c96c8941050c49eebbc",
