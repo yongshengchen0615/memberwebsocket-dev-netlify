@@ -27,6 +27,8 @@ test.beforeAll(async () => {
     '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
+    '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
+    '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
     '/frontdesk-technician-tabs.css':['frontdesk-technician-tabs.css','text/css'],

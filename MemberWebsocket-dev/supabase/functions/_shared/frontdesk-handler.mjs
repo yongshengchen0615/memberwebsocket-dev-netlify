@@ -16,6 +16,9 @@ export function frontdeskDatabaseError(error){
  const editErrors={
   SHARED_FRONTDESK_STORE_FORBIDDEN:[403,'此商家未開放給目前的共用櫃檯。'],
   FRONTDESK_EDIT_UNAVAILABLE:[409,'這筆預約目前無法在櫃檯修改，請交由管理端處理。'],
+  FRONTDESK_EDIT_PARTY_LIMIT:[409,'預約人數超過此商家的每筆上限。請重新開啟修改畫面並減少預約人數。'],
+  FRONTDESK_EDIT_DUPLICATE_SERVICE_TYPE:[400,'同一位預約人每種服務類型只能選一項，請移除重複類型的項目。'],
+  FRONTDESK_EDIT_ADDON_REQUIRES_SERVICE:[400,'加購項目不能單獨預約，請同時選一項一般服務。'],
   FRONTDESK_EDIT_BENEFIT:[409,'這筆預約已使用優惠，服務項目請由管理員核對後調整。'],
   INVALID_BOOKING_PARTICIPANTS:[400,'請確認每位預約人都已選擇有效的服務項目。'],
   BOOKING_TECHNICIAN_UNAVAILABLE:[409,'技師的服務資格、上班時段或預約已變更，請重新選擇。'],

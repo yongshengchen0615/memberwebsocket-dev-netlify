@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end(fs.readFileSync(path.resolve(__dirname,'../../member-system.js')));
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -1478,7 +1478,7 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
   else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
   else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',maxPartySize:3,
    technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'}],
-   services:[{id:'service-old',name:'腳底按摩',active:true},{id:'service-new',name:'身體指壓',active:true}],
+   services:[{id:'service-old',name:'腳底按摩',type:'腳底',active:true},{id:'same',name:'加強腳底',type:' 腳底 ',active:true},{id:'service-new',name:'身體指壓',type:'身體',active:true},{id:'add-on',name:'加購熱敷',type:'熱敷',requiresCompanionService:true,active:true}],
    participants:[{position:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1,title:'腳底按摩'}]}]};
   else if(p.action==='frontdesk.booking.edit.slots')data={bookingId:id,bookingDate:'2099-01-02',slots:[{startTime:'10:30',endTime:'11:30',available:true}]};
   else if(p.action==='frontdesk.booking.edit.save'){
@@ -1502,7 +1502,15 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  if(process.env.DOT_VISUAL_OUT) await page.screenshot({path:process.env.DOT_VISUAL_OUT+'/02-frontdesk.png'});
  await expect(form.locator('input[type="date"]')).toHaveCount(0);
  await form.getByRole('button',{name:'技師乙',exact:true}).click();
+ const repeated=form.getByRole('button',{name:'加強腳底',exact:true});
+ await repeated.click();
+ await expect(form.getByText('已選擇相同類型「腳底」的服務，請先移除原項目。')).toBeVisible();
+ await expect(repeated).toHaveAttribute('aria-pressed','false');
+ await expect(form.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(form.getByRole('region',{name:'腳底服務'})).toHaveClass(/service-type-color-\d+/);
  await form.getByRole('button',{name:'腳底按摩',exact:true}).click();
+ await form.getByRole('button',{name:'加購熱敷・加購',exact:true}).click();
+ await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
  await form.getByRole('button',{name:'身體指壓',exact:true}).click();
  await form.getByRole('button',{name:'增加預約人',exact:true}).click();
  const extra=form.getByRole('group',{name:'第 2 位預約'});
@@ -1636,7 +1644,7 @@ test('AC-DESK-PERSON-001: remove the chosen person without a quantity editor or 
   else if(p.action==='frontdesk.sync.status')data={revision:'1'};
   else if(p.action==='frontdesk.bookings')data={bookings:[]};
   else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
-  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',maxPartySize:3,
+  else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',maxPartySize:2,
    technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'},{id:'tech-c',name:'技師丙'}],
    services:[{id:'service-old',name:'腳底按摩',active:true}],participants:people};
   else if(p.action==='frontdesk.booking.edit.slots')data={bookingId:id,bookingDate:'2099-01-02',slots:[{startTime:'10:00',endTime:'11:00',available:true}]};
@@ -1649,6 +1657,9 @@ test('AC-DESK-PERSON-001: remove the chosen person without a quantity editor or 
  const open=()=>page.getByRole('button',{name:'修改預約',exact:true}).click();
  await open();
  const form=page.getByRole('dialog',{name:'修改預約'});
+ await expect(form.getByText('此商家每筆最多 2 位，請先移除 1 位預約人。')).toBeVisible();
+ await expect(form.getByRole('button',{name:'增加預約人'})).toBeHidden();
+ await expect(form.getByRole('button',{name:'查看可預約時段'})).toBeDisabled();
  const middle=form.locator('[data-edit-person="1"]');
  await middle.locator('summary').click();
  await middle.getByRole('button',{name:'移除第 2 位預約人'}).click();
