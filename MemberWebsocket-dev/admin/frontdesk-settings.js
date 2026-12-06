@@ -548,7 +548,7 @@
         cadenceInputs[key] = input.input;
         cadenceGroup.append(input.wrap);
       }
-      const savePreferences = node('button', '儲存櫃檯設定', 'button button-outline frontdesk-primary');
+      const savePreferences = node('button', '儲存櫃檯抬頭與衝突時間', 'button button-outline frontdesk-primary');
       savePreferences.type = 'submit';
       preferences.append(preferenceTitle, pageTitle.wrap, cadenceGroup, savePreferences);
       preferences.addEventListener('input', markDirty);

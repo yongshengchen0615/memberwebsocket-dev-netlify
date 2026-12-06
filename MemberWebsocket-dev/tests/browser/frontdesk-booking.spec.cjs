@@ -446,7 +446,7 @@ test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back
   });
   await expect.poll(()=>page.evaluate(()=>window.__staleReadStarted)).toBe(true);
   await title.fill('已儲存的新設定');
-  await page.getByRole('button',{name:'儲存櫃檯設定'}).click();
+  await page.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
   await expect(title).toHaveValue('已儲存的新設定');
   await expect(page.locator('.frontdesk-settings-body > [role=status]')).toContainText('已儲存');
   await page.evaluate(()=>window.__staleReadRelease());
@@ -947,7 +947,7 @@ test('FRONTDESK_POLICY_SETTINGS — title-only stays compatible and the two conf
  }
  await expect(form).toContainText('開始時間仍須在原預約範圍內');
  await form.locator('[name=pageTitle]').fill('獨立櫃檯抬頭');
- await form.getByRole('button',{name:'儲存櫃檯設定'}).click();
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
  await expect(page.locator('[role=status]')).toContainText('已儲存');
  const writes=await page.evaluate(()=>window.frontdeskPolicyWrites);
  expect(writes).toHaveLength(1);
@@ -958,11 +958,11 @@ test('FRONTDESK_POLICY_SETTINGS — title-only stays compatible and the two conf
  await form.locator('[name=durationMin]').fill('30');
  await form.locator('[name=durationMax]').fill('29');
  await form.locator('[name=durationStep]').fill('2');
- await form.getByRole('button',{name:'儲存櫃檯設定'}).click();
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
  await expect(page.locator('[role=status]')).toContainText('最長服務時長不得短於最短服務時長');
  expect(await page.evaluate(()=>window.frontdeskPolicyWrites.length)).toBe(1);
  await form.locator('[name=durationMax]').fill('90');
- await form.getByRole('button',{name:'儲存櫃檯設定'}).click();
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
  await expect(page.locator('[role=status]')).toContainText('已儲存');
  expect((await page.evaluate(()=>window.frontdeskPolicyWrites))[1].body.preferences).toEqual({
   pageTitle:'獨立櫃檯抬頭',conflictCadence:{startStep:7,durationMin:30,durationMax:90,durationStep:2}
