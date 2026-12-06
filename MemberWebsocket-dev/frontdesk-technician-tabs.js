@@ -17,7 +17,8 @@
      title.textContent=(store.business!==home ? (store.storeName||store.business)+'｜' : '')+tech.name;
      const badge=document.createElement('span');badge.className='technician-tab-pending';
      const count=Math.max(0,Number(tech.pendingCount)||0);
-     badge.textContent='待審核 '+count;
+     badge.textContent=count+' 筆預約待審核';
+     badge.toggleAttribute('data-has-pending',count>0);
      button.append(title,badge);
      button.onclick=()=>onSelect({key,business:store.business,technicianId:tech.technicianId??null,storeName:store.storeName,name:tech.name});
      host.append(button);

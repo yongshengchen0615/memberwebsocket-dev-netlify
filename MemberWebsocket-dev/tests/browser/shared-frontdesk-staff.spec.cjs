@@ -456,13 +456,13 @@ test('technician tabs label cross-store numbers and scope pending/confirmed view
   participants:[{position:1,services:[{title:'腳底'}]}]}));
  await page.goto(origin+'/frontdesk-shared/?business=shop-a');
  const nav=page.getByRole('navigation',{name:'依技師查看預約'});
- await expect(nav.getByRole('button',{name:'10號 待審核 1',exact:true})).toHaveAttribute('aria-pressed','true');
- await expect(nav.getByRole('button',{name:'乙商家｜10號 待審核 1'})).toBeVisible();
+ await expect(nav.getByRole('button',{name:'10號 1 筆預約待審核',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(nav.getByRole('button',{name:'乙商家｜10號 1 筆預約待審核'})).toBeVisible();
  await expect(page.getByText('甲客戶')).toBeVisible();
- await nav.getByRole('button',{name:'未分配技師／現場安排 待審核 1'}).click();
+ await nav.getByRole('button',{name:'未分配技師／現場安排 1 筆預約待審核'}).click();
  await expect(page.getByText('甲未指定')).toBeVisible();
  await expect(page.getByText('甲客戶')).toHaveCount(0);
- await nav.getByRole('button',{name:'乙商家｜10號 待審核 1'}).click();
+ await nav.getByRole('button',{name:'乙商家｜10號 1 筆預約待審核'}).click();
  await expect(page.getByText('乙客戶')).toBeVisible();
  await expect(page.getByText('甲未指定')).toHaveCount(0);
  await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
@@ -491,9 +491,9 @@ test('lost confirmation response does not block editing after the same booking i
  await dialog.getByRole('button',{name:'取消',exact:true}).click();
 
  const nav=page.getByRole('navigation',{name:'依技師查看預約'});
- await nav.getByRole('button',{name:'未分配技師 待審核 0'}).click();
+ await nav.getByRole('button',{name:'未分配技師 0 筆預約待審核'}).click();
  await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
- await nav.getByRole('button',{name:'10號 待審核 1'}).click();
+ await nav.getByRole('button',{name:'10號 1 筆預約待審核'}).click();
  await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
 
  row.status='confirmed';
@@ -521,6 +521,16 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  const tech=page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/專業足部保養技師/});
  const confirm=page.getByRole('button',{name:'確認預約',exact:true});
  await expect(tech).toBeVisible();
+ await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+ const pending=tech.getByText('1 筆預約待審核',{exact:true});
+ await expect(pending).toBeVisible();
+ expect(await pending.evaluate(el=>{
+  const style=getComputedStyle(el),bg=getComputedStyle(el.closest('button')).backgroundColor;
+  const luminance=color=>color.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
+  const [a,b]=[luminance(style.color),luminance(bg)].sort((x,y)=>y-x);
+  return style.color==='rgb(255, 159, 144)'&&(a+.05)/(b+.05)>=4.5
+    &&el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
+ })).toBe(true);
  expect(await confirm.evaluate(b=>{
   const box=b.getBoundingClientRect();
   return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth+1
