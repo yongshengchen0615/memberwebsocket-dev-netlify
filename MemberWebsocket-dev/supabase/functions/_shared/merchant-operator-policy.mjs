@@ -16,3 +16,115 @@ export function operatorFeatureScope(tenantFeatures,operatorGrants){
  }
  return Object.values(scoped).some(Boolean)?scoped:null;
 }
+
+// Null is the existing coarse grant. An explicit empty list gives the
+// operator access to approved module views, but no delegated mutations.
+const operatorReadActions=new Set([
+ 'admin.bootstrap','admin.summary','admin.sync.status','admin.session.claim','admin.session.logout',
+ 'admin.integration-overview','admin.members.list','admin.members.presence.list','admin.member-records.list',
+ 'admin.terms.list','admin.pointcards.list','admin.event-tickets.list','admin.event-ticket-links.list',
+ 'admin.fixed-tickets.list','admin.calendar-items.list','admin.ticket-visibility.get',
+ 'admin.service-grants.catalog','admin.service-grants.preview',
+ 'admin.booking.bootstrap','admin.booking.manage.bootstrap','admin.booking.list','admin.booking.summary',
+ 'admin.booking.group.details','admin.booking.phone.slots','admin.booking.contacts',
+ 'admin.booking.benefits.list','admin.booking.completed.preview','admin.booking.technician-leave.calendar',
+ 'admin.booking.receipt.list','admin.booking.receipt.options','admin.booking.receipt.url',
+ 'admin.booking.legacy-closures.list','admin.booking.price.catalog','admin.booking.resources.bootstrap',
+ 'admin.booking.risk.get','admin.test-mode.bootstrap','admin.test-control.list','admin.test-control.status',
+ 'admin.test-control.automation-health','admin.test-control.e2e-profile','admin.test-control.replay-manifest',
+ 'admin.e2e-artifact.signed-url',
+]);
+const operatorActionGroups={
+ 'membership.manage':[
+  'admin.member.update','admin.member.remove','admin.member.force-logout','admin.member-tiers.save',
+  'admin.terms.activate','admin.terms.draft.save','admin.grant-message-presets.save',
+ ],
+ 'membership.grant':['admin.service_minutes.add'],
+ 'points.manage':[
+  'admin.pointcards.save','admin.pointcards.archive','admin.pointcards.delete','admin.pointcards.remove',
+  'admin.pointcards.reorder','admin.tickets.save','admin.tickets.delete','admin.pointcard.settings.save',
+ ],
+ 'points.grant':['admin.stamps.add'],
+ 'events.manage':[
+  'admin.event-tickets.save','admin.event-tickets.delete','admin.event-ticket.settings.save',
+  'admin.event-ticket-link.save','admin.event-ticket-links.save','admin.fixed-tickets.save','admin.fixed-tickets.delete',
+ ],
+ 'events.grant':['admin.fixed-tickets.run'],
+ 'calendar.manage':['admin.calendar-items.save','admin.calendar-items.batch','admin.calendar-items.delete'],
+ 'booking.review':['admin.booking.reject-walkin','admin.booking.reject-vacation','admin.booking.notifications.read'],
+ 'booking.edit':[
+  'admin.booking.phone.create','admin.booking.items.update','admin.booking.participants.items.update',
+  'admin.booking.participants.technicians.update','admin.booking.benefits.update',
+ ],
+ 'booking.complete':[
+  'admin.booking.status.complete','admin.booking.completed.correct','admin.booking.receipt.register',
+  'admin.booking.receipt.dismiss',
+ ],
+ 'booking.settings':[
+  'admin.booking.settings.save','admin.booking.messages.save','admin.booking.pending-message.save',
+  'admin.booking.reminder-message.save','admin.booking.type.create','admin.booking.type.update',
+  'admin.booking.type.reorder','admin.booking.type.delete','admin.booking.service.save',
+  'admin.booking.service.delete','admin.booking.services.batch','admin.booking.price.publish',
+  'admin.booking.price.cancel','admin.booking.price.reschedule','admin.booking.legacy-closures.archive',
+  'admin.booking.risk.release','admin.booking.risk.revoke','admin.booking.risk.save',
+ ],
+ 'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save'],
+ 'testing.manage':[
+  'admin.test-mode.save','admin.test-mode.delete-accounts','admin.test-control.acquire-e2e-lease',
+  'admin.test-control.cleanup-ticket-template','admin.test-control.create','admin.test-control.execute',
+  'admin.test-control.heartbeat-e2e-lease','admin.test-control.prepare-e2e-fixtures',
+  'admin.test-control.prepare-test-account-consents','admin.test-control.purge-test-data',
+  'admin.test-control.record-browser-run','admin.test-control.recycle-e2e-runtime','admin.test-control.release-e2e-lease',
+ ],
+};
+const operatorActions=new Map(Object.entries(operatorActionGroups).flatMap(([permission,actions])=>actions.map(action=>[action,permission])));
+const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage']);
+export function validOperatorActionGrants(details,features){
+ if(details===null)return true;
+ return Array.isArray(details)&&details.length<=operatorPermissionIds.size
+  &&new Set(details).size===details.length
+  &&details.every(permission=>operatorPermissionIds.has(permission)&&features?.[permission.split('.')[0]]===true);
+}
+
+export function operatorActionRequirements(endpoint,action,body={}){
+ if(endpoint==='pointcard-extension-api'||endpoint==='event-ticket-extension-api'){
+  if(body.operation==='admin.settings.get')return [];
+  if(body.operation!=='admin.settings.save')return null;
+  return [endpoint==='pointcard-extension-api'?'points.manage':'events.manage'];
+ }
+ if(endpoint==='booking-cancellation-api'){
+  if(body.action==='admin.list')return [];
+  return ['admin.approve','admin.reject'].includes(body.action)?['booking.edit']:null;
+ }
+ if(operatorReadActions.has(action))return [];
+ if(action==='admin.booking.status.update'){
+  const status=String(body.status??'').trim();
+  if(status==='cancelled')return ['booking.edit'];
+  return ['confirmed','rejected','no_show'].includes(status)?['booking.review']:null;
+ }
+ if(action==='admin.ticket-visibility.save')return ['points.manage','events.manage'];
+ if(action==='admin.service-grants.add')return ['membership.grant','points.grant'];
+ if(action==='admin.member-grants.add'){
+  const requirements=[];
+  if(body.points?.length||body.cardId)requirements.push('points.grant');
+  if(Number(body.serviceTime?.minutes||body.serviceMinutes||body.serviceTimeMinutes)>0)requirements.push('membership.grant');
+  return requirements.length?requirements:null;
+ }
+ if(action==='admin.settings.copy'){
+  const permission=new Map([
+   ['card','points.manage'],['pointcard','points.manage'],['point_card','points.manage'],['ticket','points.manage'],
+   ['event','events.manage'],['event_ticket','events.manage'],['fixed','events.manage'],['fixed_ticket','events.manage'],
+   ['calendar','calendar.manage'],['calendar_item','calendar.manage'],
+  ]).get(body.kind);
+  return permission?[permission]:null;
+ }
+ const permission=operatorActions.get(action);
+ return permission?[permission]:null;
+}
+export function assertOperatorAction(details,endpoint,action,body){
+ if(details==null)return;
+ const requirements=operatorActionRequirements(endpoint,action,body);
+ if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>details.includes(permission))){
+  throw Object.assign(Error('你沒有執行此操作的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
+ }
+}

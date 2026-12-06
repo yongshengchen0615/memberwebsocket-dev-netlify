@@ -223,3 +223,23 @@ test('AC-635-018: multiple managers in the same tenant keep separate feature-gra
  assert.match(db,/if g\.version<>p_expected_version then raise exception 'PLATFORM_CONFLICT'/);
  assert.match(original,/grant_record\.tenant_id=t\.id and grant_record\.login_line_user_id=actor/);
 });
+
+test('AC-DETAILS-001: a delegated reviewer can review but cannot edit, settle or change booking rules',async()=>{
+ const {assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const check=(action,body={},endpoint='booking-admin-api')=>assertOperatorAction(['booking.review'],endpoint,action,body);
+ for(const action of ['admin.booking.list','admin.booking.manage.bootstrap','admin.booking.reject-walkin'])
+  assert.doesNotThrow(()=>check(action));
+ assert.doesNotThrow(()=>check('admin.booking.status.update',{status:'confirmed'}));
+ for(const action of ['admin.booking.status.complete','admin.booking.completed.correct','admin.booking.items.update','admin.booking.settings.save','admin.booking.new-unknown.read'])
+  assert.throws(()=>check(action),{code:'OPERATOR_ACTION_FORBIDDEN'});
+});
+test('AC-DETAILS-002: legacy, explicit empty and extension routing remain distinct',async()=>{
+ const {assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ assert.doesNotThrow(()=>assertOperatorAction(null,'api','admin.member.remove',{}));
+ assert.doesNotThrow(()=>assertOperatorAction([],'api','admin.summary',{}));
+ assert.throws(()=>assertOperatorAction([],'api','admin.member.remove',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.doesNotThrow(()=>assertOperatorAction([],'pointcard-extension-api','admin.pointcard.settings.save',{operation:'admin.settings.get'}));
+ assert.throws(()=>assertOperatorAction([],'pointcard-extension-api','admin.pointcard.settings.save',{operation:'admin.settings.save'}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>assertOperatorAction(['booking.review'],'booking-cancellation-api','admin.booking.cancellation',{action:'admin.approve'}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.doesNotThrow(()=>assertOperatorAction(['booking.edit'],'booking-cancellation-api','admin.booking.cancellation',{action:'admin.approve'}));
+});

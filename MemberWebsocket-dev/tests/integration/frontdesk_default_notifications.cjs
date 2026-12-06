@@ -617,3 +617,105 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.equal((await h.db.query("select actor from platform_private.audit_events where tenant_id=$1 and action='MERCHANT_SHARED_FRONTDESK_SOURCE_CHOICE' and actor=$2 limit 1",[b.id,delegate])).rows[0]?.actor,delegate);
  }finally{await h.db.close();}
 });
+
+test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the current operator action grant',async()=>{
+ const h=await fixture({beforeWebhookMigration:true});
+ try{
+  const sql=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const apply=async names=>{for(const name of names)await h.db.exec(sql(name));};
+  const a=await h.approve(ownerA,'action-scope-a'),b=await h.approve(ownerB,'action-scope-b');
+  await apply(['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+   '20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql',
+   '20261119230000_frontdesk_staff_delete.sql','20261121180000_frontdesk_review_history.sql',
+   '20261126210000_frontdesk_notification_preferences.sql']);
+  const defaults=sql('20261124120000_frontdesk_configurable_rejection.sql');
+  await h.db.exec(defaults.slice(defaults.indexOf('create or replace function platform_private.frontdesk_rejection_defaults()'),defaults.indexOf('-- Add nullable snapshots')));
+  await apply(['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
+   '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql',
+   '20261204184000_merchant_share_frontdesk_oa.sql','20261204184200_frontdesk_shared_legacy_fallback_guard.sql',
+   '20261204190000_shared_frontdesk_operations_foundation.sql','20261204192000_shared_frontdesk_notice_routing.sql',
+   '20261205103000_merchant_shared_frontdesk_source.sql','20261205152700_frontdesk_operator_shared_source_choice.sql']);
+  for(const tenant of [a,b])await h.db.exec(`alter table ${tenant.runtime_schema}.booking_technicians
+   add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  await apply(['20261204161000_technician_line_portal.sql','20261204163000_technician_leave_calendar.sql',
+   '20261204193000_admin_technician_leave_calendar.sql','20261204200000_technician_roster_lifecycle.sql',
+   '20261204204000_booking_roster_matching_primitives.sql',
+   '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql',
+   '20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql',
+   '20261205145000_technician_admin_leave_lock.sql','20261205162700_merchant_operator_action_grants.sql',
+   '20261205162800_merchant_operator_action_platform_rpc.sql']);
+  const grants={booking:true,frontdesk:true};
+  await h.db.query(`update platform_private.tenants set features=features||$3::jsonb where id in ($1,$2)`,[a.id,b.id,grants]);
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'測試共同管理員','operator_admin','active',3,$3),($4,$2,'測試共同管理員','operator_admin','active',7,$3)`,[a.id,staff,grants,b.id]);
+  const token=()=>new Date(Date.now()+1000).toISOString();
+  const rpc=async(name,params,error)=>{
+   const r=await h.rpc(name,params);
+   if(error){assert.match(r.error?.message||'missing expected error',error);return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const review=(version,scope,decision='active')=>rpc('platform_root_review_merchant_operator',{
+   p_actor:h.root,p_tenant_id:a.id,p_target:staff,p_expected_version:version,p_decision:decision,
+   p_features:scope===undefined?grants:{...grants,_actionGrants:scope},
+  });
+  const args=(actor=staff,tenant=a,issued=token())=>({p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issued});
+  const desk=(p_action,p_body={},who=args(),error)=>rpc('platform_frontdesk_admin',{...who,p_action,p_body},error);
+  const tech=(p_action,p_body={},who=args(),error)=>rpc('platform_technician_admin',{...who,p_action,p_body},error);
+  const technician=(await h.db.query(`insert into ${a.runtime_schema}.booking_technicians(name)
+    values('測試技師') returning id`)).rows[0].id;
+  const availability=(p_action,p_body={},error)=>rpc('platform_admin_technician_availability',
+   {...args(),p_technician_id:technician,p_action,p_body},error);
+  const schedule={workStartTime:'09:00',workEndTime:'18:00',expectedVersion:(await availability('get')).version};
+  const envelope={version:1,iv:'a'.repeat(16),data:'b'.repeat(48)};
+  const settings={enabled:true,liffId:loginA+'-desk',loginChannelId:loginA,messagingChannelId:custom,oaId:'@desk',
+   expectedVersion:1,envelope,requestId:crypto.randomUUID(),payloadHash:'a'.repeat(64)};
+  const before=new Date(Date.now()-1000).toISOString();
+  await desk('get');
+  await tech('get');
+  await review(3,[]);
+  await desk('get');
+  await tech('get');
+  await desk('settings.save',settings,args(),/BUSINESS_FORBIDDEN/);
+  await availability('schedule.save',schedule,/BUSINESS_FORBIDDEN/);
+  await rpc('platform_merchant_frontdesk_shared_choice',{...args(),p_action:'save',p_enabled:false,p_source_version:null},/BUSINESS_FORBIDDEN/);
+  await desk('get',{},args(staff,a,before),/BUSINESS_FORBIDDEN/);
+  await desk('settings.save',settings,args(ownerA)); // Existing owner authority is unchanged.
+  await desk('settings.save',{...settings,liffId:loginB+'-desk',loginChannelId:loginB,messagingChannelId:rotated,requestId:crypto.randomUUID()},args(staff,b)); // Precise same-person/other-merchant legacy grant.
+  const v=await review(4,['frontdesk.manage']);
+  const scopedSettings={...settings,requestId:crypto.randomUUID(),expectedVersion:2,oaId:'@updated',payloadHash:'b'.repeat(64)};
+  await desk('settings.save',scopedSettings);
+  const replay=error=>rpc('platform_frontdesk_replay',{...args(),p_request_id:scopedSettings.requestId,
+   p_hash:scopedSettings.payloadHash,p_action:'settings.save'},error);
+  assert.ok(await replay());
+  await availability('schedule.save',schedule,/BUSINESS_FORBIDDEN/);
+  const headers={'x-platform-admin-actor':staff,'x-platform-admin-tenant':a.id,
+   'x-platform-admin-issued-at':token(),'x-platform-admin-grant-version':String(v.version),'content-profile':a.runtime_schema};
+  const fence=async(hdr,error)=>{
+   const run=h.db.transaction(async tx=>{
+    await tx.exec('set local role service_role');
+    return tx.query('select platform_private.require_runtime_admin_request($1::jsonb)',[hdr]);
+   });
+   if(error){await assert.rejects(run,error);return;}
+   await run;
+  };
+  await fence(headers);
+  const {version}=await review(v.version,undefined); // Older clients must preserve the explicit scope.
+  const auth=await rpc('platform_operator_authorization',args());
+  assert.deepEqual(auth._actionGrants,['frontdesk.manage']);
+  await fence(headers,/BUSINESS_ADMIN_REQUIRED/);
+  await fence({...headers,'x-platform-admin-grant-version':String(version)});
+  await review(version,[]);
+  await desk('settings.save',scopedSettings,args(),/BUSINESS_FORBIDDEN/); // No mutation or idempotent replay.
+  await replay(/BUSINESS_FORBIDDEN/);
+  assert.ok(await desk('get'));
+  const roster=await review(version+1,['booking.roster']);
+  const techSettings={enabled:true,liffId:'2010111111-tech',loginChannelId:'2010111111',messagingChannelId:'2010222222',oaId:'@tech'};
+  await tech('settings.save',{expectedVersion:1,settings:techSettings,envelope,botUserId:userId('b')},args(),/BUSINESS_FORBIDDEN/);
+  assert.deepEqual((await availability('schedule.save',schedule)).schedule,{workStartTime:'09:00',workEndTime:'18:00'});
+  await desk('settings.save',scopedSettings,args(),/BUSINESS_FORBIDDEN/);
+  await review(roster.version,undefined,'suspended');
+  await desk('get',{},args(),/BUSINESS_FORBIDDEN/);
+  await desk('get',{},args(staff,b));
+ }finally{await h.db.close();}
+});
