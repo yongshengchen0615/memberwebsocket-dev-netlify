@@ -36,6 +36,7 @@ const errors = [
   ['TECHNICIAN_BOOKING_CONFLICT',409,'這段時間已有預約，請先聯絡管理員處理。'],
   ['TECHNICIAN_LEAVE_WINDOW_CLOSED',409,'目前未開放技師排休。請在管理端設定的開放時段再操作。'],
   ['TECHNICIAN_LEAVE_MONTH_LIMIT',409,'選擇日期超出可排休的月份範圍。'],
+  ['TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED',409,'更改上班時間會使已排休日期的排假人數超過上限。請調整上班時間或聯絡管理員。'],
   ['TECHNICIAN_LEAVE_QUOTA_EXCEEDED',409,'排假人數超過。請選擇其他日期。'],
   ['TECHNICIAN_LEAVE_INVALID_POLICY',400,'請確認排休的日期、時段與人數設定。'],
   ['TECHNICIAN_VACATION_OVERLAP',409,'這段休假已與既有休假重疊。'],

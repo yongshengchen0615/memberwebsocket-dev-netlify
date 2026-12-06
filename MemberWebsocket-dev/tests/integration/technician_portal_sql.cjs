@@ -638,6 +638,15 @@ test('AC-LEAVE-POLICY-001: dated opening, month boundary and distinct on-shift q
   assert.deepEqual(unchanged.vacations.map(v=>v.startDate),[openView.leavePolicy.latestDate]);
   await self('vacation.edit',{addDates:[day],removeDates:[],expectedVersion:unchanged.version},replacement,/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
   await manager('save',{version:2,policy:closed});
+  // AC-LEAVE-POLICY-005: work-hour edits are independent of the leave
+  // window, but only newly occupied quota intervals need a free place.
+  const shift=(actor,workStartTime,workEndTime,error)=>self('schedule.save',{workStartTime,workEndTime},actor,error);
+  await shift(stranger,'02:00','10:00'); // half-open boundary, no overlap
+  await shift(stranger,'23:00','01:30',/TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED/);
+  assert.equal((await self('bootstrap',{},stranger)).schedule.workStartTime,'02:00');
+  await shift(worker,'19:00','02:00'); // remains inside the same interval
+  await shift(worker,'19:00','01:00'); // releases the previously occupied interval
+  await shift(stranger,'23:00','01:30'); // the interval now has capacity
   await self('vacation.remove',{vacationId:leave.id},worker,/TECHNICIAN_LEAVE_WINDOW_CLOSED/);
   await manager('save',{version:3,policy:{...closed,enabled:false}});
   assert.equal((await manager('get')).policy.quotas.length,1,'disable retains saved quotas');

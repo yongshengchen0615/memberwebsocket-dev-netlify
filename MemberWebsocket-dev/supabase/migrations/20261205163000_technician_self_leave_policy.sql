@@ -90,19 +90,35 @@ returns void language sql volatile set search_path='' as $fn$
  select pg_advisory_xact_lock(hashtextextended('technician:leave-policy:'||tid::text,0))
 $fn$;
 
+-- Work intervals repeat daily; include any part of the prior night's shift.
+create function platform_private.technician_leave_shift_overlaps(
+ shift_open time, shift_close time, bucket_open time, bucket_close time
+) returns boolean language sql immutable strict set search_path='' as $fn$
+ select shift_open<>shift_close and
+   ((shift_open<bucket_close and (shift_close>bucket_open or shift_close<shift_open))
+      or (shift_close<shift_open and shift_close>bucket_open))
+$fn$;
+
 create function platform_private.technician_leave_policy_check(
- t platform_private.tenants, tech_id uuid, first_day date, last_day date
+ t platform_private.tenants, tech_id uuid, first_day date, last_day date,
+ proposed_open time default null, proposed_close time default null
 ) returns void language plpgsql volatile set search_path='' as $fn$
 declare p jsonb:=platform_private.technician_leave_policy_read(t.id);
  n timestamp:=clock_timestamp() at time zone 'Asia/Taipei'; full_bucket boolean;
+ schedule_change boolean:=proposed_open is not null and proposed_close is not null;
 begin
  if not (p->>'enabled')::boolean then return;end if;
- if not platform_private.technician_leave_open(p,n) then raise exception 'TECHNICIAN_LEAVE_WINDOW_CLOSED';end if;
- -- Removals may free a future leave outside a newly shortened horizon.
- if first_day is null or last_day is null then return;end if;
- if p->>'maxMonths' is not null and last_day>least(n::date+730,(n::date+make_interval(months=>(p->>'maxMonths')::int))::date)
- then raise exception 'TECHNICIAN_LEAVE_MONTH_LIMIT';end if;
+ if not schedule_change then
+  if not platform_private.technician_leave_open(p,n) then raise exception 'TECHNICIAN_LEAVE_WINDOW_CLOSED';end if;
+  -- Removals may free a future leave outside a newly shortened horizon.
+  if first_day is null or last_day is null then return;end if;
+  if p->>'maxMonths' is not null and last_day>least(n::date+730,(n::date+make_interval(months=>(p->>'maxMonths')::int))::date)
+  then raise exception 'TECHNICIAN_LEAVE_MONTH_LIMIT';end if;
+ end if;
  if jsonb_array_length(p->'quotas')=0 then return;end if;
+ if schedule_change and not exists(select 1 from platform_private.technician_vacations v
+   where v.tenant_id=t.id and v.technician_id=tech_id and v.archived_at is null and v.end_date>=n::date)
+ then return;end if;
  -- Compare real work hours (not early/late booking allowances). A shift
  -- crossing midnight counts where either its current or prior-day part
  -- overlaps the specified civil-day interval, using half-open bounds.
@@ -113,26 +129,38 @@ begin
    from %I.booking_technicians k cross join %I.booking_settings cfg
    left join platform_private.technician_schedules h on h.tenant_id=$1 and h.technician_id=k.id and h.archived_at is null
    where cfg.id=1 and k.is_active and to_jsonb(k)->>'removed_at' is null
+  ), days as (
+   select d::date leave_day from generate_series($3::date::timestamp,$4::date::timestamp,interval '1 day') d
+   union
+   select d::date from platform_private.technician_vacations v
+    cross join lateral generate_series(greatest(v.start_date,$9::date)::timestamp,v.end_date::timestamp,interval '1 day') d
+    where $6::boolean and v.tenant_id=$1 and v.technician_id=$2 and v.archived_at is null and v.end_date>=$9::date
   ), buckets as materialized (
-   select d.civil::date leave_day,(q->>'startTime')::time opens,
+   select d.leave_day,(q->>'startTime')::time opens,
     coalesce(nullif((q->>'endTime')::time,time '00:00'),time '24:00') closes,
     (q->>'maxPeople')::int quota
-   from generate_series($3::date::timestamp,$4::date::timestamp,interval '1 day') as d(civil)
-   cross join lateral jsonb_array_elements($5) q
-   where q->>'date' is null or (q->>'date')::date=d.civil::date
+   from days d cross join lateral jsonb_array_elements($5) q
+   where q->>'date' is null or (q->>'date')::date=d.leave_day
   )
   select exists(select 1 from buckets b
    where exists(select 1 from shifts s where s.id=$2 and
-      ((s.opens<b.closes and (s.closes>b.opens or s.closes<s.opens)) or (s.closes<s.opens and s.closes>b.opens)))
-   and not exists(select 1 from platform_private.technician_vacations v
-      where v.tenant_id=$1 and v.technician_id=$2 and v.archived_at is null and b.leave_day between v.start_date and v.end_date)
+    case when $6 then
+     platform_private.technician_leave_shift_overlaps($7,$8,b.opens,b.closes) and
+      not coalesce(platform_private.technician_leave_shift_overlaps(s.opens,s.closes,b.opens,b.closes),false)
+    else platform_private.technician_leave_shift_overlaps(s.opens,s.closes,b.opens,b.closes) end)
+   and ($6 or not exists(select 1 from platform_private.technician_vacations v
+      where v.tenant_id=$1 and v.technician_id=$2 and v.archived_at is null and b.leave_day between v.start_date and v.end_date))
    and (select count(distinct s.id) from shifts s where s.id<>$2
-      and ((s.opens<b.closes and (s.closes>b.opens or s.closes<s.opens)) or (s.closes<s.opens and s.closes>b.opens))
+      and platform_private.technician_leave_shift_overlaps(s.opens,s.closes,b.opens,b.closes)
       and exists(select 1 from platform_private.technician_vacations v
        where v.tenant_id=$1 and v.technician_id=s.id and v.archived_at is null and b.leave_day between v.start_date and v.end_date))
     >=b.quota)
- $q$,t.runtime_schema,t.runtime_schema) into full_bucket using t.id,tech_id,first_day,last_day,p->'quotas';
- if full_bucket then raise exception 'TECHNICIAN_LEAVE_QUOTA_EXCEEDED';end if;
+ $q$,t.runtime_schema,t.runtime_schema) into full_bucket
+   using t.id,tech_id,first_day,last_day,p->'quotas',schedule_change,proposed_open,proposed_close,n::date;
+ if full_bucket then
+  if schedule_change then raise exception 'TECHNICIAN_SCHEDULE_LEAVE_QUOTA_EXCEEDED';end if;
+  raise exception 'TECHNICIAN_LEAVE_QUOTA_EXCEEDED';
+ end if;
 end $fn$;
 
 create function public.platform_admin_technician_leave_policy(
@@ -179,11 +207,13 @@ end $fn$;
 revoke all on function platform_private.technician_leave_policy_default(),platform_private.technician_leave_validate_policy(jsonb),
  platform_private.technician_leave_policy_read(uuid),platform_private.technician_leave_open(jsonb,timestamp),
  platform_private.technician_leave_public_state(uuid),platform_private.technician_leave_policy_lock(uuid),
- platform_private.technician_leave_policy_check(platform_private.tenants,uuid,date,date),
+ platform_private.technician_leave_shift_overlaps(time,time,time,time),
+ platform_private.technician_leave_policy_check(platform_private.tenants,uuid,date,date,time,time),
  public.platform_admin_technician_leave_policy(text,uuid,timestamptz,text,jsonb) from public,anon,authenticated;
 grant execute on function platform_private.technician_leave_policy_default(),platform_private.technician_leave_policy_read(uuid),
  platform_private.technician_leave_open(jsonb,timestamp),platform_private.technician_leave_public_state(uuid),
- platform_private.technician_leave_policy_lock(uuid),platform_private.technician_leave_policy_check(platform_private.tenants,uuid,date,date),
+ platform_private.technician_leave_policy_lock(uuid),platform_private.technician_leave_shift_overlaps(time,time,time,time),
+ platform_private.technician_leave_policy_check(platform_private.tenants,uuid,date,date,time,time),
  public.platform_admin_technician_leave_policy(text,uuid,timestamptz,text,jsonb) to service_role;
 
 -- Fence all existing entry points: legacy add/remove and add batch delegate
@@ -196,6 +226,12 @@ begin
   $old$ if p_action in ('schedule.save','vacation.add','vacation.remove') then$old$,
   $new$ perform platform_private.technician_leave_policy_lock(t.id);
  if p_action in ('schedule.save','vacation.add','vacation.remove') then$new$),
+ ('platform_private.technician_availability_write_by_authority(platform_private.tenants,uuid,text,jsonb,boolean)',
+  $old$   insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time$old$,
+  $new$   if not p_admin then
+    perform platform_private.technician_leave_policy_check(t,tech_id,null,null,v_open,v_close);
+   end if;
+   insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time$new$),
  ('platform_private.technician_availability_write_by_authority(platform_private.tenants,uuid,text,jsonb,boolean)',
   $old$   v_id:=(p_body->>'vacationId')::uuid;$old$,
   $new$   v_id:=(p_body->>'vacationId')::uuid;
