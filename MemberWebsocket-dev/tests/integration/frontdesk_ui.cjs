@@ -1,10 +1,11 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path');
+const loadCadence=w=>w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-conflict-cadence.js'),'utf8'));
 const source=()=>fs.readFileSync(path.join(__dirname,'../../frontdesk/app.js'),'utf8');
 for(const mode of ['notify_only','review'])test('frontdesk UI '+mode+' uses its tenant and only offers granted operations',async()=>{
  const dom=new JSDOM('<h1 id="businessName"></h1><p id="status" role="status"></p><div id="account"></div><div id="bookings"></div><button id="refresh">重新整理</button>',{url:'https://desk.test/frontdesk/?business=shop-a',runScripts:'outside-only'}),w=dom.window,calls=[];
  w.crypto.randomUUID=()=>crypto.randomUUID();w.liff={isInClient:()=>true,init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'verified',logout:()=>{},login:()=>{}};
  w.fetch=async(url,init)=>{if(!init?.body)return {ok:true,json:async()=>({supabaseFunctionUrl:'https://db.test/functions/v1/api',supabasePublishableKey:'public'})};const b=JSON.parse(init.body);calls.push(b);return{ok:true,json:async()=>({ok:true,data:b.action==='frontdesk.public'?{name:'Shop',frontdesk:{enabled:true,liffId:'2010999999-desk',oaId:'@desk'}}:b.action==='frontdesk.bootstrap'?{staff:{status:'approved',permissionMode:mode}}:{bookings:[{id:'booking-a',status:'pending',updatedAt:'v1',name:'Test',services:[]}]}})};};
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  assert.equal(calls.every(b=>b.business==='shop-a'),true);assert.equal(calls.filter(b=>b.action==='frontdesk.bookings').length,mode==='review'?1:0);
  assert.equal(w.document.querySelectorAll('[data-review-action]').length,mode==='review'?2:0);
  assert.equal(w.document.body.textContent.includes(mode==='review'?'可確認／拒絕預約':'僅接收預約訊息'),true);w.close();
@@ -13,7 +14,7 @@ test('authoritative revocation clears previously rendered booking details and ac
  const dom=new JSDOM('<h1 id="businessName"></h1><p id="status"></p><div id="account"></div><div id="bookings"></div><button id="refresh">重新整理</button>',{url:'https://desk.test/frontdesk/?business=shop-a',runScripts:'outside-only'}),w=dom.window;let revoked=false;
  w.liff={isInClient:()=>true,init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'verified'};
  w.fetch=async(_url,init)=>{if(!init?.body)return{ok:true,json:async()=>({supabaseFunctionUrl:'https://db.test/functions/v1/api',supabasePublishableKey:'public'})};const b=JSON.parse(init.body);if(revoked&&b.action==='frontdesk.bootstrap')return{ok:false,status:403,json:async()=>({ok:false,error:{code:'FRONTDESK_UNAVAILABLE',message:'櫃檯已停用'}})};return{ok:true,json:async()=>({ok:true,data:b.action==='frontdesk.public'?{name:'Shop',frontdesk:{enabled:true,liffId:'2010999999-desk'}}:b.action==='frontdesk.bootstrap'?{staff:{status:'approved',permissionMode:'review'}}:{bookings:[{id:'a',status:'pending',name:'Private name',phone:'Private phone',updatedAt:'v1',services:[]}]}})};};
- const ready=new Promise(r=>w.addEventListener('frontdesk-ready',r,{once:true}));w.eval(source());await ready;assert.ok(w.document.getElementById('bookings').textContent.includes('Private phone'));
+ const ready=new Promise(r=>w.addEventListener('frontdesk-ready',r,{once:true}));loadCadence(w);w.eval(source());await ready;assert.ok(w.document.getElementById('bookings').textContent.includes('Private phone'));
  revoked=true;const failed=new Promise(resolve=>{const observer=new w.MutationObserver(()=>{if(w.document.getElementById('status').textContent.includes('停用')){observer.disconnect();resolve();}});observer.observe(w.document.getElementById('status'),{childList:true,subtree:true});});w.document.getElementById('refresh').click();await failed;
  assert.equal(w.document.getElementById('bookings').textContent,'');assert.equal(w.document.querySelectorAll('[data-review-action]').length,0);w.close();
 });
@@ -36,7 +37,7 @@ test('AC-004: a stale booking list from before background cannot repaint the res
   return response({bookings:[]});
  };
  try{
-  const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+  const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
   const [id,probe]=[...timers].find(([,timer])=>timer.delay===0);timers.delete(id);probe.fn();await pendingBooking;
   visibility='hidden';w.document.dispatchEvent(new w.Event('visibilitychange'));
   visibility='visible';w.document.dispatchEvent(new w.Event('visibilitychange'));
@@ -55,7 +56,7 @@ test('merchant frontdesk settings reconcile server changes without overwriting d
    return structuredClone(current);
  };
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
- w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
+ loadCadence(w);w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
  w.FrontdeskSettings.mount({root,request,business:'shop-a'});
  const details=root.querySelector('details');
  details.open=true;
@@ -114,7 +115,7 @@ test('frontdesk removal requires confirmation, sends scoped delete, and clears s
  const request=async(action,body)=>{calls.push({action,body});if(action==='platform.frontdesk.get')return structuredClone(data);
   if(action==='platform.frontdesk.staff.delete'){assert.equal(body.staffId,staffId);assert.equal(body.expectedVersion,3);if(++attempts===1)throw Object.assign(Error('網路回應未知'),{uncertain:true});data={...data,staff:[]};return structuredClone(data);}
   throw Error('unexpected action '+action);};
- w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
+ loadCadence(w);w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
  w.FrontdeskSettings.mount({root,request,business:'shop-a'});
  root.querySelector('details').open=true;root.querySelector('details').dispatchEvent(new w.Event('toggle'));await new Promise(r=>setImmediate(r));
  assert.equal(root.querySelectorAll('.frontdesk-remove-staff').length,1);
@@ -150,7 +151,7 @@ test('AC-FD-UX-001: staff cards expose readable schedule, tappable phone, privac
    {bookings:[{id:'booking-a',name:'<img src=x onerror=alert(1)>',status:'pending',updatedAt:'v1',startAt:'2026-11-20T10:00:00',endAt:'2026-11-20T11:00:00',phone:'+886 900 123 456',partySize:2,services:[{title:'身體按摩',quantity:2}],note:'請留意需求'}]};
   return{ok:true,json:async()=>({ok:true,data})};
  };
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  const card=w.document.querySelector('.frontdesk-card');
  assert.ok(card);assert.match(card.textContent,/預約日期：2026-11-20/);assert.match(card.textContent,/預約時間：10:00 – 11:00/);
  assert.equal(card.querySelector('.frontdesk-badge').textContent,'待確認');
@@ -178,7 +179,7 @@ test('AC-FD-LINE-001: distinct participants, technicians and individual notes fo
     {position:2,technician:'11技師',services:[{title:'腳底30',quantity:1}],note:'<script>alert(1)</script>'}]}]};
   return{ok:true,json:async()=>({ok:true,data})};
  };
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  const card=w.document.querySelector('.frontdesk-card'),blocks=card.querySelectorAll('.frontdesk-participant');
  assert.equal(blocks.length,2);
  assert.match(card.textContent,/預約日期：2026-11-20/);
@@ -208,7 +209,7 @@ test('AC-FR-MODAL-001..003: modal requires a reason; phone section appears only 
   return{ok:true,json:async()=>({ok:true,data})};
  };
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  assert.equal(w.document.querySelector('[data-frontdesk-rejection-dialog]'),null);
  assert.equal(w.document.querySelector('#account [data-phone-registration]'),null);
  const reject=[...w.document.querySelectorAll('[data-review-action]')].find(b=>b.textContent==='拒絕預約');assert.ok(reject);reject.click();
@@ -266,7 +267,7 @@ test('AC-FR-MODAL-004: technician leave requires reason and never requests phone
   return{ok:true,json:async()=>({ok:true,data})};
  };
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  [...w.document.querySelectorAll('[data-review-action]')].find(b=>b.textContent==='拒絕預約').click();
  const dialog=w.document.querySelector('[role=dialog]'),reason=dialog.querySelector('select');
  assert.equal(dialog.querySelector('button[type=submit]').disabled,true);
@@ -308,7 +309,7 @@ test('AC-FD-HIST-001~004: dedicated staff tab and scoped history tabs prevent HT
   }
   throw Error('unexpected '+action);
  };
- w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
+ loadCadence(w);w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
  w.FrontdeskSettings.mount({root,request,business:'shop-a'});
  const details=root.querySelector('details');
  details.open=true;details.dispatchEvent(new w.Event('toggle'));
@@ -364,7 +365,7 @@ test('AC-FD-HIST-005: late history responses cannot overwrite another selected t
    return Promise.resolve({items:[]});
   throw Error(action);
  };
- w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
+ loadCadence(w);w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
  w.FrontdeskSettings.mount({root,request,business:'shop-a'});
  const details=root.querySelector('details');details.open=true;details.dispatchEvent(new w.Event('toggle'));
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -402,7 +403,7 @@ test('AC-FD-CONFLICT-SEC: revocation during history refresh purges member detail
   return{ok:true,json:async()=>({ok:true,data})};
  };
  try {
- const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));w.eval(source());await ready;
+ const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));loadCadence(w);w.eval(source());await ready;
  const button=w.document.getElementById('frontdeskHistoryRefresh'),items=w.document.querySelector('[data-frontdesk-history-items]');
  button.click();await new Promise(resolve=>setImmediate(resolve));
  assert.match(items.textContent,/私密會員資料/);
@@ -436,7 +437,7 @@ for (const scenario of [
   return{ok:true,json:async()=>({ok:true,data})};
  };
  const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));
- w.eval(source());await ready;
+ loadCadence(w);w.eval(source());await ready;
  const reject=[...w.document.querySelectorAll('[data-review-action]')].find(b=>b.textContent==='拒絕預約');
  assert.ok(reject);reject.click();
  const dialog=w.document.querySelector('[role=dialog]');
@@ -498,7 +499,7 @@ test('AC-ADM-FD-003/004: LINE deep link auto-displays admin original/replacement
  };
  try{
   const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));
-  w.eval(source());await ready;await new Promise(resolve=>setImmediate(resolve));
+  loadCadence(w);w.eval(source());await ready;await new Promise(resolve=>setImmediate(resolve));
   const historyCalls=calls.filter(x=>x.action==='frontdesk.history');
   assert.equal(historyCalls.length,1,'scoped link must load once without a refresh tap');
   assert.equal(historyCalls[0].bookingId,bookingId,'query must remain scoped in SQL request');
@@ -546,7 +547,7 @@ test('AC-FD-REJ-TABS-003/004: separate reason categories preserve drafts and sav
   }
   throw Error('Unexpected action '+action);
  };
- w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
+ loadCadence(w);w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
  w.FrontdeskSettings.mount({root,request,business:'shop-a'});
  const details=root.querySelector('details');
  details.open=true;details.dispatchEvent(new w.Event('toggle'));
@@ -638,7 +639,7 @@ test('AC-FMR-001/002: frontdesk separates new and member-modified bookings with 
     });
     observer.observe(list,{subtree:true,childList:true});
   });
-  w.eval(source());await ready;await rendered;
+  loadCadence(w);w.eval(source());await ready;await rendered;
   const newCard=w.document.querySelector('[data-kind="new"]').closest('article');
   const modCard=w.document.querySelector('[data-kind="modification"]').closest('article');
   assert.match(newCard.textContent,/新預約會員.*確認預約.*拒絕預約/s);

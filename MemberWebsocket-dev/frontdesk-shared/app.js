@@ -367,7 +367,7 @@
     scopeNote.textContent = store.name + '：' + permissions.join('、') +
       (canRead(store) ? '。' : '，不開放查看或處理預約。');
     const active = { store, controller: new AbortController(), readSeq: 0, historySeq: 0,
-      rejectionSettings: {}, writes: new Set(), verifyingNotification: false,
+      rejectionSettings: {}, conflictCadence: null, writes: new Set(), verifyingNotification: false,
       tech,bookingView:'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
     scope = active;
     if (store.canNotify) {
@@ -547,6 +547,7 @@
   function renderBookings(active, result) {
     if (!current(active)) return;
     active.rejectionSettings = result?.rejectionSettings || {};
+    active.conflictCadence = result?.conflictCadence ?? null;
     bookingList.replaceChildren();
     const bookings = (Array.isArray(result?.bookings) ? result.bookings : []).filter(booking =>
       booking && uuid.test(booking.id || '') && booking.status === active.bookingView);
@@ -779,7 +780,7 @@
     }
   }
 
-  function conflictStarts(booking) {
+  function conflictStarts(booking, cadence) {
     const day = dayOf(booking.bookingDate || booking.startAt);
     const startDay = dayOf(booking.startAt) || day;
     const endDay = dayOf(booking.endAt);
@@ -795,12 +796,9 @@
     const upper = Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? lower + minutes :
       end === null ? null : end + startOffset + (crossesMidnight ? 1440 : 0);
     if (upper === null || upper < lower || upper - lower > 1440) return [];
-    const options = [];
-    for (let minute = Math.ceil(lower / 10) * 10; minute <= upper; minute += 10) {
-      const time = String(Math.floor((minute % 1440) / 60)).padStart(2,'0') + ':' + String(minute % 60).padStart(2,'0');
-      if (!options.some(option => option.value === time)) options.push({ value: time, label: (minute >= 1440 ? '隔日 ' : '') + time });
-    }
-    return options;
+    return window.FrontdeskConflictCadence.starts(lower, upper, cadence).map(time => ({
+      value: time, label: (startOffset || toMinutes(time) < start ? '隔日 ' : '') + time
+    }));
   }
 
   function selectField(label, values) {
@@ -879,12 +877,19 @@
         checkbox.checked = frozen?.details.vacationTechnicianIds?.includes(id) === true;
         label.append(checkbox, node('span', name)); vacation.append(label); boxes.push(checkbox);
       }
-      const starts = conflictStarts(booking);
+      const cadenceApi = window.FrontdeskConflictCadence;
+      const cadence = cadenceApi.effective({ conflictCadence: active.conflictCadence });
+      const starts = conflictStarts(booking, cadence);
       if (frozen?.details.startTime && !starts.some(row => row.value === frozen.details.startTime))
         starts.push({ value: frozen.details.startTime, label: '原選擇：' + frozen.details.startTime });
-      const clock = selectField('衝突預約時間', [{ value: '', label: '請選擇開始時間' }, ...starts]);
-      const duration = selectField('衝突預約總時長', [{ value: '', label: '請選擇總時長' },
-        ...Array.from({ length: 143 }, (_, index) => ({ value: String((index + 1) * 10), label: (index + 1) * 10 + ' 分鐘' }))]);
+      const clock = selectField('衝突預約時間（每 ' + cadence.startStep + ' 分鐘）', [{ value: '', label: '請選擇開始時間' }, ...starts]);
+      const durations = cadenceApi.durations(cadence);
+      const savedDuration = frozen?.details.totalDurationMinutes;
+      if (Number.isInteger(savedDuration) && !durations.includes(savedDuration)) durations.push(savedDuration);
+      const duration = selectField('衝突預約總時長（每次加 ' + cadence.durationStep + ' 分鐘）', [{ value: '', label: '請選擇總時長' },
+        ...durations.map(minutes => ({ value: String(minutes), label: minutes + ' 分鐘' }))]);
+      clock.select.setAttribute('aria-label', '衝突預約時間');
+      duration.select.setAttribute('aria-label', '衝突預約總時長');
       conflict.append(clock.wrapper, duration.wrapper);
       reason.select.value = frozen?.details.rejectionReason || '';
       clock.select.value = frozen?.details.startTime || '';

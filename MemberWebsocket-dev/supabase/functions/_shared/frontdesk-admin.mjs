@@ -85,8 +85,18 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
    const title=p.pageTitle;
    if(typeof title!=='string'||title.length>60||/[\u0000-\u001f\u007f]/.test(title))
     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','櫃檯頁面抬頭不正確。');
-   // Legacy conflict-bound keys are not writable preferences anymore.
    input.preferences={pageTitle:title.trim()};
+   // Title-only requests remain compatible and never clear a saved cadence.
+   if(Object.hasOwn(p,'conflictCadence')){
+    const cadence=p.conflictCadence;
+    const integerIn=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
+    if(!cadence||typeof cadence!=='object'||Array.isArray(cadence)
+      ||!integerIn(cadence.startStep,1,120)||!integerIn(cadence.durationMin,1,1439)
+      ||!integerIn(cadence.durationMax,cadence.durationMin,1439)||!integerIn(cadence.durationStep,1,1439))
+     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','衝突預約的時間刻度或服務時長設定不正確。');
+    const {startStep,durationMin,durationMax,durationStep}=cadence;
+    input.preferences.conflictCadence={startStep,durationMin,durationMax,durationStep};
+   }
    input.payloadHash=await digest({action,preferences:input.preferences,expectedVersion:input.expectedVersion});
   }else if(action==='rejection-settings.save'){
    try{input.rejectionSettings=normalizeRejectionSettings(body.rejectionSettings);}

@@ -21,12 +21,12 @@ test('AC-WALKIN-WINDOW-001/002: admin displays original-window 10-minute starts 
  const migration=read('supabase/migrations/20261122163500_walkin_original_window_inclusive.sql');
  assert.match(ui,/data-rejection-phone hidden/);
  assert.match(ui,/phone\.hidden = !isPhone/);
- assert.match(ui,/衝突預約時間（每 10 分鐘）/);
- assert.match(ui,/衝突預約總時長（每 10 分鐘）/);
- assert.match(ui,/value<=originalEnd;value\+=10/);
- assert.match(ui,/value=10;value<=1430;value\+=10/);
- assert.doesNotMatch(ui,/state\.booking\.frontdeskConflictPolicy \|\|/);
- assert.match(api,/duration%10!==0/);
+ assert.match(ui,/衝突預約時間（每 \$\{cadence\.startStep\} 分鐘）/);
+ assert.match(ui,/衝突預約總時長（每次加 \$\{cadence\.durationStep\} 分鐘）/);
+ assert.match(ui,/cadenceApi\.starts\(originalStart,originalEnd,cadence\)/);
+ assert.match(ui,/cadenceApi\.durations\(cadence\)/);
+ assert.match(ui,/cadenceApi\.effective\(state\.booking\.frontdeskConflictPolicy\)/);
+ assert.match(api,/duration<1 \|\| duration>1439/);
  assert.match(migration,/v_old_admin_bounds/);
  assert.match(migration,/v_new_bounds/);
  assert.match(migration,/minimum supported schedule step \(5\)/,'10-minute walk-in clock starts remain valid with a normal 30-minute calendar');

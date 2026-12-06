@@ -146,6 +146,7 @@ test('AC-FD-LINE-EDIT UI: saved LINE values remain editable, token stays blank f
   return {version,frontdesk:{...cfg},staff:[]};
  };
  try{
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-conflict-cadence.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
   w.FrontdeskSettings.mount({root,request,business:'shop-a'});
   const details=root.querySelector('details');details.open=true;

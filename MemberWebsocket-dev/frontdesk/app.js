@@ -14,7 +14,7 @@
  const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
  let editAttempt=null,editEpoch=0;
  const status=document.getElementById('status'),account=document.getElementById('account'),list=document.getElementById('bookings'),refresh=document.getElementById('refresh');
- let config,idToken,busy=false,epoch=0,historyEpoch=0,historyLoaded=false,frontdeskPolicy={};const pending=new Map();
+ let config,idToken,busy=false,epoch=0,historyEpoch=0,historyLoaded=false,frontdeskPolicy={},bookingConflictCadence=null;const pending=new Map();
  const legacyRejectionReasons=[
   {id:'technician_leave',label:'預約中有休假技師',memberDescription:'預約中有休假技師',enabled:true,requiresConflictTime:false},
   {id:'unrecorded_phone_booking',label:'該時段已被現場人員預約但未登記',memberDescription:'該時段已被現場人員預約但未登記',enabled:true,requiresConflictTime:true}
@@ -299,6 +299,7 @@
   }
  }
  function renderBookingPage(result){
+  bookingConflictCadence=Object.hasOwn(result,'conflictCadence')?result.conflictCadence:frontdeskPolicy.conflictCadence;
   if(result.rejectionSettings&&Array.isArray(result.rejectionSettings.reasons)){
    rejectionSettings=result.rejectionSettings;
   }else{
@@ -576,12 +577,13 @@
   original.append(node('h3','原預約資料'),node('p','預約日期：'+(bookingDate||'—')),
     node('p','原預約時間：'+(originalTime||'—')+' – '+(originalEnd||'—')),
     node('p','原預約總時長：'+(Number.isFinite(originalDuration)&&originalDuration>0?originalDuration+' 分鐘':'未提供')));
-  const clock=m=>String(Math.floor((m%1440)/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
-  const timeLabel=node('label','衝突預約時間（每 10 分鐘）'),time=node('select');time.required=true;
+  const cadenceApi=window.FrontdeskConflictCadence;
+  const cadence=cadenceApi.effective({conflictCadence:bookingConflictCadence});
+  const timeLabel=node('label','衝突預約時間（每 '+cadence.startStep+' 分鐘）'),time=node('select');time.required=true;
   time.setAttribute('aria-label','衝突預約時間');
-  const durationLabel=node('label','衝突預約總時長（每 10 分鐘）'),duration=node('select');duration.required=true;
+  const durationLabel=node('label','衝突預約總時長（每次加 '+cadence.durationStep+' 分鐘）'),duration=node('select');duration.required=true;
   duration.setAttribute('aria-label','衝突預約總時長');
-  for(let m=10;m<=1430;m+=10){const opt=node('option',m+' 分鐘');opt.value=String(m);duration.append(opt);}
+  for(const m of cadenceApi.durations(cadence)){const opt=node('option',m+' 分鐘');opt.value=String(m);duration.append(opt);}
   const recommendedDuration=Number.isInteger(originalDuration)?originalDuration:60;
   duration.value=Array.from(duration.options).some(x=>Number(x.value)===recommendedDuration)?String(recommendedDuration):(duration.options[0]?.value||'');
   timeLabel.append(time);durationLabel.append(duration);
@@ -604,10 +606,8 @@
     ?dayOffset*1440+originalClockEnd+(originalClockEnd<=startClockMin?1440:0):null;
   // Only offer clock starts inside the original appointment, including its
   // exact ending minute. An adjacent on-site reservation counts as conflict.
-  if(originalStartMin!==null&&originalEndMin!==null&&originalEndMin>=originalStartMin){
-   for(let m=Math.ceil(originalStartMin/10)*10;m<=originalEndMin;m+=10){
-    const value=clock(m),opt=node('option',value);opt.value=value;time.append(opt);
-   }
+  for(const value of cadenceApi.starts(originalStartMin,originalEndMin,cadence)){
+   const opt=node('option',value);opt.value=value;time.append(opt);
   }
   time.value=time.options[0]?.value||'';
   // BookingDate is the merchant business day; try the next calendar-day
@@ -619,7 +619,7 @@
     &&[candidateClock,candidateClock+1440].some(candidateStart=>
       candidateStart>=originalStartMin&&candidateStart<=originalEndMin);
   };
-  const guidance=node('p','開始時間只顯示原預約區間內每 10 分鐘的選項，包含原預約結束時間；前後預約相接也算衝突。服務總時長另行選擇。');
+  const guidance=node('p','開始時間只顯示原預約區間內符合設定間隔的選項；原結束時間落在刻度上才可選；前後預約相接也算衝突。服務總時長另行選擇。');
   phonePanel.append(title,hint,dateLabel,guidance,timeLabel,durationLabel);
   const feedback=node('p');feedback.className='frontdesk-phone-message';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
   const footer=node('div');footer.className='frontdesk-modal-actions';
@@ -658,7 +658,7 @@
    submit.disabled=!reason.value||(phone&&(!validPhone||!overlaps))||
      (!frozen&&vacationRequired&&!hasVacation);
    if(phone&&validPhone&&!overlaps){
-    feedback.textContent='請選擇原預約時間區間內的開始時間（含結束時間），每 10 分鐘一格。';
+    feedback.textContent='請選擇原預約時間區間內的開始時間（須符合櫃檯設定的時間間隔）。';
    }else if(!frozen)feedback.textContent='';
   };
   const updatePreview=()=>{
@@ -731,10 +731,10 @@
     feedback.textContent='請至少勾選一位休假技師。';return;
    }
    if(phone&&(!validDuration()||!validTime()||!bookingDate)){
-   feedback.textContent='請選擇原預約區間內的衝突開始時間與服務總時長（每 10 分鐘）。';return;
+   feedback.textContent='請選擇原預約區間內的衝突開始時間與符合櫃檯設定的服務總時長。';return;
   }
   if(phone&&!hasConflict()){
-   feedback.textContent='請選擇原預約時間區間內的開始時間（含結束時間），每 10 分鐘一格。';return;
+   feedback.textContent='請選擇原預約時間區間內的開始時間（須符合櫃檯設定的時間間隔）。';return;
   }
   const detail=phone?{startTime:time.value,totalDurationMinutes:Number(duration.value)}:null;
    const names=vacationIds?.map(id=>bookedVacationTechnicians.find(item=>item.id===id)?.name||'技師').join('、');
