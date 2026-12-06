@@ -69,10 +69,10 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   await db.exec(migration('20261204204300_booking_roster_lock_plan.sql'));
   const p=(gender,technicianId=null)=>({gender,technicianId,items:[{serviceId:svc,quantity:1}]});
   const plan=async (participants,date='2026-12-05T19:00',excluded=null,buffer=0,id=tenant,staff=null)=>(await db.query(
-   'select platform_private.booking_roster_candidate_plan($1,$2,$3,$4,$5,$6) v',
+   'select to_jsonb(platform_private.booking_roster_candidate_plan($1,$2,$3,$4,$5,$6)) v',
    [id,date,JSON.stringify(participants),excluded,buffer,staff])).rows[0].v;
   const locked=async (participants,excluded=null,id=tenant)=>(await db.query(
-   "select platform_private.booking_roster_lock_plan($1,'2026-12-05T19:00',$2,$3) v",
+   "select to_jsonb(platform_private.booking_roster_lock_plan($1,'2026-12-05T19:00',$2,$3)) v",
    [id,JSON.stringify(participants),excluded])).rows[0].v;
   assert.deepEqual(await plan([p('male'),p('female')]),[a,b]);
   assert.deepEqual(await locked([p('male'),p('female')]),[a,b]);
@@ -118,6 +118,23 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
   assert.equal(await plan([p('male')]),null);
   assert.deepEqual(await plan([p('male',a)]),[a]);
+  await db.exec(migration('20261205163170_onsite_booking_roster_capacity.sql'));
+  // The customer only chose a technician for explicitly named positions.
+  // An onsite position must not require or consume one of the listed staff.
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=false`);
+  await db.exec(`insert into ${s}.bookings values
+    ('${booked}','${a}',1,'confirmed','2026-12-05T19:00','2026-12-05T20:00','BOOK-test')`);
+  assert.deepEqual(await plan([p('male'),p('female')]),[null,null]);
+  assert.deepEqual(await locked([p('male'),p('female')]),[null,null]);
+  assert.equal(await plan([p('male',a),p('female')]),null,'the named technician remains protected');
+  assert.equal(await plan([p('female',b)]),null,'a named technician on leave remains protected');
+  await db.exec(`delete from ${s}.bookings`);
+  assert.deepEqual(await locked([p('male',a),p('female')]),[a,null]);
+  assert.equal(await plan([p('male',a),p('male',a)]),null,'explicit duplicate technician still conflicts');
+  assert.equal(await plan([p('male')],'2026-12-05T19:10'),null,'onsite must follow the existing time grid');
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
+  assert.equal(await plan([p('male'),p('female')]),null,'onsite cannot bypass required primary');
+  assert.deepEqual(await plan([p('male',a),p('female')]),[a,null]);
  } finally {await db.close();}
 });
 
@@ -427,6 +444,28 @@ test('private group clock variants use the living tenant contract without changi
   assert.equal(atomicPermission.p,false);
   const permission=await one("select has_function_privilege('service_role',$1,'execute') p",[`${s}.create_group_booking_roster_base(text,uuid,date,time,uuid,jsonb,text,text,text,text,text)`]);
   assert.equal(permission.p,false);
+  await h.db.exec(migration('20261205163171_onsite_booking_roster_persistence.sql'));
+  await h.db.exec(migration('20261205163174_release_old_onsite_capacity_holds.sql'));
+  assert.equal((await one(`select is_active from ${s}.booking_participant_reservations where booking_id=$1`,[flexible.id])).is_active,false);
+  assert.equal((await one(`select is_active from ${s}.booking_participant_reservations where booking_id=$1`,[b.id])).is_active,true);
+  await assert.rejects(reserve(flexible.id,unspecified,[tech]),/INVALID_BOOKING_RESERVATION/,
+    'a fabricated concrete plan cannot reserve onsite capacity');
+  await reserve(flexible.id,unspecified,[null]);
+  assert.deepEqual(await one(`select p.technician_id selected,r.technician_id allocated from ${s}.booking_participants p
+    left join ${s}.booking_participant_reservations r on r.participant_id=p.id and r.is_active where p.booking_id=$1`,[flexible.id]),
+    {selected:null,allocated:null});
+  await reserve(b.id,parts,[tech]);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations where booking_id=$1 and is_active`,[b.id])).n,1);
+  await h.db.exec(migration('20261205163170_onsite_booking_roster_capacity.sql'));
+  const at='21:30';
+  const named=await atomic('BOOK-new-named',at,mid,parts);
+  const onsiteA=await atomic('BOOK-onsite-new-a',at);
+  const onsiteB=await atomic('BOOK-onsite-new-b',at);
+  assert.notEqual(onsiteA.id,onsiteB.id);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations
+     where booking_id=any($1::uuid[]) and is_active`,[[onsiteA.id,onsiteB.id]])).n,0);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations where booking_id=$1 and is_active`,[named.id])).n,1);
+  await assert.rejects(atomic('BOOK-new-named-conflict',at,mid,parts),/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
  } finally {await h.db.close();}
 });
 
@@ -643,6 +682,15 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   await db.query(`insert into ${s}.bookings values(gen_random_uuid(),null,1,'confirmed','2099-04-01 10:50','2099-04-01 11:10','PHONE-roster-gap')`);
   assert.equal(await plan('10:00',a),null,'assignee-specific gap reaches an existing shopwide phone booking');
   assert.deepEqual(await plan('10:00',b),[b],'the same phone booking does not block an earlier non-overlapping booking with an explicit zero gap');
+  await db.exec(migration('20261205163170_onsite_booking_roster_capacity.sql'));
+  const planOnsite=async (start,excluded=null)=>(await one(
+   'select to_jsonb(platform_private.booking_roster_candidate_plan($1,$2,$3,$4,25)) v',
+   [tid,'2099-04-01T'+start,[{gender:'female',items:[{serviceId:service,quantity:1}]}],excluded])).v;
+  assert.deepEqual(await planOnsite('10:00'),[null],'no worker buffer on an onsite appointment ending before a phone booking');
+  assert.equal(await planOnsite('10:30'),null,'the shopwide phone fence also covers all-onsite previews');
+  const phoneId=(await one(`select id from ${s}.bookings where request_id='PHONE-roster-gap'`)).id;
+  assert.deepEqual(await planOnsite('10:30',phoneId),[null],'the excluded booking does not block its own preview');
+  assert.equal(await plan('10:00',a),null,'named-specific buffer still applies after the onsite change');
   await db.exec(`create trigger early_test_guard after insert on ${s}.booking_participant_reservations
     for each row execute function platform_private.technician_booking_guard('${tid}')`);
   await db.query(`insert into ${s}.booking_participant_reservations values(gen_random_uuid(),$1,true,'2099-04-01 08:30','2099-04-01 09:00')`,[a]);
