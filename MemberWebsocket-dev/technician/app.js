@@ -242,9 +242,19 @@
   function syncVacationControls() {
     const today = todayTaipei();
     const last = shiftDate(today, 730);
-    const canSelect = !busy && !unknownWrite && canEdit(state);
-    byId('vacationPreviousMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) <= today.slice(0, 7);
-    byId('vacationNextMonth').disabled = !canSelect || !leaveMonth || leaveMonth.slice(0, 7) >= last.slice(0, 7);
+    const canView = !busy && !unknownWrite && canEdit(state);
+    const policy = state?.leavePolicy;
+    const canSelect = canView && policy?.editingOpen !== false;
+    const rule = byId('vacationPolicyStatus');
+    if (rule) {
+      const opens = policy?.nextOpening?.replace('T',' ');
+      rule.textContent = policy?.editingOpen === false
+        ? (opens ? '目前未開放排休。下次開放：' + opens + '（台灣時間）。' : '目前未開放排休，仍可查看已排休假。')
+        : (policy?.latestDate ? '可新增休假至 ' + policy.latestDate + '。' : '');
+      rule.hidden = !rule.textContent;
+    }
+    byId('vacationPreviousMonth').disabled = !canView || !leaveMonth || leaveMonth.slice(0, 7) <= today.slice(0, 7);
+    byId('vacationNextMonth').disabled = !canView || !leaveMonth || leaveMonth.slice(0, 7) >= last.slice(0, 7);
     byId('vacationClearSelection').disabled = !canSelect || !selectedDates.size;
     byId('saveVacation').disabled = !canSelect || !selectedDates.size ||
       !/^[a-f0-9]{64}$/.test(state?.version || '');
@@ -272,7 +282,7 @@
     const covering = day => vacations.find(v => v?.startDate <= day && day <= v?.endDate);
     for (const [day, desired] of selectedDates) {
       const vacation = covering(day);
-      if (day < today || day > last || managedVacation(vacation) || Boolean(vacation) === desired) selectedDates.delete(day);
+      if (day < today || day > last || (desired && state?.leavePolicy?.latestDate && day > state.leavePolicy.latestDate) || managedVacation(vacation) || Boolean(vacation) === desired) selectedDates.delete(day);
     }
     const cells = Array.from({length:month.getUTCDay()}, () => {
       const blank = document.createElement('span');
@@ -290,8 +300,9 @@
       button.dataset.saved = String(Boolean(vacation));
       button.dataset.managed = String(Boolean(managed));
       if (change !== undefined) button.dataset.change = change ? 'add' : 'remove';
-      button.dataset.unavailable = String(Boolean(managed) || day < today || day > last);
-      button.setAttribute('aria-label', day + (managed ? '（' + managed + '，不可移除）'
+      const beyondPolicy = !vacation && !!state?.leavePolicy?.latestDate && day > state.leavePolicy.latestDate;
+      button.dataset.unavailable = String(Boolean(managed) || day < today || day > last || beyondPolicy);
+      button.setAttribute('aria-label', day + (beyondPolicy ? '（超出可排休日期）' : managed ? '（' + managed + '，不可移除）'
         : change === true ? '（待新增休假）' : change === false ? '（待取消休假）'
           : vacation ? '（已儲存休假）' : ''));
       button.setAttribute('aria-pressed', String(change ?? Boolean(vacation)));
@@ -854,7 +865,7 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (state?.application?.status === 'pending' ||
+    if (state?.leavePolicy?.editingOpen === false || state?.application?.status === 'pending' ||
         (state?.application?.status === 'approved' && !canEdit(state)))
       void reload({ background: true });
   });

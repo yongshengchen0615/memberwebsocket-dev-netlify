@@ -557,3 +557,91 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   }
  }finally{await h.db.close();}
 });
+
+test('AC-LEAVE-POLICY-001: dated opening, month boundary and distinct on-shift quota reach every self-service write',async()=>{
+ const h=await fixture();
+ try {
+  const t=await h.approve(owner,'technician-leave-policy');
+  const foreign=await h.approve(user('3'),'technician-leave-policy-other');
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  for(const migration of [sqlPath,'20261204163000_technician_leave_calendar.sql','20261204193000_admin_technician_leave_calendar.sql',
+    '20261204200000_technician_roster_lifecycle.sql','20261204201000_merchant_technician_feature_grant.sql',
+    '20261204203000_technician_vacation_calendar_batch.sql','20261205091000_admin_technician_availability.sql',
+    '20261205104000_admin_technician_leave_calendar.sql','20261205145000_technician_admin_leave_lock.sql',
+    '20261205160000_technician_application_chat_receipt.sql','20261205162700_merchant_operator_action_grants.sql'])
+   await executeMigration(h.db,migration);
+  const guard=fs.readFileSync(path.join(migrations,'20261205162800_merchant_operator_action_platform_rpc.sql'),'utf8');
+  await h.db.exec(guard.slice(0,guard.indexOf('do $patch$')));
+  await executeMigration(h.db,'20261205163000_technician_self_leave_policy.sql');
+  const rpc=async(name,args,error)=>{
+   const r=await h.rpc(name,args);
+   if(error){assert.match(r.error?.message||'missing expected error',error);return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const manager=(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,error)=>rpc('platform_admin_technician_leave_policy',
+   {p_actor,p_tenant_id,p_issued_at:tokenTime(),p_action,p_body},error);
+  const self=(p_action,p_body={},p_actor=worker,error)=>rpc('platform_technician_request',
+   {p_tenant_id:t.id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body},error);
+  const add=(date,actor=worker,error)=>self('vacation.add',{startDate:date,endDate:date},actor,error);
+  const batch=(dates,p_actor=worker,error)=>rpc('platform_technician_vacations_add_batch',
+   {p_tenant_id:t.id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_body:{dates}},error);
+  await rpc('platform_technician_admin',{p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action:'settings.save',
+   p_body:{expectedVersion:1,settings:route,envelope,botUserId:botId}});
+  const proof=(await h.db.query("select (config->>'identityRevision')::int revision from platform_private.technician_routes where tenant_id=$1",[t.id])).rows[0].revision;
+  for(const [actor,starts,ends] of [[worker,'18:00','02:00'],[replacement,'00:30','03:00'],[stranger,'08:00','10:00']]){
+   const {id}= (await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values($1) returning id`,['tech-'+actor])).rows[0];
+   await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,technician_id,status)
+    values($1,$2,$3,'fixture',$4,$6,$5,'approved')`,[t.id,route.loginChannelId,actor,route.messagingChannelId,id,proof]);
+   await self('schedule.save',{workStartTime:starts,workEndTime:ends},actor);
+  }
+  const {day,next_day,far,opens_at,closes_at,past_open,past_close,future_open,future_close}
+   =(await h.db.query(`select (x::date+4)::text as "day",(x::date+5)::text next_day,(x::date+45)::text far,
+      to_char(x-interval '1 day','YYYY-MM-DD"T"HH24:MI') opens_at,to_char(x+interval '1 day','YYYY-MM-DD"T"HH24:MI') closes_at,
+      to_char(x-interval '4 days','YYYY-MM-DD"T"HH24:MI') past_open,to_char(x-interval '2 days','YYYY-MM-DD"T"HH24:MI') past_close,
+      to_char(x+interval '2 days','YYYY-MM-DD"T"HH24:MI') future_open,to_char(x+interval '3 days','YYYY-MM-DD"T"HH24:MI') future_close
+     from (select now() at time zone 'Asia/Taipei' x) a`)).rows[0];
+  const windows=[{opensAt:past_open,closesAt:past_close},{opensAt:future_open,closesAt:future_close}];
+  const closed={enabled:true,restrictWindows:true,windows,maxMonths:1,quotas:[
+   {date:day,startTime:'01:00',endTime:'02:00',maxPeople:1}
+  ]};
+  const virgin=await manager('get');
+  assert.equal(virgin.policy.enabled,false);
+  await manager('get',{},owner,foreign.id,/BUSINESS_FORBIDDEN/);
+  await manager('save',{version:0,policy:closed},stranger,t.id,/BUSINESS_FORBIDDEN/);
+  await manager('save',{version:0,policy:{...closed,windows:[{opensAt:'2026-02-30T08:00',closesAt:closes_at}]}},owner,t.id,/TECHNICIAN_LEAVE_INVALID_POLICY/);
+  await manager('save',{version:0,policy:closed});
+  assert.deepEqual((await self('bootstrap')).leavePolicy.editingOpen,false);
+  assert.equal((await self('bootstrap')).leavePolicy.nextOpening,future_open);
+  await add(day,worker,/TECHNICIAN_LEAVE_WINDOW_CLOSED/);
+  await batch([day],worker,/TECHNICIAN_LEAVE_WINDOW_CLOSED/);
+  await self('vacation.edit',{addDates:[day],removeDates:[],expectedVersion:(await self('bootstrap')).version},worker,/TECHNICIAN_LEAVE_WINDOW_CLOSED/);
+  const open={...closed,windows:[...windows,{opensAt:opens_at,closesAt:closes_at}]};
+  await manager('save',{version:0,policy:open},owner,t.id,/PLATFORM_CONFLICT/);
+  const saved=await manager('save',{version:1,policy:open});
+  assert.equal(saved.version,2);const openView=await self('bootstrap');assert.equal(openView.leavePolicy.editingOpen,true);
+  const checkBoundary=(instant)=>h.db.query('select platform_private.technician_leave_open($1::jsonb,$2::timestamp) ok',[open,instant]).then(r=>r.rows[0].ok);
+  assert.equal(await checkBoundary(opens_at),true);
+  assert.equal(await checkBoundary(closes_at),false);
+  const afterHorizon=(await h.db.query('select ($1::date+1)::text d',[openView.leavePolicy.latestDate])).rows[0].d;
+  await add(afterHorizon,worker,/TECHNICIAN_LEAVE_MONTH_LIMIT/);
+  await add(openView.leavePolicy.latestDate,replacement);
+  await add(far,worker,/TECHNICIAN_LEAVE_MONTH_LIMIT/);
+  const allowed=await add(day);
+  const leave=allowed.vacations.find(v=>v.startDate===day);
+  assert.ok(leave);
+  await add(day);
+  await add(day,stranger); // day-shift technician outside the cap buckets
+  await batch([day,next_day],replacement,/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  const unchanged=await self('bootstrap',{},replacement);
+  assert.deepEqual(unchanged.vacations.map(v=>v.startDate),[openView.leavePolicy.latestDate]);
+  await self('vacation.edit',{addDates:[day],removeDates:[],expectedVersion:unchanged.version},replacement,/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+  await manager('save',{version:2,policy:closed});
+  await self('vacation.remove',{vacationId:leave.id},worker,/TECHNICIAN_LEAVE_WINDOW_CLOSED/);
+  await manager('save',{version:3,policy:{...closed,enabled:false}});
+  assert.equal((await manager('get')).policy.quotas.length,1,'disable retains saved quotas');
+  await add(day,replacement);
+  assert.equal((await manager('get',{},user('3'),foreign.id)).version,0);
+ }finally{await h.db.close();}
+});

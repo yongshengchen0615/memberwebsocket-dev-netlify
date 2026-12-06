@@ -5,6 +5,8 @@ import { vacationDateChanges, technicianCredential, technicianCredentialScope, t
 
 const actions = new Map(Object.entries({
   'platform.technician.get':'get',
+  'platform.technician.leave-policy.get':'leave-policy.get',
+  'platform.technician.leave-policy.save':'leave-policy.save',
   'platform.technician.settings.save':'settings.save',
   'platform.technician.review':'review',
   'platform.technician.roster.create':'roster.create',
@@ -31,6 +33,8 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
   const request=(p_action,p_body={},rpc='platform_technician_admin')=>technicianRpc(db,rpc,{
     p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action,p_body,
   });
+  if(action==='leave-policy.get')return request('get',{},'platform_admin_technician_leave_policy');
+  if(action==='leave-policy.save')return request('save',{version:body.version,policy:body.policy},'platform_admin_technician_leave_policy');
   let input={};
   let rpcName='platform_technician_admin', rpcAction=action;
   if (action==='get' && body.includeReviewServices===true) rpcName='platform_technician_review_provisioning';
