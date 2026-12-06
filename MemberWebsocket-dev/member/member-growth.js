@@ -128,6 +128,8 @@
       trigger.setAttribute('aria-haspopup', 'dialog');
       trigger.setAttribute('aria-controls', 'memberReferralModal');
       trigger.textContent = '邀請優惠';
+      trigger.hidden = !state.profile || state.profile.referralRewardsEnabled === false;
+      trigger.classList.toggle('hidden', trigger.hidden);
       actions.append(trigger);
     }
 
@@ -245,6 +247,7 @@
       trigger.focus();
     };
     const openModal = () => {
+      if (trigger.hidden || state.profile?.referralRewardsEnabled === false) return;
       if (shell && previousInert === null) { previousInert = shell.inert; shell.inert = true; }
       renderInviteCode(state.profile);
       showReferralStatus('');
@@ -282,7 +285,7 @@
 
     bind.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (state.binding) return;
+      if (state.binding || state.profile?.referralRewardsEnabled === false) return;
 
       let referral;
       try { referral = parseReferralValue(input.value); }
@@ -355,6 +358,11 @@
   function renderInviteCode(profile) {
     ensureReferralUi();
     const code = String(profile?.memberCode || '').trim().toUpperCase();
+    const referral = document.getElementById('openMemberReferral');
+    if (referral) {
+      referral.hidden = !profile?.lineUserId || profile.referralRewardsEnabled === false;
+      referral.classList.toggle('hidden', referral.hidden);
+    }
     const copyButton = document.getElementById('copyMemberIdentityCode');
     if (copyButton) copyButton.disabled = !code;
     const feedback = document.getElementById('memberCodeCopyStatus');
@@ -455,7 +463,8 @@
     const active = Boolean(next.lineUserId && !next.membershipRequired && next.profileComplete !== false
       && (!next.status || next.status === 'active'));
     const context = active ? business + ':' + next.lineUserId : '';
-    const changed = state.profileContext !== context;
+    const enabled = next.referralRewardsEnabled !== false;
+    const changed = state.profileContext !== context || (state.profile?.referralRewardsEnabled !== false) !== enabled;
     state.profileContext = context;
     if (changed) {
       state.generation++;
@@ -470,7 +479,7 @@
     }
     state.profile = next;
     renderInviteCode(state.profile);
-    if (active && changed) {
+    if (active && changed && enabled) {
       const hash = new URLSearchParams((location.hash || '').slice(1));
       const reward = hash.get('reward');
       const legacyInvite = hash.get('invite') || search.get('invite');

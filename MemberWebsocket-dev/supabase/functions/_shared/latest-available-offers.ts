@@ -337,6 +337,7 @@ export async function loadLatestEventOffers(
     // Higher-tier previews may be displayed when the preview policy allows,
     // but no eligible, unissued ticket is ever actionable.
     const event: any = eventById.get(offer.eventId);
+    if ((supabase as any).businessEntitlements?.disabledEventTicketTypes?.includes(event?.ticket_type)) return false;
     return includeTierPreview && !(Array.isArray(event?.allowed_tier_keys) && event.allowed_tier_keys.includes(tierKey));
   }).slice(0, 8).map((offer) => {
     const event: any = eventById.get(offer.eventId);

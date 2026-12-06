@@ -724,6 +724,17 @@ test('PLATFORM_ENTITLEMENT_CARDS — desktop and mobile use grouped limits with 
   await expect(page.locator('[data-grant-tier]')).toHaveCount(0);
   await expect(page.locator('.grant-entitlement-card')).toHaveCount(5);
   await expect(page.locator('[data-grant-limit]')).toHaveCount(4);
+  const eventTypes=page.locator('[data-entitlement-feature="events"] input[data-grant-event-ticket-type]');
+  await expect(eventTypes).toHaveCount(5);
+  expect(await eventTypes.evaluateAll(nodes=>nodes.map(node=>[node.dataset.grantEventTicketType,node.checked])))
+   .toEqual([['lottery',true],['referral',true],['membership_join',true],['fixed',true],['birthday',true]]);
+  await page.locator('[data-grant-event-ticket-type="referral"]').uncheck();
+  await expect(page.locator('[data-grant-event-ticket-type="lottery"]')).toBeChecked();
+  await expect(page.locator('[data-grant-lottery]')).toBeChecked();
+  await page.locator('[data-grant-feature="events"]').uncheck();
+  await expect(page.locator('[data-grant-event-ticket-type="referral"]')).toBeDisabled();
+  await page.locator('[data-grant-feature="events"]').check();
+  await expect(page.locator('[data-grant-event-ticket-type="referral"]')).not.toBeChecked();
   const grid=page.locator('.grant-entitlement-grid');
   await page.setViewportSize({width:1280,height:900});
   const desktop=await grid.locator('.grant-entitlement-card').evaluateAll(nodes=>nodes.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));

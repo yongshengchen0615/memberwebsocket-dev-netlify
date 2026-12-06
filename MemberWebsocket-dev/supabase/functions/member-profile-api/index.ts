@@ -153,6 +153,7 @@ async function profileFor(supabase: SupabaseClient, member: any, includeTierPres
     displayName: member.display_name || "LINE 使用者",
     memberCode: member.member_code,
     inviteCode: member.invite_code || "",
+    referralRewardsEnabled: typeof businessContext !== "function" || !businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral"),
     status: member.status,
     joinedAt: member.joined_at || member.created_at,
     birthday: member.birthday || "",
@@ -484,7 +485,7 @@ async function monthlyTierBenefits(supabase: SupabaseClient, member: any): Promi
   // never use this response as authorization to grant or redeem a ticket.
   return buildMonthlyTierOverview({
     month,
-    tickets: ticketRows,
+    tickets: ticketRows.filter(row => !businessContext()?.entitlements?.disabledEventTicketTypes?.includes(row.ticket_type)),
     activities: activityRows,
     showTickets,
     showActivities,
@@ -526,6 +527,9 @@ serveBusiness('member-profile-api',async (request: Request) => {
       throw error;
     }
     await consumeRateLimit(supabase, identity, !["user.member.bootstrap", "user.member.monthly-tier-benefits"].includes(action));
+    if (action === "user.member.invitation.claim" && businessContext()?.entitlements?.disabledEventTicketTypes?.includes("referral")) {
+      throw new ApiError(403, "REFERRAL_REWARD_UNAVAILABLE", "此商家目前未開放邀請優惠。");
+    }
     const member = action === "user.member.monthly-tier-benefits"
       ? await existingMemberForCatalogue(supabase, identity)
       : await ensureMember(supabase, identity);

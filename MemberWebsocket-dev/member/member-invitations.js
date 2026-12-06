@@ -39,6 +39,10 @@
   }
   async function claimPending({ config, idToken, profile }) {
     if (!config?.memberInvitationsEnabled || !incoming) return;
+    if (profile?.referralRewardsEnabled === false) {
+      incoming = null; removeIncomingUrl();
+      return { claimed: false, reason: 'REFERRAL_REWARD_UNAVAILABLE' };
+    }
     if (incoming.business !== shop(config)) { incoming = null; removeIncomingUrl(); return; }
     if (profile?.profileComplete && !profile.membershipRequired) { incoming = null; removeIncomingUrl(); return; }
     if (!idToken || !profile?.lineUserId) return;
@@ -49,7 +53,7 @@
     claimPromise = window.MemberSystem.request(config, 'member', idToken, 'user.member.invitation.claim', { invitationToken: candidate.token })
       .then(result => { if (incoming === candidate) incoming = null; return result; })
       .catch(error => {
-        const terminal = ['INVITATION_TOKEN_INVALID','INVITATION_TOKEN_EXPIRED','INVITATION_SELF_NOT_ALLOWED','INVITATION_ACTIVE_MEMBER','INVITATION_ALREADY_CLAIMED','INVITATION_SOURCE_UNAVAILABLE','INVITATION_TENANT_UNAVAILABLE'];
+        const terminal = ['INVITATION_TOKEN_INVALID','INVITATION_TOKEN_EXPIRED','INVITATION_SELF_NOT_ALLOWED','INVITATION_ACTIVE_MEMBER','INVITATION_ALREADY_CLAIMED','INVITATION_SOURCE_UNAVAILABLE','INVITATION_TENANT_UNAVAILABLE','REFERRAL_REWARD_UNAVAILABLE'];
         if (!terminal.includes(error?.code)) throw error;
         if (incoming === candidate) incoming = null;
         return { claimed: false, reason: error.code };
@@ -177,13 +181,13 @@
   window.addEventListener('member-profile-ready', event => {
     const active = session(), profile = event.detail?.profile;
     const nextKey = key(active?.config, profile);
-    if (nextKey !== contextKey || !profile || profile.membershipRequired || profile.profileComplete === false || (profile.status && profile.status !== 'active')) {
+    if (nextKey !== contextKey || !profile || profile.referralRewardsEnabled === false || profile.membershipRequired || profile.profileComplete === false || (profile.status && profile.status !== 'active')) {
       generation++; issued = null; busy = false; contextKey = nextKey; current = null;
       if (el('memberInvitationManualLink')) el('memberInvitationManualLink').value = '';
       status(''); summary({});
       for (const id of ['shareMemberInvitation', 'copyMemberInvitation']) if (el(id)) el(id).disabled = true;
     }
-    if (!active?.config?.memberInvitationsEnabled || !profile?.lineUserId || profile.membershipRequired || profile.profileComplete === false || (profile.status && profile.status !== 'active')) return;
+    if (!active?.config?.memberInvitationsEnabled || !profile?.lineUserId || profile.referralRewardsEnabled === false || profile.membershipRequired || profile.profileComplete === false || (profile.status && profile.status !== 'active')) return;
     if (incoming) { incoming = null; removeIncomingUrl(); }
     current = profile; install();
     for (const id of ['shareMemberInvitation', 'copyMemberInvitation']) el(id).disabled = false;

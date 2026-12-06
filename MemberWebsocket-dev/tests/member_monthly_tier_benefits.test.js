@@ -259,7 +259,7 @@ test('AC-009: private higher-tier titles obey tier visibility while opt-in previ
   const api = fs.readFileSync(path.join(__dirname, '..', 'supabase/functions/member-profile-api/index.ts'), 'utf8');
   const monthly = api.slice(api.indexOf('async function monthlyTierBenefits('), api.indexOf("serveBusiness('member-profile-api'"));
   assert.doesNotMatch(monthly, /tierVisibility\(/, 'read-only monthly preview must not erase higher-tier published offers');
-  assert.match(monthly, /tickets: ticketRows,/);
+  assert.match(monthly, /tickets: ticketRows\.filter\(row => !businessContext\(\)\?\.entitlements\?\.disabledEventTicketTypes\?\.includes\(row\.ticket_type\)\),/);
   assert.match(monthly, /activities: activityRows,/);
   assert.doesNotMatch(monthly, /loadVisibilityPolicy\(supabase\)/, 'monthly preview no longer applies viewer-only visibility');
   assert.match(api, /TEST_SESSION_SURFACE_MISMATCH/);
@@ -558,7 +558,7 @@ test('AC-023: API pages both collections by stable ID, refuses partial results a
   assert.equal((block.match(/\.order\("id", \{ ascending: true \}\)\.range\(0, MONTHLY_CATALOGUE_PAGE_SIZE - 1\)/g)||[]).length,2);
   assert.equal((block.match(/\.gt\("id", cursor\)/g)||[]).length,2);
   assert.equal((block.match(/first \? \{ count: "exact" \} : undefined/g)||[]).length,2);
-  assert.match(block,/tickets: ticketRows,/);
+  assert.match(block,/tickets: ticketRows\.filter\(row => !businessContext\(\)\?\.entitlements\?\.disabledEventTicketTypes\?\.includes\(row\.ticket_type\)\),/);
   assert.match(block,/activities: activityRows,/);
   assert.match(block,/showTickets = !features \|\| features\.events === true/);
   assert.match(block,/showActivities = !features \|\| features\.calendar === true/);
@@ -701,7 +701,7 @@ test('AC-030: the read-only monthly catalogue groups all published tier offers w
   // The monthly informational catalogue must not silently omit published offers before building each tier.
   const api=fs.readFileSync(path.join(__dirname,'..','supabase/functions/member-profile-api/index.ts'),'utf8');
   const block=api.slice(api.indexOf('async function monthlyTierBenefits('),api.indexOf("serveBusiness('member-profile-api'"));
-  assert.match(block,/tickets: ticketRows,/);
+  assert.match(block,/tickets: ticketRows\.filter\(row => !businessContext\(\)\?\.entitlements\?\.disabledEventTicketTypes\?\.includes\(row\.ticket_type\)\),/);
   assert.match(block,/activities: activityRows,/);
   assert.doesNotMatch(block,/ticketRows\.filter\(.*visibleToViewer/);
   assert.doesNotMatch(block,/activityRows\.filter\(.*visibleToViewer/);

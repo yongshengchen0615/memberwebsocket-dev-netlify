@@ -125,5 +125,27 @@ test('AC-ENT-DB-001..008: PG17 tenant quota migration, root CAS, transactional c
    assert.equal(tier.tier,'platinum');
    assert.equal((await value(h.db,`select sum(minutes)::int n from ${a}.service_time_entries where member_id=$1`,[member.id])).n,100000);
   });
+  await t.test('AC-EVENT-TYPE-002: root optional ticket policy is isolated and survives legacy edits',async()=>{
+   await release(h.db,'20261205162000_event_ticket_type_entitlements.sql');
+   const legacy=(await value(h.db,'select entitlements from platform_private.tenants where id=$1',[tenantA.id])).entitlements;
+   const write=async(settings,actor=root)=>{
+    const row=await value(h.db,'select id,features,version from platform_private.tenants where id=$1',[tenantA.id]);
+    return (await value(h.db,'select public.platform_update_tenant_feature_entitlements($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7) result',
+       [actor,row.id,row.version,JSON.stringify(row.features),JSON.stringify(settings),randomUUID(),'d'.repeat(64)])).result;
+   };
+   const disabledEventTicketTypes=['lottery','referral'];
+   for(const invalid of [['coupon'],['referral','referral'],['some_future_type'],null])
+    await bad(()=>write({...legacy,disabledEventTicketTypes:invalid}),/PLATFORM_INVALID_ENTITLEMENTS/);
+   await bad(()=>write({...legacy,disabledEventTicketTypes},'U'+'5'.repeat(32)),/PLATFORM_ADMIN_REQUIRED/);
+   assert.deepEqual((await write({...legacy,disabledEventTicketTypes})).entitlements.disabledEventTicketTypes,disabledEventTicketTypes);
+   const edited=await write({...legacy,technicianLimit:7});
+   assert.equal(edited.entitlements.technicianLimit,7);
+   assert.deepEqual(edited.entitlements.disabledEventTicketTypes,disabledEventTicketTypes);
+   const latestAudit=await value(h.db,"select detail from platform_private.audit_events where tenant_id=$1 and action='TENANT_ENTITLEMENTS_UPDATED' order by created_at desc limit 1",[tenantA.id]);
+   assert.deepEqual(latestAudit.detail.entitlements.disabledEventTicketTypes,disabledEventTicketTypes);
+   const unchanged=await value(h.db,'select entitlements from platform_private.tenants where id=$1',[tenantB.id]);
+   assert.equal(unchanged.entitlements.disabledEventTicketTypes,undefined);
+   assert.deepEqual((await write({...legacy,disabledEventTicketTypes:[]})).entitlements.disabledEventTicketTypes,[]);
+  });
  }finally{await h.db.close();}
 });

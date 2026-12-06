@@ -889,6 +889,13 @@
         platinum:[els.tierPlatinumMinutes,els.tierPlatinumStyle]}[tier];
       for(const field of controls)field.disabled=!allowed.includes(tier);
     }
+    const disabledEventTypes=state.entitlements?.disabledEventTicketTypes??[];
+    for(const option of els.eventTicketType?.options??[]){
+      if(!['lottery','referral','membership_join'].includes(option.value))continue;
+      option.hidden=disabledEventTypes.includes(option.value);
+      option.disabled=option.hidden;
+    }
+    window.dispatchEvent(new CustomEvent('activity-ticket-types-changed',{detail:{disabled:disabledEventTypes}}));
     const lotteryOption=els.ticketType?.querySelector('option[value="lottery"]');
     if(lotteryOption){
       lotteryOption.disabled=state.entitlements?.pointLotteryEnabled===false;

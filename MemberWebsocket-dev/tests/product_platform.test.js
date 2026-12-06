@@ -347,3 +347,15 @@ test('AC-ENT-005: SQL uses serialized quota checks for each merchant and immutab
  assert.match(sql,/platform_private.tier_entitled/);
  assert.match(sql,/platform_private.install_tenant_entitlements\(s\)/);
 });
+
+test('AC-EVENT-TYPE-001: only optional activity ticket kinds can be disabled explicitly',async()=>{
+ const {DEFAULT_ENTITLEMENTS,normalizeEntitlements}=await shared('platform-entitlements.mjs');
+ const defaults=structuredClone(DEFAULT_ENTITLEMENTS);
+ assert.deepEqual(normalizeEntitlements(defaults),defaults,'legacy payload must omit, not clear, the new switch');
+ assert.deepEqual(normalizeEntitlements({...defaults,disabledEventTicketTypes:[]}).disabledEventTicketTypes,[]);
+ const restricted=normalizeEntitlements({...defaults,disabledEventTicketTypes:['birthday','referral','lottery','membership_join','fixed']});
+ assert.deepEqual(restricted.disabledEventTicketTypes,['lottery','referral','membership_join','fixed','birthday']);
+ assert.equal(restricted.pointLotteryEnabled,true,'activity lottery is independent from point-card lottery');
+ for(const invalid of [null,{},'referral',['coupon'],['unknown'],['fixed','fixed'],[false]])
+  assert.throws(()=>normalizeEntitlements({...defaults,disabledEventTicketTypes:invalid}),e=>e.code==='INVALID_ENTITLEMENTS');
+});

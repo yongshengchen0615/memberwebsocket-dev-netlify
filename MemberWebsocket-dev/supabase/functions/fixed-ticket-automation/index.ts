@@ -310,6 +310,7 @@ serveBusiness('fixed-ticket-automation',async (request: Request) => {
           .eq("id", current.data.id)
           .select("*")
           .single();
+        if (updated.error?.message.includes("EVENT_TICKET_TYPE_DISABLED")) throw new ApiError(403, "EVENT_TICKET_TYPE_DISABLED", "總管理員目前未開放此固定票券類型。");
         if (updated.error) throw new ApiError(500, "DATABASE_ERROR", "固定票券暫時無法儲存。");
         row = updated.data;
       } else {
@@ -319,6 +320,7 @@ serveBusiness('fixed-ticket-automation',async (request: Request) => {
           .insert({ ...patch, fixed_ticket_id: newId, created_by: identity.lineUserId, updated_by: identity.lineUserId })
           .select("*")
           .single();
+        if (inserted.error?.message.includes("EVENT_TICKET_TYPE_DISABLED")) throw new ApiError(403, "EVENT_TICKET_TYPE_DISABLED", "總管理員目前未開放此固定票券類型。");
         if (inserted.error) throw new ApiError(500, "DATABASE_ERROR", "固定票券暫時無法建立。");
         row = inserted.data;
       }

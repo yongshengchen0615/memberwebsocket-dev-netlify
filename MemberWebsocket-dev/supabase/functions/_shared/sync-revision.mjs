@@ -29,5 +29,8 @@ export async function syncRevision(db, surface, actor, createError) {
       + (entitlements.pointLotteryEnabled===true?'1':'0')
       + ':' + quotas.map(key=>entitlements[key]===null?'-':Number(entitlements[key]).toString(36)).join('.')
     : '';
-  return {revision:revision + signature + quotaRevision};
+  const disabledTypes = Array.isArray(entitlements?.disabledEventTicketTypes) ? entitlements.disabledEventTicketTypes : [];
+  const ticketTypes = ['lottery','referral','membership_join','fixed','birthday']
+    .map(kind=>disabledTypes.includes(kind)?'1':'0').join('');
+  return {revision:revision + signature + quotaRevision + (ticketTypes==='00000'?'':':e'+ticketTypes)};
 }
