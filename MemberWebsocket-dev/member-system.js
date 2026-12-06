@@ -190,16 +190,21 @@
     return { config: session.config, idToken: session.idToken };
   }
 
+  async function initializeLine(liffId) {
+    try {
+      await withTimeout(window.liff.init({ liffId }), 8000, 'LINE 初始化逾時，請重新開啟此頁面。');
+    } catch (error) {
+      if (error?.code === 'REQUEST_TIMEOUT') throw error;
+      throw clientError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請檢查 LINE 登入設定與網路連線。');
+    }
+  }
+
   async function lineSignIn(config, surface) {
     validateConfig(config, surface);
     if (!window.liff) throw clientError('LIFF_SDK_ERROR', 'LIFF SDK 載入失敗，請確認網路後重試。');
     const liffId = surface === 'admin' ? config.adminLiffId : surface === 'points' ? config.pointsLiffId : surface === 'event' ? config.eventLiffId : surface === 'calendar' ? config.calendarLiffId : surface === 'booking' ? config.bookingLiffId : config.memberLiffId;
 
-    try {
-      await withTimeout(window.liff.init({ liffId }), 8000, 'LINE 初始化逾時，請重新開啟此頁面。');
-    } catch (_) {
-      throw clientError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請檢查 LIFF ID 與 Endpoint URL。');
-    }
+    await initializeLine(liffId);
 
     const inLiffClient = typeof window.liff.isInClient === 'function' && window.liff.isInClient();
     if (inLiffClient) {
@@ -1239,7 +1244,7 @@
   purgeLegacySyncCache();
 
   window.MemberSystem = Object.freeze({
-    bindDialogKeyboard, clientError, startMemberPresence, startSurfacePresence, loadConfig, validateConfig, signIn, getSession, request,
+    bindDialogKeyboard, clientError, startMemberPresence, startSurfacePresence, loadConfig, validateConfig, initializeLine, signIn, getSession, request,
     subscribeRealtime, getRealtimeStatus, logout, terminateAccessSession, openMemberJoin, formatDate, formatDateTime, initials
   });
 })();

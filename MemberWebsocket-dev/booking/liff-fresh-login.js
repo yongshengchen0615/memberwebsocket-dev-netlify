@@ -65,11 +65,7 @@
     if (!liffId) throw authError('LIFF_CONFIG_MISSING', '尚未設定預約 LIFF ID。請使用商家專屬入口，並請管理員在商家的 LINE 設定完成預約入口。');
     if (!window.liff) throw authError('LIFF_SDK_MISSING', 'LINE LIFF SDK 尚未載入。');
 
-    try {
-      await window.liff.init({ liffId });
-    } catch (_) {
-      throw authError('LIFF_INIT_ERROR', 'LIFF 初始化失敗，請重新開啟預約頁面。');
-    }
+    await window.BookingSystem.initializeLine(liffId);
 
     const inLiffClient = typeof window.liff.isInClient === 'function' && window.liff.isInClient();
     if (inLiffClient) {

@@ -4,13 +4,13 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
  const route=req.url.split('?')[0];
  if(route==='/business-context.js'){
   res.setHeader('Content-Type','text/javascript');
-  return res.end("window.BusinessContext={slug:new URLSearchParams(location.search).get('business')||'',set:function(value){this.slug=value},configure:async function(base){return {...base,adminLiffId:'2010999999-manager'}}};");
+  return res.end("window.BusinessContext={slug:new URLSearchParams(location.search).get('business')||'',set:function(value){this.slug=value},configure:async function(base){return Object.assign(base,{adminLiffId:'2010999999-manager'})}};");
  }
  if(route==='/member-system.js'){
   res.setHeader('Content-Type','text/javascript');
-  return res.end("window.MemberSystem={validateConfig:()=>{}};");
+  return res.end(fs.readFileSync(path.resolve(__dirname,'../../member-system.js')));
  }
- if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
+ if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
  const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',

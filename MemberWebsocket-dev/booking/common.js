@@ -79,13 +79,35 @@
     let config = window.BusinessContext?.readEmbeddedConfig?.();
     if (!config) {
       const depth = window.location.pathname.includes('/booking/admin/') ? '../../config.json' : '../config.json';
-      const response = await fetch(`${depth}?v=booking-20260910-3`, { cache: 'no-store' });
-      if (!response.ok) throw clientError('CONFIG_LOAD_FAILED', '無法載入系統設定。');
-      config = await response.json();
+      try {
+        const response = await fetch(`${depth}?v=booking-20260910-3`, { cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        if (!response.ok) throw new Error();
+        config = await response.json();
+      } catch {
+        throw clientError('CONFIG_LOAD_FAILED', '無法載入預約設定，請確認連線後重新整理。');
+      }
     }
     if (!config.supabaseUrl || !config.supabasePublishableKey) throw clientError('CONFIG_INVALID', 'Supabase 設定不完整。');
     if(window.BusinessContext)await window.BusinessContext.configure(config);
     return config;
+  }
+
+  async function initializeLine(liffId) {
+    let timer;
+    try {
+      await Promise.race([
+        window.liff.init({ liffId }),
+        new Promise((_, reject) => {
+          // timer-policy: deadline; reason=bound LINE initialization without authorizing a late SDK result; cleanup=finally; test=booking_fresh_login.test.js
+          timer=window.setTimeout(() => reject(clientError('LIFF_INIT_TIMEOUT','LINE 初始化逾時，請重新開啟預約頁面。')),8000);
+        })
+      ]);
+    } catch (error) {
+      if (error?.code==='LIFF_INIT_TIMEOUT') throw error;
+      throw clientError('LIFF_INIT_ERROR','LIFF 初始化失敗，請重新開啟預約頁面。');
+    } finally {
+      if (timer!==undefined) window.clearTimeout(timer);
+    }
   }
 
   async function signIn(config, clientType, options) {
@@ -95,7 +117,7 @@
     const label = isAdmin ? '管理端' : isBooking ? '預約' : '會員';
     if (!liffId) throw clientError('LIFF_CONFIG_MISSING', `尚未設定${label} LIFF ID。` + (isAdmin ? '' : '請使用商家專屬入口，並請管理員在商家的 LINE 設定完成此功能入口。'));
     if (!window.liff) throw clientError('LIFF_SDK_MISSING', 'LINE LIFF SDK 尚未載入。');
-    await window.liff.init({ liffId });
+    await initializeLine(liffId);
     if (!window.liff.isLoggedIn()) {
       window.liff.login({ redirectUri: window.location.href });
       return new Promise(() => {});
@@ -1058,6 +1080,6 @@
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk };
+  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk };
 })();
 

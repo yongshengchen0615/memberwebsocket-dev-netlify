@@ -279,3 +279,31 @@ test('AC-SFD-ROOT-UI: root settings are lazy, merchant opt-in is separate, and f
   await expect(page.locator('#rootDefaultFrontdeskToken')).toHaveValue('');
  } finally {await h.db.close();}
 });
+
+for(const [path,feature,identity] of [
+ ['/admin/',undefined,'admin'],
+ ['/admin/frontdesk-settings/',undefined,'admin'],
+ ['/member/','membership','member'],
+ ['/booking/','booking','booking']
+]){
+ test('AC-STARTUP-RECOVERY: '+path+' keeps scoped discovery through one interrupted connection',async({page})=>{
+  const seen=[];
+  const config={supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',productizedAdmin:true};
+  await page.route('**/config.json*',r=>r.fulfill({json:config}));
+  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+   'window.liff={init:async({liffId})=>{window.fixtureStartupLiff=liffId},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"synthetic-browser-fixture"};'}));
+  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'text/javascript',body:''}));
+  await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+   const body=r.request().postDataJSON();
+   if(body.action!=='platform.business.public')return r.fulfill({status:401,json:{ok:false,error:{code:'AUTH_REQUIRED'}}});
+   seen.push(body);
+   if(seen.length===1)return r.abort('failed');
+   return r.fulfill({json:{ok:true,data:{business:'scope-a',name:'測試商家',features:{membership:true,booking:true},
+    line:{adminChannelId:'2010791619',adminLiffId:'2010791619-admin',memberLiffId:'2010787602-member',bookingLiffId:'2010787603-booking'}}}});
+  });
+  await page.goto(base+path+'?business=scope-a',{waitUntil:'domcontentloaded'});
+  await expect.poll(()=>page.evaluate(()=>window.fixtureStartupLiff||'')).toMatch(new RegExp('-'+identity+'$'));
+  expect(seen).toEqual(Array.from({length:2},()=>({action:'platform.business.public',business:'scope-a',...(feature&&{feature})})));
+ });
+}

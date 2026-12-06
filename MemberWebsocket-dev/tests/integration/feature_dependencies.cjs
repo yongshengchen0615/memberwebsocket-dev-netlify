@@ -75,9 +75,14 @@ test('AC-MEMBER-003/004: strict booleans and own-feature revocation fail closed 
 test('AC-MEMBER-004: failed or other-shop responses never replace known grants or LINE identity configuration',async()=>{
  const h=await memberGrantFixture({booking:true});try{
   h.config.bookingLiffId='verified-module-liff';
-  h.reply(async()=>{throw Error('offline');});
-  await assert.rejects(h.w.BusinessContext.refresh(h.config),/offline/);
+  const beforeOffline=h.calls.length;
+  h.reply(async()=>{throw new h.w.TypeError('offline');});
+  await assert.rejects(h.w.BusinessContext.refresh(h.config),{
+   code:'BUSINESS_LOOKUP_NETWORK',message:'商家設定連線中斷，請確認網路後重新整理。'
+  });
+  assert.equal(h.calls.length,beforeOffline+1,'background refresh never retries');
   assert.equal(h.w.BusinessContext.allows('points'),false);
+  assert.equal(h.config.bookingLiffId,'verified-module-liff');
   h.reply(async()=>({ok:true,json:async()=>({ok:true,data:{business:'merchant-b',features:{points:true},line:{}}})}));
   await assert.rejects(h.w.BusinessContext.refresh(h.config),/商家設定不一致/);
   assert.equal(h.w.BusinessContext.allows('points'),false);assert.equal(h.config.business,'merchant-a');

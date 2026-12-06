@@ -133,15 +133,31 @@
   if(pendingPublic.has(key))return pendingPublic.get(key);
   if(!publicStates.has(scope))publicStates.set(scope,{sequence:0,latestSequence:0,latest:null});
   const state=publicStates.get(scope),sequence=++state.sequence;
-  const pending=Promise.resolve().then(async()=>{
+  const startup=(entry==='admin'||Boolean(surface))&&!refresh;
+  const lookup=async()=>{
    const controller=new AbortController();
-   // timer-policy: deadline; reason=bound startup and refresh including body reads; cleanup=finally; test=business_context_connection.test.js
+   // timer-policy: deadline; reason=bound each public lookup including body reads; cleanup=finally; test=business_context_connection.test.js
    const timer=window.setTimeout(()=>controller.abort(),15000);
    try{
     const response=await original(url.href,{method:'POST',headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},body:JSON.stringify({action:'platform.business.public',business:requestedSlug,...(!refresh&&memberSurface?{feature:memberSurface}:{})}),cache:'no-store',signal:controller.signal});
     const body=await response.json();
     return {response,body,sequence,requestedSlug,generation,state};
+   }catch(error){
+    const timeout=controller.signal.aborted || error?.name==='AbortError' || error?.name==='TimeoutError';
+    if(timeout)throw Object.assign(Error('等候商家設定逾時，請重新整理後再試。'),{code:'BUSINESS_LOOKUP_TIMEOUT'});
+    if(error?.name==='TypeError')throw Object.assign(Error('商家設定連線中斷，請確認網路後重新整理。'),{code:'BUSINESS_LOOKUP_NETWORK'});
+    throw Object.assign(Error('無法讀取商家設定，請稍後重新整理。'),{code:'BUSINESS_LOOKUP_INVALID'});
    }finally{window.clearTimeout(timer);}
+  };
+  const pending=Promise.resolve().then(async()=>{
+   try{return await lookup();}
+   catch(error){
+    // Only this unauthenticated, read-only discovery may retry. A genuine
+    // denial remains a response envelope and never takes the retry path.
+    if(!startup||!['BUSINESS_LOOKUP_TIMEOUT','BUSINESS_LOOKUP_NETWORK'].includes(error.code))throw error;
+    if(requestedSlug!==slug||generation!==businessGeneration)throw Error('商家入口已變更。');
+    return lookup();
+   }
   }).finally(()=>{if(pendingPublic.get(key)===pending)pendingPublic.delete(key);});
   pendingPublic.set(key,pending);
   return pending;
@@ -183,8 +199,8 @@
   }
   if(!refresh&&!grants)resetPageTitle();
   const {response,body,sequence,requestedSlug,generation,state}=await readPublic(config,refresh);
-  if(!response.ok||!body.ok)throw Object.assign(Error(body.error?.message||'無法取得商家設定。'),{code:body.error?.code||'BUSINESS_UNAVAILABLE'});
-  if(body.data.business!==requestedSlug)throw Error('商家設定不一致。');
+  if(!response.ok||body?.ok!==true)throw Object.assign(Error(body?.error?.message||'無法取得商家設定。'),{code:body?.error?.code||'BUSINESS_UNAVAILABLE'});
+  if(body.data?.business!==requestedSlug)throw Error('商家設定不一致。');
   if(requestedSlug!==slug||generation!==businessGeneration)throw Error('商家入口已變更。');
   if(sequence>state.latestSequence){state.latestSequence=sequence;state.latest=body.data;}
   // A pending or failed refresh must not invalidate a valid startup response.

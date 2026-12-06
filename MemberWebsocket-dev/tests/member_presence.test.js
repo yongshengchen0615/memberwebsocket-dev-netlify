@@ -67,7 +67,7 @@ test('shared member client records sign in, logout, page leave and BFCache resum
 });
 
 test('booking fresh login path cannot bypass presence tracking', () => {
-  assert.match(booking, /window\.BookingSystem = \{ loadConfig, signIn, completeSignIn, startPresence,/);
+  assert.match(booking, /window\.BookingSystem = \{ loadConfig, initializeLine, signIn, completeSignIn, startPresence,/);
   assert.match(booking, /if \(clientType === 'booking'\) await startPresence\(config, clientType, token\)/);
   assert.match(booking, /user\.booking\.presence\.' \+ event/);
   assert.match(booking, /keepalive: true/);
