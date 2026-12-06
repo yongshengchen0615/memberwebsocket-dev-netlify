@@ -418,7 +418,9 @@ function frontdeskSummaryLines(parsed: ParsedBookingMessage): string[] {
   const date = startDate !== '—' ? startDate
     : frontdeskDate(frontdeskValue(parsed, '預約日期', '日期', '營業日'));
   const time = frontdeskStartTime(start);
+  const shop = frontdeskValue(parsed, '商家');
   return [
+    ...(shop ? [`商家：${shop}`] : []),
     `預約日期：${date}`,
     `預約時間：${time}`,
     `預約人：${frontdeskValue(parsed, '預約人', '聯絡人') || '—'}`,

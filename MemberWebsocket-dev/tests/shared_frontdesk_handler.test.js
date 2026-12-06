@@ -127,13 +127,14 @@ test('merchant source actions bind verified tenant and actor and leave delegatio
  assert.deepEqual(calls[0],{name:'platform_root_merchant_frontdesk_shared_source',
   args:{p_actor:user,p_action:'save',p_body:{requestId:booking,expectedVersion:22,tenantId:tenant}}});
  const workspace={id:tenant,ownerLineUserId:user,features:{booking:true,frontdesk:true},capabilities:{dataPlaneVerified:true}};
- const method={action:'platform.frontdesk.shared-ops.source.save',enabled:true,sourceVersion:23,tenantId:'untrusted'};
+ const method={action:'platform.frontdesk.shared-ops.source.save',enabled:true,sourceVersion:23,displayName:'  B 店  ',displayNameVersion:0,tenantId:'untrusted'};
  const delegate='U'+'b'.repeat(32);
+ await assert.rejects(sharedFrontdeskMerchant({db,actor:delegate,tenant:workspace,body:{...method,displayName:' '}}),e=>e.code==='MERCHANT_SHARED_FRONTDESK_DISPLAY_NAME_INVALID');
  await assert.rejects(sharedFrontdeskMerchant({db,actor:delegate,tenant:workspace,body:{...method,sourceVersion:undefined}}),e=>e.status===400);
  await sharedFrontdeskMerchant({db,actor:delegate,tenant:workspace,issuedAt:new Date(issued).toISOString(),body:{...method,actor:user}});
- assert.deepEqual(calls[1],{name:'platform_merchant_frontdesk_shared_choice',
+ assert.deepEqual(calls[1],{name:'platform_merchant_frontdesk_labeled_choice',
   args:{p_actor:delegate,p_tenant_id:tenant,p_issued_at:new Date(issued).toISOString(),
-   p_action:'save',p_enabled:true,p_source_version:23}});
+   p_action:'save',p_enabled:true,p_source_version:23,p_display_name:'B 店',p_display_name_version:0}});
  assert.equal(calls.length,2);
  await assert.rejects(sharedFrontdeskMerchant({db:{rpc:async()=>({error:{message:'BUSINESS_FORBIDDEN'}})},
    actor:delegate,tenant:workspace,body:method}),e=>e.status===403&&e.code==='BUSINESS_FORBIDDEN');
@@ -170,14 +171,14 @@ test('the shared booking editor uses the same normalized save wire contract',asy
  assert.equal(bad.status,400,'duplicate participants rejected before dispatch');
 });
 
-test('a reviewed source card carries the exact local text, without granting a notify-only deep link',async()=>{
+test('a reviewed source card adds the shop label to the local text, without granting a notify-only deep link',async()=>{
  const {sharedFrontdeskOperationsNotice}=await import('../supabase/functions/booking-line-notifications/shared-frontdesk-notice.mjs');
  const route={liffId:'32101-source',business:'shop-a',recipientId:user,bookingBusinessName:'B',
   reviewMessage:'【修改預約】\n預約日期：2099-01-01\n預約技師：測試',
   reviewTargetBusiness:'shop-b'};
  const job={id:tenant,recipient:user,event_key:'x',attempt_count:1};
  const reviewed=sharedFrontdeskOperationsNotice(job,route);
- assert.equal(reviewed.message_text,route.reviewMessage);
+ assert.equal(reviewed.message_text,route.reviewMessage.replace('\n','\n商家：B\n'));
  assert.equal(reviewed.frontdeskTargetBusiness,'shop-b');
  const generic=sharedFrontdeskOperationsNotice(job,{...route,reviewMessage:null,reviewTargetBusiness:null});
  assert.equal(generic.frontdeskTargetBusiness,undefined);

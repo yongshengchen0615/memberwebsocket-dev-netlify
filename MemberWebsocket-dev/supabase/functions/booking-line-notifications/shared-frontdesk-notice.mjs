@@ -32,11 +32,17 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
     /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(entry.reviewTargetBusiness) && entry.reviewTargetBusiness.length<=40
     ? entry.reviewTargetBusiness : '';
   const isReviewer = typeof entry.reviewMessage === 'string' && entry.reviewMessage.length>0;
+  const labelLine=bookingBusiness?'商家：'+bookingBusiness:'';
+  const withLabel=(message)=>{
+    if(!labelLine)return message;
+    const firstBreak=message.indexOf('\n');
+    return firstBreak<0?message+'\n'+labelLine:message.slice(0,firstBreak)+'\n'+labelLine+message.slice(firstBreak);
+  };
   return {
     id: job.id, recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
-    message_text: isReviewer ? entry.reviewMessage
+    message_text: isReviewer ? withLabel(entry.reviewMessage)
       : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
-      ? '【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。'
+      ? withLabel('【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。')
       : bookingBusiness
       ? '【共用櫃檯預約通知】\n'+bookingBusiness+' 有待處理的預約。請依該商家的櫃檯處理流程確認。'
       : '【櫃檯預約通知】\n有待處理的預約，請開啟所屬商家的共用櫃檯。',

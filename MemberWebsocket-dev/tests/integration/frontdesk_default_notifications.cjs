@@ -323,6 +323,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
    .replace('select booking_id,recipient,created_at,message_text from','select booking_id,recipient,created_at,message_text,event_key from')
    .replace(' if j.booking_id is null',' if j.event_key is null or j.booking_id is null'));
   await h.db.exec(migration('20261205161200_shared_frontdesk_review_notice_parity.sql'));
+  await h.db.exec(migration('20261205162200_shared_frontdesk_display_name.sql'));
   for(const [t,channel] of [[a,loginA],[b,loginB]]){
    await h.db.query(`update platform_private.tenants set features=features||'{"frontdesk":true}'::jsonb,
     module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',
@@ -478,13 +479,19 @@ test('shared operations notices: same-subject proof, route rotation, current lea
    return {status:response.status,...await response.json()};
   };
   assert.equal((await viaEdge(a.slug,'get')).status,403);
-  const accepted=await viaEdge(b.slug,'save',{enabled:true,sourceVersion:selected.version,tenantId:a.id});
+  assert.equal((await viaEdge(b.slug,'save',{enabled:true,sourceVersion:selected.version,displayNameVersion:0})).status,400);
+  const accepted=await viaEdge(b.slug,'save',{enabled:true,sourceVersion:selected.version,displayNameVersion:0,displayName:'分店顯示名稱',tenantId:a.id});
   assert.equal(accepted.status,200,JSON.stringify(accepted));
   const opted=accepted.data;
   assert.equal(opted.active,true);
   assert.equal(opted.liffId,loginA+'-local');
   assert.equal(opted.business,a.slug);
   assert.equal(opted.envelope,undefined);
+  assert.equal(opted.displayName,'分店顯示名稱');
+  assert.ok(opted.displayNameVersion>0);
+  assert.equal((await viaEdge(b.slug,'save',{enabled:true,sourceVersion:selected.version,displayNameVersion:0,displayName:'過期名稱'})).status,409);
+  const official=(await h.db.query('select name from platform_private.tenants where id=$1',[b.id])).rows[0].name;
+  assert.equal(official,b.name);
   const bId=await bookB(5);
   const bJobs=await queuedB(bId);
   assert.equal(bJobs.length,1);assert.equal(bJobs[0].recipient,providerStaff);
@@ -492,7 +499,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   const bDelivery=await claim(bJobs[0].id,b);
   assert.equal(bDelivery.error,null);
   assert.equal(bDelivery.data.credentialTenantId,a.id);
-  assert.equal(bDelivery.data.bookingBusinessName,b.name);
+  assert.equal(bDelivery.data.bookingBusinessName,'分店顯示名稱');
   assert.equal(bDelivery.data.business,a.slug);
   assert.doesNotMatch(JSON.stringify(bDelivery.data),/Private B|bookingId|memberId/);
   assert.equal(bDelivery.data.reviewTargetBusiness,null,'notify-only source staff do not receive B booking data');
@@ -511,7 +518,7 @@ test('shared operations notices: same-subject proof, route rotation, current lea
   assert.deepEqual(await localQueue(bId),skipped,'the original local outbox is permanently suppressed at enqueue');
   await grant(b,{booking:true,frontdesk:true},'suspended');
   assert.match((await choice(b,delegate,false)).error.message,/BUSINESS_FORBIDDEN/);
-  assert.equal((await viaEdge(b.slug,'save',{enabled:false})).status,403);
+  assert.equal((await viaEdge(b.slug,'save',{enabled:false,displayNameVersion:opted.displayNameVersion})).status,403);
   assert.equal((await choice(b,ownerB)).data.active,true,'operator revocation does not reset a saved merchant selection');
   await grant(b,{booking:true,frontdesk:true});
   assert.equal((await choice(b,delegate,false)).data.selected,false);

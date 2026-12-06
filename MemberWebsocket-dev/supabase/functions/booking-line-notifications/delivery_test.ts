@@ -1057,6 +1057,17 @@ Deno.test('frontdesk booking edit uses the same LINE title in all four channels'
  assert(basic.message_text.includes(title)&&!basic.message_text.includes('2099'), 'shared OA gets only the safe signal');
  const operations=sharedFrontdeskOperationsNotice(job,{business:'shop-a',liffId:'2010999999-desk',recipientId:recipient,bookingBusinessName:'測試店'});
  assert(operations?.message_text.includes(title)&&!operations?.message_text.includes('2099'),'shared operations use the same approved title');
+ const reviewedWithLabel=sharedFrontdeskOperationsNotice(job,{
+   business:'shop-a',liffId:'2010999999-desk',recipientId:recipient,bookingBusinessName:'顯示分店',
+   reviewMessage:'【櫃檯修改預約】\n日期：2099-01-02\n時段：10:00–11:00',
+   reviewTargetBusiness:'shop-b',
+ });
+ assert(reviewedWithLabel!==null,'authorized reviewer card remains valid');
+ if(reviewedWithLabel){
+  const content=JSON.stringify(buildBookingFlexMessage(reviewedWithLabel));
+  assert(content.includes('商家：顯示分店'),'actual LINE Flex keeps the merchant display name');
+  assert(content.includes('targetBusiness=shop-b'),'merchant display name does not change the review target');
+ }
  let captured='';
  const send:typeof fetch=async(_url,init)=>{
   captured=String(init?.body);
