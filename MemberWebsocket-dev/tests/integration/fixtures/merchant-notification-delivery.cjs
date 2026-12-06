@@ -91,4 +91,26 @@ module.exports=function register(test,database=async()=>({})){
   }
   assert.equal((await h.state(id)).status,'pending');
  });
+ test('AC-DELIVERY-005: worker claims only the matching technician cancellation after member cancellation',async t=>{
+  const h=await setup(t,await database()),id=await h.make();
+  await h.q("update S.bookings set status='cancelled',cancelled_by=$2 where id=$1",[id,owner]);
+  await h.q("update S.notice_outbox set status='accepted'");
+  await h.q("alter table S.notice_outbox drop constraint notice_outbox_channel_check");
+  const valid='technician-v2:cancelled:0:'+'a'.repeat(32);
+  const confirmed='technician-v2:confirmed:1:'+'b'.repeat(32);
+  const malformed='technician-v2:cancelled:0:bad';
+  for(const [channel,event] of [['technician',valid],['technician',confirmed],['technician',malformed],['member',valid]])
+   await h.q("insert into S.notice_outbox(booking_id,event_key,channel,recipient,message_text) values($1,$2,$3,$4,'fixture notice')",
+    [id,event,channel,recipient]);
+  await h.db.exec(fs.readFileSync(path.join(__dirname,'../../../supabase/migrations/20261205162650_keep_technician_cancellation_in_dispatch.sql'),'utf8'));
+  const claimed=await h.claim();
+  assert.deepEqual(claimed.filter(row=>row.event_key.startsWith('technician-v2:')).map(row=>[row.channel,row.event_key]),[['technician',valid]]);
+  const states=(await h.q("select channel,event_key,status from S.notice_outbox where booking_id=$1 and event_key like 'technician-v2:%'",[id]));
+  assert.equal(states.filter(row=>row.status==='skipped').length,3);
+  assert.equal((await h.claim()).filter(row=>row.event_key===valid).length,0,'existing lease prevents double claim');
+  const future=await h.approve(owner,'future-tech-cancellations');
+  const futureFn=(await h.db.query('select pg_get_functiondef($1::regprocedure) definition',[future.runtime_schema+'.claim_booking_notifications(integer)'])).rows[0].definition;
+  assert.match(futureFn,/q.channel = 'technician' and q.event_key ~ '\^technician-v2:cancelled/);
+ });
+
 };
