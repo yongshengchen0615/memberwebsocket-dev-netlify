@@ -29,7 +29,7 @@
     validSlug(directBusiness || nestedBusiness || '') ? directBusiness || nestedBusiness : '';
 
   let config, endpoint, idToken = '', staff = null;
-  let portalEpoch = 0, portalBusy = false, portalSignal = new AbortController();
+  let portalEpoch = 0, accessDenialEpoch = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null;
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
   const techNav=byId('sharedTechnicianTabs'),statusTabs=byId('sharedStatusTabs');
@@ -385,25 +385,57 @@
     void loadBookings(active);
   }
 
-  async function refreshAccess({ selection = scope?.store.business || storePicker.value || '', preserveStatus = false } = {}) {
+  function sameApprovedScope(active, data) {
+    if (!current(active) || staff?.status !== 'approved' || data?.staff?.status !== 'approved' ||
+        staff.displayName !== data.staff.displayName ||
+        technicianWorkspace !== (data.technicianWorkspace === true)) return false;
+    const incoming = normalizeStores(data.stores);
+    if (incoming.size !== stores.size) return false;
+    return [...stores].every(([business, old]) => {
+      const next = incoming.get(business);
+      return next && old.name === next.name && old.oaId === next.oaId &&
+        old.canConfirm === next.canConfirm && old.canReject === next.canReject && old.canNotify === next.canNotify;
+    });
+  }
+
+  async function refreshAccess({ selection = scope?.store.business || storePicker.value || '', preserveStatus = false,
+    preserveActiveDraft = false } = {}) {
     if (portalBusy) return;
     if (!idToken) { await start(); return; }
-    const marker = portalEpoch;
+    const marker = portalEpoch, denialMarker = accessDenialEpoch;
+    const draftScope = preserveActiveDraft && (editing || reviewDialog.open) ? scope : null;
+    let recheckAfterDenial = false;
     portalBusy = true;
     refreshPortal.disabled = true;
-    clearPortal();
+    if (!draftScope) clearPortal();
     if (!preserveStatus) message(portalStatus, '正在確認共用櫃檯資格及商家權限…');
     try {
       const data = await request('shared-frontdesk.bootstrap');
       if (marker !== portalEpoch) return;
+      // An authorization denial from the active operation is stronger than
+      // any bootstrap response that was already in flight.
+      if (denialMarker !== accessDenialEpoch) { recheckAfterDenial = Boolean(idToken); return; }
       if (!preserveStatus) message(portalStatus, '已更新共用櫃檯資格與商家權限。');
-      renderPortal(data, selection);
+      // An authenticated, identical grant set needs no DOM or queue rebuild.
+      // When grants differ or cannot be verified, discard the old scope.
+      const latestScope = scope;
+      if (draftScope && (latestScope !== draftScope || editing || reviewDialog.open) &&
+          sameApprovedScope(latestScope, data)) return;
+      // A selected shop can change before bootstrap returns. Apply the
+      // refreshed grants to the latest selection, never restore the old one.
+      const currentSelection = draftScope ? latestScope?.store.business || storePicker.value || '' : selection;
+      if (draftScope) clearPortal();
+      renderPortal(data, currentSelection);
     } catch (error) {
-      if (marker === portalEpoch) handlePortalError(error);
+      if (marker === portalEpoch) {
+        if (draftScope) clearPortal();
+        handlePortalError(error);
+      }
     } finally {
       if (marker === portalEpoch) {
         portalBusy = false;
         refreshPortal.disabled = false;
+        if (recheckAfterDenial) void refreshAccess({ selection: '', preserveStatus: true });
       }
     }
   }
@@ -411,8 +443,10 @@
   function handleScopeError(error, active, surface) {
     if (!current(active)) return;
     if (error.status === 401) {
+      accessDenialEpoch++;
       handlePortalError(error);
     } else if (error.status === 403) {
+      accessDenialEpoch++;
       const deniedBusiness = active.store.business;
       for (const key of pending.keys()) if (key.startsWith(deniedBusiness + ':')) pending.delete(key);
       clearScope();
@@ -1008,7 +1042,7 @@
   // Reconcile pending sign-up and previously loaded grants when returning to
   // the page, without polling or copying protected data to shared storage.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && idToken) void refreshAccess();
+    if (document.visibilityState === 'visible' && idToken) void refreshAccess({ preserveActiveDraft: true });
   });
   void start();
 })();
