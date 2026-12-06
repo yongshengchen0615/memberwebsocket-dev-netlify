@@ -1557,12 +1557,18 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
  await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'})).toHaveAttribute('aria-pressed','true');
  const tabs=page.getByRole('navigation',{name:'依技師查看預約'});
- const pending=tabs.getByText('1 筆預約待審核',{exact:true}),empty=tabs.getByText('0 筆預約待審核',{exact:true});
+ const pending=tabs.getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'}).locator('.technician-tab-pending');
+ const empty=tabs.getByRole('button',{name:'10號 0 筆預約待審核',exact:true});
  await page.evaluate(()=>document.documentElement.dataset.theme='light');
- const themedColor=label=>label.evaluate(el=>getComputedStyle(el).color);
- await expect(pending).toBeVisible();
- expect(await themedColor(pending)).toBe('rgb(156, 61, 49)');
- expect(await themedColor(empty)).not.toBe(await themedColor(pending));
+ await expect(pending).toHaveText('1');
+ await expect(tabs.getByText(/筆預約待審核/)).toHaveCount(0);
+ await expect(empty.locator('.technician-tab-pending')).toHaveCount(0);
+ expect(await pending.evaluate(el=>{
+  const style=getComputedStyle(el),badge=el.getBoundingClientRect();
+  const name=el.parentElement.querySelector('.technician-tab-title').getBoundingClientRect();
+  return style.color==='rgb(255, 255, 255)'&&style.backgroundColor==='rgb(156, 61, 49)'
+   &&Math.abs(badge.width-badge.height)<=1 && badge.bottom<=name.top+1;
+ })).toBe(true);
  await expect(page.getByRole('combobox',{name:'共用櫃檯商家'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'拒絕預約',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();

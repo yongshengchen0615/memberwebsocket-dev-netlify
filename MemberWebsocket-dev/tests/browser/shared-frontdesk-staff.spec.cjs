@@ -511,7 +511,7 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  const f=await setup(page,{width:320});
  f.technicianWorkspace=true;
  f.techRosters={
-  'shop-a':{business:'shop-a',storeName:'較長名稱的測試商家',technicians:[{technicianId:vacationTech,name:'專業足部保養技師 10 號',pendingCount:1}]},
+  'shop-a':{business:'shop-a',storeName:'較長名稱的測試商家',technicians:[{technicianId:vacationTech,name:'專業足部保養技師 10 號',pendingCount:108}]},
   'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[]},
  };
  f.bookings['shop-a'][0].technicianId=vacationTech;
@@ -522,13 +522,15 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  const confirm=page.getByRole('button',{name:'確認預約',exact:true});
  await expect(tech).toBeVisible();
  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
- const pending=tech.getByText('1 筆預約待審核',{exact:true});
- await expect(pending).toBeVisible();
+ const pending=tech.locator('.technician-tab-pending');
+ await expect(pending).toHaveText('108');
+ await expect(tech).toHaveAccessibleName(/108 筆預約待審核/);
  expect(await pending.evaluate(el=>{
-  const style=getComputedStyle(el),bg=getComputedStyle(el.closest('button')).backgroundColor;
+  const style=getComputedStyle(el),bg=style.backgroundColor;
+  const badge=el.getBoundingClientRect(),name=el.parentElement.querySelector('.technician-tab-title').getBoundingClientRect();
   const luminance=color=>color.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
   const [a,b]=[luminance(style.color),luminance(bg)].sort((x,y)=>y-x);
-  return style.color==='rgb(255, 159, 144)'&&(a+.05)/(b+.05)>=4.5
+  return style.color==='rgb(255, 255, 255)'&&(a+.05)/(b+.05)>=4.5 && badge.bottom<=name.top+1
     &&el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
  })).toBe(true);
  expect(await confirm.evaluate(b=>{

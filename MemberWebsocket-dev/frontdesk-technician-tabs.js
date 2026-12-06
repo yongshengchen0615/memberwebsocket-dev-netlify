@@ -13,13 +13,16 @@
      button.type='button';button.dataset.technicianKey=key;
      button.setAttribute('aria-pressed',String(key===selected));
      button.setAttribute('aria-controls',host.dataset.controls||'bookings');
-     const title=document.createElement('span');
+     const title=document.createElement('span');title.className='technician-tab-title';
      title.textContent=(store.business!==home ? (store.storeName||store.business)+'｜' : '')+tech.name;
-     const badge=document.createElement('span');badge.className='technician-tab-pending';
      const count=Math.max(0,Number(tech.pendingCount)||0);
-     badge.textContent=count+' 筆預約待審核';
-     badge.toggleAttribute('data-has-pending',count>0);
-     button.append(title,badge);
+     button.setAttribute('aria-label',title.textContent+' '+count+' 筆預約待審核');
+     if(count>0){
+      const badge=document.createElement('span');badge.className='technician-tab-pending';
+      badge.setAttribute('aria-hidden','true');badge.textContent=String(count);
+      button.append(badge);
+     }
+     button.append(title);
      button.onclick=()=>onSelect({key,business:store.business,technicianId:tech.technicianId??null,storeName:store.storeName,name:tech.name});
      host.append(button);
     }
