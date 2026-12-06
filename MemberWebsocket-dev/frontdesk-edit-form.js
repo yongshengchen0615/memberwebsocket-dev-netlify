@@ -7,12 +7,25 @@
   const form=node('form'),fields=node('div');fields.className='frontdesk-edit-fields';
   const serviceMap=new Map((options.services||[]).map(x=>[x.id,x]));
   const technicians=options.technicians||[],primary=options.primaryTechnicianId||null;
+  const categoryOf=service=>String(service?.type||'').trim();
+  const categoryKey=value=>String(value||'').trim().toLocaleLowerCase('zh-Hant-TW');
+  const isAddon=service=>service?.requiresCompanionService===true;
+  const selectedServices=p=>[...p.items.keys()].map(id=>serviceMap.get(id)).filter(Boolean);
+  const serviceIssue=services=>{
+   const seen=new Set();
+   for(const service of services){
+    const category=categoryOf(service),key=categoryKey(category);
+    if(key&&seen.has(key))return '已選擇相同類型「'+category+'」的服務，請每個類型只保留一項。';
+    if(key)seen.add(key);
+   }
+   return services.some(isAddon)&&!services.some(service=>!isAddon(service))?'加購項目不能單獨保留，請搭配一般項目。':'';
+  };
   const makeSelection=(p={})=>({
    position:p.position,gender:p.gender??'',existing:!!p.position,technicianId:p.technicianId||null,
    originalItems:new Map((p.items||[]).map(item=>[item.serviceId,item])),
    items:new Map((p.items||[]).map(item=>[item.serviceId,{...item}])),
   });
-  const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(people.length,Number(options.maxPartySize)||1));
+  const people=options.participants.map(makeSelection), expanded=new Set([0]), max=Math.min(10,Math.max(1,Math.trunc(Number(options.maxPartySize)||1)));
   const button=(label,handler,style='secondary')=>{
    const b=node('button',label);b.className=style;b.type='button';b.onclick=handler;return b;
   };
@@ -40,7 +53,7 @@
     items:[...p.items.values()].map(({serviceId,quantity})=>({serviceId,quantity})),
    }));
   };
-  const complete=()=>people.every((p,i)=>p.items.size && (p.existing||p.gender)&&
+  const complete=()=>people.length<=max&&people.every((p,i)=>p.items.size&&!serviceIssue(selectedServices(p))&&(p.existing||p.gender)&&
    (!options.primaryRequired || i!==0 || (primary&&p.technicianId===primary)));
   const choice=(label,active,handler)=>{
    const b=button(label,handler,'frontdesk-edit-choice');
@@ -104,9 +117,13 @@
     peopleFields.querySelector('[data-edit-person="'+(people.length-1)+'"]')?.scrollIntoView({block:'start',behavior:'smooth'});}
   });
   const addPerson=node('fieldset');addPerson.className='frontdesk-edit-add-person';addPerson.append(plus);
-  countActions.append(readCount);count.append(countActions);
+  const countHint=node('p');countHint.setAttribute('aria-live','polite');
+  countActions.append(readCount);count.append(countActions,countHint);
   function renderPeople(){
    readCount.textContent=people.length+' 位';plus.hidden=people.length>=max;
+   countHint.textContent=people.length>max
+    ? '此商家每筆最多 '+max+' 位，請先移除 '+(people.length-max)+' 位預約人。'
+    : '此商家每筆最多 '+max+' 位。';
    peopleFields.replaceChildren();
    for(const [index,p] of people.entries()){
     const title='第 '+(index+1)+' 位預約';
@@ -143,22 +160,45 @@
     person.append(node('strong','選擇技師'),technicianChoices);
     const chosen=technicians.find(t=>t.id===p.technicianId);
     const groups=new Map();
+    const serviceHint=node('p');serviceHint.className='frontdesk-edit-service-hint';serviceHint.setAttribute('role','status');
+    serviceHint.textContent=serviceIssue(selectedServices(p));
+    person.append(node('strong','選擇服務項目'),serviceHint);
     for(const item of serviceMap.values()){
      if(!p.items.has(item.id)&&(item.active!==true||
        (Array.isArray(chosen?.allowedServiceIds)&&!chosen.allowedServiceIds.includes(item.id))||
        (item.femaleRequiresFemaleTechnician&&p.gender==='female'&&chosen&&chosen.gender!=='female')))continue;
-     const title=item.type||'服務項目', rows=groups.get(title)||[];
-     rows.push(item);groups.set(title,rows);
+     const title=categoryOf(item)||'其他',key=categoryKey(categoryOf(item));
+     const group=groups.get(key)||{title,services:[]};
+     group.services.push(item);groups.set(key,group);
     }
-    for(const [category,services] of groups){
-     const section=node('div'), items=node('div');items.className='frontdesk-edit-choices';
+    for(const {title:category,services} of groups.values()){
+     const section=node('section'), items=node('div');items.className='frontdesk-edit-choices';
+     const color=window.BookingServiceTypeColor?.slot(category);
+     section.className='frontdesk-edit-service-group'+(Number.isInteger(color)?' service-type-color-'+color:'');
+     section.setAttribute('aria-label',category+'服務');
      section.append(node('strong',category),items);
      for(const service of services){
       const entry=p.items.get(service.id), card=node('div');card.className='frontdesk-edit-option';
-      const label=[service.name,service.durationMinutes&&service.durationMinutes+' 分'].filter(Boolean).join('・');
+      const label=[service.name,service.durationMinutes&&service.durationMinutes+' 分',isAddon(service)&&'加購'].filter(Boolean).join('・');
       card.append(choice(label,!!entry,()=>{
-       if(p.items.has(service.id))p.items.delete(service.id);
-       else p.items.set(service.id,{...(p.originalItems.get(service.id)||{serviceId:service.id,quantity:1})});refresh();
+       const existing=selectedServices(p);
+       if(p.items.has(service.id)){
+        const remaining=existing.filter(item=>item.id!==service.id);
+        if(!isAddon(service)&&remaining.some(isAddon)&&!remaining.some(item=>!isAddon(item))){
+         serviceHint.textContent='請先移除加購項目，再移除最後一項一般服務。';return;
+        }
+        p.items.delete(service.id);
+       }else{
+        const category=categoryOf(service),key=categoryKey(category);
+        if(key&&existing.some(item=>categoryKey(categoryOf(item))===key)){
+         serviceHint.textContent='已選擇相同類型「'+category+'」的服務，請先移除原項目。';return;
+        }
+        if(isAddon(service)&&!existing.some(item=>!isAddon(item))){
+         serviceHint.textContent='這是加購項目，請先選擇一項一般服務。';return;
+        }
+        p.items.set(service.id,{...(p.originalItems.get(service.id)||{serviceId:service.id,quantity:1})});
+       }
+       refresh();
       }));
       if(entry?.quantity>1)card.append(node('small','原預約 '+entry.quantity+' 份'));
       items.append(card);

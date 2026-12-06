@@ -1,0 +1,46 @@
+/* Same service category palette as the member booking form. */
+.frontdesk-edit-service-group {
+ border: 1px solid var(--edit-category-border, var(--theme-border-strong,#bdc9c2));
+ border-inline-start: .25rem solid var(--edit-category-accent,#627570);
+ border-radius: .75rem; padding: .6rem .75rem; margin-block: .45rem;
+ background: var(--edit-category-bg,var(--theme-surface-raised,#fff));
+ overflow-wrap: anywhere; min-inline-size: 0;
+}
+.frontdesk-edit-service-group .frontdesk-edit-option { min-inline-size: 0; }
+.frontdesk-edit-service-group .frontdesk-edit-choice { max-inline-size: 100%; overflow-wrap: anywhere; }
+.frontdesk-edit-service-group .frontdesk-edit-choice[aria-pressed="true"] {
+ border-color: var(--edit-category-accent,#276553);
+ box-shadow: inset 0 0 0 1px var(--edit-category-accent,#276553);
+}
+.frontdesk-edit-service-hint:empty { margin: 0; }
+.frontdesk-edit-service-hint:not(:empty) { font-weight: 700; }
+.frontdesk-edit-service-group.service-type-color-0 { --edit-category-bg: #e9f4f6; --edit-category-border: #8fbcc5; --edit-category-accent: #346f7e; }
+.frontdesk-edit-service-group.service-type-color-1 { --edit-category-bg: #fff0e7; --edit-category-border: #e8b494; --edit-category-accent: #a65d37; }
+.frontdesk-edit-service-group.service-type-color-2 { --edit-category-bg: #eff0fb; --edit-category-border: #b8bde1; --edit-category-accent: #5b65a3; }
+.frontdesk-edit-service-group.service-type-color-3 { --edit-category-bg: #edf7f0; --edit-category-border: #a8cfb5; --edit-category-accent: #3c7e56; }
+.frontdesk-edit-service-group.service-type-color-4 { --edit-category-bg: #fff7df; --edit-category-border: #dfc780; --edit-category-accent: #a07026; }
+.frontdesk-edit-service-group.service-type-color-5 { --edit-category-bg: #f8edf4; --edit-category-border: #d7adcb; --edit-category-accent: #8f507a; }
+.frontdesk-edit-service-group.service-type-color-6 { --edit-category-bg: #eaf2fb; --edit-category-border: #aac7e4; --edit-category-accent: #376ca0; }
+.frontdesk-edit-service-group.service-type-color-7 { --edit-category-bg: #fbecec; --edit-category-border: #e1adad; --edit-category-accent: #ac4f52; }
+.frontdesk-edit-service-group.service-type-color-8 { --edit-category-bg: #f1f5e9; --edit-category-border: #bdcba9; --edit-category-accent: #5c744a; }
+.frontdesk-edit-service-group.service-type-color-9 { --edit-category-bg: #f2edf8; --edit-category-border: #c5b2d8; --edit-category-accent: #6f5291; }
+.frontdesk-edit-service-group.service-type-color-10 { --edit-category-bg: #e8f6f4; --edit-category-border: #a7d3cd; --edit-category-accent: #2d7e77; }
+.frontdesk-edit-service-group.service-type-color-11 { --edit-category-bg: #f9edf1; --edit-category-border: #d9b1be; --edit-category-accent: #9b5970; }
+
+html[data-theme="dark"] .frontdesk-edit-service-group {
+ --edit-category-bg: var(--theme-surface-raised,#202c28);
+ --edit-category-border: var(--theme-border-strong,#81948a);
+ --edit-category-accent: var(--service-type-dark-accent,#8cc5b2);
+}
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-0 { --service-type-dark-accent: #6fb5c3; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-1 { --service-type-dark-accent: #e5a075; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-2 { --service-type-dark-accent: #9fa9ee; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-3 { --service-type-dark-accent: #77c894; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-4 { --service-type-dark-accent: #d9b25c; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-5 { --service-type-dark-accent: #d28ab8; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-6 { --service-type-dark-accent: #78a9dc; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-7 { --service-type-dark-accent: #df898b; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-8 { --service-type-dark-accent: #9fbd82; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-9 { --service-type-dark-accent: #b597d5; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-10 { --service-type-dark-accent: #70c0b8; }
+html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-11 { --service-type-dark-accent: #d194a8; }

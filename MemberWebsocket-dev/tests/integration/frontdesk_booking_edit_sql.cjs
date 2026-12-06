@@ -356,7 +356,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const [persistedFemale]=await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[s,femaleBooking,femaleNotice.event_key]);
   assert.equal(persistedFemale.message,femaleNotice.message_text);
   for(const migration of ['20261205163170_onsite_booking_roster_capacity.sql','20261205163171_onsite_booking_roster_persistence.sql',
-   '20261205163173_frontdesk_onsite_booking_edit.sql'])await h.db.exec(source(migration));
+   '20261205163173_frontdesk_onsite_booking_edit.sql','20261205163210_frontdesk_edit_member_service_parity.sql'])await h.db.exec(source(migration));
   const currentOnsite=await call('options',{bookingId:assigned});
   assert.equal(currentOnsite.participants[0].technicianId,null);
   const [onsiteSnapshot]=await sql('select platform_private.frontdesk_edit_sources($1,$2) sources',[s,assigned]);
@@ -367,6 +367,22 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await call('save',updatedOnsite);
   assert.deepEqual(await sql('select participant_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active',[assigned]),[]);
   assert.equal((await sql('select technician_id from SHOP.booking_participants where booking_id=$1',[assigned]))[0].technician_id,null);
+  await sql("update SHOP.booking_settings set max_party_size=2");
+  const parityOptions=await call('options',{bookingId:assigned});
+  assert.equal(parityOptions.maxPartySize,2);
+  const single=updatedOnsite.participants[0];
+  const invalid=[{...single,items:[{serviceId:oldService,quantity:1},{serviceId:newService,quantity:1}]}];
+  const parityInput={bookingId:assigned,expectedUpdatedAt:parityOptions.updatedAt};
+  for(const action of ['slots','save']){
+   const invoke=participants=>call(action,{...parityInput,participants,...(action==='save'?{requestId:crypto.randomUUID(),startTime:'12:00'}:{})});
+   await assert.rejects(invoke(invalid),/FRONTDESK_EDIT_DUPLICATE_SERVICE_TYPE/);
+   await sql('update SHOP.booking_settings set max_party_size=1');
+   await assert.rejects(invoke([single,{...single,position:2,sourcePosition:null,gender:'female'}]),/FRONTDESK_EDIT_PARTY_LIMIT/);
+   await sql('update SHOP.booking_settings set max_party_size=2');
+  }
+  await sql('update SHOP.booking_services set requires_companion_service=true where id=$1',[newService]);
+  await assert.rejects(call('slots',{...parityInput,participants:[{...single,items:[{serviceId:newService,quantity:1}]}]}),/FRONTDESK_EDIT_ADDON_REQUIRES_SERVICE/);
+  assert.equal((await call('options',{bookingId:assigned})).services.find(x=>x.id===newService).requiresCompanionService,true);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
