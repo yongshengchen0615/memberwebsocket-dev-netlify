@@ -212,11 +212,15 @@ test('AC-FD-OP-001: approved operators can open and manage only a doubly granted
   const page=new JSDOM(src('admin/frontdesk-settings/index.html'),{url:entry,runScripts:'outside-only',pretendToBeVisual:true});
   try {
    const w=page.window;w.BusinessContext={slug:merchant.slug,configure:async x=>x};
-   w.liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=> 'operator'};
-   w.MemberSystem={validateConfig:()=>{}};
-   w.fetch=(url,options)=>String(url).includes('config/config.json')
-    ?Promise.resolve(Response.json({supabaseFunctionUrl:'https://api.test/functions/v1/api',adminLiffId:'2010999999-desk'}))
+   const startup=[];
+   w.liff={init:async({liffId})=>startup.push(liffId),isLoggedIn:()=>true,getIDToken:()=> 'operator'};
+   w.fetch=(url,options)=>String(url)==='/config/config.json'
+    ?(startup.push('config'),Promise.resolve(Response.json({
+     supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+     supabasePublishableKey:'synthetic-publishable-key',adminLiffId:'2010999999-desk'
+    })))
     :handler(new Request(url,{method:options.method,body:options.body,headers:{Origin:'https://allowed.test'}}));
+   w.eval(src('member-system.js'));
    // Mount the same editor used on the real page, not a fake access result.
    w.eval(src('frontdesk-conflict-cadence.js'));
    w.eval(src('admin/frontdesk-settings.js'));
@@ -240,6 +244,7 @@ test('AC-FD-OP-001: approved operators can open and manage only a doubly granted
     await settled;
     assert.equal(section.hidden,false,status.textContent);
     assert.ok(root.querySelector('[data-frontdesk-settings]'),'the authorized editor mounted');
+    assert.deepEqual(startup,['config','2010999999-desk'],'the real startup uses the configured LINE app exactly once');
    }finally{observer.disconnect();t.signal.removeEventListener('abort',onAbort);}
   }finally{page.window.dispatchEvent(new page.window.Event('pagehide'));page.window.close();}
   const get=await call('platform.frontdesk.get');assert.equal(get.status,200,JSON.stringify(get));
