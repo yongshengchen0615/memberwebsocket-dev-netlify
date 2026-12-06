@@ -227,6 +227,22 @@
     if(merchantEntry)return;
     const featureLabels={membership:rootPermissionLabels.membership,points:rootPermissionLabels.points,events:rootPermissionLabels.events,
       calendar:rootPermissionLabels.calendar,booking:rootPermissionLabels.booking,frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
+    const actionLabels={
+      'membership.manage':'管理會員資料、階級與條款',
+      'membership.grant':'補登會員服務時數',
+      'points.manage':'管理集點卡及兌換券',
+      'points.grant':'發放點數',
+      'events.manage':'管理活動票券及發放規則',
+      'events.grant':'手動發放票券',
+      'calendar.manage':'新增、修改與移除會員活動',
+      'booking.review':'確認、拒絕預約與標記未到',
+      'booking.edit':'新增、修改與取消預約',
+      'booking.complete':'確認服務完成與處理收據',
+      'booking.settings':'管理預約規則、服務項目與通知文案',
+      'booking.roster':'管理技師、班表與排休',
+      'frontdesk.manage':'管理櫃檯人員及設定',
+      'testing.manage':'執行測試及管理測試資料'
+    };
     const statuses={pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'};
     // The per-merchant modal is never mounted on the ordinary admin workspace.
     // Only the root-authenticated tenant card can open a specific merchant.
@@ -381,7 +397,18 @@
         const id=document.createElement('small');id.textContent='識別末四碼 '+selectedOwnerId.slice(-4);
         identity.append(person,id);summary.append(identity);
         const content=document.createElement('div');content.className='merchant-operator-person-body';
-        const permissions=createPermissionGroup();mountSettings(permissions,selectedOwnerId,0);content.append(permissions);
+        // Owner permissions already belong to the merchant feature editor.
+        // Use its existing versioned save instead of a second operator grant.
+        const grant=document.createElement('button');grant.type='button';grant.className='secondary';
+        grant.textContent='調整已核准功能';
+        const ownerTenantId=selectedTenantId;
+        grant.addEventListener('click',()=>{
+          if(busy||!panel.open||selectedTenantId!==ownerTenantId)return;
+          const tenant=state.tenants.find(entry=>entry.id===ownerTenantId);
+          if(tenant)openGrantDialog(tenant);
+        });
+        const permissions=createPermissionGroup();mountSettings(permissions,selectedOwnerId,0);
+        content.append(grant,permissions);
         card.append(summary,content);section.append(card);
       }
       // The composite merchant + LINE user is authoritative; never review by display name.
@@ -415,6 +442,37 @@
           const unavailable=document.createElement('p');unavailable.className='hint';
           unavailable.textContent='此商家目前未開放可授予的管理功能。';features.append(unavailable);
         }
+        const detailFields=document.createElement('fieldset');detailFields.className='merchant-operator-settings';
+        const detailLegend=document.createElement('legend');detailLegend.textContent='操作細項';detailFields.append(detailLegend);
+        const detailToggle=document.createElement('input');detailToggle.type='checkbox';
+        const initialDetailMode=Array.isArray(item.actionGrants);
+        detailToggle.checked=initialDetailMode;
+        const toggleLabel=document.createElement('label');
+        toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
+        const detailHelp=document.createElement('p');detailHelp.className='hint';
+        detailHelp.textContent='開啟後，已核准功能仍可查看，只能執行下方勾選的操作。';
+        const detailChoices=document.createElement('div');detailChoices.className='features merchant-operator-settings-choices';
+        const detailInputs=new Map();
+        for(const [key,label] of Object.entries(actionLabels)){
+          if(item.tenantFeatures?.[key.split('.')[0]]!==true)continue;
+          const row=document.createElement('label'),input=document.createElement('input');
+          input.type='checkbox';input.value=key;
+          input.checked=initialDetailMode&&item.actionGrants.includes(key);
+          row.append(input,document.createTextNode(label));detailChoices.append(row);
+          detailInputs.set(key,{input,row});
+        }
+        function syncDetailChoices(){
+          const allowed=new Set([...features.querySelectorAll('input:checked')].map(input=>input.value));
+          detailChoices.hidden=!detailToggle.checked;
+          for(const [key,{input,row}] of detailInputs){
+            row.hidden=!allowed.has(key.split('.')[0]);
+            input.disabled=row.hidden||!detailToggle.checked;
+          }
+        }
+        detailToggle.addEventListener('change',syncDetailChoices);
+        features.addEventListener('change',syncDetailChoices);syncDetailChoices();
+        detailFields.append(toggleLabel,detailHelp,detailChoices);
+        detailFields.hidden=item.status==='removed';
         const actions=document.createElement('div');actions.className='merchant-operator-actions';
         const note=document.createElement('p');note.className='merchant-operator-action-note';note.setAttribute('role','status');
         const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
@@ -458,11 +516,15 @@
             if(decision==='suspended'&&!window.confirm('確定停權此管理員？後台權限與通知綁定會立即失效。'))return;
             busy=true;for(const button of [approve,suspend,remove,reload,close])button.disabled=true;
             for(const input of features.querySelectorAll('input'))input.disabled=true;
+            detailFields.disabled=true;
             note.textContent='正在確認權限異動…';
             try{
               await request('platform.root.merchant-operator.review',{
                 tenantId:item.tenantId,targetLineUserId:item.lineUserId,expectedVersion:item.version,
-                decision,...(decision==='active'?{features:selected}:{})
+                decision,...(decision==='active'?{features:selected,
+                  ...(detailToggle.checked?{actionGrants:[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key)}
+                    :initialDetailMode?{actionGrants:null}:{})
+                }:{})
               });
               await refresh(true);
               feedback.textContent=decision==='suspended'?'已停權該管理員，其權限已撤銷。':'功能授權已更新，請該管理員重新登入。';
@@ -476,6 +538,7 @@
             }finally{
               busy=false;for(const button of [approve,suspend,remove,reload,close])button.disabled=false;
               for(const input of features.querySelectorAll('input'))input.disabled=false;
+              detailFields.disabled=false;
             }
           }
           approve.addEventListener('click',()=>void save('active'));
@@ -487,7 +550,7 @@
           actions.append(removed);
         }
         actions.append(remove);
-        permissions.append(features);
+        permissions.append(features,detailFields);
         if(item.lineUserId===selectedOwnerId){
           if(showOwner)mountSettings(permissions,item.lineUserId,0);
         }else if(item.status==='active'&&item.role==='operator_admin'){

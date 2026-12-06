@@ -1,3 +1,4 @@
+import { validOperatorActionGrants } from './merchant-operator-policy.mjs';
 import { featureLineReady } from './merchant-onboarding.mjs';
 import { lineTokenAudienceHint, verifyMerchantAdminIdToken, canonicalMerchantAdminEndpoint } from './platform-auth.mjs';
 import { CLIENT_VERSION_SURFACES, FEATURES, PlatformError, publicTenant, validateTenant } from './platform-policy.mjs';
@@ -1054,13 +1055,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!uuid.test(body.tenantId||'')||!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
           ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
           ||!['active','suspended','removed'].includes(body.decision)
-          ||(body.decision==='active'&&!validFeatures)
-          ||(body.decision!=='active'&&body.features!==undefined))
+          ||(body.decision==='active'&&(!validFeatures||(body.actionGrants!==undefined&&!validOperatorActionGrants(body.actionGrants,features))))
+          ||(body.decision!=='active'&&(body.features!==undefined||body.actionGrants!==undefined)))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員、授權版本及核准功能。');
         const result=await db.rpc('platform_root_review_merchant_operator',{
           p_actor:actor,p_tenant_id:body.tenantId,p_target:body.targetLineUserId,
           p_expected_version:body.expectedVersion,p_decision:body.decision,
-          p_features:body.decision==='active'?features:{},
+          p_features:body.decision==='active'
+            ? {...features,...(body.actionGrants===undefined?{}:{_actionGrants:body.actionGrants})}
+            : {},
         });
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{review:result.data}});

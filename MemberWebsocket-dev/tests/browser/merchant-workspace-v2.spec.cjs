@@ -122,6 +122,14 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await expect(settings(operator).getByRole('status')).toContainText('設定權限已儲存');
   await owner.locator('summary').click();
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
+  await owner.getByRole('button',{name:'調整已核准功能',exact:true}).click({timeout:2500});
+  const merchantGrant=page.getByRole('dialog',{name:'調整已核准功能',exact:true});
+  await expect(merchantGrant).toBeVisible();
+  await expect(merchantGrant.locator('#grantDescription')).toContainText(a.slug);
+  await expect(merchantGrant.getByText('功能細項與數量限制',{exact:true})).toBeVisible();
+  await merchantGrant.getByRole('button',{name:'取消',exact:true}).click();
+  await expect(owner).toBeVisible();
+  expect(root.calls.filter(call=>call.action==='platform.tenant.features.save')).toHaveLength(0);
   await line(owner).uncheck();await settings(owner).getByRole('button',{name:'儲存設定權限'}).click();
   await expect(settings(owner).getByRole('status')).toContainText('設定權限已儲存');
   const writes=root.calls.filter(call=>call.action==='platform.root.merchant-settings.save');
@@ -386,4 +394,42 @@ for(const environment of ['production','testing'])test('GLOBAL_LIFF_'+environmen
   expect(observed.calls.filter(c=>c.action==='platform.business.public')).toHaveLength(5);
   expect(observed.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
+});
+
+test('AC-DETAILS-003 — root saves fine actions for only one administrator and tenant',async({page})=>{
+ test.setTimeout(45000);const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant:a}=await h.review(await h.submit(h.owner,'details-shop-a','權限細項商家甲'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'details-shop-b','權限細項商家乙'));
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261205162700_merchant_operator_action_grants.sql'),'utf8'));
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員甲','operator_admin','active',3,'{"points":true}'),
+      ($3,$2,'共同管理員甲','operator_admin','active',8,'{"points":true}')`,[a.id,h.other,b.id]);
+  const browser=await wire(page,h,'root');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').filter({hasText:a.slug}).locator('[data-merchant-operator-open]').click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const person=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  await person.locator('summary').click();
+  const fine=person.getByRole('group',{name:'操作細項'});
+  await expect(fine.getByLabel('自訂操作權限')).not.toBeChecked();
+  await fine.getByLabel('自訂操作權限').check();
+  await fine.getByLabel('發放點數',{exact:true}).check();
+  await expect(fine.getByLabel('管理集點卡及兌換券',{exact:true})).not.toBeChecked();
+  await expect.poll(()=>modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await person.getByRole('button',{name:'更新核准功能'}).click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-operator.review')).toEqual([
+    expect.objectContaining({tenantId:a.id,targetLineUserId:h.other,expectedVersion:3,features:{points:true},actionGrants:['points.grant']}),
+  ]);
+  const stored=(await h.db.query(`select tenant_id,version,action_grants from platform_private.merchant_admin_grants
+    where login_line_user_id=$1 and tenant_id=any($2::uuid[])`,[h.other,[a.id,b.id]])).rows;
+  expect(stored).toEqual(expect.arrayContaining([
+    {tenant_id:a.id,version:4,action_grants:['points.grant']},{tenant_id:b.id,version:8,action_grants:null},
+  ]));
+  await person.locator('summary').click();
+  await expect(fine.getByLabel('發放點數',{exact:true})).toBeChecked();
+ }finally{await h.db.close();}
 });

@@ -11,7 +11,7 @@ import { notificationToken } from './notification-routes.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { serverFailureTrace } from './server-errors.mjs';
 import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
-import { operatorFeatureScope } from './merchant-operator-policy.mjs';
+import { assertOperatorAction, operatorFeatureScope } from './merchant-operator-policy.mjs';
 import { partitionRateLimitParams } from './api-rate-policy.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
@@ -66,11 +66,12 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    // These markers are created only after provider verification, never copied
    // from request/caller headers. PostgREST validates and locks this authority
    // in the same transaction as every scoped table/RPC statement.
-   for(const name of ['x-platform-admin-actor','x-platform-admin-tenant','x-platform-admin-issued-at'])headers.delete(name);
+   for(const name of ['x-platform-admin-actor','x-platform-admin-tenant','x-platform-admin-issued-at','x-platform-admin-grant-version'])headers.delete(name);
    if(current.verifiedAdmin){
     headers.set('x-platform-admin-actor',current.verifiedAdmin.actor);
     headers.set('x-platform-admin-tenant',current.id);
     headers.set('x-platform-admin-issued-at',current.verifiedAdmin.issuedAt);
+    if(current.operatorGrantVersion!=null)headers.set('x-platform-admin-grant-version',String(current.operatorGrantVersion));
    }
    init={...init,headers};
    for(let attempt=0;;attempt++){
@@ -273,6 +274,8 @@ async function assertBusinessAdmin(c:Context,body:any){
    });
   // A scoped operator can never inherit features from the tenant owner.
   c.features=operatorFeatures;
+  c.operatorGrantVersion=access.data._grantVersion;
+  c.operatorActionGrants=access.data._actionGrants;
  }
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
@@ -284,7 +287,7 @@ async function assertBusinessAdmin(c:Context,body:any){
    const result=await control().rpc('platform_operator_authorization',{
     p_actor:c.verifiedAdmin.actor,p_tenant_id:c.id,p_issued_at:c.verifiedAdmin.issuedAt,
    });
-   if(result.error||!result.data||Object.entries(c.features).some(([feature,enabled])=>
+   if(result.error||!result.data||result.data._grantVersion!==c.operatorGrantVersion||Object.entries(c.features).some(([feature,enabled])=>
       enabled===true&&result.data[feature]!==true))
     throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
    return;
@@ -419,6 +422,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
    // Internal request context is set after routing, never accepted as a rate category from the client.
    c.rateAction=action;
    if(admin)await assertBusinessAdmin(c,body);
+   if(admin)assertOperatorAction(c.operatorActionGrants,name,action,body);
    if(jobs.has(name)&&!admin){
     if(tenantExpired(c))throw Object.assign(Error('使用期限已到，請聯絡總管理員。'),{code:'TENANT_EXPIRED',status:403});
     if(c.status!=='active')throw Object.assign(Error('此商家已停用。'),{code:'TENANT_SUSPENDED',status:403});
