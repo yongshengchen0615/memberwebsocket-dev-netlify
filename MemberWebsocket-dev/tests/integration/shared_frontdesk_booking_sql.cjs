@@ -193,6 +193,23 @@ test('shared switched store: validated consent, own pending queue, independently
   await toTenant(b,'update SHOP.bookings set technician_id=$1 where id=$2',[worker,foreign.id]);
   const workTabs=await adopted('booking.technicians');
   assert.equal(workTabs.storeName,b.name);
+  // Exact projection migration after the actual source wrapper; the storage
+  // and choice writer are independently covered in frontdesk_default_notifications.
+  await h.db.exec('alter table platform_private.merchant_frontdesk_shared_choices add column display_name text');
+  const labelMigration=sql('20261205162200_shared_frontdesk_display_name.sql');
+  await h.db.exec(labelMigration.slice(labelMigration.indexOf('CREATE FUNCTION platform_private.source_frontdesk_shop_label('),labelMigration.indexOf('DO $patch$')));
+  await h.db.exec(sql('20261205162300_shared_frontdesk_label_workspace.sql'));
+  assert.equal((await adopted('booking.technicians')).storeName,b.name,'legacy choices still show the official name');
+  await h.db.query('update platform_private.merchant_frontdesk_shared_choices set display_name=$2 where tenant_id=$1',[b.id,'共用櫃檯 B 分店']);
+  const stores=await rpc('platform_merchant_source_frontdesk_stores',{
+   p_source:a.id,p_actor:sourceStaff,p_channel_id:sourceLogin,p_issued_at:iat()
+  });
+  assert.deepEqual(stores.stores,[{business:b.slug,name:'共用櫃檯 B 分店'}]);
+  assert.equal((await adopted('booking.technicians')).storeName,'共用櫃檯 B 分店');
+  const own=await rpc('platform_frontdesk_technician_workspace',{
+   p_tenant_id:a.id,p_actor:sourceStaff,p_channel_id:sourceLogin,p_issued_at:iat(),p_action:'booking.technicians',p_body:{}
+  });
+  assert.equal(own.storeName,a.name,'source shop is not renamed');
   assert.deepEqual(workTabs.technicians.map(x=>[x.technicianId,x.pendingCount]),[[worker,1],[null,0]]);
   const pendingForTech=await adopted('booking.technician.list',{technicianId:worker,status:'pending'});
   assert.deepEqual(pendingForTech.bookings.map(x=>x.id),[foreign.id]);

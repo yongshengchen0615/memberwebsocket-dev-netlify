@@ -44,6 +44,10 @@
         <p data-merchant-source-state role="status" aria-live="polite">正在確認是否可以選用共用櫃檯…</p>
         <div data-merchant-source-controls hidden>
           <label><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
+          <label data-merchant-source-name-field hidden>櫃檯商家顯示名稱
+            <input type="text" maxlength="120" data-merchant-source-name>
+          </label>
+          <p data-merchant-source-name-help hidden>必填，最多 60 字。只顯示在共用櫃檯的預約與通知，不會變更正式商家名稱。</p>
           <p><a data-merchant-source-entry target="_blank" rel="noopener noreferrer" hidden>開啟來源商家的櫃檯入口</a></p>
           <button type="submit" class="frontdesk-primary" disabled>儲存共用通知選擇</button>
         </div>
@@ -65,17 +69,28 @@
     const sourceControls = sourceForm.querySelector('[data-merchant-source-controls]');
     const sourceState = sourceForm.querySelector('[data-merchant-source-state]');
     const sourceEnabled = sourceForm.querySelector('[data-merchant-source-enabled]');
+    const sourceName = sourceForm.querySelector('[data-merchant-source-name]');
+    const sourceNameField = sourceForm.querySelector('[data-merchant-source-name-field]');
+    const sourceNameHelp = sourceForm.querySelector('[data-merchant-source-name-help]');
+    const validSourceName = value => value.length>0 && Array.from(value).length<=60 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
     const sourceEntry = sourceForm.querySelector('[data-merchant-source-entry]');
     const sourceSave = sourceForm.querySelector('[type="submit"]');
     const sourceRefresh = sourceForm.querySelector('[data-merchant-source-refresh]');
     const updateSourceControls = () => {
       sourceEnabled.disabled = sourceBusy || !sourceModel || sourceModel.isSource || (!sourceModel.sourceReady && !sourceModel.selected);
-      sourceSave.disabled = sourceEnabled.disabled || sourceEnabled.checked === sourceModel.selected;
+      const showName=sourceEnabled.checked && !sourceControls.hidden;
+      sourceNameField.hidden=sourceNameHelp.hidden=!showName;
+      sourceName.required=showName;
+      sourceName.disabled=!showName||sourceEnabled.disabled||!sourceModel?.sourceReady;
+      const name=sourceName.value.trim();
+      sourceSave.disabled=sourceEnabled.disabled || (showName&&(!sourceModel?.sourceReady||!validSourceName(name))) ||
+        (sourceEnabled.checked===sourceModel.selected && (!showName||name===sourceModel.displayName));
       sourceRefresh.disabled = sourceBusy;
     };
     function resetSource(message) {
       sourceModel = null;
       sourceEnabled.checked = false;
+      sourceName.value = '';
       sourceEntry.hidden = true;
       sourceEntry.removeAttribute('href');
       sourceControls.hidden = true;
@@ -98,7 +113,10 @@
       }
       if (!Number.isInteger(data?.version) || typeof data.isSource !== 'boolean' || typeof data.active !== 'boolean')
         throw new Error('Invalid assigned source view');
-      sourceModel = {...data,selected:data.selected===true || data.active};
+      sourceModel = {...data,selected:data.selected===true || data.active,
+        displayName:typeof data.displayName==='string'?data.displayName:'',
+        displayNameVersion:Number.isInteger(data.displayNameVersion)?data.displayNameVersion:0};
+      sourceName.value=sourceModel.displayName;
       sourceControls.hidden = false;
       sourceEnabled.checked = sourceModel.selected;
       sourceState.textContent = data.isSource
@@ -131,16 +149,17 @@
     }
     sourceRefresh.addEventListener('click', () => void loadSource());
     sourceEnabled.addEventListener('change', updateSourceControls);
+    sourceName.addEventListener('input', updateSourceControls);
     sourceForm.addEventListener('submit', async event => {
       event.preventDefault();
       if (!current() || sourceSave.disabled) return;
       const enabled = sourceEnabled.checked;
-      if (!window.confirm(enabled
+      if (!window.confirm(enabled && sourceModel.selected ? '確定儲存共用櫃檯顯示名稱？' : enabled
         ? '新預約通知會發給來源商家的櫃檯人員。預約資料及確認權限仍屬於本商家。確定選用？'
         : '停止共用後，新的預約通知將使用本商家原本的設定。確定停止？')) return;
       sourceBusy = true;
       updateSourceControls();
-      try { acceptSource(await request('platform.frontdesk.shared-ops.source.save', {enabled,sourceVersion:sourceModel.version})); }
+      try { acceptSource(await request('platform.frontdesk.shared-ops.source.save', {enabled,sourceVersion:sourceModel.version,displayName:enabled?sourceName.value.trim():null,displayNameVersion:sourceModel.displayNameVersion})); }
       catch (error) {
         if (current()) resetSource(error.message || '無法確認是否儲存，請重新讀取設定。');
       } finally { sourceBusy = false; if (current()) updateSourceControls(); }

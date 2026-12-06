@@ -52,7 +52,9 @@ async function visit(page,{operator=false,holdGet,holdSourceGet,failSourceGet=fa
    case 'platform.frontdesk.shared-ops.source.save':
     expect(input.sourceVersion).toBe(merchantRoute.version);
     expect(merchantRoute.isSource).toBe(false);
-    data=merchantRoute={...merchantRoute,active:input.enabled,selected:input.enabled,wasSelected:input.enabled};break;
+    expect(input.displayNameVersion).toBe(merchantRoute.displayNameVersion??0);
+    data=merchantRoute={...merchantRoute,active:input.enabled,selected:input.enabled,wasSelected:input.enabled,
+      displayName:input.displayName,displayNameVersion:input.enabled?input.displayNameVersion+1:0};break;
    case 'platform.frontdesk.get':
     data={version:1,frontdesk:{enabled:true,loginChannelId:'2010999999',liffId:'2010999999-local',messagingChannelId:'2010999997'},staff:[],...(notificationSource?{notificationSource}:{})};
     break;
@@ -165,7 +167,10 @@ test('source merchant is labelled and locked while another merchant can choose t
   await receiver.getByRole('tab',{name:'LINE 設定'}).click();
   receiver.on('dialog',dialog=>dialog.accept());
   await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).check();
+  await expect(receiver.getByRole('button',{name:'儲存共用通知選擇'})).toBeDisabled();
+  await receiver.getByLabel('櫃檯商家顯示名稱').fill('B 店顯示名稱');
   await receiver.getByRole('button',{name:'儲存共用通知選擇'}).click();
+  await expect(receiver.getByLabel('櫃檯商家顯示名稱')).toHaveValue('B 店顯示名稱');
   await expect(receiver.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toHaveAttribute('href',
     'https://liff.line.me/2010999998-source?business=source-a');
   await receiver.getByRole('checkbox',{name:'使用共用入口與通知'}).uncheck();
@@ -211,6 +216,7 @@ test('approved settings operator can adopt the source while owner-only operation
  await expect(enabled).toBeEnabled();
  page.on('dialog',dialog=>dialog.accept());
  await enabled.check();
+ await source.getByLabel('櫃檯商家顯示名稱').fill('商家顯示名稱');
  await source.getByRole('button',{name:'儲存共用通知選擇'}).click();
  await expect(source.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toBeVisible();
  expect(scenario.calls.filter(c=>c.action.endsWith('.save')).map(c=>[c.action,c.enabled,c.sourceVersion])).toEqual([
