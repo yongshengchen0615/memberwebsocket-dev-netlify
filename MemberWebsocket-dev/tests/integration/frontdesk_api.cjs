@@ -218,6 +218,7 @@ test('AC-FD-OP-001: approved operators can open and manage only a doubly granted
     ?Promise.resolve(Response.json({supabaseFunctionUrl:'https://api.test/functions/v1/api',adminLiffId:'2010999999-desk'}))
     :handler(new Request(url,{method:options.method,body:options.body,headers:{Origin:'https://allowed.test'}}));
    // Mount the same editor used on the real page, not a fake access result.
+   w.eval(src('frontdesk-conflict-cadence.js'));
    w.eval(src('admin/frontdesk-settings.js'));
    const section=w.document.getElementById('frontdeskPageContent');
    const gate=w.document.getElementById('frontdeskPageGate');

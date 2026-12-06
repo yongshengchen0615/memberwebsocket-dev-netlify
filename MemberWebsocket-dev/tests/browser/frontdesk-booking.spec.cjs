@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end("window.MemberSystem={validateConfig:()=>{}};");
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -49,6 +49,7 @@ for(const width of [390,1280])test('FRONTDESK_'+width+' — notify-only, scoped 
 });
 test('FRONTDESK_ADMIN — merchant grants are per person, default notify-only and unknown results freeze other writes',async({page})=>{
  await page.goto(base+'/frontdesk/');await page.setContent('<link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   const staff=[{id:'a',displayName:'櫃檯 A',status:'pending',permissionMode:'notify_only',version:1},{id:'b',displayName:'櫃檯 B',status:'approved',permissionMode:'notify_only',version:1}];window.frontdeskAdminCalls=[];window.frontdeskLose=true;
@@ -164,6 +165,7 @@ test('FRONTDESK_CONFIG_GUIDE — LINE sources, notification-card parity and auto
  await page.setViewportSize({width:390,height:844});
  await page.goto(base+'/frontdesk/');
  await page.setContent('<link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>window.FrontdeskSettings.mount({
   root:document.getElementById('root'),business:'shop-a',
@@ -192,6 +194,7 @@ test('FRONTDESK_SETTINGS_THEME — explicit merchant light/dark palette override
  await page.emulateMedia({colorScheme:'dark'});
  await page.goto(base+'/frontdesk/');
  await page.setContent('<link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>window.FrontdeskSettings.mount({
   root:document.getElementById('root'),business:'shop-a',
@@ -407,7 +410,8 @@ test('FRONTDESK_SETTINGS_BACKGROUND_STABLE — heartbeat preserves focused draft
 test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back a completed save',async({page})=>{
   await page.goto(base+'/frontdesk/');
   await page.setContent('<main id="root"></main>');
-  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
   await page.evaluate(()=>{
     window.__staleReadStarted=false;
     window.__blockNextSettingsRead=false;
@@ -442,7 +446,7 @@ test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back
   });
   await expect.poll(()=>page.evaluate(()=>window.__staleReadStarted)).toBe(true);
   await title.fill('已儲存的新設定');
-  await page.getByRole('button',{name:'儲存櫃檯頁面抬頭'}).click();
+  await page.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
   await expect(title).toHaveValue('已儲存的新設定');
   await expect(page.locator('.frontdesk-settings-body > [role=status]')).toContainText('已儲存');
   await page.evaluate(()=>window.__staleReadRelease());
@@ -454,7 +458,8 @@ test('FRONTDESK_SETTINGS_STALE_READ — an older background GET cannot roll back
 test('FRONTDESK_HISTORY_RECOVERY — failed foreground reload recovers from an identical background response',async({page})=>{
   await page.goto(base+'/frontdesk/');
   await page.setContent('<main id="root"></main>');
-  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
   await page.evaluate(()=>{
     window.__failNextHistory=false;
     window.__holdHistoryResponse=false;
@@ -619,6 +624,7 @@ test('FRONTDESK_STAFF_DELETE — real browser confirms deletion, cancels safely 
  await page.setViewportSize({width:390,height:844});
  await page.goto(base+'/frontdesk/');
  await page.setContent('<link rel="stylesheet" href="'+base+'/theme.css"><main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   window.frontdeskDeleteCalls=[];
@@ -707,12 +713,14 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await page.setViewportSize({width,height:880});await page.emulateMedia({colorScheme:width===390?'dark':'light'});
  const bookingId='10000000-0000-4000-8000-000000000011';
  let state='pending';const calls=[];
+ const custom=width===390;
+ const conflictCadence=custom?{startStep:6,durationMin:30,durationMax:90,durationStep:2}:null;
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff",login:()=>{},logout:()=>{}};'}));
  await page.route('https://fixture.supabase.co/**',async route=>{
   const body=route.request().postDataJSON();calls.push(body);let data;
   if(body.action==='frontdesk.public')data={name:'QA商家',frontdesk:{enabled:true,liffId:'2010999999-desk',pageTitle:'QA 櫃檯',conflictStartMin:600,conflictStartMax:720,conflictDurationMin:30,conflictDurationMax:180}};
   else if(body.action==='frontdesk.bootstrap')data={staff:{displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
-  else if(body.action==='frontdesk.bookings')data={bookings:state==='pending'?[{id:bookingId,status:'pending',updatedAt:'2026-11-20T10:00:00.000Z',bookingDate:'2026-12-12',startTime:'11:00',endTime:'12:00',totalDurationMinutes:60,name:'QA先生',phone:'0900111222',services:[]}]:[]};
+  else if(body.action==='frontdesk.bookings')data={conflictCadence,bookings:state==='pending'?[{id:bookingId,status:'pending',updatedAt:'2026-11-20T10:00:00.000Z',bookingDate:'2026-12-12',startTime:'11:00',endTime:'12:00',totalDurationMinutes:60,name:'QA先生',phone:'0900111222',services:[]}]:[]};
   else if(body.action==='frontdesk.sync.status')data={revision:'1'};
   else if(body.action==='frontdesk.booking.reject-phone'){state='rejected';data={booking:{status:'rejected'},phoneBookingStatus:'confirmed',phoneBookingId:'10000000-0000-4000-8000-000000000014'};}
   else if(body.action==='frontdesk.history')data={items:[{actionAt:'2026-12-12T03:30:00Z',
@@ -744,16 +752,19 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(phone.locator('.frontdesk-phone-service-option')).toHaveCount(0);
  const duration=phone.getByRole('combobox',{name:'衝突預約總時長'});
  await expect(duration).toHaveValue('60');
- await expect(duration.locator('option')).toHaveCount(143);
+ await expect(duration.locator('option')).toHaveCount(custom?31:143);
  await expect(duration.locator('option[value="0"]')).toHaveCount(0);
- await expect(duration.locator('option[value="1430"]')).toHaveCount(1);
+ await expect(duration.locator('option[value="1430"]')).toHaveCount(custom?0:1);
+ if(custom) expect(await duration.locator('option').evaluateAll(nodes=>nodes.map(n=>Number(n.value))))
+  .toEqual(Array.from({length:31},(_,i)=>30+2*i));
  await duration.selectOption('90');
  await expect(modal.getByRole('button',{name:'確認拒絕並登記現場預約'})).toBeEnabled();
  const time=phone.getByRole('combobox',{name:'衝突預約時間'});
  await expect(time).toHaveValue('11:00');
- await expect(time.locator('option')).toHaveCount(7);
+ await expect(time.locator('option')).toHaveCount(custom?11:7);
  expect(await time.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)))
-   .toEqual(['11:00','11:10','11:20','11:30','11:40','11:50','12:00']);
+   .toEqual(custom?['11:00','11:06','11:12','11:18','11:24','11:30','11:36','11:42','11:48','11:54','12:00']
+    :['11:00','11:10','11:20','11:30','11:40','11:50','12:00']);
  await expect(time.locator('option[value="10:50"]')).toHaveCount(0);
  await expect(time.locator('option[value="12:10"]')).toHaveCount(0);
  // AC-WALKIN-WINDOW-001/003: original closing boundary counts as conflict.
@@ -769,7 +780,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await expect(modal.getByRole('button',{name:'確認拒絕並登記現場預約'})).toBeEnabled();
  await expect(modal.locator('.frontdesk-phone-message')).toBeEmpty();
  await time.selectOption('11:00');
- await expect(phone).toContainText('開始時間只顯示原預約區間內每 10 分鐘的選項');
+ await expect(phone).toContainText('開始時間只顯示原預約區間內符合設定間隔的選項');
  const box=await modal.evaluate(el=>({width:el.getBoundingClientRect().width,viewport:innerWidth,modalBackground:getComputedStyle(el).backgroundColor}));
  expect(box.width).toBeLessThanOrEqual(box.viewport);
  page.once('dialog',dialog=>{expect(dialog.message()).toContain('現場預約');return dialog.dismiss();});
@@ -909,10 +920,11 @@ for(const width of [390,1280])test('FRONTDESK_SETTINGS_HISTORY_'+width+' — sta
  await info.attach('frontdesk-history-tabs-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
 });
 
-test('FRONTDESK_POLICY_SETTINGS — merchant saves only independent title, conflict time bounds removed',async({page})=>{
+test('FRONTDESK_POLICY_SETTINGS — title-only stays compatible and the two conflict grids save independently',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.goto(base+'/frontdesk/');
  await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   const settings={enabled:true,loginChannelId:'2010999999',liffId:'2010999999-desk',messagingChannelId:'2010888888'};
@@ -933,15 +945,28 @@ test('FRONTDESK_POLICY_SETTINGS — merchant saves only independent title, confl
  for(const key of ['conflictStartMin','conflictStartMax','conflictDurationMin','conflictDurationMax']){
   await expect(form.locator('[name='+key+']')).toHaveCount(0);
  }
- await expect(form).toContainText('衝突預約開始時間由原預約區間自動產生');
+ await expect(form).toContainText('開始時間仍須在原預約範圍內');
  await form.locator('[name=pageTitle]').fill('獨立櫃檯抬頭');
- await form.getByRole('button',{name:'儲存櫃檯頁面抬頭'}).click();
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
  await expect(page.locator('[role=status]')).toContainText('已儲存');
  const writes=await page.evaluate(()=>window.frontdeskPolicyWrites);
  expect(writes).toHaveLength(1);
  expect(writes[0].action).toBe('platform.frontdesk.preferences.save');
  expect(writes[0].body.preferences).toEqual({pageTitle:'獨立櫃檯抬頭'});
  expect(Object.hasOwn(writes[0].body,'channelAccessToken')).toBe(false);
+ await form.locator('[name=startStep]').fill('7');
+ await form.locator('[name=durationMin]').fill('30');
+ await form.locator('[name=durationMax]').fill('29');
+ await form.locator('[name=durationStep]').fill('2');
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
+ await expect(page.locator('[role=status]')).toContainText('最長服務時長不得短於最短服務時長');
+ expect(await page.evaluate(()=>window.frontdeskPolicyWrites.length)).toBe(1);
+ await form.locator('[name=durationMax]').fill('90');
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
+ await expect(page.locator('[role=status]')).toContainText('已儲存');
+ expect((await page.evaluate(()=>window.frontdeskPolicyWrites))[1].body.preferences).toEqual({
+  pageTitle:'獨立櫃檯抬頭',conflictCadence:{startStep:7,durationMin:30,durationMax:90,durationStep:2}
+ });
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
@@ -990,6 +1015,7 @@ test('FRONTDESK_ADMIN_REJECTION_LINE_DEEPLINK — automatic scoped before/after 
 test('FRONTDESK_REJECTION_SETTINGS_LEGACY — no editor on older server contracts', async({page})=>{
  await page.goto(base+'/frontdesk/');
  await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',
@@ -1018,6 +1044,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_SETTINGS_EDITOR_'+width+
   '<link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css">'+
   '<main id="root" class="frontdesk-shell frontdesk-settings-standalone"></main>');
  await page.evaluate(()=>{document.documentElement.dataset.frontdeskPage='true';});
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   window.rejectionWrites=[];
@@ -1182,6 +1209,7 @@ for (const width of [390,1280]) {
 test('AC-FD-NOTIFY browser: merchant grants per-person self-service without changing review permission',async({page})=>{
  await page.goto(base+'/frontdesk/');
  await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   const people=[{id:'a',displayName:'櫃檯 A',status:'approved',permissionMode:'notify_only',version:1,allowNotificationToggle:false,receiveNotifications:true}];
@@ -1211,6 +1239,7 @@ for(const width of [390,1280])test('AC-FD-BATCH browser: staff-only tab retains 
  await page.setViewportSize({width,height:880});
  await page.goto(base+'/frontdesk/');
  await page.setContent('<link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   const people=[
@@ -1271,7 +1300,8 @@ test.describe('frontdesk staff metrics touch',()=>{
   await page.goto(base+'/frontdesk/');
   await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css"><main id="root"></main>');
   await page.evaluate(()=>{document.documentElement.dataset.frontdeskPage='true';document.documentElement.dataset.theme='dark';});
-  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+  await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
   await page.evaluate(()=>window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',
    request:async()=>({version:1,frontdesk:{enabled:true},staff:[]})}));
   await page.locator('summary').click();
@@ -1307,6 +1337,7 @@ for (const width of [390, 1280]) test('FRONTDESK_STAFF_NOTICE_UI_'+width+' — s
  await page.goto(base+'/frontdesk/');
  await page.setContent('<link rel="stylesheet" href="'+base+'/theme.css"><link rel="stylesheet" href="'+base+'/frontdesk/styles.css"><link rel="stylesheet" href="'+base+'/admin/frontdesk-settings/frontdesk-settings-page.css"><main id="root"></main>');
  await page.evaluate(()=>{document.documentElement.dataset.frontdeskPage='true';document.documentElement.dataset.theme='dark';});
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>{
   const staff=[
@@ -1370,6 +1401,7 @@ for (const width of [390, 1280]) test('FRONTDESK_STAFF_NOTICE_UI_'+width+' — s
 test('FRONTDESK_STAFF_NOTICE_DISABLED — configured off overrides stored notification preference',async({page})=>{
  await page.goto(base+'/frontdesk/');
  await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
  await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
  await page.evaluate(()=>window.FrontdeskSettings.mount({
   root:document.getElementById('root'),business:'shop-a',

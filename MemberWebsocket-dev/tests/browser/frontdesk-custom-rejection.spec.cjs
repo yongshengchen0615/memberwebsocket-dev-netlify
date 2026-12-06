@@ -9,6 +9,7 @@ test.beforeAll(async()=>{
    return res.end(JSON.stringify({supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));
   }
   const files={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js',
+   '/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js',
    '/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js',
    '/frontdesk/styles.css':'frontdesk/styles.css',
    '/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css',

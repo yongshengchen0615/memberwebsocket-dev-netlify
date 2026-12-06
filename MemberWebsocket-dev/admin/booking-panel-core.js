@@ -3081,7 +3081,8 @@
       || Math.round((Date.parse(booking.endAt) - Date.parse(booking.startAt)) / 60000);
     const minutes = value => /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(String(value))
       ? Number(value.slice(0,2))*60 + Number(value.slice(3,5)) : null;
-    const clock = value => String(Math.floor(value/60)).padStart(2,'0') + ':' + String(value%60).padStart(2,'0');
+    const cadenceApi = window.FrontdeskConflictCadence;
+    const cadence = cadenceApi.effective(state.booking.frontdeskConflictPolicy);
     const businessDay = Date.parse(date+'T00:00:00Z');
     const startDay = Date.parse(String(booking.startAt || '').slice(0,10)+'T00:00:00Z');
     const offset = Number.isFinite(businessDay) && Number.isFinite(startDay)
@@ -3143,8 +3144,8 @@
       <section data-rejection-phone hidden>
         <h4>登記電話／現場預約</h4>
         <p class="booking-admin-time">預約日期沿用原訂單（${escapeHtml(date || '—')}）。請選擇實際衝突的預約時間及服務總時長。預約相接也算衝突；開始時間可選原預約結束時間。</p>
-        <label>衝突預約時間（每 10 分鐘）<select data-rejection-time aria-label="衝突預約時間"></select></label>
-        <label>衝突預約總時長（每 10 分鐘）<select data-rejection-duration aria-label="衝突預約總時長"></select></label>
+        <label>衝突預約時間（每 ${cadence.startStep} 分鐘）<select data-rejection-time aria-label="衝突預約時間"></select></label>
+        <label>衝突預約總時長（每次加 ${cadence.durationStep} 分鐘）<select data-rejection-duration aria-label="衝突預約總時長"></select></label>
       </section>
       <div data-modal-message class="form-message hidden" role="alert" aria-live="polite"></div>
       <div class="booking-admin-modal-actions">
@@ -3165,13 +3166,10 @@
     const duration = form.querySelector('[data-rejection-duration]');
     const feedback = form.querySelector('[data-modal-message]');
     const submit = form.querySelector('[data-submit]');
-    if(originalStart!==null&&originalEnd!==null&&originalEnd>=originalStart){
-      for(let value=Math.ceil(originalStart/10)*10;value<=originalEnd;value+=10){
-        const option=clock(value%1440);
-        time.add(new Option(option,option));
-      }
+    for(const option of cadenceApi.starts(originalStart,originalEnd,cadence)){
+      time.add(new Option(option,option));
     }
-    for(let value=10;value<=1430;value+=10){
+    for(const value of cadenceApi.durations(cadence)){
       duration.add(new Option(value+' 分鐘',String(value)));
     }
     time.value=time.options[0]?.value||'';

@@ -32,6 +32,7 @@ async function install(h){
   '20261122150000_frontdesk_overlap_guard.sql',
   '20261122160000_admin_walkin_conflict_reject.sql',
   '20261122163500_walkin_original_window_inclusive.sql',
+  '20261122170000_admin_walkin_duration_bundle_provenance.sql',
   '20261122183000_admin_rejection_frontdesk_line_scope.sql',
   '20261124120000_frontdesk_configurable_rejection.sql',
   '20261124134500_frontdesk_vacation_technicians.sql',
@@ -199,6 +200,55 @@ test('shared switched store: validated consent, own pending queue, independently
   const labelMigration=sql('20261205162200_shared_frontdesk_display_name.sql');
   await h.db.exec(labelMigration.slice(labelMigration.indexOf('CREATE FUNCTION platform_private.source_frontdesk_shop_label('),labelMigration.indexOf('DO $patch$')));
   await h.db.exec(sql('20261205162300_shared_frontdesk_label_workspace.sql'));
+  await h.db.exec(sql('20261205162400_frontdesk_conflict_cadence.sql'));
+  const policy={startStep:7,durationMin:30,durationMax:89,durationStep:2};
+  const settings=(p_action,p_body={},error,actor=ownerB)=>rpc('platform_frontdesk_admin',{
+   p_tenant_id:b.id,p_actor:actor,p_issued_at:iat(),p_action,p_body
+  },error);
+  const version=(await settings('get')).version;
+  const prefs={pageTitle:'測試櫃檯',conflictCadence:policy};
+  const request=preferences=>({requestId:crypto.randomUUID(),expectedVersion:version,payloadHash:'c'.repeat(64),preferences});
+  await settings('preferences.save',request(prefs),'BUSINESS_FORBIDDEN|PLATFORM',sourceStaff);
+  await settings('preferences.save',request({...prefs,conflictCadence:{...policy,durationStep:0}}),'PLATFORM_INVALID_INPUT');
+  const saved=await settings('preferences.save',request(prefs));
+  assert.deepEqual(saved.frontdesk.conflictCadence,policy);
+  await settings('preferences.save',request({...prefs,conflictCadence:{...policy,durationStep:3}}),'PLATFORM_CONFLICT');
+  const titleOnly=await settings('preferences.save',{...request({pageTitle:'調整抬頭'}),expectedVersion:saved.version});
+  assert.deepEqual(titleOnly.frontdesk.conflictCadence,policy,'title-only update keeps the saved cadence');
+  const hard=await h.db.query(`select
+   platform_private.frontdesk_conflict_cadence_allows($1,791,32) as accepted,
+   platform_private.frontdesk_conflict_cadence_allows($1,790,32) as wrong_clock,
+   platform_private.frontdesk_conflict_cadence_allows($1,791,89) as off_grid_max,
+   platform_private.frontdesk_conflict_within_hours('2027-01-01','2027-01-02 00:07',32,
+    '{"work_start_time":"20:00","work_end_time":"00:30","max_end_overrun_minutes":10}') as overnight,
+   platform_private.frontdesk_conflict_within_hours('2027-01-01','2027-01-02 00:07',34,
+    '{"work_start_time":"20:00","work_end_time":"00:30","max_end_overrun_minutes":10}') as past_cap`,[policy]);
+  assert.deepEqual(hard.rows[0],{accepted:true,wrong_clock:false,off_grid_max:false,overnight:true,past_cap:false});
+  const candidate=await booking(b,plus(16),'13:00','13:30');
+  const targetBody={...body(candidate,'rejected'),rejectionReason:'unrecorded_phone_booking',
+   phoneRequestId:'PHONE-'+crypto.randomUUID(),startTime:'13:11',totalDurationMinutes:32};
+  await adopted('booking.reject_phone',{...targetBody,startTime:'13:10'},'FRONTDESK_CONFLICT_POLICY');
+  await adopted('booking.reject_phone',{...targetBody,totalDurationMinutes:89},'FRONTDESK_CONFLICT_POLICY');
+  assert.equal((await toTenant(b,'select status from SHOP.bookings where id=$1',[candidate.id])).rows[0].status,'pending');
+  const created=await adopted('booking.reject_phone',targetBody);
+  assert.equal(created.phoneBookingStatus,'confirmed');
+  assert.deepEqual((await toTenant(b,"select start_time::text as start,total_duration_minutes as duration from SHOP.bookings where id=$1",[created.phoneBookingId])).rows[0],{start:'13:11:00',duration:32});
+  await settings('preferences.save',{...request({...prefs,conflictCadence:{...policy,durationStep:3}}),expectedVersion:titleOnly.version});
+  assert.equal((await adopted('booking.reject_phone',targetBody)).phoneBookingId,created.phoneBookingId,'exact replay survives a policy change');
+  const managerCandidate=await booking(b,plus(17),'13:00','13:30');
+  const managerBody={...body(managerCandidate,'rejected'),rejectionReason:'unrecorded_phone_booking',
+   startTime:'13:11',totalDurationMinutes:33};
+  managerBody.phoneRequestId='PHONE-'+managerBody.requestId;
+  await toTenant(b,"insert into SHOP.admins(line_user_id,display_name,role,status) values($1,'商家所有人','admin','active') on conflict(line_user_id) do nothing",[ownerB]);
+  const manager=(p_body,error)=>rpc('platform_admin_reject_walkin',{
+   p_tenant_id:b.id,p_actor:ownerB,p_issued_at:iat(),p_body
+  },error);
+  await manager({...managerBody,totalDurationMinutes:32},'FRONTDESK_CONFLICT_POLICY');
+  const managerCreated=await manager(managerBody);
+  assert.equal(managerCreated.phoneBookingStatus,'confirmed');
+  assert.equal((await manager(managerBody)).phoneBookingId,managerCreated.phoneBookingId);
+
+
   assert.equal((await adopted('booking.technicians')).storeName,b.name,'legacy choices still show the official name');
   await h.db.query('update platform_private.merchant_frontdesk_shared_choices set display_name=$2 where tenant_id=$1',[b.id,'共用櫃檯 B 分店']);
   const stores=await rpc('platform_merchant_source_frontdesk_stores',{
@@ -273,5 +323,7 @@ test('shared switched store: validated consent, own pending queue, independently
   await consent(a,owner,true);
   await call(a,'booking.reject_phone',pair,'SHARED_FRONTDESK_AUTH_INVALID',prior);
   assert.equal((await toTenant(b,'select status from SHOP.bookings where id=$1',[foreign.id])).rows[0].status,'pending');
+  const ordinary=await booking(b,plus(18),'13:00','13:30');
+  await assert.rejects(toTenant(b,"update SHOP.bookings set start_time='13:11',end_time='13:41' where id=$1",[ordinary.id]),/bookings_start_boundary_check/);
  }finally{await h.db.close();}
 });

@@ -127,6 +127,7 @@ test('merchant notification selector hides and never submits a Token in default 
   notificationSource:{mode:'custom',enabled:true,defaultAvailable:true,defaultOaId:'@'+preset},staff:[]};
  try{
   w.confirm=()=>true;
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-conflict-cadence.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
   w.FrontdeskSettings.mount({root,business:'desk-default-a',request:async(action,body)=>{
    if(action==='platform.frontdesk.get')return config;
@@ -276,6 +277,7 @@ test('borrowed selector submits only offered source ID and preserves own Login f
    offeredShares:[{sourceTenantId:sourceId,sourceName:'已授權來源商家',oaId:'@source'}]},staff:[]};
  try{
   w.confirm=()=>true;
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-conflict-cadence.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(__dirname,'../../admin/frontdesk-settings.js'),'utf8'));
   w.FrontdeskSettings.mount({root,business:'receiver-desk-oa',request:async(action,body)=>{
    if(action==='platform.frontdesk.get')return config;

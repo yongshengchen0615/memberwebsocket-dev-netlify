@@ -66,18 +66,18 @@ test('AC-WALKIN-WINDOW-001..006: both UIs use inclusive original window and SQL 
  const edge=read('supabase/functions/_shared/frontdesk-handler.mjs');
  const manager=read('supabase/functions/_shared/frontdesk-admin.mjs');
  const settings=read('admin/frontdesk-settings.js');
- assert.match(frontdesk,/Math\.ceil\(originalStartMin\/10\)\*10;m<=originalEndMin;m\+=10/);
- assert.match(admin,/Math\.ceil\(originalStart\/10\)\*10;value<=originalEnd;value\+=10/);
+ assert.match(frontdesk,/cadenceApi\.starts\(originalStartMin,originalEndMin,cadence\)/);
+ assert.match(admin,/cadenceApi\.starts\(originalStart,originalEnd,cadence\)/);
  assert.match(frontdesk,/candidateStart>=originalStartMin&&candidateStart<=originalEndMin/);
  assert.match(admin,/candidate >= originalStart && candidate <= originalEnd/);
- assert.match(frontdesk,/for\(let m=10;m<=1430;m\+=10\)/);
- assert.match(admin,/for\(let value=10;value<=1430;value\+=10\)/);
+ assert.match(frontdesk,/cadenceApi\.durations\(cadence\)/);
+ assert.match(admin,/cadenceApi\.durations\(cadence\)/);
  for(const key of ['conflictStartMin','conflictStartMax','conflictDurationMin','conflictDurationMax']){
   assert.ok(!frontdesk.includes('frontdeskPolicy.'+key),'frontdesk cannot use configured '+key);
   assert.ok(!admin.includes('bound(\''+key),'admin cannot use configured '+key);
   assert.ok(!settings.includes("dropdown('"+key),'merchant settings cannot expose '+key);
  }
- assert.match(settings,/preferences: \{ pageTitle: pageTitle\.input\.value\.trim\(\) \}/);
+ assert.match(settings,/preferences: \{ pageTitle: pageTitle\.input\.value\.trim\(\), \.\.\.\(changed \? \{ conflictCadence \} : \{\}\) \}/);
  assert.match(manager,/input\.preferences=\{pageTitle:title\.trim\(\)\}/);
  assert.match(edge,/FRONTDESK_NOT_OVERLAPPING/);
  assert.match(migration,/v_old_bounds/);

@@ -73,7 +73,7 @@ test('AC-FR-005: phone requests are tenant-scoped, pending, slot-blocking and au
  assert.match(ui,/登記電話／現場預約/);
  assert.match(ui,/原預約已拒絕，電話／現場預約已登記並直接確認/);
  assert.match(ui,/openRejectionDialog/);
- assert.match(ui,/衝突預約總時長（每 10 分鐘）/);
+ assert.match(ui,/cadenceApi\.durations\(cadence\)/);
  assert.doesNotMatch(ui,/frontdesk-phone-service-option/);
  assert.match(ui,/frontdeskLockPrevious/);
  assert.match(migration,/admin_create_phone_booking_request/);

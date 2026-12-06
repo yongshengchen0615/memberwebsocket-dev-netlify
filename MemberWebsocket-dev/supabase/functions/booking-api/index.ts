@@ -110,8 +110,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["ADMIN_REQUIRED",403,"ADMIN_REQUIRED","目前沒有管理員權限。"],
     ["PHONE_BOOKING_CONFLICT",409,"PHONE_BOOKING_CONFLICT","此時段已有預約，請先取消原預約，或選擇其他時段。"],
     ["ADMIN_WALKIN_NOT_OVERLAPPING",400,"ADMIN_WALKIN_NOT_OVERLAPPING","現場預約開始時間必須位於原預約區間內（含結束時間）。"],
-    ["ADMIN_WALKIN_POLICY",400,"ADMIN_WALKIN_POLICY","請選擇每 10 分鐘的預約時間及總時長。"],
-    ["FRONTDESK_CONFLICT_POLICY",400,"ADMIN_WALKIN_POLICY","衝突預約時間或總時長不符合 10 分鐘刻度。"],
+    ["ADMIN_WALKIN_POLICY",400,"ADMIN_WALKIN_POLICY","衝突預約時間或總時長不符合櫃檯設定，請重新整理後再選擇。"],
+    ["FRONTDESK_CONFLICT_POLICY",400,"ADMIN_WALKIN_POLICY","衝突預約時間或總時長不符合櫃檯設定，請重新整理後再選擇。"],
     ["ADMIN_WALKIN_REQUEST_CONFLICT",409,"ADMIN_WALKIN_REQUEST_CONFLICT","操作內容已變更，請重新開啟拒絕預約視窗。"],
     ["ADMIN_VACATION_REQUEST_CONFLICT",409,"ADMIN_VACATION_REQUEST_CONFLICT","相同操作編號的休假技師選擇已變更，請重新開啟拒絕視窗。"],
     ["VACATION_TECHNICIANS_REQUIRED",400,"VACATION_TECHNICIANS_REQUIRED","請至少勾選一位休假技師。"],
@@ -1372,9 +1372,8 @@ async function adminRejectWalkin(supabase: SupabaseClient, identity: Identity, b
     throw new ApiError(400,"BOOKING_REJECTION_REASON_REQUIRED","請選擇有效的拒絕預約原因。");
   }
   if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime)
-    || Number(startTime.slice(3,5))%10!==0
-    || !Number.isInteger(duration) || duration<10 || duration>1430 || duration%10!==0) {
-    throw new ApiError(400,"ADMIN_WALKIN_POLICY","請選擇每 10 分鐘的預約時間與服務總時長。");
+    || !Number.isInteger(duration) || duration<1 || duration>1439) {
+    throw new ApiError(400,"ADMIN_WALKIN_POLICY","請選擇有效的衝突預約時間與服務總時長。");
   }
   const result = await supabase.rpc("platform_admin_reject_walkin",{
     p_actor:identity.lineUserId,
@@ -1545,6 +1544,9 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
     const data=await adminBootstrap(supabase,body);
     if(businessContext()) data.noShowRisk=await bookingRisk(supabase,identity,"admin.booking.risk.get",{});
     data.rejectionSettings = adminRejectionSettings();
+    data.frontdeskConflictPolicy = {
+      conflictCadence: businessContext()?.module_line?.booking?.frontdesk?.conflictCadence ?? null,
+    };
     return data;
   }
   if (action === "admin.booking.phone.slots") return await adminPhoneSlots(supabase, body);

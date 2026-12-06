@@ -27,6 +27,7 @@ test.beforeAll(async () => {
     '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
+    '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
     '/frontdesk-technician-tabs.css':['frontdesk-technician-tabs.css','text/css'],
     '/theme.js': ['theme.js', 'application/javascript'],
@@ -53,7 +54,7 @@ async function setup(page, options = {}) {
   const fixture = {
     requests: [], staff: Object.hasOwn(options,'staff') ? options.staff : { status: 'approved', displayName: '測試人員' },
     stores: structuredClone(stores), bookings: { 'shop-a': [booking(bookingA, '甲客戶')], 'shop-b': [booking(bookingB, '乙客戶')] },
-    history: {}, policies: {}, hold: null, error: null, enabled: true, notificationResults: {}, bookingPages: {},
+    history: {}, policies: {}, cadences: {}, hold: null, error: null, enabled: true, notificationResults: {}, bookingPages: {},
   };
   await page.setViewportSize({ width: options.width || 390, height: 844 });
   await page.route('https://static.line-scdn.net/**', route => route.fulfill({ body: '' }));
@@ -111,6 +112,7 @@ async function setup(page, options = {}) {
       return ok({
         bookings: page?.bookings || fixture.bookings[input.business], nextCursor: page?.nextCursor || null,
         rejectionSettings: fixture.policies[input.business] || {},
+        conflictCadence: fixture.cadences[input.business] || null,
       });
     }
     if (input.action==='shared-frontdesk.booking.edit.options') return ok(fixture.editOptions);
@@ -222,6 +224,7 @@ test('AC-SHARED-STAFF-004: tenant policy requires real booked vacation technicia
       totalDurationMinutes:40, vacationTechnicians:[{id:vacationTech,name:'休假的乙技師'}],
     }),
   ];
+  fixture.cadences['shop-b'] = { startStep:10,durationMin:30,durationMax:90,durationStep:2 };
   fixture.policies['shop-b'] = { reasons: [{ id:'technician_leave',label:'不可用的一般預約理由' }],
     modification:{reasons:[
       { id: conflictId, label: '現場衝突及技師休假', enabled:true, hasVacationTechnicians:true, requiresConflictTime:true },
@@ -244,7 +247,10 @@ test('AC-SHARED-STAFF-004: tenant policy requires real booked vacation technicia
     '請選擇開始時間','隔日 00:10','隔日 00:20','隔日 00:30','隔日 00:40','隔日 00:50',
   ]);
   await dialog.getByRole('combobox',{name:'衝突預約時間',exact:true}).selectOption('00:50');
-  await dialog.getByRole('combobox',{name:'衝突預約總時長',exact:true}).selectOption('30');
+  const duration=dialog.getByRole('combobox',{name:'衝突預約總時長',exact:true});
+  await expect(duration.locator('option')).toHaveCount(32);
+  await expect(duration.locator('option[value="31"]')).toHaveCount(0);
+  await duration.selectOption('32');
   await expect(submit).toBeDisabled();
   await dialog.getByRole('checkbox',{name:'休假的乙技師'}).check();
   await submit.click();
@@ -253,7 +259,7 @@ test('AC-SHARED-STAFF-004: tenant policy requires real booked vacation technicia
   expect(request).toEqual({ action: 'shared-frontdesk.booking.reject-phone', idToken:token, business:'shop-b',
     bookingId:bookingB,status:'rejected',expectedUpdatedAt:'2026-12-04T09:00:00+08:00',requestId:expect.any(String),
     rejectionReason:conflictId,vacationTechnicianIds:[vacationTech],phoneRequestId:expect.stringMatching(/^PHONE-[a-f0-9-]{36}$/),
-    startTime:'00:50',totalDurationMinutes:30 });
+    startTime:'00:50',totalDurationMinutes:32 });
 });
 
 test('AC-SHARED-STAFF-005: forged merchant link never fetches queue; stale external login requires a one-use callback', async ({ page }) => {

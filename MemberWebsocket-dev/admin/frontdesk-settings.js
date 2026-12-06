@@ -519,17 +519,38 @@
         content.append(shareForm);
       }
 
-      // The conflict start window is derived from each original booking; only
-      // the staff-facing page title remains a merchant preference.
+      // Start and duration use separate grids; the start window remains
+      // anchored to the original booking and cannot be configured here.
+      const cadenceApi = window.FrontdeskConflictCadence;
+      const currentCadence = cadenceApi.effective(cfg);
       const preferences = node('form', '', 'frontdesk-preferences-form frontdesk-setup-card');
-      const preferenceTitle = node('h3', '3. 櫃檯頁面抬頭');
-      const preferenceHint = node('p', '衝突預約開始時間由原預約區間自動產生，每 10 分鐘一格，包含結束時間；不需另外設定上下限。');
+      const preferenceTitle = node('h3', '3. 櫃檯頁面抬頭與衝突預約');
       const pageTitle = field('pageTitle', '櫃檯頁面抬頭', '留空則顯示商家名稱＋「櫃檯」，不改動管理端抬頭。', cfg.pageTitle || '', false);
       pageTitle.input.maxLength = 60;
       pageTitle.input.placeholder = '例如：門市預約櫃檯';
-      const savePreferences = node('button', '儲存櫃檯頁面抬頭', 'button button-outline frontdesk-primary');
+      const cadenceGroup = node('fieldset', '', 'frontdesk-setup-card');
+      cadenceGroup.append(node('legend', '衝突預約時間'),
+        node('p', '只影響拒絕原預約並登記衝突預約。開始時間仍須在原預約範圍內；原結束時間若落在刻度上也可選。'),
+        node('p', '例如服務時長設為 30～90 分鐘、每次加 2 分鐘，櫃檯可選 30、32、34 分鐘，直到 90 分鐘。'));
+      const cadenceInputs = {};
+      for (const [key, label, maximum] of [
+        ['startStep', '開始時間間隔（分鐘）', 120],
+        ['durationMin', '最短服務時長（分鐘）', 1439],
+        ['durationMax', '最長服務時長（分鐘）', 1439],
+        ['durationStep', '服務時長每次增加（分鐘）', 1439]
+      ]) {
+        const input = field(key, label, '', String(currentCadence[key]), true);
+        input.input.type = 'number';
+        input.input.min = '1';
+        input.input.max = String(maximum);
+        input.input.step = '1';
+        input.input.inputMode = 'numeric';
+        cadenceInputs[key] = input.input;
+        cadenceGroup.append(input.wrap);
+      }
+      const savePreferences = node('button', '儲存櫃檯抬頭與衝突時間', 'button button-outline frontdesk-primary');
       savePreferences.type = 'submit';
-      preferences.append(preferenceTitle, preferenceHint, pageTitle.wrap, savePreferences);
+      preferences.append(preferenceTitle, pageTitle.wrap, cadenceGroup, savePreferences);
       preferences.addEventListener('input', markDirty);
       preferences.addEventListener('submit', event => {
         event.preventDefault();
@@ -538,9 +559,17 @@
           return;
         }
         if (!preferences.reportValidity()) return;
+        const conflictCadence = Object.fromEntries(Object.entries(cadenceInputs)
+          .map(([key, input]) => [key, input.valueAsNumber]));
+        if (!cadenceApi.valid(conflictCadence)) {
+          status.textContent = '最長服務時長不得短於最短服務時長，請檢查衝突預約設定。';
+          cadenceInputs.durationMax.focus();
+          return;
+        }
+        const changed = Object.keys(conflictCadence).some(key => conflictCadence[key] !== currentCadence[key]);
         void save('platform.frontdesk.preferences.save', {
           expectedVersion: data.version,
-          preferences: { pageTitle: pageTitle.input.value.trim() }
+          preferences: { pageTitle: pageTitle.input.value.trim(), ...(changed ? { conflictCadence } : {}) }
         }, savePreferences);
       });
       content.append(preferences);
