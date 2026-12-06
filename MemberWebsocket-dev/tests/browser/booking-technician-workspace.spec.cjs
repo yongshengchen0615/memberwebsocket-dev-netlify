@@ -390,3 +390,58 @@ test('snapshot settings and review appear only if there is a booking benefit gra
     await expect(settings).toBeHidden();
   }
 });
+
+test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month horizon, and a shift quota',async({page},info)=>{
+ await page.setViewportSize({width:390,height:844});
+ const run=String(info.testId),calls=[];
+ let data={version:0,canSave:true,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:[]}};
+ await page.route('https://**',r=>r.abort());
+ await page.route(host.base+'/fixture.js',async route=>{
+  const response=await route.fetch();
+  const body=(await response.text()).replace("const config={supabaseUrl:","const config={business:'shop-a',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabaseUrl:");
+  await route.fulfill({response,body});
+ });
+ await page.route(host.base+'/functions/v1/platform-api',async route=>{
+  const p=route.request().postDataJSON();
+  expect(p.business).toBe('shop-a');expect(p.idToken).toBe('local-fixture');
+  if(p.action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:[]}}});
+  if(!p.action.startsWith('platform.technician.leave-policy.'))throw Error('unexpected '+p.action);
+  calls.push(p);
+  if(p.action.endsWith('.save')){expect(p.version).toBe(data.version);data={version:data.version+1,canSave:true,policy:p.policy};}
+  await route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(host.base+'/admin/?run='+run);
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'shop-a',name:'QA 商家'},features:{booking:true}}));
+ await page.locator('#adminView > .surface-nav > #technicianTab').click();
+ const panel=page.locator('[data-technician-leave-policy]');
+ await expect(panel).toBeVisible();
+ expect(calls).toHaveLength(0); // closed panel adds no initial requests
+ await panel.locator('summary').click();
+ await expect(panel.getByLabel('啟用技師排休限制')).toBeVisible();
+ await panel.getByLabel('啟用技師排休限制').check();
+ await panel.getByLabel('只在下列開放時段可排休').check();
+ for(const day of ['2027-01-03','2027-01-12']){
+  await panel.getByRole('button',{name:'新增排休開放時段'}).click();
+  await panel.getByLabel('開放開始',{exact:true}).last().fill(day+'T09:00');
+  await panel.getByLabel('開放截止',{exact:true}).last().fill(day+'T11:00');
+ }
+ await panel.getByLabel('最多可排幾個月').fill('2');
+ await panel.getByRole('button',{name:'新增時段人數限制'}).click();
+ await panel.getByLabel('日期（留空為每日）').fill('2027-02-03');
+ await panel.getByLabel('上班時段開始').fill('09:00');
+ await panel.getByLabel('上班時段結束').fill('12:00');
+ await panel.getByLabel('最多可休假人數').fill('3');
+ await panel.getByRole('button',{name:'儲存排休設定'}).click();
+ await expect(panel.getByRole('status')).toContainText('已儲存排休設定');
+ expect(calls).toHaveLength(2);
+ expect(calls[1]).toMatchObject({version:0,policy:{enabled:true,restrictWindows:true,maxMonths:2,
+  windows:['2027-01-03','2027-01-12'].map(day=>({opensAt:day+'T09:00',closesAt:day+'T11:00'})),
+  quotas:[{date:'2027-02-03',startTime:'09:00',endTime:'12:00',maxPeople:3}]}});
+ await panel.getByLabel('啟用技師排休限制').uncheck();
+ await panel.getByRole('button',{name:'儲存排休設定'}).click();
+ await expect.poll(()=>data.version).toBe(2);
+ expect(data.policy.enabled).toBe(false);
+ expect(data.policy.windows).toHaveLength(2);
+ expect(data.policy.quotas).toHaveLength(1);
+});

@@ -106,6 +106,7 @@ async function mockPortal(page, overrides = {}) {
       schedule: fixture.application?.linked ? fixture.schedule : null,
       vacations: fixture.application?.linked ? fixture.vacations : [],
       version: 'a'.repeat(64),
+      ...(fixture.leavePolicy?{leavePolicy:fixture.leavePolicy}:{})
     });
     if (input.action === 'technician.bootstrap') return reply(200, { ok: true, data: output() });
     if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
@@ -706,4 +707,32 @@ test('a settlement feature denial keeps the technician signed in and the booking
   await expect(agenda.getByText('陳先生')).toBeVisible();
   await expect(page.locator('#applicationBadge')).toHaveText('已核准');
   expect(fixture.requests.filter(x=>x.action==='technician.booking.complete')).toHaveLength(1);
+});
+
+test('AC-LEAVE-POLICY-002: closed leave window retains calendar viewing and rejects out-of-window edits',async({page})=>{
+ const f=await mockPortal(page,{width:320});
+ f.application={displayName:'測試技師',status:'approved',linked:true};
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const day=n=>new Date(Date.parse(today+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ f.vacations=[{id:'existing-outside',startDate:day(5),endDate:day(5),source:'technician',canRemove:true}];
+ f.leavePolicy={editingOpen:false,nextOpening:day(1)+'T09:00',latestDate:day(2)};
+ await page.goto(origin+'/technician/?business=shop-a');
+ await expect(page.locator('#vacationPolicyStatus')).toContainText('目前未開放排休');
+ await expect(page.locator('#vacationPolicyStatus')).toContainText('09:00（台灣時間）');
+ await expect(page.locator('#vacationNextMonth')).toBeEnabled();
+ await expect(page.locator('#saveVacation')).toBeDisabled();
+ await page.locator('#vacationNextMonth').click();
+ await expect(page.locator('#vacationPreviousMonth')).toBeEnabled();
+ await page.locator('#vacationPreviousMonth').click();
+ expect(f.requests.filter(x=>x.action==='technician.vacation.save')).toHaveLength(0);
+ f.leavePolicy={editingOpen:true,latestDate:day(2)};
+ await page.reload();
+ await expect(page.locator('#vacationPolicyStatus')).toContainText('可新增休假至 '+day(2));
+ await expect(page.locator('[data-vacation-date="'+day(0)+'"]')).toBeEnabled();
+ const distant=page.locator('[data-vacation-date="'+day(5)+'"]');
+ if(await distant.count()===0)await page.locator('#vacationNextMonth').click();
+ await expect(distant).toBeEnabled(); // An already saved day beyond the new horizon can be released.
+ const newDay=page.locator('[data-vacation-date="'+day(6)+'"]');
+ if(await newDay.count()===0)await page.locator('#vacationNextMonth').click();
+ await expect(newDay).toBeDisabled();
 });

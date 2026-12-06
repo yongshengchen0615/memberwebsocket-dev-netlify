@@ -163,6 +163,30 @@
         </form>
       </div>
 
+      <details class="booking-admin-resource-box" data-technician-leave-policy>
+        <summary><strong>技師排休限制</strong></summary>
+        <p>限制技師自行新增或取消休假。管理端仍可調整；既有休假與預約不會自動變更。</p>
+        <p data-leave-status role="status" aria-live="polite"></p>
+        <button type="button" class="button button-outline" data-leave-reload>重新載入排休設定</button>
+        <form data-leave-form class="booking-admin-form" hidden>
+          <fieldset data-leave-fields class="booking-admin-form">
+            <label><input type="checkbox" name="enabled"> 啟用技師排休限制</label>
+            <label><input type="checkbox" name="restrictWindows"> 只在下列開放時段可排休</label>
+            <p>開始與截止都以台灣時間為準。勾選但沒新增時段，則暫不開放。</p>
+            <div data-leave-windows></div>
+            <button type="button" class="button button-outline" data-leave-add-window>新增排休開放時段</button>
+            <label>最多可排幾個月
+              <input type="number" name="maxMonths" min="1" max="24" step="1" inputmode="numeric">
+            </label>
+            <p>從今天起算，留空不限月份。</p>
+            <strong>依上班時段限制休假人數</strong>
+            <p>只計入該時段原本上班的技師。日期留空則每天適用；未新增規則不限制人數。</p>
+            <div data-leave-quotas></div>
+            <button type="button" class="button button-outline" data-leave-add-quota>新增時段人數限制</button>
+            <button type="submit" class="button button-dark">儲存排休設定</button>
+          </fieldset>
+        </form>
+      </details>
       <div id="${ids.message}" class="form-message hidden" role="status" aria-live="polite"></div>
       <div class="booking-admin-resource-list-heading">
         <div><strong>技師清單</strong></div>
@@ -182,6 +206,7 @@
       </div>`;
 
     host.appendChild(section);
+    bindLeavePolicy(section.querySelector('[data-technician-leave-policy]'));
 
     if (!document.getElementById(ids.technicianModal)) {
       const modal = document.createElement('div');
@@ -322,6 +347,94 @@
     } catch (error) {
       showMessage(error?.message || '無法載入預約人數與技師設定。', 'error');
     }
+  }
+
+  function bindLeavePolicy(panel) {
+    const form=panel.querySelector('[data-leave-form]'),fields=panel.querySelector('[data-leave-fields]');
+    const status=panel.querySelector('[data-leave-status]'),retry=panel.querySelector('[data-leave-reload]');
+    const windows=panel.querySelector('[data-leave-windows]'),quotas=panel.querySelector('[data-leave-quotas]');
+    let loaded=null,busy=false;
+    const dirty=()=>{retry.textContent='放棄未儲存修改並重新載入';};
+    const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation});
+    const active=value=>panel.isConnected&&bookingGranted()&&value.business===scope().business&&value.generation===scope().generation;
+    const control=(parent,label,key,type,value,required)=>{
+      const wrap=document.createElement('label'),input=document.createElement('input');
+      wrap.textContent=label;input.type=type;input.dataset.key=key;input.value=value??'';input.required=required;
+      if(type==='number'){input.min='0';input.max='999';input.step='1';input.inputMode='numeric';}
+      wrap.append(input);parent.append(wrap);
+    };
+    function addRow(kind,value={}){
+      const target=kind==='window'?windows:quotas;
+      if(target.childElementCount>=32){status.textContent='每組設定最多 32 筆。';return;}
+      const row=document.createElement('div');row.className='booking-admin-form-grid';
+      if(kind==='window'){
+        control(row,'開放開始','opensAt','datetime-local',value.opensAt,true);
+        control(row,'開放截止','closesAt','datetime-local',value.closesAt,true);
+      }else{
+        control(row,'日期（留空為每日）','date','date',value.date,false);
+        control(row,'上班時段開始','startTime','time',value.startTime,true);
+        control(row,'上班時段結束','endTime','time',value.endTime,true);
+        control(row,'最多可休假人數','maxPeople','number',value.maxPeople,true);
+      }
+      const remove=document.createElement('button');
+      remove.type='button';remove.className='button button-outline';
+      remove.textContent=kind==='window'?'移除這個開放時段':'移除這個人數限制';
+      remove.addEventListener('click',()=>{row.remove();dirty();panel.querySelector(kind==='window'?'[data-leave-add-window]':'[data-leave-add-quota]').focus();});
+      row.append(remove);target.append(row);
+      return row;
+    }
+    function paint(result,value){
+      loaded={...value,version:result.version,canSave:result.canSave===true};
+      const p=result.policy;
+      form.elements.enabled.checked=p.enabled===true;
+      form.elements.restrictWindows.checked=p.restrictWindows===true;
+      form.elements.maxMonths.value=p.maxMonths??'';
+      windows.replaceChildren();quotas.replaceChildren();
+      for(const w of p.windows||[])addRow('window',w);
+      for(const q of p.quotas||[])addRow('quota',q);
+      retry.textContent='重新載入排休設定';form.hidden=false;
+    }
+    async function perform(write=false,policy){
+      if(busy)return;
+      const value=scope();
+      if(!value.business||!window.TechnicianPortalAdmin?.managerRequest){
+        status.textContent='目前無法確認商家，請重新載入。';return;
+      }
+      if(write&&(!loaded||!active(loaded)||!loaded.canSave)){
+        status.textContent='商家或授權已變更，請重新載入。';return;
+      }
+      busy=true;fields.disabled=true;retry.disabled=true;
+      status.textContent=write?'正在儲存排休設定…':'正在讀取排休設定…';
+      try{
+        const request=window.TechnicianPortalAdmin.managerRequest(value.business);
+        const data=await request('platform.technician.leave-policy.'+(write?'save':'get'),write?{policy,version:loaded.version}:{});
+        if(!active(value)){loaded=null;form.hidden=true;return;}
+        if(!data?.policy||!Number.isInteger(data.version))throw Error('未能確認排休設定，請重新載入。');
+        paint(data,value);
+        status.textContent=write?'已儲存排休設定。':(loaded.canSave?'':'你可以查看這組設定，但沒有修改權限。');
+      }catch(error){
+        if(active(value)){
+          status.textContent=error?.message||'無法取得或儲存排休設定。';
+          if(error?.code==='AUTH_REQUIRED'||error?.code==='BUSINESS_FORBIDDEN'){loaded=null;form.hidden=true;}
+        }else{loaded=null;form.hidden=true;}
+      }finally{busy=false;retry.disabled=false;fields.disabled=!loaded?.canSave;}
+    }
+    panel.addEventListener('toggle',()=>{if(panel.open&&(!loaded||!active(loaded)))void perform();});
+    retry.addEventListener('click',()=>{void perform();});
+    for(const kind of ['window','quota'])panel.querySelector('[data-leave-add-'+kind+']').addEventListener('click',()=>{
+      if(!loaded?.canSave||busy||!active(loaded))return;
+      addRow(kind)?.querySelector('input')?.focus();dirty();
+    });
+    form.addEventListener('input',dirty);
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      if(busy||!loaded?.canSave||!form.reportValidity())return;
+      const rows=parent=>[...parent.children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.dataset.key,input.value])));
+      const maxMonths=form.elements.maxMonths.value;
+      void perform(true,{enabled:form.elements.enabled.checked,restrictWindows:form.elements.restrictWindows.checked,
+       maxMonths:maxMonths===''?null:Number(maxMonths),windows:rows(windows),
+       quotas:rows(quotas).map(q=>({...q,date:q.date||null,maxPeople:Number(q.maxPeople)}))});
+    });
   }
 
   async function waitForToken() {

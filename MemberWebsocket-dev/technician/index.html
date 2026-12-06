@@ -12,7 +12,7 @@
  <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1-vacation-calendar-20261204-3&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&large-text=20261205-1&calendar-only=20261205-1&booking-workspace=20261205-2">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&calendar-only=20261205-1&booking-workspace=20261205-2" defer></script>
+ <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&calendar-only=20261205-1&booking-workspace=20261205-2&leave-policy=20261206-1" defer></script>
 </head>
 <body>
  <main class="technician-shell">
@@ -101,7 +101,8 @@
   <section id="vacationsPanel" class="portal-card" aria-labelledby="vacationsHeading" hidden>
    <h2 id="vacationsHeading">休假設定</h2>
    <p id="vacationHelp" class="help">點日期新增休假，或點已儲存的休假日期取消。可以跨月份調整，再一次按「儲存休假日」。有底線的是已儲存的休假。管理端設定與舊休假以不同底色標示，不能在這裡取消。休假不會自動取消已有的預約。</p>
-   <form id="vacationForm" aria-describedby="vacationHelp">
+   <p id="vacationPolicyStatus" class="help" role="status" hidden></p>
+   <form id="vacationForm" aria-describedby="vacationHelp vacationPolicyStatus">
     <div class="vacation-toolbar">
      <button id="vacationPreviousMonth" class="secondary" type="button" aria-label="上一個月">‹</button>
      <h3 id="vacationMonthLabel" aria-live="polite"></h3>

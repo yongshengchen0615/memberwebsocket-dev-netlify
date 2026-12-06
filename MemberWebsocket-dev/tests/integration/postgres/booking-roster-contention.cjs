@@ -104,3 +104,55 @@ test('PG17 concurrent technician completion revalidates assignment and settles a
   assert.equal((await db.query("select count(*)::int n from platform_private.audit_events where action='TECHNICIAN_BOOKING_COMPLETED'")).rows[0].n,1);
  } finally {await db.close();}
 });
+
+test('AC-LEAVE-POLICY-004: two physical technicians cannot exceed one on-shift leave place',async()=>{
+ const {db}=await database();
+ const secondTech='10000000-0000-4000-8000-000000000021';
+ try{
+  await db.exec(`
+   create schema platform_private; create schema ${s};
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,features jsonb,owner_line_user_id text);
+   create table platform_private.technician_schedules(tenant_id uuid,technician_id uuid,work_start_time time,work_end_time time,archived_at timestamptz);
+   create table platform_private.technician_vacations(tenant_id uuid,technician_id uuid,start_date date,end_date date,archived_at timestamptz);
+   create table ${s}.booking_settings(id int,work_start_time time,work_end_time time,technician_hours_enabled boolean);
+   create table ${s}.booking_technicians(id uuid,is_active boolean,removed_at timestamptz);
+   insert into platform_private.tenants values('${tenant}','${s}','{"booking":true}',null);
+   insert into ${s}.booking_technicians values('${staff}',true,null),('${secondTech}',true,null);
+   insert into ${s}.booking_settings values(1,'08:00','12:00',true);
+   insert into platform_private.technician_schedules values
+    ('${tenant}','${staff}','09:00','12:00',null),('${tenant}','${secondTech}','10:00','13:00',null);
+  `);
+  const sql=migration('20261205163000_technician_self_leave_policy.sql');
+  assert.ok(sql.includes('-- Fence all existing entry points'));
+  await db.exec(sql.slice(0,sql.indexOf('-- Fence all existing entry points')));
+  await db.query('insert into platform_private.technician_self_leave_policies values($1,1,$2)',[tenant,
+   {enabled:true,restrictWindows:false,windows:[],maxMonths:null,quotas:[{date:null,startTime:'10:00',endTime:'11:00',maxPeople:1}]}]);
+  await db.exec(`create function ${s}.save_fixture(p_tech uuid,p_day date) returns void language plpgsql as $fn$
+   declare t platform_private.tenants;
+   begin
+    select * into strict t from platform_private.tenants where id='${tenant}';
+    perform platform_private.technician_leave_policy_lock(t.id);
+    perform platform_private.technician_leave_policy_check(t,p_tech,p_day,p_day);
+    insert into platform_private.technician_vacations values(t.id,p_tech,p_day,p_day,null);
+   end $fn$;`);
+  const one=await db.connect(),two=await db.connect();
+  const date=(await db.query("select (timezone('Asia/Taipei',now())::date+7)::text d")).rows[0].d;
+  const twoPid=(await two.query('select pg_backend_pid() id')).rows[0].id;
+  await one.query('begin');
+  try{
+   await one.query(`select ${s}.save_fixture($1,$2)`,[staff,date]);
+   const competitor=assert.rejects(two.query(`select ${s}.save_fixture($1,$2)`,[secondTech,date]),/TECHNICIAN_LEAVE_QUOTA_EXCEEDED/);
+   competitor.catch(()=>{});
+   let blocked=false;
+   for(let i=0;i<100;i++){
+    const a=await db.query('select wait_event_type from pg_stat_activity where pid=$1',[twoPid]);
+    if(a.rows[0]?.wait_event_type==='Lock'){blocked=true;break;}
+   }
+   assert.equal(blocked,true,'second technician must wait on the merchant quota lock');
+   await one.query('commit');
+   await competitor;
+  }finally{await one.query('rollback');}
+  const onLeave=await db.query('select technician_id from platform_private.technician_vacations');
+  assert.deepEqual(onLeave.rows,[{technician_id:staff}]);
+ }finally{await db.close();}
+});
