@@ -1078,3 +1078,53 @@ Deno.test('frontdesk booking edit uses the same LINE title in all four channels'
    bookingName:'測試會員',changes:[{position:1,change:'removed',items:['原服務']}]}},send);
  assert(result.accepted&&captured.includes(title)&&captured.includes('已取消你的分配')&&captured.includes('原服務'),'affected technician receives its own role and item');
 });
+
+Deno.test('FD-EDIT-COMPARE: rich local and shared cards retain old and new details, recipient privacy and correct push time', () => {
+ const job = {
+  id:'11111111-1111-4111-8111-111111111111',event_key:'frontdesk-edit:14',
+  recipient:'U'+'a'.repeat(32),attempt_count:1,
+  message_text:[
+   '【櫃檯修改預約】','預約人：測試先生','電話：0912345678',
+   '【原預約】','日期：2099-01-02','時段：10:00','預約人數：2 位',
+   '第1位預約','性別：男性','預約項目：原服務','預約技師：甲',
+   '第2位預約','性別：女性','預約項目：被移除的服務','預約技師：乙',
+   '【修改後預約】','日期：2099-01-02','時段：11:30','預約人數：1 位',
+   '第1位預約','性別：男性','預約項目：新服務 ×2','預約技師：丙',
+  ].join('\n'),
+ };
+ const assertComparison = (message: ReturnType<typeof buildBookingFlexMessage>) => {
+  const body=JSON.stringify(message.contents.body);
+  assert(body.indexOf('原預約')<body.indexOf('被移除的服務')&&body.indexOf('被移除的服務')<body.indexOf('修改後預約'),'before and after sections are separate');
+  assert(body.includes('新服務 ×2')&&body.includes('測試先生')&&body.includes('預約技師：丙'),'new appointment is complete');
+  assert(message.altText.includes('11:30')&&!message.altText.includes('10:00'),'preview uses the new appointment time');
+  return body;
+ };
+ for (const channel of ['frontdesk','admin','member']) {
+  const body=assertComparison(buildBookingFlexMessage({...job,channel,redactFriendPhone:channel==='member'}));
+  assert(body.includes('0912345678')===(channel!=='member'),'delegated recipient phone remains redacted');
+  if(channel==='frontdesk'){
+   const restricted=buildBookingFlexMessage({...job,channel,message_text:job.message_text.replace('預約技師：丙','預約技師：現場安排女技師')});
+   assert(restricted.altText.includes('現場安排女技師')&&JSON.stringify(restricted.contents.body).includes('現場安排女技師'),'required on-site female assignment is retained in the new snapshot and preview');
+  }
+ }
+ const verified={business:'shop-a',liffId:'2010999999-desk',recipientId:job.recipient,bookingBusinessName:'測試店'};
+ const shared=sharedFrontdeskOperationsNotice(job,{...verified,reviewMessage:job.message_text,reviewTargetBusiness:'shop-b'});
+ assert(shared!==null,'authorized shared reviewer is present');
+ assert(assertComparison(buildBookingFlexMessage(shared!)).includes('測試店'),'keeps merchant identity');
+ const generic=sharedFrontdeskOperationsNotice(job,verified);
+ const body=JSON.stringify(buildBookingFlexMessage(generic!).contents.body);
+ assert(!body.includes('原服務')&&!body.includes('新服務')&&!body.includes('測試先生'),'generic shared OA does not acquire rich data');
+});
+
+Deno.test('FD-EDIT-COMPARE-TECH: technician sees only own before/after assignment and never phone', async () => {
+ let captured='';
+ const send:typeof fetch=async(_url,init)=>{captured=String(init?.body);return new Response(null,{status:200});};
+ const result=await deliverTechnicianBookingNotice('30000000-0000-4000-8000-000000000001',{
+  recipientId:'U'+'b'.repeat(32),token:'synthetic',
+  card:{kind:'frontdesk-edited',startAt:'2099-01-02 11:30',endAt:'2099-01-02 12:30',
+   bookingName:'測試會員',changes:[{position:1,change:'removed',items:['原服務']}],
+   before:[{position:1,startAt:'2099-01-02 10:00',items:['原服務']}],after:[]},
+ },send);
+ assert(result.accepted&&captured.includes('原預約')&&captured.includes('修改後預約'),'technician comparison shows two labelled sides');
+ assert(captured.includes('原服務')&&captured.includes('未分配給你')&&!captured.includes('電話'),'removed technician sees their original assignment, not a replacement or phone');
+});

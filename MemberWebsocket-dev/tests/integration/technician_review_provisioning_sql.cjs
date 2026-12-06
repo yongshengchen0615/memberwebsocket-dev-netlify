@@ -70,7 +70,7 @@ test('merchant can create and link a complete technician in one approval transac
    await executeMigration(h.db,file);
   const early=fs.readFileSync(path.join(migrations,'20261205155000_technician_early_booking.sql'),'utf8');
   await h.db.exec(early.slice(early.indexOf('alter table'),early.indexOf('create function')));
-  await executeMigration(h.db,'20261205163100_technician_availability_revision.sql');
+  await executeMigration(h.db,'20261205163200_technician_availability_revision.sql');
   await h.db.exec(`alter table ${t.runtime_schema}.booking_settings add column technician_hours_enabled boolean not null default true;
     update ${t.runtime_schema}.booking_settings set require_primary_technician=false,slot_interval_minutes=30`);
   const {leave_day:day,next_day:next}= (await h.db.query("select ((now() at time zone 'Asia/Taipei')::date+3)::text as leave_day,((now() at time zone 'Asia/Taipei')::date+4)::text as next_day")).rows[0];

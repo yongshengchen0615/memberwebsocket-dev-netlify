@@ -25,7 +25,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   // deployed schedule-column definition before applying the new trigger.
   const early=fs.readFileSync(path.join(migrations,'20261205155000_technician_early_booking.sql'),'utf8');
   await h.db.exec(early.slice(early.indexOf('alter table'),early.indexOf('create function')));
-  await executeMigration(h.db,'20261205163100_technician_availability_revision.sql');
+  await executeMigration(h.db,'20261205163200_technician_availability_revision.sql');
   const {id:tech}=(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values('手動新增') returning id`)).rows[0];
   const run=async(p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected,p_technician_id=tech)=>{
    const r=await h.rpc('platform_admin_technician_availability',{

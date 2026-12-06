@@ -50,12 +50,23 @@ export async function deliverTechnicianBookingNotice(jobId, current, send=fetch)
     lines.push(...people);
     if(card.kind==='frontdesk-edited'){
       const labels=new Map([['removed','已取消你的分配'],['assigned','新分配給你'],['changed','服務項目已更新']]);
+      const hasComparison=Array.isArray(card.before)&&Array.isArray(card.after);
       for(const change of (Array.isArray(card.changes)?card.changes:[]).slice(0,10)){
         const label=labels.get(change?.change);
         if(!label||!Number.isInteger(change.position)||change.position<1||change.position>10)continue;
         lines.push('第 '+change.position+' 位：'+label);
         const services=assignedItems(change.items);
-        if(services.length)lines.push('預約項目：',...services);
+        if(!hasComparison&&services.length)lines.push('預約項目：',...services);
+      }
+      if(hasComparison){
+        for(const [label,rows] of [['原預約',card.before],['修改後預約',card.after]]){
+          const scoped=rows.slice(0,10).flatMap(row=>{
+            if(!Number.isInteger(row?.position)||row.position<1||row.position>10||!time.test(row.startAt||''))return [];
+            const compact=Array.from(assignedItems(row.items).join('、')).slice(0,100).join('');
+            return [`第 ${row.position} 位 ${row.startAt}${compact?'｜'+compact:''}`];
+          });
+          lines.push(label+'：'+(scoped.length?scoped.join('；'):'未分配給你'));
+        }
       }
     }
     if (items.length) lines.push('預約項目：',...items);

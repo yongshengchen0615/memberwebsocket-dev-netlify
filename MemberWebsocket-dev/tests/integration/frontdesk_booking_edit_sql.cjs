@@ -70,7 +70,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await setMode('review');
   await sql("update SHOP.booking_settings set max_party_size=2,require_primary_technician=false,work_start_time='08:00',work_end_time='22:00'");
   const memberId=(await sql("insert into SHOP.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account) values($1,'FD-EDIT','ABCD123456','active','active',true) returning id",[member]))[0].id;
-  await sql('update SHOP.members set is_test_account=false where id=$1',[memberId]);
+  await sql("update SHOP.members set is_test_account=false,surname='測試',salutation='mr',phone='+12025550123' where id=$1",[memberId]);
   await sql("insert into SHOP.booking_service_types(name) values('FD')");
   const [oldService,newService]=(await sql("insert into SHOP.booking_services(title,duration_minutes,price_amount,service_type,created_by) values('Original',30,100,'FD',$1),('New',45,200,'FD',$1) returning id",[owner])).map(x=>x.id);
   const [a,b,c]=(await sql("insert into SHOP.booking_technicians(name) values('Tech A'),('Tech B'),('Tech C') returning id")).map(x=>x.id);
@@ -209,6 +209,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const sharedNotice=source('20261205161200_shared_frontdesk_review_notice_parity.sql');
   await h.db.exec(sharedNotice.slice(sharedNotice.indexOf('create function platform_private.shared_frontdesk_review_message')));
   await h.db.exec(source('20261205161300_frontdesk_same_day_group_edit.sql'));
+  await h.db.exec(source('20261205163150_frontdesk_edit_notice_comparison.sql'));
   const expand=await call('options',{bookingId:bid});
   assert.equal(expand.startTime,'10:00');
   assert.equal(expand.maxPartySize,2);
@@ -233,6 +234,9 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.equal(moved.booking.partySize,2);
   assert.equal(moved.booking.status,'confirmed');
   assert.deepEqual((await sql('select technician_id from SHOP.booking_participant_reservations where booking_id=$1 and is_active order by technician_id',[bid])).map(x=>x.technician_id).sort(),[b,c].sort());
+  const [originalNotice]=await sql(`select event_key,message_text from SHOP.notice_outbox
+   where booking_id=$1 and channel='admin' and event_key like 'frontdesk-edit:%'
+   order by created_at desc limit 1`,[bid]);
   const shrinkOptions=await call('options',{bookingId:bid});
   const shrunk=await call('save',{bookingId:bid,expectedUpdatedAt:shrinkOptions.updatedAt,requestId:crypto.randomUUID(),
     startTime:'15:00',participants:party.slice(0,1)});
@@ -243,8 +247,25 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    where booking_id=$1 and channel='member' and event_key like 'frontdesk-edit:%' order by created_at desc limit 1`,[bid]);
   assert.match(lastEdit.message_text,/時段：15:00/);
   assert.match(lastEdit.message_text,/預約人數：1 位/);
+  assert.match(lastEdit.message_text,/預約人：測試先生/);
+  assert.match(lastEdit.message_text,/電話：\+12025550123/);
+  assert.match(lastEdit.message_text,/【原預約】[\s\S]+時段：14:00[\s\S]+預約人數：2 位[\s\S]+預約技師：Tech B[\s\S]+【修改後預約】[\s\S]+時段：15:00[\s\S]+預約人數：1 位[\s\S]+預約項目：New ×2[\s\S]+預約技師：Tech C/);
+
+  const [priorForShared]=await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[s,bid,originalNotice.event_key]);
+  assert.equal(priorForShared.message,originalNotice.message_text,'authorized shared renderer reuses the prior exact event after another edit');
+  assert.match(priorForShared.message,/【修改後預約】[\s\S]+時段：14:00/);
+  assert.equal((await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[foreign.runtime_schema,bid,originalNotice.event_key]))[0].message,null,'no other merchant snapshot');
   const newestTechEdit=await techJobs();
   assert.ok(newestTechEdit.slice(-2).some(x=>x.recipient===tb),'the removed technician is included when party shrinks');
+  const removedAfterShrink=await readJob(newestTechEdit.filter(x=>x.recipient===tb).at(-1));
+  assert.deepEqual(removedAfterShrink.card.before.map(x=>x.items),[['Original']]);
+  assert.deepEqual(removedAfterShrink.card.after,[],'removed technician receives no retained coworker details');
+  const retainedAfterShrink=await readJob(newestTechEdit.filter(x=>x.recipient===tc).at(-1));
+  assert.deepEqual(retainedAfterShrink.card.before.map(x=>x.items),[['New ×2']]);
+  assert.deepEqual(retainedAfterShrink.card.after.map(x=>x.items),[['New ×2']]);
+  assert.match(retainedAfterShrink.card.before[0].startAt,/14:00$/);
+  assert.match(retainedAfterShrink.card.after[0].startAt,/15:00$/);
+
   // AC-DESK-PERSON-002: business SQL keeps stable retained participant rows,
   // snapshots, reservations and recipient differences when the middle is removed.
   await sql('update SHOP.booking_settings set max_party_size=3');
@@ -306,6 +327,25 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql(`select p.id,p.position,p.technician_id,r.technician_id assigned
    from SHOP.booking_participants p join SHOP.booking_participant_reservations r on r.participant_id=p.id
    where p.booking_id=$1 and r.is_active`,[assigned]),[{id:assignedRow.id,position:1,technician_id:null,assigned:c}]);
+  // A change from a named technician to on-site assignment must not apply
+  // the replacement service's restriction to the original booking.
+  await sql('update SHOP.booking_services set female_requires_female_technician=true where id=$1',[newService]);
+  const femaleBooking=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+9,'10:00',$3,'')).id id",
+   ['BOOK-FEMALE-COMPARE-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+  await sql("update SHOP.booking_participants set gender='female' where booking_id=$1",[femaleBooking]);
+  const femaleOptions=await call('options',{bookingId:femaleBooking});
+  await call('save',{bookingId:femaleBooking,expectedUpdatedAt:femaleOptions.updatedAt,requestId:crypto.randomUUID(),
+   startTime:'11:00',participants:[{position:1,technicianId:null,items:[{serviceId:newService,quantity:1}]}]});
+  const [femaleNotice]=await sql(`select event_key,message_text from SHOP.notice_outbox
+    where booking_id=$1 and channel='admin' and event_key like 'frontdesk-edit:%'`,[femaleBooking]);
+  const [beforeFemale,afterFemale]=femaleNotice.message_text.split('【修改後預約】');
+  assert.match(beforeFemale,/預約技師：Tech A/);
+  assert.doesNotMatch(beforeFemale,/現場安排女技師/);
+  assert.match(afterFemale,/性別：女性[\s\S]+預約項目：Published new name[\s\S]+預約技師：現場安排女技師/);
+  // Never re-evaluate the restriction at delivery time after the catalog changes.
+  await sql('update SHOP.booking_services set female_requires_female_technician=false where id=$1',[newService]);
+  const [persistedFemale]=await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[s,femaleBooking,femaleNotice.event_key]);
+  assert.equal(persistedFemale.message,femaleNotice.message_text);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
