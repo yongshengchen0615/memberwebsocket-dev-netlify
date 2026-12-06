@@ -65,7 +65,26 @@ test('merchant can create and link a complete technician in one approval transac
   const stored=(await h.db.query(`select id,name,gender,sort_order,allowed_service_ids from ${t.runtime_schema}.booking_technicians`)).rows;
   assert.deepEqual(stored,[{id:result.createdTechnicianId,name:'已建檔技師',gender:'female',sort_order:12,allowed_service_ids:[serviceId]}]);
   assert.equal((await self('bootstrap')).application.linked,true);
+  for(const file of ['20261204163000_technician_leave_calendar.sql','20261204204000_booking_roster_matching_primitives.sql',
+    '20261205145000_technician_admin_leave_lock.sql','20261205152800_member_show_manual_technicians.sql'])
+   await executeMigration(h.db,file);
+  const early=fs.readFileSync(path.join(migrations,'20261205155000_technician_early_booking.sql'),'utf8');
+  await h.db.exec(early.slice(early.indexOf('alter table'),early.indexOf('create function')));
+  await executeMigration(h.db,'20261205163200_technician_availability_revision.sql');
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_settings add column technician_hours_enabled boolean not null default true;
+    update ${t.runtime_schema}.booking_settings set require_primary_technician=false,slot_interval_minutes=30`);
+  const {leave_day:day,next_day:next}= (await h.db.query("select ((now() at time zone 'Asia/Taipei')::date+3)::text as leave_day,((now() at time zone 'Asia/Taipei')::date+4)::text as next_day")).rows[0];
+  const list=async()=> (await rpc('platform_member_booking_date_technicians',{
+    p_tenant_id:t.id,p_start_date:day,p_end_date:next})).available;
+  const revisions=async()=> (await h.db.query(`select count(*)::int n from ${t.runtime_schema}.realtime_events
+    where scope='member' and event_type='booking.technician.availability.changed'`)).rows[0].n;
+  assert.deepEqual(await list(),{},'a newly approved technician without hours is not yet bookable');
   assert.equal((await self('schedule.save',{workStartTime:'09:00',workEndTime:'12:00'})).schedule.workStartTime,'09:00');
+  assert.equal(await revisions(),1);
+  assert.deepEqual(await list(),{[day]:['已建檔技師'],[next]:['已建檔技師']},'saving own hours makes the technician bookable without an admin leave save');
+  await self('vacation.add',{startDate:day,endDate:day});
+  assert.equal(await revisions(),2);
+  assert.deepEqual(await list(),{[next]:['已建檔技師']},'saved self-leave only hides the leave date without an admin save');
   const linked=(await setup('get')).applications[0];
   await setup('approve',{...input,expectedVersion:linked.version,requestId:crypto.randomUUID()},owner,t.id,/TECHNICIAN_ALREADY_LINKED/);
   const {anon,service_role}=(await h.db.query(`select

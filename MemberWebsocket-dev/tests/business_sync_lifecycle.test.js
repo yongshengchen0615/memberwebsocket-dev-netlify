@@ -140,3 +140,25 @@ test('AC-007 booking: a delayed initial grants read schedules the next probe aft
     assert.equal(h.benefits.length, 2, 'the next revision still reconciles without a retry or longer timeout');
   } finally { stop(); }
 });
+
+test('AC-TECH-BOOKING-SYNC: failed availability refresh does not acknowledge the new revision', async () => {
+  const h = await businessSyncHarness('booking');
+  const attempts = [];
+  const stop = h.subscribe(h.config, () => {
+    const revision = h.probes.at(-1).revision;
+    attempts.push(revision);
+    if (revision === 'technician-schedule-changed' && attempts.length === 2) return false;
+  });
+  try {
+    await h.tick();
+    h.setRevision('technician-schedule-changed');
+    await h.tick(30000);
+    assert.deepEqual(attempts, ['initial', 'technician-schedule-changed']);
+    assert.deepEqual(h.benefits, ['initial'], 'a failed projection cannot acknowledge the revision');
+    await h.tick(60000);
+    assert.deepEqual(attempts, ['initial', 'technician-schedule-changed', 'technician-schedule-changed']);
+    assert.deepEqual(h.benefits, ['initial', 'technician-schedule-changed']);
+    await h.tick(30000);
+    assert.equal(attempts.length, 3, 'accepted revision must not trigger unnecessary rebuilds');
+  } finally { stop(); }
+});
