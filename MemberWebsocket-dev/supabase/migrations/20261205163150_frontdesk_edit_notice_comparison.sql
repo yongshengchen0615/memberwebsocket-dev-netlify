@@ -1,5 +1,25 @@
 -- Use the same settled edit audit for every rich copy of the notice. The
 -- source/borrowed OA still has its independent delivery-time review gate.
+-- Capture the existing female on-site requirement in the same transaction
+-- that takes each participant snapshot; live-catalog enrichment cannot apply a
+-- changed service or technician to the wrong side of the comparison.
+do $assignment$
+declare src text;
+ old_part constant text:=$q$'gender',p.gender,'items',coalesce(i.items,'[]'::jsonb)$q$;
+ new_part constant text:=$q$'gender',p.gender,
+   'femaleOnsite',p.gender='female' and p.technician_id is null and exists(
+    select 1 from %1$I.booking_participant_items si
+    join %1$I.booking_services sv on sv.id=si.service_id
+    where si.participant_id=p.id and sv.female_requires_female_technician
+     and sv.id<>'00000000-0000-4000-8000-000000000010'
+   ),'items',coalesce(i.items,'[]'::jsonb)$q$;
+begin
+ select pg_get_functiondef('platform_private.frontdesk_edit_sources(text,uuid)'::regprocedure) into strict src;
+ if (length(src)-length(replace(src,old_part,'')))<>length(old_part) then
+  raise exception 'FRONTDESK_EDIT_NOTICE_ASSIGNMENT_CONTRACT';end if;
+ execute replace(src,old_part,new_part);
+end $assignment$;
+
 create function platform_private.frontdesk_edit_notice_comparison(s text,bid uuid,aid bigint)
 returns text language plpgsql security invoker set search_path='' as $fmt$
 declare payload text; contact jsonb;
@@ -26,7 +46,8 @@ begin
       '第'||(p->>'position')||'位預約'||E'\n'
       ||case p->>'gender' when 'male' then E'性別：男性\n' when 'female' then E'性別：女性\n' else '' end
       ||'預約項目：'||coalesce(case when char_length(it.titles)>48 then left(it.titles,47)||'…' else it.titles end,'—')||E'\n'
-      ||'預約技師：'||coalesce(nullif(left(regexp_replace(k.name,'[[:cntrl:]]',' ','g'),24),''),'現場安排'),
+      ||'預約技師：'||case when p->'femaleOnsite'='true'::jsonb then '現場安排女技師'
+        else coalesce(nullif(left(regexp_replace(k.name,'[[:cntrl:]]',' ','g'),24),''),'現場安排') end,
       E'\n' order by (p->>'position')::int) body
     from jsonb_array_elements(people) p
     left join %1$I.booking_technicians k on k.id=(p->>'assigned')::uuid

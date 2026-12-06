@@ -827,7 +827,12 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   return {
     type: 'flex',
     altText: comparedAfter
-      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter).slice(0, 2)].join('｜'), MAX_ALT_TEXT)
+      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter).slice(0, 2),
+        ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.gender
+          ? ['性別：' + comparedAfter.participants[0].gender] : []),
+        ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.technician === '現場安排女技師'
+          ? ['現場安排女技師'] : []),
+      ].join('｜'), MAX_ALT_TEXT)
       : job.channel === 'frontdesk'
       ? truncate([displayTitle, ...frontdeskSummaryLines(parsed).slice(0, 2),
         ...(parsed.participants[0]?.gender ? ['性別：' + parsed.participants[0].gender] : []),

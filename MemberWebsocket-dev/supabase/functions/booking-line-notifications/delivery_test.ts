@@ -1102,6 +1102,10 @@ Deno.test('FD-EDIT-COMPARE: rich local and shared cards retain old and new detai
  for (const channel of ['frontdesk','admin','member']) {
   const body=assertComparison(buildBookingFlexMessage({...job,channel,redactFriendPhone:channel==='member'}));
   assert(body.includes('0912345678')===(channel!=='member'),'delegated recipient phone remains redacted');
+  if(channel==='frontdesk'){
+   const restricted=buildBookingFlexMessage({...job,channel,message_text:job.message_text.replace('預約技師：丙','預約技師：現場安排女技師')});
+   assert(restricted.altText.includes('現場安排女技師')&&JSON.stringify(restricted.contents.body).includes('現場安排女技師'),'required on-site female assignment is retained in the new snapshot and preview');
+  }
  }
  const verified={business:'shop-a',liffId:'2010999999-desk',recipientId:job.recipient,bookingBusinessName:'測試店'};
  const shared=sharedFrontdeskOperationsNotice(job,{...verified,reviewMessage:job.message_text,reviewTargetBusiness:'shop-b'});

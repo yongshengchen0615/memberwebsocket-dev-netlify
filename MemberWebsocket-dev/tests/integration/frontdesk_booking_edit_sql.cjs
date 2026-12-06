@@ -327,6 +327,25 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql(`select p.id,p.position,p.technician_id,r.technician_id assigned
    from SHOP.booking_participants p join SHOP.booking_participant_reservations r on r.participant_id=p.id
    where p.booking_id=$1 and r.is_active`,[assigned]),[{id:assignedRow.id,position:1,technician_id:null,assigned:c}]);
+  // A change from a named technician to on-site assignment must not apply
+  // the replacement service's restriction to the original booking.
+  await sql('update SHOP.booking_services set female_requires_female_technician=true where id=$1',[newService]);
+  const femaleBooking=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+9,'10:00',$3,'')).id id",
+   ['BOOK-FEMALE-COMPARE-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+  await sql("update SHOP.booking_participants set gender='female' where booking_id=$1",[femaleBooking]);
+  const femaleOptions=await call('options',{bookingId:femaleBooking});
+  await call('save',{bookingId:femaleBooking,expectedUpdatedAt:femaleOptions.updatedAt,requestId:crypto.randomUUID(),
+   startTime:'11:00',participants:[{position:1,technicianId:null,items:[{serviceId:newService,quantity:1}]}]});
+  const [femaleNotice]=await sql(`select event_key,message_text from SHOP.notice_outbox
+    where booking_id=$1 and channel='admin' and event_key like 'frontdesk-edit:%'`,[femaleBooking]);
+  const [beforeFemale,afterFemale]=femaleNotice.message_text.split('【修改後預約】');
+  assert.match(beforeFemale,/預約技師：Tech A/);
+  assert.doesNotMatch(beforeFemale,/現場安排女技師/);
+  assert.match(afterFemale,/性別：女性[\s\S]+預約項目：Published new name[\s\S]+預約技師：現場安排女技師/);
+  // Never re-evaluate the restriction at delivery time after the catalog changes.
+  await sql('update SHOP.booking_services set female_requires_female_technician=false where id=$1',[newService]);
+  const [persistedFemale]=await sql('select platform_private.shared_frontdesk_review_message($1,$2,$3) message',[s,femaleBooking,femaleNotice.event_key]);
+  assert.equal(persistedFemale.message,femaleNotice.message_text);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });
