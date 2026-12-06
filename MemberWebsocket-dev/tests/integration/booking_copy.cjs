@@ -173,7 +173,7 @@ for (const fromFrontdesk of [true, false]) {
       const source=card.querySelector('.booking-member-meta');
       assert.ok(source);
       if(fromFrontdesk){
-        assert.match(source.textContent,/預約來源櫃檯人員/);
+        assert.match(source.textContent,/預約來源櫃檯人員預約/);
         assert.equal(card.dataset.bookingFrontdeskReplacement,'true');
         assert.equal(card.querySelector('.booking-received-name'),null);
         assert.equal(card.querySelector('.booking-received-phone'),null);

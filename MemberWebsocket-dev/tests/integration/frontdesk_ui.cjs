@@ -511,6 +511,7 @@ test('AC-ADM-FD-003/004: LINE deep link auto-displays admin original/replacement
   assert.match(visible,/原預約資料/);
   assert.match(visible,/管理端修改後的預約資料/);
   assert.match(visible,/預約來源：管理端/);
+  assert.match(visible,/預約人：櫃檯人員預約/);
   assert.match(visible,/09:00 – 10:10/);
   assert.match(visible,/10:10 – 11:40/);
   assert.match(visible,/總時長：90 分鐘/);
