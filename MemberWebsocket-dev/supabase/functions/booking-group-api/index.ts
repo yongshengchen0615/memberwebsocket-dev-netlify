@@ -1,3 +1,4 @@
+import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readBookingRosterSlots } from '../_shared/booking-roster-slots.ts';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
@@ -52,6 +53,8 @@ function reply(origin: string | null, payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors(origin), "Content-Type": "application/json; charset=utf-8" } });
 }
 function mapDbError(error: any): ApiError {
+  const capError = pendingBookingCapError(error);
+  if (capError) return new ApiError(409, capError.code, capError.message);
   const priceError = bookingPriceError(error); if (priceError) return new ApiError(priceError.status, priceError.code, priceError.message);
   const text = `${error?.message || ""} ${error?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [

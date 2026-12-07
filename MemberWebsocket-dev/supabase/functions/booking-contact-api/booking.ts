@@ -1,3 +1,4 @@
+import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { SupabaseClient } from '../_shared/business-runtime.ts';
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { adminBookingPersonGender } from '../_shared/booking-person-gender.mjs';
@@ -47,6 +48,8 @@ export function normalizeItems(value: unknown): Array<{ serviceId: string; quant
 }
 
 export function mapDbError(error: any): ApiError {
+  const capError = pendingBookingCapError(error);
+  if (capError) return new ApiError(409, capError.code, capError.message);
   const message = `${error?.message || ""} ${error?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],

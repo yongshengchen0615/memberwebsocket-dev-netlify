@@ -156,3 +156,47 @@ test('AC-LEAVE-POLICY-004: two physical technicians cannot exceed one on-shift l
   assert.deepEqual(onLeave.rows,[{technician_id:staff}]);
  }finally{await db.close();}
 });
+
+test('PG17 two simultaneous pending requests for one member cannot exceed the cap',async()=>{
+ const {db}=await database();
+ const member='10000000-0000-4000-8000-000000000052';
+ const different='10000000-0000-4000-8000-000000000053';
+ try {
+  await db.exec(`create schema platform_private;
+    create table platform_private.tenants(id uuid primary key,runtime_schema text);
+    create table public.booking_settings(id integer primary key);
+    insert into public.booking_settings values(1);
+    create table public.bookings(request_id text primary key,member_id uuid,status text);
+    create function public.platform_provision_business(uuid) returns void language plpgsql as $$begin end;$$;`);
+  await db.exec(migration('20261205163220_member_pending_booking_cap.sql'));
+  await db.query('update public.booking_settings set pending_booking_limit=1 where id=1');
+  const a=await db.connect(),b=await db.connect();
+  const insert=(session,request,owner=member)=>session.query(
+    "insert into public.bookings values($1,$2,'pending')",[request,owner]);
+  await a.query("set statement_timeout='5s'");
+  await b.query("set statement_timeout='5s'");
+  const bPid=(await b.query('select pg_backend_pid() pid')).rows[0].pid;
+  let result;
+  await a.query('begin');
+  try {
+   await insert(a,'first');
+   result=insert(b,'second').then(()=>null,error=>error);
+   let blocked=false;
+   for(let n=0;n<100;n++){
+    const activity=await db.query("select wait_event from pg_stat_activity where pid=$1",[bPid]);
+    if(activity.rows[0]?.wait_event==='advisory'){blocked=true;break;}
+   }
+   assert.equal(blocked,true,'same member must wait for the first transaction');
+   await insert(db,'separate-member',different);
+   await a.query('commit');
+   const rejection=await result;
+   assert.equal(rejection?.message,'BOOKING_PENDING_LIMIT_REACHED');
+   assert.equal(rejection?.detail,'1');
+  } finally {
+   await a.query('rollback');
+   if(result) await result;
+  }
+  assert.deepEqual((await db.query('select request_id from public.bookings order by request_id')).rows,
+    [{request_id:'first'},{request_id:'separate-member'}]);
+ } finally {await db.close();}
+});

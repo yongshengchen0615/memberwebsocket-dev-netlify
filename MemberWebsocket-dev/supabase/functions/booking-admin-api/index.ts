@@ -150,6 +150,7 @@ function settingsClient(row: any, storeService?: any): Json {
     slotBufferMinutes: Number(row?.slot_buffer_minutes ?? 0),
     minAdvanceDays: Number(row?.min_advance_days || 0),
     maxAdvanceDays: Number(row?.max_advance_days || 0),
+    pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
     bookingNotice: String(row?.booking_notice || ""),
@@ -400,7 +401,13 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     throw new ApiError(400, "INVALID_BOOKING_SLOT_BUFFER", "預約緩衝時間必須介於 0–120 分鐘。");
   }
   const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
-  const result = await supabase.rpc("save_booking_shared_settings_v11", {
+  const pendingBookingLimit = body.pendingBookingLimit;
+  if (pendingBookingLimit !== undefined && (typeof pendingBookingLimit !== "number"
+    || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
+    throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
+  }
+  const result = await supabase.rpc(pendingBookingLimit === undefined ? "save_booking_shared_settings_v11" : "save_booking_shared_settings_v12", {
+    ...(pendingBookingLimit === undefined ? {} : { p_pending_booking_limit: pendingBookingLimit }),
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
     p_slot_buffer_minutes: slotBufferMinutes,
     p_phone_booking_number: phoneBookingNumber,

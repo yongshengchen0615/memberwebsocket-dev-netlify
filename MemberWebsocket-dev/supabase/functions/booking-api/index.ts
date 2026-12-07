@@ -1,3 +1,4 @@
+import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -91,6 +92,8 @@ function errorResponse(origin: string | null, error: unknown): Response {
 }
 
 function mapDatabaseError(error: unknown): ApiError {
+  const capError = pendingBookingCapError(error);
+  if (capError) return new ApiError(409, capError.code, capError.message);
   const priceError = bookingPriceError(error); if (priceError) return new ApiError(priceError.status, priceError.code, priceError.message);
   const raw = error as { message?: string; details?: string; code?: string };
   const message = `${raw?.message || ""} ${raw?.details || ""}`;
