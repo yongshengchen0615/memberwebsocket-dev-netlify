@@ -505,9 +505,18 @@
       return Promise.resolve(originalRequest(config, clientType, idToken, action, payload)).then(cacheCalendarResult);
     }
     if (clientType === 'admin' && action === 'admin.event-tickets.save') {
+      if (window.NativeAdminWorkbench?.getSession()) {
+        const checked=document.getElementById('eventTicketAddToCalendar');
+        if (featureAllowed(config,'calendar')&&checked?.dataset.syncUnknown==='1')
+          throw clientError('CALENDAR_LIST_INVALID','請先重新讀取加入日曆設定。');
+        const nativePayload=featureAllowed(config,'calendar')&&checked&&!checked.disabled
+          ? {...payload,calendarEnabled:checked.checked} : payload;
+        return originalRequest(config, clientType, idToken, action, nativePayload);
+      }
       return saveEventTicketWithCalendarSync(config, clientType, idToken, action, payload);
     }
     if (clientType === 'admin' && action === 'admin.event-tickets.delete') {
+      if (window.NativeAdminWorkbench?.getSession()) return originalRequest(config, clientType, idToken, action, payload);
       return deleteEventTicketWithCalendarCleanup(config, clientType, idToken, action, payload);
     }
     if (clientType === 'admin' && action === 'admin.bootstrap') {

@@ -1,3 +1,4 @@
+import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
 import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter } from '../_shared/business-runtime.ts';
 import { syncRevision } from '../_shared/sync-revision.mjs';
 import { loadAdminOverviewStats } from '../_shared/admin-overview-stats.mjs';
@@ -1051,33 +1052,11 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
   };
 }
 
-function isExpiredCard(row: any): boolean {
-  if (row.expiry_mode !== "date" || !row.expires_on) return false;
-  return String(row.expires_on) < taipeiDate();
-}
-
 function taipeiDate(): string {
   const parts: Record<string,string> = {};
   new Intl.DateTimeFormat("en-CA",{ timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit" })
     .formatToParts(new Date()).forEach((part) => { if (part.type !== "literal") parts[part.type] = part.value; });
   return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
-function mapTicketTemplate(row: any): Json {
-  return {
-    ticketTemplateId: row.ticket_template_id,
-    title: row.title,
-    ticketType: row.ticket_type,
-    description: row.description || "",
-    usageMethod: row.usage_method || "",
-    usageInstructions: row.usage_instructions || "",
-    prizes: Array.isArray(row.prizes) ? row.prizes : [],
-    status: row.status,
-    requiresLocation: Boolean(row.requires_location),
-    redemptionLocations: Array.isArray(row.redemption_locations) ? row.redemption_locations : [],
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
 }
 
 async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tickets: any[] }> {
@@ -1089,54 +1068,7 @@ async function adminCards(supabase: SupabaseClient): Promise<{ cards: any[]; tic
   if (cardsRes.error) throw mapDatabaseError(cardsRes.error);
   if (rewardsRes.error) throw mapDatabaseError(rewardsRes.error);
   if (templatesRes.error) throw mapDatabaseError(templatesRes.error);
-  const templateById = new Map((templatesRes.data || []).map((row:any) => [row.id,row]));
-  const rewardsByCard = new Map<string,any[]>();
-  for (const reward of rewardsRes.data || []) {
-    const template = templateById.get(reward.ticket_template_id);
-    if (!template) continue;
-    const list = rewardsByCard.get(reward.point_card_id) || [];
-    list.push({
-      rewardId: reward.reward_id,
-      rewardDbId: reward.id,
-      thresholdStamps: Number(reward.threshold_stamps),
-      ticketTemplateId: template.ticket_template_id,
-      ticketTemplateDbId: template.id,
-      rewardType: template.ticket_type,
-      rewardTitle: template.title,
-      rewardDescription: template.description || "",
-      usageMethod: template.usage_method || "",
-      usageInstructions: template.usage_instructions || "",
-      prizes: Array.isArray(template.prizes) ? template.prizes : [],
-      requiredServiceIds: Array.isArray(reward.required_service_ids) ? reward.required_service_ids : [],
-      requiredServiceMatchMode: Array.isArray(reward.required_service_groups) && reward.required_service_groups.length ? "groups" : reward.required_service_match_mode === "all" ? "all" : "any",
-       requiredServiceGroups: Array.isArray(reward.required_service_groups) ? reward.required_service_groups : [],
-      requiredServiceTypes: [],
-      updatedAt: reward.updated_at,
-    });
-    rewardsByCard.set(reward.point_card_id,list);
-  }
-  return {
-    cards: (cardsRes.data || []).map((row:any) => ({
-      cardId: row.card_id,
-      title: row.title,
-      description: row.description || "",
-      status: row.status,
-      accent: row.accent,
-      styleKey: row.style_key,
-      expiryMode: row.expiry_mode,
-      expiresOn: row.expires_on || "",
-      sortOrder: Number(row.sort_order || 0),
-      usageMethod: row.usage_method || "",
-      usageInstructions: row.usage_instructions || "",
-      benefitDescription: row.benefit_description || "",
-      expired: isExpiredCard(row),
-      rewards: rewardsByCard.get(row.id) || [],
-      rewardCount: (rewardsByCard.get(row.id) || []).length,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    })),
-    tickets: (templatesRes.data || []).map(mapTicketTemplate),
-  };
+  return adminPointSettingsClient({cardRows:cardsRes.data || [],rewardRows:rewardsRes.data || [],templateRows:templatesRes.data || []});
 }
 
 function pointTicketClient(row: any, cardId = "", reservedForBooking = false): Json {
@@ -2881,7 +2813,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     if(r.error) throw mapDatabaseError(r.error);
     if(!r.data) throw new ApiError(409,"CONFLICT","設定已更新，請重新整理後再試。");
     await supabase.from("audit_logs").insert({audit_id:requestId("AUD"),actor_line_user_id:identity.lineUserId,actor_role:admin.role,action:"TICKET_VISIBILITY_UPDATED",target_type:"event_ticket_settings",target_id:"1",result:"success",detail:{policy}});
-    await supabase.from("realtime_events").insert(["event","booking","calendar","admin"].map(scope=>({scope,event_type:action})));
+    await supabase.from("realtime_events").insert({scope:"all",event_type:action});
     return {visibilityPolicy:policy,updatedAt:r.data.updated_at};
   }
   if (action === "admin.pointcards.list") {

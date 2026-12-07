@@ -449,6 +449,7 @@
   async function request(action, payload = {}, write = false) {
     if (!bookingGranted()) throw clientError('FEATURE_DISABLED', '預約功能尚未開通，請聯絡總管理員。');
     if (!state.config || !state.idToken) state.idToken = await waitForToken();
+    if (window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action,payload);
     const endpoint = `${String(state.config?.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/booking-group-api`;
     if (!state.config?.supabaseUrl || !state.config?.supabasePublishableKey) throw clientError('CONFIG_ERROR', '預約服務設定不完整，請重新整理後再試。');
 

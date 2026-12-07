@@ -32,6 +32,8 @@
       error.code = 'FEATURE_DISABLED';
       throw error;
     }
+    if (window.NativeAdminWorkbench)
+      return window.NativeAdminWorkbench.request(operation==='admin.settings.save'?'admin.pointcard.settings.save':'admin.pointcard.settings.get',payload);
     if (!state.config || !state.idToken) throw new Error('尚未取得管理端登入資訊。');
     const response = await fetch(extensionUrl(), {
       method: 'POST',

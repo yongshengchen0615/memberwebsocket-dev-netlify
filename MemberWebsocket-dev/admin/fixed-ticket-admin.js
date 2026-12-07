@@ -240,6 +240,18 @@
       error.code = 'FEATURE_DISABLED';
       throw error;
     }
+    if (window.NativeAdminWorkbench?.getSession()) {
+      const nativePayload={...payload};
+      if(action==='admin.fixed-tickets.save'){
+        nativePayload.template={...payload.template};
+        if(window.BusinessWorkspace?.allows('calendar')!==false){
+          nativePayload.template.calendarEnabled=Boolean(document.getElementById('fixedTicketCalendarEnabled')?.checked);
+        }
+      }
+      const result=await window.NativeAdminWorkbench.request(action,nativePayload);
+      window.FixedTicketCalendarOption?.capture(result);
+      return result;
+    }
     const currentConfig = await loadConfig();
     const idToken = await waitForAdminIdToken();
     const business = String(window.BusinessContext?.slug || currentConfig.business || '').trim();
@@ -438,7 +450,10 @@
       ? '固定票券由系統依週期自動發放；同一會員在同一週期只會取得一張，使用期限依固定票券設定。'
       : '已領取的會員會保留當下的票券說明；之後修改設定只影響新領取的票券。';
 
-    document.getElementById('fixedTicketRunButton').disabled = busy || !selectedFixedTicketId;
+    const run=document.getElementById('fixedTicketRunButton');
+    run.hidden=Boolean(window.NativeAdminWorkbench?.getSession());
+    run.classList.toggle('hidden',run.hidden);
+    run.disabled = run.hidden || busy || !selectedFixedTicketId;
     window.TicketLocationEditors?.event?.refresh();
     updateFixedScheduleUI();
     updateFixedExpiryUI();
@@ -582,7 +597,7 @@
   }
 
   async function runFixedNow() {
-    if (busy || !selectedFixedTicketId) return;
+    if (busy || !selectedFixedTicketId || window.NativeAdminWorkbench?.getSession()) return;
     const selected = templates.find(template => String(template.fixedTicketId || '') === selectedFixedTicketId);
     if (selected && disabledEventTypes.includes(selected.scheduleType === 'birthday_month' ? 'birthday' : 'fixed')) {
       showMessage('總管理員目前未開放這種固定票券的發放。'); return;
@@ -634,7 +649,7 @@
       save.textContent = value ? '儲存中…' : document.getElementById('eventTicketType')?.value === 'fixed' ? '儲存固定票券' : '儲存活動票券';
     }
     const run = document.getElementById('fixedTicketRunButton');
-    if (run) run.disabled = value || !selectedFixedTicketId;
+    if (run) run.disabled = run.hidden || value || !selectedFixedTicketId;
   }
 
   function showMessage(message, success = false) {

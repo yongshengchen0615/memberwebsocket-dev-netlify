@@ -32,6 +32,8 @@
       error.code = 'FEATURE_DISABLED';
       throw error;
     }
+    if (window.NativeAdminWorkbench)
+      return window.NativeAdminWorkbench.request(operation==='admin.settings.save'?'admin.event-ticket.settings.save':'admin.event-ticket.settings.get',payload);
     if (!state.config || !state.idToken) throw new Error('尚未取得管理端登入資訊。');
     const response = await fetch(endpoint(), {
       method: 'POST',

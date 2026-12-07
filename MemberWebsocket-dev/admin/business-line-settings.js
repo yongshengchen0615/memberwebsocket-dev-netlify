@@ -128,6 +128,19 @@
       try{const result=await currentAdapter.request(action,payload);if(epoch!==generation)throw {stale:true};return result;}
       catch(error){if(epoch!==generation)throw {stale:true};revokeForAction(action,error);throw error;}
     }
+    const native=window.NativeAdminWorkbench;
+    if(native){
+      try{
+        const result=await native.request(action==='platform.settings.access'?'platform.native-line.get':action,payload);
+        if(epoch!==generation)throw {stale:true};
+        return result;
+      }catch(error){
+        if(epoch!==generation)throw {stale:true};
+        if(error?.code==='API_RESPONSE_UNCERTAIN')error.uncertain=true;
+        revokeForAction(action,error);
+        throw error;
+      }
+    }
     const session = window.MemberAdminSession?.get();
     if (!session) {const error=Object.assign(Error('登入狀態已失效，請重新登入。'),{code:'AUTH_REQUIRED'});revoke(error);throw error;}
     const url = new URL(session.config.supabaseFunctionUrl);
@@ -664,7 +677,7 @@
         throw Object.assign(Error('此商家的 LINE 設定權限尚未開放。'),{code:'BUSINESS_FORBIDDEN'});
       const priorVersion=Number(tenant?.version),serverVersion=Number(result.tenant.version);
       settingsApproved=result.permissions?.memberLineSettings===true;
-      delegated=result.owner!==true;
+      delegated=result.authorization==='platform-root'||result.owner!==true;
       if(delegated)ownerFeatureFence=null;
       grants=!settingsApproved?{}:delegated?{...result.tenant.features}
         :ownerFeatures(business,serverVersion,result.tenant.features||{});

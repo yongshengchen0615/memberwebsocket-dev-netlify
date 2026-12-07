@@ -10,18 +10,19 @@
   const gate = el('frontdeskPageGate');
   const content = el('frontdeskPageContent');
   const loginButton = el('frontdeskPageLogin');
+  const nativeTarget = window.NativeMerchantWorkbench?.selected();
   const RETURN_KEY = 'frontdesk-settings-line-return-v1';
   const ATTEMPT_KEY = 'frontdesk-settings-line-attempt-v1';
   const BUSINESS_KEY = 'frontdesk-settings-merchant-return-v1';
   const RETURN_TTL_MS = 180000;
   const deniedCodes = new Set([
-    'AUTH_REQUIRED', 'AUTH_INVALID', 'TENANT_REAUTH_REQUIRED',
+    'AUTH_REQUIRED', 'AUTH_INVALID', 'WORKBENCH_SESSION_INVALID', 'TENANT_REAUTH_REQUIRED',
     'TENANT_EXPIRED', 'TENANT_SUSPENDED', 'FEATURE_DISABLED',
     'BUSINESS_FORBIDDEN', 'PLATFORM_APPLICATION_NOT_APPROVED',
     'PLATFORM_APPLICATION_NOT_FOUND', 'PLATFORM_QUALIFICATION_REQUIRED',
     'PLATFORM_QUALIFICATION_SUSPENDED'
   ]);
-  let config = null, business = '', idToken = '', epoch = 0, checking = false;
+  let config = null, business = '', idToken = '', nativeSession = null, epoch = 0, checking = false;
   let reconcileTimer = null;
   function stopReconciliation() {
     if (reconcileTimer !== null) {
@@ -59,6 +60,8 @@
     stopReconciliation();
     epoch++;
     idToken = '';
+    nativeSession = null;
+    if(nativeTarget && allowLogin) window.NativeMerchantWorkbench.discard();
     window.FrontdeskSettings?.clear(root);
     window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
     content.hidden = true;
@@ -105,12 +108,16 @@
     }
   }
   async function request(action, payload = {}) {
-    if (!config || !idToken) throw Object.assign(new Error('請先使用 LINE 確認管理員身分。'), { code: 'AUTH_REQUIRED' });
+    const exchange = action === 'platform.root.merchant-workbench.exchange';
+    if (!config || (!idToken && !nativeSession && !(nativeTarget && exchange)))
+      throw Object.assign(new Error('請先使用 LINE 確認管理員身分。'), { code: 'AUTH_REQUIRED' });
     const requestEpoch = epoch;
     const isWrite = new Set([
       'platform.frontdesk.settings.save',
+      'platform.frontdesk.notification-share.save',
       'platform.frontdesk.shared-ops.save',
       'platform.frontdesk.shared-ops.source.save',
+      'platform.frontdesk.shared-ops.source.label.save',
       'platform.frontdesk.preferences.save',
       'platform.frontdesk.rejection-settings.save',
       'platform.frontdesk.staff.save',
@@ -128,7 +135,9 @@
       response = await fetch(endpoint.href, {
         method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000),
         headers: { 'Content-Type': 'application/json', apikey: config.supabasePublishableKey },
-        body: JSON.stringify({ action, ...payload, business, idToken })
+        body: JSON.stringify(nativeTarget
+          ? { action, ...payload, business, surface: 'frontdesk', ...(exchange ? {} : {workbenchSession:nativeSession.session}) }
+          : { action, ...payload, business, idToken })
       });
     } catch {
       throw Object.assign(new Error('無法確認伺服器結果，請使用相同操作重試。'), { uncertain: true });
@@ -152,7 +161,7 @@
     } finally { finishFeedback?.(); }
   }
   function assertAccess(data) {
-    if (data.application?.status !== 'approved' ||
+    if ((nativeTarget ? data.authorization !== 'platform-root' : data.application?.status !== 'approved') ||
         data.tenant?.slug !== business || data.tenant?.status !== 'active' ||
         data.tenant?.expired || data.tenant?.onboarding?.adminReady !== true ||
         data.tenant?.features?.booking !== true ||
@@ -161,7 +170,7 @@
     }
   }
   async function checkAccess() {
-    if (!idToken || checking || document.hidden) return;
+    if ((!idToken && !nativeSession) || checking || document.hidden) return;
     const currentEpoch = epoch;
     checking = true;
     try {
@@ -194,6 +203,16 @@
       resolveBusiness();
       config = await window.MemberSystem.loadConfig();
       if (epoch !== currentEpoch) return;
+      if (nativeTarget) {
+        if (reauthenticate) { location.assign('/platform/'); return; }
+        nativeSession = await window.NativeMerchantWorkbench.enter(request);
+        if (epoch !== currentEpoch) return;
+        const data = await request('platform.frontdesk.access');
+        if (epoch !== currentEpoch) return;
+        assertAccess(data);
+        mountSettings(data);
+        return;
+      }
       const liffId = String(config.adminLiffId || '').trim();
       if (!/^\d{5,30}-[A-Za-z0-9_-]+$/.test(liffId)) throw new Error('尚未設定有效的商家管理端 LIFF ID。');
       window.MemberSystem.validateConfig({ ...config, adminLiffId: liffId }, 'admin');
@@ -218,10 +237,24 @@
       const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;
       assertAccess(data);
+      mountSettings(data);
+    } catch (error) {
+      if (epoch === currentEpoch) dismiss(error.message || '櫃檯設定驗證未完成。');
+    }
+  }
+  function mountSettings(data) {
       gate.hidden = true;
       content.hidden = false;
       el('frontdeskMerchantTitle').textContent = data.tenant.name;
-      setStatus('已確認管理員身分及櫃檯權限。');
+      setStatus(nativeTarget?'已確認總管理員身分及商家櫃檯權限。':'已確認管理員身分及櫃檯權限。');
+      if(nativeTarget){
+        const back=el('frontdeskBackToMerchants');
+        back.href='/platform/';back.textContent='返回總管理端';back.removeAttribute('data-business-switch');
+        const manage=el('frontdeskManageBusiness');
+        manage.href=window.NativeMerchantWorkbench.entry(business,'admin');
+        manage.hidden=false;
+        manage.removeAttribute('data-business-switch');
+      }
       sessionStorage.removeItem(ATTEMPT_KEY);
       window.FrontdeskSettings.mount({ root, request, business });
       window.FrontdeskSharedOpsMode?.mount({
@@ -236,9 +269,6 @@
       reconcileTimer = window.setInterval(() => {
         if (!document.hidden) void checkAccess();
       }, 15000);
-    } catch (error) {
-      if (epoch === currentEpoch) dismiss(error.message || '櫃檯設定驗證未完成。');
-    }
   }
   loginButton.addEventListener('click', () => {
     try { sessionStorage.removeItem(ATTEMPT_KEY); } catch {}
@@ -259,6 +289,7 @@
     stopReconciliation();
     epoch++;
     idToken = '';
+    nativeSession = null;
     window.FrontdeskSettings?.clear(root);
     window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
     content.hidden = true;

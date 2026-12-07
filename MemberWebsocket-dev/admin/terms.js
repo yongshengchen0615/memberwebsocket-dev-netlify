@@ -252,6 +252,7 @@
       run(async () => {
         const result = await request('admin.terms.draft.save', {
           id: el.termsId.value || null,
+          ...(window.NativeAdminWorkbench ? { expectedUpdatedAt: selectedRow?.updated_at ?? null } : {}),
           version: el.termsVersion.value.trim(),
           title: el.termsTitle.value.trim(),
           summary: el.termsSummary.value.trim(),
@@ -268,7 +269,8 @@
     el.termsActivate.addEventListener('click', () => run(async () => {
       const id = el.termsId.value;
       if (!id) return;
-      await request('admin.terms.activate', { id });
+      await request('admin.terms.activate', { id,
+        ...(window.NativeAdminWorkbench ? { expectedUpdatedAt: selectedRow?.updated_at ?? null } : {}) });
       await reload(id);
       message(
         el.termsReconsent.checked
