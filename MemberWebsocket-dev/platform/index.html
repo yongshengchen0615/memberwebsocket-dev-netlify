@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#f9fbf9">
   <link rel="stylesheet" href="../theme.css?v=platform-theme-20261105-1">
   <script src="../theme.js?v=m3-ui-20260929-1"></script>
-  <link rel="stylesheet" href="./platform.css?v=platform-theme-20261105-1-frontdesk-20261119-1-manager-modal-20261204-1&large-text=20261205-1&activity-ticket-types=20261206-1&amp;merchant-entry=20261207-1">
+  <link rel="stylesheet" href="./platform.css?v=platform-theme-20261105-1-frontdesk-20261119-1-manager-modal-20261204-1&large-text=20261205-1&activity-ticket-types=20261206-1&amp;merchant-entry=20261207-1&amp;root-settings=20261207-15">
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
   <script src="../async-action-feedback.js?v=20261125-2" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
@@ -19,7 +19,7 @@
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
   <link rel="stylesheet" href="./shared-frontdesk-settings.css?v=20261204-2">
   <script src="./shared-frontdesk-settings.js?v=20261205-source-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2&amp;merchant-entry=20261207-1" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2&amp;merchant-entry=20261207-1&amp;root-settings=20261207-15" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -32,13 +32,506 @@
       <h2 id="platformAuthorizationTitle">總管理員權限尚未核准</h2>
     </section>
     <section id="rootMerchantEntry" class="tenant-card" hidden aria-labelledby="rootMerchantEntryTitle">
-      <h2 id="rootMerchantEntryTitle">商家檢視</h2>
-      <p>總管理員檢視（唯讀）。不變更商家設定、人員或預約。</p>
+      <h2 id="rootMerchantEntryTitle">商家設定</h2>
+      <p>以總管理員身分修改此商家的設定。這裡不會顯示會員、預約或未授權的資料。</p>
       <dl id="rootMerchantEntrySummary"></dl>
-      <nav aria-label="商家檢視入口"><a id="rootMerchantOtherSurface" hidden></a> <a href="/platform/">返回總管理端</a></nav>
+      <div id="rootMerchantSettings">
+        <form id="rootMerchantDisplayForm" hidden>
+          <h3>網頁顯示</h3>
+          <label>商家網頁抬頭 <input name="pageTitle" type="text" maxlength="60" placeholder="留空沿用商家名稱"></label>
+          <fieldset id="rootMerchantVersionVisibility" hidden><legend>顯示各用戶端的版本號</legend></fieldset>
+          <button type="submit">儲存網頁顯示</button>
+        </form>
+        <form id="rootMerchantFrontdeskForm" hidden>
+          <h3>櫃檯頁面與衝突預約設定</h3>
+          <label>櫃檯頁面抬頭 <input name="pageTitle" type="text" maxlength="60" placeholder="留空沿用原抬頭"></label>
+          <label><input type="checkbox" name="editCadence"> 設定衝突預約刻度與服務時長</label>
+          <fieldset id="rootMerchantCadence" hidden>
+            <legend>衝突預約時段（分鐘）</legend>
+            <label>開始時間間距 <input name="startStep" type="number" min="1" max="120" step="1" required></label>
+            <label>最短服務時長 <input name="durationMin" type="number" min="1" max="1439" step="1" required></label>
+            <label>最長服務時長 <input name="durationMax" type="number" min="1" max="1439" step="1" required></label>
+            <label>服務時長間距 <input name="durationStep" type="number" min="1" max="1439" step="1" required></label>
+          </fieldset>
+          <button type="submit">儲存櫃檯設定</button>
+        </form>
+        <section id="rootMerchantDeskLine" hidden aria-labelledby="rootMerchantDeskLineHeading">
+          <h3 id="rootMerchantDeskLineHeading">櫃檯 LINE 登入與通知</h3>
+          <button id="rootMerchantLoadDeskLine" type="button" class="secondary">載入櫃檯 LINE 設定</button>
+          <form id="rootMerchantDeskLineForm" hidden>
+            <label><input name="enabled" type="checkbox"> 啟用櫃檯 LINE 入口</label>
+            <label>櫃檯 Login Channel ID <input name="loginChannelId" type="text" inputmode="numeric" maxlength="30" required></label>
+            <label>櫃檯 LIFF ID <input name="liffId" type="text" maxlength="100" autocomplete="off" required></label>
+            <label>櫃檯通知來源 <select name="notificationSource">
+              <option value="custom">商家自己的官方帳號</option>
+              <option value="default">總管理員預設</option>
+              <option value="borrowed">獲授權的其他商家</option>
+            </select></label>
+            <fieldset id="rootMerchantDeskLineOwn" hidden>
+              <legend>自己的官方帳號</legend>
+              <label>櫃檯 Messaging API Channel ID <input name="messagingChannelId" type="text" inputmode="numeric" maxlength="30" required></label>
+              <label>更新櫃檯 Token <input name="channelAccessToken" type="password" maxlength="4000" autocomplete="new-password"></label>
+              <label><input name="sharedNotificationOnly" type="checkbox"> 僅用於對外發送通知</label>
+            </fieldset>
+            <label id="rootMerchantDeskLineBorrowed" hidden>已授權的來源商家 <select name="sourceTenantId"></select></label>
+            <button type="submit">儲存櫃檯 LINE 設定</button>
+          </form>
+        </section>
+        <section id="rootMerchantFrontdeskShare" hidden aria-labelledby="rootMerchantFrontdeskShareHeading">
+          <h3 id="rootMerchantFrontdeskShareHeading">共用櫃檯入口與通知</h3>
+          <button id="rootMerchantLoadFrontdeskShare" type="button" class="secondary">載入共用櫃檯設定</button>
+          <p id="rootMerchantFrontdeskShareState"></p>
+          <form id="rootMerchantFrontdeskShareForm" hidden>
+            <label id="rootMerchantFrontdeskAdoptLabel"><input name="enabled" type="checkbox"> 使用指定的共用櫃檯入口與通知</label>
+            <label>商家櫃檯顯示名稱 <input name="displayName" type="text" maxlength="60"></label>
+            <button type="submit">儲存共用櫃檯設定</button>
+          </form>
+        </section>
+        <form id="rootMerchantRejectionForm" hidden>
+          <h3>拒絕原因</h3>
+          <fieldset>
+            <legend>拒絕新預約</legend>
+            <label>新預約原因清單標題 <input name="newTitle" type="text" maxlength="60"></label>
+            <div id="rootFrontdeskNewReasons"></div>
+            <button id="rootAddNewRejectionReason" type="button" class="secondary">新增拒絕預約原因</button>
+          </fieldset>
+          <fieldset>
+            <legend>拒絕預約修改</legend>
+            <label>改單原因清單標題 <input name="modTitle" type="text" maxlength="60"></label>
+            <div id="rootFrontdeskModificationReasons"></div>
+            <button id="rootAddModificationRejectionReason" type="button" class="secondary">新增拒絕改單原因</button>
+          </fieldset>
+          <button type="submit">儲存櫃檯拒絕原因</button>
+        </form>
+        <section id="rootMerchantTechnicianRoster" hidden aria-labelledby="rootMerchantTechnicianRosterHeading">
+          <h3 id="rootMerchantTechnicianRosterHeading">技師基本資料與服務項目</h3>
+          <button id="rootMerchantLoadTechnicianRoster" type="button" class="secondary">載入技師資料</button>
+          <form id="rootMerchantTechnicianRosterForm" hidden>
+            <fieldset>
+              <legend>技師設定</legend>
+              <label>設定對象 <select name="technicianId"></select></label>
+              <label>技師名稱 <input name="name" maxlength="80" required></label>
+              <label>技師性別 <select name="gender" required>
+                <option value="">選擇性別</option><option value="male">男性</option><option value="female">女性</option>
+              </select></label>
+              <label>技師排序 <input name="sortOrder" type="number" min="0" max="9999" required></label>
+              <label><input name="active" type="checkbox"> 啟用技師</label>
+              <fieldset>
+                <legend>可服務項目</legend>
+                <div id="rootMerchantTechnicianRosterServices"></div>
+              </fieldset>
+              <button type="submit">儲存技師資料</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantTechnicianSchedule" hidden aria-labelledby="rootMerchantTechnicianScheduleHeading">
+          <h3 id="rootMerchantTechnicianScheduleHeading">技師班表與休假</h3>
+          <button id="rootMerchantTechnicianScheduleList" type="button" class="secondary">載入技師班表</button>
+          <label id="rootMerchantTechnicianScheduleChoice" hidden>選擇技師 <select id="rootMerchantTechnicianScheduleId"></select></label>
+          <form id="rootMerchantTechnicianScheduleForm" hidden>
+            <fieldset>
+              <legend>工作時段（台灣時間）</legend>
+              <label>技師上班時間 <input name="workStartTime" type="time" required></label>
+              <label>技師下班時間 <input name="workEndTime" type="time" required></label>
+              <button type="submit">儲存技師班表</button>
+            </fieldset>
+          </form>
+          <form id="rootMerchantTechnicianVacationForm" hidden>
+            <fieldset>
+              <legend>排休日期（台灣時間）</legend>
+              <p>點選日期切換休假，確認後一次儲存。尚未儲存的選擇不會影響用戶端。</p>
+              <label>排休月份 <input name="month" type="month"></label>
+              <div class="root-settings-vacation-days" id="rootMerchantTechnicianVacationDays"></div>
+              <p id="rootMerchantTechnicianVacationDraft" aria-live="polite"></p>
+              <button type="submit">儲存技師休假</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantTechnicianLine" hidden aria-labelledby="rootMerchantTechnicianLineHeading">
+          <h3 id="rootMerchantTechnicianLineHeading">技師 LINE 登入與通知</h3>
+          <button id="rootMerchantLoadTechnicianLine" type="button" class="secondary">載入技師 LINE 設定</button>
+          <form id="rootMerchantTechnicianLineForm" hidden>
+            <p>更換 LINE 登入或通知身分後，已核准的技師須重新完成驗證與審核；原預約與班表保留。</p>
+            <label><input name="enabled" type="checkbox"> 啟用技師 LINE 入口</label>
+            <label>技師 Login Channel ID <input name="loginChannelId" type="text" inputmode="numeric" maxlength="30" required></label>
+            <label>技師 LIFF ID <input name="liffId" type="text" maxlength="100" autocomplete="off" required></label>
+            <label>技師 Messaging API Channel ID <input name="messagingChannelId" type="text" inputmode="numeric" maxlength="30" required></label>
+            <label>官方帳號 ID <input name="oaId" type="text" maxlength="81" autocomplete="off"></label>
+            <label>更新技師 Token <input name="channelAccessToken" type="password" maxlength="4000" autocomplete="new-password"></label>
+            <button type="submit">儲存技師 LINE 設定</button>
+          </form>
+        </section>
+        <form id="rootMerchantTechnicianLeaveForm" hidden>
+          <h3>技師排休限制</h3>
+          <label><input type="checkbox" name="leaveEnabled"> 啟用技師排休限制</label>
+          <label><input type="checkbox" name="restrictWindows"> 限制技師自行排休的開放時段</label>
+          <p>開始與截止使用台灣時間。限制開放但沒有時段時，暫不開放自行排休。</p>
+          <fieldset>
+            <legend>排休開放時段</legend>
+            <div id="rootLeaveWindows"></div>
+            <button id="rootLeaveAddWindow" type="button" class="secondary">新增開放時段</button>
+          </fieldset>
+          <label>最多可排幾個月 <input name="maxMonths" type="number" min="1" max="24" step="1" placeholder="留空不限制"></label>
+          <fieldset>
+            <legend>上班時段休假人數上限</legend>
+            <div id="rootLeaveQuotas"></div>
+            <button id="rootLeaveAddQuota" type="button" class="secondary">新增人數限制</button>
+          </fieldset>
+          <button type="submit">儲存技師排休限制</button>
+        </form>
+        <section id="rootMerchantGrantMessages" hidden aria-labelledby="rootMerchantGrantMessagesHeading">
+          <h3 id="rootMerchantGrantMessagesHeading">發放預設訊息</h3>
+          <button id="rootMerchantLoadGrantMessages" type="button" class="secondary">載入發放預設訊息</button>
+          <form id="rootMerchantGrantMessagesForm" hidden>
+            <fieldset>
+              <legend>發放模板</legend>
+              <p>此處只儲存範本，不發送訊息。</p>
+              <label>編輯發放範本 <select name="presetId"></select></label>
+              <label>預設訊息名稱 <input name="title" maxlength="80" required></label>
+              <label>預設訊息內容 <textarea name="message" maxlength="1000" required></textarea></label>
+              <label>範本狀態 <select name="status"><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label>範本排序 <input name="sortOrder" type="number" min="0" max="100000" required></label>
+              <button type="submit">儲存發放預設訊息</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantFixedTickets" hidden aria-labelledby="rootMerchantFixedTicketsHeading">
+          <h3 id="rootMerchantFixedTicketsHeading">固定與生日票券</h3>
+          <button id="rootMerchantLoadFixedTickets" type="button" class="secondary">載入固定票券</button>
+          <form id="rootMerchantFixedTicketsForm" hidden>
+            <fieldset>
+              <legend>固定票券排程設定</legend>
+              <p>儲存設定不會立即發放；啟用後由既有排程依設定執行。</p>
+              <label>編輯固定票券 <select name="templateId"></select></label>
+              <label>固定票券名稱 <input name="title" maxlength="100" required></label>
+              <label>票券說明 <textarea name="description" maxlength="240" required></textarea></label>
+              <label>使用方式 <input name="usageMethod" maxlength="120" required></label>
+              <label>使用說明 <textarea name="usageInstructions" maxlength="500" required></textarea></label>
+              <label>公開狀態 <select name="status"><option value="draft">草稿</option><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label>發放週期 <select name="scheduleType"></select></label>
+              <label>月份 <input name="scheduleMonth" type="number" min="1" max="12"></label>
+              <label>每月幾號 <input name="scheduleDay" type="number" min="1" max="31"></label>
+              <label>星期 <select name="scheduleWeekday"><option value="1">一</option><option value="2">二</option><option value="3">三</option><option value="4">四</option><option value="5">五</option><option value="6">六</option><option value="7">日</option></select></label>
+              <label>到期方式 <select name="expiryMode"><option value="month_end">發放當月底</option><option value="week_end">發放當週末</option>
+                <option value="days_after_issue">發放後固定天數</option><option value="fixed_date">指定日期</option></select></label>
+              <label>有效天數 <input name="expiryDays" type="number" min="1" max="3650"></label>
+              <label>指定到期日 <input name="expiryDate" type="date"></label>
+              <label>發放上限（0 不限） <input name="quota" type="number" min="0" max="1000000" required></label>
+              <label>識別色 <input name="accent" type="color" required></label>
+              <fieldset id="rootMerchantFixedTicketTiers"><legend>適用會員階級</legend><div></div></fieldset>
+              <label id="rootMerchantFixedTicketCalendar"><input type="checkbox" name="calendarEnabled"> 顯示在會員活動日曆</label>
+              <label><input type="checkbox" name="notifyLine"> 發放時發送 LINE 通知</label>
+              <label>通知時間（台灣時間；留空沿用預設） <input name="notifyTime" type="time"></label>
+              <label><input type="checkbox" name="requiresLocation"> 核銷需符合定位</label>
+              <fieldset id="rootMerchantFixedTicketLocations" hidden>
+                <legend>核銷地點</legend><div id="rootMerchantFixedTicketLocationRows"></div>
+                <button type="button" id="rootMerchantAddFixedTicketLocation" class="secondary">新增核銷地點</button>
+              </fieldset>
+              <button type="submit">儲存固定票券設定</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantMemberActivities" hidden aria-labelledby="rootMerchantMemberActivitiesHeading">
+          <h3 id="rootMerchantMemberActivitiesHeading">會員活動</h3>
+          <button id="rootMerchantLoadMemberActivities" type="button" class="secondary">載入會員活動</button>
+          <form id="rootMerchantMemberActivitiesForm" hidden>
+            <fieldset>
+              <legend>會員活動設定</legend>
+              <label>編輯會員活動 <select name="activityId"></select></label>
+              <label>會員活動名稱 <input name="title" maxlength="100" required></label>
+              <label>會員活動說明 <textarea name="description" maxlength="1200"></textarea></label>
+              <label>公開狀態 <select name="status"><option value="draft">草稿</option><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label>活動開始日期 <input name="startsOn" type="date" required></label>
+              <label>活動結束日期 <input name="endsOn" type="date"></label>
+              <label>活動連結名稱 <input name="linkLabel" maxlength="100"></label>
+              <label>活動網址 <input name="linkUrl" type="url" maxlength="1200" placeholder="https://"></label>
+              <div id="rootMerchantMemberActivityOfferRules"></div>
+              <button type="submit">儲存會員活動</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantEventTickets" hidden aria-labelledby="rootMerchantEventTicketsHeading">
+          <h3 id="rootMerchantEventTicketsHeading">活動票券</h3>
+          <button id="rootMerchantLoadEventTickets" type="button" class="secondary">載入活動票券</button>
+          <form id="rootMerchantEventTicketsForm" hidden>
+            <fieldset>
+              <legend>活動票券設定</legend>
+              <label>編輯活動票券 <select name="ticketId"></select></label>
+              <label>活動票券名稱 <input name="title" maxlength="100" required></label>
+              <label>票券類型 <select name="ticketType"></select></label>
+              <label>票券說明 <textarea name="description" maxlength="240" required></textarea></label>
+              <label>使用方式 <input name="usageMethod" maxlength="120" required></label>
+              <label>使用說明 <textarea name="usageInstructions" maxlength="500" required></textarea></label>
+              <label>公開狀態 <select name="status"><option value="draft">草稿</option><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label>活動開始日期 <input name="startsOn" type="date"></label>
+              <label>期限方式 <select name="validityMode"><option value="fixed">活動日期</option><option value="relative">獲得後天數</option><option value="both">兩項都要符合</option></select></label>
+              <label id="rootMerchantEventEnds">活動結束日期 <input name="endsOn" type="date"></label>
+              <label id="rootMerchantEventDays" hidden>獲得後有效天數 <input name="validityDays" type="number" min="1" max="3650"></label>
+              <label>票券數量上限（0 不限） <input name="quota" type="number" min="0" max="1000000" required></label>
+              <label id="rootMerchantEventGeoToggle"><input type="checkbox" name="requiresLocation"> 核銷需符合定位</label>
+              <fieldset id="rootMerchantEventLocations" hidden>
+                <legend>核銷地點</legend>
+                <div id="rootMerchantEventLocationRows"></div>
+                <button type="button" id="rootMerchantAddEventLocation" class="secondary">新增核銷地點</button>
+              </fieldset>
+              <fieldset id="rootMerchantEventPrizes" hidden>
+                <legend>獎項與機率</legend>
+                <p>獎項機率合計需為 100%。</p><div id="rootMerchantEventPrizeRows"></div>
+                <button type="button" id="rootMerchantAddEventPrize" class="secondary">新增獎項</button>
+              </fieldset>
+              <label>活動票券連結名稱 <input name="linkLabel" maxlength="120"></label>
+              <label>活動票券連結 <input name="linkUrl" type="url" maxlength="2048" placeholder="https://"></label>
+              <div id="rootMerchantEventOfferRules"></div>
+              <button type="submit">儲存活動票券</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantPointTicketTemplates" hidden aria-labelledby="rootMerchantPointTicketTemplatesHeading">
+          <h3 id="rootMerchantPointTicketTemplatesHeading">集點卡兌換票券範本</h3>
+          <button id="rootMerchantLoadPointTicketTemplates" type="button" class="secondary">載入兌換票券範本</button>
+          <form id="rootMerchantPointTicketTemplatesForm" hidden>
+            <fieldset>
+              <legend>兌換票券範本</legend>
+              <label>編輯票券範本 <select name="ticketId"></select></label>
+              <label>票券名稱 <input name="title" maxlength="100" required></label>
+              <label>票券類型 <select name="ticketType"></select></label>
+              <label>票券說明 <textarea name="description" maxlength="240" required></textarea></label>
+              <label>票券使用方式 <input name="usageMethod" maxlength="120" required></label>
+              <label>票券使用說明 <textarea name="usageInstructions" maxlength="500" required></textarea></label>
+              <label>公開狀態 <select name="status"><option value="draft">草稿</option><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label><input type="checkbox" name="requiresLocation"> 核銷需符合定位</label>
+              <fieldset id="rootMerchantPointTicketLocations" hidden>
+                <legend>核銷地點</legend>
+                <div id="rootMerchantPointTicketLocationRows"></div>
+                <button type="button" id="rootMerchantAddPointTicketLocation" class="secondary">新增核銷地點</button>
+              </fieldset>
+              <fieldset id="rootMerchantPointTicketPrizes" hidden>
+                <legend>獎項與機率</legend>
+                <p>獎項機率合計需為 100%。</p>
+                <div id="rootMerchantPointTicketPrizeRows"></div>
+                <button type="button" id="rootMerchantAddPointTicketPrize" class="secondary">新增獎項</button>
+              </fieldset>
+              <button type="submit">儲存兌換票券範本</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantPointCards" hidden aria-labelledby="rootMerchantPointCardsHeading">
+          <h3 id="rootMerchantPointCardsHeading">個別集點卡與兌換節點</h3>
+          <button id="rootMerchantLoadPointCards" type="button" class="secondary">載入集點卡設定</button>
+          <form id="rootMerchantPointCardsForm" hidden>
+            <fieldset>
+              <legend>集點卡設定</legend>
+              <label>編輯集點卡 <select name="cardId"></select></label>
+              <label>集點卡名稱 <input name="title" maxlength="100" required></label>
+              <label>公開狀態 <select name="status"><option value="draft">草稿</option><option value="active">啟用</option><option value="archived">封存</option></select></label>
+              <label>識別色 <input name="accent" type="color" value="#27665b" required></label>
+              <label>卡面樣式 <select name="styleKey"></select></label>
+              <label>期限 <select name="expiryMode"><option value="unlimited">無期限</option><option value="date">指定日期</option></select></label>
+              <label id="rootMerchantPointCardsExpiry" hidden>到期日期 <input name="expiresOn" type="date"></label>
+              <label>使用方式 <input name="usageMethod" maxlength="120"></label>
+              <label>使用說明 <textarea name="usageInstructions" maxlength="500"></textarea></label>
+              <label>權益說明 <textarea name="benefitDescription" maxlength="500"></textarea></label>
+              <div id="rootMerchantPointRewards"></div>
+              <button type="button" id="rootMerchantAddPointReward" class="secondary">新增兌換節點</button>
+              <button type="submit">儲存集點卡設定</button>
+            </fieldset>
+          </form>
+          <details id="rootMerchantPointCardOrdering" hidden><summary>修訂集點卡排序</summary><p>如有未儲存的單筆資料，請先儲存再調整排序。</p><div></div></details>
+        </section>
+        <section id="rootMerchantTicketRules" hidden aria-labelledby="rootMerchantTicketRulesHeading">
+          <h3 id="rootMerchantTicketRulesHeading">集點卡與活動票券規則</h3>
+          <label>設定類型 <select id="rootMerchantTicketRule"></select></label>
+          <button id="rootMerchantLoadTicketRule" type="button" class="secondary">載入票券規則</button>
+          <form id="rootMerchantTicketRuleForm" hidden>
+            <label id="rootMerchantTicketCountLabel">使用上限（0 不限） <input name="limit" type="number" min="0" max="50" step="1" required></label>
+            <label id="rootMerchantTicketVisibilityLabel" hidden>會員階級顯示方式 <select name="visibility">
+              <option value="eligible_only">只顯示符合資格的票券</option>
+              <option value="higher_preview">也顯示尚未解鎖的票券</option>
+            </select></label>
+            <button type="submit">儲存票券規則</button>
+          </form>
+        </section>
+        <section id="rootMerchantTiers" hidden aria-labelledby="rootMerchantTiersHeading">
+          <h3 id="rootMerchantTiersHeading">會員等級、卡面與特權</h3>
+          <button id="rootMerchantLoadTiers" type="button" class="secondary">載入會員階級</button>
+          <form id="rootMerchantTiersForm" hidden>
+            <div id="rootMerchantTierRows"></div>
+            <p>提早預約天數留空表示沿用商家設定；票券使用上限與最多提前天數填 0 表示不限制。</p>
+            <button type="submit">儲存會員階級</button>
+          </form>
+        </section>
+        <section id="rootMerchantTerms" hidden aria-labelledby="rootMerchantTermsHeading">
+          <h3 id="rootMerchantTermsHeading">會員申請條款</h3>
+          <button id="rootMerchantLoadTerms" type="button" class="secondary">載入會員條款</button>
+          <label id="rootMerchantTermsChoice" hidden>條款版本 <select id="rootMerchantTermsSelect"></select></label>
+          <form id="rootMerchantTermsForm" hidden>
+            <label>版本 <input name="version" type="text" maxlength="40" required></label>
+            <label>標題 <input name="title" type="text" maxlength="120" required></label>
+            <label>摘要 <textarea name="summary" maxlength="500"></textarea></label>
+            <label>完整條款 <textarea name="body" maxlength="20000" required></textarea></label>
+            <label>生效時間（台灣時間） <input name="effectiveAt" type="datetime-local" required></label>
+            <label><input name="required" type="checkbox"> 會員必讀</label>
+            <label><input name="reconsentExisting" type="checkbox"> 既有會員需要重新同意</label>
+            <button id="rootMerchantTermsSave" type="submit">儲存條款草稿</button>
+            <button id="rootMerchantTermsActivate" type="button" class="secondary" hidden>啟用已儲存的條款</button>
+          </form>
+        </section>
+        <section id="rootMerchantModuleLine" hidden aria-labelledby="rootMerchantModuleLineHeading">
+          <h3 id="rootMerchantModuleLineHeading">用戶端 LINE 入口與通知</h3>
+          <label>用戶端功能 <select id="rootMerchantLineFeature"></select></label>
+          <button id="rootMerchantLoadModuleLine" type="button" class="secondary">載入 LINE 設定</button>
+          <form id="rootMerchantModuleLoginForm" hidden>
+            <h4>登入與 Messaging API</h4>
+            <label>用戶端 Login Channel ID <input name="memberChannelId" type="text" inputmode="numeric" maxlength="30" required></label>
+            <label>用戶端 LIFF ID <input name="memberLiffId" type="text" maxlength="100" autocomplete="off" required></label>
+            <label>Messaging API Channel ID <input name="messagingChannelId" type="text" inputmode="numeric" maxlength="30"></label>
+            <p>憑證不顯示。更換時請同時填寫 Token 與 Secret。保留現有設定時兩欄都不填。</p>
+            <label>更新模組 Token <input name="channelAccessToken" type="password" maxlength="4000" autocomplete="new-password"></label>
+            <label>更新模組 Secret <input name="channelSecret" type="password" maxlength="32" autocomplete="new-password"></label>
+            <button type="submit">儲存用戶端 LINE 入口</button>
+          </form>
+          <form id="rootMerchantModuleNotifyForm" hidden>
+            <h4>會員通知路由</h4>
+            <label>通知來源 <select name="mode"><option value="inherit">使用模組的 Messaging API</option><option value="custom">使用獨立官方帳號</option><option value="disabled">停用會員通知</option></select></label>
+            <fieldset id="rootMerchantModuleNotifyCustom" hidden>
+              <legend>獨立官方帳號</legend>
+              <label>通知 Messaging API Channel ID <input name="messagingChannelId" type="text" maxlength="30" inputmode="numeric" required></label>
+              <label>更新通知 Token <input name="channelAccessToken" type="password" maxlength="4000" autocomplete="new-password"></label>
+            </fieldset>
+            <button type="submit">儲存會員通知設定</button>
+          </form>
+        </section>
+        <section id="rootMerchantCatalog" hidden aria-labelledby="rootMerchantCatalogHeading">
+          <h3 id="rootMerchantCatalogHeading">預約項目</h3>
+          <button id="rootMerchantLoadCatalog" type="button" class="secondary">載入預約項目</button>
+          <form id="rootMerchantBookingTypeForm" hidden>
+            <fieldset>
+              <legend>類型設定</legend>
+              <label>選擇要編輯的類型 <select name="typeId"></select></label>
+              <label>類型名稱 <input name="name" maxlength="80" required></label>
+              <fieldset id="rootMerchantCatalogRewards" hidden>
+                <legend>完成服務後自動集點</legend>
+                <label>集點卡 <select name="pointCardId"></select></label>
+                <label>幾分鐘集 1 點 <input name="minutesPerPoint" type="number" min="1" max="10080" step="1"></label>
+              </fieldset>
+              <button type="submit">儲存項目類型</button>
+            </fieldset>
+          </form>
+          <form id="rootMerchantCatalogForm" hidden>
+            <fieldset>
+              <legend>項目設定</legend>
+              <label>預約項目 <select name="serviceId"></select></label>
+              <label>項目名稱 <input name="title" maxlength="100" required></label>
+              <label>項目類型 <select name="typeId" required></select></label>
+              <label>服務分鐘 <input name="durationMinutes" type="number" min="1" max="720" step="1" required></label>
+              <label id="rootMerchantInitialPrice">初始價格 <input name="initialPrice" type="number" min="0" max="10000000" step="1" required></label>
+              <label><input name="active" type="checkbox"> 開放此項目</label>
+              <label><input name="requiresCompanionService" type="checkbox"> 須搭配其他項目</label>
+              <label><input name="femaleRequiresFemaleTechnician" type="checkbox"> 女性顧客限定女性技師</label>
+              <button type="submit">儲存預約項目</button>
+            </fieldset>
+          </form>
+          <details id="rootMerchantBookingTypeOrdering" hidden><summary>修訂預約項目類型排序</summary><p>如有未儲存的單筆資料，請先儲存再調整排序。</p><div></div></details>
+        </section>
+        <section id="rootMerchantReceiptPolicy" hidden aria-labelledby="rootMerchantReceiptPolicyHeading">
+          <h3 id="rootMerchantReceiptPolicyHeading">店內服務時長與快照定位</h3>
+          <button id="rootMerchantLoadReceiptPolicy" type="button" class="secondary">載入店內服務與快照設定</button>
+          <form id="rootMerchantReceiptPolicyForm" hidden>
+            <fieldset>
+              <legend>店內服務</legend>
+              <label>店內服務分鐘 <input name="storeMinutes" type="number" min="1" max="720" step="1" required></label>
+              <fieldset id="rootMerchantReceiptLocations" hidden>
+                <legend>快照定位</legend>
+                <label><input name="snapshotRequired" type="checkbox"> 快照須符合定位</label>
+                <div id="rootMerchantReceiptLocationRows"></div>
+                <button type="button" id="rootMerchantReceiptAddLocation" class="secondary">新增允許地點</button>
+              </fieldset>
+              <button type="submit">儲存店內服務與快照設定</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantNoShow" hidden aria-labelledby="rootMerchantNoShowHeading">
+          <h3 id="rootMerchantNoShowHeading">爽約與線上預約限制</h3>
+          <button id="rootMerchantLoadNoShow" type="button" class="secondary">載入爽約限制</button>
+          <form id="rootMerchantNoShowForm" hidden>
+            <fieldset>
+              <legend>爽約政策</legend>
+              <label><input type="checkbox" name="enabled"> 啟用爽約限制</label>
+              <label>計算最近幾天 <input type="number" name="lookbackDays" min="1" max="3650"></label>
+              <label>累計幾次開始限制 <input type="number" name="thresholdCount" min="1" max="100"></label>
+              <label>限制期限數量 <input type="number" name="durationCount" min="1" max="120"></label>
+              <label>限制期限單位 <select name="durationUnit"><option value="">未設定</option><option value="weeks">週</option><option value="months">個月</option></select></label>
+              <label>到場寬限（分鐘） <input type="number" name="graceMinutes" min="0" max="1440"></label>
+              <label>顯示給用戶的聯絡方式 <textarea name="contactText" maxlength="500"></textarea></label>
+              <button type="submit">儲存爽約限制</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantPrices" hidden aria-labelledby="rootMerchantPricesHeading">
+          <h3 id="rootMerchantPricesHeading">預約項目價格</h3>
+          <button id="rootMerchantLoadPrices" type="button" class="secondary">載入預約價格</button>
+          <label id="rootMerchantPriceChoice" hidden>選擇預約項目 <select id="rootMerchantPriceService"></select></label>
+          <form id="rootMerchantPricesForm" hidden>
+            <fieldset>
+              <legend>發布預約價格</legend>
+              <p id="rootMerchantPriceCurrent"></p>
+              <p>新價格不會改動已成立的預約。</p>
+              <label>新價格（元） <input name="amount" type="number" min="0" max="10000000" step="1" required></label>
+              <label>生效方式 <select name="mode"><option value="immediate">立即生效</option><option value="scheduled">定時生效</option></select></label>
+              <label id="rootMerchantPriceScheduled" hidden>生效時間（台灣時間） <input name="publishAt" type="datetime-local"></label>
+              <button type="submit" id="rootMerchantPriceSubmit">發布價格</button>
+              <button type="button" id="rootMerchantResetPriceEdit" class="secondary" hidden>取消編輯定時價格</button>
+            </fieldset>
+          </form>
+          <div id="rootMerchantPricePublications" aria-label="既有價格發布紀錄"></div>
+        </section>
+        <section id="rootMerchantBookingResources" hidden aria-labelledby="rootMerchantBookingResourcesHeading">
+          <h3 id="rootMerchantBookingResourcesHeading">預約人數上限與主要技師</h3>
+          <button id="rootMerchantLoadBookingResources" type="button" class="secondary">載入預約人數與主要技師</button>
+          <form id="rootMerchantBookingResourcesForm" hidden>
+            <fieldset>
+              <legend>預約資源</legend>
+              <label>每筆預約最多人數 <input name="maxPartySize" type="number" min="1" max="10" step="1" required></label>
+              <label>主要技師 <select name="primaryTechnicianId"></select></label>
+              <label><input name="requirePrimaryTechnician" type="checkbox"> 必須預約主要技師才能成立預約</label>
+              <button type="submit">儲存預約人數與主要技師</button>
+            </fieldset>
+          </form>
+        </section>
+        <section id="rootMerchantBookingCommon" hidden aria-labelledby="rootMerchantBookingCommonHeading">
+          <h3 id="rootMerchantBookingCommonHeading">共用預約設定</h3>
+          <button id="rootMerchantLoadBookingCommon" type="button" class="secondary">載入共用預約設定</button>
+          <form id="rootMerchantBookingCommonForm" hidden>
+            <label>每位用戶待確認預約上限 <input name="pendingBookingLimit" type="number" min="0" max="100" step="1" required></label>
+            <label>開始時間切分（分鐘） <input name="slotIntervalMinutes" type="number" min="5" max="120" step="5" required></label>
+            <label>至少須提前幾天 <input name="minAdvanceDays" type="number" min="0" max="365" step="1" required></label>
+            <label>最遠可預約天數 <input name="maxAdvanceDays" type="number" min="0" max="365" step="1" required></label>
+            <label>電話預約號碼 <input name="phoneBookingNumber" type="tel" maxlength="25"></label>
+            <label><input name="ticketBookingRequired" type="checkbox"> 使用票券須先預約</label>
+            <p>待確認上限與最遠天數填 0 表示不限制。</p>
+            <button type="submit">儲存共用預約設定</button>
+          </form>
+        </section>
+        <section id="rootMerchantBookingMessages" hidden aria-labelledby="rootMerchantBookingMessagesHeading">
+          <h3 id="rootMerchantBookingMessagesHeading">預約訊息設定</h3>
+          <button id="rootMerchantLoadBookingMessages" type="button" class="secondary">載入預約訊息設定</button>
+          <form id="rootMerchantBookingMessagesForm" hidden>
+            <label>預約說明 <textarea name="bookingNotice" maxlength="2000"></textarea></label>
+            <label>預約申請訊息 <textarea name="pendingMessage" maxlength="400" required></textarea></label>
+            <label>預約提醒訊息 <textarea name="reminderMessage" maxlength="400" required></textarea></label>
+            <label>現場修改提醒 <textarea name="onsiteEditMessage" maxlength="400" required></textarea></label>
+            <label>休假提醒 <textarea name="holidayNotice" maxlength="400"></textarea></label>
+            <label>超出可預約範圍提醒 <textarea name="outOfRangeNotice" maxlength="400"></textarea></label>
+            <button type="submit">儲存預約訊息設定</button>
+          </form>
+        </section>
+        <p id="rootMerchantSettingsStatus" role="status" aria-live="polite"></p>
+        <button id="rootMerchantSettingsReload" type="button" class="secondary" hidden>重新載入商家設定</button>
+      </div>
+      <nav aria-label="商家設定入口"><a id="rootMerchantOtherSurface" hidden></a> <a href="/platform/">返回總管理端</a></nav>
     </section>
     <section id="platformWorkspace" hidden>
-      <div class="workspace-heading"><div><h2>已審核商家</h2><p>總管理員管理使用狀態、期限與功能授權；各商家的 LINE Channel、LIFF 和訊息憑證由商家管理員自行設定。</p></div><button id="newTenant" type="button" hidden aria-hidden="true" tabindex="-1">舊版新增商家</button></div>
+      <div class="workspace-heading"><div><h2>已審核商家</h2><p>總管理員可管理使用狀態、期限、功能授權與商家設定；LINE 設定仍須完成各渠道的身分驗證。</p></div><button id="newTenant" type="button" hidden aria-hidden="true" tabindex="-1">舊版新增商家</button></div>
       <p class="notice">核准後即開通已授權功能。停用、到期與功能撤銷會由伺服器阻擋；復權保留原有設定。</p>
       <section id="globalAdminLoginSettings" aria-labelledby="globalAdminLoginTitle">
         <h3 id="globalAdminLoginTitle">全域管理端登入（未指定商家）</h3>

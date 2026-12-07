@@ -290,3 +290,31 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
   display: flex; align-items: center; min-block-size: 44px; padding: .4rem .65rem;
   border: 1px solid currentColor; border-radius: .45rem; color: inherit; overflow-wrap: anywhere;
 }
+
+#rootMerchantSettings form:not([hidden]) {
+  display: grid;
+  gap: .6rem;
+  min-width: 0;
+  margin-block: 1rem;
+}
+#rootMerchantSettings fieldset {
+  min-inline-size: 0;
+  border: 1px solid var(--line, currentColor);
+  border-radius: .6rem;
+}
+#rootMerchantSettings form label,
+#rootMerchantSettings fieldset label { display: block; }
+#rootMerchantSettings input:not([type="checkbox"]) { width: 100%; max-width: 100%; box-sizing: border-box; }
+#rootMerchantSettings button { justify-self: start; white-space: normal; }
+#rootMerchantSettings h3 { margin-block: .3rem; }
+#rootMerchantSettings [hidden] { display: none !important; }
+#rootMerchantSettings textarea { min-width: 0; width: 100%; box-sizing: border-box; }
+
+.root-settings-vacation-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(2.9rem, 1fr));
+  gap: .3rem;
+}
+.root-settings-vacation-days button { min-block-size: 2.75rem; padding: .25rem; }
+.root-settings-vacation-days button[aria-pressed="true"] { background: var(--ink, #22364b); color: #fff; }
+.root-settings-vacation-days button[data-changed="true"] { outline: 2px dashed currentColor; outline-offset: -4px; }
