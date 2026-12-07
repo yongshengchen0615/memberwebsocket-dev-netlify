@@ -74,3 +74,24 @@ test('AC-PT-001: transfer lookup and debit require active points grant',async()=
  assert.equal(actionFeatures('points.transfer.adminDebit'),null);
  assert.throws(()=>assertBusinessAction(ctx,'points.transfer.adminDebit'),e=>e.code==='FEATURE_ACTION_UNMAPPED');
 });
+
+test('disabled booking offers cannot be attached or redeemed, while ordinary bookings still work', async()=>{
+ const {assertBusinessAction,assertBusinessRpc}=await source();
+ const features={...ctx.features,points:false,events:false,calendar:false};
+ const disabledContext={...ctx,features};
+ for(const action of ['user.booking.create','user.booking.update','user.booking.group.create','user.booking.group.update']){
+  assert.doesNotThrow(()=>assertBusinessAction(disabledContext,action,{benefits:[]}));
+  for(const kind of ['points','event','calendar']){
+   const benefits=[{kind,id:'fixture'}];
+   assert.throws(()=>assertBusinessAction(disabledContext,action,{benefits}),{code:'FEATURE_DISABLED'});
+   assert.throws(()=>assertBusinessAction(disabledContext,action,{participants:[{benefits}]}),{code:'FEATURE_DISABLED'});
+  }
+ }
+ const query={select(){return this;},eq(){return this;},then(resolve){return resolve({data:[{benefit_kind:'event'}]});}};
+ await assert.rejects(assertBusinessRpc(disabledContext,'complete_booking_with_benefits_request',
+  {p_booking_id:'fixture'},{from:()=>query}),{code:'FEATURE_DISABLED'});
+ const eventsOnly={...ctx,features:{...features,events:true}};
+ assert.doesNotThrow(()=>assertBusinessAction(eventsOnly,'user.booking.group.create',{benefits:[{kind:'event',id:'fixture'}]}));
+ assert.throws(()=>assertBusinessAction(eventsOnly,'user.booking.group.create',{benefits:[{kind:'points',id:'fixture'}]}),
+  {code:'FEATURE_DISABLED'});
+});

@@ -979,12 +979,25 @@
   }
 
   function skipsBenefitReview() {
-    return window.BookingGroupUI?.skipsBenefitReview?.() === true;
+    const noBenefitFeature = ['points', 'event', 'calendar'].every(
+      kind => window.BusinessContext?.allowsBenefit?.(kind) === false
+    );
+    return noBenefitFeature || window.BookingGroupUI?.skipsBenefitReview?.() === true;
   }
 
   function updateConfirmationAction() {
     state.confirmationDirect = skipsBenefitReview();
     els.confirmBookingButton.textContent = state.confirmationDirect ? '確認預約送出' : '下一步：選擇優惠';
+  }
+
+  function syncConfirmationBenefitFeatures() {
+    if (state.submitting || !els.confirmBookingButton) return;
+    if (skipsBenefitReview() && !els.bookingBenefitModal.classList.contains('hidden')) {
+      closeBenefitStep();
+      showConfirmMessage('目前不需選擇優惠，請確認預約內容後送出。', 'success');
+    } else if (!els.bookingConfirmModal.classList.contains('hidden')) {
+      updateConfirmationAction();
+    }
   }
 
   function renderConfirmation(items) {
@@ -1070,6 +1083,7 @@
     if (state.submitting || els.bookingBenefitModal.classList.contains('hidden')) return;
     els.bookingBenefitModal.classList.add('hidden');
     els.bookingConfirmModal.classList.remove('hidden');
+    updateConfirmationAction();
     clearConfirmMessage();
     els.confirmBookingButton.focus();
   }
@@ -1253,6 +1267,7 @@
       els.useBookingBenefitsButton.textContent = '確認使用優惠送出預約';
       els.skipBookingBenefitsButton.textContent = '不使用優惠送出預約';
       updateBenefitSubmitButtons();
+      syncConfirmationBenefitFeatures();
       els.submitBookingButton.disabled = !state.selectedSlot || bookingRestricted();
     }
   }
@@ -1736,6 +1751,7 @@
   }
 
   window.addEventListener('pagehide', () => window.clearTimeout(state.priceRefreshTimer));
+  window.addEventListener('business:features-changed', syncConfirmationBenefitFeatures);
   window.addEventListener('booking:benefits-changed',()=>{
     if(!state.submitting)state.pendingBookingWrite=null;
     if(els.useBookingBenefitsButton)updateBenefitSubmitButtons();

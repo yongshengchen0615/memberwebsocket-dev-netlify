@@ -15,7 +15,7 @@ test('AC-002: booking benefits never query or expose disabled point, event and c
  db.businessFeatures={booking:true};
  const result=await loadBookingBenefits(db,member,'silver',today);
  assert.deepEqual(result.items,[]);
- assert.equal(db.calls.some(call=>['point_cards','point_tickets','point_card_rewards','event_tickets','event_ticket_claims','calendar_items'].includes(call.table)),false);
+ assert.deepEqual(db.calls, [], 'old ticket, activity and balance fixtures are not read');
 });
 
 test('AC-002: events-only bookings retain existing event-ticket reservation locks',async()=>{
