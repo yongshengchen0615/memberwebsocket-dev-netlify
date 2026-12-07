@@ -35,6 +35,7 @@
     bookableTechniciansByDate: new Map(),
     hoursByDate: new Map(),
     legacyHours: null,
+    pendingBookingGate: null,
     technicianLeaveErrorMonth: '',
   };
 
@@ -43,6 +44,8 @@
   window.addEventListener('DOMContentLoaded', () => {
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
+      'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
+      'bookingPendingLimitRecords', 'bookingRecordMonthNavigation', 'bookingRecordMonthTemplate', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus', 'refreshBookingPendingLimitButton',
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
@@ -54,6 +57,12 @@
 
     ensureHolidayUi();
     els.retryBookingDateListButton?.addEventListener('click', () => void loadMonthOccupancy());
+    els.refreshBookingPendingLimitButton?.addEventListener('click', () => void loadMonthOccupancy());
+    window.addEventListener('booking:pending-limit-reached', () => {
+      setPendingBookingGate({blocked: true, limit: state.pendingBookingGate?.limit || 0,
+        recordDates: state.pendingBookingGate?.recordDates || []});
+      revalidateVisibleMonth();
+    });
     state.today = taipeiDate();
     state.minimumDate = state.today;
     state.month = state.today.slice(0, 7);
@@ -65,7 +74,7 @@
     els.closeBookingDayButton?.addEventListener('click', () => closeDayModal(true));
     els.startDayBookingButton?.addEventListener('click', () => {
       const date = state.historyDate;
-      if (!state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
+      if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;
       state.returnToDayAfterAppointment = true;
       closeDayModal(false);
       const modeToggle = document.getElementById('bookingAccessibleToggle');
@@ -255,6 +264,16 @@
     loadMonthOccupancy();
   }
 
+  function changeBookingRecordMonth(delta) {
+    if (!state.pendingBookingGate?.blocked) return;
+    const next = shiftMonth(state.month, delta);
+    // Record navigation is independent of the window for creating a new booking.
+    if (next < '2000-01' || next > '2200-12') return;
+    state.month = next;
+    renderCalendar();
+    void loadMonthOccupancy();
+  }
+
   function applyGlobalSettings(detail) {
     const today = String(detail.today || state.today || taipeiDate()).slice(0, 10);
     const rawDays = Number(detail.settings?.minAdvanceDays ?? state.minAdvanceDays ?? 0);
@@ -354,9 +373,112 @@
       state.technicianLeaveErrorMonth !== state.month || !state.confirmedMonths.has(state.month);
   }
 
+  function releaseCalendarFocusIfNeeded(active) {
+    if (!active) return;
+    if (els.bookingDateList?.contains(active) || els.appointmentPanel?.contains(active)
+        || els.bookingConfirmModal?.contains(active) || document.getElementById('bookingBenefitModal')?.contains(active)) {
+      els.bookingPendingLimitTitle?.focus();
+    }
+  }
+
+  function setPendingBookingGate(gate) {
+    if (typeof gate?.blocked !== 'boolean') return; // old Edge responses never clear a known block
+    const limit = Number.isInteger(gate.limit) && gate.limit > 0 && gate.limit <= 100 ? gate.limit : 0;
+    const recordDates = Array.isArray(gate.recordDates) ? gate.recordDates.slice(0, 100).filter(
+      date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ) : [];
+    const newlyBlocked = gate.blocked && !state.pendingBookingGate?.blocked;
+    const active = document.activeElement;
+    const wasEditing = document.getElementById('editingBookingNotice')?.classList.contains('hidden') === false;
+    state.pendingBookingGate = {blocked: gate.blocked, limit, recordDates, moreRecords: gate.moreRecords === true};
+    if (newlyBlocked && !wasEditing) {
+      window.dispatchEvent(new Event('booking:pending-limit-blocked'));
+      clearSelectedDate();
+      closeAppointmentModal(false);
+    }
+    renderCalendar();
+    if (newlyBlocked && !wasEditing) releaseCalendarFocusIfNeeded(active);
+  }
+
+  function renderBookingRecordMonths(blocked) {
+    const host = els.bookingRecordMonthNavigation;
+    if (!host) return;
+    if (!blocked) {
+      if (host.childElementCount) host.replaceChildren();
+      return;
+    }
+    if (!host.childElementCount && els.bookingRecordMonthTemplate?.content) {
+      host.append(els.bookingRecordMonthTemplate.content.cloneNode(true));
+      host.querySelector('#previousBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(-1));
+      host.querySelector('#nextBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(1));
+    }
+    const label = host.querySelector('#bookingRecordMonthLabel');
+    const previous = host.querySelector('#previousBookingRecordMonth');
+    const next = host.querySelector('#nextBookingRecordMonth');
+    const [year, month] = state.month.split('-').map(Number);
+    if (label) label.textContent = `${year} 年 ${month} 月`;
+    if (previous) previous.disabled = state.month <= '2000-01';
+    if (next) next.disabled = state.month >= '2200-12';
+  }
+
+  function renderPendingBookingGate() {
+    const gate = state.pendingBookingGate;
+    const blocked = gate?.blocked === true;
+    const active = document.activeElement;
+    const restoreDate = els.bookingPendingLimitRecords?.contains(active) ? active.dataset.bookingRecordDate : '';
+    const restoreCalendar = !blocked && els.bookingPendingLimitNotice?.contains(active);
+    els.bookingView?.toggleAttribute('data-booking-pending-limit', blocked);
+    if (els.bookingDateList) {
+      els.bookingDateList.hidden = blocked;
+      els.bookingDateList.classList.toggle('hidden', blocked);
+    }
+    if (els.bookingDateInstructions) els.bookingDateInstructions.hidden = blocked;
+    if (els.bookingDatePreviewStatus) {
+      els.bookingDatePreviewStatus.hidden = blocked;
+      els.bookingDatePreviewStatus.classList.toggle('hidden', blocked);
+    }
+    if (!els.bookingPendingLimitNotice) return false;
+    els.bookingPendingLimitNotice.hidden = !blocked;
+    els.bookingPendingLimitNotice.classList.toggle('hidden', !blocked);
+    renderBookingRecordMonths(blocked);
+    if (!blocked) {
+      els.bookingPendingLimitRecords.replaceChildren();
+      els.bookingPendingLimitRefreshStatus.textContent = '';
+      return restoreCalendar;
+    }
+    els.bookingPendingLimitTitle.textContent = gate.limit
+      ? `待確認預約已達 ${gate.limit} 筆上限` : '待確認預約已達上限';
+    els.bookingPendingLimitMore.hidden = !gate.moreRecords;
+    els.bookingPendingLimitRefreshStatus.textContent = state.monthErrors.has(state.month) ? '目前無法確認名額，請稍後再試。' : '';
+    const monthDates = [...state.occupiedByDate.keys(), ...state.memberBookedByDate.keys()]
+      .filter(date => date.startsWith(state.month + '-'));
+    const dates = [...new Set([...gate.recordDates, ...monthDates])].sort();
+    const existing = [...els.bookingPendingLimitRecords.querySelectorAll('[data-booking-record-date]')];
+    if (existing.map(button => button.dataset.bookingRecordDate).join(',') === dates.join(',')) return false;
+    els.bookingPendingLimitRecords.replaceChildren(...dates.map(date => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button button-light';
+      button.dataset.bookingRecordDate = date;
+      button.textContent = `查看 ${formatDate(date)} 的預約`;
+      button.addEventListener('click', () => openDayModal(date, button));
+      item.appendChild(button);
+      return item;
+    }));
+    if (restoreDate)
+      (els.bookingPendingLimitRecords.querySelector(`[data-booking-record-date="${restoreDate}"]`) || els.refreshBookingPendingLimitButton)?.focus();
+    return false;
+  }
+
   function renderCalendar() {
     if (typeof document === 'undefined' || !els.calendarGrid) return;
+    const restoreCalendar = renderPendingBookingGate();
     updateDayAction();
+    if (state.pendingBookingGate?.blocked) {
+      els.calendarGrid.replaceChildren();
+      return;
+    }
     const [year, month] = state.month.split('-').map(Number);
     const dayCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const confirmed = state.confirmedMonths.has(state.month);
@@ -392,6 +514,7 @@
       if (els.bookingDateListPhone.hidden) els.bookingDateListPhone.removeAttribute('href');
       else els.bookingDateListPhone.href = `tel:${phone.replace(/[ ()-]/g,'')}`;
     }
+    if (restoreCalendar) els.calendarMonthLabel?.focus();
     if (focusedDate && /^\d{4}-\d{2}-\d{2}$/.test(focusedDate)) {
       (els.calendarGrid.querySelector(`[data-date="${focusedDate}"]`) || els.calendarMonthLabel)?.focus();
     }
@@ -489,12 +612,14 @@
     const date = state.historyDate;
     const preview = els.bookingView?.hasAttribute?.('data-booking-date-preview') === true;
     const confirmed = Boolean(date && state.confirmedMonths.has(date.slice(0, 7)));
-    const reason = bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '');
+    const blocked = state.pendingBookingGate?.blocked === true;
+    const reason = blocked ? '待確認預約已達上限，暫時無法新增預約。'
+      : bookingBlockReason(date) || (!confirmed ? '尚未確認此日期的開放狀態。' : '');
     const holidays = state.holidaysByDate.get(date) || [];
     const isHoliday = holidays.length > 0;
     const phone = safePhoneBookingNumber(state.phoneBookingNumber);
     // Online lead-time rules do not block merchant-assisted phone enquiries.
-    const phoneAllowed = Boolean(phone && date && confirmed && reason && !phoneBookingBlockReason(date));
+    const phoneAllowed = Boolean(!blocked && phone && date && confirmed && reason && !phoneBookingBlockReason(date));
     // All dates outside online-booking range must hide online action.
     const phoneOnly = Boolean(phoneAllowed && reason && date < state.minimumDate);
     if (els.startDayBookingButton) {
@@ -608,7 +733,7 @@
     const date = state.historyDate || state.selectedDate;
     if (state.lastDateTrigger?.isConnected) {state.lastDateTrigger.focus();return;}
     const trigger = els.calendarGrid?.querySelector(`[data-date="${date}"]`);
-    (trigger || els.calendarMonthLabel)?.focus();
+    (trigger || (state.pendingBookingGate?.blocked ? els.bookingPendingLimitTitle : els.calendarMonthLabel))?.focus();
   }
 
   function resetMemberHistory() {
@@ -616,6 +741,7 @@
     state.occupancyRequestSeq += 1;
     window.BookingSystem?.setBookingNotice?.('');
     state.startupCalendar = null;
+    state.pendingBookingGate = null;
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
@@ -700,6 +826,8 @@
       if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
 
       if (!Array.isArray(result.holidays)) throw new Error('BOOKING_DATES_UNAVAILABLE');
+      const wasBlocked = state.pendingBookingGate?.blocked === true;
+      setPendingBookingGate(result.pendingBookingGate);
       if (result.settings || result.today) {
         applyGlobalSettings({ settings: result.settings || {}, today: result.today || state.today });
       }
@@ -754,9 +882,11 @@
         closeAppointmentModal(false);
       }
       state.confirmedMonths.add(month);
-      if (month < state.minimumDate.slice(0, 7) &&
-          (!state.maximumDate || state.maximumDate >= state.minimumDate) &&
-          (startup || state.confirmedMonths.size === 1)) {
+      const bookingMonth = state.minimumDate.slice(0, 7);
+      const afterBookingWindow = Boolean(state.maximumDate && month > state.maximumDate.slice(0, 7));
+      const restoreBookingMonth = wasBlocked && (month < bookingMonth || afterBookingWindow);
+      if (!state.pendingBookingGate?.blocked && (!state.maximumDate || state.maximumDate >= state.minimumDate) &&
+          (restoreBookingMonth || (month < bookingMonth && (startup || state.confirmedMonths.size === 1)))) {
         state.month = state.minimumDate.slice(0, 7);
         if (startup) startup.month = state.month;
         renderCalendar();
@@ -900,6 +1030,7 @@
   }
 
   function selectDate(date, trigger) {
+    if (state.pendingBookingGate?.blocked) return;
     if (date < (state.minimumDate || state.today) || (state.maximumDate && date > state.maximumDate)) return;
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) {
