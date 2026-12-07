@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
@@ -55,7 +55,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(r.request().method()!=='POST')return r.fulfill({status:204});
   const input=r.request().postDataJSON();calls.push(input.action);requests.push(input);
   let data={};
-  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...(snapshotGrant?{points:true}:{})},line};
+  if(input.action==='platform.business.public')data={business:'fixture-shop',name:'測試店',features:{booking:true,membership:true,...(snapshotGrant?{points:true}:{}),...(benefitGrant?{events:true}:{})},line};
   if((input.action==='user.booking.bootstrap'&&input.view!=='day-history')||input.action==='user.member.bootstrap')await hold.wait;
   if(input.action==='user.booking.bootstrap'){
     if(input.view==='day-history'){
@@ -214,7 +214,7 @@ test('capped members can navigate to confirmed bookings in another month without
 test('first available batch can be selected before the latter batch and completion',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.setViewportSize({width:320,height:720});
- const h=await fixture(page,{slotStreaming:true,holdBenefits:true});
+ const h=await fixture(page,{slotStreaming:true,holdBenefits:true,benefitGrant:true});
  const available=(hour)=>({startTime:hour+':00',endTime:hour+':40',startAt:h.open+'T'+hour+':00:00+08:00',
   endAt:h.open+'T'+hour+':40:00+08:00',available:true});
  try{
@@ -553,7 +553,7 @@ test('only the expanded date shows its own roster envelope, without an additiona
 
 for(const [named,race] of [[false,false],[true,false],[false,true]]) test('optional primary benefit review uses the selected participants: '+named+' / cap race '+race,async({page})=>{
  await page.setViewportSize({width:390,height:844});
- const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race,benefitGrant:true});
  try{
   h.hold.release();
   await expect(page.locator('#bookingView')).toBeVisible();

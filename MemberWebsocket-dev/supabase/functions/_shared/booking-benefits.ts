@@ -22,6 +22,9 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   const features=(db as any).businessFeatures;
   const tierEnabled=(db as any).businessEntitlements?.membershipTierEnabled !== false;
   const allowed=(feature:string)=>!features||features[feature]===true;
+  if (!['points','events','calendar'].some(allowed)) {
+    return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,tierTicketLimit:0};
+  }
   const empty={data:[],error:null};
   // Member and tier are resolved by the authenticated handler, never the body.
   // Fixed-size batched reads; no ticket issuance, claim or redemption occurs here.

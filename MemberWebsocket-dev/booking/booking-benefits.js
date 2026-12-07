@@ -14,7 +14,6 @@
   let pointTicketMaxPerRedemption = 1;
   let tierTicketLimit = 0;
   let currentBookingId = '';
-  let featureGeneration = 0;
   let currentServiceIds = new Set();
   let currentServiceAmounts = new Map();
   let currentPartySize = 1;
@@ -29,6 +28,7 @@
   const el = (id) => document.getElementById(id);
   const keyFor = (kind, id) => `${String(kind || '')}:${String(id || '')}`;
   const allowed=item=>window.BusinessContext?.allowsBenefit?.(item?.kind)!==false;
+  const hasBenefitFeature=()=>kindOrder.some(kind=>allowed({kind}));
 
   function state(value, message) {
     const section = el('bookingBenefits');
@@ -298,8 +298,8 @@
   function render(items = renderedItems) {
     renderedItems = (Array.isArray(items) ? items : []).filter(allowed);
     const guide = el('bookingTicketGuide');
-    if (guide && guidedTicketId) {
-      guide.classList.remove('hidden');
+    if (guide && guidedTicketId) guide.classList.toggle('hidden', !allowed({kind:'event'}));
+    if (guide && guidedTicketId && allowed({kind:'event'})) {
       const owned = renderedItems.find(item => item.kind === 'event' && item.id === guidedTicketId && item.selectionId);
       const guideText = el('bookingTicketGuideText');
       if (guideText) guideText.textContent = owned
@@ -457,7 +457,7 @@
   }
 
   async function load() {
-    if (!config || disposed || !inventoryRequested) return;
+    if (!config || disposed || !inventoryRequested || !hasBenefitFeature()) return;
     if (inFlight) return;
     const current = ++sequence;
     inFlight = true;
@@ -492,7 +492,7 @@
   }
 
   function invalidate() {
-    if (!config || disposed || !inventoryRequested) return;
+    if (!config || disposed || !inventoryRequested || !hasBenefitFeature()) return;
     if (inFlight) {
       sequence += 1;
       queued = true;
@@ -504,7 +504,7 @@
   }
 
   function syncNow(invalidatePending = true) {
-    if (!config || disposed || (!inventoryRequested && invalidatePending)) return;
+    if (!config || disposed || !hasBenefitFeature() || (!inventoryRequested && invalidatePending)) return;
     inventoryRequested = true;
     // Reopening the same inventory can reuse its pending read. Context changes
     // need a fresh result and must discard the response already in flight.
@@ -529,12 +529,19 @@
       if (timer !== null) { window.clearTimeout(timer); timer = null; }
       void load();
     });
+    if (!hasBenefitFeature()) render([]);
     if (inventoryRequested) void load();
   }
 
   let freshness = null;
   window.addEventListener('business:features-changed',()=>{
-    featureGeneration++;
+    if (!hasBenefitFeature()) {
+      sequence++;
+      queued = false;
+      inventoryReady = false;
+      if (timer !== null) { window.clearTimeout(timer); timer = null; }
+      state('ready', '');
+    }
     for(const [key,item]of selected)if(!allowed(item))selected.delete(key);
     render(renderedItems.filter(allowed));
     emitSelectionChange();

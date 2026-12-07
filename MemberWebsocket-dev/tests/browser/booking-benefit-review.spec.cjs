@@ -231,3 +231,78 @@ test('AC-008: long mobile offer list scrolls without hiding final actions', asyn
   expect(bounds.submitBottom).toBeLessThanOrEqual(bounds.cardBottom);
   expect(bounds.skipBottom).toBeLessThanOrEqual(bounds.cardBottom);
 });
+
+test('BOOKING-OFFERS-OFF: direct confirmation does not load old offers even on an eager entry', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    window.BusinessContext = { allowsBenefit: () => false };
+    window.BookingSystem.bookingBenefits = async () => {
+      window.__benefitSyncCount++;
+      return {items:[{kind:'event',selectionId:'EC-OLD',title:'既有贈券',selectable:true}]};
+    };
+  });
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(() => {
+    window.BookingBenefits.start({}, 'fixture');
+    window.BookingBenefits.setSelection([{kind:'event',id:'EC-OLD'}]);
+    window.BookingBenefits.invalidate();
+    window.BookingBenefits.syncNow(false);
+    window.dispatchEvent(new Event('business:features-changed'));
+  });
+  const submit=page.getByRole('button',{name:'確認預約送出',exact:true});
+  await expect(submit).toBeVisible();
+  await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+  await submit.click();
+  await expect(page.locator('#bookingConfirmMessage')).toContainText('fixture:');
+  const result=await page.evaluate(()=>({reads:window.__benefitSyncCount,writes:window.__writes}));
+  expect(result.reads).toBe(0);
+  expect(result.writes).toHaveLength(1);
+  expect(result.writes[0].payload.benefits).toEqual([]);
+});
+
+test('BOOKING-OFFERS-REVOKED: late inventory cannot reopen review or attach a revoked offer', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    window.__allowedBenefits=new Set(['event']);
+    window.BusinessContext={allowsBenefit:kind=>window.__allowedBenefits.has(kind)};
+    window.BookingSystem.bookingBenefits=()=>new Promise(resolve=>{window.__completeBenefits=resolve;});
+  });
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(()=>window.BookingBenefits.start({},'fixture',{defer:true}));
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  await expect(page.locator('#bookingBenefitModal')).toBeVisible();
+  await page.evaluate(()=>{
+    window.BookingBenefits.setSelection([{kind:'event',id:'EC-OLD'}]);
+    window.__allowedBenefits.clear();
+    window.dispatchEvent(new Event('business:features-changed'));
+    window.__completeBenefits({items:[{kind:'event',selectionId:'EC-OLD',title:'既有贈券',selectable:true}]});
+  });
+  await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+  await expect(page.getByRole('button',{name:'確認預約送出',exact:true})).toBeFocused();
+  expect(await page.evaluate(()=>[window.BookingBenefits.getItems(), window.BookingBenefits.selectionPayload(),window.__writes])).toEqual([[],[],[]]);
+});
+
+test('BOOKING-OFFERS-PARTIAL: keep enabled offers, hide disabled ones, and honor the primary technician rule', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    window.BusinessContext={allowsBenefit:kind=>kind==='event'};
+    window.BookingSystem.bookingBenefits=async()=>({items:[
+      {kind:'event',selectionId:'EC-YES',title:'啟用的票券',selectable:true},
+      {kind:'points',selectionId:'PC-NO',title:'已停用集點券',selectable:true},
+      {kind:'calendar',title:'已停用會員活動'},
+      {kind:'event',selectionId:'EC-NO',title:'不符合的票券',locked:true,selectable:false},
+    ]});
+  });
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(()=>window.BookingBenefits.start({},'fixture',{defer:true}));
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  const modal=page.locator('#bookingBenefitModal');
+  await expect(modal.getByRole('checkbox',{name:'本次預約使用啟用的票券'})).toBeVisible();
+  await expect(modal.locator('.booking-benefit')).toHaveCount(1);
+  await page.evaluate(()=>{
+    window.BookingGroupUI={skipsBenefitReview:()=>true};
+    window.dispatchEvent(new Event('business:features-changed'));
+  });
+  await expect(modal).toBeHidden();
+  await expect(page.getByRole('button',{name:'確認預約送出',exact:true})).toBeVisible();
+});
