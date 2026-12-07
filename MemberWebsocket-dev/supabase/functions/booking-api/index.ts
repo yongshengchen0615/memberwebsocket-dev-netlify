@@ -111,6 +111,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["FRONTDESK_DIRECT_CANCELLATION_DISABLED",409,"CANCELLATION_MODE_CHANGED","商家櫃檯設定已變更，請重新整理後再操作。"],
     ["FRONTDESK_UNAVAILABLE",409,"CANCELLATION_MODE_CHANGED","商家櫃檯設定已變更，請重新整理後再操作。"],
     ["ADMIN_REQUIRED",403,"ADMIN_REQUIRED","目前沒有管理員權限。"],
+    ["BUSINESS_FORBIDDEN",403,"BUSINESS_FORBIDDEN","目前沒有此商家的預約審核權限。"],
     ["PHONE_BOOKING_CONFLICT",409,"PHONE_BOOKING_CONFLICT","此時段已有預約，請先取消原預約，或選擇其他時段。"],
     ["ADMIN_WALKIN_NOT_OVERLAPPING",400,"ADMIN_WALKIN_NOT_OVERLAPPING","現場預約開始時間必須位於原預約區間內（含結束時間）。"],
     ["ADMIN_WALKIN_POLICY",400,"ADMIN_WALKIN_POLICY","衝突預約時間或總時長不符合櫃檯設定，請重新整理後再選擇。"],
@@ -1477,6 +1478,20 @@ async function adminStatusUpdate(supabase: SupabaseClient, identity: Identity, b
   if (nextStatus !== "rejected" && rejectionReason) {
     throw new ApiError(400, "INVALID_BOOKING_REJECTION_REASON", "只有拒絕預約才能指定拒絕原因。");
   }
+  if (nextStatus === "confirmed" && businessContext()) {
+    const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
+    if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
+      throw new ApiError(409, "BOOKING_CONFLICT", "預約已更新，請重新整理後再確認。");
+    }
+    const result = await supabase.rpc("platform_admin_confirm_booking", {
+      p_actor: identity.lineUserId, p_booking: bookingId, p_expected: expectedUpdatedAt, p_note: adminNote,
+    });
+    if (result.error) throw mapDatabaseError(result.error);
+    const stored = await supabase.from("bookings").select("*, members!bookings_member_id_fkey(display_name, member_code)").eq("id", bookingId).single();
+    if (stored.error) throw mapDatabaseError(stored.error);
+    return { booking: (await hydrateBookings(supabase, [stored.data]))[0] };
+  }
+
   const existing = await supabase.from("bookings").select("*").eq("id", bookingId).maybeSingle();
   if (existing.error) throw mapDatabaseError(existing.error);
   const booking = existing.data;

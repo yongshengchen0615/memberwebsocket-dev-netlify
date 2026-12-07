@@ -3,7 +3,7 @@ import { buildBookingFlexMessage } from './delivery.ts';
 const lineId=/^U[0-9a-f]{32}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const time=/^[0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
-const noticeKinds = new Map([['confirmed','櫃檯確認預約'],['cancelled','用戶已取消預約'],['frontdesk-edited','櫃檯修改預約']]);
+const noticeKinds = new Map([['confirmed','櫃檯確認預約'],['admin-confirmed','管理端確認預約'],['cancelled','用戶已取消預約'],['frontdesk-edited','櫃檯修改預約']]);
 
 // Phone fields never leave the database projection. Also redact common phone
 // numbers volunteered in display text; do not erase dates or normal durations.

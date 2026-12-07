@@ -6,7 +6,7 @@ const tech='20000000-0000-4000-8000-000000000001',tech2='20000000-0000-4000-8000
 const app='30000000-0000-4000-8000-000000000001',app2='30000000-0000-4000-8000-000000000002';
 const booking='40000000-0000-4000-8000-000000000001',booking2='40000000-0000-4000-8000-000000000002',booking3='40000000-0000-4000-8000-000000000003';
 const staffA='U'+'b'.repeat(32),staffB='U'+'c'.repeat(32),owner='U'+'a'.repeat(32);
-const schemaA='business_'+'a'.repeat(32),schemaB='business_'+'b'.repeat(32);
+const schemaA='business_'+tenantA.replaceAll('-',''),schemaB='business_'+tenantB.replaceAll('-','');
 const migrations=['20261204162000_technician_booking_notices.sql','20261204192800_technician_notices_without_expiration.sql'].map(name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
 async function setup(db){
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema platform_private;
@@ -129,7 +129,7 @@ test('roster-held capacity does not notify before the desk confirms and stale al
  }finally{await db.close();}
 });
 
-test('only frontdesk confirmations and completed user cancellations deliver per-assignment cards; coworkers do not receive personal notes',async()=>{
+test('verified desk and admin confirmations, and member cancellations, deliver scoped per-assignment cards',async()=>{
  const db=new PGlite();
  try {
   await setup(db);
@@ -282,5 +282,51 @@ test('only frontdesk confirmations and completed user cancellations deliver per-
   assert.doesNotMatch(JSON.stringify(conflictCard),/不應引用原會員|0900000000|陳先生/);
   await db.query('update platform_private.technician_applications set status=$1 where id=$2',['suspended',app]);
   assert.equal(await delivery(db,tenantA,c.id),null,'do not send after unlink/revocation');
+  // Apply the release after exercising unchanged existing paths. The PGlite
+  // fixture binds fake control-plane authorization; the applied notification,
+  // transition and assignment/recipient checks below are the real procedures.
+  await db.exec(`alter table platform_private.tenants add column access_revoked_before timestamptz;
+    create function platform_private.require_merchant_access(a text,t uuid,issued timestamptz)
+      returns platform_private.tenants language sql as $$select x from platform_private.tenants x where x.id=t and x.owner_line_user_id=a$$;
+    create function public.platform_operator_authorization(a text,t uuid,issued timestamptz)
+      returns jsonb language sql as $$select null::jsonb$$;
+    create function platform_private.require_operator_action(a text,t uuid,i timestamptz,p text)
+      returns void language plpgsql as $$begin raise exception 'BUSINESS_FORBIDDEN'; end$$;
+    update platform_private.technician_applications set status='approved' where id='${app}';
+    create table ${schemaB}.admins(line_user_id text,status text,role text);
+    create table ${alias}.admins(line_user_id text,status text,role text);
+    insert into ${alias}.admins values('${owner}','active','admin');
+    alter table ${alias}.bookings add column updated_at timestamptz default now(),
+      add column confirmed_at timestamptz,add column cancellation_reviewed_at timestamptz,add column receipt_submission_id text;`);
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205164205_admin_confirmation_both_notices.sql'),'utf8'));
+  const newBooking='40000000-0000-4000-8000-000000000006';
+  await insert(db,alias,newBooking,2,'pending',person);
+  const req='BOOK-'+newBooking;
+  const [{updated_at:version}]=(await db.query(`update ${alias}.bookings set request_id=$2 where id=$1 returning updated_at`,[newBooking,req])).rows;
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$4,$5),($1,$3,true,$4,$5)`,[newBooking,tech,tech2,start,end]);
+  const adminConfirm=(bid=newBooking,expected=version,actor=owner,tenant=tenantA)=>
+    db.query('select public.platform_admin_confirm_booking($1,$2,clock_timestamp(),$3,$4,$5) id',[tenant,actor,bid,expected,'管理端內部備註']);
+  await assert.rejects(adminConfirm(newBooking,'2026-01-01T00:00:00Z'),/BOOKING_CONFLICT/);
+  await assert.rejects(adminConfirm(newBooking,version,staffB),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(adminConfirm(newBooking,version,owner,tenantB),/BOOKING_NOT_FOUND|ADMIN_REQUIRED/);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===newBooking).length,0);
+  assert.equal((await adminConfirm()).rows[0].id,newBooking);
+  await assert.rejects(adminConfirm(),/BOOKING_CONFLICT/);
+  const adminJobs=(await queue(db,alias)).filter(x=>x.booking_id===newBooking);
+  assert.deepEqual(adminJobs.map(x=>x.recipient).sort(),[staffA,staffC].sort());
+  for(const job of adminJobs){
+    await claim(db,alias,job.id);
+    const view=await delivery(db,tenantA,job.id);
+    assert.equal(view.card.kind,'admin-confirmed');
+    assert.equal(view.card.bookingName,'陳先生');
+    assert.doesNotMatch(JSON.stringify(view),/0900000000|管理端內部備註/);
+  }
+  const phoneOnly='40000000-0000-4000-8000-000000000007';
+  await insert(db,alias,phoneOnly,1,'pending',person);
+  const [{updated_at:phoneVersion}]=(await db.query(`update ${alias}.bookings set request_id='PHONE-'||id where id=$1 returning updated_at`,[phoneOnly])).rows;
+  await adminConfirm(phoneOnly,phoneVersion);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===phoneOnly).length,0);
+
  } finally {await db.close();}
 });
