@@ -116,12 +116,20 @@ async function mockPortal(page, overrides = {}) {
     }
     if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
+    if (input.action === 'technician.booking.day') {
+      await fixture.waitForDay?.(input.date);
+      return reply(200,{ok:true,data:fixture.bookingDays?.[input.date] ?? {date:input.date,complete:true,bookings:[]}});
+    }
     if (input.action === 'technician.booking.list')
       return reply(200,{ok:true,data:{bookings:fixture.bookingRows?.[input.status]??[],nextCursor:null}});
     if (input.action === 'technician.booking.no_show') {
       const row=fixture.bookingRows?.confirmed.find(item=>item.id===input.bookingId&&item.updatedAt===input.expectedUpdatedAt);
       if (!row?.canNoShow) return fail(404,'TECHNICIAN_BOOKING_NOT_AVAILABLE','找不到可由你處理的預約。');
       fixture.bookingRows.confirmed=fixture.bookingRows.confirmed.filter(item=>item.id!==row.id);
+      if (fixture.loseNoShow) {
+        fixture.bookingDays[fixture.loseNoShow].bookings=[];
+        return fail(503,'NETWORK_UNCERTAIN','模擬已寫入但回應遺失');
+      }
       return reply(200,{ok:true,data:{bookingId:row.id,noShow:true}});
     }
     if (input.action === 'technician.booking.preview' || input.action === 'technician.booking.complete') {
@@ -784,4 +792,105 @@ test('technician no-show needs explicit confirmation and never appears for desk-
   await expect(page.locator('#portalStatus')).toHaveText('已標記無故未到。');
   expect(writes()).toEqual([{action:'technician.booking.no_show',business:'shop-a',idToken:staffToken,bookingId:id,expectedUpdatedAt}]);
   expect(fixture.requests.filter(x=>x.action==='technician.booking.complete')).toHaveLength(0);
+});
+
+test('daily calendar reads all results once and copies only the projected visible fields',async({page})=>{
+  const fixture=await mockPortal(page,{width:320});
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  await page.addInitScript(()=>{
+    window.written=[];
+    Object.defineProperty(navigator,'clipboard',{value:{async writeText(value){window.written.push(value);}}});
+  });
+  await page.goto(origin+'/technician/?business=shop-a');
+  const days=page.locator('#bookingCalendarDates button');
+  await expect(days.first()).toBeVisible();
+  const date=await days.first().getAttribute('data-booking-date');
+  const nextDate=await days.nth(1).getAttribute('data-booking-date');
+  const bookings=Array.from({length:32},(_,i)=>({
+    status:i===31?'cancelled':'confirmed',bookingName:'測試預約 '+(i+1),phone:'0912345678',
+    assignments:[{startAt:date+'T10:00:00',endAt:date+'T10:30:00',items:['腳底按摩']}],
+  }));
+  fixture.bookingDays={[date]:{date,complete:true,bookings}};
+  expect(fixture.requests.filter(x=>x.action.startsWith('technician.booking.'))).toHaveLength(0);
+  await days.first().click();
+  await expect(page.locator('#bookingDayList li')).toHaveCount(32);
+  const calls=fixture.requests.filter(x=>x.action.startsWith('technician.booking.'));
+  expect(calls).toEqual([{date,action:'technician.booking.day',business:'shop-a',idToken:staffToken}]);
+  await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
+  await expect(page.locator('#bookingDayStatus')).toContainText('已複製');
+  const [text]=await page.evaluate(()=>window.written);
+  expect(text).toContain(date+' 當日預約');
+  expect(text).toContain('【已取消】測試預約 32');
+  expect(text).not.toContain('0912345678');
+  await days.nth(1).click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText(nextDate+'｜沒有預約。');
+  await expect(page.locator('#bookingDayCopy')).toBeHidden();
+});
+
+test('daily calendar clears stale snapshots, handles partial data and offers manual copy',async({page})=>{
+  const fixture=await mockPortal(page);
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{async writeText(){throw Error('blocked');}}}));
+  await page.goto(origin+'/technician/?business=shop-a');
+  const days=page.locator('#bookingCalendarDates button');
+  await expect(days.first()).toBeVisible();
+  const date=await days.first().getAttribute('data-booking-date');
+  const nextDate=await days.nth(1).getAttribute('data-booking-date');
+  const row={status:'confirmed',bookingName:'甲先生',
+    assignments:[{startAt:date+'T23:45:00',endAt:nextDate+'T00:15:00',items:['服務']}]};
+  fixture.bookingDays={[date]:{date,complete:true,bookings:[row]},
+    [nextDate]:{date:nextDate,complete:false,bookings:[row]}};
+  await days.first().click();
+  await page.locator('#bookingDayCopy').click();
+  await expect(page.locator('#bookingDayManualText')).toHaveValue(new RegExp(nextDate+' 00:15'));
+  await days.nth(1).click();
+  await expect(page.locator('#bookingDayStatus')).toContainText('資料不完整');
+  await expect(page.locator('#bookingDayCopy')).toBeHidden();
+  await expect(page.locator('#bookingDayManualText')).toHaveValue('');
+  await expect(page.locator('#bookingDayList li')).toHaveCount(0);
+  let finishOld;
+  fixture.waitForDay=day=>day===date?new Promise(resolve=>{finishOld=resolve;}):null;
+  await days.first().click();
+  await expect.poll(()=>typeof finishOld).toBe('function');
+  fixture.bookingDays[nextDate]={date:nextDate,complete:true,bookings:[]};
+  await days.nth(1).click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText(nextDate+'｜沒有預約。');
+  finishOld();
+  fixture.waitForDay=null;
+  fixture.error={action:'technician.booking.day',status:403,code:'TECHNICIAN_LINK_REQUIRED',message:'已取消配對'};
+  await days.first().click();
+  await expect(page.locator('#portalStatus')).toHaveText('已取消配對');
+  await expect(page.locator('#bookingWorkspace')).toBeHidden();
+  await expect(page.locator('#bookingDayList li')).toHaveCount(0);
+});
+
+
+test('uncertain outcome clears the copied day until a fresh authorized read reconciles it',async({page})=>{
+  const fixture=await mockPortal(page);
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const day=page.locator('#bookingCalendarDates button').first();
+  await expect(day).toBeVisible();
+  const date=await day.getAttribute('data-booking-date');
+  const assignments=[{startAt:date+'T10:00:00',endAt:date+'T10:30:00',items:['服務']}];
+  fixture.bookingDays={[date]:{date,complete:true,bookings:[{bookingName:'甲先生',status:'confirmed',assignments}]}};
+  fixture.bookingRows={confirmed:[{id:'10000000-0000-4000-8000-000000000010',bookingName:'甲先生',
+    startAt:date+'T10:00:00',endAt:date+'T10:30:00',updatedAt:'2026-12-01T00:00:00+00:00',canNoShow:true,assignments}]};
+  fixture.loseNoShow=date;
+  await day.click();
+  await expect(page.locator('#bookingDayCopy')).toBeVisible();
+  await page.getByRole('button',{name:'已確認預約',exact:true}).click();
+  await page.getByRole('button',{name:'無故未到',exact:true}).click();
+  await page.locator('#bookingNoShowChecked').check();
+  await page.locator('#bookingCompletionSave').click();
+  await expect(page.locator('#bookingCompletionError')).toContainText('暫時無法確認結果');
+  await page.locator('#bookingCompletionCancel').click();
+  await expect(page.locator('#bookingDayCopy')).toBeHidden();
+  await expect(page.locator('#bookingDayList li')).toHaveCount(0);
+  await expect(page.locator('#bookingDayStatus')).toContainText('重新整理');
+  await day.click();
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(1);
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText(date+'｜沒有預約。');
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(2);
 });

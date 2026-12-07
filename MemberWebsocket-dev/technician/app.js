@@ -78,6 +78,18 @@
   let agendaUncertain = false;
   let completion = null;
   const visibleBookings = new Map();
+  const dayGrid = byId('bookingCalendarDates');
+  const dayStatus = byId('bookingDayStatus');
+  const dayList = byId('bookingDayList');
+  const dayCopy = byId('bookingDayCopy');
+  const dayRetry = byId('bookingDayRetry');
+  const dayManual = byId('bookingDayManual');
+  const dayManualText = byId('bookingDayManualText');
+  const dayLabels = {confirmed:'已確認',cancelled:'已取消'};
+  let agendaMonth = '';
+  let agendaDay = '';
+  let dayText = '';
+  let dayReader = null;
 
   function setStatus(text, error = false) {
     status.textContent = text;
@@ -119,7 +131,7 @@
     }
   }
 
-  async function request(action, details = {}, write = false) {
+  async function request(action, details = {}, write = false, operationSignal) {
     let response;
     let parsed;
     const body = { ...details, action, business };
@@ -132,7 +144,7 @@
     const pageSignal = lifecycle.signal;
     const timeout = AbortSignal.timeout(15000);
     const abort = event => controller.abort(event.target.reason);
-    const signals = [pageSignal, timeout];
+    const signals = operationSignal ? [pageSignal, timeout, operationSignal] : [pageSignal, timeout];
     for (const signal of signals) {
       if (signal.aborted) controller.abort(signal.reason);
       else signal.addEventListener('abort', abort, { once: true });
@@ -340,6 +352,7 @@
     byId('vacationsPanel').hidden = true;
     workForm.reset();
     resetVacationDraft();
+    clearBookingDay(true);
     clearBookings();
     bookingPanel.hidden = true;
   }
@@ -389,6 +402,7 @@
     byId('vacationsPanel').hidden = !approved;
     bookingPanel.hidden = !approved;
     if (!approved) {
+      clearBookingDay(true);
       clearBookings();
       workForm.reset();
       resetVacationDraft();
@@ -405,6 +419,10 @@
     syncEarlyBookingControls();
     const vacations = Array.isArray(data.vacations) ? data.vacations : [];
     paintVacationCalendar(vacations);
+    if (!agendaMonth) {
+      agendaMonth = todayTaipei().slice(0,7)+'-01';
+      paintBookingCalendar();
+    }
     setBusy(busy);
   }
 
@@ -419,6 +437,145 @@
       || (completion.kind === 'noShow' && !confirmation.checked);
     byId('bookingCompletionCancel').disabled = bookingBusy;
   }
+
+  function paintBookingCalendar(focusDay = '') {
+    const month = dayUtc(agendaMonth);
+    const today = todayTaipei();
+    const dates = Array.from({length:month.getUTCDay()}, () => {
+      const blank = document.createElement('span');
+      blank.setAttribute('aria-hidden','true');
+      return blank;
+    });
+    byId('bookingCalendarMonth').textContent = monthTitle.format(month);
+    byId('bookingCalendarPrevious').disabled = agendaMonth <= '1900-01-01';
+    byId('bookingCalendarNext').disabled = agendaMonth >= '9999-12-01';
+    const last = new Date(month.getUTCFullYear(),month.getUTCMonth()+1,0).getDate();
+    for (let n = 1; n <= last; n++) {
+      const day = agendaMonth.slice(0,8) + String(n).padStart(2,'0');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.bookingDate = day;
+      button.textContent = String(n);
+      button.setAttribute('aria-label',day);
+      button.setAttribute('aria-pressed',String(agendaDay===day));
+      if (day===today) button.setAttribute('aria-current','date');
+      dates.push(button);
+    }
+    dayGrid.replaceChildren(...dates);
+    if (focusDay) dayGrid.querySelector('[data-booking-date="' + focusDay + '"]')?.focus({preventScroll:true});
+  }
+
+  function clearBookingDay(resetSelection = false) {
+    dayReader?.abort();
+    dayReader = null;
+    dayText = '';
+    dayCopy.hidden = true;
+    dayRetry.hidden = true;
+    dayManual.hidden = true;
+    dayManualText.value = '';
+    dayList.replaceChildren();
+    if (resetSelection) {
+      agendaMonth = '';
+      agendaDay = '';
+      dayGrid.replaceChildren();
+      dayStatus.textContent = '選擇日期查看當日預約（台灣時間）。';
+    }
+  }
+
+  function agendaLine(value) {
+    return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+  }
+
+  function dayBookingContent(data, day) {
+    const time = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(value);
+    if (data?.complete !== true || data.date !== day || !Array.isArray(data.bookings)) throw asError('當日預約資料不完整，請重試。');
+    return data.bookings.map(row => {
+      if (!row || !Object.hasOwn(dayLabels,row.status) || typeof row.bookingName !== 'string' ||
+          !Array.isArray(row.assignments) || !row.assignments.length)
+        throw asError('當日預約資料不完整，請重試。');
+      return {
+        heading: '【'+dayLabels[row.status]+'】'+(agendaLine(row.bookingName) || '會員'),
+        details: row.assignments.map(a => {
+          if (!a || !time(a.startAt) || !time(a.endAt) || !Array.isArray(a.items) || a.items.some(x=>typeof x!=='string'))
+            throw asError('當日預約資料不完整，請重試。');
+          const items = a.items.map(agendaLine).filter(Boolean).join('、');
+          return displayBookingTime(a.startAt)+' 至 '+displayBookingTime(a.endAt)+(items?'｜'+items:'');
+        }),
+      };
+    });
+  }
+
+  async function loadBookingDay(day, {focus = false} = {}) {
+    if (!canEdit(state) || agendaUncertain || !day) return;
+    clearBookingDay();
+    agendaDay = day;
+    if (focus) paintBookingCalendar(day);
+    const read = new AbortController();
+    dayReader = read;
+    dayStatus.textContent = day+'｜正在載入當日預約…';
+    try {
+      const data = await request('technician.booking.day',{date:day},false,read.signal);
+      if (dayReader !== read || !canEdit(state)) return;
+      const rows = dayBookingContent(data,day);
+      const list = document.createDocumentFragment();
+      for (const row of rows) {
+        const card = document.createElement('li');
+        const title = document.createElement('strong');
+        title.textContent = row.heading;
+        card.append(title);
+        for (const detail of row.details) {
+          const line = document.createElement('p');
+          line.textContent = detail;
+          card.append(line);
+        }
+        list.append(card);
+      }
+      dayList.replaceChildren(list);
+      dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
+      if (rows.length) {
+        dayText = day+' 當日預約（台灣時間）\n\n'+rows.map(row=>[row.heading,...row.details].join('\n')).join('\n\n');
+        dayCopy.hidden = false;
+      }
+    } catch (error) {
+      if (dayReader !== read) return;
+      if (error.denied) { fail(error); return; }
+      dayStatus.textContent = day+'｜'+(error.message || '無法載入完整當日預約，請重試。');
+      dayRetry.hidden = false;
+    }
+  }
+
+  function moveBookingCalendar(delta) {
+    if (!canEdit(state) || agendaUncertain) return;
+    clearBookingDay();
+    agendaDay = '';
+    agendaMonth = monthAfter(agendaMonth,delta);
+    paintBookingCalendar();
+    dayStatus.textContent = '選擇日期查看當日預約（台灣時間）。';
+  }
+
+  dayGrid.addEventListener('click',event=>{
+    const button = event.target.closest('[data-booking-date]');
+    if (button && dayGrid.contains(button)) void loadBookingDay(button.dataset.bookingDate,{focus:true});
+  });
+  byId('bookingCalendarPrevious').addEventListener('click',()=>moveBookingCalendar(-1));
+  byId('bookingCalendarNext').addEventListener('click',()=>moveBookingCalendar(1));
+  dayRetry.addEventListener('click',()=>void loadBookingDay(agendaDay));
+  dayCopy.addEventListener('click',async()=>{
+    if (!canEdit(state) || busy || bookingBusy || agendaUncertain || !dayText || dayCopy.hidden) return;
+    const snapshot = dayReader;
+    const text = dayText;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (dayReader === snapshot) dayStatus.textContent = agendaDay+'｜已複製當日預約。';
+    } catch {
+      if (dayReader !== snapshot) return;
+      dayStatus.textContent = agendaDay+'｜無法自動複製，請手動選取。';
+      dayManualText.value = text;
+      dayManual.hidden = false;
+      dayManualText.focus();
+      dayManualText.select();
+    }
+  });
 
   function clearBookings() {
     bookingSequence++;
@@ -587,6 +744,7 @@
         throw asError('暫時無法確認結果。請重新整理，不要重複送出。',{uncertain:true});
       bookingDialog.close();
       bookingBusy = false;
+      if (agendaDay) void loadBookingDay(agendaDay);
       await loadBookings('confirmed');
       if (current+1 === bookingSequence) setStatus(noShow ? '已標記無故未到。' : '服務已完成並結算。');
     } catch (error) {
@@ -594,6 +752,10 @@
       if (error.denied) { fail(error); return; }
       completion.ready = false;
       agendaUncertain = error.uncertain === true;
+      if (agendaUncertain && agendaDay) {
+        clearBookingDay();
+        dayStatus.textContent = agendaDay+'｜預約結果待確認，請重新整理後再查看或複製。';
+      }
       byId('bookingCompletionError').textContent = agendaUncertain
         ? '暫時無法確認結果。請關閉視窗後，按「重新整理」核對，不要重複送出。'
         : (error.message || '暫時無法更新預約，請重新載入預約清單。');
@@ -650,6 +812,10 @@
     if (!idToken || busy || bookingBusy) return;
     const marker = epoch;
     setBusy(true);
+    if (agendaDay) {
+      clearBookingDay();
+      dayStatus.textContent = agendaDay+'｜正在確認最新的技師資格…';
+    }
     if (!background) setStatus('正在確認最新的技師資格與排班…');
     try {
       const data = await request('technician.bootstrap');
@@ -660,10 +826,15 @@
         clearBookings();
         void loadBookings(selected, {fromReload:true});
       }
+      if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       unknownWrite = null;
       if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
     } catch (error) {
+      if (epoch === marker && agendaDay && !error.denied && !dayReader) {
+        dayStatus.textContent = agendaDay+'｜無法重新確認資格，請重試。';
+        dayRetry.hidden = false;
+      }
       if (epoch === marker && (!background || error.denied)) fail(error);
     } finally {
       if (epoch === marker) setBusy(false);
@@ -906,7 +1077,7 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (state?.leavePolicy?.editingOpen === false || state?.application?.status === 'pending' ||
+    if (agendaDay || state?.leavePolicy?.editingOpen === false || state?.application?.status === 'pending' ||
         (state?.application?.status === 'approved' && !canEdit(state)))
       void reload({ background: true });
   });

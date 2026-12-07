@@ -70,7 +70,7 @@ export async function technicianRpc(db, name, args) {
 
 const actions = new Map(Object.entries({
   'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
-  'technician.booking.list':'booking.list','technician.booking.preview':'booking.preview',
+  'technician.booking.list':'booking.list','technician.booking.day':'booking.day','technician.booking.preview':'booking.preview',
   'technician.booking.complete':'booking.complete','technician.booking.no_show':'booking.no_show',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
   'technician.vacation.remove':'vacation.remove','technician.vacation.save':'vacation.save',
@@ -85,11 +85,15 @@ export function vacationDateChanges(body) {
   return {addDates:[...addDates].sort(),removeDates:[...removeDates].sort(),expectedVersion};
 }
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入有效的上班或休假時間。');
-const bookingReadActions = new Set(['bootstrap','booking.list','booking.preview']);
+const bookingReadActions = new Set(['bootstrap','booking.list','booking.day','booking.preview']);
 const bookingVersion = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
 const civilCursorDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/;
 const bookingInvalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','預約清單或版本不正確，請重新開啟。');
 function requestData(action, body) {
+  if (action === 'booking.day') {
+    if (!date(body.date) || body.date < '1900-01-01' || body.date > '9999-12-31') throw bookingInvalid();
+    return {date:body.date};
+  }
   if (action === 'booking.list') {
     const {status,cursor}=body;
     if (status!=='confirmed' && status!=='cancelled') throw bookingInvalid();
