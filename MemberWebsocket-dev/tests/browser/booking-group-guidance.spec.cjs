@@ -64,6 +64,7 @@ test('mobile group booking scrolls expanded technician field into view and highl
     }), { status: 200 });
   });
   await page.addScriptTag({ content: read('booking/service-category-picker.js') });
+  await page.addScriptTag({ content: read('booking/required-scroll.js') });
   await page.addScriptTag({ content: read('booking/group-booking.js') });
   await page.evaluate(async () => {
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
@@ -164,6 +165,32 @@ test('mobile group booking scrolls expanded technician field into view and highl
   await expect(legend).toBeFocused();
   await expect.poll(offset).toBeGreaterThanOrEqual(0);
   await expect.poll(offset).toBeLessThan(24);
+  const rebound=container.locator('.booking-required-scroll-notice');
+  async function scrollPast(field) {
+    await field.evaluate(node=>{
+      const scroller=node.closest('.booking-selection-modal-body');
+      scroller.scrollTop+=node.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45;
+    });
+    const box=await container.boundingBox();
+    await page.mouse.move(box.x+25,box.y+90);
+    await page.waitForTimeout(275);
+    await page.mouse.wheel(0,420);
+  }
+  await scrollPast(second.locator('.participant-gender-field'));
+  await expect(rebound).toHaveText(/第二位.*請選擇性別/);
+  await second.locator('.participant-gender-field select').selectOption('female');
+  await expect(rebound).toHaveCount(0);
+  await second.locator('.selected-service-item .selected-service-remove').click();
+  await scrollPast(second.locator('.service-picker-fieldset'));
+  await expect(rebound).toHaveText(/第二位.*請選擇服務項目/);
+  await first.locator('summary').evaluate(el=>el.click());
+  await expect(rebound).toHaveCount(0);
+  await first.locator('.participant-gender-field select').selectOption('male');
+  await first.locator('.participant-technician-field select').selectOption('');
+  await scrollPast(first.locator('.participant-technician-field'));
+  await expect(rebound).toHaveText(/第一位.*請選擇主要技師/);
+  await first.locator('.participant-technician-field select').selectOption('tech-1');
+  await expect(rebound).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -375,3 +402,182 @@ for (const width of [390, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   });
 }
+
+test('downward user scrolling rebounds only when an applicable unfinished field leaves the modal', async ({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.setContent(`<!doctype html><html lang="zh-Hant"><body>
+    <section id="appointmentPanel" role="dialog">
+     <div class="booking-selection-modal-body" tabindex="0">
+      <div style="height:45px"></div><label id="gender">性別<select aria-label="性別"><option></option><option value="female">女性</option></select></label>
+      <label id="technician">技師<select aria-label="技師"><option value="">現場安排</option></select></label>
+      <fieldset id="services"><legend>服務項目</legend><button id="pick" type="button">增加</button></fieldset>
+      <textarea aria-label="選填備註"></textarea><div style="height:850px"></div>
+     </div>
+    </section>
+  </body></html>`);
+  await page.addStyleTag({content:`
+   .booking-selection-modal-body{height:220px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;}
+   label,fieldset{display:block;min-height:62px;margin:0;padding:4px;}
+   .booking-required-scroll-notice{margin:0;min-height:24px;}
+  `});
+  await page.addScriptTag({content:read('booking/required-scroll.js')});
+  await page.evaluate(()=>{
+   const scroller=document.querySelector('.booking-selection-modal-body');
+   const fields=[['gender','請選擇性別'],['services','請選擇服務項目']];
+   const complete=new Set();
+   const guard=BookingRequiredScroll.install(scroller,()=>fields
+     .filter(([id])=>!complete.has(id))
+     .map(([id,message])=>({element:document.getElementById(id),message})));
+   document.querySelector('#gender select').addEventListener('change',()=>{complete.add('gender');guard.refresh();});
+   document.querySelector('#pick').addEventListener('click',()=>{complete.add('services');guard.refresh();});
+  });
+  const body=page.locator('.booking-selection-modal-body');
+  const notice=body.locator('.booking-required-scroll-notice');
+  await body.evaluate(e=>{e.scrollTop=280;});
+  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBe(280);
+  await expect(notice).toHaveCount(0);
+  await page.mouse.move(180,100);await page.mouse.wheel(0,-280);
+  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBe(0);
+  await expect(notice).toHaveCount(0);
+  await page.mouse.wheel(0,310);
+  await expect(notice).toHaveText('請選擇性別');
+  expect(await notice.evaluate(n=>n.getBoundingClientRect().top>=n.parentElement.getBoundingClientRect().top)).toBe(true);
+  await page.mouse.wheel(0,310);
+  await expect(notice).toHaveText('請選擇性別');
+  await body.getByLabel('性別').selectOption('female');
+  await expect(notice).toHaveCount(0);
+  await body.evaluate(e=>{e.scrollTop=92;});
+  await page.waitForTimeout(275); // a separate wheel gesture, rather than inertia from the first
+  await page.mouse.wheel(0,280);
+  await expect(notice).toHaveText('請選擇服務項目');
+  await page.getByRole('button',{name:'增加'}).click();
+  await expect(notice).toHaveCount(0);
+  await body.evaluate(e=>{e.scrollTop=90;});
+  await page.waitForTimeout(275);
+  await page.mouse.wheel(0,435);
+  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBeGreaterThan(370);
+  await expect(notice).toHaveCount(0);
+});
+
+for(const nativeScrollEnd of [true,false])
+test('native touch scroll returns to an unfinished service, including resize/focus guard (scrollend='+nativeScrollEnd+')', async ({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:720},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  const page=await context.newPage();
+  try {
+    await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+      <section id="appointmentPanel" role="dialog">
+        <div id="scroller" style="height:320px;overflow-y:auto;overscroll-behavior:contain">
+          <div style="height:55px"></div><fieldset id="service" style="height:85px"><legend>服務項目</legend></fieldset>
+          <input aria-label="選填"><div style="height:900px"></div>
+        </div>
+      </section>`);
+    await page.addScriptTag({content:read('booking/required-scroll.js')});
+    await page.evaluate(useScrollEnd=>{
+      const scroller=document.querySelector('#scroller');
+      const add=scroller.addEventListener.bind(scroller);
+      if(!useScrollEnd)scroller.addEventListener=(name,...args)=>{if(name!=='scrollend')add(name,...args);};
+      BookingRequiredScroll.install(scroller,()=>[{element:document.querySelector('#service'),message:'請選擇服務項目'}]);
+    },nativeScrollEnd);
+    const note=page.locator('.booking-required-scroll-notice');
+    await page.getByRole('textbox',{name:'選填'}).focus();
+    await page.setViewportSize({width:390,height:615});
+    await page.locator('#scroller').evaluate(e=>{e.scrollTop=260;});
+    await expect(note).toHaveCount(0);
+    await page.locator('#scroller').evaluate(e=>{document.activeElement.blur();e.scrollTop=0;});
+    const cdp=await context.newCDPSession(page);
+    const touch=async(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:220,y,id:1}]:[]});
+    await touch('touchStart',285);
+    for(const y of [255,215,166,109,45])await touch('touchMove',y);
+    await touch('touchEnd');
+    await expect(note).toHaveText('請選擇服務項目');
+    await expect(note).toBeInViewport();
+  }finally{await context.close();}
+});
+
+test('required-field return follows the actual booking stylesheet after a desktop/mobile change', async ({page})=>{
+  await page.setViewportSize({width:1024,height:700});
+  await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <section id="appointmentPanel" class="booking-selection-modal" role="dialog">
+      <div class="booking-selection-modal-card"><div class="booking-selection-modal-heading">預約</div>
+        <div class="booking-selection-modal-body">
+          <label id="gender" style="display:block;height:70px">性別</label><div style="height:1100px"></div>
+        </div><div class="booking-selection-modal-footer">下一步</div>
+      </div>
+    </section>`);
+  for(const file of ['calendar-flow.css','booking-mobile.css'])await page.addStyleTag({content:read('booking/'+file)});
+  await page.addScriptTag({content:read('booking/required-scroll.js')});
+  await page.evaluate(()=>{
+    window.guard=BookingRequiredScroll.installBookingDialog(document.querySelector('.booking-selection-modal-body'),
+      ()=>[{element:document.querySelector('#gender'),message:'請選擇性別'}]);
+  });
+  const modal=page.locator('.booking-selection-modal-card');
+  const body=page.locator('.booking-selection-modal-body');
+  const notice=page.locator('.booking-required-scroll-notice');
+  await expect(modal).toHaveCSS('overflow-y','auto');
+  await expect(body).toHaveCSS('overflow-y','visible');
+  await page.locator('#gender').hover();
+  await page.mouse.wheel(0,440);
+  await expect(notice).toHaveText('請選擇性別');
+  await expect(notice).toBeInViewport();
+  await page.setViewportSize({width:390,height:720});
+  await expect(notice).toHaveCount(0);
+  await expect(body).toHaveCSS('overflow-y','auto');
+  await body.evaluate(e=>{e.scrollTop=0;});
+  await page.locator('#gender').hover();
+  await page.mouse.wheel(0,440);
+  await expect(notice).toHaveText('請選擇性別');
+  await expect(notice).toBeInViewport();
+});
+
+test('touch intent survives a late momentum crossing but expires after scrolling settles', async ({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:720},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  const page=await context.newPage();
+  try {
+    await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <section id="appointmentPanel"><div id="scroller" style="height:320px;overflow:auto">
+        <fieldset id="service" style="height:490px"><legend>服務項目</legend></fieldset><div style="height:950px"></div>
+      </div></section>`);
+    await page.addScriptTag({content:read('booking/required-scroll.js')});
+    await page.evaluate(()=>{
+      const scroller=document.querySelector('#scroller');
+      // The platform emits scroll at a variable cadence. Drive deterministic
+      // compositor-equivalent offsets below and verify the no-scrollend path.
+      const add=scroller.addEventListener.bind(scroller);
+      scroller.addEventListener=(name,...args)=>{if(name!=='scrollend') add(name,...args);};
+      window.guard=BookingRequiredScroll.install(scroller,()=>[
+        {element:document.querySelector('#service'),message:'請選擇服務項目'},
+      ]);
+      scroller.addEventListener('touchmove',()=>{window.lastTouchMove=performance.now();},{passive:true});
+    });
+    const cdp=await context.newCDPSession(page);
+    const send=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:200,y,id:1}]:[]});
+    await send('touchStart',245);
+    await send('touchMove',225);
+    await send('touchMove',203);
+    await send('touchEnd');
+    const crossingAge=await page.evaluate(()=>new Promise(resolve=>{
+      const scroller=document.querySelector('#scroller');
+      const initial=scroller.scrollTop;
+      const start=performance.now();
+      function next(now) {
+        const progress=Math.min(1,(now-start)/580);
+        scroller.scrollTop=initial+(515-initial)*progress;
+        if(progress<1)requestAnimationFrame(next);
+        else resolve(performance.now()-window.lastTouchMove);
+      }
+      requestAnimationFrame(next);
+    }));
+    expect(crossingAge).toBeGreaterThan(350);
+    const notice=page.locator('.booking-required-scroll-notice');
+    await expect(notice).toHaveText('請選擇服務項目');
+    await page.evaluate(()=>{guard.clear();document.querySelector('#scroller').scrollTop=0;});
+    await send('touchStart',245);
+    await send('touchMove',222);
+    await page.waitForTimeout(100); // finish without a fling
+    await send('touchEnd');
+    await page.waitForTimeout(250); // the fallback expires touch intent before unrelated programmatic scrolling
+    await page.locator('#scroller').evaluate(e=>{e.scrollTop=530;});
+    await expect.poll(()=>page.locator('#scroller').evaluate(e=>e.scrollTop)).toBe(530);
+    await expect(notice).toHaveCount(0);
+  }finally{await context.close();}
+});
