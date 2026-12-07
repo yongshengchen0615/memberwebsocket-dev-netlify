@@ -280,3 +280,13 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 #tenantList .tenant-card-actions .merchant-operator-danger {
  border: 1px solid currentColor; background: transparent;
 }
+
+/* This is a separate read-only surface, not a merchant editing form. */
+#rootMerchantEntry { min-inline-size: 0; overflow-wrap: anywhere; }
+#rootMerchantEntry dt { font-weight: 650; }
+#rootMerchantEntry dd { margin: .2rem 0 .85rem; }
+#rootMerchantEntry nav { display: flex; flex-wrap: wrap; gap: .75rem; }
+#rootMerchantEntry nav a:not([hidden]), .tenant-settings-actions a {
+  display: flex; align-items: center; min-block-size: 44px; padding: .4rem .65rem;
+  border: 1px solid currentColor; border-radius: .45rem; color: inherit; overflow-wrap: anywhere;
+}

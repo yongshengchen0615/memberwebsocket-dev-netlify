@@ -5,6 +5,13 @@
   const workspaceAlive=()=>workspaceDocument.defaultView?.document===workspaceDocument;
   const el = id => workspaceAlive()?workspaceDocument.getElementById(id):null;
   const merchantEntry = document.documentElement.dataset.workspace === 'merchant';
+  const currentQuery=new URLSearchParams(location.search);
+  const rootMerchantSurface=!merchantEntry?currentQuery.get('merchantView'):null;
+  const rootMerchantSlug=rootMerchantSurface!==null?currentQuery.get('merchant'):null;
+  let rootBrowseGeneration=0,rootBrowseReady=false,rootCanEnterMerchant=false;
+  const rootMerchantHref=(surface,merchant)=>'/platform/?'+new URLSearchParams({merchantView:surface,merchant});
+  const merchantBridgeHref=(surface,business)=>(surface==='frontdesk'?'/admin/frontdesk-settings/':'/admin/')
+    +'?'+new URLSearchParams({business,platformView:'1'});
   const selectedBusiness=window.BusinessContext?.slug || new URLSearchParams(location.search).get('business') || '';
   // Historic deep links now open a dedicated page; no admin workspace mounts.
   if(merchantEntry&&selectedBusiness&&new URLSearchParams(location.search).get('settings')==='frontdesk'){
@@ -82,6 +89,7 @@
   }
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
     state.idToken='';
+    rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
     sharedFrontdeskCapability=undefined;
     if(el('rootSharedFrontdeskAccess'))el('rootSharedFrontdeskAccess').hidden=true;
@@ -124,6 +132,55 @@
     if(header)header.hidden=true;
     // A verified denial completes this attempt; a later page visit may retry LINE.
     try { window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY); } catch {}
+  }
+  function clearRootMerchantEntry(){
+    rootBrowseGeneration++;
+    if(el('rootMerchantEntry'))el('rootMerchantEntry').hidden=true;
+    el('rootMerchantEntrySummary')?.replaceChildren();
+  }
+  async function openRootMerchantEntry(){
+    if(!rootBrowseReady||document.hidden||!state.idToken)return;
+    clearRootMerchantEntry();
+    const version=rootBrowseGeneration;
+    const surface=rootMerchantSurface;
+    if(!['admin','frontdesk'].includes(surface)||typeof rootMerchantSlug!=='string'||rootMerchantSlug.length<3||
+      rootMerchantSlug.length>40||!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(rootMerchantSlug)) {
+      el('platformStatus').textContent='無法辨識商家檢視入口。請從總管理端重開。';
+      return;
+    }
+    el('platformStatus').textContent='正在確認總管理員權限…';
+    try{
+      const data=await request('platform.root.merchant-entry.get',{business:rootMerchantSlug,surface});
+      if(version!==rootBrowseGeneration||!rootBrowseReady||document.hidden)return;
+      if(data?.readOnly!==true||data.business!==rootMerchantSlug||data.surface!==surface||typeof data.name!=='string')
+        throw new Error('無法確認所選商家。請從總管理端重開。');
+      const title=surface==='frontdesk'?'櫃檯設定':'管理商家';
+      el('rootMerchantEntryTitle').textContent=title+'｜'+data.name;
+      const rows=[['商家代碼',data.business],['開放功能',visibleFeatureEntries(data.features||{})
+        .filter(([,enabled])=>enabled===true).map(([key])=>permissionLabel(key,key==='frontdesk'?'櫃檯設定':key)).join('、')||'無']];
+      if(surface==='frontdesk')rows.push(['櫃檯入口',data.frontdeskEnabled===true?'已啟用':'未啟用']);
+      const summary=el('rootMerchantEntrySummary');
+      for(const [label,value] of rows){
+        const term=document.createElement('dt'),description=document.createElement('dd');
+        term.textContent=label;description.textContent=value;summary.append(term,description);
+      }
+      const other=el('rootMerchantOtherSurface');
+      other.hidden=surface==='admin'&&!(data.features?.booking===true&&data.features?.frontdesk===true);
+      other.href=rootMerchantHref(surface==='frontdesk'?'admin':'frontdesk',data.business);
+      other.textContent=surface==='frontdesk'?'檢視商家':'檢視櫃檯設定';
+      el('rootMerchantEntry').hidden=false;
+      el('platformStatus').textContent='已確認總管理員身分。';
+    }catch(error){
+      if(version!==rootBrowseGeneration)return;
+      el('platformStatus').textContent=error?.message||'無法載入商家檢視。請從總管理端重開。';
+    }
+  }
+  if(rootMerchantSurface!==null){
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)clearRootMerchantEntry();
+      else void openRootMerchantEntry();
+    });
+    window.addEventListener('pagehide',clearRootMerchantEntry);
   }
   function clearLoginGate() {
     const header=el('platformHeader');
@@ -702,6 +759,16 @@
         group.setAttribute('role','group');group.setAttribute('aria-label',label);
         footer.append(group);return group;
       };
+      if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired&&tenant.onboarding?.adminReady===true){
+        const entryGroup=actionGroup('總管理員檢視','tenant-settings-actions');
+        const surfaces=[['admin','管理商家（檢視）']];
+        if(tenant.features?.booking===true&&tenant.features?.frontdesk===true)surfaces.push(['frontdesk','櫃檯設定（檢視）']);
+        for(const [surface,label] of surfaces){
+          const entry=document.createElement('a');
+          entry.href=merchantBridgeHref(surface,tenant.slug);entry.textContent=label;
+          entryGroup.append(entry);
+        }
+      }
       const settings=actionGroup('商家設定','tenant-settings-actions');
       const lifecycle=actionGroup('商家狀態與移除','tenant-lifecycle-actions');
       const managerButton=document.createElement('button');managerButton.type='button';managerButton.className='secondary merchant-operator-entry';
@@ -1537,7 +1604,8 @@
     const qualifications=qualificationData.qualifications||[];
     if(revision!==rootRevision||!state.idToken)return null;
     if(background&&(state.busy||reviewBusy||reviewPending||document.hidden||rootDialogOpen()))return null;
-    const snapshot=JSON.stringify([data.tenants||[],data.applications||[],data.features||{},qualifications]);
+    rootCanEnterMerchant=data.canManageSharedFrontdesk===true;
+    const snapshot=JSON.stringify([data.tenants||[],data.applications||[],data.features||{},qualifications,rootCanEnterMerchant]);
     const changed=snapshot!==rootSnapshot;
     // Preserve existing list nodes and focus when a manual or scheduled read is unchanged.
     if(changed){
@@ -2300,6 +2368,13 @@
         if(data.accountLoaded!==false)el('platformStatus').textContent=data.profile?.displayName?'管理員 '+data.profile.displayName+'，已登入。':'已確認 LINE 身分。';
         if(refreshTimer)clearInterval(refreshTimer);
         refreshTimer=setInterval(()=>{if(!document.hidden)void refreshMine();},15000);
+        return;
+      }
+      if(rootMerchantSurface!==null){
+        clearLoginGate();
+        rootBrowseReady=true;
+        await openRootMerchantEntry();
+        try { window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY); } catch {}
         return;
       }
       const data=await refresh();
