@@ -135,9 +135,12 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
   const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
   // Keep both projections literal so PostgREST infers the selected columns.
-  const projection = (supabase as any).businessFeatures ? `${settingsFields},allow_member_onsite_female` as const : settingsFields;
+  const settingsQuery = supabase.from("booking_settings");
+  const settingsRead = (supabase as any).businessFeatures
+    ? settingsQuery.select(`${settingsFields},allow_member_onsite_female` as const).eq("id", 1).single()
+    : settingsQuery.select(settingsFields).eq("id", 1).single();
   const [settingsResult, techResult] = await Promise.all([
-    supabase.from("booking_settings").select(projection).eq("id", 1).single(),
+    settingsRead,
     useMemberRoster ? supabase.rpc("platform_member_booking_active_technicians")
       : supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);

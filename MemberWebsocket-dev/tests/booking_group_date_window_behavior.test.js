@@ -463,8 +463,8 @@ test('every availability surface reuses the bounded holiday filter', () => {
     assert.match(text,/isActiveBookingHoliday[\s\S]{0,180}await readActiveBookingHoliday\(/);
   }
   const settings = /const settingsFields = "([^"]+)"/.exec(source)?.[1]?.split(',');
-  assert.match(source, /businessFeatures \? `\$\{settingsFields\},allow_member_onsite_female` as const : settingsFields/);
-  assert.match(source, /select\(projection\)/);
+  assert.match(source, /businessFeatures\s*\? settingsQuery\.select\(`\$\{settingsFields\},allow_member_onsite_female` as const\)/);
+  assert.match(source, /: settingsQuery\.select\(settingsFields\)/);
   settings.push("allow_member_onsite_female");
   const actualFields = [...new Set(Array.from(source.matchAll(/\bsettings\.([a-z_]+)/g), value=>value[1]))].sort();
   assert.deepEqual([...settings].sort(),actualFields);
