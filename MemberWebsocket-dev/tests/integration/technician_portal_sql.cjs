@@ -20,6 +20,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
     add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
   await executeMigration(h.db,sqlPath);
+  await executeMigration(h.db,'20261205163240_technician_application_page_title.sql');
   await executeMigration(h.db,'20261204163000_technician_leave_calendar.sql');
   await executeMigration(h.db,'20261204193000_admin_technician_leave_calendar.sql');
   await executeMigration(h.db,'20261204200000_technician_roster_lifecycle.sql');
@@ -51,6 +52,12 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(configured.version,2);assert.equal(configured.technician.hasChannelAccessToken,true);
   assert.equal(configured.technician.envelope,undefined);assert.equal((await publicInfo()).enabled,true);
   assert.equal((await publicInfo()).tenantId,t.id);assert.equal((await publicInfo()).envelope,undefined);
+  assert.equal((await publicInfo()).applicationPageTitle,null);
+  await h.db.query('update platform_private.tenants set site_title=$2 where id=$1',[t.id,'經絡預約服務站']);
+  const title=(await publicInfo());
+  assert.equal(title.applicationPageTitle,'經絡預約服務站');
+  assert.notEqual(title.name,title.applicationPageTitle);
+  assert.equal((await rpc('platform_technician_public',{p_slug:other.slug})).applicationPageTitle,null);
   assert.deepEqual((await h.db.query('select module_line from platform_private.tenants where id=$1',[t.id])).rows[0].module_line,sourceBefore);
   assert.deepEqual(await creds(2),{envelope});assert.equal(await creds(1),null);
   await admin('settings.save',{expectedVersion:1,settings:route,envelope,botUserId:botId},user('3'),other.id,'TECHNICIAN_CHANNEL_CONFLICT');

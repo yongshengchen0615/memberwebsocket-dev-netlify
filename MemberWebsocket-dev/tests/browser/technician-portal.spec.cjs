@@ -112,7 +112,7 @@ async function mockPortal(page, overrides = {}) {
     if (input.action === 'technician.apply' && (!fixture.application || fixture.application.canReapply === true)) {
       fixture.application = { status: 'pending', displayName: '測試技師', linked: false };
       if (fixture.loseApplyResponse) return fail(503, 'TECHNICIAN_UNAVAILABLE', '模擬回應中斷');
-      return reply(200, { ok: true, data: { ...output(), applicationSubmitted: fixture.applySubmitted ?? true } });
+      return reply(200, { ok: true, data: { ...output(), applicationSubmitted: fixture.applySubmitted ?? true, applicationPageTitle: Object.hasOwn(options,'applicationPageTitle') ? options.applicationPageTitle : '經絡預約服務站' } });
     }
     if (fixture.application?.status !== 'approved' || fixture.application.linked !== true)
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
@@ -199,11 +199,21 @@ test('AC-TECH-CHAT-000: forwarded one-to-one entry sends nothing by default, but
   await expect(draft).toBeVisible();
   const url = new URL(await draft.getAttribute('href'));
   expect(url.origin + url.pathname).toBe('https://line.me/R/oaMessage/%40qa-desk/');
-  expect(decodeURIComponent(url.search.slice(1))).toBe(`我已送出 ${publicData.name} 技師申請，請等候管理員審核。`);
+  expect(decodeURIComponent(url.search.slice(1))).toBe(`我已送出 經絡預約服務站 技師申請，請等候管理員審核。`);
   expect(fixture.requests.filter(input => input.action === 'technician.apply')).toHaveLength(1);
   await page.reload();
   await expect(page.locator('#applicationBadge')).toHaveText('待審核');
   await expect(draft).toBeHidden();
+});
+
+test('LINE application draft uses generic copy for no configured site title', async ({ page }) => {
+  await mockPortal(page, {applicationPageTitle:null});
+  await page.goto(origin + '/technician/?business=shop-a');
+  await page.locator('#applyTechnician').click();
+  const draft = page.locator('#applicationChatDraft');
+  await expect(draft).toBeVisible();
+  const url = new URL(await draft.getAttribute('href'));
+  expect(decodeURIComponent(url.search.slice(1))).toBe('我已送出技師申請，請等候管理員審核。');
 });
 
 test('AC-TECH-CHAT unavailable OA metadata: never invents a draft destination', async ({ page }) => {
@@ -231,7 +241,7 @@ test('AC-TECH-CHAT-001: a committed new application sends once only after expres
   });
   await expect(page.locator('#portalStatus')).toContainText('已同步到 LINE 對話');
   expect(await page.evaluate(() => applicationMessages)).toEqual([
-    [{ type: 'text', text: `我已送出 ${publicData.name} 技師申請，請等候管理員審核。` }],
+    [{ type: 'text', text: `我已送出 經絡預約服務站 技師申請，請等候管理員審核。` }],
   ]);
   expect(fixture.requests.filter(input => input.action === 'technician.apply')).toHaveLength(1);
   await page.locator('#refreshPortal').click();
