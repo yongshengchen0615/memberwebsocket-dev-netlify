@@ -995,6 +995,7 @@
       technicianName: String(booking.technicianName || ''),
       partySize: Math.max(1, Number(booking.partySize || 1)),
       cancellationRequestedAt: booking.cancellationRequestedAt || null,
+      updatedAt: String(booking.updatedAt || ''),
     })).filter((booking) => booking.bookingId && booking.bookingDate);
     window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot', { detail: { bookings } }));
   }

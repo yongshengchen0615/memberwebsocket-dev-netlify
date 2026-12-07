@@ -435,9 +435,16 @@
     const scope = ui.view === 'day' && typeof ui.options.loadDayCopy === 'function' ? ui.options.dayCopyScope?.() : '';
     view.area.hidden = !scope;
     if (!scope) { resetDayCopy(ui); return; }
-    if (view.model?.scope === scope && view.model.date === ui.date) return;
+    // The timeline snapshot is only an invalidation signal, never the data
+    // source for the complete day. Identical refreshes need no extra fetch.
+    const revision = JSON.stringify(ui.options.rows
+      .filter(row => bookingSegment(row, ui.date))
+      .map(row => JSON.stringify([row.bookingId, row.bookingDate, row.updatedAt, row.startTime, row.endTime,
+        row.status, row.memberDisplayName, row.technicianName, row.partySize, row.cancellationRequestedAt]))
+      .sort());
+    if (view.model?.scope === scope && view.model.date === ui.date && view.model.revision === revision) return;
     resetDayCopy(ui);
-    const model = {scope, date:ui.date, count:0, text:''};
+    const model = {scope, date:ui.date, revision, count:0, text:''};
     view.model = model;
     view.status.textContent = '正在讀取當日預約…';
     void Promise.resolve().then(() => isDayCopyCurrent(ui, model) && ui.options.loadDayCopy(model.date)).then(result => {

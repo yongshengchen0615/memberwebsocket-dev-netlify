@@ -463,3 +463,48 @@ test('AC-DAY-COPY-002: switching day, wrong responses, revoked grant and manual 
  await expect(page.locator('.calendar-day-copy-manual')).toHaveValue('');
  await expect(copy).toBeHidden();
 });
+
+test('AC-DAY-COPY-003: an open day discards stale copied text when booking data changes',async({page},info)=>{
+ const date='2026-12-07';
+ const slot={bookingId:'live-booking',bookingDate:date,startTime:'09:00',endTime:'10:00',
+   status:'confirmed',memberDisplayName:'原預約',technicianName:'技師 A',updatedAt:'2026-12-07T00:00:00Z'};
+ const snapshot=rows=>page.evaluate(bookings=>
+   window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot',{detail:{bookings}})),rows);
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.fixtureCopiedDay=text;}}}));
+ let reads=0, startRefresh, releaseRefresh;
+ const refreshing=new Promise(resolve=>{ startRefresh=resolve; });
+ const held=new Promise(resolve=>{ releaseRefresh=resolve; });
+ await page.route('**/functions/v1/booking-api',async route=>{
+   const body=route.request().postDataJSON();
+   if(body.action!=='admin.booking.calendar.day-copy')return route.fallback();
+   const read=++reads;
+   if(read===2){startRefresh();await held;}
+   const name=read===1?'原預約':read===2?'已更新時段':'再次更新';
+   const time=read===1?'09:00':read===2?'10:00':'11:00';
+   await route.fulfill({json:{ok:true,data:{date:body.date,bookings:[{startAt:date+' '+time,endAt:date+' 13:00',
+     name,status:'confirmed',services:['腳底'],technicianNames:['技師 A'],partySize:1}]}}});
+ });
+ await open(page,info,'bookingTab');
+ const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+ await workspace.locator('[data-calendar-month-picker]').fill('2026-12');
+ await expect(page.locator('#bookingAdminSyncStatus')).toContainText('已同步');
+ await snapshot([slot]);
+ await workspace.locator('[data-booking-calendar-date="2026-12-07"] button').first().click();
+ const copy=workspace.getByRole('button',{name:'複製當日預約'});
+ await expect(copy).toBeEnabled();
+ await snapshot([{...slot}]);
+ await expect(copy).toBeEnabled();
+ expect(reads).toBe(1);
+ const edited={...slot,startTime:'10:00',endTime:'11:00',updatedAt:'2026-12-07T01:00:00Z'};
+ await snapshot([edited]);
+ await expect(copy).toBeDisabled({timeout:1800});
+ await refreshing;
+ await snapshot([{...edited,updatedAt:'2026-12-07T01:15:00Z'}]);
+ await expect(copy).toBeEnabled();
+ releaseRefresh();
+ await copy.click();
+ const text=await page.evaluate(()=>window.fixtureCopiedDay);
+ expect(text).toContain('再次更新');
+ expect(text).not.toMatch(/原預約|已更新時段/);
+ expect(reads).toBe(3);
+});

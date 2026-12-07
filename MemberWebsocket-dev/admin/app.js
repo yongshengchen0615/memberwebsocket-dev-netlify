@@ -2745,6 +2745,7 @@
       technicianName: String(booking.technicianName || ''),
       partySize: Math.max(1, Number(booking.partySize || 1)),
       cancellationRequestedAt: booking.cancellationRequestedAt || null,
+      updatedAt: String(booking.updatedAt || ''),
     })).filter((booking) => booking.bookingId && /^\d{4}-\d{2}-\d{2}$/.test(booking.bookingDate));
     renderBookingOverviewCalendar();
   }
