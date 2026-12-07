@@ -10,7 +10,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
- const pendingDate=nextMonth+'-02';
+ const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:1,recordDates:[pendingDate]}:null;
  await page.route(fixtureSite+'/**',route=>{
   const p=new URL(route.request().url()).pathname;
@@ -69,6 +69,9 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
      },{
       bookingId:'completed-day',bookingDate:open,status:'completed',startTime:'14:00',endTime:'15:00',
       totalDurationMinutes:60,totalAmount:0,items:[],
+     }]:pendingLimitFixture&&input.bookingDate===otherMonthConfirmed?[{
+      bookingId:'later-confirmed',bookingDate:otherMonthConfirmed,status:'confirmed',startTime:'16:00',endTime:'17:00',
+      totalDurationMinutes:60,totalAmount:0,items:[],
      }]:[]};
     }else{
      data={today,settings:{minAdvanceDays:0,maxAdvanceDays:25},services:[],bookings:[],cancellationMode:'approval'};
@@ -120,13 +123,14 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
       bookableTechniciansByDate:{[open]:['王技師','林技師']}}}});
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
    data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},...(pendingBookingGate?{pendingBookingGate}:{}),...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
-    occupiedDates:lazyHistory?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
+    occupiedDates:pendingLimitFixture&&input.month===nextMonth?[{date:otherMonthConfirmed,intervals:[{startTime:'16:00',endTime:'17:00',startAt:otherMonthConfirmed,endAt:otherMonthConfirmed}]}]
+      :lazyHistory&&input.month===currentMonth?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
   if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,setPendingGate(gate){pendingBookingGate=gate;}};
+ return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,setPendingGate(gate){pendingBookingGate=gate;}};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -178,6 +182,30 @@ test('pending cap replaces available dates even before bootstrap and restores th
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
+test('capped members can navigate to confirmed bookings in another month without revealing new date cards',async({page})=>{
+ const h=await fixture(page,{pendingLimitFixture:true,lazyHistory:true});
+ try{
+  h.hold.release();
+  const notice=page.locator('#bookingPendingLimitNotice');
+  await expect(notice).toBeVisible();
+  const other=notice.locator('[data-booking-record-date="'+h.otherMonthConfirmed+'"]');
+  await expect(other).toHaveCount(0);
+  await notice.getByRole('button',{name:'下一個月的預約紀錄'}).click();
+  await expect(other).toBeVisible();
+  await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+  await other.click();
+  await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await expect(page.locator('#bookingList')).toContainText('16:00');
+  await expect(page.locator('#startDayBookingButton')).toBeHidden();
+  await page.locator('#closeBookingDayButton').click();
+  await expect(other).toBeFocused();
+  h.setPendingGate({blocked:false,limit:1,recordDates:[]});
+  await notice.getByRole('button',{name:'重新確認預約名額'}).click();
+  await expect(notice).toBeHidden();
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
  }finally{h.hold.release();h.historyHold.release();}
 });
 

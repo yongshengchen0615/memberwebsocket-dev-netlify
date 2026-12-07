@@ -65,5 +65,5 @@ test('AC-004: roster scheduling does not show legacy shop hours; older merchants
   assert.match(renderDate(day,[],shared).label,/^18:00～隔日 02:00 ·/);
   assert.deepEqual(renderDate(day,[],null),{hidden:true,label:''});
   assert.match(calendarApi,/technician_hours_enabled === true \? \{rosterHours:leave\.rosterHours\} : \{\s+legacyHours/);
-  assert.match(html,/calendar-flow\.js\?v=[^"]+&day-envelope=20261205-2&pending-limit-ui=20261207-1"/);
+  assert.match(html,/calendar-flow\.js\?v=[^"]+&day-envelope=20261205-2&pending-limit-ui=20261207-2"/);
 });
