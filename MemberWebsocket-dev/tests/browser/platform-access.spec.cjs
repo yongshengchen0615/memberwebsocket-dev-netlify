@@ -307,3 +307,59 @@ for(const [path,feature,identity] of [
   expect(seen).toEqual(Array.from({length:2},()=>({action:'platform.business.public',business:'scope-a',...(feature&&{feature})})));
  });
 }
+
+test('root merchant entry uses dedicated LINE at both requested routes without granting merchant writes',async({page})=>{
+ const h=await businessFixture(),requests=[];
+ try{
+  await h.db.exec(fs.readFileSync(path.resolve(root,'supabase/migrations/20261205163260_root_merchant_entry_read_only.sql'),'utf8'));
+  const actor='U'+'2'.repeat(32);
+  const tenant=await h.approve(actor,'root-merchant-view-shop');
+  await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb, module_line=jsonb_build_object('booking',jsonb_build_object('frontdesk',jsonb_build_object('enabled',true))) where id=$1",[tenant.id]);
+  await h.call({action:'platform.bootstrap'},'manager');
+  await h.db.exec(`update platform_private.super_admins set enabled=true where line_user_id='${actor}'`);
+  h.allowedOrigins.add(base);
+  let token='root';
+  await page.route('**/config.json',route=>route.fulfill({json:{
+   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',platformLiffId:'2012065297-VunxFBj8',merchantApprovalVersion:2
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
+   body:'window.liff={init:async cfg=>{window.testLiff=cfg.liffId},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'+JSON.stringify(token)+'};'}));
+  await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
+   const request=route.request().postDataJSON();requests.push(request);
+   const headers=new Headers(route.request().headers());headers.set('Origin',base);
+   const res=await h.handler(new Request(route.request().url(),{method:'POST',headers,body:JSON.stringify(request)}));
+   await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
+  });
+  const query='?business='+tenant.slug+'&platformView=1';
+  await page.setViewportSize({width:320,height:780});
+  await page.goto(base+'/admin/'+query);
+  await expect(page.locator('#rootMerchantEntryTitle')).toHaveText('管理商家｜'+tenant.name);
+  await expect(page.locator('#rootMerchantEntry')).toBeVisible();
+  await expect(page.locator('#platformWorkspace')).toBeHidden();
+  expect(await page.evaluate(()=>window.testLiff)).toBe('2012065297-VunxFBj8');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expect(page.getByText('總管理員檢視（唯讀）。不變更商家設定、人員或預約。')).toBeVisible();
+  await page.goto(base+'/admin/frontdesk-settings/'+query);
+  await expect(page.locator('#rootMerchantEntryTitle')).toHaveText('櫃檯設定｜'+tenant.name);
+  await expect(page.locator('#rootMerchantEntrySummary')).toContainText('已啟用');
+  expect(requests.map(({action,business,surface})=>({action,business,surface}))).toEqual(['admin','frontdesk']
+   .map(surface=>({action:'platform.root.merchant-entry.get',business:tenant.slug,surface})));
+  const body={action:'platform.root.merchant-entry.get',business:tenant.slug,surface:'frontdesk'};
+  const entry=(await h.call(body)).body.data;
+  expect(Object.keys(entry).sort()).toEqual(['business','expiresAt','features','frontdeskEnabled','name','readOnly','surface']);
+  expect((await h.call(body,'invalid')).status).toBe(401);
+  expect((await h.call({...body,business:'some-other-shop'})).status).toBe(403);
+  expect((await h.call({action:'platform.application.bootstrap',business:tenant.slug})).status).not.toBe(200);
+  const grants=await h.db.query("select has_function_privilege('authenticated','public.platform_root_merchant_entry(text,text,timestamptz,text)','EXECUTE') as can_call");
+  expect(grants.rows[0].can_call).toBe(false);
+  await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":false}'::jsonb where id=$1",[tenant.id]);
+  expect((await h.call(body)).status).toBe(403);
+  await h.db.query("update platform_private.tenants set expires_at=now()-interval '1 minute' where id=$1",[tenant.id]);
+  expect((await h.call({...body,surface:'admin'})).status).toBe(403);
+  token='manager';
+  await page.goto(base+'/admin/'+query);
+  await expect(page.locator('#platformAuthorizationNotice')).toBeVisible();
+  await expect(page.locator('#rootMerchantEntry')).toBeHidden();
+ }finally{await h.db.close();}
+});

@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#f9fbf9">
   <link rel="stylesheet" href="../theme.css?v=platform-theme-20261105-1">
   <script src="../theme.js?v=m3-ui-20260929-1"></script>
-  <link rel="stylesheet" href="./platform.css?v=platform-theme-20261105-1-frontdesk-20261119-1-manager-modal-20261204-1&large-text=20261205-1&activity-ticket-types=20261206-1">
+  <link rel="stylesheet" href="./platform.css?v=platform-theme-20261105-1-frontdesk-20261119-1-manager-modal-20261204-1&large-text=20261205-1&activity-ticket-types=20261206-1&amp;merchant-entry=20261207-1">
   <link rel="stylesheet" href="../async-action-feedback.css?v=20261125-2">
   <script src="../async-action-feedback.js?v=20261125-2" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
@@ -19,7 +19,7 @@
   <script src="./expiry-term.js?v=expiry-term-20261101-1" defer></script>
   <link rel="stylesheet" href="./shared-frontdesk-settings.css?v=20261204-2">
   <script src="./shared-frontdesk-settings.js?v=20261205-source-1" defer></script>
-  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2" defer></script>
+  <script src="./app.js?v=root-sync-flicker-20261103-1-frontdesk-20261119-1&sync=20261119-2&brand=20261122-1&loading=20261124-1&root-line-20261203-2&own-line=20261203-2&operator-review=20261203-637-merchant-dialog-1&permanent-remove=20261203-1&global-admin-login=20261203-1&setting-grants=20261204-3&member-test-removed=20261204-1&frontdesk-default=20261204-1&shared-frontdesk-settings=20261204-1&technician-grant=20261204-1&permission-labels=20261204-1&frontdesk-line-panel=20261204-1&shared-frontdesk-access=20261205-1&merchant-card-actions=20261205-1&admin-feature-order=20261206-1&activity-ticket-types=20261206-1&operator-details=20261206-1&startup-recovery=20261206-2&amp;merchant-entry=20261207-1" defer></script>
   <link rel="stylesheet" href="../portal-navigation.css?v=unified-20261018-1">
   <script src="../portal-navigation.js?v=unified-20261018-1" defer></script>
 </head>
@@ -30,6 +30,12 @@
     <p id="platformStatus" role="status" aria-live="polite">正在確認 LINE 身分…</p>
     <section id="platformAuthorizationNotice" class="authorization-notice" hidden role="alert" aria-labelledby="platformAuthorizationTitle">
       <h2 id="platformAuthorizationTitle">總管理員權限尚未核准</h2>
+    </section>
+    <section id="rootMerchantEntry" class="tenant-card" hidden aria-labelledby="rootMerchantEntryTitle">
+      <h2 id="rootMerchantEntryTitle">商家檢視</h2>
+      <p>總管理員檢視（唯讀）。不變更商家設定、人員或預約。</p>
+      <dl id="rootMerchantEntrySummary"></dl>
+      <nav aria-label="商家檢視入口"><a id="rootMerchantOtherSurface" hidden></a> <a href="/platform/">返回總管理端</a></nav>
     </section>
     <section id="platformWorkspace" hidden>
       <div class="workspace-heading"><div><h2>已審核商家</h2><p>總管理員管理使用狀態、期限與功能授權；各商家的 LINE Channel、LIFF 和訊息憑證由商家管理員自行設定。</p></div><button id="newTenant" type="button" hidden aria-hidden="true" tabindex="-1">舊版新增商家</button></div>

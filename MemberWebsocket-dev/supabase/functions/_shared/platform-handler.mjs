@@ -213,7 +213,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -959,6 +959,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         },workspace);
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
+      }
+      if(body.action==='platform.root.merchant-entry.get'){
+        // This action is not in applicantAction: its LINE audience stays pinned
+        // to the platform. SQL applies the narrower root owner check per read.
+        if(typeof body.business!=='string'||body.business.length<3||body.business.length>40||
+           !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business)||!['admin','frontdesk'].includes(body.surface))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇商家及檢視入口。');
+        const result=await db.rpc('platform_root_merchant_entry',{
+          p_actor:actor,p_slug:body.business,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_surface:body.surface,
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       // Platform-only LINE verification succeeded. Persist a pending identity
       // independently of authorization; repeated visits never grant rights.
