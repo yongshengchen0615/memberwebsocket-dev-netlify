@@ -644,6 +644,12 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
    '20261205091000_admin_technician_availability.sql','20261205104000_admin_technician_leave_calendar.sql',
    '20261205145000_technician_admin_leave_lock.sql','20261205162700_merchant_operator_action_grants.sql',
    '20261205162800_merchant_operator_action_platform_rpc.sql']);
+  const labels=sql('20261205162200_shared_frontdesk_display_name.sql');
+  await h.db.exec(labels.slice(0,labels.indexOf('DO $patch$')));
+  const workspace=sql('20261205161500_frontdesk_technician_workspace.sql');
+  await h.db.exec(workspace.slice(0,workspace.indexOf('do $change$')));
+  await h.db.exec(sql('20261205163250_frontdesk_source_own_display_name.sql'));
+  await h.db.query("update platform_private.merchant_frontdesk_shared_source set tenant_id=$1,version=3 where singleton",[a.id]);
   const grants={booking:true,frontdesk:true};
   await h.db.query(`update platform_private.tenants set features=features||$3::jsonb where id in ($1,$2)`,[a.id,b.id,grants]);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
@@ -679,10 +685,34 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   await desk('settings.save',settings,args(),/BUSINESS_FORBIDDEN/);
   await availability('schedule.save',schedule,/BUSINESS_FORBIDDEN/);
   await rpc('platform_merchant_frontdesk_shared_choice',{...args(),p_action:'save',p_enabled:false,p_source_version:null},/BUSINESS_FORBIDDEN/);
+  const sourceLabel=(p_action,{name='本店櫃檯',version=0,source=3,who=args()}={},error)=>rpc('platform_merchant_frontdesk_labeled_choice',{
+    ...who,p_action,p_enabled:null,p_source_version:source,p_display_name:name,p_display_name_version:version,
+  },error);
+  assert.equal((await sourceLabel('get')).isSource,true);
+  assert.equal((await sourceLabel('get')).displayName,null);
+  await sourceLabel('label.save',{},/BUSINESS_FORBIDDEN/);
+  await sourceLabel('label.save',{who:args(ownerB,b)},/PLATFORM_CONFLICT/);
+  await sourceLabel('label.save',{who:args(ownerA),source:2},/PLATFORM_CONFLICT/);
+  await sourceLabel('label.save',{who:args(ownerA),name:'  '},/DISPLAY_NAME_INVALID/);
+  const ownLabel=await sourceLabel('label.save',{who:args(ownerA),name:'  來源商家的共用櫃檯  '});
+  assert.equal(ownLabel.displayName,'來源商家的共用櫃檯');
+  assert.equal(ownLabel.active,false,'the source cannot adopt its own route');
+  await sourceLabel('label.save',{who:args(ownerA)},/PLATFORM_CONFLICT/);
+  assert.equal((await sourceLabel('get',{who:args(ownerB,b)})).displayName,null);
   await desk('get',{},args(staff,a,before),/BUSINESS_FORBIDDEN/);
   await desk('settings.save',settings,args(ownerA)); // Existing owner authority is unchanged.
   await desk('settings.save',{...settings,liffId:loginB+'-desk',loginChannelId:loginB,messagingChannelId:rotated,requestId:crypto.randomUUID()},args(staff,b)); // Precise same-person/other-merchant legacy grant.
   const v=await review(4,['frontdesk.manage']);
+  const scopedLabel=await sourceLabel('label.save',{version:ownLabel.displayNameVersion,name:'更新來源櫃檯'});
+  assert.equal((await sourceLabel('get')).displayName,scopedLabel.displayName);
+  const beforeAssignment=(await h.db.query('select tenant_id,version from platform_private.merchant_frontdesk_shared_source where singleton')).rows[0];
+  assert.deepEqual(beforeAssignment,{tenant_id:a.id,version:3},'renaming does not affect the shared entrance or route version');
+  await h.db.query('update platform_private.merchant_frontdesk_shared_source set tenant_id=$1,version=4 where singleton',[b.id]);
+  assert.equal((await sourceLabel('get')).displayName,null,'former source label is not shown when the source changes');
+  await sourceLabel('label.save',{version:scopedLabel.displayNameVersion},/PLATFORM_CONFLICT/);
+  assert.equal((await sourceLabel('get',{who:args(ownerB,b)})).displayName,null,'a new source cannot read the previous source label');
+  await h.db.query('update platform_private.merchant_frontdesk_shared_source set tenant_id=$1,version=5 where singleton',[a.id]);
+  assert.equal((await sourceLabel('get')).displayName,scopedLabel.displayName,'same shop restores its own display label when reassigned');
   const scopedSettings={...settings,requestId:crypto.randomUUID(),expectedVersion:2,oaId:'@updated',payloadHash:'b'.repeat(64)};
   await desk('settings.save',scopedSettings);
   const replay=error=>rpc('platform_frontdesk_replay',{...args(),p_request_id:scopedSettings.requestId,

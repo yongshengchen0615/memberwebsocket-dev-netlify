@@ -14,7 +14,10 @@
      button.setAttribute('aria-pressed',String(key===selected));
      button.setAttribute('aria-controls',host.dataset.controls||'bookings');
      const title=document.createElement('span');title.className='technician-tab-title';
-     title.textContent=(store.business!==home ? (store.storeName||store.business)+'｜' : '')+tech.name;
+     const deskName=store.business===home
+      ? (typeof store.sourceStoreDisplayName==='string'?store.sourceStoreDisplayName:'')
+      : (store.storeName||store.business);
+     title.textContent=(deskName?deskName+'｜':'')+tech.name;
      const count=Math.max(0,Number(tech.pendingCount)||0);
      button.setAttribute('aria-label',title.textContent+' '+count+' 筆預約待審核');
      if(count>0){

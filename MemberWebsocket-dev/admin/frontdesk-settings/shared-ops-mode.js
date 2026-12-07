@@ -43,7 +43,7 @@
         <p>選用指定商家的櫃檯入口與通知，不必到下方的「櫃檯通知來源」選單切換。</p>
         <p data-merchant-source-state role="status" aria-live="polite">正在確認是否可以選用共用櫃檯…</p>
         <div data-merchant-source-controls hidden>
-          <label><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
+          <label data-merchant-source-toggle><input type="checkbox" data-merchant-source-enabled disabled> 使用共用入口與通知</label>
           <label data-merchant-source-name-field hidden>櫃檯商家顯示名稱
             <input type="text" maxlength="120" data-merchant-source-name>
           </label>
@@ -69,6 +69,7 @@
     const sourceControls = sourceForm.querySelector('[data-merchant-source-controls]');
     const sourceState = sourceForm.querySelector('[data-merchant-source-state]');
     const sourceEnabled = sourceForm.querySelector('[data-merchant-source-enabled]');
+    const sourceToggle = sourceForm.querySelector('[data-merchant-source-toggle]');
     const sourceName = sourceForm.querySelector('[data-merchant-source-name]');
     const sourceNameField = sourceForm.querySelector('[data-merchant-source-name-field]');
     const sourceNameHelp = sourceForm.querySelector('[data-merchant-source-name-help]');
@@ -77,14 +78,22 @@
     const sourceSave = sourceForm.querySelector('[type="submit"]');
     const sourceRefresh = sourceForm.querySelector('[data-merchant-source-refresh]');
     const updateSourceControls = () => {
-      sourceEnabled.disabled = sourceBusy || !sourceModel || sourceModel.isSource || (!sourceModel.sourceReady && !sourceModel.selected);
-      const showName=sourceEnabled.checked && !sourceControls.hidden;
+      const isSource=sourceModel?.isSource===true;
+      sourceToggle.hidden=isSource;
+      sourceEnabled.disabled=sourceBusy||!sourceModel||isSource||(!sourceModel.sourceReady&&!sourceModel.selected);
+      const showName=(isSource||sourceEnabled.checked)&&!sourceControls.hidden;
       sourceNameField.hidden=sourceNameHelp.hidden=!showName;
       sourceName.required=showName;
-      sourceName.disabled=!showName||sourceEnabled.disabled||!sourceModel?.sourceReady;
+      sourceName.disabled=!showName||sourceBusy||(!isSource&&(sourceEnabled.disabled||!sourceModel?.sourceReady));
+      sourceNameHelp.textContent=isSource
+        ? '最多 60 字。顯示在本商家櫃檯工作台，不會變更正式商家名稱、入口或通知。'
+        : '必填，最多 60 字。只顯示在共用櫃檯的預約與通知，不會變更正式商家名稱。';
+      sourceSave.textContent=isSource?'儲存櫃檯顯示名稱':'儲存共用通知選擇';
       const name=sourceName.value.trim();
-      sourceSave.disabled=sourceEnabled.disabled || (showName&&(!sourceModel?.sourceReady||!validSourceName(name))) ||
-        (sourceEnabled.checked===sourceModel.selected && (!showName||name===sourceModel.displayName));
+      sourceSave.disabled=isSource
+        ? sourceBusy||!validSourceName(name)||name===sourceModel.displayName
+        : sourceEnabled.disabled||(showName&&(!sourceModel?.sourceReady||!validSourceName(name)))||
+          (sourceEnabled.checked===sourceModel.selected&&(!showName||name===sourceModel.displayName));
       sourceRefresh.disabled = sourceBusy;
     };
     function resetSource(message) {
@@ -120,7 +129,7 @@
       sourceControls.hidden = false;
       sourceEnabled.checked = sourceModel.selected;
       sourceState.textContent = data.isSource
-        ? '此商家已被選為共用通知來源，不能選用共用通知。'
+        ? '此商家是共用櫃檯來源，可設定本商家的櫃檯顯示名稱。'
         : data.active
         ? '使用「' + data.sourceName + '」的櫃檯入口與通知，預約仍屬於本商家。'
         : !data.sourceReady
@@ -154,12 +163,21 @@
       event.preventDefault();
       if (!current() || sourceSave.disabled) return;
       const enabled = sourceEnabled.checked;
-      if (!window.confirm(enabled && sourceModel.selected ? '確定儲存共用櫃檯顯示名稱？' : enabled
+      const isSource=sourceModel.isSource;
+      const sourceVersion=sourceModel.version, displayNameVersion=sourceModel.displayNameVersion;
+      const displayName=sourceName.value.trim();
+      if (!isSource && !window.confirm(enabled && sourceModel.selected ? '確定儲存共用櫃檯顯示名稱？' : enabled
         ? '新預約通知會發給來源商家的櫃檯人員。預約資料及確認權限仍屬於本商家。確定選用？'
         : '停止共用後，新的預約通知將使用本商家原本的設定。確定停止？')) return;
       sourceBusy = true;
       updateSourceControls();
-      try { acceptSource(await request('platform.frontdesk.shared-ops.source.save', {enabled,sourceVersion:sourceModel.version,displayName:enabled?sourceName.value.trim():null,displayNameVersion:sourceModel.displayNameVersion})); }
+      try {
+        const result=isSource
+          ? await request('platform.frontdesk.shared-ops.source.label.save',{sourceVersion,displayName,displayNameVersion})
+          : await request('platform.frontdesk.shared-ops.source.save',{enabled,sourceVersion,displayName:enabled?displayName:null,displayNameVersion});
+        acceptSource(result);
+        if (isSource && current() && sourceModel?.isSource) sourceState.textContent='已儲存本商家的櫃檯顯示名稱。';
+      }
       catch (error) {
         if (current()) resetSource(error.message || '無法確認是否儲存，請重新讀取設定。');
       } finally { sourceBusy = false; if (current()) updateSourceControls(); }

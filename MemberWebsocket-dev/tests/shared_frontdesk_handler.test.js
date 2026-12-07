@@ -184,3 +184,21 @@ test('a reviewed source card adds the shop label to the local text, without gran
  assert.equal(generic.frontdeskTargetBusiness,undefined);
  assert.doesNotMatch(generic.message_text,/2099|預約技師/);
 });
+
+test('a source can save its own desk label with a verified tenant and without updating route selection',async()=>{
+ const {sharedFrontdeskMerchant}=await import('../supabase/functions/_shared/shared-frontdesk-platform.mjs');
+ const calls=[];
+ const db={rpc:async(name,args)=>{calls.push({name,args});return {data:{isSource:true,displayName:args.p_display_name}};}};
+ const workspace={id:tenant,ownerLineUserId:user,features:{booking:true,frontdesk:true},capabilities:{dataPlaneVerified:true}};
+ const body={action:'platform.frontdesk.shared-ops.source.label.save',enabled:true,
+  sourceVersion:9,displayName:'  共用櫃檯 A  ',displayNameVersion:4,tenantId:booking};
+ const payload={db,tenant:workspace,actor:user,issuedAt:new Date(issued).toISOString()};
+ await assert.rejects(sharedFrontdeskMerchant({...payload,body:{...body,sourceVersion:2147483648}}),e=>e.status===400);
+ await assert.rejects(sharedFrontdeskMerchant({...payload,body:{...body,displayName:'  '}}),e=>e.status===400);
+ assert.equal(calls.length,0);
+ assert.deepEqual(await sharedFrontdeskMerchant({...payload,body}),{canManage:true,isSource:true,displayName:'共用櫃檯 A'});
+ assert.deepEqual(calls,[{name:'platform_merchant_frontdesk_labeled_choice',args:{
+  p_actor:user,p_tenant_id:tenant,p_issued_at:payload.issuedAt,p_action:'label.save',
+  p_enabled:null,p_source_version:9,p_display_name:'共用櫃檯 A',p_display_name_version:4
+ }}]);
+});

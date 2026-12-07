@@ -798,21 +798,23 @@
  async function loadTechnicianWorkspace(stale,initialStores){
   let shared=Array.isArray(initialStores)?initialStores:[];
   if(targetBusiness&&!Array.isArray(initialStores))shared=(await request('frontdesk.source.stores'))?.stores||[];
-  if(stale())return '';
+  if(stale())return {};
   const activeStore=targetBusiness||business;
   const currentStore=shared.find(x=>x.business===targetBusiness);
   if(targetBusiness&&!currentStore)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
-  if(!technicianWorkspace||!techNav)return currentStore?.name||'';
+  if(!technicianWorkspace||!techNav)return {adoptedName:currentStore?.name};
   const rosterResults=await Promise.allSettled([business,...shared.map(x=>x.business)].map(slug=>
    request('frontdesk.booking.technicians',{targetBusiness:slug===business?null:slug})));
-  if(stale())return '';
+  if(stale())return {};
   const rosters=rosterResults.filter(x=>x.status==='fulfilled').map(x=>x.value);
+  const ownRoster=rosters.find(x=>x?.business===business);
+  const label={adoptedName:currentStore?.name,sourceName:!targetBusiness&&typeof ownRoster?.sourceStoreDisplayName==='string'?ownRoster.sourceStoreDisplayName:''};
   const activeRoster=rosters.find(x=>x?.business===activeStore);
   if(!activeRoster)throw Object.assign(Error('目前無法確認此商家的技師分頁。'),{denied:true});
   const selected=activeRoster.technicians.find(x=>x.technicianId===activeTech?.technicianId)||
    activeRoster.technicians.find(x=>(x.technicianId||'unassigned')===fromLink)||
    activeRoster.technicians.find(x=>Number(x.pendingCount)>0)||activeRoster.technicians[0];
-  if(!selected)return currentStore?.name||'';
+  if(!selected)return label;
   const last=activeTech?.technicianId;
   activeTech={...selected,business:activeStore,key:window.FrontdeskTechnicianTabs.key(activeStore,selected.technicianId)};
   if(last!==undefined&&last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;}
@@ -830,7 +832,7 @@
   window.FrontdeskTechnicianTabs.render(techNav,rosters,{home:business,selected:bookingId?null:activeTech.key,onSelect});
   const heading=toolbar?.querySelector('h2');
   if(heading)heading.textContent=bookingId?'本筆預約':activeTech.name+'｜預約';
-  return currentStore?.name||'';
+  return label;
  }
  async function load({expectedSyncGeneration,syncLineName=false}={}){
   const generation=++epoch;
@@ -933,7 +935,7 @@
   }
   if(person.permissionMode==='review'){
    technicianWorkspace=data.technicianWorkspace===true;
-   const storeName=await loadTechnicianWorkspace(stale,data.sharedStores);if(stale())return false;
+   const workspaceLabel=await loadTechnicianWorkspace(stale,data.sharedStores);if(stale())return false;
    showBookingToolbar(true);
    if(history)history.hidden=false;
    const cursor=pageCursors.at(-1);
@@ -941,7 +943,9 @@
    renderBookingPage(result);
    if(bookingId&&!historyLoaded){historyLoaded=true;void loadConflictHistory();}
     startSync();
-   status.textContent=storeName?'共用櫃檯｜正在處理 '+storeName+' 的預約。':'審核已通過，可處理目前商家的預約。';
+   status.textContent=workspaceLabel.sourceName?'共用櫃檯｜'+workspaceLabel.sourceName
+    : workspaceLabel.adoptedName?'共用櫃檯｜正在處理 '+workspaceLabel.adoptedName+' 的預約。'
+    :'審核已通過，可處理目前商家的預約。';
   }else{
    account.append(node('p','管理員已核准「僅接收預約訊息」，不會顯示會員資料與預約操作。'));
    status.textContent=noticeEnabled?'審核已通過，已開通 LINE 預約通知權限。':'已核准櫃檯資格，目前暫停 LINE 預約通知。';
