@@ -25,7 +25,7 @@ const operatorReadActions=new Set([
  'admin.terms.list','admin.pointcards.list','admin.event-tickets.list','admin.event-ticket-links.list',
  'admin.fixed-tickets.list','admin.calendar-items.list','admin.ticket-visibility.get',
  'admin.service-grants.catalog','admin.service-grants.preview',
- 'admin.booking.bootstrap','admin.booking.manage.bootstrap','admin.booking.list','admin.booking.summary',
+ 'admin.booking.bootstrap','admin.booking.manage.bootstrap','admin.booking.list','admin.booking.summary','admin.booking.calendar.day-copy',
  'admin.booking.group.details','admin.booking.phone.slots','admin.booking.contacts',
  'admin.booking.benefits.list','admin.booking.completed.preview','admin.booking.technician-leave.calendar',
  'admin.booking.receipt.list','admin.booking.receipt.options','admin.booking.receipt.url',

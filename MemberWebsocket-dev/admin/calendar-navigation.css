@@ -92,3 +92,8 @@ html[data-theme] :is(#calendarPanel, #eventsPanel, #bookingPanel, #technicianPan
 }
 
 #technicianLeaveCalendarWorkspace.calendar-navigation { padding-bottom: 0; }
+
+.calendar-day-copy { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem 0 .75rem; }
+.calendar-day-copy[hidden], .calendar-day-copy [hidden] { display: none; }
+.calendar-day-copy-status, .calendar-day-copy-manual { flex: 1 1 100%; min-width: 0; margin: 0; }
+.calendar-day-copy-manual { width: 100%; min-height: 7em; }

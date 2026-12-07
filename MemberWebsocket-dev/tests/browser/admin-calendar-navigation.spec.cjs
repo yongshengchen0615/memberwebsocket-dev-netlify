@@ -390,3 +390,76 @@ test('booking calendar reloads a discarded same-month request and refreshes when
   await expect(holiday).toHaveText('主要技師休假 · 陳技師');
   expect(reads).toBe(3);
 });
+
+test('AC-DAY-COPY-001: original booking calendar copies the complete authorized day, not its partial grid',async({page},info)=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.fixtureCopiedDay=text;}}}));
+ let dates=[];
+ await page.route('**/functions/v1/booking-api',async route=>{
+   const body=route.request().postDataJSON();
+   if(body.action!=='admin.booking.calendar.day-copy')return route.fallback();
+   dates.push(body.date);
+   const bookings=body.date==='2026-12-07'?[{
+     startAt:'2026-12-06 23:30',endAt:'2026-12-07 01:00',name:'跨夜測試',status:'confirmed',services:['身體'],
+     technicianNames:['技師 A'],partySize:1,
+   },...[1,2,3,4,5].map(n=>({startAt:'2026-12-07 '+(8+n)+':00',endAt:'2026-12-07 '+(8+n)+':40',
+     name:'測試會員 '+n,status:n===1?'pending':'confirmed',services:['腳底'], technicianNames:['技師 B'],partySize:2}))]:[];
+   for(const record of bookings){record.startAt=record.startAt.replace(/ (\d):/,' 0$1:');record.endAt=record.endAt.replace(/ (\d):/,' 0$1:');}
+   await route.fulfill({json:{ok:true,data:{date:body.date,bookings}}});
+ });
+ await open(page,info,'bookingTab');
+ const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+ await workspace.locator('[data-calendar-month-picker]').fill('2026-12');
+ await workspace.locator('[data-booking-calendar-date="2026-12-07"] button').first().click();
+ const day=workspace.locator('[data-calendar-day-view]');
+ const copy=day.getByRole('button',{name:'複製當日預約'});
+ await expect(copy).toBeEnabled();
+ await copy.click();
+ const text=await page.evaluate(()=>window.fixtureCopiedDay);
+ expect(text).toContain('共 6 筆');
+ expect(text).toContain('2026-12-06 23:30');
+ expect(text).toContain('測試會員 5');
+ expect(text).toContain('腳底');
+ expect(text).toContain('待確認');
+ expect(dates).toEqual(['2026-12-07']);
+ await workspace.locator('[data-calendar-next-day]').click();
+ await expect(day.locator('[data-day-copy-status]')).toHaveText('這一天沒有可複製的預約。');
+ await expect(copy).toBeDisabled();
+ expect(dates).toEqual(['2026-12-07','2026-12-08']);
+});
+
+test('AC-DAY-COPY-002: switching day, wrong responses, revoked grant and manual copy preserve scope',async({page},info)=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('WebView refused clipboard');}}}));
+ let release;
+ const first=new Promise(resolve=>{release=resolve});
+ const take=(name,date)=>[{startAt:date+' 09:00',endAt:date+' 09:40',name,status:'confirmed',services:['腳底'],technicianNames:[],partySize:1}];
+ let reads=0;
+ await page.route('**/functions/v1/booking-api',async route=>{
+   const body=route.request().postDataJSON();
+   if(body.action!=='admin.booking.calendar.day-copy')return route.fallback();
+   if(body.date==='2026-12-07')await first;
+   const date=body.date==='2026-12-08'&&++reads===1?'2026-12-09':body.date;
+   await route.fulfill({json:{ok:true,data:{date,bookings:take(date==='2026-12-07'?'不該保留的前日預約':'僅限已選日',date)}}});
+ });
+ await open(page,info,'bookingTab');
+ const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+ await workspace.locator('[data-calendar-month-picker]').fill('2026-12');
+ await workspace.locator('[data-booking-calendar-date="2026-12-07"] button').first().click();
+ await workspace.locator('[data-calendar-next-day]').click();
+ const day=workspace.locator('[data-calendar-day-view]');
+ const copy=day.getByRole('button',{name:'複製當日預約'});
+ await expect(day.locator('[data-day-copy-status]')).toContainText('無法完整讀取');
+ await expect(copy).toBeDisabled();
+ release();
+ await day.getByRole('button',{name:'重新讀取'}).click();
+ await expect(copy).toBeEnabled();
+ await copy.click();
+ const manual=day.getByRole('textbox',{name:'當日預約，可手動選取複製'});
+ await expect(manual).toBeVisible();
+ await expect(manual).toHaveValue(/僅限已選日/);
+ await expect(manual).not.toHaveValue(/不該保留的前日/);
+ await page.evaluate(()=>window.BusinessWorkspace.apply({features:{calendar:true,booking:false},business:{slug:'fixture',name:'QA'}}));
+ await expect(manual).toBeHidden();
+ await expect(page.locator('.calendar-day-copy-manual')).toHaveValue('');
+ await expect(copy).toBeHidden();
+});

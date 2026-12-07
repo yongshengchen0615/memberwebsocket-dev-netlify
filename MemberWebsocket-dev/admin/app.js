@@ -170,7 +170,11 @@
       renderBookingOverviewCalendar({ reloadLeaves: true });
       void loadLegacyClosures();
     });
-    window.addEventListener('member-admin:booking-calendar-closed', () => { primaryLeaveCalendarRequest = null; resetLegacyClosures(); });
+    window.addEventListener('member-admin:booking-calendar-closed', () => {
+      primaryLeaveCalendarRequest = null;
+      resetLegacyClosures();
+      clearBookingDayCopy();
+    });
     window.addEventListener('member-admin:technician-calendar-opened', () => renderTechnicianLeaveCalendar({ reloadLeaves: true }));
     window.addEventListener('booking-admin:technicians-revoke', () => {
       renderBookingOverviewCalendar();
@@ -2665,6 +2669,10 @@
     });
   }
 
+  function clearBookingDayCopy() {
+    window.MemberAdminCalendarNavigation?.clearBookingDayCopy?.(document.getElementById('bookingOverviewCalendarGrid'));
+  }
+
   function connectCalendarNavigation(grid, scope, month, rows, technicianLeaves = []) {
     const settings = {
       activity: { key:'adminCalendarMonth', render:renderAdminCalendar },
@@ -2674,6 +2682,16 @@
     }[scope];
     window.MemberAdminCalendarNavigation?.connect({
       grid, scope, month:toAdminIsoDate(month), today:todayAdminIsoDate(), rows, technicianLeaves,
+      dayCopyScope() {
+        const panel = document.getElementById('bookingPanel');
+        return scope === 'booking' && panel && !panel.hidden && !panel.classList.contains('hidden') &&
+          state.idToken && !window.NativeAdminWorkbench && window.BusinessWorkspace?.allows('booking') !== false
+          ? JSON.stringify([state.idToken, state.config?.business, window.BusinessContext?.generation]) : '';
+      },
+      loadDayCopy(date) {
+        return window.MemberAdminBookingDayCopy?.load(date);
+      },
+
       onMonthChange(value) { state[settings.key] = value; settings.render(); },
       onCreate(date, opener) {
         if (scope === 'technician' || scope === 'booking') return;
@@ -3938,7 +3956,10 @@
     // Route-only shortcut: never show a business setting for unscoped, expired,
     // unauthenticated or failed admin sessions. Server permission checks remain authoritative.
     if (view === 'admin') window.ClientPageTitleShortcut?.sync(state.config, state.idToken);
-    else window.ClientPageTitleShortcut?.clear();
+    else {
+      clearBookingDayCopy();
+      window.ClientPageTitleShortcut?.clear();
+    }
   }
   function startLoginProgress(status, ceiling) { stopLoginProgress(); const maximum = Math.max(loginProgressValue, Math.min(98, Number(ceiling) || loginProgressValue)); setLoginProgress(loginProgressValue, status); loginProgressTimer = window.setInterval(() => { const remaining = maximum - loginProgressValue; if (remaining <= 0) return stopLoginProgress(); setLoginProgress(Math.min(maximum, loginProgressValue + Math.max(1, Math.ceil(remaining * .12))), status); }, LOGIN_PROGRESS_TICK_MS); }
   function stopLoginProgress() { if (loginProgressTimer !== null) window.clearInterval(loginProgressTimer); loginProgressTimer = null; }
