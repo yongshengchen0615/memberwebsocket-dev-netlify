@@ -179,6 +179,7 @@ test('pending cap replaces available dates even before bootstrap and restores th
   h.setPendingGate({blocked:false,limit:1,recordDates:[]});
   await notice.getByRole('button',{name:'重新確認預約名額'}).click();
   await expect(notice).toBeHidden();
+  await expect(page.locator('#previousBookingRecordMonth')).toHaveCount(0);
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
   await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
   await expect(page.locator('#startDayBookingButton')).toBeEnabled();
@@ -205,6 +206,7 @@ test('capped members can navigate to confirmed bookings in another month without
   h.setPendingGate({blocked:false,limit:1,recordDates:[]});
   await notice.getByRole('button',{name:'重新確認預約名額'}).click();
   await expect(notice).toBeHidden();
+  await expect(page.locator('#previousBookingRecordMonth')).toHaveCount(0);
   await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
  }finally{h.hold.release();h.historyHold.release();}
 });

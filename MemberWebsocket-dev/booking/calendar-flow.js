@@ -45,7 +45,7 @@
     [
       'bookingView', 'calendarMonthLabel', 'calendarGrid', 'previousMonthButton', 'nextMonthButton',
       'bookingDateList', 'bookingDateInstructions', 'bookingDatePreviewStatus', 'bookingPendingLimitNotice', 'bookingPendingLimitTitle',
-      'bookingPendingLimitRecords', 'bookingRecordMonthLabel', 'previousBookingRecordMonth', 'nextBookingRecordMonth', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus', 'refreshBookingPendingLimitButton',
+      'bookingPendingLimitRecords', 'bookingRecordMonthNavigation', 'bookingRecordMonthTemplate', 'bookingPendingLimitMore', 'bookingPendingLimitRefreshStatus', 'refreshBookingPendingLimitButton',
       'bookingDateCount', 'bookingDateListStatus', 'bookingTechnicianLeaveStatus', 'retryBookingDateListButton', 'bookingDateListPhone',
       'appointmentPanel', 'appointmentModalTitle', 'selectedDateSummary', 'closeAppointmentButton',
       'bookingDate', 'servicePicker', 'selectedServiceList', 'bookingList', 'bookingConfirmModal',
@@ -58,8 +58,6 @@
     ensureHolidayUi();
     els.retryBookingDateListButton?.addEventListener('click', () => void loadMonthOccupancy());
     els.refreshBookingPendingLimitButton?.addEventListener('click', () => void loadMonthOccupancy());
-    els.previousBookingRecordMonth?.addEventListener('click', () => changeBookingRecordMonth(-1));
-    els.nextBookingRecordMonth?.addEventListener('click', () => changeBookingRecordMonth(1));
     window.addEventListener('booking:pending-limit-reached', () => {
       setPendingBookingGate({blocked: true, limit: state.pendingBookingGate?.limit || 0,
         recordDates: state.pendingBookingGate?.recordDates || []});
@@ -402,6 +400,27 @@
     if (newlyBlocked && !wasEditing) releaseCalendarFocusIfNeeded(active);
   }
 
+  function renderBookingRecordMonths(blocked) {
+    const host = els.bookingRecordMonthNavigation;
+    if (!host) return;
+    if (!blocked) {
+      if (host.childElementCount) host.replaceChildren();
+      return;
+    }
+    if (!host.childElementCount && els.bookingRecordMonthTemplate?.content) {
+      host.append(els.bookingRecordMonthTemplate.content.cloneNode(true));
+      host.querySelector('#previousBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(-1));
+      host.querySelector('#nextBookingRecordMonth')?.addEventListener('click', () => changeBookingRecordMonth(1));
+    }
+    const label = host.querySelector('#bookingRecordMonthLabel');
+    const previous = host.querySelector('#previousBookingRecordMonth');
+    const next = host.querySelector('#nextBookingRecordMonth');
+    const [year, month] = state.month.split('-').map(Number);
+    if (label) label.textContent = `${year} 年 ${month} 月`;
+    if (previous) previous.disabled = state.month <= '2000-01';
+    if (next) next.disabled = state.month >= '2200-12';
+  }
+
   function renderPendingBookingGate() {
     const gate = state.pendingBookingGate;
     const blocked = gate?.blocked === true;
@@ -421,6 +440,7 @@
     if (!els.bookingPendingLimitNotice) return false;
     els.bookingPendingLimitNotice.hidden = !blocked;
     els.bookingPendingLimitNotice.classList.toggle('hidden', !blocked);
+    renderBookingRecordMonths(blocked);
     if (!blocked) {
       els.bookingPendingLimitRecords.replaceChildren();
       els.bookingPendingLimitRefreshStatus.textContent = '';
@@ -430,10 +450,6 @@
       ? `待確認預約已達 ${gate.limit} 筆上限` : '待確認預約已達上限';
     els.bookingPendingLimitMore.hidden = !gate.moreRecords;
     els.bookingPendingLimitRefreshStatus.textContent = state.monthErrors.has(state.month) ? '目前無法確認名額，請稍後再試。' : '';
-    const [year, month] = state.month.split('-').map(Number);
-    els.bookingRecordMonthLabel.textContent = `${year} 年 ${month} 月`;
-    els.previousBookingRecordMonth.disabled = state.month <= '2000-01';
-    els.nextBookingRecordMonth.disabled = state.month >= '2200-12';
     const monthDates = [...state.occupiedByDate.keys(), ...state.memberBookedByDate.keys()]
       .filter(date => date.startsWith(state.month + '-'));
     const dates = [...new Set([...gate.recordDates, ...monthDates])].sort();
