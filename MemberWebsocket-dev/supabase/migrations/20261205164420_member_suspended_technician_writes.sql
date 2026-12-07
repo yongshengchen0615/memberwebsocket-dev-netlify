@@ -107,7 +107,7 @@ revoke all on function platform_private.member_booking_suspension_lock(uuid,uuid
 -- back the booking, benefits, and any transactionally enqueued messages.
 create function platform_private.install_member_booking_suspension_guard(p_tenant uuid,p_schema text)
 returns void language plpgsql security definer set search_path='' as $fn$
-declare sig text; d text; before_write text; guard_stmt text; prior_guard text; args text;
+declare sig text; d text; before_write text; guard_stmt text; prior_guard text; args text; declaration text;
 begin
  if p_schema is distinct from ('business_'||replace(p_tenant::text,'-','')) or not exists(
   select 1 from platform_private.tenants where id=p_tenant and runtime_schema=p_schema
@@ -125,7 +125,10 @@ begin
   if left(sig,7)='update_' then
    before_write:='  v_booking := '||format('%I.',p_schema)||case when sig like 'update_group%'
     then 'update_group_booking_with_benefits_request_v2(' else 'update_booking_bundle_with_benefits_request(' end;
-   d:=platform_private.booking_roster_replace_once(d,E'\nbegin\n',E'\n  member_previous_assignments jsonb;\nbegin\n');
+   -- Older pricing adapters add logic immediately after uppercase BEGIN.
+   -- Attach to the typed local row, not to the spelling or body layout.
+   declaration:=format('  v_booking %I.bookings;',p_schema);
+   d:=platform_private.booking_roster_replace_once(d,declaration,declaration||E'\n  member_previous_assignments jsonb;');
    prior_guard:=format(
      '  perform b.id from %I.bookings b where b.id=p_booking_id and b.member_id=p_member_id for update;',p_schema);
    prior_guard:=prior_guard||E'\n'||format(

@@ -842,6 +842,7 @@ test('member reminder contracts roll back new assignments after suspension but p
    create function ${s}.emit_realtime_invalidation(text[],text) returns void language sql as
     $$insert into ${s}.events values($2)$$;
    create function public.platform_provision_business(uuid) returns void language sql as $$select null::void$$;
+   create function ${s}.booking_price_context_time() returns void language sql as $$select null::void$$;
    insert into platform_private.tenants values ('${tenant}','${s}','active','{"booking":true}',null);
    insert into platform_private.technician_applications values('${tenant}','${a}','approved',false);
    create function ${s}.fixture_book(text,uuid,date,time,jsonb,uuid default null) returns ${s}.bookings
@@ -880,7 +881,12 @@ test('member reminder contracts roll back new assignments after suspension but p
    const header='create or replace function public.'+name+'_with_benefits_reminder'+v+'(';
    const start=original.indexOf(header);
    assert.ok(start>=0);
-   await db.exec(original.slice(start,original.indexOf('end $reminder_wrapper$;',start)+22).replaceAll('public.',s+'.'));
+   let definition=original.slice(start,original.indexOf('end $reminder_wrapper$;',start)+22)
+    .replaceAll('public.',s+'.');
+   // Deployed tenant variants already have a server guard before their
+   // original reminder checks, and use uppercase BEGIN. Preserve both.
+   if(name.startsWith('update_')) definition=definition.replace('\nbegin\n',`\nBEGIN\n  PERFORM ${s}.booking_price_context_time();\n`);
+   await db.exec(definition);
   }
   const installer=migration('20261204204600_booking_roster_internal_base_writers.sql').match(
    /create function platform_private\.booking_roster_replace_once[\s\S]+?\$[a-z]*\$;/)[0];
