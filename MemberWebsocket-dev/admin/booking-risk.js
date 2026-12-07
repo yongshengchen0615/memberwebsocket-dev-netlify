@@ -10,18 +10,21 @@
   let current=data,busy=false,dirty=false,conflict=false;
   const draw=()=>{
    const restrictions=current.restrictions||[];
+   const settingsOnly=current.settingsOnly===true;
    const eventsByMember=new Map((current.events||[]).map(e=>[e.member_id,e]));
    const member=record=>record.member_code||eventsByMember.get(record.member_id)?.member_code||'會員識別：'+(record.member_id||'未提供');
    const lead=node('div','',{class:'booking-risk-lead'});
-   lead.append(node('h3','政策概況',{id:'bookingRiskTitle'}),node('p','設定爽約計次及限制規則，並核對個別會員紀錄。'));
+   lead.append(node('h3','政策概況',{id:'bookingRiskTitle'}),node('p',settingsOnly?'設定爽約計次及限制規則。':'設定爽約計次及限制規則，並核對個別會員紀錄。'));
    const scope=node('aside','',{class:'booking-risk-scope-note','aria-label':'政策影響範圍'});
    scope.append(node('strong','僅影響新的線上預約'),node('span','既有預約、登入、票券與點數不受影響；停用政策時暫停執行限制。'));
    section.replaceChildren(lead,scope);
    const summary=node('div','',{class:'booking-risk-overview','aria-label':'爽約政策概況'});
    const metric=(title,value,detail)=>{const card=node('div','',{class:'booking-risk-metric'});card.append(node('span',title),node('strong',String(value)),node('small',detail));summary.append(card);};
    metric('目前政策',current.policy.enabled?'啟用':'停用','不追溯歷史爽約；停用時暫停限制');
-   metric('未到期的限制',restrictions.filter(active).length,'包含停用期間保留的紀錄');
-   metric('最近爽約紀錄',(current.events||[]).length,'最多顯示最近 100 筆');
+   if(!settingsOnly){
+    metric('未到期的限制',restrictions.filter(active).length,'包含停用期間保留的紀錄');
+    metric('最近爽約紀錄',(current.events||[]).length,'最多顯示最近 100 筆');
+   }
    section.append(summary,node('p','政策最近變更：'+time(current.policy.updated_at),{class:'booking-risk-updated-at'}),node('h4','限制政策設定',{class:'booking-risk-policy-heading'}),node('p','依序設定啟用狀態、計次條件、限制期限與聯絡方式。',{class:'booking-risk-policy-description'}));
    const form=node('form','',{class:'booking-admin-form booking-admin-settings-form booking-risk-policy-form',novalidate:''}),p=current.policy,fields={},errors={};
    let target=form;
@@ -49,7 +52,7 @@
    for(const [value,text]of [['','請選擇'],['weeks','週'],['months','個月']])duration.append(node('option',text,{value}));duration.value=p.duration_unit||'';addField('duration_unit','限制期限單位',duration);
    group('04  客服聯絡方式','提供線上預約受限時，會員可使用的聯絡管道。');
    field('contact_text','電話預約／客服聯絡方式','text');fields.contact_text.maxLength=500;
-   const save=node('button','儲存政策',{type:'submit',class:'button button-dark'}),refresh=node('button',conflict?'重新載入最新政策（捨棄草稿）':'更新紀錄',{type:'button',class:'button button-outline','data-risk-refresh':''}),status=node('p','',{role:'status','aria-live':'polite',tabindex:'-1'});
+   const save=node('button','儲存政策',{type:'submit',class:'button button-dark'}),refresh=node('button',conflict?'重新載入最新政策（捨棄草稿）':settingsOnly?'重新載入政策':'更新紀錄',{type:'button',class:'button button-outline','data-risk-refresh':''}),status=node('p','',{role:'status','aria-live':'polite',tabindex:'-1'});
    const preview=node('div','',{class:'booking-risk-preview','aria-live':'polite','aria-label':'政策摘要預覽'}),draft=node('p','',{class:'booking-risk-draft'});
    const discard=node('button','還原變更',{type:'button',class:'button button-outline',disabled:''});
    const actions=node('div','',{class:'booking-risk-form-actions'});actions.append(discard,save);form.append(preview,draft,actions);section.append(form);
@@ -107,6 +110,10 @@
     else if(dirty){status.textContent='有未儲存的變更，請先儲存或還原後更新紀錄。';return;}
     void run('get',{});
    });
+   if(settingsOnly){
+    section.append(refresh,status);
+    return;
+   }
    const reasonLabel=node('label','撤銷／解除原因（必填）',{for:'bookingRisk-action-reason'}),reason=node('input','',{id:'bookingRisk-action-reason',name:'action_reason',type:'text',maxLength:500});reasonLabel.append(reason);
     const recordsIntro=node('div','',{class:'booking-risk-records-intro'});
     recordsIntro.append(node('h4','爽約與限制紀錄'),node('p','操作前請確認會員、預約及原因；系統只會處理指定的紀錄。'));

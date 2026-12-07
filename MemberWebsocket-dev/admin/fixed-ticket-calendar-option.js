@@ -168,6 +168,8 @@
     return response;
   };
 
+  window.FixedTicketCalendarOption=Object.freeze({capture:(data)=>captureTemplates({data})});
+
   function ready() {
     const form = document.getElementById('eventTicketForm');
     if (!form) return;

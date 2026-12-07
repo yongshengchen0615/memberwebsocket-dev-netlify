@@ -82,6 +82,22 @@
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) void resumeAdminFromBfcache();
     });
+    if (window.NativeAdminWorkbench) {
+      let lastCheck = 0;
+      const revalidate = () => {
+        if (!state.idToken || !document.documentElement.dataset.memberAdminReady ||
+            document.visibilityState === 'hidden' || Date.now() - lastCheck < 1000) return;
+        lastCheck = Date.now();
+        void refreshData(false).catch((error) => {
+          // Authorization failures close the native view through
+          // native-admin:access-ended. A network outage must not sign in
+          // through another LINE audience or reset an in-progress draft.
+          if (state.idToken) setSyncStatus(error.message || '無法重新確認工作台權限，請重試。', true);
+        });
+      };
+      document.addEventListener('visibilitychange', revalidate);
+      window.addEventListener('focus', revalidate);
+    }
     boot();
   });
 
@@ -105,8 +121,22 @@
     els.calendarItemRequiredServiceMatchMode.addEventListener('change', () => updateServiceGroupMode(els.calendarItemRequiredServiceMatchMode, els.calendarItemRequiredServiceIds, document.getElementById('calendarItemRequiredServiceGroups')));
     els.calendarItemMinBookingAmountMode.addEventListener('change', updateCalendarItemAmountModeUI);
     prepareCalendarWorkspace();
-    els.retryButton.addEventListener('click', () => window.location.reload());
-    els.logoutButton.addEventListener('click', () => window.MemberSystem.logout());
+    els.retryButton.addEventListener('click', () => {
+      if (window.NativeAdminWorkbench) window.location.assign('/platform/');
+      else window.location.reload();
+    });
+    els.logoutButton.addEventListener('click', () => {
+      if (!window.NativeAdminWorkbench) return window.MemberSystem.logout();
+      window.NativeAdminWorkbench.clear();
+      window.location.assign('/platform/');
+    });
+    window.addEventListener('native-admin:access-ended', (event) => {
+      state.idToken = '';
+      window.MemberAdminSession?.clear();
+      delete document.documentElement.dataset.memberAdminReady;
+      for (const node of document.querySelectorAll('[role="dialog"]')) node.classList.add('hidden');
+      handleBootError(event.detail);
+    });
     els.membersTab.addEventListener('click', () => switchPanel('members'));
     els.cardsTab.addEventListener('click', () => switchPanel('cards'));
     els.eventsTab.addEventListener('click', () => switchPanel('events'));
@@ -254,6 +284,8 @@
     els.grantServiceTimeEnabled.addEventListener('change', updateGrantOptions);
     els.grantMessagePreset.addEventListener('change', updateGrantMessagePreview);
     els.manageGrantMessagesButton.addEventListener('click', openMessagePresetModal);
+    if(window.NativeAdminWorkbench)
+      document.querySelector('#membersPanel .member-workspace-heading .heading-actions')?.append(els.manageGrantMessagesButton);
     els.closeMessagePresetModal.addEventListener('click', closeMessagePresetModal);
     els.messagePresetModal.addEventListener('click', (event) => { if (shouldDismissModalFromBackdrop(event, els.messagePresetModal)) closeMessagePresetModal(); });
     els.messagePresetList.addEventListener('change', () => { if (els.messagePresetList.value) loadMessagePresetForm(els.messagePresetList.value); });
@@ -481,10 +513,17 @@
 
   async function boot() {
     setView('loading');
+    if (window.NativeAdminWorkbench) els.retryButton.textContent = '返回總管理端';
     try {
       startLoginProgress('正在取得開啟設定…', 18);
-      const backgroundSession = await waitForBackgroundAdminSession();
-      if (backgroundSession) {
+      const native = window.NativeAdminWorkbench;
+      const backgroundSession = native ? null : await waitForBackgroundAdminSession();
+      if (native) {
+        const session = await native.start(await window.MemberSystem.loadConfig());
+        state.config = session.config;
+        state.idToken = session.idToken;
+        els.logoutButton.textContent = '返回總管理端';
+      } else if (backgroundSession) {
         state.config = backgroundSession.config;
         state.idToken = backgroundSession.idToken;
         startLoginProgress('已安全沿用原管理端 Session…', 64);
@@ -508,17 +547,19 @@
       document.documentElement.dataset.memberAdminReady = 'true';
       window.dispatchEvent(new Event('member-admin-ready'));
       if (!isBackgroundE2ERunner()) {
-        stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
-        startMemberPresencePolling();
-        refreshVisibleTechnicianLeaveCalendar();
+        if (!window.NativeAdminWorkbench) {
+          stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
+          startMemberPresencePolling();
+          refreshVisibleTechnicianLeaveCalendar();
+        }
       } else {
         stopAdminRealtime = null;
         stopMemberPresencePolling();
       }
     } catch (error) {
       stopLoginProgress();
-      if (!recoverMissingBusinessEntry(error)
-        && !(await recoverProductizedMerchantEntry(error))) handleBootError(error);
+      if (window.NativeAdminWorkbench || (!recoverMissingBusinessEntry(error)
+        && !(await recoverProductizedMerchantEntry(error)))) handleBootError(error);
     } finally { stopLoginProgress(); els.app.setAttribute('aria-busy', 'false'); }
   }
 
@@ -538,9 +579,11 @@
       document.documentElement.dataset.memberAdminReady = 'true';
       window.dispatchEvent(new Event('member-admin-ready'));
       if (!isBackgroundE2ERunner()) {
-        stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
-        startMemberPresencePolling();
-        refreshVisibleTechnicianLeaveCalendar();
+        if (!window.NativeAdminWorkbench) {
+          stopAdminRealtime = window.MemberSystem.subscribeRealtime(state.config, 'admin', handleAdminRealtimeUpdate);
+          startMemberPresencePolling();
+          refreshVisibleTechnicianLeaveCalendar();
+        }
       }
     } catch (error) {
       state.idToken = '';
@@ -837,6 +880,7 @@
   }
 
   function applyAdminCalendarItems(result, preserveEditor = false) {
+    if (Array.isArray(result.bookingServices)) state.bookingServices = normalizeBookingServices(result.bookingServices);
     state.calendarItems = Array.isArray(result.calendarItems) ? result.calendarItems : [];
     renderAdminCalendar();
     renderBookingOverviewCalendar();
@@ -2106,14 +2150,18 @@
     const cardId = String(els.cardId.value || '').trim();
     const cardTitle = String(els.cardTitle.value || '這張集點卡').trim();
     if (!cardId || els.deleteCardButton.disabled) return;
-    if (!window.confirm(`永久刪除「${cardTitle}」後，集點卡、節點、票券、餘額、點數流水與相關歷史都會移除，無法復原。要繼續嗎？`)) return;
+    const root = Boolean(window.NativeAdminWorkbench);
+    const warning = root
+      ? `只有沒有會員使用紀錄的集點卡可永久刪除。此操作會刪除「${cardTitle}」與兌換節點，無法復原。要繼續嗎？`
+      : `永久刪除「${cardTitle}」後，集點卡、節點、票券、餘額、點數流水與相關歷史都會移除，無法復原。要繼續嗎？`;
+    if (!window.confirm(warning)) return;
     if (!window.confirm('最後確認：這是永久刪除，不是封存。確定要刪除嗎？')) return;
     const originalText = els.deleteCardButton.textContent;
     els.deleteCardButton.disabled = true; els.deleteCardButton.textContent = '刪除中…'; showOperationProgress('正在永久刪除集點卡…');
     try {
       await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.pointcards.delete', { cardId, expectedUpdatedAt: els.cardExpectedUpdatedAt.value });
       state.cards = state.cards.filter((card) => card.cardId !== cardId); state.selectedCardId = ''; resetCardForm();
-      if (await refreshAfterSuccessfulWrite('集點卡已永久刪除', els.cardFormMessage)) showMessage(els.cardFormMessage, '集點卡與所有相關資料已永久刪除。', true);
+      if (await refreshAfterSuccessfulWrite('集點卡已永久刪除', els.cardFormMessage)) showMessage(els.cardFormMessage, root ? '未使用的集點卡與兌換節點已刪除。' : '集點卡與所有相關資料已永久刪除。', true);
     } catch (error) { handleActionError(error, els.cardFormMessage); } finally { if (!state.writeConfirmationRequired && els.cardId.value === cardId) { els.deleteCardButton.disabled = false; els.deleteCardButton.textContent = originalText; } }
   }
 
@@ -3590,7 +3638,18 @@
     els.messagePresetList.replaceChildren(...options);
     if (preferred && state.messagePresets.some((preset) => String(preset.presetId || '') === preferred)) els.messagePresetList.value = preferred;
   }
-  function openMessagePresetModal() {
+  async function openMessagePresetModal() {
+    if(window.NativeAdminWorkbench){
+      if(els.manageGrantMessagesButton.disabled||window.BusinessWorkspace?.allows('membership')===false)return;
+      els.manageGrantMessagesButton.disabled=true;
+      try{
+        const result=await window.NativeAdminWorkbench.request('admin.grant-message-presets.list',{});
+        if(window.BusinessWorkspace?.allows('membership')===false)return;
+        state.messagePresets=Array.isArray(result.messagePresets)?result.messagePresets:[];
+      }catch(error){
+        showMessage(els.syncStatus,error?.message||'無法載入發放預設訊息。');return;
+      }finally{els.manageGrantMessagesButton.disabled=false;}
+    }
     renderMessagePresetList();
     const selectedId = String(els.messagePresetList.value || state.messagePresets[0]?.presetId || '');
     if (selectedId) loadMessagePresetForm(selectedId); else resetMessagePresetForm();
@@ -3647,7 +3706,7 @@
       renderGrantMessagePresetOptions(status === 'active' ? savedId : '');
       if (savedId) loadMessagePresetForm(savedId);
       showOperationSuccess('預設訊息已儲存');
-      showMessage(els.messagePresetFormMessage, '預設訊息已儲存，可直接在發放視窗中選擇。', true);
+      showMessage(els.messagePresetFormMessage, window.NativeAdminWorkbench?'預設訊息已儲存。':'預設訊息已儲存，可直接在發放視窗中選擇。', true);
     } catch (error) { handleActionError(error, els.messagePresetFormMessage); }
     finally { setSaving(els.saveMessagePresetButton, false); }
   }

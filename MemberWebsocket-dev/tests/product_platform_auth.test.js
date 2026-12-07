@@ -13,7 +13,7 @@ test('platform LINE verification sends token to LINE with the dedicated channel 
   assert.equal(options.body.get('client_id'),'2012065297');assert.equal(options.body.get('id_token'),'synthetic-token');assert.ok(options.signal instanceof AbortSignal);
   return new Response(JSON.stringify(claims));
  }});
- assert.equal(PLATFORM_CHANNEL_ID,'2012065297');assert.equal(calls,1);assert.deepEqual(result,{lineUserId:root,displayName:'總管理員',issuedAtMs:claims.iat*1000});
+ assert.equal(PLATFORM_CHANNEL_ID,'2012065297');assert.equal(calls,1);assert.deepEqual(result,{lineUserId:root,displayName:'總管理員',issuedAtMs:claims.iat*1000,expiresAtMs:claims.exp*1000});
 });
 test('platform rejects merchant admin/member audiences even when the LINE user is the root owner',async()=>{
  for(const aud of ['2010791619','2010787602',2012065297,['2012065297']])await assert.rejects(verify({...claims,aud}),e=>e.status===401&&e.code==='AUTH_INVALID');

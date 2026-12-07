@@ -185,6 +185,7 @@
   }
 
   function getSession(surface) {
+    if (surface === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.getSession();
     const session = sessions.get(surface);
     if (!session) return null;
     return { config: session.config, idToken: session.idToken };
@@ -465,6 +466,7 @@
   }
 
   function request(config, clientType, idToken, action, payload = {}) {
+    if (clientType === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action, payload);
     const isWrite = isWriteAction(action);
     if (isWrite) {
       pendingReads.clear();

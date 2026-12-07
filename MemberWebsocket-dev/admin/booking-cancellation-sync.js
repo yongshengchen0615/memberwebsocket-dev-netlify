@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  if (window.NativeAdminWorkbench) return;
+
   const FALLBACK_POLL_MS = 12000;
   const REALTIME_RECONCILE_MS = 120000;
   const MODE_CORE = 'core';

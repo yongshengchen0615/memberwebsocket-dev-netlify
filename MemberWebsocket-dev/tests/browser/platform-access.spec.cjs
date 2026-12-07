@@ -1243,3 +1243,1577 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   expect((await h.call({action:'platform.root.merchant-entry.booking-catalog.get',business:first.slug})).status).toBe(403);
  }finally{await h.db.close();}
 });
+
+test('native workbench preflight verifies the actual platform root and the bound tenant profile',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261205164210_root_native_workbench_authority.sql'),'utf8'));
+  const merchant='U'+'2'.repeat(32);
+  const first=await h.approve(merchant,'native-workbench-one');
+  const second=await h.approve(merchant,'native-workbench-two');
+  const preflight={action:'platform.root.merchant-workbench.access',business:first.slug,surface:'admin'};
+  expect((await h.call({...preflight,actor:h.root},'manager')).status).toBe(403);
+  expect((await h.call(preflight,'invalid')).status).toBe(401);
+  const approved=await h.call(preflight);
+  expect(approved.status).toBe(200);
+  expect(approved.body.data).toMatchObject({business:first.slug,surface:'admin',tenantId:first.id});
+  expect(Object.keys(approved.body.data).sort()).toEqual(
+    ['business','expiresAt','features','frontdeskEnabled','name','surface','tenantId'].sort());
+  const bound=[h.root,first.slug,new Date().toISOString(),first.id,'business_'+first.id.replaceAll('-','')];
+  const lock="select (platform_private.lock_root_native_workbench_target($1,$2,$3,$4,$5)).id";
+  const authorized=await h.db.query(lock,bound);
+  expect(authorized.rows).toEqual([{id:first.id}]);
+  await expect(h.db.query(lock,[...bound.slice(0,3),second.id,'business_'+second.id.replaceAll('-','')]))
+    .rejects.toThrow(/BUSINESS_FORBIDDEN/);
+  await expect(h.db.query(lock,[...bound.slice(0,2),'infinity',...bound.slice(3)]))
+    .rejects.toThrow(/PLATFORM_INVALID_INPUT/);
+  const grants=(await h.db.query(`select has_function_privilege('authenticated',
+    'public.platform_root_merchant_workbench_access(text,text,timestamptz,text)','execute') as browser_rpc,
+    has_function_privilege('service_role',
+    'platform_private.lock_root_native_workbench_target(text,text,timestamptz,uuid,text)','execute') as private_lock`)).rows[0];
+  expect(grants).toEqual({browser_rpc:false,private_lock:false});
+  await h.db.query("update platform_private.tenants set features=features-'frontdesk' where id=$1",[first.id]);
+  expect((await h.call({...preflight,surface:'frontdesk'})).status).toBe(403);
+  expect((await h.call(preflight)).status).toBe(200);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await h.call(preflight)).status).toBe(403);
+  await expect(h.db.query(lock,bound)).rejects.toThrow(/PLATFORM_ADMIN_REQUIRED/);
+ }finally{await h.db.close();}
+});
+
+test('native workbench handoff is one-use, origin and tenant bound and expires with platform identity',async()=>{
+ const h=await businessFixture(), token='root', allowed='https://allowed.test';
+ const send=async(body,origin=allowed)=>{
+   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
+   return {status:response.status,body:await response.json(),cache:response.headers.get('cache-control')};
+ };
+ try{
+  await installRootSettingsFixture(h.db);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const merchant='U'+'2'.repeat(32);
+  const first=await h.approve(merchant,'native-handoff-one');
+  const second=await h.approve(merchant,'native-handoff-two');
+  const open={action:'platform.root.merchant-workbench.open',business:first.slug,surface:'admin',idToken:token};
+  expect((await send({...open,idToken:'manager'})).status).toBe(403);
+  const minted=await send(open);
+  expect(minted.status).toBe(200);
+  expect(minted.cache).toBe('no-store');
+  expect(Object.keys(minted.body.data).sort()).toEqual(['business','expiresAt','handoff','surface']);
+  const handoff=minted.body.data.handoff;
+  expect(handoff).toMatch(/^[a-f0-9]{64}$/);
+  const stored=(await h.db.query('select handoff_hash,token_expires_at from platform_private.root_native_workbench_handoffs')).rows[0];
+  expect(stored.handoff_hash).not.toBe(handoff);
+  const exchange={action:'platform.root.merchant-workbench.exchange',business:first.slug,surface:'admin',handoff};
+  h.allowedOrigins.add('https://other.test');
+  expect((await send(exchange,'https://other.test')).status).toBe(401);
+  expect((await send({...exchange,surface:'frontdesk'})).status).toBe(401);
+  expect((await send({...exchange,business:second.slug})).status).toBe(401);
+  const result=await send(exchange);
+  expect(result.status).toBe(200);
+  expect(result.cache).toBe('no-store');
+  expect(result.body.data).not.toHaveProperty('actor');
+  expect(result.body.data).not.toHaveProperty('tenantId');
+  expect(Date.parse(result.body.data.sessionExpiresAt)).toBeLessThanOrEqual(+new Date(stored.token_expires_at));
+  expect((await send(exchange)).status).toBe(401);
+  const {payloadHash}=await import(path.join(root,'supabase/functions/_shared/platform-crypto.mjs'));
+  const sessionHash=await payloadHash(['workbench-session',allowed,result.body.data.session]);
+  const session='select public.platform_root_merchant_workbench_session($1,$2,$3) as session';
+  const sessionArgs=[first.slug,'admin',sessionHash];
+  const sessionData=(await h.db.query(session,sessionArgs)).rows[0].session;
+  expect(sessionData).toMatchObject({actor:h.root,tenantId:first.id});
+  const lock='select platform_private.lock_root_native_workbench_session_target($1,$2,$3,$4,$5) as session';
+  const writeArgs=[...sessionArgs,first.id,'business_'+first.id.replaceAll('-','')];
+  expect((await h.db.query(lock,writeArgs)).rows[0].session).toMatchObject({actor:h.root,tenantId:first.id});
+  await expect(h.db.query(lock,[...sessionArgs,second.id,'business_'+second.id.replaceAll('-','')]))
+    .rejects.toThrow(/BUSINESS_FORBIDDEN/);
+  await expect(h.db.query(session,[second.slug,...sessionArgs.slice(1)])).rejects.toThrow(/WORKBENCH_SESSION_INVALID/);
+  // Root revocation invalidates an already exchanged native session.
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  await expect(h.db.query(session,sessionArgs)).rejects.toThrow(/PLATFORM_ADMIN_REQUIRED/);
+  await expect(h.db.query(lock,writeArgs)).rejects.toThrow(/PLATFORM_ADMIN_REQUIRED/);
+ }finally{await h.db.close();}
+});
+
+test('native workbench browser handoff does not carry a LINE token or credential in the URL',async({page})=>{
+ await page.goto(base+'/platform/');
+ await page.addScriptTag({url:base+'/admin/native-workbench-session.js'});
+ const work=await page.evaluate(async()=>{
+  const flow=window.NativeMerchantWorkbench, business='test-native';
+  const expires=new Date(Date.now()+60000).toISOString();
+  const captured=[];
+  const path=await flow.prepare({business,surface:'frontdesk',request:async(action,data)=>{
+   captured.push({action,data});return {...data,expiresAt:expires,handoff:'a'.repeat(64)};
+  }});
+  const first=await flow.enter(async(action,data)=>{
+   captured.push({action,data});return {business,surface:'frontdesk',session:'c'.repeat(64),sessionExpiresAt:expires};
+  },{url:path});
+  const reopened=await flow.enter(null,{url:path});
+  const publicPage=await flow.enter(null,{url:'/admin/?business=test-native'});
+  const otherOrigin=flow.selected('https://example.com'+path);
+  let mismatch=null;
+  try {await flow.enter(null,{url:path.replace('test-native','other-native')});} catch(error){mismatch=error.code;}
+  return {path,captured,first,reopened,publicPage,otherOrigin,mismatch,remaining:sessionStorage.getItem('platform-native-workbench-session-v1')};
+ });
+ expect(work.path).toBe('/admin/frontdesk-settings/?business=test-native&platformWorkbench=1');
+ expect(work.captured).toEqual([
+  {action:'platform.root.merchant-workbench.open',data:{business:'test-native',surface:'frontdesk'}},
+  {action:'platform.root.merchant-workbench.exchange',data:{business:'test-native',surface:'frontdesk',handoff:'a'.repeat(64)}},
+ ]);
+ expect(work.first).toEqual(work.reopened);
+ expect(work.publicPage).toBeNull();
+ expect(work.otherOrigin).toBeNull();
+ expect(work.mismatch).toBe('WORKBENCH_SESSION_INVALID');
+ expect(work.remaining).toBeNull();
+});
+
+test('a native frontdesk session explicitly identifies the root and is not a generic platform grant',async()=>{
+ const h=await businessFixture(), origin='https://allowed.test';
+ const send=async(body)=>{
+  const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
+  return {status:response.status,body:await response.json()};
+ };
+ try {
+  await installRootSettingsFixture(h.db);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const merchant='U'+'2'.repeat(32);
+  const first=await h.approve(merchant,'native-desk-access-one');
+  const second=await h.approve(merchant,'native-desk-access-two');
+  await h.db.query("update platform_private.tenants set features=features||jsonb_build_object('frontdesk',true) where id in ($1,$2)",[first.id,second.id]);
+  const target={business:first.slug,surface:'frontdesk'};
+  const open=await send({action:'platform.root.merchant-workbench.open',...target,idToken:'root'});
+  expect(open.status).toBe(200);
+  const exchange=await send({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const request={action:'platform.frontdesk.access',...target,workbenchSession:exchange.body.data.session};
+  const response=await send(request);
+  expect(response.status).toBe(200);
+  expect(response.body.data).toEqual({authorization:'platform-root',tenant:{
+   name:first.name,slug:first.slug,status:'active',expired:false,onboarding:{adminReady:true},
+   features:{booking:true,frontdesk:true},
+  }});
+  expect((await send({...request,business:second.slug})).status).toBe(401);
+  expect((await send({...request,action:'platform.bootstrap',idToken:'root'})).status).toBe(403);
+  expect((await send({...request,action:'platform.frontdesk.history.list',status:'confirmed'})).status).toBe(403);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await send(request)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native frontdesk root loads and saves in the existing settings form without a merchant LINE login',async({page})=>{
+ await page.setViewportSize({width:390,height:860});
+ await page.addInitScript(()=>{
+  sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+    business:'native-desk-ui',surface:'frontdesk',session:'f'.repeat(64),sessionExpiresAt:new Date(Date.now()+60000).toISOString()
+  }));
+ });
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ let liffInitializations=0;
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:()=>{throw new Error('Merchant LIFF initialized');}}"
+ }));
+ page.on('pageerror',e=>{if(e.message.includes('Merchant LIFF initialized'))liffInitializations++;});
+ let value='原櫃檯抬頭',version=1,revoked=false;
+ const calls=[];
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const body=r.request().postDataJSON();calls.push(body);
+  const respond=(status,json)=>r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json});
+  if(body.action==='platform.admin-login.public')return respond(200,{ok:true,data:{adminLiffId:'2010791619-admin',version:1}});
+  expect(body.business).toBe('native-desk-ui');
+  if(body.action==='platform.business.public')return respond(200,{ok:true,data:{
+   business:body.business,name:'原生測試商家',features:{booking:true,frontdesk:true},
+  }});
+  expect(body.workbenchSession).toBe('f'.repeat(64));
+  expect(body).not.toHaveProperty('idToken');
+  if(revoked) return respond(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}});
+  if(body.action==='platform.frontdesk.access')return respond(200,{ok:true,data:{authorization:'platform-root',tenant:{
+   name:'原生測試商家',slug:body.business,status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}
+  }}});
+  if(body.action==='platform.frontdesk.shared-ops.get')return respond(200,{ok:true,data:{
+   enabled:false,rootConfigured:true,rootEnabled:true,active:false,
+  }});
+  if(body.action==='platform.frontdesk.shared-ops.source.get')return respond(200,{ok:true,data:{
+   version:1,isSource:false,selected:false,active:false,sourceReady:false,canManage:true,
+  }});
+  if(body.action==='platform.frontdesk.preferences.save'){
+   expect(body.expectedVersion).toBe(version);
+   value=body.preferences.pageTitle;version++;
+  }else expect(body.action).toBe('platform.frontdesk.get');
+  return respond(200,{ok:true,data:{version,frontdesk:{pageTitle:value},notificationSource:{mode:'custom'},staff:[]}});
+ });
+ await page.goto(base+'/admin/frontdesk-settings/?business=native-desk-ui&platformWorkbench=1');
+ await expect(page.locator('#frontdeskMerchantTitle')).toHaveText('原生測試商家');
+ const input=page.getByLabel('櫃檯頁面抬頭');
+ await expect(input).toHaveValue('原櫃檯抬頭');
+ await input.fill('從原本的櫃檯設定儲存');
+ await page.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間'}).click();
+ await expect.poll(()=>value).toBe('從原本的櫃檯設定儲存');
+ await page.reload();
+ await expect(input).toHaveValue('從原本的櫃檯設定儲存');
+ expect(liffInitializations).toBe(0);
+ expect(calls.some(c=>c.action==='platform.frontdesk.preferences.save')).toBe(true);
+ revoked=true;
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(page.locator('#frontdeskPageContent')).toBeHidden();
+ await expect(page.locator('#frontdeskPageGate')).toBeVisible();
+});
+
+test('native admin uses actual scoped tier and terms transactions without exporting membership data',async()=>{
+ const h=await businessFixture(),origin='https://allowed.test';
+ const send=async(body)=>{
+  const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
+  return {status:response.status,body:await response.json()};
+ };
+ try{
+  await installRootSettingsFixture(h.db);
+  const memberFeatures={membership:true,points:false,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-admin-settings-one',memberFeatures);
+  const second=await h.approve('U'+'2'.repeat(32),'native-admin-settings-two',memberFeatures);
+  const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
+  await h.db.exec(read('20261129102000_tier_privileges.sql').split('DO $template$')[0].split('do $template$')[0].split('DO $sync_template$')[0]);
+  await h.db.exec(read('20261129130000_monthly_tier_privilege_visibility.sql').split('$monthly$;')[0]+'$monthly$;');
+  await h.db.exec(read('20261130062000_tier_min_online_booking_days.sql').split('$tier_min$;')[0]+'$tier_min$;');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164240_root_native_admin_workspace.sql']) await h.db.exec(read(file));
+  const schema='business_'+first.id.replaceAll('-','');
+  const before=(await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count;
+  const target={business:first.slug,surface:'admin'};
+  const opened=await send({...target,action:'platform.root.merchant-workbench.open',idToken:'root'});
+  expect(opened.status).toBe(200);
+  const exchanged=await send({...target,action:'platform.root.merchant-workbench.exchange',handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const session=exchanged.body.data.session;
+  const call=(action,args={})=>send({...target,workbenchSession:session,action,...args});
+  for(const action of ['admin.members.list','admin.member.remove','platform.frontdesk.get','platform.root.merchant-entry.get'])
+   expect((await call(action,{idToken:'root'})).status).toBe(403);
+  expect((await call('admin.bootstrap',{business:second.slug})).status).toBe(401);
+  const boot=await call('admin.bootstrap');
+  expect(boot.body,h.rpc.lastError?.message).toMatchObject({ok:true,data:{authorization:'platform-root',business:{slug:first.slug},members:[],stats:{}}});
+  expect(boot.body.data.tierSettings).toHaveLength(4);
+  const tierSettings=boot.body.data.tierSettings.map(({label,updatedAt,...tier})=>({...tier,expectedUpdatedAt:updatedAt}));
+  tierSettings[0].styleKey='rose';
+  const savedTier=await call('admin.member-tiers.save',{tierSettings});
+  expect(savedTier.body).toMatchObject({ok:true,data:{tierSettings:[{tierKey:'general',styleKey:'rose'},{},{},{}]}});
+  expect((await call('admin.member-tiers.save',{tierSettings})).status).toBe(409);
+  const draft={version:'native-fixture-v1',title:'測試商家條款',summary:'測試摘要',body:'測試條款內容',
+   required:true,reconsentExisting:true,effectiveAt:'2025-01-01T00:00:00.000Z',requestId:crypto.randomUUID()};
+  const created=await call('admin.terms.draft.save',draft);
+  expect(created.status).toBe(200);
+  expect((await call('admin.terms.draft.save',draft)).body.data.id).toBe(created.body.data.id);
+  const list=await call('admin.terms.list');
+  const row=list.body.data.terms.find(item=>item.id===created.body.data.id);
+  expect(row).toMatchObject({title:draft.title,status:'draft',scope:'production',reconsent_existing:true});
+  expect(row).not.toHaveProperty('created_by');
+  expect((await call('admin.terms.activate',{id:row.id,expectedUpdatedAt:'2020-01-01T00:00:00Z',requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.terms.activate',{id:row.id,expectedUpdatedAt:row.updated_at,requestId:crypto.randomUUID()})).status).toBe(200);
+  expect((await call('admin.terms.list')).body.data.terms.find(item=>item.id===row.id).status).toBe('active');
+  const audit=(await h.db.query("select distinct actor from platform_private.audit_events where tenant_id=$1 and action in ('ROOT_MERCHANT_MEMBERSHIP_TERMS_UPDATED','ROOT_MERCHANT_MEMBERSHIP_TIERS_UPDATED')",[first.id])).rows;
+  expect(audit).toEqual([{actor:h.root}]);
+  expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
+  expect((await call('admin.terms.list')).status).toBe(403);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('admin.bootstrap')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
+ const calls=[];let term,pointCard,revoked=false;
+ const demoTicket={ticketTemplateId:'TEMPLATE-DEMO',title:'原生兌換優惠券',ticketType:'coupon',status:'active'};
+ const shop='original-admin-fixture';
+ await page.setViewportSize({width:390,height:860});
+ let eventTicket=null,calendarItem=null,fixedTicket=null;
+ const readMock=name=>name==='eventTickets'?(eventTicket?[eventTicket]:[]):(calendarItem?[calendarItem]:[]);
+ await page.addInitScript(business=>{
+  if(new URL(location.href).searchParams.has('platformWorkbench')&&!sessionStorage.getItem('fixture-entered')){
+   sessionStorage.setItem('fixture-entered','true');
+   sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+    business,surface:'admin',session:'d'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+   }));
+  }
+ },shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
+ }));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push({action:b.action,endpoint:new URL(r.request().url()).pathname});
+  const respond=(status,body)=>r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json:body});
+  const ok=data=>respond(200,{ok:true,data});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'原生工作台測試商家',features:{membership:true,points:true,events:true,calendar:true}});
+  if(!b.workbenchSession)return respond(403,{ok:false,error:{code:'BUSINESS_FORBIDDEN'}});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
+  expect(b).not.toHaveProperty('idToken');
+  if(revoked)return respond(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED',message:'僅總管理員可管理商家。'}});
+  if(b.action==='admin.bootstrap')return ok({
+   authorization:'platform-root',business:{slug:shop,name:'原生工作台測試商家'},profile:{displayName:'原生工作台測試商家'},role:'總管理員',
+   features:{membership:true,points:true,events:true,calendar:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
+   memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
+  });
+  if(b.action==='admin.event-tickets.list')return ok({eventTickets:readMock('eventTickets')});
+  if(b.action==='admin.calendar-items.list')return ok({calendarItems:readMock('calendarItems')});
+  if(b.action==='admin.event-tickets.save'){
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b.calendarEnabled).toBe(true);
+   eventTicket={...b.eventTicket,eventTicketId:'EVT-DEMO',updatedAt:new Date().toISOString()};
+   return ok({eventTicket});
+  }
+  if(b.action==='admin.calendar-items.save'){
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   calendarItem={...b.calendarItem,calendarItemId:'CAL-DEMO',updatedAt:new Date().toISOString()};
+   return ok({calendarItem});
+  }
+  if(b.action==='admin.fixed-tickets.list')return ok({templates:fixedTicket?[fixedTicket]:[]});
+  if(b.action==='admin.fixed-tickets.save'){
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b.template.calendarEnabled).toBe(true);
+   fixedTicket={...b.template,fixedTicketId:'FT-DEMO',updatedAt:new Date().toISOString()};
+   return ok({template:fixedTicket,templates:[fixedTicket]});
+  }
+  if(b.action==='admin.terms.list')return ok({terms:term?[term]:[]});
+  if(b.action==='admin.terms.draft.save'){
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   const version=new Date().toISOString();
+   if(term)expect(b.expectedUpdatedAt).toBe(term.updated_at);
+   term={id:'fd42683e-60d1-4ccc-af72-675a97a88b53',version:b.version,title:b.title,summary:b.summary,body:b.body,
+    required:b.required,effective_at:b.effectiveAt,reconsent_existing:b.reconsentExisting,updated_at:version,status:'draft',scope:'production'};
+   return ok({id:term.id});
+  }
+  if(b.action==='admin.pointcards.save'){
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b.card.rewards[0].ticketTemplateId).toBe(demoTicket.ticketTemplateId);
+   pointCard={...b.card,cardId:'CARD-DEMO',updatedAt:new Date().toISOString()};
+   return ok({card:pointCard});
+  }
+  return respond(403,{ok:false,error:{code:'NOT_ALLOWED'}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
+ await expect(page.locator('#roleLabel')).toHaveText('總管理員');
+ await expect(page.locator('#memberDirectoryTab')).toBeHidden();
+ await expect(page.locator('#memberTierSettingsPanel')).toBeVisible();
+ await page.locator('#memberTermsTab').click();
+ await page.locator('#termsVersion').fill('test-v1');
+ await page.locator('#termsTitle').fill('原生條款測試');
+ await page.locator('#termsBody').fill('此內容僅用來驗證既有工作台。');
+ await page.locator('#termsEffectiveAt').fill('2026-11-01T09:00');
+ await page.locator('#termsSave').click();
+ await expect.poll(()=>term?.title).toBe('原生條款測試');
+ await expect(page.locator('#termsAdminMessage')).toHaveText('草稿已儲存。確認內容後再啟用。');
+ await page.reload();
+ await page.locator('#memberTermsTab').click();
+ await expect(page.locator('#termsVersionList')).toContainText('原生條款測試');
+ expect(await page.evaluate(()=>window.testMerchantLiffUsed)).toBeUndefined();
+ expect(calls.filter(c=>c.action==='admin.terms.draft.save')).toEqual([{action:'admin.terms.draft.save',endpoint:'/functions/v1/platform-api'}]);
+ await page.locator('#cardsTab').click();
+ await page.locator('#newCardButton').click();
+ await page.locator('#cardTitle').fill('原本工作台新增集點卡');
+ await page.locator('#cardUsageMethod').fill('店內使用');
+ await page.locator('#cardUsageInstructions').fill('兌換時出示卡片');
+ await page.locator('#cardBenefitDescription').fill('可集點兌換');
+ await page.locator('#cardStatus').selectOption('draft');
+ await page.locator('#rewardRows [data-field="ticketTemplateId"]').selectOption(demoTicket.ticketTemplateId);
+ await page.locator('#saveCardButton').click();
+ await expect.poll(()=>pointCard?.title).toBe('原本工作台新增集點卡');
+ await page.reload();
+ await page.locator('#cardsTab').click();
+ await expect(page.locator('#cardListItems')).toContainText('原本工作台新增集點卡');
+ expect(calls.filter(c=>c.action==='admin.pointcards.save')).toEqual([{action:'admin.pointcards.save',endpoint:'/functions/v1/platform-api'}]);
+ await page.locator('#eventsTab').click();
+ await page.locator('#newEventTicketButton').click();
+ await page.locator('#eventTicketTitle').fill('原生測試活動票券');
+ await page.locator('#eventTicketDescription').fill('測試活動票券說明');
+ await page.locator('#eventTicketUsageMethod').fill('到店出示');
+ await page.locator('#eventTicketUsageInstructions').fill('限當日');
+ await page.locator('#eventTicketStartsOn').fill('2030-04-01');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ await page.locator('#eventTicketAddToCalendar').check();
+ await page.locator('#saveEventTicketButton').click();
+ await expect.poll(()=>eventTicket?.title).toBe('原生測試活動票券');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.locator('#newEventTicketButton').click();
+ await page.locator('#eventTicketType').selectOption('fixed');
+ await page.locator('#eventTicketTitle').fill('原生測試固定票券');
+ await page.locator('#eventTicketDescription').fill('固定票券測試說明');
+ await page.locator('#eventTicketUsageMethod').fill('到店出示');
+ await page.locator('#eventTicketUsageInstructions').fill('於期限內使用');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ await page.locator('#fixedTicketCalendarEnabled').check();
+ await expect(page.locator('#fixedTicketRunButton')).toBeHidden();
+ await page.locator('#saveEventTicketButton').click();
+ await expect.poll(()=>fixedTicket?.title).toBe('原生測試固定票券');
+ await expect(page.locator('#fixedTicketCalendarEnabled')).toBeChecked();
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.locator('#calendarTab').click();
+ await page.locator('#newCalendarItemButton').click();
+ await page.locator('#calendarItemTitle').fill('原生測試會員活動');
+ await page.locator('#calendarItemStatus').selectOption('draft');
+ await page.locator('#saveCalendarItemButton').click();
+ await expect.poll(()=>calendarItem?.title).toBe('原生測試會員活動');
+ expect(calls.filter(c=>['admin.event-tickets.save','admin.fixed-tickets.save','admin.calendar-items.save'].includes(c.action))).toEqual([
+  {action:'admin.event-tickets.save',endpoint:'/functions/v1/platform-api'},
+  {action:'admin.fixed-tickets.save',endpoint:'/functions/v1/platform-api'},
+  {action:'admin.calendar-items.save',endpoint:'/functions/v1/platform-api'},
+ ]);
+ revoked=true;
+ await page.waitForTimeout(1000);
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(page.locator('#adminView')).toBeHidden();
+ await expect(page.locator('#errorMessage')).toContainText('僅總管理員');
+});
+
+test('native points settings preserve drafts, order, rewards and existing member history',async()=>{
+ const h=await businessFixture(),origin='https://allowed.test';
+ const send=async(body)=>{
+  const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
+  return {status:response.status,body:await response.json()};
+ };
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:false,points:true,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-points-first',features);
+  const second=await h.approve('U'+'2'.repeat(32),'native-points-second',features);
+  const schema='business_'+first.id.replaceAll('-','');
+  const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
+  await h.db.exec(`ALTER TABLE ${schema}.point_card_rewards ADD COLUMN IF NOT EXISTS required_service_groups jsonb NOT NULL DEFAULT '[]';
+   ALTER TABLE ${schema}.ticket_templates ADD COLUMN IF NOT EXISTS redemption_locations jsonb NOT NULL DEFAULT '[]';
+   ALTER TABLE ${schema}.booking_services ADD COLUMN IF NOT EXISTS deleted_at timestamptz;`);
+  await h.db.exec(read('20261109175000_restore_tenant_ticket_service_groups.sql')
+    .match(/create or replace function %1\$I\.ticket_service_groups_valid\([\s\S]+?\$body\$;/)[0].replaceAll('%1$I',schema));
+  await h.db.exec(read('20261003211500_accessible_free_time_and_reward_service_guard.sql')
+    .match(/create or replace function public\.save_point_card_service_items\([\s\S]+?\$\$;/)[0].replaceAll('public.',schema+'.'));
+  const deleteTicket=read('20261010130000_admin_delete_point_ticket_template.sql')
+    .match(/create or replace function public\.delete_point_ticket_template\([\s\S]+?\$function\$;/)[0]
+    .replaceAll('public.',schema+'.').replace('search_path = public, pg_temp','search_path = '+schema+', pg_temp');
+  await h.db.exec(deleteTicket);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164240_root_native_admin_workspace.sql','20261205164250_root_native_admin_points.sql']) await h.db.exec(read(file));
+  const target={business:first.slug,surface:'admin'};
+  const opened=await send({...target,action:'platform.root.merchant-workbench.open',idToken:'root'});
+  expect(opened.status).toBe(200);
+  const exchanged=await send({...target,action:'platform.root.merchant-workbench.exchange',handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,args={})=>send({...target,workbenchSession:exchanged.body.data.session,action,...args});
+  const check=async(action,args={})=>{
+   const res=await call(action,args);
+   expect(res.status,JSON.stringify(res.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+   return res.body.data;
+  };
+  const ticket={ticketType:'coupon',title:'原生票券模板',description:'測試說明',usageInstructions:'測試使用方式',usageMethod:'到場使用',
+   requiresLocation:false,redemptionLocations:[],status:'active',prizes:[]};
+  const saved=(await check('admin.tickets.save',{ticket,requestId:crypto.randomUUID()})).ticket;
+  expect(saved).toMatchObject({title:ticket.title,status:'active'});
+  const card={title:'原生集點卡',accent:'#e47845',styleKey:'citrus',expiryMode:'unlimited',expiresOn:'',usageMethod:'使用方式',
+   usageInstructions:'使用說明',benefitDescription:'可兌換',status:'active',
+   rewards:[{thresholdStamps:5,ticketTemplateId:saved.ticketTemplateId,requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any'}]};
+  const requestId=crypto.randomUUID();
+  const created=(await check('admin.pointcards.save',{card,requestId})).card;
+  expect(created).toMatchObject({title:card.title,rewards:[{thresholdStamps:5,ticketTemplateId:saved.ticketTemplateId}]});
+  expect((await check('admin.pointcards.save',{card,requestId})).card.cardId).toBe(created.cardId);
+  expect((await call('admin.tickets.delete',{ticketTemplateId:saved.ticketTemplateId,expectedUpdatedAt:saved.updatedAt})).status).toBe(409);
+  const copy={kind:'card',sourceId:created.cardId,title:'原生集點卡複本',requestId:'COPY-'+crypto.randomUUID()};
+  const copied=await check('admin.settings.copy',copy);
+  expect((await check('admin.settings.copy',copy)).publicId).toBe(copied.publicId);
+  const boot=await check('admin.bootstrap');
+  expect(boot.cards).toHaveLength(2);
+  expect(boot.stats.activeCardCount).toBe(1);
+  expect(boot.members).toEqual([]);
+  expect(boot.tickets).toHaveLength(2);
+  const cloned=boot.cards.find(row=>row.cardId===copied.publicId);
+  expect(cloned).toMatchObject({title:copy.title,status:'draft',rewards:[{thresholdStamps:5,rewardTitle:ticket.title}]});
+  expect(cloned.rewards[0].ticketTemplateId).not.toBe(saved.ticketTemplateId);
+  const reordered=await check('admin.pointcards.reorder',{cardOrders:[cloned,created].map((r,i)=>({cardId:r.cardId,
+   expectedUpdatedAt:r.updatedAt,sortOrder:i}))});
+  expect(reordered.cards.map(r=>r.cardId)).toEqual([cloned.cardId,created.cardId]);
+  expect((await call('admin.pointcards.archive',{cardId:created.cardId,expectedUpdatedAt:created.updatedAt})).status).toBe(409);
+  const active=reordered.cards.find(row=>row.cardId===created.cardId);
+  const synthetic=(await h.db.query(`INSERT INTO ${schema}.members(line_user_id,member_code,status,membership_status,is_test_account)
+    VALUES($1,'ROOT-POINT-FIXTURE','active','pending',true) RETURNING id`,['U'+'3'.repeat(32)])).rows[0].id;
+  await h.db.query(`INSERT INTO ${schema}.point_balances(member_id,point_card_id,stamps)
+    SELECT $1,c.id,1 FROM ${schema}.point_cards c WHERE c.card_id=$2`,[synthetic,created.cardId]);
+  expect((await call('admin.pointcards.delete',{cardId:active.cardId,expectedUpdatedAt:active.updatedAt})).body.error?.code)
+   .toBe('WORKBENCH_POINT_CARD_HISTORY');
+  const archived=(await check('admin.pointcards.archive',{cardId:active.cardId,expectedUpdatedAt:active.updatedAt})).card;
+  expect(archived.status).toBe('archived');
+  const ready=reordered.cards.find(row=>row.cardId===cloned.cardId);
+  expect(await check('admin.pointcards.delete',{cardId:ready.cardId,expectedUpdatedAt:ready.updatedAt}))
+   .toMatchObject({deleted:true,cardId:ready.cardId});
+  expect((await h.db.query(`SELECT stamps FROM ${schema}.point_balances`)).rows).toEqual([{stamps:1}]);
+  expect((await call('admin.pointcards.list',{business:second.slug})).status).toBe(401);
+  const remaining=await check('admin.pointcards.list');
+  expect(remaining).not.toHaveProperty('memberBalances');
+  const leftover=remaining.tickets.find(row=>row.ticketTemplateId!==saved.ticketTemplateId);
+  expect(await check('admin.tickets.delete',{ticketTemplateId:leftover.ticketTemplateId,expectedUpdatedAt:leftover.updatedAt}))
+    .toMatchObject({deleted:true});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{points}','false') WHERE id=$1",[first.id]);
+  expect((await call('admin.pointcards.list')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native merchant offer forms use exact tenant definitions and keep ticket calendar writes atomic',async()=>{
+ test.setTimeout(45000);
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
+  for(const f of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164240_root_native_admin_workspace.sql','20261205164260_root_native_admin_offers.sql',
+    '20261205164270_root_native_fixed_offer_settings.sql']) await h.db.exec(read(f));
+  await h.db.exec(read('20261205162100_event_ticket_type_issuance.sql')
+    .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0]);
+  const allowed={membership:true,points:false,events:true,calendar:true,integrations:false,booking:true,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-offers-shop',allowed);
+  const other=await h.approve('U'+'2'.repeat(32),'native-offers-other',allowed);
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`ALTER TABLE ${schema}.event_tickets
+     ADD COLUMN IF NOT EXISTS requires_location boolean NOT NULL DEFAULT false,
+     ADD COLUMN IF NOT EXISTS redemption_locations jsonb NOT NULL DEFAULT '[]',
+     ADD COLUMN IF NOT EXISTS validity_mode text NOT NULL DEFAULT 'fixed',
+     ADD COLUMN IF NOT EXISTS validity_days int,
+     ADD COLUMN IF NOT EXISTS referral_source_event_ticket_id uuid,
+     ADD COLUMN IF NOT EXISTS fixed_ticket_template_id uuid,
+     ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+     ADD COLUMN IF NOT EXISTS activity_url text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS activity_link_name text NOT NULL DEFAULT '';
+   ALTER TABLE ${schema}.fixed_ticket_templates ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+     ADD COLUMN IF NOT EXISTS requires_location boolean NOT NULL DEFAULT false,
+     ADD COLUMN IF NOT EXISTS redemption_locations jsonb NOT NULL DEFAULT '[]',
+     ADD COLUMN IF NOT EXISTS notify_time time,
+     ADD COLUMN IF NOT EXISTS calendar_enabled boolean NOT NULL DEFAULT false;
+   ALTER TABLE ${schema}.booking_services ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+   ALTER TABLE ${schema}.calendar_items ADD COLUMN IF NOT EXISTS source_event_ticket_id uuid;
+   ALTER TABLE ${schema}.membership_tier_settings ADD COLUMN IF NOT EXISTS usable_tickets_per_booking int,
+     ADD COLUMN IF NOT EXISTS min_online_booking_days int, ADD COLUMN IF NOT EXISTS max_online_booking_days int,
+     ADD COLUMN IF NOT EXISTS activity_bonus_percent int, ADD COLUMN IF NOT EXISTS activity_bonus_points int,
+     ADD COLUMN IF NOT EXISTS show_monthly_privileges boolean;`);
+  for(const table of ['event_tickets','calendar_items']) await h.db.exec(`ALTER TABLE ${schema}.${table}
+     ADD COLUMN IF NOT EXISTS visibility_policy text NOT NULL DEFAULT 'eligible_only',
+     ADD COLUMN IF NOT EXISTS required_service_ids uuid[] NOT NULL DEFAULT '{}',
+     ADD COLUMN IF NOT EXISTS required_service_match_mode text NOT NULL DEFAULT 'any',
+     ADD COLUMN IF NOT EXISTS required_service_groups jsonb NOT NULL DEFAULT '[]',
+     ADD COLUMN IF NOT EXISTS min_booking_amount_mode text NOT NULL DEFAULT 'none',
+     ADD COLUMN IF NOT EXISTS min_booking_amount int NOT NULL DEFAULT 0,
+     ADD COLUMN IF NOT EXISTS min_booking_service_ids uuid[] NOT NULL DEFAULT '{}',
+     ADD COLUMN IF NOT EXISTS min_booking_party_size int NOT NULL DEFAULT 0,
+     ADD COLUMN IF NOT EXISTS max_booking_party_size int NOT NULL DEFAULT 0;`);
+  await h.db.exec(read('20261109175000_restore_tenant_ticket_service_groups.sql')
+    .match(/create or replace function %1\$I\.ticket_service_groups_valid\([\s\S]+?\$body\$;/)[0].replaceAll('%1$I',schema));
+  await h.db.exec(read('20261127180000_event_and_activity_booking_usage_rules.sql')
+    .match(/CREATE OR REPLACE FUNCTION public\.apply_calendar_batch\([\s\S]+?\$function\$\s*;/)[0].replaceAll('public.',schema+'.'));
+  await h.db.exec(read('20260928101903_event_coupon_inventory_location.sql')
+    .match(/create or replace function public\.event_ticket_claim_counts\([\s\S]+?\$function\$;/)[0]
+    .replaceAll('public.',schema+'.').replace('search_path = public, pg_temp','search_path = '+schema+', pg_temp'));
+  await h.db.exec(read('20261123133000_event_ticket_redemption_quota_not_issuance.sql')
+    .match(/create or replace function public\.event_ticket_used_counts\([\s\S]+?\$body\$;/)[0].replaceAll('public.',schema+'.'));
+  const target={business:first.slug,surface:'admin'};
+  const opened=await h.call({...target,action:'platform.root.merchant-workbench.open'});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({...target,action:'platform.root.merchant-workbench.exchange',handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,args={})=>h.call({...target,workbenchSession:exchanged.body.data.session,action,...args});
+  const check=async(action,args={})=>{
+   const res=await call(action,args);
+   expect(res.status,JSON.stringify(res.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+   return res.body.data;
+  };
+  const rule={allowedTierKeys:['silver','gold'],visibilityPolicy:'higher_preview',requiredServiceIds:[],requiredServiceGroups:[],
+    requiredServiceMatchMode:'any',minBookingAmountMode:'total',minBookingAmount:500,minBookingServiceIds:[],
+    minBookingPartySize:2,maxBookingPartySize:2};
+  const common={title:'原生工作台樣本',description:'測試資料',status:'draft',startsOn:'2030-04-01',endsOn:'2030-04-07',...rule};
+  const eventTicket={...common,ticketType:'coupon',usageMethod:'到店出示',usageInstructions:'期限內使用',prizes:[],
+    requiresLocation:false,redemptionLocations:[],validityMode:'both',validityDays:10,quota:5};
+  const request={eventTicket,calendarEnabled:true,requestId:crypto.randomUUID()};
+  const {eventTicket:ticket}=await check('admin.event-tickets.save',request);
+  expect(ticket).toMatchObject({title:common.title,validityDays:10,usedCount:0,claimedCount:0,minBookingAmount:500});
+  expect((await check('admin.event-tickets.save',request)).eventTicket.eventTicketId).toBe(ticket.eventTicketId);
+  const listing=await check('admin.calendar-items.list');
+  expect(listing.calendarItems).toHaveLength(1);
+  const mirror=listing.calendarItems[0];
+  expect(mirror.linkUrl).toContain('source=event-ticket-calendar&eventTicketId='+ticket.eventTicketId);
+  expect((await call('admin.calendar-items.delete',{calendarItemId:mirror.calendarItemId,expectedUpdatedAt:mirror.updatedAt})).status).toBe(409);
+  const {calendarItem:manual}=await check('admin.calendar-items.save',{calendarItem:{...common,itemType:'event',
+    title:'原生會員活動',linkLabel:'詳情',linkUrl:'https://example.test/events'},requestId:crypto.randomUUID()});
+  expect(manual).toMatchObject({title:'原生會員活動',minBookingPartySize:2,maxBookingPartySize:2,linkLabel:'詳情'});
+  expect((await call('admin.event-tickets.list',{business:other.slug})).status).toBe(401);
+  expect((await call('admin.event-tickets.list',{surface:'frontdesk'})).status).toBe(403);
+  const update={eventTicket:{...eventTicket,eventTicketId:ticket.eventTicketId,title:'原生工作台新標題'},
+    expectedUpdatedAt:ticket.updatedAt,calendarEnabled:false,requestId:crypto.randomUUID()};
+  const updated=(await check('admin.event-tickets.save',update)).eventTicket;
+  expect((await check('admin.event-tickets.save',update)).eventTicket.updatedAt).toBe(updated.updatedAt);
+  expect((await call('admin.event-tickets.save',{...update,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await check('admin.calendar-items.list')).calendarItems.map(item=>item.calendarItemId)).toEqual([manual.calendarItemId]);
+  await check('admin.calendar-items.delete',{calendarItemId:manual.calendarItemId,expectedUpdatedAt:manual.updatedAt});
+  expect(await check('admin.event-tickets.delete',{eventTicketId:updated.eventTicketId,expectedUpdatedAt:updated.updatedAt}))
+    .toMatchObject({deleted:true,preservedClaimCount:0});
+  const eventBase=(await check('admin.event-tickets.save',{eventTicket,requestId:crypto.randomUUID()})).eventTicket;
+  const eventCopy={kind:'event',sourceId:eventBase.eventTicketId,title:'草稿複本',requestId:'COPY-'+crypto.randomUUID()};
+  const copied=await check('admin.settings.copy',eventCopy);
+  expect(await check('admin.settings.copy',eventCopy)).toEqual(copied);
+  const copies=(await check('admin.event-tickets.list')).eventTickets;
+  expect(copies.find(row=>row.eventTicketId===copied.publicId)).toMatchObject({status:'draft',title:eventCopy.title,claimedCount:0});
+  for(const row of copies)await check('admin.event-tickets.delete',{eventTicketId:row.eventTicketId,expectedUpdatedAt:row.updatedAt});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const fixedTemplate={fixedTicketId:'',title:'原生固定票券',description:'測試',usageMethod:'出示使用',usageInstructions:'期限內有效',
+   status:'draft',scheduleType:'weekly',scheduleMonth:null,scheduleDay:null,scheduleWeekday:3,expiryMode:'days_after_issue',
+   expiryDate:null,expiryDays:5,quota:3,accent:'#df6b4d',allowedTierKeys:['general'],requiresLocation:false,redemptionLocations:[],
+   notifyLine:true,notifyTime:'09:00',calendarEnabled:true};
+  const fixed=await check('admin.fixed-tickets.save',{template:fixedTemplate,requestId:crypto.randomUUID()});
+  expect(fixed).toMatchObject({run:null,template:{title:fixedTemplate.title,notifyTime:'09:00',scheduleWeekday:3,calendarEnabled:true}});
+  const fixedCopy={kind:'fixed',sourceId:fixed.template.fixedTicketId,title:'原生固定券複本',requestId:'COPY-'+crypto.randomUUID()};
+  const freshCopy=await check('admin.settings.copy',fixedCopy);
+  const allFixed=(await check('admin.fixed-tickets.list')).templates;
+  expect(allFixed.find(row=>row.fixedTicketId===freshCopy.publicId)).toMatchObject({status:'draft',notifyLine:false,calendarEnabled:false});
+  expect((await call('admin.fixed-tickets.run',{fixedTicketId:fixed.template.fixedTicketId})).status).toBe(403);
+  expect((await h.db.query(`SELECT count(*)::integer n FROM ${schema}.fixed_ticket_grants`)).rows[0].n).toBe(0);
+  for(const row of allFixed)await check('admin.fixed-tickets.delete',{fixedTicketId:row.fixedTicketId,expectedUpdatedAt:row.updatedAt});
+  const boot=await check('admin.bootstrap');
+  expect(boot).toMatchObject({authorization:'platform-root',eventTickets:[],calendarItems:[],members:[]});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','false') WHERE id=$1",[first.id]);
+  expect((await call('admin.event-tickets.list')).status).toBe(403);
+ }catch(error){if(error.where)error.message+= ' ('+error.where+')';throw error;}finally{await h.db.close();}
+});
+
+test('native booking settings retain the real settings transactions without reading operational records',async({page})=>{
+ test.setTimeout(45000);
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
+  for(const f of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164280_root_native_booking_settings.sql','20261205164290_root_native_booking_catalog.sql']) await h.db.exec(read(f));
+  const flags={membership:true,points:false,events:true,calendar:true,integrations:false,booking:true,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-booking-config-shop',flags);
+  const other=await h.approve('U'+'2'.repeat(32),'native-booking-config-other',flags);
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`
+   ALTER TABLE ${schema}.booking_settings
+    ADD COLUMN IF NOT EXISTS technician_hours_enabled boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS work_start_time time NOT NULL DEFAULT '09:00',
+    ADD COLUMN IF NOT EXISTS work_end_time time NOT NULL DEFAULT '17:00',
+    ADD COLUMN IF NOT EXISTS allow_end_overrun boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS max_end_overrun_minutes int NOT NULL DEFAULT 15,
+    ADD COLUMN IF NOT EXISTS slot_interval_minutes int NOT NULL DEFAULT 30,
+    ADD COLUMN IF NOT EXISTS slot_buffer_minutes int NOT NULL DEFAULT 10,
+    ADD COLUMN IF NOT EXISTS min_advance_days int NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS max_advance_days int NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS pending_booking_limit int NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS phone_booking_number text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS booking_notice text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS holiday_notice text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS out_of_range_notice text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS onsite_edit_message text NOT NULL DEFAULT '原提醒',
+    ADD COLUMN IF NOT EXISTS pending_message text NOT NULL DEFAULT '原申請訊息',
+    ADD COLUMN IF NOT EXISTS reminder_message text NOT NULL DEFAULT '原預約提醒',
+    ADD COLUMN IF NOT EXISTS reminder_enabled boolean NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS reminder_time time NOT NULL DEFAULT '18:00',
+    ADD COLUMN IF NOT EXISTS snapshot_location_required boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS snapshot_locations jsonb NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS ticket_booking_required boolean NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS max_party_size int NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS require_primary_technician boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS primary_technician_id uuid;
+   ALTER TABLE ${schema}.booking_services
+    ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+    ADD COLUMN IF NOT EXISTS service_type text,
+    ADD COLUMN IF NOT EXISTS requires_companion_service boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS female_requires_female_technician boolean NOT NULL DEFAULT false;
+   ALTER TABLE ${schema}.booking_service_types
+    ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now(),ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+   ALTER TABLE ${schema}.booking_technicians ADD COLUMN IF NOT EXISTS removed_at timestamptz,
+    ADD COLUMN IF NOT EXISTS gender text DEFAULT 'unspecified',ADD COLUMN IF NOT EXISTS allowed_service_ids uuid[];
+   INSERT INTO ${schema}.booking_services(id,title,duration_minutes,price_amount,counts_toward_membership,is_active,created_by)
+    VALUES('00000000-0000-4000-8000-000000000010','測試店內服務',30,0,false,true,'fixture')
+    ON CONFLICT(id) DO NOTHING;
+   UPDATE ${schema}.booking_settings SET slot_buffer_minutes=10,reminder_enabled=true WHERE id=1;
+  `);
+  const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
+    .match(/create or replace function public\.save_booking_service_type\([\s\S]+?\$function\$;/)[0];
+  const typeRemove=read('20260910233000_booking_admin_crud_batch.sql')
+    .match(/create or replace function public\.delete_booking_service_type\([\s\S]+?\$\$;/)[0];
+  const serviceLegacy=read('20260919081500_preserve_booking_addon_flag_in_batch.sql');
+  const servicePatch=read('20261204180000_booking_item_female_technician_policy.sql');
+  const patch=servicePatch.slice(servicePatch.indexOf("v_signature:=format('%I.apply_booking_service_batch"),
+    servicePatch.indexOf('-- Persist the recorded salutation'));
+  await h.db.exec(typeSql.replaceAll('public.',schema+'.'));
+  await h.db.exec(typeRemove.replaceAll('public.',schema+'.'));
+  await h.db.exec(serviceLegacy.replaceAll('public.',schema+'.'));
+  await h.db.exec(`do $native$ declare v_schema text:='${schema}'; v_signature text; v_definition text;begin
+    ${patch}
+   end $native$;`);
+  const priceInstaller=read('20261105044538_booking_item_price_publishing.sql');
+  await h.db.exec(priceInstaller.slice(priceInstaller.indexOf('  alter table %1$I.booking_services add column'),
+    priceInstaller.indexOf('  create or replace function %1$I.booking_price_require_admin')).replaceAll('%1$I',schema));
+  await h.db.exec(`CREATE VIEW ${schema}.booking_services_priced AS
+    SELECT s.id,s.title,s.description,s.service_type,s.duration_minutes,(price.entry->>'priceAmount')::int price_amount,
+    s.created_at,s.updated_at,s.deleted_at,s.is_active,s.requires_companion_service,s.female_requires_female_technician,
+    price.entry->>'priceVersion' price_version,price.entry->>'nextPriceAt' next_price_at
+    FROM ${schema}.booking_services s CROSS JOIN LATERAL (SELECT ${schema}.booking_price_resolve(s.id) entry OFFSET 0) price;`);
+  const risk=read('20261021045611_booking_no_show_policy.sql');
+  await h.db.exec(risk.slice(risk.indexOf('create table if not exists S.booking_no_show_policy'),
+    risk.indexOf('create table if not exists S.booking_no_show_events')).replaceAll('S.',schema+'.')
+    .replace('appeal_enabled boolean not null default true','appeal_enabled boolean not null default false'));
+  const technician=(await h.db.query(`INSERT INTO ${schema}.booking_technicians(name,created_by) VALUES('班表技師','fixture')
+    RETURNING id`)).rows[0].id;
+  const selection={business:first.slug,surface:'admin'};
+  const prepare=await h.call({...selection,action:'platform.root.merchant-workbench.open'});
+  expect(prepare.status).toBe(200);
+  const exchange=await h.call({...selection,action:'platform.root.merchant-workbench.exchange',handoff:prepare.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({...selection,workbenchSession:exchange.body.data.session,action,...payload});
+  const check=async(action,payload={})=>{
+   const res=await call(action,payload);
+   expect(res.status,JSON.stringify(res.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+   return res.body.data;
+  };
+  const catalog=await check('admin.booking.manage.bootstrap');
+  expect(catalog.settings).toMatchObject({pendingBookingLimit:0,storeServiceMinutes:10,slotBufferMinutes:10});
+  expect(catalog).not.toHaveProperty('bookings');
+  const config={expectedUpdatedAt:catalog.settings.updatedAt,pendingBookingLimit:2,storeServiceMinutes:45,
+    workStartTime:'08:00',workEndTime:'23:00',minAdvanceDays:1,maxAdvanceDays:21,slotIntervalMinutes:15,
+    snapshotLocationRequired:true,snapshotLocations:[{name:'測試門市',latitude:25,longitude:121,radiusMeters:100}],
+    phoneBookingNumber:'0912345678'};
+  const saved=(await check('admin.booking.settings.save',config)).settings;
+  expect(saved).toMatchObject({pendingBookingLimit:2,storeServiceMinutes:45,slotBufferMinutes:10,
+    reminderEnabled:true,minAdvanceDays:1,workStartTime:'08:00',snapshotLocations:config.snapshotLocations});
+  expect((await call('admin.booking.settings.save',config)).body.error.code).toBe('BOOKING_SETTINGS_CONFLICT');
+  expect((await call('admin.booking.manage.bootstrap',{business:other.slug})).status).toBe(401);
+  const messages={expectedUpdatedAt:saved.updatedAt,requestId:crypto.randomUUID(),bookingNotice:'原表單預約規則',
+   pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問',holidayNotice:'',outOfRangeNotice:''};
+  const updated=await check('admin.booking.messages.save',messages);
+  expect(updated.messages.pendingMessage).toBe('請候確認');
+  expect(await check('admin.booking.messages.save',messages)).toEqual(updated);
+  const resource=await check('admin.booking.resources.bootstrap');
+  expect(resource.technicians).toEqual(expect.arrayContaining([expect.objectContaining({technicianId:technician})]));
+  const resources=await check('admin.booking.resources.settings.save',{expectedUpdatedAt:resource.settings.updatedAt,
+    requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3});
+  expect(resources.settings).toMatchObject({requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3});
+  const portalSql=read('20261204161000_technician_line_portal.sql');
+  await h.db.exec(portalSql.slice(portalSql.indexOf('create table platform_private.technician_vacations'),
+    portalSql.indexOf('alter table platform_private.technician_routes')));
+  const calendarSql=read('20261205091000_admin_technician_availability.sql');
+  await h.db.exec(read('20261204202000_technician_calendar_grant.sql'));
+  await h.db.exec(calendarSql.slice(calendarSql.indexOf('create or replace function public.platform_admin_booking_primary_technician_leave_calendar'),
+    calendarSql.indexOf('-- The new projection remains inactive')));
+  const secondary=(await h.db.query(`INSERT INTO ${schema}.booking_technicians(name,created_by) VALUES('非主要技師','fixture') RETURNING id`)).rows[0].id;
+  await h.db.query(`INSERT INTO platform_private.technician_vacations(tenant_id,technician_id,start_date,end_date,reason)
+    VALUES($1,$2,'2026-12-08','2026-12-08','不回傳理由'),($1,$3,'2026-12-09','2026-12-10','不回傳理由'),
+          ($4,$2,'2026-12-11','2026-12-11','非本店資料')`,[first.id,technician,secondary,other.id]);
+  const range={startDate:'2026-12-07',endDate:'2026-12-12'};
+  const calendar=await check('admin.booking.technician-leave.calendar',range);
+  expect(calendar).toEqual({technicianLeaves:[
+    {technicianId:technician,displayName:'班表技師',startDate:'2026-12-08',endDate:'2026-12-08'},
+    {technicianId:secondary,displayName:'非主要技師',startDate:'2026-12-09',endDate:'2026-12-10'},
+  ]});
+  expect(await check('admin.booking.technician-leave.calendar',{...range,scope:'primary'}))
+   .toEqual({scope:'primary',technicianLeaves:calendar.technicianLeaves.slice(0,1)});
+  expect((await call('admin.booking.technician-leave.calendar',{...range,startDate:'2026-11-31'})).status).toBe(400);
+  expect((await call('admin.booking.technician-leave.calendar',{...range,business:other.slug})).status).toBe(401);
+  await h.db.exec(`
+    INSERT INTO ${schema}.calendar_items(calendar_item_id,title,item_type,status,starts_on,updated_at,created_by,updated_by) VALUES
+      ('legacy-active','舊歇業規則','holiday','active','2099-01-02','2026-11-01T00:00:00Z','fixture','fixture'),
+      ('legacy-expired','已過期','holiday','active','2021-01-01','2026-11-01T00:00:00Z','fixture','fixture'),
+      ('not-holiday','會員活動','event','active','2099-01-02','2026-11-01T00:00:00Z','fixture','fixture');
+  `);
+  const closures=await check('admin.booking.legacy-closures.list');
+  expect(closures.closures).toEqual([expect.objectContaining({calendarItemId:'legacy-active',title:'舊歇業規則'})]);
+  const archive={calendarItemId:'legacy-active',expectedUpdatedAt:closures.closures[0].updatedAt};
+  expect((await call('admin.booking.legacy-closures.archive',{...archive,business:other.slug})).status).toBe(401);
+  for(const patch of [{calendarItemId:'legacy-expired'},{calendarItemId:'not-holiday'},{expectedUpdatedAt:'2026-11-02T00:00:00Z'}])
+    expect((await call('admin.booking.legacy-closures.archive',{...archive,...patch})).status).toBe(409);
+  expect(await check('admin.booking.legacy-closures.archive',archive)).toEqual({closure:{calendarItemId:'legacy-active',status:'archived'}});
+  expect(await check('admin.booking.legacy-closures.list')).toEqual({closures:[]});
+  expect((await h.db.query(`SELECT updated_by,status FROM ${schema}.calendar_items WHERE calendar_item_id='legacy-active'`)).rows)
+    .toEqual([{updated_by:h.root,status:'archived'}]);
+  const availSql=read('20261205145000_technician_admin_leave_lock.sql');
+  for(const name of ['technician_availability_state','technician_availability_write_by_authority','technician_availability_edit_dates']){
+    const start=availSql.indexOf('function platform_private.'+name+'(');
+    expect(start).toBeGreaterThan(-1);
+    await h.db.exec('create '+availSql.slice(start,availSql.indexOf('$fn$;',start)+5));
+  }
+  await h.db.exec(portalSql.slice(portalSql.indexOf('create table platform_private.technician_schedules'),
+    portalSql.indexOf('create table platform_private.technician_vacations')));
+  await h.db.exec("alter table platform_private.technician_vacations add column source text not null default 'legacy'");
+  await h.db.exec(read('20261205164300_root_native_technician_availability.sql'));
+  await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
+    CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
+      (booking_id uuid,technician_id uuid,is_active boolean,start_at timestamp,end_at timestamp);`);
+  const shiftStart=portalSql.indexOf('function platform_private.technician_shift_contains(');
+  await h.db.exec('create '+portalSql.slice(shiftStart,portalSql.indexOf('$fn$;',shiftStart)+5));
+  const leavePolicy={enabled:true,restrictWindows:true,maxMonths:3,
+    windows:[{opensAt:'2030-01-04T09:00',closesAt:'2030-01-04T11:00'}],
+    quotas:[{date:null,startTime:'13:00',endTime:'18:00',maxPeople:2}]};
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:0,canSave:true});
+  expect(await check('platform.technician.leave-policy.save',{version:0,policy:leavePolicy}))
+    .toEqual({version:1,policy:leavePolicy,canSave:true});
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:1,policy:leavePolicy});
+  expect((await call('platform.technician.leave-policy.save',{version:0,policy:leavePolicy})).status).toBe(409);
+  expect((await call('platform.technician.leave-policy.save',{version:1,policy:{...leavePolicy,maxMonths:50}})).status).toBe(400);
+  expect((await call('platform.technician.leave-policy.get',{business:other.slug})).status).toBe(401);
+  expect((await call('platform.technician.leave-policy.get',{surface:'frontdesk'})).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"technician\":false}'::jsonb WHERE id=$1",[first.id]);
+  expect((await call('platform.technician.leave-policy.get')).body.error.code).toBe('TECHNICIAN_UNAVAILABLE');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true'::jsonb) WHERE id=$1",[first.id]);
+  const availability=await check('platform.technician.availability.get',{technicianId:technician});
+  expect(availability.version).toMatch(/^[a-f0-9]{64}$/);
+  expect(availability.vacations).toContainEqual(expect.objectContaining({startDate:'2026-12-08'}));
+  expect(JSON.stringify(availability)).not.toContain('不回傳理由');
+  const work={technicianId:technician,expectedVersion:availability.version,workStartTime:'10:00',workEndTime:'19:00'};
+  const schedule=await check('platform.technician.availability.schedule.save',work);
+  expect(schedule.schedule).toMatchObject({workStartTime:'10:00',workEndTime:'19:00'});
+  expect((await call('platform.technician.availability.schedule.save',work)).status).toBe(409);
+  const day=(await h.db.query("SELECT to_char((now() at time zone 'Asia/Taipei')::date+15,'YYYY-MM-DD') AS test_date")).rows[0].test_date;
+  const leave=await check('platform.technician.availability.vacation.save',
+    {technicianId:technician,expectedVersion:schedule.version,addDates:[day],removeDates:[]});
+  expect(leave.vacations).toContainEqual(expect.objectContaining({startDate:day,source:'admin'}));
+  expect((await h.db.query('SELECT actor FROM platform_private.audit_events WHERE tenant_id=$1 AND action=$2',
+    [first.id,'TECHNICIAN_SELF_LEAVE_POLICY_UPDATED'])).rows).toEqual([{actor:h.root}]);
+  expect((await call('platform.technician.availability.get',{technicianId:crypto.randomUUID()})).status).toBe(404);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const riskData=await check('admin.booking.risk.get');
+  expect(riskData).toMatchObject({settingsOnly:true,policy:{enabled:false}});
+  expect(riskData).not.toHaveProperty('events');
+  const riskChange={policy:{version:riskData.policy.version,enabled:true,threshold_count:'2',
+    lookback_days:'14',duration_count:'2',duration_unit:'weeks',grace_minutes:'15',contact_text:'電話聯絡店家'}};
+  const riskSaved=await check('admin.booking.risk.save',riskChange);
+  expect(riskSaved.policy).toMatchObject({enabled:true,threshold_count:2});
+  expect((await call('admin.booking.risk.save',riskChange)).body.error.code).toBe('BOOKING_CONFLICT');
+  expect((await call('admin.booking.bootstrap')).status).toBe(403);
+  expect((await call('admin.booking.risk.release')).status).toBe(403);
+  const actor=(await h.db.query('SELECT actor FROM platform_private.audit_events WHERE tenant_id=$1 AND action=$2',
+    [first.id,'ROOT_NATIVE_BOOKING_COMMON_UPDATED'])).rows[0].actor;
+  expect(actor).toBe(h.root);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const newType=await check('admin.booking.type.create',{name:'原生身體按摩',requestId:crypto.randomUUID()});
+  const type=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===newType.id);
+  expect(type.name).toBe('原生身體按摩');
+  const draft={title:'原生服務',serviceType:type.name,priceAmount:400,durationMinutes:30,requiresCompanionService:false,
+    femaleRequiresFemaleTechnician:true,isActive:true};
+  const create={...draft,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.service.save',create)).toMatchObject({summary:{created:1}});
+  expect(await check('admin.booking.service.save',create)).toMatchObject({summary:{created:1}});
+  const service=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===draft.title);
+  expect(service).toMatchObject({priceAmount:400,femaleRequiresFemaleTechnician:true});
+  const priceResult=await check('admin.booking.price.publish',{mode:'immediate',serviceId:service.serviceId,
+    expectedPriceVersion:service.priceVersion,priceAmount:450,requestId:crypto.randomUUID()});
+  expect(priceResult.publication.publicationId).toMatch(/^[a-f0-9-]+$/);
+  const updatedPrice=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===service.serviceId);
+  expect(updatedPrice.priceAmount).toBe(450);
+  expect((await check('admin.booking.price.catalog',{serviceId:service.serviceId})).publications[0]).toMatchObject({priceAmount:450});
+  const serviceEdit={...draft,title:'原生服務修改',serviceId:service.serviceId,expectedUpdatedAt:updatedPrice.updatedAt,
+    priceAmount:450,femaleRequiresFemaleTechnician:false,requestId:crypto.randomUUID()};
+  expect((await call('admin.booking.service.save',serviceEdit)).status).toBe(409);
+  expect(await check('admin.booking.service.save',{...serviceEdit,expectedPrices:[{
+    serviceId:service.serviceId,priceAmount:450,priceVersion:updatedPrice.priceVersion
+  }]})).toMatchObject({summary:{updated:1}});
+  expect((await h.db.query(`SELECT price_amount FROM ${schema}.booking_services WHERE id=$1`,[service.serviceId])).rows[0].price_amount).toBe(400);
+  const typesAt=(await check('admin.booking.manage.bootstrap')).serviceTypes;
+  expect(await check('admin.booking.type.reorder',{typeOrders:typesAt.map(row=>({typeId:row.id,expectedUpdatedAt:row.updatedAt})).reverse(),
+    requestId:crypto.randomUUID()})).toMatchObject({reordered:true});
+  const currentType=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===type.id);
+  expect((await call('admin.booking.type.delete',{typeId:type.id,expectedUpdatedAt:currentType.updatedAt,requestId:crypto.randomUUID()})).body.error.code).toBe('BOOKING_SERVICE_TYPE_IN_USE');
+  const serviceAfter=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===service.serviceId);
+  expect(await check('admin.booking.services.batch',{operations:[{op:'delete',serviceId:service.serviceId,
+   expectedUpdatedAt:serviceAfter.updatedAt}],requestId:crypto.randomUUID()})).toMatchObject({summary:{deleted:1}});
+  await check('admin.booking.type.delete',{typeId:type.id,expectedUpdatedAt:currentType.updatedAt,requestId:crypto.randomUUID()});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.exec(`INSERT INTO ${schema}.calendar_items(calendar_item_id,title,item_type,status,starts_on,created_by,updated_by)
+    VALUES('legacy-browser','原工作台休假','holiday','active','2099-01-02','fixture','fixture')`);
+  h.allowedOrigins.add(base);
+  const browserCall=async payload=>{
+   const res=await h.handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',
+    {method:'POST',headers:{Origin:base},body:JSON.stringify(payload)}));
+   return res.json();
+  };
+  const browserHandoff=await browserCall({...selection,action:'platform.root.merchant-workbench.open',idToken:'root'});
+  const browserSession=await browserCall({...selection,action:'platform.root.merchant-workbench.exchange',handoff:browserHandoff.data.handoff});
+  const w=browserSession.data;
+  await page.addInitScript(value=>{
+   sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify(value));
+  },{...w,business:selection.business,surface:'admin'});
+  await page.route('**/config/config.json',r=>r.fulfill({json:{
+    supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+    supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+  }}));
+  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+   'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
+  }));
+  const seen=[];
+  await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
+   const body=route.request().postDataJSON();
+   seen.push({action:body.action,url:new URL(route.request().url()).pathname});
+   const data=body.action==='admin.bootstrap'
+     ? {ok:true,data:{authorization:'platform-root',business:{slug:first.slug,name:'原生預約設定'},profile:{displayName:'原生預約設定'},
+        role:'總管理員',features:{booking:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
+        memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]}}
+     : ['platform.admin-login.public','platform.business.public'].includes(body.action)
+       ? {ok:true,data:{business:first.slug,booking:true,features:{booking:true},adminLiffId:'2010791619-admin',version:1}}
+       : await browserCall(body);
+   await route.fulfill({status:data.ok?200:data.status||403,headers:{'Access-Control-Allow-Origin':base},json:data});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.setViewportSize({width:390,height:800});
+  await page.goto(base+'/admin/?business='+first.slug+'&platformWorkbench=1');
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingAdminQueueSubtab')).toBeHidden();
+  await expect(page.locator('#bookingAdminPendingBookingLimit')).toHaveValue('2');
+  await page.locator('#bookingAdminPendingBookingLimit').fill('4');
+  await page.locator('#bookingAdminSaveSettingsButton').click();
+  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('已儲存');
+  await page.locator('#bookingAdminMessagesSubtab').click();
+  await expect(page.locator('#bookingAdminPendingMessage')).toHaveValue('請候確認');
+  await page.locator('#bookingAdminPendingMessage').fill('櫃檯將確認您的預約');
+  await page.locator('#bookingAdminMessagesSave').click();
+  await expect(page.locator('#bookingAdminMessagesStatus')).toContainText('已一次儲存');
+  await page.locator('#bookingAdminRiskSubtab').click();
+  await expect(page.locator('#bookingRisk-enabled')).toBeChecked();
+  await expect(page.locator('.booking-risk-records')).toHaveCount(0);
+  const archiveButton=page.getByRole('button',{name:/解除限制：原工作台休假/});
+  await expect(archiveButton).toBeVisible();
+  await archiveButton.click();
+  await expect(page.locator('#calendarLegacyClosures')).toBeHidden();
+  expect((await h.db.query(`SELECT updated_by,status FROM ${schema}.calendar_items WHERE calendar_item_id='legacy-browser'`)).rows)
+    .toEqual([{updated_by:h.root,status:'archived'}]);
+  await page.locator('#technicianTab').click();
+  await page.locator('[data-technician-leave-policy] summary').click();
+  await expect(page.locator('[data-leave-form] input[name=maxMonths]')).toHaveValue('3');
+  await page.locator('[data-leave-form] input[name=maxMonths]').fill('4');
+  await page.locator('[data-leave-form] button[type=submit]').click();
+  await expect(page.locator('[data-leave-status]')).toHaveText('已儲存排休設定。');
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:2,policy:{maxMonths:4}});
+  expect(seen.some(row=>row.action==='admin.booking.bootstrap'||row.action==='admin.booking.summary')).toBe(false);
+  expect(seen.filter(row=>row.action?.startsWith('admin.booking.')).every(row=>row.url==='/functions/v1/platform-api')).toBe(true);
+  await h.db.query('UPDATE platform_private.super_admins SET enabled=false WHERE line_user_id=$1',[h.root]);
+  expect((await call('admin.booking.resources.bootstrap')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native technician LINE settings reuse original proof, version and tenant boundaries',async()=>{
+ const token='fixture-only-access-token-123456789',providerCalls=[];
+ const h=await businessFixture({lineProvider:async(url,options)=>{
+  providerCalls.push(url);
+  if(url==='https://api.line.me/v2/oauth/verify' && options.body.get('access_token')===token)
+   return Response.json({client_id:'2010123456',expires_in:3600});
+  if(url==='https://api.line.me/v2/bot/info' && options.headers.Authorization==='Bearer '+token)
+   return Response.json({basicId:'@fixtureTech',userId:'U'+'3'.repeat(32)});
+  throw Error('UNEXPECTED_FIXTURE_PROVIDER_CALL');
+ }});
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  const tech=read('20261204161000_technician_line_portal.sql');
+  await h.db.exec(tech.slice(tech.indexOf('create table platform_private.technician_routes'),
+    tech.indexOf('create table platform_private.technician_schedules')));
+  const original=tech.indexOf('create function public.platform_technician_admin(');
+  await h.db.exec(tech.slice(original,tech.indexOf('$fn$;',original)+5));
+  for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
+    '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql']){
+    await h.db.exec(read(file));
+  }
+  const merchant='U'+'2'.repeat(32);
+  const first=await h.approve(merchant,'test-native-tech-line');
+  const second=await h.approve(merchant,'test-native-tech-other');
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,
+   handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,business,surface,workbenchSession:exchanged.body.data.session,...payload});
+  const source=await call('platform.technician.get');
+  expect(source.status,JSON.stringify(source.body)).toBe(200);
+  expect(source.body.data).toEqual({business,version:1,canEditSettings:true,technician:{
+    enabled:false,liffId:null,loginChannelId:null,messagingChannelId:null,oaId:null,hasChannelAccessToken:false}});
+  const settings={enabled:true,loginChannelId:'2010787602',liffId:'2010787602-technician',
+    messagingChannelId:'2010123456',oaId:'@fixtureTech'};
+  const save=(payload={})=>call('platform.technician.settings.save',{expectedVersion:1,settings,...payload});
+  expect((await save()).status).toBe(400);
+  expect((await save({business:second.slug})).status).toBe(401);
+  expect((await save({surface:'frontdesk'})).status).toBe(403);
+  expect((await call('platform.technician.review',{status:'approved',surface:'frontdesk'})).status).toBe(403);
+  expect((await save({settings:{...settings,oaId:'@wrongAccount'},channelAccessToken:token})).status).toBe(400);
+  expect(await call('platform.technician.get')).toEqual(source);
+  const saved=await save({channelAccessToken:token});
+  expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(saved.body.data).toEqual({business,version:2,canEditSettings:true,technician:{...settings,hasChannelAccessToken:true}});
+  expect(await call('platform.technician.get')).toEqual(saved);
+  expect((await save()).status).toBe(409);
+  const preserved=(await h.db.query('select envelope from platform_private.technician_routes where tenant_id=$1',[first.id])).rows[0].envelope;
+  expect(preserved).toMatchObject({version:1});
+  expect(JSON.stringify(preserved)).not.toContain(token);
+  const switched=await save({expectedVersion:2,settings:{...settings,enabled:false}});
+  expect(switched.status).toBe(200);
+  expect(switched.body.data).toEqual({business,version:3,canEditSettings:true,technician:{...settings,enabled:false,hasChannelAccessToken:true}});
+  expect((await h.db.query('select envelope from platform_private.technician_routes where tenant_id=$1',[first.id])).rows[0].envelope).toEqual(preserved);
+  expect(providerCalls).toEqual(Array.from({length:2},()=>['https://api.line.me/v2/oauth/verify','https://api.line.me/v2/bot/info']).flat());
+  expect((await h.db.query("select actor,tenant_id from platform_private.audit_events where action='TECHNICIAN_LINE_SETTINGS_UPDATED'")).rows)
+    .toEqual(Array.from({length:2},()=>({actor:h.root,tenant_id:first.id})));
+  expect((await h.db.query(`select count(*)::int as routes,
+   has_function_privilege('authenticated','public.platform_root_native_technician_line(text,text,text,jsonb)','EXECUTE') as direct
+   from platform_private.technician_routes`)).rows).toEqual([{routes:1,direct:false}]);
+  await h.db.query("update platform_private.tenants set features=features||'{\"technician\":false}'::jsonb where id=$1",[first.id]);
+  expect((await call('platform.technician.get')).status).toBe(403);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await save({expectedVersion:3})).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native technician review lists the current shop and approved route without private identifiers',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  const tech=read('20261204161000_technician_line_portal.sql');
+  await h.db.exec(tech.slice(tech.indexOf('create table platform_private.technician_routes'),
+    tech.indexOf('create table platform_private.technician_schedules')));
+  const original=tech.indexOf('create function public.platform_technician_admin(');
+  await h.db.exec(tech.slice(original,tech.indexOf('$fn$;',original)+5));
+  for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
+    '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql',
+    '20261205164320_root_native_technician_review_read.sql']){
+    await h.db.exec(read(file));
+  }
+  const first=await h.approve('U'+'2'.repeat(32),'test-native-tech-review');
+  const second=await h.approve('U'+'2'.repeat(32),'test-native-tech-other');
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`alter table ${schema}.booking_technicians add column if not exists removed_at timestamptz;
+    alter table ${schema}.booking_services add column if not exists deleted_at timestamptz;
+    alter table ${schema}.booking_services add column if not exists service_type text;
+    insert into ${schema}.booking_technicians(name,created_by,removed_at,is_active)
+      values('原名冊技師','fixture',null,true),('保留歷史已移除','fixture',now(),false);
+    insert into ${schema}.booking_service_types(name) values('測試技師項目');
+    insert into ${schema}.booking_services(title,duration_minutes,price_amount,counts_toward_membership,is_active,created_by,service_type)
+      values('可核准項目',60,900,true,true,'fixture','測試技師項目'),('不可選舊項目',60,900,true,false,'fixture','測試技師項目');`);
+  const applicant='U'+'5'.repeat(32),bot='U'+'6'.repeat(32);
+  await h.db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
+    values($1,'2010123456','{}',$2,'{"enabled":true,"revision":5,"loginChannelId":"2010787602"}')`,[first.id,bot]);
+  await h.db.query(`insert into platform_private.technician_applications(tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision)
+    values($1,'2010787602',$3,'同店申請人','2010123456',5),
+          ($2,'2010787602',$3,'外店申請人','2010123456',5),
+          ($1,'2010791619',$3,'舊登入來源','2010123456',2)`,[first.id,second.id,applicant]);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const prior={action:'platform.technician.get',includeReviewServices:true,business,surface,workbenchSession:exchanged.body.data.session};
+  const result=await h.call(prior);
+  expect(result.status,JSON.stringify(result.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  const plan=result.body.data;
+  expect(plan.version).toBe(5);
+  expect(plan.applications).toEqual([expect.objectContaining({displayName:'同店申請人',status:'pending',version:1})]);
+  expect(plan.technicians).toEqual([expect.objectContaining({name:'原名冊技師'})]);
+  expect(plan.reviewServices).toEqual([expect.objectContaining({name:'可核准項目'})]);
+  const json=JSON.stringify(result);
+  for(const excluded of [applicant,bot,'外店申請人','舊登入來源','保留歷史已移除','不可選舊項目','envelope','proofRevision'])
+    expect(json).not.toContain(excluded);
+  expect((await h.call({...prior,surface:'frontdesk'})).status).toBe(403);
+  expect((await h.call({...prior,business:second.slug})).status).toBe(401);
+  expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_technician_review_read(text,text)','EXECUTE') as direct")).rows)
+    .toEqual([{direct:false}]);
+  await h.db.query("update platform_private.tenants set features=features||'{\"technician\":false}'::jsonb where id=$1",[first.id]);
+  expect((await h.call(prior)).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
+  await h.db.query("update platform_private.tenants set features=features-'technician' where id=$1",[first.id]);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await h.call(prior)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native technician roster unlink and removal honor original locks, replay and history',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  const tech=read('20261204161000_technician_line_portal.sql');
+  await h.db.exec(tech.slice(tech.indexOf('create table platform_private.technician_routes'),
+    tech.indexOf('alter table platform_private.technician_routes enable')));
+  const lifecycle=read('20261204200000_technician_roster_lifecycle.sql');
+  const start=lifecycle.indexOf('create function public.platform_technician_roster_lifecycle(');
+  const original=lifecycle.slice(start,lifecycle.indexOf('$fn$;',start)+5)
+    .replace(" perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));",
+      " perform platform_private.require_operator_action(p_actor,p_tenant_id,p_issued_at,'booking.roster');\n perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));");
+  await h.db.exec(original);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164330_root_native_technician_roster_lifecycle.sql']){
+    await h.db.exec(read(file));
+  }
+  const owner='U'+'2'.repeat(32),first=await h.approve(owner,'test-root-roster'),other=await h.approve(owner,'test-root-roster-second');
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`alter table ${schema}.booking_technicians add column if not exists removed_at timestamptz;
+   alter table ${schema}.booking_settings add column if not exists primary_technician_id uuid;
+   alter table ${schema}.bookings add column if not exists party_size int default 1,
+      add column if not exists start_at timestamp, add column if not exists end_at timestamp;
+   create table if not exists ${schema}.booking_participant_reservations
+      (booking_id uuid,technician_id uuid,is_active boolean,start_at timestamp,end_at timestamp);
+   alter table ${schema}.bookings add column if not exists technician_id uuid;`);
+  const row=(await h.db.query(`insert into ${schema}.booking_technicians(name,created_by,is_active)
+    values('待解除技師','fixture',false) returning id,to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as version`)).rows[0];
+  const app=(await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,status,technician_id,proof_channel_id,proof_revision)
+    values($1,'2010787602',$2,'已核准技師','approved',$3,'2010123456',2) returning id`,
+    [first.id,'U'+'5'.repeat(32),row.id])).rows[0];
+  await h.db.query(`insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time)
+    values($1,$2,'08:00','18:00')`,[first.id,row.id]);
+  await h.db.query(`insert into platform_private.technician_vacations(tenant_id,technician_id,start_date,end_date)
+    values($1,$2,'2099-12-01','2099-12-01')`,[first.id,row.id]);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,
+    handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload)=>h.call({action,business,surface,workbenchSession:exchanged.body.data.session,...payload});
+  const args={requestId:crypto.randomUUID(),technicianId:row.id,expectedApplicationId:app.id,expectedUpdatedAt:row.version};
+  const unlinked=await call('platform.technician.roster.unlink',args);
+  expect(unlinked.status,JSON.stringify(unlinked.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(unlinked.body.data).toMatchObject({unlinked:true,removed:false,technicianId:row.id});
+  expect(await call('platform.technician.roster.unlink',args)).toEqual(unlinked);
+  expect((await call('platform.technician.roster.unlink',{...args,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('platform.technician.roster.unlink',{...args,business:other.slug})).status).toBe(401);
+  expect((await call('platform.technician.roster.unlink',{...args,surface:'frontdesk'})).status).toBe(403);
+  const after=(await h.db.query(`select
+    (select technician_id from platform_private.technician_applications where id=$1) as link,
+    (select count(*)::int from platform_private.technician_schedules where tenant_id=$2) as schedules,
+    (select count(*)::int from platform_private.technician_vacations where tenant_id=$2) as leave,
+    (select status from platform_private.technician_applications where id=$1) as status`,[app.id,first.id])).rows;
+  expect(after).toEqual([{link:null,schedules:0,leave:0,status:'approved'}]);
+  const removal={requestId:crypto.randomUUID(),technicianId:row.id,expectedUpdatedAt:unlinked.body.data.updatedAt};
+  await h.db.query(`update ${schema}.booking_settings set primary_technician_id=$1 where id=1`,[row.id]);
+  expect((await call('platform.technician.roster.remove',removal)).body.error.code).toBe('BOOKING_PRIMARY_TECHNICIAN_DISABLED');
+  const alternative=(await h.db.query(`insert into ${schema}.booking_technicians(name,created_by,is_active)
+    values('替代主要技師','fixture',true) returning id,to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as version`)).rows[0];
+  const keepActive={requestId:crypto.randomUUID(),technicianId:alternative.id,expectedUpdatedAt:alternative.version};
+  expect((await call('platform.technician.roster.remove',keepActive)).body.error.code).toBe('TECHNICIAN_MUST_BE_DISABLED');
+  const resetPrimary=await h.db.query(`update ${schema}.booking_settings set primary_technician_id=$2 where primary_technician_id=$1 returning primary_technician_id`,[row.id,alternative.id]);
+  expect(resetPrimary.rows).toEqual([{primary_technician_id:alternative.id}]);
+  const removed=await call('platform.technician.roster.remove',removal);
+  expect(removed.status,JSON.stringify(removed.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(removed.body.data).toMatchObject({removed:true,technicianId:row.id});
+  expect((await h.db.query(`select removed_at is not null as removed from ${schema}.booking_technicians where id=$1`,[row.id])).rows)
+    .toEqual([{removed:true}]);
+  expect((await h.db.query(`select action,actor from platform_private.audit_events where tenant_id=$1
+   and action in ('TECHNICIAN_ROSTER_UNLINKED','TECHNICIAN_ROSTER_REMOVED') order by action`,[first.id])).rows)
+    .toEqual([{action:'TECHNICIAN_ROSTER_REMOVED',actor:h.root},{action:'TECHNICIAN_ROSTER_UNLINKED',actor:h.root}]);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('platform.technician.roster.remove',removal)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native technician review saves proofs, creates and reassigns roster atomically',async()=>{
+ const {shared,key}=require('../integration/platform-fixture.cjs');
+ const token='fixture-tech-review-token-only-1234567',sent=[];
+ const h=await businessFixture({
+  renderTechnicianReviewNotice:text=>({type:'text',text}),
+  lineProvider:async(url,options)=>{
+   expect(url).toBe('https://api.line.me/v2/bot/message/push');
+   expect(options.headers.Authorization).toBe('Bearer '+token);
+   sent.push({payload:JSON.parse(options.body),eventId:options.headers['X-Line-Retry-Key']});
+   return Response.json({accepted:true});
+  },
+ });
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  const tech=read('20261204161000_technician_line_portal.sql');
+  await h.db.exec(tech.slice(tech.indexOf('create table platform_private.technician_routes'),
+    tech.indexOf('alter table platform_private.technician_routes enable')));
+  const credential=tech.indexOf('create function public.platform_technician_credentials(');
+  await h.db.exec(tech.slice(credential,tech.indexOf('$fn$;',credential)+5));
+  const active=read('20261204201000_merchant_technician_feature_grant.sql');
+  const authority=active.indexOf('create or replace function platform_private.technician_tenant(');
+  await h.db.exec(active.slice(authority,active.indexOf('$fn$;',authority)+5));
+  await h.db.exec('grant select on platform_private.technician_routes to service_role');
+  const begin=active.indexOf('create or replace function public.platform_technician_admin(');
+  await h.db.exec(active.slice(begin,active.indexOf('$fn$;',begin)+5));
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164340_root_native_technician_review_write.sql','20261205164380_root_native_roster_profile.sql']){
+    await h.db.exec(read(file));
+  }
+  const first=await h.approve('U'+'2'.repeat(32),'test-root-real-tech-review');
+  const other=await h.approve('U'+'2'.repeat(32),'test-root-other-tech-review');
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`alter table ${schema}.booking_technicians add column if not exists removed_at timestamptz,
+      add column if not exists gender text default 'unspecified', add column if not exists allowed_service_ids uuid[];
+   alter table ${schema}.booking_settings add column if not exists primary_technician_id uuid;
+   alter table ${schema}.bookings add column if not exists party_size int default 1,
+      add column if not exists start_at timestamp, add column if not exists end_at timestamp;
+   create table if not exists ${schema}.booking_participant_reservations
+      (booking_id uuid,technician_id uuid,is_active boolean,start_at timestamp,end_at timestamp);
+   alter table ${schema}.booking_services add column if not exists deleted_at timestamptz;
+   insert into ${schema}.booking_service_types(name) values('配對測試項目');`);
+  const service=(await h.db.query(`insert into ${schema}.booking_services(title,duration_minutes,price_amount,
+    counts_toward_membership,is_active,created_by,service_type)
+    values('技師審核測試項目',60,900,true,true,'fixture','配對測試項目') returning id`)).rows[0].id;
+  const {sealCredentials}=await shared('platform-crypto.mjs'),{technicianCredentialScope}=await shared('technician-handler.mjs');
+  const envelope=await sealCredentials(technicianCredentialScope(first.id),{channelAccessToken:token},key);
+  await h.db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
+    values($1,'2010123456',$3,$2,'{"enabled":true,"revision":5,"loginChannelId":"2010787602",
+    "messagingChannelId":"2010123456","identityRevision":5}')`,[first.id,'U'+'3'.repeat(32),envelope]);
+  const app=async(number,tenant=first.id,proof=5)=>(await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision)
+    values($1,'2010787602',$2,'核准測試','2010123456',$3) returning id`,[tenant,'U'+number.repeat(32),proof])).rows[0].id;
+  const primary=await app('6'),next=await app('7'),stale=await app('8',first.id,4),outside=await app('9',other.id);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const args={business,surface,workbenchSession:exchanged.body.data.session};
+  const call=(action,payload={})=>h.call({...args,action,...payload});
+  const editor={name:'原審核技師',gender:'female',sortOrder:1,allowedServiceIds:[service]};
+  const approval={applicationId:primary,status:'approved',expectedVersion:1,requestId:crypto.randomUUID(),roster:editor};
+  const fail=await call('platform.technician.review',{...approval,roster:{...editor,allowedServiceIds:[crypto.randomUUID()]}});
+  expect(fail.body.error.code).toBe('INVALID_TECHNICIAN_SERVICES');
+  expect((await h.db.query('select status,version from platform_private.technician_applications where id=$1',[primary])).rows)
+    .toEqual([{status:'pending',version:1}]);
+  expect((await call('platform.technician.review',{...approval,applicationId:stale})).status).toBe(409);
+  expect((await call('platform.technician.review',{...approval,applicationId:outside})).status).toBe(404);
+  const saved=await call('platform.technician.review',approval);
+  expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  const technicianId=saved.body.data.createdTechnicianId;
+  expect(technicianId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(saved.body.data).not.toHaveProperty('notification');
+  expect(saved.body.data.notificationStatus,h.rpc.lastError?.message||'').toBe('accepted');
+  expect(JSON.stringify(saved)).not.toMatch(new RegExp(token+'|U'+'6'.repeat(32)));
+  expect(sent).toEqual([{payload:expect.objectContaining({to:'U'+'6'.repeat(32)}),eventId:expect.stringMatching(/^[0-9a-f-]{36}$/)}]);
+  expect((await call('platform.technician.review',approval)).body.data.createdTechnicianId).toBe(technicianId);
+  expect(sent).toHaveLength(1);
+  const original=(await h.db.query(`select to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as version
+    from ${schema}.booking_technicians where id=$1`,[technicianId])).rows[0].version;
+  const linked=await call('platform.technician.review',{applicationId:next,status:'approved',expectedVersion:1});
+  expect(linked.status).toBe(200);
+  expect(linked.body.data.notificationStatus).toBe('accepted');
+  expect(sent.map(row=>row.payload.to)).toEqual(['U'+'6'.repeat(32),'U'+'7'.repeat(32)]);
+  const update={technicianId,expectedUpdatedAt:original,applicantId:next,requestId:crypto.randomUUID(),
+    ...editor,name:'重新分配技師',isActive:true};
+  const updated=await call('platform.technician.roster.update',update);
+  expect(updated.status,JSON.stringify(updated.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(updated.body.data.technician.name).toBe('重新分配技師');
+  expect(await call('platform.technician.roster.update',update)).toEqual(updated);
+  expect((await call('platform.technician.roster.update',{...update,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('platform.technician.roster.create',{...editor,applicantId:next,isActive:true,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await h.db.query('select id,technician_id,reviewed_by from platform_private.technician_applications where id in ($1,$2)',[primary,next])).rows)
+   .toEqual(expect.arrayContaining([{id:primary,technician_id:null,reviewed_by:h.root},{id:next,technician_id:technicianId,reviewed_by:h.root}]));
+  const manual={technicianId,expectedUpdatedAt:updated.body.data.technician.updatedAt,
+    ...editor,name:'保留分配改名',isActive:true,requestId:crypto.randomUUID()};
+  const profile=await call('admin.booking.resources.technician.save',manual);
+  expect(profile.status,JSON.stringify(profile.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(profile.body.data.technician).toMatchObject({technicianId,name:manual.name,isActive:true});
+  expect((await call('admin.booking.resources.technician.save',{...manual,requestId:crypto.randomUUID()})).status).toBe(409);
+  const disabled=await call('admin.booking.resources.technician.save',{technicianId,
+    expectedUpdatedAt:profile.body.data.technician.updatedAt,isActive:false,lifecycleOnly:true});
+  expect(disabled.status).toBe(200);
+  expect(disabled.body.data.technician).toMatchObject({technicianId,name:manual.name,isActive:false,allowedServiceIds:[service]});
+  expect((await h.db.query('select technician_id from platform_private.technician_applications where id=$1',[next])).rows)
+    .toEqual([{technician_id:technicianId}]);
+  expect((await call('platform.technician.review',{...approval,business:other.slug})).status).toBe(401);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('platform.technician.review',approval)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('platform merchant card and both original settings pages use separate native handoffs',async({page})=>{
+ const business='original-merchant-links',adminToken='d'.repeat(64),deskToken='f'.repeat(64),login='fixture-platform-login';
+ const org={id:'11111111-1111-4111-8111-111111111111',slug:business,name:'原商家入口測試',
+  ownerLineUserId:'U'+'2'.repeat(32),features:{membership:true,booking:true,technician:true,frontdesk:true},
+  status:'active',expired:false,onboarding:{adminReady:true}};
+ const opened=[],exchanged=[];
+ let siteTitle='原本的頁面抬頭',siteVersion=1,lineLiff='2010777777-originalMember',preset=null;
+ await page.setViewportSize({width:390,height:860});
+ await page.route(/\/(?:config\/)?config\.json(?:\?|$)/,r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+  platformLiffId:'2012065297-root',merchantApprovalVersion:2,
+ }}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:async()=>{if(location.pathname!=="/platform/")throw Error("unexpected merchant LINE");},'+
+  'isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'+JSON.stringify(login)+'};'
+ }));
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'text/javascript',body:''}));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();
+  const respond=(status,json)=>r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json});
+  const ok=data=>respond(200,{ok:true,data});
+  if(b.action==='platform.bootstrap')return ok({
+   tenants:[org],applications:[],features:{membership:'會員卡',booking:'預約',technician:'技師',frontdesk:'櫃檯設定'},
+   profile:{displayName:'測試總管理員'},canManageSharedFrontdesk:true,
+  });
+  if(b.action==='platform.qualification.list')return ok({qualifications:[]});
+  if(b.action==='platform.root.merchant-workbench.open'){
+   expect(b).toMatchObject({business,idToken:login});
+   expect(['admin','frontdesk']).toContain(b.surface);opened.push(b.surface);
+   return ok({business,surface:b.surface,handoff:(b.surface==='admin'?'a':'c').repeat(64),expiresAt:new Date(Date.now()+60000).toISOString()});
+  }
+  if(b.action==='platform.root.merchant-workbench.exchange'){
+   expect(b).toMatchObject({business,handoff:(b.surface==='admin'?'a':'c').repeat(64)});
+   expect(b).not.toHaveProperty('idToken');exchanged.push(b.surface);
+   return ok({business,surface:b.surface,session:b.surface==='admin'?adminToken:deskToken,
+    sessionExpiresAt:new Date(Date.now()+120000).toISOString()});
+  }
+  if(b.action==='platform.business.public')return ok({business,name:org.name,features:org.features});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.workbenchSession){
+   expect(b).toMatchObject({business,workbenchSession:b.surface==='admin'?adminToken:deskToken});
+   expect(b).not.toHaveProperty('idToken');
+   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:business,name:org.name},
+    features:org.features,profile:{displayName:'測試總管理員'},role:'總管理員',memberPage:{page:1,pageSize:100,total:0,totalPages:1},
+    entitlements:{},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+   if(b.action==='admin.grant-message-presets.list')return ok({messagePresets:preset?[preset]:[]});
+   if(b.action==='admin.grant-message-presets.save'){
+    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    preset={...b.messagePreset,presetId:'FIXTURE-GRANT',updatedAt:'2026-12-07T10:03:00Z'};
+    return ok({messagePresets:[preset],messagePreset:preset});
+   }
+   if(b.action==='platform.client-display.get'||b.action==='platform.title.save'){
+    if(b.action==='platform.title.save'){
+     expect(b.expectedVersion).toBe(siteVersion);expect(b.surface).toBe('admin');
+     siteVersion++;siteTitle=b.title;
+    }
+    return ok({authorization:'platform-root',permissions:{clientPageTitle:true},
+     tenant:{...org,siteTitle,version:siteVersion,clientVersionVisibility:{}}});
+   }
+   if(b.action==='platform.native-line.get'||b.action==='platform.line.save'){
+    if(b.action==='platform.line.save'){
+     expect(b.expectedVersion).toBe(siteVersion);expect(b.feature).toBe('membership');
+     siteVersion++;lineLiff=b.line.memberLiffId;
+    }
+    return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
+     tenant:{...org,version:siteVersion,line:{},moduleLine:{membership:{line:{memberChannelId:'2010777777',memberLiffId:lineLiff}}}}});
+   }
+   if(b.action==='platform.frontdesk.access')return ok({authorization:'platform-root',tenant:org});
+   if(b.action==='platform.frontdesk.get')return ok({version:1,frontdesk:{pageTitle:'原櫃檯設定'},notificationSource:{mode:'custom'},staff:[]});
+   if(b.action==='platform.frontdesk.shared-ops.get')return ok({enabled:false});
+   if(b.action==='platform.frontdesk.shared-ops.source.get')return ok({version:1,canManage:true});
+  }
+  return ok({});
+ });
+ await page.goto(base+'/platform/');
+ const card=page.locator('.tenant-card').filter({hasText:org.name});
+ await expect(card).toBeVisible();
+ await card.getByRole('link',{name:'管理商家',exact:true}).click();
+ await expect(page).toHaveURL(new RegExp('/admin/\\?business='+business+'&platformWorkbench=1$'));
+ await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
+ await expect(page.locator('#roleLabel')).toHaveText('總管理員');
+ await page.getByRole('button',{name:'管理發放預設訊息'}).click();
+ await page.locator('#messagePresetTitle').fill('原版預設訊息表單');
+ await page.locator('#messagePresetBody').fill('驗證預設訊息，可保存不發送。');
+ await page.locator('#saveMessagePresetButton').click();
+ await expect.poll(()=>preset?.title).toBe('原版預設訊息表單');
+ await page.locator('#closeMessagePresetModal').click();
+ await page.locator('#clientPageTitleTab').click();
+ const title=page.locator('#clientPageTitleInput');
+ await expect(title).toHaveValue('原本的頁面抬頭');
+ await title.fill('從原工作台更新抬頭');
+ await page.getByRole('button',{name:'儲存網頁抬頭'}).click();
+ await expect(page.locator('#clientPageTitleStatus')).toContainText('已儲存');
+ await page.reload();
+ await page.locator('#clientPageTitleTab').click();
+ await expect(title).toHaveValue('從原工作台更新抬頭');
+ await page.locator('#lineSettingsTab').click();
+ const memberLine=page.locator('#businessLine-membership');
+ await expect(memberLine.locator('[name="memberLiffId"]')).toHaveValue('2010777777-originalMember');
+ await expect(page.getByRole('button',{name:'傳送測試給我'})).toHaveCount(0);
+ await memberLine.locator('[name="memberLiffId"]').fill('2010777777-editedMember');
+ await memberLine.getByRole('button',{name:'儲存會員卡入口設定'}).click();
+ await expect.poll(()=>lineLiff).toBe('2010777777-editedMember');
+ await page.reload();
+ await page.locator('#lineSettingsTab').click();
+ await expect(memberLine.locator('[name="memberLiffId"]')).toHaveValue('2010777777-editedMember');
+ await page.locator('#businessWorkspaceStatus').getByRole('link',{name:'櫃檯設定',exact:true}).click();
+ await expect(page).toHaveURL(new RegExp('/admin/frontdesk-settings/\\?business='+business+'&platformWorkbench=1$'));
+ await expect(page.getByLabel('櫃檯頁面抬頭')).toHaveValue('原櫃檯設定');
+ await page.locator('#frontdeskManageBusiness').click();
+ await expect(page).toHaveURL(new RegExp('/admin/\\?business='+business+'&platformWorkbench=1$'));
+ await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
+ expect(opened).toEqual(['admin','frontdesk','admin']);
+ expect(exchanged).toEqual(opened);
+ await page.goto(base+'/platform/');
+ await card.getByRole('link',{name:'櫃檯設定',exact:true}).click();
+ await expect(page.getByLabel('櫃檯頁面抬頭')).toHaveValue('原櫃檯設定');
+ expect(opened).toEqual(['admin','frontdesk','admin','frontdesk']);
+ expect(exchanged).toEqual(opened);
+});
+
+test('native display title settings use the original versioned form contract for the selected merchant',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164350_root_native_client_display.sql']){
+   await h.db.exec(read(file));
+  }
+  const first=await h.approve('U'+'2'.repeat(32),'test-root-original-display');
+  const other=await h.approve('U'+'2'.repeat(32),'test-root-other-display');
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({business,surface,workbenchSession:exchanged.body.data.session,action,...payload});
+  const readback=await call('platform.client-display.get');
+  expect(readback.status,JSON.stringify(readback.body)).toBe(200);
+  expect(readback.body.data).toMatchObject({authorization:'platform-root',permissions:{clientPageTitle:true},tenant:{slug:business,siteTitle:null,status:'active',expired:false}});
+  const data={expectedVersion:readback.body.data.tenant.version,requestId:crypto.randomUUID(),title:'原工作台的網頁抬頭',
+    versionVisibility:{booking:false}};
+  expect((await call('platform.title.save',{...data,business:other.slug})).status).toBe(401);
+  expect((await call('platform.title.save',{...data,surface:'frontdesk'})).status).toBe(403);
+  expect((await call('platform.title.save',{...data,versionVisibility:{unknown:true}})).status).toBe(400);
+  const saved=await call('platform.title.save',data);
+  expect(saved.status,JSON.stringify(saved.body)).toBe(200);
+  expect(saved.body.data.tenant).toMatchObject({slug:business,version:data.expectedVersion+1,siteTitle:data.title,
+    clientVersionVisibility:{booking:false}});
+  expect((await call('platform.title.save',data)).body.data).toEqual(saved.body.data);
+  expect((await call('platform.title.save',{...data,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('platform.client-display.get')).body.data).toEqual({...saved.body.data,permissions:{clientPageTitle:true}});
+  expect((await h.db.query(`select actor,tenant_id from platform_private.audit_events where action='ROOT_MERCHANT_SITE_TITLE_UPDATED'`)).rows)
+    .toEqual([{actor:h.root,tenant_id:first.id}]);
+  expect((await h.db.query('select site_title from platform_private.tenants where id=$1',[other.id])).rows).toEqual([{site_title:null}]);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('platform.title.save',data)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native LINE tab configures only the selected merchant module and notification purpose',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164360_root_native_module_line.sql']){
+   await h.db.exec(read(file));
+  }
+  const first=await h.approve('U'+'2'.repeat(32),'test-root-original-line');
+  const other=await h.approve('U'+'2'.repeat(32),'test-root-other-line');
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({business,surface,workbenchSession:exchanged.body.data.session,action,...payload});
+  const list=await call('platform.native-line.get');
+  expect(list.status,JSON.stringify(list.body)).toBe(200);
+  expect(list.body.data).toMatchObject({authorization:'platform-root',permissions:{memberLineSettings:true},tenant:{slug:business,status:'active'}});
+  const data={feature:'membership',expectedVersion:list.body.data.tenant.version,requestId:crypto.randomUUID(),
+    line:{memberChannelId:'2010777777',memberLiffId:'2010777777-testMember',adminChannelId:'2010000000',adminLiffId:'2010000000-notAllowed'}};
+  expect((await call('platform.line.save',{...data,business:other.slug})).status).toBe(401);
+  expect((await call('platform.line.save',{...data,surface:'frontdesk'})).status).toBe(403);
+  expect((await call('platform.line.save',{...data,line:{...data.line,memberLiffId:'2010999999-bad'}})).status).toBe(400);
+  const saved=await call('platform.line.save',data);
+  expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(saved.body.data.tenant.moduleLine.membership.line.memberLiffId).toBe(data.line.memberLiffId);
+  expect(JSON.stringify(saved.body.data)).not.toContain(data.line.adminLiffId);
+  expect((await call('platform.line.save',data)).body.data.tenant).toEqual(saved.body.data.tenant);
+  const token='mock-line-token-only-1234567890';
+  const notice={feature:'membership',purpose:'member',mode:'custom',messagingChannelId:'2010123456',channelAccessToken:token,
+    expectedVersion:saved.body.data.tenant.version,requestId:crypto.randomUUID()};
+  expect((await call('platform.notifications.save',{...notice,purpose:'admin'})).status).toBe(400);
+  const delivered=await call('platform.notifications.save',notice);
+  expect(delivered.status,JSON.stringify(delivered.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(delivered.body.data.tenant.moduleLine.membership.notifications.member).toMatchObject({mode:'custom',channelId:notice.messagingChannelId});
+  expect(JSON.stringify(delivered.body.data)).not.toContain(token);
+  expect((await call('platform.native-line.get')).body.data.tenant).toEqual(delivered.body.data.tenant);
+  expect((await h.db.query('select module_line from platform_private.tenants where id=$1',[other.id])).rows).toEqual([{module_line:{}}]);
+  await h.db.query("update platform_private.tenants set features=features||'{\"membership\":false}'::jsonb where id=$1",[first.id]);
+  expect((await call('platform.line.save',data)).status).toBe(403);
+  expect((await call('platform.native-line.get')).body.data.tenant.moduleLine).not.toHaveProperty('membership');
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('platform.native-line.get')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native ticket limit and visibility settings preserve the three original versioned controls',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164370_root_native_ticket_rules.sql']){
+    await h.db.exec(read(file));
+  }
+  const first=await h.approve('U'+'2'.repeat(32),'native-ticket-controls');
+  const outsider=await h.approve('U'+'2'.repeat(32),'native-ticket-second');
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`alter table ${schema}.event_ticket_settings add column if not exists visibility_policy text not null default 'eligible_only'`);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({business,surface,workbenchSession:exchanged.body.data.session,action,...payload});
+  for(const [action,key,value] of [
+   ['admin.pointcard.settings','maxTicketsPerRedemption',4],
+   ['admin.event-ticket.settings','maxTicketsPerDay',5],
+   ['admin.ticket-visibility','visibilityPolicy','higher_preview'],
+  ]){
+   const before=await call(action+'.get');
+   expect(before.status,JSON.stringify(before.body)+' '+(h.rpc.lastError?.message||'')+' '+(h.rpc.lastError?.where||'')).toBe(200);
+   const payload={expectedUpdatedAt:before.body.data.updatedAt,[key]:value};
+   expect((await call(action+'.save',{...payload,business:outsider.slug})).status).toBe(401);
+   expect((await call(action+'.save',{...payload,surface:'frontdesk'})).status).toBe(403);
+   const saved=await call(action+'.save',payload);
+   expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.message||'')+' '+(h.rpc.lastError?.where||'')).toBe(200);
+   expect(saved.body.data[key]).toBe(value);
+   expect((await call(action+'.get')).body.data).toEqual(saved.body.data);
+   expect((await call(action+'.save',payload)).status).toBe(409);
+  }
+  expect((await h.db.query(`select scope from ${schema}.realtime_events where event_type='admin.ticket-visibility.save'`)).rows)
+    .toEqual([{scope:'all'}]);
+  expect((await h.db.query(`select actor from platform_private.audit_events where tenant_id=$1 and action='ROOT_MERCHANT_TICKET_RULE_UPDATED'`,[first.id])).rows)
+    .toEqual(Array.from({length:3},()=>({actor:h.root})));
+  await h.db.query("update platform_private.tenants set features=features||'{\"events\":false}'::jsonb where id=$1",[first.id]);
+  expect((await call('admin.event-ticket.settings.get')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native member grant presets can be edited without enabling member or sending actions',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164390_root_native_grant_presets.sql'])await h.db.exec(read(file));
+  const first=await h.approve('U'+'2'.repeat(32),'native-grant-preset-a');
+  const other=await h.approve('U'+'2'.repeat(32),'native-grant-preset-b');
+  for(const org of [first,other]){
+   const schema='business_'+org.id.replaceAll('-','');
+   await h.db.exec(`create table if not exists ${schema}.grant_message_presets (
+    id uuid primary key default gen_random_uuid(),preset_id text unique not null,title text not null,message text not null,
+    status text not null,sort_order integer not null,created_by text not null,updated_by text not null,updated_at timestamptz not null default now())`);
+  }
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({business,surface,workbenchSession:exchanged.body.data.session,action,...payload});
+  const before=await call('admin.grant-message-presets.list');
+  expect(before.status).toBe(200);
+  expect(before.body.data.messagePresets).toEqual([]);
+  const messagePreset={title:'原本的發放訊息',message:'僅測試儲存設定\n沒有發送通知',status:'active',sortOrder:0};
+  const change={messagePreset,requestId:crypto.randomUUID()};
+  expect((await call('admin.grant-message-presets.save',{...change,business:other.slug})).status).toBe(401);
+  const saved=await call('admin.grant-message-presets.save',change);
+  expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.message||'' )).toBe(200);
+  const row=saved.body.data.messagePreset;
+  expect(row).toMatchObject(messagePreset);
+  expect((await call('admin.grant-message-presets.save',change)).body.data).toEqual(saved.body.data);
+  expect((await call('admin.grant-message-presets.list')).body.data.messagePresets).toEqual([row]);
+  const archive={messagePreset:{...messagePreset,presetId:row.presetId,status:'archived'},
+    expectedUpdatedAt:row.updatedAt,requestId:crypto.randomUUID()};
+  expect((await call('admin.grant-message-presets.save',archive)).body.data.messagePreset.status).toBe('archived');
+  expect((await call('admin.members.list')).status).toBe(403);
+  expect((await call('admin.points.grant',change)).status).toBe(403);
+  expect((await h.db.query('select actor from platform_private.audit_events where tenant_id=$1 and action=$2',
+    [first.id,'ROOT_MERCHANT_GRANT_MESSAGE_PRESET_SAVED'])).rows).toEqual([{actor:h.root},{actor:h.root}]);
+ }finally{await h.db.close();}
+});

@@ -749,11 +749,12 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   await desk('get',{},args(staff,b));
   const price=migrationPrice=>sql(migrationPrice).match(/create or replace function platform_private\.booking_price_authority_lock\(\)[\s\S]*?end \$locks\$;/i)[0];
   await h.db.exec(price('20261105044538_booking_item_price_publishing.sql'));
-  await apply(['20261205164000_root_merchant_settings_authority.sql','20261205164020_root_merchant_frontdesk_line.sql',
-   '20261205164030_root_merchant_technician_line.sql']);
+  await apply(['20261205163260_root_merchant_entry_read_only.sql','20261205164000_root_merchant_settings_authority.sql','20261205164020_root_merchant_frontdesk_line.sql',
+   '20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
+   '20261205164220_root_native_workbench_handoff.sql','20261205164230_root_native_frontdesk_workspace.sql']);
   const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
   let checks=0;
-  const verifiedIdentity=async code=>({lineUserId:code==='root'?h.root:ownerB,issuedAtMs:Date.now()});
+  const verifiedIdentity=async code=>({lineUserId:code==='root'?h.root:ownerB,issuedAtMs:Date.now(),expiresAtMs:Date.now()+300000});
   const rootHandler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
    verifyIdentity:verifiedIdentity,verifyApplicantIdentity:verifiedIdentity,fetchImpl:async(url,params)=>{
     checks++;
@@ -808,6 +809,46 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   assert.equal(borrowed.data.notificationSource.mode,'borrowed');
   assert.equal(borrowed.data.notificationSource.borrowedSourceTenantId,a.id);
   assert.equal(checkedNoStaff(borrowed.data),true);
+  const scoped={surface:'frontdesk'};
+  const opened=await rootCall('platform.root.merchant-workbench.open',scoped);
+  assert.equal(opened.status,200,JSON.stringify(opened)+' '+h.rpc.lastError?.message);
+  const openedSession=await rootCall('platform.root.merchant-workbench.exchange',{...scoped,handoff:opened.data.handoff});
+  assert.equal(openedSession.status,200,JSON.stringify(openedSession)+' '+h.rpc.lastError?.message);
+  const native=(action,input={})=>rootCall('platform.frontdesk.'+action,{...scoped,workbenchSession:openedSession.data.session,...input});
+  const nativeSettings=await native('get');
+  assert.equal(nativeSettings.status,200,JSON.stringify(nativeSettings)+' '+h.rpc.lastError?.message);
+  assert.equal(nativeSettings.data.notificationSource.mode,'borrowed');
+  assert.ok(Array.isArray(nativeSettings.data.staff));
+  assert.doesNotMatch(JSON.stringify(nativeSettings),/envelope|channelAccessToken|lineUserId/);
+  const prefs={requestId:crypto.randomUUID(),expectedVersion:nativeSettings.data.version,
+   preferences:{pageTitle:'原生櫃檯測試'}};
+  assert.equal((await native('preferences.save',{...prefs,business:a.slug})).status,401);
+  const nativeSaved=await native('preferences.save',prefs);
+  assert.equal(nativeSaved.status,200,JSON.stringify(nativeSaved)+' '+h.rpc.lastError?.message);
+  assert.equal(nativeSaved.data.frontdesk.pageTitle,prefs.preferences.pageTitle);
+  assert.equal((await native('get')).data.frontdesk.pageTitle,prefs.preferences.pageTitle);
+  assert.equal((await native('preferences.save',{...prefs,requestId:crypto.randomUUID()})).status,409);
+  const audit=(await h.db.query("select actor from platform_private.audit_events where tenant_id=$1 and action='FRONTDESK_PREFERENCES_SAVE' order by created_at desc limit 1",[b.id])).rows[0];
+  assert.equal(audit?.actor,h.root);
+  const sourceView=await native('shared-ops.source.get');
+  assert.equal(sourceView.status,200,JSON.stringify(sourceView)+' '+h.rpc.lastError?.message);
+  assert.equal(sourceView.data.version,5);
+  assert.equal(sourceView.data.canManage,true);
+  assert.equal((await native('shared-ops.save',{enabled:true})).status,200);
+  assert.equal((await native('shared-ops.get')).data.enabled,true);
+  const shares=await native('notification-share.save',{recipientSlug:a.slug,active:true,requestId:crypto.randomUUID()});
+  assert.equal(shares.status,409,'a borrower cannot reshare the source merchant token');
+  const fromSource=await rootCall('platform.root.merchant-workbench.open',{...scoped,business:a.slug});
+  assert.equal(fromSource.status,200);
+  const sourceSession=await rootCall('platform.root.merchant-workbench.exchange',{...scoped,business:a.slug,handoff:fromSource.data.handoff});
+  assert.equal(sourceSession.status,200);
+  const revokeShare=await native('notification-share.save',{business:a.slug,workbenchSession:sourceSession.data.session,
+   recipientSlug:b.slug,active:false,requestId:crypto.randomUUID()});
+  assert.equal(revokeShare.status,200,JSON.stringify(revokeShare)+' '+h.rpc.lastError?.message);
+  assert.equal(revokeShare.data.shareChange.active,false);
+  assert.equal((await native('get')).data.notificationSource.enabled,false);
+  assert.equal((await native('staff.delete',{staffId:crypto.randomUUID(),expectedVersion:1,requestId:crypto.randomUUID()})).status,404);
+  assert.equal((await native('history.list',{status:'confirmed'})).status,403);
   const techRead='platform.root.merchant-entry.technician-line.get',techWrite='platform.root.merchant-entry.technician-line.save';
   const techBefore=await rootCall(techRead);
   assert.equal(techBefore.status,200,JSON.stringify(techBefore)+' '+h.rpc.lastError?.message);

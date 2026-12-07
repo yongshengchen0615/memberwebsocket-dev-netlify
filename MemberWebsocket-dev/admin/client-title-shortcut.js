@@ -56,6 +56,11 @@
     preview();
   }
   async function request(action, payload, scope) {
+    const native=window.NativeAdminWorkbench;
+    if(native){
+      if(native.getSession()?.config?.business!==scope)throw Object.assign(new Error('商家工作台登入已失效。'),{status:401});
+      return native.request(action==='platform.settings.access'?'platform.client-display.get':action,payload);
+    }
     const url = new URL(config.supabaseFunctionUrl);
     url.pathname = url.pathname.replace(/\/api\/?$/, '/platform-api');
     if (!url.pathname.endsWith('/platform-api') || url.protocol !== 'https:')
@@ -130,7 +135,8 @@
   function sync(nextConfig, idToken) {
     clear();
     const scope = typeof nextConfig?.business === 'string' ? nextConfig.business : '';
-    if (nextConfig?.productizedAdmin !== true || !validBusiness(scope) ||
+    const nativeScope=window.NativeAdminWorkbench?.getSession?.()?.config?.business;
+    if ((nextConfig?.productizedAdmin !== true && nativeScope!==scope) || !validBusiness(scope) ||
         typeof idToken !== 'string' || !idToken) return;
     config = nextConfig; token = idToken;
     const epoch = generation;

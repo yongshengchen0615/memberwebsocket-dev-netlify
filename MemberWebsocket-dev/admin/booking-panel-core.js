@@ -84,15 +84,15 @@
     panel.setAttribute('aria-labelledby', 'bookingTab');
     panel.innerHTML = `
       <div class="panel-heading booking-admin-heading">
-        <div><p class="kicker">Booking operations</p><h2>預約管理</h2><p>管理用戶預約、預約共用設定、訊息設定與爽約限制。</p></div>
+        <div><p class="kicker">Booking operations</p><h2>預約管理</h2><p>${window.NativeAdminWorkbench ? '設定此商家的預約規則、通知文字及爽約限制。' : '管理用戶預約、預約共用設定、訊息設定與爽約限制。'}</p></div>
         <div class="heading-actions"><span id="bookingAdminSyncStatus" class="sync-status">尚未同步</span></div>
       </div>
 
       <section class="booking-admin-stats" aria-label="預約概況">
         <div><span>預約項目</span><strong id="bookingAdminServiceCount">0</strong><small>目前可管理項目</small></div>
-        <div><span>一般待確認</span><strong id="bookingAdminPendingCount">0</strong><small>會員正常預約流程</small></div>
-        <div id="bookingAdminAccessibleStat"><span>快照待審核</span><strong id="bookingAdminAccessiblePendingCount">0</strong><small>收據補登審核</small></div>
-        <div><span>已確認</span><strong id="bookingAdminConfirmedCount">0</strong><small>已確認的一般預約</small></div>
+        <div data-booking-customer-count><span>一般待確認</span><strong id="bookingAdminPendingCount">0</strong><small>會員正常預約流程</small></div>
+        <div id="bookingAdminAccessibleStat" data-booking-customer-count><span>快照待審核</span><strong id="bookingAdminAccessiblePendingCount">0</strong><small>收據補登審核</small></div>
+        <div data-booking-customer-count><span>已確認</span><strong id="bookingAdminConfirmedCount">0</strong><small>已確認的一般預約</small></div>
       </section>
 
       <section id="bookingOverviewCalendarWorkspace" class="admin-calendar" aria-labelledby="bookingOverviewCalendarMonthTitle">
@@ -525,7 +525,7 @@
     for (const id of ['bookingAdminSnapshotSettings','bookingAdminAccessibleStat','bookingAdminAccessibleMode','bookingAdminSnapshotModeHint']) {
       const node=document.getElementById(id);
       if (!node) continue;
-      node.hidden=!allowed;
+      node.hidden=!allowed || Boolean(window.NativeAdminWorkbench && node.hasAttribute('data-booking-customer-count'));
       node.classList.toggle('hidden',!allowed);
     }
     if (els.bookingAdminAccessibleMode) els.bookingAdminAccessibleMode.disabled=!allowed;
@@ -584,8 +584,15 @@
   }
 
   function setSubtab(subtab) {
+    const native = Boolean(window.NativeAdminWorkbench);
+    if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]'))row.hidden=true;
     const allowed = ['settings', 'messages', 'risk', 'queue'];
-    state.subtab = allowed.includes(subtab) ? subtab : 'queue';
+    state.subtab = allowed.includes(subtab) && !(native && subtab === 'queue') ? subtab : native ? 'settings' : 'queue';
+    if (native && els.bookingAdminQueueSubtab) {
+      els.bookingAdminQueueSubtab.hidden = true;
+      els.bookingAdminQueueSubtab.disabled = true;
+      els.bookingAdminQueueSubtab.classList.add('hidden');
+    }
     const tabs = {
       settings: [els.bookingAdminSettingsSubtab, els.bookingAdminSettingsPanel],
       messages: [els.bookingAdminMessagesSubtab, els.bookingAdminMessagesPanel],
@@ -718,6 +725,7 @@
   }
 
   function startBookingBadgeSync() {
+    if (window.NativeAdminWorkbench) return Promise.resolve(false);
     if (window.BusinessWorkspace?.allows('booking') === false || isBackgroundE2ERunner()) return Promise.resolve(false);
     if (state.badgeStartPromise) return state.badgeStartPromise;
     state.badgeStartPromise = (async () => {
@@ -737,10 +745,15 @@
 
   async function requestFunction(name, action, payload = {}, write = false, expectedScope) {
     const { config, idToken } = await context();
-    if (expectedScope && (window.BusinessContext?.generation !== expectedScope.generation ||
+    if (expectedScope && (window.NativeAdminWorkbench || window.BusinessContext?.generation !== expectedScope.generation ||
       config.business !== expectedScope.business || idToken !== expectedScope.idToken ||
       window.BusinessWorkspace?.allows('booking') === false)) {
       throw clientError('BUSINESS_FORBIDDEN', '登入商家或預約權限已變更，請重新讀取。');
+    }
+    if (window.NativeAdminWorkbench) {
+      const prepared = config.pricePublishing === true
+        ? window.BookingPricePublishing.payload(config, payload, state.catalog.services) : payload;
+      return window.NativeAdminWorkbench.request(action, prepared);
     }
     const endpoint = `${String(config.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/${name}`;
     const controller = new AbortController();
@@ -890,7 +903,9 @@
     setSyncStatus('同步預約資料中…');
     try {
       const [booking, catalog, resources] = await Promise.all([
-        bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
+        window.NativeAdminWorkbench
+          ? bookingRiskRequest('get',{}).then(noShowRisk=>({noShowRisk,bookings:[]}))
+          : bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
         manageRequest('admin.booking.manage.bootstrap'),
         resourceRequest('admin.booking.resources.bootstrap'),
       ]);
@@ -960,11 +975,11 @@
       if (bookingDataChanged || catalogChanged) renderStats();
       if (bookingDataChanged) {
         renderBookings();
-        publishOperationalBookingSnapshot();
+        if (!window.NativeAdminWorkbench) publishOperationalBookingSnapshot();
       }
       updateNoShowButtons();
       setupRealtime();
-      if (markNotificationsRead && !els.bookingPanel?.classList.contains('hidden')) {
+      if (markNotificationsRead && !window.NativeAdminWorkbench && !els.bookingPanel?.classList.contains('hidden')) {
         await markBookingNotificationsRead();
       }
       setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
@@ -1440,7 +1455,7 @@
       left.append(check, text);
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
       actions.append(actionButton('修改', 'button button-outline', () => openServiceModal(service)), actionButton('刪除', 'button button-danger', () => deleteService(service)));
-      if (state.config?.pricePublishing === true) actions.prepend(actionButton('調整價格', 'button button-outline', () => window.BookingPriceEditor.open({ service, request: (action,payload) => manageRequest(action,payload,action !== 'admin.booking.price.catalog'), onSaved: () => refreshCatalogOrBooking(false) })));
+      if (state.config?.pricePublishing === true) actions.prepend(actionButton('調整價格', 'button button-outline', () => window.BookingPriceEditor.open({ service, request: (action,payload) => manageRequest(action,window.NativeAdminWorkbench ? {...payload,serviceId:service.serviceId} : payload,action !== 'admin.booking.price.catalog'), onSaved: () => refreshCatalogOrBooking(false) })));
       row.append(left, actions); serviceGroupList.appendChild(row);
       });
       els.bookingAdminServiceList.appendChild(serviceGroup);
@@ -1677,7 +1692,10 @@
       // Omit the optional rule on unrelated edits while points is disabled;
       // the server preserves the existing rule instead of silently clearing it.
       const payload = { name, ...(pointsAllowed?{rewardMinutesPerPoint,rewardPointCardId}:{}) };
-      if (type) payload.typeId = type.id;
+      if (type) {
+        payload.typeId = type.id;
+        if (window.NativeAdminWorkbench) payload.expectedUpdatedAt=type.updatedAt;
+      }
       await runModalAction(async () => manageRequest(type ? 'admin.booking.type.update' : 'admin.booking.type.create', payload, true));
     });
     showModal(); input.focus();
@@ -1685,7 +1703,7 @@
 
   async function deleteType(type) {
     if (!window.confirm(`確定刪除項目類型「${type.name}」？\n若仍有預約項目使用，系統會拒絕刪除。`)) return;
-    await runPageAction(els.bookingAdminTypeMessage, async () => manageRequest('admin.booking.type.delete', { typeId: type.id }, true));
+    await runPageAction(els.bookingAdminTypeMessage, async () => manageRequest('admin.booking.type.delete', { typeId: type.id, ...(window.NativeAdminWorkbench ? {expectedUpdatedAt:type.updatedAt} : {}) }, true));
   }
 
   function serviceFormHtml(service = {}) {

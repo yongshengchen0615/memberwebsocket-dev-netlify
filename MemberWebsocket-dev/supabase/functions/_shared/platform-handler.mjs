@@ -1,3 +1,6 @@
+import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
+import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
+import { adminPointSettingsClient } from './admin-point-settings.mjs';
 import { pricePublishTime } from './booking-price-publishing.mjs';
 import { validOperatorActionGrants } from './merchant-operator-policy.mjs';
 import { featureLineReady } from './merchant-onboarding.mjs';
@@ -8,6 +11,7 @@ import { payloadHash, sealCredentials, openCredentials } from './platform-crypto
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
+import { technicianDatabaseError } from './technician-handler.mjs';
 import { rootFrontdeskDefault } from './frontdesk-default.mjs';
 import { sharedFrontdeskRootAction, sharedFrontdeskMerchantAction, sharedFrontdeskRoot, sharedFrontdeskMerchant } from './shared-frontdesk-platform.mjs';
 import { frontdeskAdmin } from './frontdesk-admin.mjs';
@@ -16,8 +20,41 @@ import { checkLineWebhook, lineWebhookEndpoint } from './line-webhook-diagnostic
 import { memberOaGuidance } from './member-oa-registration-gate.mjs';
 import { inspectMemberOaOwnership } from './member-oa-ownership.mjs';
 import { readRequestBytes, RequestIngressError } from './request-ingress.mjs';
+const workbenchTokenPattern=/^[a-f0-9]{64}$/;
+const issueWorkbenchToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+const validWorkbenchTarget=body=>typeof body.business==='string'&&body.business.length>=3&&body.business.length<=40
+  &&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business)&&['admin','frontdesk'].includes(body.surface);
+const nativePointsWrites=new Set(['admin.pointcards.save','admin.pointcards.archive','admin.pointcards.reorder',
+  'admin.pointcards.delete','admin.tickets.save','admin.tickets.delete']);
+const nativeId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+const nativeDate=x=>typeof x==='string'&&x.length<=40&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(x)&&Number.isFinite(Date.parse(x));
+const nativeFields=(value,names)=>Object.fromEntries(names.map(key=>[key,value[key]]));
+const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
+function nativePointsDto(data) {
+  if (!['cardRows','rewardRows','templateRows','bookingServices'].every(key=>Array.isArray(data?.[key])))
+    throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認集點卡設定資料。');
+  const projected=adminPointSettingsClient(data);
+  return {...projected,bookingServices:data.bookingServices,
+    bookingServiceTypes:[...new Set(data.bookingServices.map(row=>row.serviceType).filter(Boolean))],
+    stats:{activeCardCount:projected.cards.filter(row=>row.status==='active'&&!row.expired).length}};
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SQL_ERRORS = {
+  BOOKING_SERVICE_CONFLICT:[409,'這個預約項目已變更，請重新載入。'],
+  BOOKING_SERVICE_TYPE_IN_USE:[409,'仍有預約項目使用此類型，不能移除。'],
+  DUPLICATE_SERVICE_TYPE:[409,'已有相同名稱的項目類型。'],
+  BOOKING_REWARD_POINT_CARD_UNAVAILABLE:[409,'此集點卡未啟用或已過期。'],
+  BOOKING_SERVICE_TYPE_INVALID:[400,'找不到指定的項目類型。'],
+  BOOKING_SERVICE_NOT_FOUND:[404,'找不到指定的預約項目。'],
+  BOOKING_SETTINGS_CONFLICT:[409,'預約設定已由其他管理員變更，請重新載入。'],
+  BOOKING_SETTINGS_MISSING:[503,'此商家的預約設定尚未完成。'],
+  INVALID_WORK_HOURS:[400,'請確認工作開始及結束時間。'],
+  WORKBENCH_POINT_CARD_HISTORY:[409,'這張集點卡已有會員使用紀錄，請改用封存以保留紀錄。'],
+  WORKBENCH_POINT_CARD_IN_USE:[409,'請先移除預約項目的集點設定，或改用封存。'],
+  POINT_CARD_NOT_FOUND:[404,'找不到指定集點卡。'],
+  TICKET_TEMPLATE_DELETE_NOT_FOUND:[404,'找不到指定票券模板。'],
+  TICKET_TEMPLATE_IN_USE:[409,'這張票券仍在集點卡的兌換節點中使用。'],
+  WORKBENCH_SESSION_INVALID:[401,'工作台登入已失效，請從總管理端重新開啟。'],
   EVENT_TICKET_TYPE_DISABLED:[403,'此商家未開放這個活動票券類型。'],
   event_tickets_one_active_referral_idx:[409,'請先封存目前啟用的邀請優惠券。'],
   event_tickets_one_active_membership_join_idx:[409,'請先封存目前啟用的加入會員券。'],
@@ -183,6 +220,488 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{proved:true,message:'通知帳號已驗證，請回管理端完成確認。'}});
       }
+      if(body.action==='platform.root.merchant-workbench.exchange'){
+        if(!validWorkbenchTarget(body)||(typeof body.handoff!=='string'||!workbenchTokenPattern.test(body.handoff)))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新選擇商家與頁面。');
+        if(!origin||!allowedOrigins.has(origin))throw new PlatformError(403,'ORIGIN_NOT_ALLOWED','此網站來源未被允許。');
+        const limit=await db.rpc('consume_api_rate_limit',{
+          p_principal_hash:await payloadHash(['workbench-exchange',origin,request.headers.get('x-forwarded-for')||'']),
+          p_is_write:true,p_cost:1,p_read_limit:60,p_write_limit:15,
+        });
+        if(limit.error)throw databaseError(limit.error);
+        if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+        const session=issueWorkbenchToken();
+        const exchanged=await db.rpc('platform_root_merchant_workbench_exchange',{
+          p_slug:body.business,p_surface:body.surface,p_handoff_hash:await payloadHash(['workbench-handoff',origin,body.handoff]),
+          p_session_hash:await payloadHash(['workbench-session',origin,session]),
+        });
+        if(exchanged.error)throw databaseError(exchanged.error);
+        return json({ok:true,data:{...exchanged.data,session}});
+      }
+      if(Object.hasOwn(body,'workbenchSession')){
+        // Native root sessions are not LINE tokens or tenant admin grants.
+        // No unregistered route may fall through to a different login mode.
+        const readDesk=['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get',
+          'platform.frontdesk.shared-ops.source.get','platform.frontdesk.shared-ops.get'].includes(body.action);
+        const writeDesk=['platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save',
+          'platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete',
+          'platform.frontdesk.notification-share.save','platform.frontdesk.shared-ops.source.save','platform.frontdesk.shared-ops.source.label.save',
+          'platform.frontdesk.shared-ops.save'].includes(body.action);
+        const pointsRoute=body.action==='admin.pointcards.list'||nativePointsWrites.has(body.action)||
+          (body.action==='admin.settings.copy'&&['card','ticket'].includes(body.kind));
+        const offerCopy=body.action==='admin.settings.copy'&&['event','fixed'].includes(body.kind);
+        const readTechnicianReview=body.action==='platform.technician.get'&&body.includeReviewServices===true;
+        const readTechnicianLine=body.action==='platform.technician.get'&&!readTechnicianReview;
+        const writeTechnicianLine=body.action==='platform.technician.settings.save';
+        const writeRosterProfile=body.action==='admin.booking.resources.technician.save';
+        const writeTechnicianLifecycle=['platform.technician.roster.unlink','platform.technician.roster.remove'].includes(body.action);
+        const writeTechnicianReview=['platform.technician.review','platform.technician.roster.create','platform.technician.roster.update'].includes(body.action);
+        const readTechnician=readTechnicianLine||['platform.technician.leave-policy.get','platform.technician.availability.get'].includes(body.action);
+        const writeTechnician=writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
+          'platform.technician.availability.vacation.add','platform.technician.availability.vacation.save',
+          'platform.technician.availability.vacation.remove'].includes(body.action);
+        const ticketRules=new Map([
+          ['admin.pointcard.settings.get',['pointcard-limit','maxTicketsPerRedemption',false]],
+          ['admin.pointcard.settings.save',['pointcard-limit','maxTicketsPerRedemption',true]],
+          ['admin.event-ticket.settings.get',['event-ticket-limit','maxTicketsPerDay',false]],
+          ['admin.event-ticket.settings.save',['event-ticket-limit','maxTicketsPerDay',true]],
+          ['admin.ticket-visibility.get',['visibility','visibilityPolicy',false]],
+          ['admin.ticket-visibility.save',['visibility','visibilityPolicy',true]],
+        ]);
+        const ticketRule=ticketRules.get(body.action);
+        const readGrantPresets=body.action==='admin.grant-message-presets.list';
+        const writeGrantPreset=body.action==='admin.grant-message-presets.save';
+        const readModuleLine=body.action==='platform.native-line.get';
+        const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
+        const readClientDisplay=body.action==='platform.client-display.get';
+        const writeClientDisplay=body.action==='platform.title.save';
+        const readAdmin=body.surface==='admin'&&(readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeGrantPreset||writeRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+          ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
+        const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
+        if(!isDesk&&!readAdmin&&!writeAdmin)
+          throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+        if(!validWorkbenchTarget(body)||typeof body.workbenchSession!=='string'||
+          !workbenchTokenPattern.test(body.workbenchSession))
+          throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請從總管理端重新開啟。');
+        if(!origin||!allowedOrigins.has(origin))throw new PlatformError(403,'ORIGIN_NOT_ALLOWED','此網站來源未被允許。');
+        const digest=await payloadHash(['workbench-session',origin,body.workbenchSession]);
+        const result=await db.rpc('platform_root_merchant_workbench_session',{
+          p_slug:body.business,p_surface:body.surface,p_session_hash:digest,
+        });
+        if(result.error)throw databaseError(result.error);
+        const tenant=result.data;
+        if(tenant?.business!==body.business||!tenant.tenantId||
+          (isDesk&&(tenant.features?.booking!==true||tenant.features?.frontdesk!==true)))
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放櫃檯設定或已停用。');
+        const limit=await db.rpc('consume_api_rate_limit',{
+          p_principal_hash:await payloadHash(['workbench',tenant.actor,tenant.tenantId]),
+          p_is_write:writeDesk||writeAdmin,p_cost:1,p_read_limit:60,p_write_limit:15,
+        });
+        if(limit.error)throw databaseError(limit.error);
+        if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
+        if(readAdmin||writeAdmin){
+          if(readGrantPresets||writeGrantPreset){
+            let input={};
+            if(writeGrantPreset){
+              const {messagePreset:m,requestId}=body;
+              const id=m?.presetId||null,expectedUpdatedAt=body.expectedUpdatedAt||null;
+              if(!record(m)||!uuid.test(requestId||'')||(id===null)!==(expectedUpdatedAt===null)||
+                 (id!==null&&(!nativeId(id)||!nativeDate(expectedUpdatedAt)))||
+                 typeof m.title!=='string'||typeof m.message!=='string'||!['active','archived'].includes(m.status)||
+                 !Number.isSafeInteger(m.sortOrder))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認預設訊息及設定版本。');
+              const preset=nativeFields(m,['title','message','status','sortOrder']);
+              input={id,expectedUpdatedAt,requestId,preset,hash:await payloadHash({id,expectedUpdatedAt,preset})};
+            }
+            const result=await db.rpc('platform_root_native_grant_presets',{p_slug:tenant.business,p_session_hash:digest,p_input:input});
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
+          if(writeRosterProfile){
+            const {technicianId,expectedUpdatedAt,isActive,name,sortOrder,gender,allowedServiceIds,requestId}=body;
+            const lifecycleOnly=body.lifecycleOnly===true;
+            if(typeof isActive!=='boolean'||(technicianId!=null&&(!uuid.test(technicianId)||!nativeDate(expectedUpdatedAt)))||
+              (technicianId==null&&expectedUpdatedAt!=null)||
+              (lifecycleOnly&&(!technicianId||['name','sortOrder','gender','allowedServiceIds'].some(key=>Object.hasOwn(body,key)))))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新讀取技師設定後再試。');
+            const input={technicianId:technicianId??null,expectedUpdatedAt:expectedUpdatedAt??null,isActive,lifecycleOnly};
+            if(!lifecycleOnly){
+              if(typeof name!=='string'||!name.trim()||name.trim().length>80||/[\u0000-\u001f\u007f]/.test(name)||
+                 !['male','female'].includes(gender)||!Number.isSafeInteger(sortOrder)||sortOrder<0||sortOrder>9999||
+                 !Array.isArray(allowedServiceIds)||allowedServiceIds.length>200||allowedServiceIds.some(id=>!uuid.test(id||''))||
+                 !uuid.test(requestId||''))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認技師名稱、性別、排序或服務項目。');
+              Object.assign(input,{requestId,profile:{name:name.trim(),gender,sortOrder,active:isActive,serviceIds:allowedServiceIds}});
+              input.hash=await payloadHash(input);
+            }
+            const saved=await db.rpc('platform_root_native_roster_profile',{p_slug:tenant.business,p_session_hash:digest,p_input:input});
+            if(saved.error){
+              if(['WORKBENCH_SESSION_INVALID','PLATFORM_ADMIN_REQUIRED','BUSINESS_FORBIDDEN','TENANT_REAUTH_REQUIRED'].includes(saved.error.message))
+                throw databaseError(saved.error);
+              if(saved.error.message==='PLATFORM_CONFLICT')throw new PlatformError(409,'CONFLICT','技師資料已被其他操作更新，請重新整理。');
+              throw technicianDatabaseError(saved.error);
+            }
+            return json({ok:true,data:saved.data});
+          }
+          if(ticketRule){
+            const [rule,key,save]=ticketRule;
+            const value=save?body[key]:null;
+            if(save&&(!nativeDate(body.expectedUpdatedAt)||(rule==='visibility'?
+              !['eligible_only','higher_preview'].includes(value):!Number.isSafeInteger(value)||value<0||value>50)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認票券使用設定或重新載入。');
+            const response=await db.rpc('platform_root_native_ticket_rules',{
+              p_slug:tenant.business,p_session_hash:digest,p_rule:rule,
+              p_expected_updated_at:save?body.expectedUpdatedAt:null,p_input:save?{value}:null,
+            });
+            if(response.error)throw databaseError(response.error);
+            return json({ok:true,data:{[key]:response.data.value,updatedAt:response.data.updatedAt}});
+          }
+          if(readModuleLine||writeModuleLine){
+            const callLine=async(action,feature=null,input={})=>{
+              const response=await db.rpc('platform_root_native_module_line',{
+                p_slug:tenant.business,p_session_hash:digest,p_action:action,p_feature:feature,p_input:input,
+              });
+              if(response.error)throw databaseError(response.error);
+              if(response.data?.authorization!=='platform-root'||response.data.tenant?.slug!==tenant.business)
+                throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法確認此商家的 LINE 設定。');
+              return response.data;
+            };
+            if(readModuleLine)return json({ok:true,data:await callLine('get')});
+            const {feature,purpose,mode,expectedVersion,requestId}=body;
+            if(!CLIENT_VERSION_SURFACES.includes(feature)||!uuid.test(requestId||'')||
+              !Number.isSafeInteger(expectedVersion)||expectedVersion<1)
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入這個入口的 LINE 設定。');
+            const current=(await callLine('get')).tenant;
+            if(current.features?.[feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
+            const selected=current.moduleLine?.[feature];
+            if(body.action==='platform.line.save'){
+              const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[feature];
+              const ownerLine=body.line;
+              const login=typeof ownerLine?.memberChannelId==='string'?ownerLine.memberChannelId.trim():'';
+              const liff=typeof ownerLine?.[key]==='string'?ownerLine[key].trim():'';
+              if(!/^\d{5,30}$/.test(login)||!/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(liff)||!liff.startsWith(login+'-'))
+                throw new PlatformError(400,'INVALID_TENANT','請確認 LIFF 與此功能的 Login Channel 一致。');
+              const line={adminChannelId:current.line?.adminChannelId||'',adminLiffId:current.line?.adminLiffId||'',
+                memberChannelId:login,[key]:liff,messagingChannelId:selected?.line?.messagingChannelId||''};
+              const hash=await payloadHash({feature,expectedVersion,line});
+              return json({ok:true,data:await callLine('line.save',feature,{line,hash,requestId,expectedVersion})});
+            }
+            if(purpose!=='member'||!['disabled','custom'].includes(mode))
+              throw new PlatformError(400,'INVALID_NOTIFICATION_ROUTE','請使用對應的會員通知設定入口。');
+            validateNotificationRoute(body);
+            const channel=mode==='custom'?body.messagingChannelId:null;
+            let envelope=null;
+            if(mode==='custom'){
+              const key=tenant.tenantId+':'+feature+':notify:member';
+              if(body.channelAccessToken){
+                await verifyNotificationToken(body.channelAccessToken,channel,fetchImpl);
+                envelope=await sealCredentials(key,{channelAccessToken:body.channelAccessToken},await encryptionKey());
+              }else{
+                if(selected?.notifications?.member?.mode!=='custom'||selected.notifications.member.channelId!==channel)
+                  throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','新增通道、換通道或重新啟用時須輸入 Token。');
+                const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:tenant.tenantId,p_feature:feature});
+                if(stored.error)throw databaseError(stored.error);
+                envelope=stored.data?.member?.envelope;
+                if(!envelope)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','找不到可沿用的通知憑證。');
+                const credential=await openCredentials(key,envelope,await encryptionKey());
+                await verifyNotificationToken(credential.channelAccessToken,channel,fetchImpl);
+              }
+            }
+            const hash=await payloadHash({feature,expectedVersion,mode,channel,token:mode==='custom'?body.channelAccessToken:null});
+            return json({ok:true,data:await callLine('notification.save',feature,{mode,channel,envelope,expectedVersion,requestId,hash})});
+          }
+          if(readClientDisplay||writeClientDisplay){
+            let input={};
+            if(writeClientDisplay){
+              const visibility=body.versionVisibility;
+              if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1||
+                typeof body.title!=='string'||Array.from(body.title.trim()).length>60||/[\u0000-\u001f\u007f]/.test(body.title)||
+                (visibility!==undefined&&(!record(visibility)||!Object.keys(visibility).length||
+                 Object.entries(visibility).some(([key,value])=>!CLIENT_VERSION_SURFACES.includes(key)||typeof value!=='boolean'))))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認抬頭、版本號與已開放的用戶端設定。');
+              const title=body.title.trim()||null;
+              const hash=await payloadHash({expectedVersion:body.expectedVersion,title,...(visibility?{visibility}:{})});
+              input={requestId:body.requestId,expectedVersion:body.expectedVersion,title,hash,...(visibility?{versionVisibility:visibility}:{})};
+            }
+            const display=await db.rpc('platform_root_native_client_display',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:writeClientDisplay?'save':'get',p_input:input,
+            });
+            if(display.error)throw databaseError(display.error);
+            return json({ok:true,data:display.data});
+          }
+          if(readTechnicianReview){
+            const reviewed=await db.rpc('platform_root_native_technician_review_read',{
+              p_slug:tenant.business,p_session_hash:digest,
+            });
+            if(reviewed.error)throw databaseError(reviewed.error);
+            return json({ok:true,data:reviewed.data});
+          }
+          if(readTechnician||writeTechnician){
+            const technicianOps={
+              'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove'],
+              'platform_admin_technician_leave_policy':['get','save'],
+            };
+            let reviewNotice;
+            const bridge={rpc:async(name,args)=>{
+              // Only the successful, scoped review transaction may request
+              // its own route credentials from the existing dispatch helper.
+              if(name==='platform_technician_credentials'&&reviewNotice&&args.p_tenant_id===tenant.tenantId&&
+                args.p_messaging_channel_id===reviewNotice.messagingChannelId&&args.p_revision===reviewNotice.revision){
+                reviewNotice=null;
+                return db.rpc(name,args);
+              }
+              if(args.p_actor!==tenant.actor||args.p_tenant_id!==tenant.tenantId||args.p_issued_at!==tenant.issuedAt)
+                throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+              const line=name==='platform_technician_admin'&&
+                ((args.p_action==='get'&&(readTechnicianLine||writeTechnicianLine))||
+                 (args.p_action==='settings.save'&&writeTechnicianLine));
+              const lifecycle=writeTechnicianLifecycle&&name==='platform_technician_roster_lifecycle'&&
+                body.action==='platform.technician.'+args.p_action;
+              const reviewed=writeTechnicianReview&&(
+                (name==='platform_technician_admin'&&body.action==='platform.technician.'+args.p_action)||
+                (name==='platform_technician_review_provisioning'&&body.action==='platform.technician.review'&&args.p_action==='approve'));
+              if(!line&&!lifecycle&&!reviewed&&(!Object.hasOwn(technicianOps,name)||!technicianOps[name].includes(args.p_action)))
+                throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+              const policy=name==='platform_admin_technician_leave_policy';
+              const response=line?await db.rpc('platform_root_native_technician_line',{
+                p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,p_input:args.p_body,
+              }):lifecycle?await db.rpc('platform_root_native_technician_roster_lifecycle',{
+                p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,p_technician_id:args.p_technician_id,
+                p_expected_updated_at:args.p_expected_updated_at,p_expected_application_id:args.p_expected_application_id,
+                p_request_id:args.p_request_id,
+              }):reviewed?await db.rpc('platform_root_native_technician_review_write',{
+                p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,p_input:args.p_body,
+              }):await db.rpc('platform_root_native_technician_availability',{
+                p_slug:tenant.business,p_session_hash:digest,p_action:policy?'policy.'+args.p_action:args.p_action,
+                p_technician:policy?null:args.p_technician_id,p_input:args.p_body,
+              });
+              if(['WORKBENCH_SESSION_INVALID','PLATFORM_ADMIN_REQUIRED','BUSINESS_FORBIDDEN','TENANT_REAUTH_REQUIRED']
+                .includes(response.error?.message))throw databaseError(response.error);
+              if(reviewed&&!response.error&&body.action==='platform.technician.review')reviewNotice=response.data?.notification;
+              return response;
+            }};
+            const data=await technicianAdmin({db:bridge,actor:tenant.actor,issuedAt:tenant.issuedAt,
+              tenant:{id:tenant.tenantId,name:tenant.name,features:tenant.features},body,encryptionKey,fetchImpl,renderTechnicianReviewNotice});
+            return json({ok:true,data});
+          }
+
+          const validDate=nativeDate;
+          const input={};
+          const points=async(action,args)=>{
+            const result=await db.rpc('platform_root_native_admin_points',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:action,p_input:args,
+            });
+            if(result.error)throw databaseError(result.error);
+            return result.data;
+          };
+          const offers=async(action,args={})=>{
+            const result=await db.rpc('platform_root_native_admin_offers',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:action,p_input:args,
+            });
+            if(result.error)throw databaseError(result.error);
+            return nativeOfferOutput(action,result.data);
+          };
+          if(nativeOfferReads.has(body.action)||nativeOfferWrites.has(body.action)){
+            const action=body.action;
+            const args=nativeOfferInput(body,{record,nativeId,nativeDate,uuid});
+            if(action==='admin.event-tickets.save'&&Object.hasOwn(body,'calendarEnabled')){
+              if(typeof body.calendarEnabled!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認加入日曆設定。');
+              Object.assign(args,{calendarEnabled:body.calendarEnabled,origin});
+            }
+            if(args.requestId)args.payloadHash=await payloadHash(args);
+            return json({ok:true,data:await offers(action,args)});
+          }
+          if(nativeBookingReads.has(body.action)||nativeBookingWrites.has(body.action)){
+            const args=nativeBookingInput(body,{record,nativeDate,uuid});
+            if(body.action==='admin.booking.manage.bootstrap')
+              args.scheduledPrices=publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co';
+            if(args.requestId)args.payloadHash=await payloadHash(args);
+            const result=await db.rpc('platform_root_native_booking_settings',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:body.action,p_input:args,
+            });
+            if(result.error){
+              if(body.action==='admin.booking.risk.save'&&result.error.message==='PLATFORM_CONFLICT')
+                throw new PlatformError(409,'BOOKING_CONFLICT','爽約政策版本已更新，請重新載入。');
+              throw databaseError(result.error);
+            }
+            return json({ok:true,data:result.data});
+          }
+          if(nativeCatalogReads.has(body.action)||nativeCatalogWrites.has(body.action)){
+            const args=nativeCatalogInput(body,{record,nativeDate,uuid,pricePublishTime,
+              scheduledPrices:publicSupabaseUrl==='https://bmwhojszsnxliekkhrka.supabase.co'});
+            if(args.requestId)args.payloadHash=await payloadHash([body.action,args]);
+            const result=await db.rpc('platform_root_native_booking_catalog',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:body.action,p_input:args,
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
+          if(nativeFixedReads.has(body.action)||nativeFixedWrites.has(body.action)){
+            const args=nativeFixedInput(body,{record,nativeId,nativeDate,uuid});
+            if(args.requestId)args.payloadHash=await payloadHash(args);
+            const result=await db.rpc('platform_root_native_fixed_offer_settings',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:body.action,p_input:args,
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:nativeFixedOutput(result.data)});
+          }
+          if(offerCopy){
+            const requestId=typeof body.requestId==='string'&&body.requestId.startsWith('COPY-')?body.requestId.slice(5):'';
+            if(!uuid.test(requestId)||!nativeId(body.sourceId)||typeof body.title!=='string'||body.title.trim().length<1||body.title.length>100)
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認要複製的票券與名稱。');
+            const title=body.title.trim();
+            const result=await db.rpc('platform_root_native_offer_copy',{
+              p_slug:tenant.business,p_session_hash:digest,p_kind:body.kind,p_id:body.sourceId,
+              p_title:title,p_request_id:requestId,p_payload_hash:await payloadHash([body.kind,body.sourceId,title]),
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
+          if(pointsRoute){
+            const action=body.action;
+            const invalid=()=>new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認集點卡或票券設定與版本。');
+            if(action==='admin.pointcards.save'||action==='admin.tickets.save'){
+              const isCard=action==='admin.pointcards.save', value=isCard?body.card:body.ticket;
+              if(!record(value)||!uuid.test(body.requestId||''))throw invalid();
+              input.id=(isCard?value.cardId:value.ticketTemplateId)||null;
+              input.expectedUpdatedAt=body.expectedUpdatedAt||null;
+              if((input.id!==null&&(!nativeId(input.id)||!nativeDate(input.expectedUpdatedAt)))
+                ||(input.id===null&&input.expectedUpdatedAt!==null))throw invalid();
+              input.requestId=body.requestId;
+              input.definition=nativeFields(value,isCard
+                ? ['title','status','accent','styleKey','expiryMode','expiresOn','usageMethod','usageInstructions','benefitDescription','rewards']
+                : ['title','ticketType','description','usageMethod','usageInstructions','status','requiresLocation','redemptionLocations','prizes']);
+              if(isCard){
+                if(!Array.isArray(value.rewards)||value.rewards.length<1||value.rewards.length>30||value.rewards.some(row=>!record(row)))
+                  throw invalid();
+                input.definition.rewards=value.rewards.map(row=>({
+                  ...nativeFields(row,['thresholdStamps','ticketTemplateId']),
+                  requiredServiceMatchMode:row.requiredServiceMatchMode==='all'?'all':'any',
+                  requiredServiceIds:row.requiredServiceMatchMode==='groups'?[]:row.requiredServiceIds,
+                  requiredServiceGroups:row.requiredServiceMatchMode==='groups'?row.requiredServiceGroups:[],
+                }));
+              }
+              input.payloadHash=await payloadHash(input);
+            }else if(['admin.pointcards.archive','admin.pointcards.delete','admin.tickets.delete'].includes(action)){
+              input.id=action==='admin.tickets.delete'?body.ticketTemplateId:body.cardId;
+              if(!nativeId(input.id)||!nativeDate(body.expectedUpdatedAt))throw invalid();
+              input.expectedUpdatedAt=body.expectedUpdatedAt;
+            }else if(action==='admin.pointcards.reorder'){
+              if(!Array.isArray(body.cardOrders)||body.cardOrders.length<1||body.cardOrders.length>200||
+                body.cardOrders.some(o=>!record(o)||!nativeId(o.cardId)||!nativeDate(o.expectedUpdatedAt)
+                  ||!Number.isInteger(o.sortOrder)||o.sortOrder<0||o.sortOrder>199))
+                throw invalid();
+              input.cardOrders=body.cardOrders.map(row=>nativeFields(row,['cardId','expectedUpdatedAt','sortOrder']));
+            }else if(action==='admin.settings.copy'){
+              const requestId=typeof body.requestId==='string'&&body.requestId.startsWith('COPY-')?body.requestId.slice(5):'';
+              if(!uuid.test(requestId)||!nativeId(body.sourceId)||typeof body.title!=='string'||body.title.trim().length<1||body.title.length>100)throw invalid();
+              Object.assign(input,{requestId,id:body.sourceId,title:body.title.trim(),kind:body.kind});
+              input.payloadHash=await payloadHash(input);
+            }
+            const output=await points(action,input);
+            if(['admin.pointcards.delete','admin.tickets.delete','admin.settings.copy'].includes(action))return json({ok:true,data:output});
+            const data=nativePointsDto(output);
+            if(output.cardId)return json({ok:true,data:{card:data.cards.find(row=>row.cardId===output.cardId)||null}});
+            if(output.ticketTemplateId)return json({ok:true,data:{ticket:data.tickets.find(row=>row.ticketTemplateId===output.ticketTemplateId)||null}});
+            return json({ok:true,data});
+          }
+          if(body.action==='admin.member-tiers.save'){
+            if(!Array.isArray(body.tierSettings)||body.tierSettings.length!==4)
+              throw new PlatformError(400,'INVALID_TIER_SETTINGS','請確認會員階級設定。');
+            input.tierSettings=body.tierSettings;
+          }
+          if(['admin.terms.draft.save','admin.terms.activate'].includes(body.action)){
+            if(!uuid.test(body.requestId||'')||(body.id!=null&&(!uuid.test(body.id)||!validDate(body.expectedUpdatedAt)))
+              ||(body.action==='admin.terms.activate'&&!body.id))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入會員條款與版本。');
+            Object.assign(input,{requestId:body.requestId,id:body.id??null,expectedUpdatedAt:body.expectedUpdatedAt??null});
+            if(body.action==='admin.terms.draft.save'){
+              const {version,title,summary,body:termsBody,required,effectiveAt,reconsentExisting}=body;
+              if(typeof version!=='string'||typeof title!=='string'||typeof summary!=='string'||typeof termsBody!=='string'
+                ||version.length>40||title.length>120||summary.length>500||termsBody.length>20000
+                ||typeof required!=='boolean'||typeof reconsentExisting!=='boolean'||!validDate(effectiveAt))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認會員條款的文字、生效時間與是否必讀。');
+              input.terms={version,title,summary,body:termsBody,required,effectiveAt,reconsentExisting};
+            }
+            input.payloadHash=await payloadHash(input);
+          }
+          const native=await db.rpc('platform_root_native_admin_settings',{
+            p_slug:tenant.business,p_session_hash:digest,p_action:body.action,p_input:input,
+          });
+          if(native.error)throw databaseError(native.error);
+          if(body.action==='admin.bootstrap'){
+            const f=native.data?.features;
+            const panels=await Promise.all([
+              f?.points===true?points('admin.pointcards.list',{}).then(nativePointsDto):{},
+              f?.events===true?offers('admin.event-tickets.list'):{},
+              f?.calendar===true?offers('admin.calendar-items.list'):{},
+            ]);
+            const data=panels.reduce((prev,panel)=>({...prev,...panel,stats:{...prev.stats,...panel.stats}}),native.data);
+            return json({ok:true,data});
+          }
+          return json({ok:true,data:native.data});
+        }
+        if(body.action==='platform.frontdesk.access')
+          return json({ok:true,data:{authorization:'platform-root',tenant:{
+            name:tenant.name,slug:tenant.business,status:'active',expired:false,onboarding:{adminReady:true},
+            features:{booking:true,frontdesk:true},
+          }}});
+        const call=async(action,input={})=>{
+          const response=await db.rpc('platform_root_native_frontdesk_settings',{
+            p_slug:tenant.business,p_session_hash:digest,p_action:action,p_input:input,
+          });
+          // A revocation or expiry after the read-time preflight remains an
+          // authorization failure, even when discovered inside a native write.
+          if(response.error&&['WORKBENCH_SESSION_INVALID','PLATFORM_ADMIN_REQUIRED'].includes(response.error.message))
+            throw databaseError(response.error);
+          return response;
+        };
+        if(['platform.frontdesk.shared-ops.get','platform.frontdesk.shared-ops.save'].includes(body.action)){
+          if(writeDesk&&typeof body.enabled!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇櫃檯作業模式。');
+          const consent=await call(writeDesk?'consent.save':'consent.get',writeDesk?{enabled:body.enabled}:{});
+          if(consent.error)throw databaseError(consent.error);
+          return json({ok:true,data:consent.data});
+        }
+        if(body.action.startsWith('platform.frontdesk.shared-ops.source.')){
+          const bridge={rpc:(name,args)=>{
+            if(name!=='platform_merchant_frontdesk_labeled_choice'||args.p_actor!==tenant.actor
+              ||args.p_tenant_id!==tenant.tenantId||args.p_issued_at!==tenant.issuedAt
+              ||!['get','save','label.save'].includes(args.p_action))
+              throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法確認此商家的共用櫃檯權限。');
+            return call('source.'+args.p_action,{enabled:args.p_enabled,sourceVersion:args.p_source_version,
+              displayName:args.p_display_name,displayNameVersion:args.p_display_name_version});
+          }};
+          const source=await sharedFrontdeskMerchant({db:bridge,actor:tenant.actor,issuedAt:tenant.issuedAt,
+            tenant:{id:tenant.tenantId,features:tenant.features,capabilities:{dataPlaneVerified:true}},body});
+          return json({ok:true,data:source});
+        }
+        if(readDesk){
+          const settings=await call('get');
+          if(settings.error)throw databaseError(settings.error);
+          return json({ok:true,data:body.action==='platform.frontdesk.get'?settings.data:settings.data?.notificationSource});
+        }
+        const bridge={rpc:(name,args)=>{
+          if(args.p_actor!==tenant.actor||args.p_tenant_id!==tenant.tenantId||args.p_issued_at!==tenant.issuedAt)
+            throw new PlatformError(403,'BUSINESS_FORBIDDEN','無法確認此商家的櫃檯權限。');
+          if(name==='platform_frontdesk_admin'&&['staff.save','staff.batch','staff.delete','preferences.save','rejection-settings.save','settings.save'].includes(args.p_action))
+            return call(args.p_action==='settings.save'?'line.save':args.p_action,args.p_body);
+          if(name==='platform_frontdesk_share_save')
+            return call('notification-share.save',{recipientSlug:args.p_recipient_slug,active:args.p_active,
+              requestId:args.p_request_id,payloadHash:args.p_payload_hash});
+          if(name==='platform_frontdesk_replay'&&args.p_action==='settings.save')
+            return call('line.replay',{requestId:args.p_request_id,payloadHash:args.p_hash});
+          if(name==='platform_frontdesk_default_opt_in'||name==='platform_frontdesk_borrowed_opt_in')
+            return call(name==='platform_frontdesk_default_opt_in'?'line.default.save':'line.borrowed.save',{
+              requestId:args.p_request_id,payloadHash:args.p_payload_hash,expectedVersion:args.p_expected_version,
+              loginChannelId:args.p_login_channel,liffId:args.p_liff_id,enabled:args.p_enabled,
+              sourceTenantId:args.p_source_tenant_id??null});
+          throw new PlatformError(403,'BUSINESS_FORBIDDEN','工作台未開放此操作。');
+        }};
+        const settings=await frontdeskAdmin({db:bridge,body,actor:tenant.actor,issuedAt:tenant.issuedAt,
+          tenant:{id:tenant.tenantId,features:tenant.features},encryptionKey,fetchImpl});
+        return json({ok:true,data:settings});
+      }
       if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 10_000) throw new PlatformError(401,'AUTH_REQUIRED','請使用 LINE 帳號登入。');
       // Cached admin pages may still send this action. Retire it before any
       // tenant lookup, provider request, or notification claim.
@@ -228,7 +747,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -1635,6 +2154,33 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         },workspace);
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{tenant:workspaceResult(result.data,workspace)}});
+      }
+      if(body.action==='platform.root.merchant-workbench.open'){
+        if(!validWorkbenchTarget(body))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇商家及管理入口。');
+        if(!origin||!allowedOrigins.has(origin))throw new PlatformError(403,'ORIGIN_NOT_ALLOWED','此網站來源未被允許。');
+        if(!Number.isFinite(identity.expiresAtMs)||identity.expiresAtMs<=Date.now())
+          throw new PlatformError(401,'AUTH_INVALID','LINE 登入已失效，請重新登入。');
+        const handoff=issueWorkbenchToken();
+        const result=await db.rpc('platform_root_merchant_workbench_handoff',{
+          p_actor:actor,p_slug:body.business,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+          p_token_expires_at:new Date(identity.expiresAtMs).toISOString(),p_surface:body.surface,
+          p_handoff_hash:await payloadHash(['workbench-handoff',origin,handoff]),
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{...result.data,handoff}});
+      }
+      if(body.action==='platform.root.merchant-workbench.access'){
+        // Dedicated platform LINE verification has already run above.
+        // An explicit tenant selection only identifies the requested target;
+        // the database independently checks current root authority.
+        if(typeof body.business!=='string'||body.business.length<3||body.business.length>40||
+           !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business)||!['admin','frontdesk'].includes(body.surface))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇商家及管理入口。');
+        const result=await db.rpc('platform_root_merchant_workbench_access',{
+          p_actor:actor,p_slug:body.business,p_issued_at:new Date(identity.issuedAtMs).toISOString(),p_surface:body.surface,
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
       }
       if(body.action==='platform.root.merchant-entry.get'){
         // This action is not in applicantAction: its LINE audience stays pinned

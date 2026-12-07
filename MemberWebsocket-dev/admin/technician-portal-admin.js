@@ -333,6 +333,7 @@
       const session=window.MemberAdminSession?.get();
       if(!session||session.config.business!==business||!businessPattern.test(business))
         throw Object.assign(Error('登入商家已變更，請重新開啟技師管理。'),{code:'AUTH_REQUIRED'});
+      if(window.NativeAdminWorkbench)return window.NativeAdminWorkbench.request(action,payload);
       const {config,idToken}=session,url=new URL(config.supabaseFunctionUrl);
       if(!/\/api\/?$/.test(url.pathname))throw Error('無法識別商家管理 API。');
       url.pathname=url.pathname.replace(/\/api\/?$/,'/platform-api');

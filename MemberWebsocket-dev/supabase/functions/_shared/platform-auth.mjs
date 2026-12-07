@@ -146,6 +146,6 @@ async function verifyChannelToken({ idToken, fetchImpl = globalThis.fetch, now =
   }
   // Authorization is checked separately against the singleton platform owner on
   // every request. Merchant maintenance and member session grants do not apply.
-  return { lineUserId: payload.sub, displayName: String(payload.name || 'LINE 使用者').slice(0, 120), issuedAtMs: payload.iat * 1000 };
+  return { lineUserId: payload.sub, displayName: String(payload.name || 'LINE 使用者').slice(0, 120), issuedAtMs: payload.iat * 1000, expiresAtMs: payload.exp * 1000 };
 }
 
