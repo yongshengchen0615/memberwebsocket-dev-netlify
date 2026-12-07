@@ -762,6 +762,154 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   await db.query(`update ${s}.booking_settings set require_primary_technician=false`);
   await save(b,{workStartTime:'22:00',workEndTime:'02:00',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
   assert.deepEqual((await dates()).hoursByDate['2099-04-02'],{startTime:'00:00',endTime:'02:00',endsNextDay:true});
+  await db.exec(`create table platform_private.technician_applications(
+    tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean not null);
+    delete from platform_private.technician_vacations;
+    insert into platform_private.technician_applications values ('${tid}','${a}','suspended',false)`);
+  await save(b,{workStartTime:'04:00',workEndTime:'05:30',earlyBookingMinutes:0,maxEndOverrunMinutes:0});
+  await db.exec(migration('20261205164400_member_suspended_technician_roster.sql'));
+  await db.exec(migration('20261205164410_member_suspended_technician_dates.sql'));
+  assert.deepEqual(await card(),{'2099-04-01':['手動新增技師']},'date cards do not show a manually suspended technician');
+  assert.deepEqual((await dates()).hoursByDate['2099-04-01'],{startTime:'04:00',endTime:'05:30',endsNextDay:false});
+  await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01','2099-04-02']);
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=false`);
+  assert.deepEqual((await dates()).primaryDates,['2099-04-01','2099-04-02'],'the explicit primary is barred on the legacy clock');
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  await db.exec(`update platform_private.technician_applications set status='approved';update ${s}.booking_settings set require_primary_technician=false`);
+  assert.deepEqual(await card(),{'2099-04-01':['手動新增技師','較早上班的技師']});
+  assert.deepEqual((await dates()).hoursByDate['2099-04-01'],{startTime:'01:00',endTime:'05:30',endsNextDay:false});
+
 
  } finally{await db.close();}
+});
+
+test('member roster omits a personally suspended technician, not an unlinked or LINE-migration technician',async()=>{
+ const db=new PGlite();
+ const uid=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const [tenant,other,a,b,c,d,e]=[10,11,20,21,22,23,24].map(uid);
+ const s='business_'+tenant.replaceAll('-','');
+ try {
+  await db.exec(`
+    create schema platform_private; create schema ${s};
+    create role anon; create role authenticated; create role service_role;
+    create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz);
+    create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean not null);
+    create table ${s}.booking_technicians(id uuid primary key,name text,is_active bool,sort_order int,
+      gender text,allowed_service_ids uuid[],created_at timestamptz,updated_at timestamptz);
+    insert into platform_private.tenants values
+      ('${tenant}','${s}','active','{"booking":true}',null),
+      ('${other}','${s}','active','{"booking":true}',null);
+    insert into ${s}.booking_technicians
+      select x,'技師 '||n,n<>4,n,'female',null,now(),now()
+      from unnest(array['${a}','${b}','${c}','${d}','${e}']::uuid[]) with ordinality as r(x,n);
+    insert into platform_private.technician_applications values
+      ('${other}','${b}','suspended',false),
+      ('${tenant}','${a}','suspended',false),
+      ('${tenant}','${c}','suspended',true),
+      ('${tenant}','${d}','suspended',false);
+  `);
+  await db.exec(migration('20261205164400_member_suspended_technician_roster.sql'));
+  const list=async id=>{
+   const {rows}=await db.query('select public.platform_member_booking_active_technicians($1) v',[id]);
+   return rows[0].v.map(row=>row.id);
+  };
+  assert.deepEqual(await list(tenant),[b,c,e]);
+  assert.deepEqual(await list(other),[],'a tenant cannot project another schema');
+  await db.exec(`update platform_private.technician_applications set status='approved' where tenant_id='${tenant}'`);
+  assert.deepEqual(await list(tenant),[a,b,c,e],'reapproval preserves manual roster inactivity');
+  const acl=await db.query(`select has_function_privilege('authenticated',
+    'public.platform_member_booking_active_technicians(uuid)','execute') v`);
+  assert.equal(acl.rows[0].v,false);
+ } finally {await db.close();}
+});
+
+test('member reminder contracts roll back new assignments after suspension but preserve old bookings and replay',async()=>{
+ const db=new PGlite();
+ const uid=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const [tenant,a,b,m]=[10,20,21,30].map(uid);
+ const s='business_'+tenant.replaceAll('-','');
+ try{
+  await db.exec(`
+   create schema platform_private;create schema ${s};create role service_role;create role anon;create role authenticated;
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz);
+   create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean);
+   create table ${s}.bookings(id uuid primary key default gen_random_uuid(),member_id uuid,request_id text unique,
+    technician_id uuid,start_at timestamp,end_at timestamp,reminder_enabled boolean default false,reminder_time time default '18:00');
+   create table ${s}.booking_participant_reservations(booking_id uuid,technician_id uuid,start_at timestamp,end_at timestamp,is_active boolean);
+   create table ${s}.booking_settings(id int primary key,require_primary_technician boolean,primary_technician_id uuid);
+   create table ${s}.events(event_type text);
+   create function ${s}.emit_realtime_invalidation(text[],text) returns void language sql as
+    $$insert into ${s}.events values($2)$$;
+   create function public.platform_provision_business(uuid) returns void language sql as $$select null::void$$;
+   insert into platform_private.tenants values ('${tenant}','${s}','active','{"booking":true}',null);
+   insert into platform_private.technician_applications values('${tenant}','${a}','approved',false);
+   create function ${s}.fixture_book(text,uuid,date,time,jsonb,uuid default null) returns ${s}.bookings
+    language plpgsql as $$declare result ${s}.bookings; slot_start timestamp; finish_at timestamp;
+    begin
+     if $6 is null then select * into result from ${s}.bookings where member_id=$2 and request_id=$1;
+      if found then return result;end if;
+     end if;
+     slot_start:=$3+$4;finish_at:=slot_start+interval '30 minutes';
+     if $6 is null then
+      insert into ${s}.bookings(member_id,request_id,technician_id,start_at,end_at)
+       values($2,$1,nullif($5->0->>'technicianId','')::uuid,slot_start,finish_at) returning * into result;
+     else
+      update ${s}.bookings b set request_id=$1,technician_id=nullif($5->0->>'technicianId','')::uuid,
+       start_at=slot_start,end_at=finish_at where b.id=$6 and b.member_id=$2 returning * into result;
+      delete from ${s}.booking_participant_reservations where booking_id=result.id;
+     end if;
+     if jsonb_array_length($5)>1 then
+      insert into ${s}.booking_participant_reservations(booking_id,technician_id,start_at,end_at,is_active)
+       select result.id,nullif(x->>'technicianId','')::uuid,slot_start,finish_at,true from jsonb_array_elements($5) x;
+     end if;
+     insert into ${s}.events values('fixture.booking');
+     return result;
+    end$$;
+  `);
+  const original=migration('20261031090000_member_booking_reminder_choice.sql');
+  const contracts=[
+   ['create_booking_bundle','text,uuid,date,time,jsonb,text,jsonb','$1,$2,$3,$4,$5',''],
+   ['update_booking_bundle','uuid,timestamptz,text,text,uuid,date,time,jsonb,text,jsonb','$4,$5,$6,$7,$8,$1',''],
+   ['create_group_booking','text,uuid,date,time,jsonb,text,text,text,text,text,jsonb','$1,$2,$3,$4,$5','_v2'],
+   ['update_group_booking','uuid,timestamptz,text,text,uuid,date,time,jsonb,text,text,text,text,text,jsonb','$4,$5,$6,$7,$8,$1','_v2'],
+  ];
+  for(const [name,sig,args,v] of contracts){
+   await db.exec(`create function ${s}.${name}_with_benefits_request${v}(${sig}) returns ${s}.bookings
+      language sql as $$select ${s}.fixture_book(${args})$$`);
+   const header='create or replace function public.'+name+'_with_benefits_reminder'+v+'(';
+   const start=original.indexOf(header);
+   assert.ok(start>=0);
+   await db.exec(original.slice(start,original.indexOf('end $reminder_wrapper$;',start)+22).replaceAll('public.',s+'.'));
+  }
+  const installer=migration('20261204204600_booking_roster_internal_base_writers.sql').match(
+   /create function platform_private\.booking_roster_replace_once[\s\S]+?\$[a-z]*\$;/)[0];
+  await db.exec(installer);
+  await db.exec(migration('20261205164400_member_suspended_technician_roster.sql'));
+  await db.exec(migration('20261205164420_member_suspended_technician_writes.sql'));
+  const p=(...techs)=>JSON.stringify(techs.map(technicianId=>({technicianId})));
+  const create=(id,techs,group=false)=>db.query(group
+   ? `select (${s}.create_group_booking_with_benefits_reminder_v2($1,$2,'2099-04-01','10:00',$3,'','member','','','','[]',false,'18:00')).id`
+   : `select (${s}.create_booking_bundle_with_benefits_reminder($1,$2,'2099-04-01','10:00',$3,'','[]',false,'18:00')).id`,
+   [id,m,techs]);
+  const edit=(id,req,techs,start)=>db.query(`select (${s}.update_group_booking_with_benefits_reminder_v2(
+   $1,now(),'user',$2,$3,'2099-04-01',$4,$5,'','member','','','','[]',false,'18:00')).id`,[id,req,m,start,techs]);
+  const originalId=(await create('BOOK-original',p(a))).rows[0].id;
+  await db.exec("update platform_private.technician_applications set status='suspended'");
+  await assert.rejects(create('BOOK-later',p(a)),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(create('BOOK-group-later',p(b,a),true),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await db.exec(`insert into ${s}.booking_settings values(1,true,'${a}')`);
+  await assert.rejects(create('BOOK-legacy-required',p(null)),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await db.exec(`delete from ${s}.booking_settings`);
+  await assert.rejects(edit(originalId,'BOOK-moved',p(a),'11:00'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  const rows=(await db.query(`select request_id from ${s}.bookings`)).rows;
+  assert.deepEqual(rows,[{request_id:'BOOK-original'}]);
+  assert.equal((await create('BOOK-original',p(a))).rows[0].id,originalId);
+  assert.equal((await edit(originalId,'BOOK-kept',p(a),'10:00')).rows[0].id,originalId);
+  assert.ok((await create('BOOK-coworker',p(b))).rows[0].id);
+  await db.exec("update platform_private.technician_applications set reapply_allowed=true");
+  assert.ok((await create('BOOK-route-change',p(a))).rows[0].id);
+  const events=await db.query(`select event_type,count(*)::int n from ${s}.events group by event_type order by event_type`);
+  assert.deepEqual(events.rows,[{event_type:'booking.technician.availability.changed',n:2},{event_type:'fixture.booking',n:4}]);
+ }finally{await db.close();}
 });

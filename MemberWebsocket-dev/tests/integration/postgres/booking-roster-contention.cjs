@@ -200,3 +200,63 @@ test('PG17 two simultaneous pending requests for one member cannot exceed the ca
     [{request_id:'first'},{request_id:'separate-member'}]);
  } finally {await db.close();}
 });
+
+test('PG17 individual suspension and member assignment serialize without blocking another technician',async()=>{
+ const {db}=await database();
+ const member='10000000-0000-4000-8000-000000000040',coworker='10000000-0000-4000-8000-000000000041';
+ try {
+  await db.exec(`
+   create schema platform_private;create schema ${s};
+   create table platform_private.tenants(id uuid primary key,runtime_schema text,status text,features jsonb,expires_at timestamptz);
+   create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean);
+   create table ${s}.booking_settings(id int,require_primary_technician boolean,primary_technician_id uuid);
+   create table ${s}.bookings(id uuid primary key,member_id uuid,technician_id uuid,start_at timestamp,end_at timestamp);
+   create table ${s}.booking_participant_reservations(booking_id uuid,technician_id uuid,start_at timestamp,end_at timestamp,is_active boolean);
+   create function ${s}.emit_realtime_invalidation(text[],text) returns void language sql as $$select null::void$$;
+   insert into platform_private.tenants values('${tenant}','${s}','active','{"booking":true}',null);
+   insert into platform_private.technician_applications values('${tenant}','${staff}','approved',false);
+  `);
+  await db.exec(migration('20261205164400_member_suspended_technician_roster.sql'));
+  await db.exec(migration('20261205164420_member_suspended_technician_writes.sql').split('-- The four member-only reminder contracts')[0]);
+  await db.exec(`create function ${s}.member_submit(k uuid,t uuid) returns void language plpgsql as $$
+   begin
+    insert into ${s}.bookings values(k,'${member}',t,'2099-01-08 09:00','2099-01-08 09:30');
+    perform platform_private.assert_member_booking_technicians_available('${tenant}','${s}',k,'${member}');
+   end$$;`);
+  const control=await db.connect(),writer=await db.connect();
+  const wpid=(await writer.query('select pg_backend_pid() pid')).rows[0].pid;
+  const cpid=(await control.query('select pg_backend_pid() pid')).rows[0].pid;
+  const waitForLock=async pid=>{
+   for(let n=0;n<150;n++){
+    if((await db.query('select wait_event from pg_stat_activity where pid=$1',[pid])).rows[0]?.wait_event==='advisory')return;
+   }
+   assert.fail('same technician must wait for the other transaction');
+  };
+  const submit=(c,k,t=staff)=>c.query(`select ${s}.member_submit($1,$2)`,[k,t]);
+  const suspend=c=>c.query("update platform_private.technician_applications set status='suspended' where technician_id=$1",[staff]);
+  const resume=c=>c.query("update platform_private.technician_applications set status='approved' where technician_id=$1",[staff]);
+  const [rejected,other,existing]=Array.from({length:3},()=>crypto.randomUUID());
+  let pending;
+  await control.query("set statement_timeout='5s'"); await writer.query("set statement_timeout='5s'");
+  try {
+   await control.query('begin');
+   await suspend(control);
+   pending=submit(writer,rejected).then(()=>null,error=>error);
+   await waitForLock(wpid);
+   await submit(db,other,coworker);
+   await control.query('commit');
+   assert.equal((await pending)?.message,'BOOKING_TECHNICIAN_UNAVAILABLE');
+   await resume(control);
+   await writer.query('begin');
+   await submit(writer,existing);
+   pending=suspend(control).then(()=>null,error=>error);
+   await waitForLock(cpid);
+   await writer.query('commit');
+   assert.equal(await pending,null);
+  } finally {
+   await Promise.all([control.query('rollback'),writer.query('rollback')]);
+   if(pending)await pending;
+  }
+  assert.deepEqual((await db.query(`select id from ${s}.bookings`)).rows.map(x=>x.id).sort(),[other,existing].sort());
+ }finally{await db.close();}
+});

@@ -3,7 +3,7 @@ import { buildTechnicianAvailability } from '../_shared/technician-availability.
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
-import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
+import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract } from "../_shared/auth-contract.ts";
@@ -132,10 +132,11 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
   return Boolean(result.data?.length);
 }
 
-async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "") {
+async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
   const [settingsResult, techResult] = await Promise.all([
     supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled").eq("id", 1).single(),
-    supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
+    useMemberRoster ? supabase.rpc("platform_member_booking_active_technicians")
+      : supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
   const settings = settingsResult.data;
@@ -228,12 +229,12 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   return { settings, primaryId, participants: normalized, assignments, totalDurationMinutes, totalAmount, storeServiceMinutes, staffParticipants, activeTechnicians:techResult.data||[] };
 }
 
-async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null) {
+async function slots(supabase: ReturnType<typeof db>, member: any, body: Json, origin?: string | null, useMemberRoster = false) {
   if (String(body.serviceRecipientMemberCode ?? "").trim()) {
     throw new ApiError(400,"BOOKING_DELEGATION_DISABLED","已停止受理代約，請由受服務人本人預約。");
   }
   const [group, tierResult] = await Promise.all([
-    normalizeGroup(supabase, body, member.salutation || ""),
+    normalizeGroup(supabase, body, member.salutation || "", useMemberRoster),
     supabase.rpc("member_booking_tier_privileges", {p_member_id:member.id}),
   ]);
   if (tierResult.error) throw new ApiError(503, "TIER_PRIVILEGES_UNAVAILABLE", "會員階級預約限制暫時無法載入。");
@@ -421,7 +422,7 @@ serveBusiness('booking-group-slots-api',async (request: Request) => {
     }
     await consumeRateLimit(supabase, lineUserId);
     const member = await activeMember(supabase, lineUserId);
-    const result = await slots(supabase, member, body, origin);
+    const result = await slots(supabase, member, body, origin, Boolean(businessContext()));
     return result instanceof Response ? result : reply(origin, { ok: true, data: result });
   } catch (error) {
     return fail(origin, error);
