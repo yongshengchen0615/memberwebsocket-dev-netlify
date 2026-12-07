@@ -6,7 +6,7 @@ export function frontdeskTechnicianWorkspaceInput(action,body){
  const invalid=()=>{throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的技師與預約狀態。');};
  const {technicianId,status,cursor,bookingId}=body;
  if(technicianId!==null && (typeof technicianId!=='string'||!uuid.test(technicianId)))return invalid();
- if(!['pending','confirmed'].includes(status))return invalid();
+ if(!['pending','confirmed','new','modification'].includes(status))return invalid();
  if(bookingId!==undefined&&(typeof bookingId!=='string'||!uuid.test(bookingId)||cursor!==undefined))return invalid();
  if(cursor!==undefined&&(!cursor||typeof cursor.id!=='string'||!uuid.test(cursor.id)||
    typeof cursor.startAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(cursor.startAt)||

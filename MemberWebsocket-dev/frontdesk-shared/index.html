@@ -12,13 +12,13 @@
  <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-technician-workspace-20261205-1&large-text=20261205-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261206-pending-badge-1">
- <script src="../frontdesk-technician-tabs.js?v=20261206-pending-badge-1" defer></script>
+ <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261207-status-tabs-2">
+ <script src="../frontdesk-technician-tabs.js?v=20261207-status-tabs-2" defer></script>
  <link rel="stylesheet" href="../frontdesk-edit-form.css?v=20261206-1">
  <script src="../booking/service-type-color.js?v=20261206-1" defer></script>
  <script src="../frontdesk-edit-form.js?v=20261206-parity-1" defer></script>
   <script src="../frontdesk-conflict-cadence.js?v=20261206-1" defer></script>
- <script src="./app.js?v=shared-frontdesk-technician-workspace-20261205-1&conflict-cadence=20261206-1&draft-reconcile=20261207-2" defer></script>
+ <script src="./app.js?v=shared-frontdesk-technician-workspace-20261205-1&conflict-cadence=20261206-1&draft-reconcile=20261207-2&status-tabs=20261207-2" defer></script>
 </head>
 <body>
  <main class="shared-shell">
@@ -35,6 +35,7 @@
    <p id="staffName" hidden></p><p id="staffHelp" class="muted"></p>
    <button id="applyButton" type="button" hidden>送出共用櫃檯申請</button>
   </section>
+  <nav id="sharedMerchantTabs" class="frontdesk-technician-tabs" aria-label="依商家查看預約" hidden></nav>
   <nav id="sharedTechnicianTabs" data-controls="bookingList" class="frontdesk-technician-tabs" aria-label="依技師查看預約" hidden></nav>
   <section id="storesPanel" class="shared-card" aria-labelledby="storesHeading" hidden>
    <h2 id="storesHeading">選擇要處理的商家</h2>
@@ -55,7 +56,7 @@
     <button id="refreshBookings" class="secondary" type="button">更新預約</button>
    </div>
    <nav id="sharedStatusTabs" class="frontdesk-status-tabs" aria-label="預約狀態" hidden>
-    <button type="button" data-view="pending" aria-pressed="true">待審核</button><button type="button" data-view="confirmed" aria-pressed="false">已確認</button>
+    <button type="button" data-view="new" aria-pressed="true">待確認</button><button type="button" data-view="confirmed" aria-pressed="false">已確認</button><button type="button" data-view="modification" aria-pressed="false">待審核修改</button>
    </nav>
    <label id="sharedLegacyView">預約狀態 <select id="sharedBookingView"><option value="pending">待審核</option><option value="confirmed">已確認</option></select></label>
    <p id="bookingStatus" class="muted" role="status" aria-live="polite"></p>
