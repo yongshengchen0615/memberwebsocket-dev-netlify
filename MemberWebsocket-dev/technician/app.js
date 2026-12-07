@@ -679,20 +679,22 @@
     }
   }
 
-  function applicationReceiptText() {
-    const name = Array.from(String(byId('businessName').textContent || '')
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 60).join('') || '商家';
-    return `我已送出 ${name} 技師申請，請等候管理員審核。`;
+  function applicationReceiptText(title) {
+    const pageTitle = typeof title === 'string' ? Array.from(title
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 60).join('') : '';
+    return pageTitle
+      ? `我已送出 ${pageTitle} 技師申請，請等候管理員審核。`
+      : '我已送出技師申請，請等候管理員審核。';
   }
 
-  function showApplicationChatDraft() {
+  function showApplicationChatDraft(message) {
     if (!technicianOaId) return;
     chatDraft.href = 'https://line.me/R/oaMessage/' + encodeURIComponent(technicianOaId) + '/?' +
-      encodeURIComponent(applicationReceiptText());
+      encodeURIComponent(message);
     chatDraft.hidden = false;
   }
 
-  async function sendApplicationReceipt(stillCurrent) {
+  async function sendApplicationReceipt(stillCurrent,message) {
     // Like member registration, LIFF can send only to the current one-to-one
     // chat, not a configurable destination. Never include applicant details.
     try {
@@ -705,7 +707,7 @@
       if (permission?.state !== 'granted') return 'unavailable';
       if (!stillCurrent()) return 'stale';
       if (!currentOneToOneChat()) return 'unavailable';
-      await sdk.sendMessages([{ type: 'text', text: applicationReceiptText() }]);
+      await sdk.sendMessages([{ type: 'text', text: message }]);
       return 'sent';
     } catch {
       // A provider refusal or lost response never authorizes another send.
@@ -743,17 +745,18 @@
       render(newest, { keepWorkDraft: action === 'technician.vacation.save' });
       setStatus(success);
       if (action === 'technician.apply' && newest?.applicationSubmitted === true && newest.application?.status === 'pending') {
+        const message = applicationReceiptText(newest.applicationPageTitle);
         if (!sendApplicationChat) {
-          showApplicationChatDraft();
+          showApplicationChatDraft(message);
           if (!technicianOaId) setStatus(success + ' 若要回覆商家，請手動開啟原本的技師官方帳號對話。');
           return;
         }
         const currentReceipt = () => epoch === marker && state === newest && status.textContent === success;
-        void sendApplicationReceipt(currentReceipt).then(result => {
+        void sendApplicationReceipt(currentReceipt,message).then(result => {
           if (!currentReceipt()) return;
           if (result === 'sent') setStatus(success + ' 已同步到 LINE 對話。');
           if (result === 'unavailable') {
-            showApplicationChatDraft();
+            showApplicationChatDraft(message);
             setStatus(success + ' 此入口無法傳送 LINE 對話訊息；不必重新申請。');
           }
           if (result === 'uncertain') setStatus(success + ' 暫時無法確認 LINE 訊息是否送達；不必重新申請。');

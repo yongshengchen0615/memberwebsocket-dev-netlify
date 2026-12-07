@@ -27,7 +27,7 @@ test('TECH-001 public only emits technician LIFF/OA and validates origin before 
   const {createTechnicianHandler}=await imports();
   let calls=0;
   const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,
-    db:{rpc:async name=>{calls++;return {data:name==='platform_technician_public'?context:true};}},
+    db:{rpc:async name=>{calls++;return {data:name==='platform_technician_public'?{...context,applicationPageTitle:'網頁抬頭'}:true};}},
     verifyIdentity:async()=>assert.fail('public does not verify an ID token')});
   assert.equal((await handle(req({action:'technician.public'},'https://elsewhere.example'))).status,403);
   assert.equal(calls,0);
@@ -43,9 +43,9 @@ test('TECH-002 application uses current merchant OA proof; rejects wrong subject
   const writes=[];let matching=false;
   const handle=createTechnicianHandler({allowedOrigins:new Set([origin]),encryptionKey:()=>key,
     db:{rpc:async(name,args)=>{
-      if(name==='platform_technician_public')return {data:context};
+      if(name==='platform_technician_public')return {data:{...context,applicationPageTitle:'經絡預約服務站'}};
       if(name==='platform_technician_credentials'){assert.deepEqual(args,{p_tenant_id:tenantId,p_messaging_channel_id:'20002',p_revision:2});return {data:{envelope}};}
-      if(name==='platform_technician_request'){writes.push(args);return {data:{application:{status:'pending'}}};}
+      if(name==='platform_technician_request'){writes.push(args);return {data:{applicationSubmitted:writes.length===1,application:{status:'pending'}}};}
       assert.equal(name,'consume_api_rate_limit');return {data:true};
     }},
     verifyIdentity:async(idToken,expected)=>{assert.equal(expected,context.loginChannelId);assert.equal(idToken,'fixture');return identity;},
@@ -57,10 +57,13 @@ test('TECH-002 application uses current merchant OA proof; rejects wrong subject
   });
   assert.equal((await handle(memberWrite('technician.apply'))).status,409);assert.equal(writes.length,0);
   matching=true;
-  const response=await handle(memberWrite('technician.apply',{displayName:'forged',lineUserId:'forged',verifiedConfigRevision:999,technicianId:techId}));
+  const response=await handle(memberWrite('technician.apply',{displayName:'forged',lineUserId:'forged',verifiedConfigRevision:999,technicianId:techId,applicationPageTitle:'其他商家抬頭'}));
   assert.equal(response.status,200);
+  assert.equal((await response.json()).data.applicationPageTitle,'經絡預約服務站');
   assert.deepEqual(writes[0],{p_actor:lineUserId,p_tenant_id:tenantId,p_channel_id:'20001',p_issued_at:new Date(issuedAtMs).toISOString(),
     p_action:'apply',p_body:{displayName:'Verified technician',oaVerified:true,verifiedMessagingChannelId:'20002',verifiedConfigRevision:2}});
+  const replay=await handle(memberWrite('technician.apply'));
+  assert.equal(Object.hasOwn((await replay.json()).data,'applicationPageTitle'),false);
 });
 
 test('TECH-003 write validates explicit dates and only forwards authorized self-service fields',async()=>{

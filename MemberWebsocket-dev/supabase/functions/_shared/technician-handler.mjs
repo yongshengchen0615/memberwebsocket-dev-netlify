@@ -210,7 +210,10 @@ export function createTechnicianHandler({db,allowedOrigins,encryptionKey,fetchIm
         : action==='vacation.save'&&!Object.hasOwn(input,'addDates')
         ? await technicianRpc(db,'platform_technician_vacations_add_batch',args)
         : await technicianRpc(db,'platform_technician_request',{...args,p_action:action==='vacation.save'?'vacation.edit':action});
-      const response=json({ok:true,data},200);
+      const output=action==='apply' && data?.applicationSubmitted===true
+        ? {...data,applicationPageTitle:typeof context.applicationPageTitle==='string' ? context.applicationPageTitle : null}
+        : data;
+      const response=json({ok:true,data:output},200);
       if (action==='booking.complete' && data?.completed===true && data.bookingId===input.bookingId) {
         try { await wakeCompletion(context.tenantId,response); } catch { /* Existing outbox retries independently. */ }
       }
