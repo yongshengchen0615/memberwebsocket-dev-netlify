@@ -259,6 +259,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await h.db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
   await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
   await executeMigration(h.db,'20261205163230_technician_booking_outcomes.sql');
+  await executeMigration(h.db,'20261205164430_technician_booking_day.sql');
 
   const workspace=(p_action,p_body,p_actor=worker,error,p_tenant_id=t.id)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body
@@ -280,6 +281,16 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await workspace('booking.complete',upcomingVersion,stranger,'TECHNICIAN_LINK_REQUIRED');
   await workspace('booking.list',{status:'confirmed'},worker,'TECHNICIAN_UNAVAILABLE',other.id);
   await workspace('booking.list',{status:'pending'},worker,'PLATFORM_INVALID_INPUT');
+  const daily=(date,who=worker,error,tenant=t.id)=>workspace('booking.day',{date},who,error,tenant);
+  assert.deepEqual(await daily(plusTwo),{date:plusTwo,complete:true,bookings:[{
+    bookingName:upcoming[0].bookingName,status:'confirmed',assignments:upcoming[0].assignments
+  }]});
+  assert.deepEqual((await daily(plusTwo,groupWorker)).bookings,[]);
+  await daily(plusTwo,stranger,'TECHNICIAN_LINK_REQUIRED');
+  await daily(plusTwo,worker,'TECHNICIAN_UNAVAILABLE',other.id);
+  await daily('2026-02-30',worker,'PLATFORM_INVALID_INPUT');
+  await workspace('booking.day',{date:plusTwo,technicianId:tech.technicianId},worker,'PLATFORM_INVALID_INPUT');
+
   const historyDay=(await h.db.query("select ((now() at time zone 'Asia/Taipei')::date-2)::text d")).rows[0].d;
   const past=await booking(historyDay,'18:00','18:30',{participantEnd:'18:30',historical:'confirmed'});
   const pastRow=(await workspace('booking.list',{status:'confirmed'})).bookings.find(x=>x.id===past);
@@ -346,6 +357,21 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(displayedConflict.assignments[0].items,['服務']);
   assert.equal(displayedConflict.canComplete,false);
   assert.equal(displayedConflict.canNoShow,false);
+  const dailyHistory=(await daily(historyDay)).bookings;
+  assert.deepEqual(dailyHistory.map(x=>[x.bookingName,x.status]),[['會員','cancelled'],['櫃檯人員預約','confirmed']]);
+  const largeDate=(await h.db.query('select ($1::date-2)::text d',[historyDay])).rows[0].d;
+  const nextDate=(await h.db.query('select ($1::date+1)::text d',[largeDate])).rows[0].d;
+  for (let i=30;i>=0;i--){
+   const m=['00','15','30','45'][i%4];
+   await booking(largeDate,'22:'+m,'23:'+m,{duration:60,historical:'cancelled'});
+  }
+  await booking(largeDate,'23:45','00:15',{historical:'cancelled'});
+  const largeDay=(await daily(largeDate)).bookings;
+  assert.equal(largeDay.length,32);
+  assert.equal(largeDay[0].assignments[0].startAt,largeDate+'T22:00:00');
+  assert.equal(largeDay.at(-1).assignments[0].endAt,nextDate+'T00:15:00');
+  assert.deepEqual((await daily(nextDate)).bookings,[largeDay.at(-1)]);
+
   const conflictVersion={bookingId:shiftedConflict,expectedUpdatedAt:displayedConflict.updatedAt};
   await workspace('booking.no_show',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
   await workspace('booking.complete',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
@@ -584,6 +610,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(reopened.map(x=>x.applicationSubmitted).sort(),[false,true],
    'only the first valid OA-rotation reapplication owns a receipt');
   await self('apply',renewed,replacement,'TECHNICIAN_REVIEW_REQUIRED');
+  assert.deepEqual((await h.db.query("select has_function_privilege('service_role','platform_private.technician_booking_day(text,uuid,timestamptz,date)','execute') granted")).rows[0],{granted:false});
   const triggers=(await h.db.query(`select count(*)::int n from pg_trigger g join pg_class c on c.oid=g.tgrelid
     join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($1,$2) and tgname='technician_availability_guard'`,
    [t.runtime_schema,other.runtime_schema])).rows[0].n;
