@@ -186,14 +186,38 @@ async function loadMemberMonthTimes(supabase: SupabaseClient, memberId: string, 
   return rows;
 }
 
+async function loadMemberPendingBookingGate(supabase: SupabaseClient, memberId: string, rawLimit: unknown) {
+  const limit = rawLimit == null ? 0 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 0 || limit > 100) {
+    throw new ApiError(503, "BOOKING_SETTINGS_INVALID", "預約共用設定不正確。");
+  }
+  if (limit === 0) return { blocked: false, limit, recordDates: [] };
+  // Match the insert guard, not the calendar's active-history filter: a pending
+  // cancellation still counts, and pending bookings can be in another month.
+  const result = await supabase.from("bookings").select("booking_date")
+    .eq("member_id", memberId).eq("status", "pending")
+    .order("booking_date", { ascending: true }).order("id", { ascending: true }).limit(101);
+  if (result.error || !Array.isArray(result.data))
+    throw new ApiError(503, "PENDING_BOOKING_LIMIT_UNAVAILABLE", "暫時無法確認待確認預約名額。");
+  const blocked = result.data.length >= limit;
+  const recordDates = blocked
+    ? [...new Set(result.data.slice(0, 100).map(row => safeLeaveDate(row.booking_date)).filter(Boolean))]
+    : [];
+  return { blocked, limit, recordDates, ...(blocked && result.data.length > 100 ? { moreRecords: true } : {}) };
+}
+
 async function loadCalendar(supabase: SupabaseClient, month: string, memberId: string): Promise<Json> {
   const startDate = `${month}-01`;
   const endDate = nextMonthStart(month);
   const [settingsResult, tierResult, holidaysResult, rows, leave] = await Promise.all([
     supabase.from("booking_settings")
-      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled")
+      .select("min_advance_days,max_advance_days,booking_notice,holiday_notice,out_of_range_notice,work_start_time,work_end_time,phone_booking_number,require_primary_technician,technician_hours_enabled,pending_booking_limit")
       .eq("id", 1)
-      .maybeSingle(),
+      .maybeSingle().then(async result => ({
+        ...result,
+        gate: result.error || !result.data ? null
+          : await loadMemberPendingBookingGate(supabase, memberId, result.data.pending_booking_limit),
+      })),
     supabase.rpc("member_booking_tier_privileges", {p_member_id: memberId}),
     supabase.from("calendar_items")
       .select("calendar_item_id,title,description,starts_on,ends_on,accent")
@@ -264,6 +288,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     month,
     today,
     technicianLeaveSupported: true,
+    pendingBookingGate: settingsResult.gate,
     hoursByDate: leave.hoursByDate,
     primaryTechnicianLeaveDates,
     allTechnicianLeaveDates,

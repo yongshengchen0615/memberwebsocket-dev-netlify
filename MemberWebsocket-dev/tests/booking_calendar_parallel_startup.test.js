@@ -129,3 +129,36 @@ test('primary and collective leave block only scoped days and never reveal staff
  unavailable=true;
  await assert.rejects(context.loadCalendar(db,'2026-12','joined-member'),error=>error.code==='TECHNICIAN_LEAVE_UNAVAILABLE');
 });
+
+test('pending capacity projection matches the write guard without exposing other members or querying for an unlimited merchant', async () => {
+ const ctx={Date,Intl,serveBusiness(){}};
+ vm.createContext(ctx);vm.runInContext(stripTypeScriptTypes(source),ctx);
+ const calls=[];
+ const rows=[
+  {member_id:'member-a',status:'pending',booking_date:'2027-01-31',cancellation_requested_at:'2026-12-02'},
+  {member_id:'member-a',status:'pending',booking_date:'2027-01-31'},
+  {member_id:'member-a',status:'confirmed',booking_date:'2027-01-15'},
+  {member_id:'member-b',status:'pending',booking_date:'2026-12-15'},
+ ];
+ let readFailure=false;
+ const db={from(table){
+  calls.push(['table',table]);let scoped=rows,limit=Infinity;
+  const q={select(fields){calls.push(['select',fields]);return q;},eq(key,value){
+   calls.push(['eq',key,value]);scoped=scoped.filter(row=>row[key]===value);return q;},
+   order(){return q;},limit(value){limit=value;return q;},then(a,b){return Promise.resolve(readFailure?{error:Error('fixture')}:
+    {data:scoped.slice(0,limit).map(({booking_date})=>({booking_date}))}).then(a,b);}};
+  return q;
+ }};
+ const run=async(member,limit)=>JSON.parse(JSON.stringify(await ctx.loadMemberPendingBookingGate(db,member,limit)));
+ assert.deepEqual(await run('member-a',0),{blocked:false,limit:0,recordDates:[]});
+ assert.equal(calls.length,0);
+ assert.deepEqual(await run('member-a',2),{blocked:true,limit:2,recordDates:['2027-01-31']});
+ assert.deepEqual(calls,[['table','bookings'],['select','booking_date'],['eq','member_id','member-a'],['eq','status','pending']]);
+ assert.deepEqual(await run('member-a',3),{blocked:false,limit:3,recordDates:[]});
+ assert.deepEqual(await run('member-b',2),{blocked:false,limit:2,recordDates:[]});
+ assert.deepEqual(await run('member-a',1),{blocked:true,limit:1,recordDates:['2027-01-31']});
+ rows[0].status='cancelled';
+ assert.deepEqual(await run('member-a',2),{blocked:false,limit:2,recordDates:[]});
+ readFailure=true;
+ await assert.rejects(run('member-a',1),error=>error.code==='PENDING_BOOKING_LIMIT_UNAVAILABLE');
+});

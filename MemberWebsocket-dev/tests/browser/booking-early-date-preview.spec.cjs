@@ -5,10 +5,13 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
+ const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
+ const pendingDate=nextMonth+'-02';
+ let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:1,recordDates:[pendingDate]}:null;
  await page.route(fixtureSite+'/**',route=>{
   const p=new URL(route.request().url()).pathname;
   if(p.endsWith('config.json'))return route.fulfill({json:config});
@@ -92,6 +95,10 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
    historyDate:input.bookingDate,
    bookingGroups:input.bookingDate===open ? {'old-day':{partySize:1,participants:[{items:[],memberNote:'原本的備註'}]}} : {},
   };
+  if(pendingLimitRace && input.action==='user.booking.group.create'){
+    pendingBookingGate={blocked:true,limit:1,recordDates:[pendingDate]};
+    return r.fulfill({status:409,json:{ok:false,error:{code:'BOOKING_PENDING_LIMIT_REACHED',message:'待確認預約已達上限。'}}});
+  }
   if(optionalPrimary&&input.action==='user.booking.group.create')data={booking:{
    bookingId:'submitted-one',bookingDate:open,startTime:'10:00',endTime:'10:40',status:'pending',
    totalDurationMinutes:40,totalAmount:600,items:[],participants:input.participants,
@@ -112,14 +119,14 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['王技師','林技師']}}}});
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
-   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
+   data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},...(pendingBookingGate?{pendingBookingGate}:{}),...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
     occupiedDates:lazyHistory?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
   if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen};
+ return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,setPendingGate(gate){pendingBookingGate=gate;}};
 }
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
@@ -148,6 +155,32 @@ test('booking shows authenticated date choices before service/history bootstrap 
   expect(h.calls).not.toContain('user.booking.slots');
  }finally{h.hold.release();}
 });
+test('pending cap replaces available dates even before bootstrap and restores them when a slot frees',async({page})=>{
+ await page.setViewportSize({width:320,height:760});
+ const h=await fixture(page,{pendingLimitFixture:true,lazyHistory:true});
+ try{
+  await expect(page.locator('#bookingView')).toBeVisible();
+  const notice=page.locator('#bookingPendingLimitNotice');
+  await expect(notice.getByText('待確認預約已達 1 筆上限')).toBeVisible();
+  await expect(page.locator('#bookingDateList')).toBeHidden();
+  await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+  await expect(page.locator('#bookingDatePreviewStatus')).toBeHidden();
+  await expect(notice.locator('[data-booking-record-date="'+h.pendingDate+'"]')).toBeVisible();
+  h.hold.release(); h.historyHold.release();
+  await notice.locator('[data-booking-record-date="'+h.open+'"]').click();
+  await expect(page.locator('#bookingDayModal')).toBeVisible();
+  await expect(page.locator('#bookingList')).toContainText('13:00');
+  await expect(page.locator('#startDayBookingButton')).toBeHidden();
+  await page.locator('#closeBookingDayButton').click();
+  h.setPendingGate({blocked:false,limit:1,recordDates:[]});
+  await notice.getByRole('button',{name:'重新確認預約名額'}).click();
+  await expect(notice).toBeHidden();
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
+  await page.locator('#calendarGrid [data-date="'+h.open+'"]').click();
+  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
+ }finally{h.hold.release();h.historyHold.release();}
+});
+
 test('first available batch can be selected before the latter batch and completion',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.setViewportSize({width:320,height:720});
@@ -488,9 +521,9 @@ test('only the expanded date shows its own roster envelope, without an additiona
  }finally{h.hold.release();}
 });
 
-for(const named of [false,true]) test('optional primary benefit review uses the selected participants: '+named,async({page})=>{
+for(const [named,race] of [[false,false],[true,false],[false,true]]) test('optional primary benefit review uses the selected participants: '+named+' / cap race '+race,async({page})=>{
  await page.setViewportSize({width:390,height:844});
- const h=await fixture(page,{slotStreaming:true,optionalPrimary:true});
+ const h=await fixture(page,{slotStreaming:true,optionalPrimary:true,pendingLimitRace:race});
  try{
   h.hold.release();
   await expect(page.locator('#bookingView')).toBeVisible();
@@ -516,6 +549,12 @@ for(const named of [false,true]) test('optional primary benefit review uses the 
    await expect.poll(()=>h.requests.filter(x=>x.action==='user.booking.group.create').length).toBe(1);
    expect(h.requests.find(x=>x.action==='user.booking.group.create').benefits).toEqual([]);
    await expect(page.locator('#bookingBenefitModal')).toBeHidden();
+   if(race){
+    await expect(page.locator('#bookingConfirmModal')).toBeHidden();
+    await expect(page.locator('#bookingPendingLimitNotice')).toBeVisible();
+    await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+    await expect(page.locator('#bookingPendingLimitNotice [data-booking-record-date="'+h.pendingDate+'"]')).toBeVisible();
+   }
   }
  }finally{h.hold.release();}
 });
