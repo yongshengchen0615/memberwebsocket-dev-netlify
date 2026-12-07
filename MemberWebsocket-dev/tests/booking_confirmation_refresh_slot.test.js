@@ -112,6 +112,7 @@ function createHarness({ slotAvailable = true, deferredSlot = null } = {}) {
   };
   const functions = vm.runInNewContext([
     section('  function bootstrapView(', '\n  function pruneSelections('),
+    section('  function pendingBookingLimitReached(', '\n  function bookingRestricted('),
     section('  function invalidateSlotRead(', '\n  function selectSlot('),
     section('  function selectSlot(', '\n  function reminderPreference('),
     section('  function skipsBenefitReview(', '\n  function updateConfirmationAction('),

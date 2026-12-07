@@ -73,6 +73,14 @@
     els.bookingReminderTime.addEventListener('change', () => { state.pendingBookingWrite = null; });
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
+    window.addEventListener('booking:pending-limit-blocked', () => {
+      if (state.editing) return;
+      els.bookingConfirmModal.classList.add('hidden');
+      els.bookingBenefitModal.classList.add('hidden');
+      state.selectedSlot = null;
+      state.slotRestoration = null;
+      invalidateSlotRead();
+    });
     window.addEventListener('booking:history-date-selected', (event) => {
       const date = String(event.detail?.date || '');
       if (!state.historyOpen || date !== state.historyDate) resetDayHistory();
@@ -405,6 +413,9 @@
     return (state.data.services || []).filter((service) => service.serviceId !== STORE_SERVICE_ID);
   }
 
+  function pendingBookingLimitReached() {
+    return !state.editing && els.bookingView?.hasAttribute?.('data-booking-pending-limit');
+  }
   function bookingRestricted() {
     const r=state.data.bookingRestriction;
     return !state.editing && r?.restricted===true && Date.parse(r.expiresAt)>currentServerTimeMs();
@@ -814,6 +825,10 @@
       els.slotHint.textContent = missingItemsHint || '請先選擇至少一個預約項目。';
       return;
     }
+    if (pendingBookingLimitReached()) {
+      els.slotHint.textContent = '待確認預約已達上限，暫時無法新增預約。';
+      return;
+    }
     if (!state.data.today || !bookingDate) {
       els.slotHint.textContent = '請先選擇日期。';
       return;
@@ -944,6 +959,7 @@
   function openConfirmation(event) {
     event.preventDefault();
     if (state.submitting) return;
+    if (pendingBookingLimitReached()) return showFormMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
     if (bookingRestricted()) return showFormMessage('目前暫停新的線上預約，請查看到期時間或聯絡店家。','error');
     const items = selectedServiceRows();
     if (!items.length || !els.bookingDate.value || !state.selectedSlot) {
@@ -1029,6 +1045,7 @@
     if (!state.selectedSlot && state.loadingSlots && state.slotRefreshPromise) await state.slotRefreshPromise;
     if (state.submitting || els.bookingConfirmModal.classList.contains('hidden')) return;
     if (!state.selectedSlot && state.loadingSlots) return showConfirmMessage('正在重新確認可預約時段，請稍後再繼續。', 'error');
+    if (pendingBookingLimitReached()) return showConfirmMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。', 'error');
     if (!selectedItems().length || !els.bookingDate.value || reminderError()) {
       return showConfirmMessage('預約內容已變更，請返回重新確認。', 'error');
@@ -1113,6 +1130,7 @@
       showConfirmMessage(onsiteEditMessage(), 'error');
       return;
     }
+    if (pendingBookingLimitReached()) return showConfirmMessage('待確認預約已達上限，暫時無法新增預約。', 'error');
     if (bookingRestricted()) return showConfirmMessage('目前暫停新的線上預約，請聯絡店家。','error');
     const items = selectedItems();
     const bookingDate = els.bookingDate.value;
@@ -1196,6 +1214,12 @@
       }
 
       state.pendingBookingWrite = null;
+      if (!modifying && error?.code === 'BOOKING_PENDING_LIMIT_REACHED') {
+        // The transaction can see a concurrent submission before the calendar
+        // refresh. Hide date entry now; reconcile the authoritative state next.
+        window.dispatchEvent(new Event('booking:pending-limit-reached'));
+        return;
+      }
       if (error?.code === 'BOOKING_ONSITE_EDIT_REQUIRED') {
         showConfirmMessage(error.message || onsiteEditMessage(), 'error');
         return;
