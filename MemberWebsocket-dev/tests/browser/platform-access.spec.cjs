@@ -1920,6 +1920,7 @@ test('native booking settings retain the real settings transactions without read
     ADD COLUMN IF NOT EXISTS ticket_booking_required boolean NOT NULL DEFAULT true,
     ADD COLUMN IF NOT EXISTS max_party_size int NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS require_primary_technician boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS allow_member_onsite_female boolean NOT NULL DEFAULT true,
     ADD COLUMN IF NOT EXISTS primary_technician_id uuid;
    ALTER TABLE ${schema}.booking_services
     ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
@@ -1935,6 +1936,9 @@ test('native booking settings retain the real settings transactions without read
     ON CONFLICT(id) DO NOTHING;
    UPDATE ${schema}.booking_settings SET slot_buffer_minutes=10,reminder_enabled=true WHERE id=1;
   `);
+  const rosterInstaller=read('20261204204600_booking_roster_internal_base_writers.sql');
+  await h.db.exec(rosterInstaller.slice(0,rosterInstaller.indexOf('create function platform_private.install_booking_roster_internal_base_writers')));
+  await h.db.exec(read('20261205164460_root_native_member_onsite_settings.sql'));
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
     .match(/create or replace function public\.save_booking_service_type\([\s\S]+?\$function\$;/)[0];
   const typeRemove=read('20260910233000_booking_admin_crud_batch.sql')
@@ -1993,9 +1997,21 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('admin.booking.messages.save',messages)).toEqual(updated);
   const resource=await check('admin.booking.resources.bootstrap');
   expect(resource.technicians).toEqual(expect.arrayContaining([expect.objectContaining({technicianId:technician})]));
-  const resources=await check('admin.booking.resources.settings.save',{expectedUpdatedAt:resource.settings.updatedAt,
-    requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3});
-  expect(resources.settings).toMatchObject({requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3});
+  expect(resource.settings.allowMemberOnsiteFemale).toBe(true);
+  const editResources={expectedUpdatedAt:resource.settings.updatedAt,
+    requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3};
+  expect((await call('admin.booking.resources.settings.save',{...editResources,allowMemberOnsiteFemale:'false'})).status).toBe(400);
+  expect((await call('admin.booking.resources.settings.save',{...editResources,business:other.slug,allowMemberOnsiteFemale:false})).status).toBe(401);
+  const resources=await check('admin.booking.resources.settings.save',{...editResources,allowMemberOnsiteFemale:false});
+  expect(resources.settings).toMatchObject({requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3,allowMemberOnsiteFemale:false});
+  expect((await check('admin.booking.resources.bootstrap')).settings.allowMemberOnsiteFemale).toBe(false);
+  expect((await call('admin.booking.resources.settings.save',{...editResources,allowMemberOnsiteFemale:true})).status).toBe(409);
+  const oldClient=await check('admin.booking.resources.settings.save',{...editResources,expectedUpdatedAt:resources.settings.updatedAt});
+  expect(oldClient.settings.allowMemberOnsiteFemale).toBe(false);
+  const onsiteAudit=(await h.db.query('SELECT actor,detail FROM platform_private.audit_events WHERE tenant_id=$1 AND action=$2',
+   [first.id,'ROOT_NATIVE_BOOKING_ONSITE_SETTING_UPDATED'])).rows;
+  expect(onsiteAudit).toEqual([{actor:h.root,detail:{allowMemberOnsiteFemale:false}}]);
+  await h.db.exec('TRUNCATE public.api_rate_limits'); // Next isolated minute for unrelated technician operations.
   const portalSql=read('20261204161000_technician_line_portal.sql');
   await h.db.exec(portalSql.slice(portalSql.indexOf('create table platform_private.technician_vacations'),
     portalSql.indexOf('alter table platform_private.technician_routes')));

@@ -581,3 +581,69 @@ test('touch intent survives a late momentum crossing but expires after scrolling
     await expect(notice).toHaveCount(0);
   }finally{await context.close();}
 });
+
+test('member onsite option requires the right service, guest and merchant setting',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.setContent(`<main id="appointmentPanel"><div class="booking-selection-modal-body">
+   <fieldset class="service-picker-fieldset"><div id="servicePicker"></div></fieldset>
+   <fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset>
+   <div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01">
+ </div></main>`);
+ await page.evaluate(()=>{
+  window.onsiteAllowed=true;window.femaleActive=true;window.groupCalls=[];
+  window.BookingServiceTypeColor={slot:()=>0};
+  window.BookingSystem={
+   clientError:(code,message)=>Object.assign(new Error(message),{code}),showNotice:()=>{},
+   request:async(_config,_role,_token,action,payload)=>{
+    if(action==='user.booking.group.bootstrap')return {
+     settings:{maxPartySize:2,requirePrimaryTechnician:false,allowMemberOnsiteFemale:window.onsiteAllowed},
+     technicians:[
+      {technicianId:'woman',name:'女技師 10 號',gender:'female',isActive:window.femaleActive},
+      {technicianId:'man',name:'男技師 11 號',gender:'male',isActive:true},
+     ],bookingGroups:{},
+    };
+    if(action==='user.booking.bootstrap')return {bookings:[],settings:{},services:[
+     {serviceId:'restricted',title:'限定項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:true},
+     {serviceId:'general',title:'一般項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:false},
+    ]};
+    window.groupCalls.push({action,payload});
+    return {slots:[]};
+   },
+  };
+ });
+ await page.addScriptTag({content:read('booking/group-booking.js')});
+ await page.evaluate(()=>{
+  document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+  window.loadFixture=()=>BookingSystem.request({},'member','fixture','user.booking.bootstrap');
+  window.selectFixture=(serviceId)=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId,quantity:1}]}}));
+  window.askSlots=(serviceId)=>BookingSystem.request({},'member','fixture','user.booking.slots',{items:[{serviceId,quantity:1}],bookingDate:'2099-03-01'});
+  return window.loadFixture();
+ });
+ const gender=page.getByRole('combobox',{name:'第一位預約性別'});
+ const tech=page.getByRole('combobox',{name:'第一位預約預約技師'});
+ await gender.selectOption('female');
+ await page.evaluate(()=>window.selectFixture('general'));
+ await expect(tech.locator('option[value="onsite"]')).toHaveCount(0);
+ await page.evaluate(()=>window.selectFixture('restricted'));
+ await expect(tech.locator('option[value="onsite"]')).toHaveText('現場安排女技師');
+ await expect(tech.locator('option[value="man"]')).toHaveCount(0);
+ await expect(tech).toHaveValue('');
+ await tech.selectOption('onsite');
+ await page.evaluate(()=>window.askSlots('restricted'));
+ expect(await page.evaluate(()=>window.groupCalls.at(-1).payload.participants[0])).toMatchObject({technicianId:null,gender:'female'});
+ await gender.selectOption('male');
+ await expect(tech.locator('option[value="onsite"]')).toHaveCount(0);
+ await gender.selectOption('female');
+ await expect(tech).toHaveValue('');
+ await tech.selectOption('onsite');
+ await page.evaluate(()=>{window.onsiteAllowed=false;window.femaleActive=false;return window.loadFixture();});
+ await expect(tech.locator('option')).toHaveText('無法預約');
+ const before=await page.evaluate(()=>window.groupCalls.length);
+ expect(await page.evaluate(()=>BookingGroupUI.missingItemsHint())).toContain('沒有可服務的女性技師，無法預約');
+ await page.evaluate(()=>window.askSlots('restricted'));
+ expect(await page.evaluate(()=>window.groupCalls.length)).toBe(before);
+ await page.evaluate(()=>{window.femaleActive=true;return window.loadFixture();});
+ await tech.selectOption('woman');
+ await page.evaluate(()=>window.askSlots('restricted'));
+ expect(await page.evaluate(()=>window.groupCalls.at(-1).payload.participants[0].technicianId)).toBe('woman');
+});

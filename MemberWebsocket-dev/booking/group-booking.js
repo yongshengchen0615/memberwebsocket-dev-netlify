@@ -16,6 +16,8 @@
     partySize: 1,
     primaryTechnicianId: '',
     requirePrimaryTechnician: true,
+    allowMemberOnsiteFemale: undefined,
+    participantOnsite: [],
     technicians: [],
     catalogReady: false,
     primaryServiceFilterKey: '',
@@ -69,6 +71,7 @@
       state.maxPartySize = clamp(Number(group.settings?.maxPartySize || 1), 1, 10);
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
+      state.allowMemberOnsiteFemale = group.settings?.allowMemberOnsiteFemale;
       state.technicians = Array.isArray(group.technicians) ? group.technicians.filter((item) => item.isActive) : [];
       state.serviceTypeRules = new Map((Array.isArray(group.serviceTypeRules) ? group.serviceTypeRules : []).map((type) => [serviceTypeKey(type.serviceType), type.femaleRequiresFemaleTechnician === true]));
       const storeService = Array.isArray(base.services)
@@ -95,6 +98,7 @@
         maxPartySize: state.maxPartySize,
         primaryTechnicianId: state.primaryTechnicianId,
         requirePrimaryTechnician: state.requirePrimaryTechnician,
+        allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
       };
       base.technicians = state.technicians;
       base.bookings = (base.bookings || []).map((booking) => normalizeBookingForMember(booking, state.bookingGroups.get(booking.bookingId)));
@@ -285,6 +289,7 @@
     if (!document.getElementById('participantCardList')) return;
     state.partySize = clamp(state.partySize, 1, state.maxPartySize);
     ensureParticipantCount(false);
+    reconcileOnsiteChoices();
     renderPrimaryRule();
     renderParticipantCards();
     syncBenefitServiceContext();
@@ -297,7 +302,7 @@
     if (!state.requirePrimaryTechnician) {
       rule.className = 'group-booking-rule';
       const excluded=[window.BusinessContext?.allows?.('points')!==false?'主要技師集點':'',window.BusinessContext?.allows?.('membership')!==false?'會員服務時間':''].filter(Boolean);
-      rule.textContent = '目前不必預約主要技師也能成立預約，可選其他開放技師或現場安排。'+(excluded.length?'未預約主要技師的服務不計入'+excluded.join('與')+'。':'');
+      rule.textContent = '目前不必預約主要技師也能成立預約，可選其他開放技師。'+(excluded.length?'未預約主要技師的服務不計入'+excluded.join('與')+'。':'');
       return;
     }
     if (!primary) {
@@ -306,7 +311,7 @@
       return;
     }
     rule.className = 'group-booking-rule';
-    rule.textContent = `預約成立條件：不論預約幾位，至少一位必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師或現場安排。`;
+    rule.textContent = `預約成立條件：不論預約幾位，至少一位必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師。`;
   }
 
   function changePartySize(nextSize) {
@@ -325,6 +330,8 @@
     const previous = state.participantTechnicians.slice();
     while (state.participantTechnicians.length < state.partySize) state.participantTechnicians.push('');
     if (state.participantTechnicians.length > state.partySize) state.participantTechnicians.length = state.partySize;
+    while (state.participantOnsite.length < state.partySize) state.participantOnsite.push(false);
+    if (state.participantOnsite.length > state.partySize) state.participantOnsite.length = state.partySize;
     while (state.extras.length < Math.max(0, state.partySize - 1)) state.extras.push([]);
     if (state.extras.length > Math.max(0, state.partySize - 1)) state.extras.length = Math.max(0, state.partySize - 1);
     while (state.participantNotes.length < state.partySize) state.participantNotes.push('');
@@ -338,6 +345,7 @@
   }
 
   function renderParticipantCards() {
+    reconcileOnsiteChoices();
     const root = document.getElementById('participantCardList');
     if (!root) return;
     state.openCardIndex = clamp(state.openCardIndex, 0, state.partySize - 1);
@@ -528,6 +536,33 @@
     return state.participantGenders[index] === 'female' && hasFemaleGenderRule(index);
   }
 
+  const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean';
+  const onsiteOptionAllowed = index => !hasOnsitePolicy() ||
+    (state.allowMemberOnsiteFemale === true && onsiteFemaleForParticipant(index));
+  const otherAssignments = index => new Set(state.participantTechnicians.filter((id,i) => id && i !== index));
+  function hasSelectableTechnician(index) {
+    const taken = otherAssignments(index);
+    return state.technicians.some(tech => !taken.has(tech.technicianId) && technicianEligibleForParticipant(index, tech));
+  }
+  function reconcileOnsiteChoices() {
+    if (!hasOnsitePolicy()) return;
+    for (let index=0;index<state.partySize;index++) {
+      if (!onsiteOptionAllowed(index) || state.participantTechnicians[index]) state.participantOnsite[index]=false;
+    }
+  }
+  function missingTechnicianHint() {
+    if (!hasOnsitePolicy()) return '';
+    reconcileOnsiteChoices();
+    for (let index=0;index<state.partySize;index++) {
+      if (state.participantTechnicians[index] || state.participantOnsite[index]) continue;
+      if (!onsiteOptionAllowed(index) && !hasSelectableTechnician(index)) return onsiteFemaleForParticipant(index)
+        ? `${participantLabel(index)}沒有可服務的女性技師，無法預約。`
+        : `${participantLabel(index)}沒有可服務的技師，無法預約。`;
+      return `請選擇${participantLabel(index)}的技師。`;
+    }
+    return '';
+  }
+
   function technicianOffersService(technician, serviceId) {
     // Null/missing means unrestricted; an explicit empty list means none.
     return !Array.isArray(technician?.allowedServiceIds) || technician.allowedServiceIds.includes(serviceId);
@@ -573,12 +608,21 @@
     const select = document.createElement('select');
     select.setAttribute('aria-label', `${participantLabel(index)}預約技師`);
 
-    const onsite = document.createElement('option');
-    onsite.value = '';
-    onsite.textContent = onsiteFemaleForParticipant(index) ? '現場安排女技師' : '現場安排';
-    select.appendChild(onsite);
+    const canOnsite=onsiteOptionAllowed(index);
+    if (hasOnsitePolicy()) {
+      const placeholder=document.createElement('option');
+      placeholder.value='';placeholder.disabled=true;
+      placeholder.textContent=canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約';
+      select.append(placeholder);
+    }
+    if (canOnsite) {
+      const onsite=document.createElement('option');
+      onsite.value=hasOnsitePolicy()?'onsite':'';
+      onsite.textContent=onsiteFemaleForParticipant(index)?'現場安排女技師':'現場安排';
+      select.append(onsite);
+    }
 
-    const selectedElsewhere = new Set(state.participantTechnicians.filter((id, i) => i !== index && id));
+    const selectedElsewhere = otherAssignments(index);
     state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician)).forEach((technician) => {
       const option = document.createElement('option');
       option.value = technician.technicianId;
@@ -586,16 +630,19 @@
       option.disabled = selectedElsewhere.has(technician.technicianId);
       select.appendChild(option);
     });
-    select.value = state.participantTechnicians[index] || '';
+    select.value = state.participantTechnicians[index] ||
+      (hasOnsitePolicy() && state.participantOnsite[index] && canOnsite ? 'onsite' : '');
     if (!select.value) state.participantTechnicians[index] = '';
     if (onsiteFemaleForParticipant(index)) {
       const note = document.createElement('small');
-      note.textContent = '可指定符合資格的女技師，或選擇「現場安排女技師」由店家於現場確認服務人員。';
-      if (!state.technicians.some((technician) => technicianEligibleForParticipant(index, technician))) note.textContent = '目前沒有可指定的女性技師，如需現場安排請先向店家確認。';
+      note.textContent = canOnsite
+        ? '可指定符合資格的女技師，或選擇「現場安排女技師」由店家於現場確認服務人員。'
+        : hasSelectableTechnician(index) ? '請指定有空的女性技師。' : '目前沒有可服務的女性技師，無法預約。';
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
-      state.participantTechnicians[index] = String(select.value || '');
+      state.participantOnsite[index]=select.value==='onsite' && canOnsite;
+      state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
       state.openCardIndex = index;
       renderParticipantCards();
       reloadSlots();
@@ -955,7 +1002,7 @@
         return '請先選擇主要技師，再查看可預約時間。';
       }
     }
-    return '';
+    return missingTechnicianHint();
   }
 
   function buildParticipants(primaryItems, strict = false) {
@@ -976,6 +1023,11 @@
     const primaryCount = state.participantTechnicians.filter((id) => id && id === state.primaryTechnicianId).length;
     if (state.requirePrimaryTechnician && (!state.primaryTechnicianId || primaryCount < 1)) {
       if (strict) throw clientError('BOOKING_PRIMARY_TECHNICIAN_REQUIRED', '每筆預約至少一位服務對象須預約主要技師，才能成立預約。');
+      return null;
+    }
+    const missingTechnician=missingTechnicianHint();
+    if (missingTechnician) {
+      if (strict) throw clientError('BOOKING_ONSITE_UNAVAILABLE',missingTechnician);
       return null;
     }
     const selectedTechs = state.participantTechnicians.filter(Boolean);
@@ -1020,6 +1072,7 @@
     state.partySize = clamp(Number(group.partySize || 1), 1, state.maxPartySize);
     const participants = Array.isArray(group.participants) ? group.participants : [];
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
+    state.participantOnsite = participants.map(participant => !participant.technicianId);
     state.participantGenders = participants.map((participant) => String(participant.gender || ''));
     state.participantNotes = participants.map((participant) => String(participant.memberNote || ''));
     state.primaryItems = Array.isArray(participants[0]?.items)
@@ -1037,6 +1090,7 @@
     state.primaryItems = [];
     state.extras = [];
     state.participantTechnicians = [state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : ''];
+    state.participantOnsite = [false];
     state.participantNotes = [''];
     state.participantGenders = [''];
     syncSelfParticipantGender();
@@ -1290,6 +1344,9 @@
 
   window.BookingGroupUI = Object.freeze({
     missingItemsHint,
+    unavailableFemaleHint: () => state.allowMemberOnsiteFemale===false &&
+      state.participantTechnicians.some((id,index)=>id && onsiteFemaleForParticipant(index))
+      ? '這一天沒有符合本次預約條件的可用時段，無法預約。' : '',
     renderSelectionSummary: updateSelectionSummary,
     renderConfirmation,
     renderBookingHistoryCard,
@@ -1387,7 +1444,10 @@
   }
 
   function technicianLabel(id, participantIndex = -1) {
-    if (!id) return participantIndex >= 0 && onsiteFemaleForParticipant(participantIndex) ? '現場安排女技師' : '現場安排';
+    if (!id) {
+      if (participantIndex >= 0 && hasOnsitePolicy() && !state.participantOnsite[participantIndex]) return '尚未選擇技師';
+      return participantIndex >= 0 && onsiteFemaleForParticipant(participantIndex) ? '現場安排女技師' : '現場安排';
+    }
     const tech = technicianById(id);
     if (!tech) return '現場安排';
     return id === state.primaryTechnicianId ? `${tech.name}（主要技師）` : tech.name;

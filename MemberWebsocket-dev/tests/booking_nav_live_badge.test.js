@@ -67,7 +67,7 @@ test('current booking loader cache-busts the unread cursor implementation', () =
   const coreVersion = /booking-panel-core\.js', '([^']+)'/.exec(loader)?.[1];
   const loaderVersion = /booking-panel\.js\?v=([^"']+)/.exec(html)?.[1];
   assert.ok(coreVersion, 'core script must have a cache version');
-  assert.equal(loaderVersion, coreVersion, 'HTML loader and core script must share the cache version');
+  assert.equal(new URLSearchParams('v='+loaderVersion).get('v'), coreVersion, 'HTML loader and core script must share the cache version');
 });
 
 test('booking summary endpoint counts pending rows only after admin authorization', () => {

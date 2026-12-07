@@ -2,7 +2,7 @@ import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
-import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
+import { bookingTechnicianViolation, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -134,7 +134,7 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
   const [settingsResult, techResult] = await Promise.all([
-    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled").eq("id", 1).single(),
+    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled" + ((supabase as any).businessFeatures ? ",allow_member_onsite_female" : "")).eq("id", 1).single(),
     useMemberRoster ? supabase.rpc("platform_member_booking_active_technicians")
       : supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
@@ -203,7 +203,9 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   let totalAmount = Number(storeService.price_amount || 0);
   const assignments: Json[] = [], staffParticipants: Json[] = [];
   for (const participant of normalized) {
-    const violation = bookingTechnicianViolation(participant, participant.technicianId ? technicianMap.get(participant.technicianId) : null, participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean));
+    const services=participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean);
+    const violation=bookingTechnicianViolation(participant,participant.technicianId?technicianMap.get(participant.technicianId):null,services)
+      || memberOnsiteViolation(participant,services,settings.allow_member_onsite_female);
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantServiceMinutes = 0;
     let hasAddOn = false;

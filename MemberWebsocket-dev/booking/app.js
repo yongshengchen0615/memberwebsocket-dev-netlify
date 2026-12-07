@@ -899,7 +899,8 @@
         ? '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。'
         : availableCount
           ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
-          : candidateCount ? '這一天目前沒有可容納完整服務時間的時段。' : '這一天沒有可預約時段。';
+          : ((result.holidayBlocked!==true && window.BookingGroupUI?.unavailableFemaleHint?.()) ||
+            (candidateCount ? '這一天目前沒有可容納完整服務時間的時段。' : '這一天沒有可預約時段。'));
     } catch (error) {
       if (!current()) return;
       els.slotHint.textContent = availableCount

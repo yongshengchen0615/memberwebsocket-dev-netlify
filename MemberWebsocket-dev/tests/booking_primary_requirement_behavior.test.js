@@ -7,19 +7,19 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions',slug,'index.ts'),'utf8');
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
- const bookingTechnicianViolation=vm.runInNewContext(policyCode+'\nbookingTechnicianViolation');
- const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation});
+ const {bookingTechnicianViolation,memberOnsiteViolation}=vm.runInNewContext(policyCode+'\n({bookingTechnicianViolation,memberOnsiteViolation})');
+ const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation});
  const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
- function db(required=true,primaryId=primary) {
-  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required};
+ function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false) {
+  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite,technician_hours_enabled:true})};
   return {async rpc(name,args){
     assert.equal(name,'member_booking_tier_privileges');
     assert.equal(args.p_member_id,'member-verified');
     return {data:{minOnlineBookingDays:null,maxOnlineBookingDays:0},error:null};
   },from(table){
    const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,is_active:true,gender:'male',allowed_service_ids:null},{id:other,is_active:true,gender:'female',allowed_service_ids:null}]:table==='booking_service_types'?[]:[
-    {id:service,is_active:true,duration_minutes:30,price_amount:100},{id:store,is_active:true,duration_minutes:10,price_amount:0}
+    {id:service,is_active:true,duration_minutes:30,price_amount:100,female_requires_female_technician:restricted},{id:store,is_active:true,duration_minutes:10,price_amount:0}
    ];
    const q={select(){return q;},eq(){return q;},order(){return q;},in(){return q;},single(){return q;},then(resolve,reject){return Promise.resolve({data:value,error:null}).then(resolve,reject);}};return q;
   }};
@@ -44,6 +44,16 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   await assert.rejects(normalize(db(false,null),body('10000000-0000-4000-8000-000000000099')),{code:'BOOKING_TECHNICIAN_DISABLED'});
   const p=body(other).participants[0];await assert.rejects(normalize(db(false,null),{participants:[p,p]}),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
   await assert.rejects(normalize(db(true,null),body(null)),{code:'BOOKING_PRIMARY_TECHNICIAN_MISSING'});
+ });
+ test(slug+' enforces merchant onsite policy, item and participant gender regardless of supplied flags',async()=>{
+  const onsite={...body(null).participants[0],gender:'female'};
+  const female={...onsite,technicianId:other};
+  const male={...onsite,gender:'male'};
+  for(const [allowed,restricted,participants] of [
+    [false,true,[onsite]],[true,false,[onsite]],[true,true,[male]],[true,true,[female,male]],
+  ]) await assert.rejects(normalize(db(false,primary,allowed,restricted),{allowMemberOnsiteFemale:true,participants}),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  await normalize(db(false,primary,true,true),{participants:[onsite]});
+  await normalize(db(false,primary,false,true),{participants:[female]});
  });
  test(slug+' rejects a stale or forged delegated request before touching the database',async()=>{
   for (const name of ['slots','createBooking','updateBooking']) {

@@ -110,3 +110,14 @@ test('AC-ONSITE-FEMALE: selection UI, SQL guard, and frontend contract allow fem
   assert.match(patch,/business_templates/);
   assert.match(patch,/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
 });
+
+test('member onsite assignment requires a female guest, a restricted service, and merchant permission', async()=>{
+ const {memberOnsiteViolation}=await import('../supabase/functions/_shared/booking-technician-eligibility.mjs');
+ const restricted=[{female_requires_female_technician:true}];
+ const general=[{female_requires_female_technician:false}];
+ const v=(gender,items,allow,technicianId=null)=>memberOnsiteViolation({gender,technicianId},items,allow);
+ assert.equal(v('female',restricted,true),null);
+ assert.equal(v('female',general,true,'specific'),null);
+ for(const [gender,items,allow] of [['female',restricted,false],['male',restricted,true],['female',general,true],['',restricted,true]])
+  assert.equal(v(gender,items,allow).code,'BOOKING_ONSITE_UNAVAILABLE');
+});

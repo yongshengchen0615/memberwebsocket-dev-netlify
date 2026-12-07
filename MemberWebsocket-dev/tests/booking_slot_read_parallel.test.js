@@ -26,7 +26,7 @@ function deferred() {
   return { promise, resolve };
 }
 function normalize(db, useMemberRoster = false) {
-  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null };
+  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null, memberOnsiteViolation: () => null };
   const code = source.slice(source.indexOf('async function normalizeGroup('), source.indexOf('async function slots('));
   return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr', useMemberRoster);
 }
