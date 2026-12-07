@@ -126,6 +126,10 @@ async function mockPortal(page, overrides = {}) {
       const row=fixture.bookingRows?.confirmed.find(item=>item.id===input.bookingId&&item.updatedAt===input.expectedUpdatedAt);
       if (!row?.canNoShow) return fail(404,'TECHNICIAN_BOOKING_NOT_AVAILABLE','找不到可由你處理的預約。');
       fixture.bookingRows.confirmed=fixture.bookingRows.confirmed.filter(item=>item.id!==row.id);
+      if (fixture.loseNoShow) {
+        fixture.bookingDays[fixture.loseNoShow].bookings=[];
+        return fail(503,'NETWORK_UNCERTAIN','模擬已寫入但回應遺失');
+      }
       return reply(200,{ok:true,data:{bookingId:row.id,noShow:true}});
     }
     if (input.action === 'technician.booking.preview' || input.action === 'technician.booking.complete') {
@@ -858,4 +862,35 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
   await expect(page.locator('#portalStatus')).toHaveText('已取消配對');
   await expect(page.locator('#bookingWorkspace')).toBeHidden();
   await expect(page.locator('#bookingDayList li')).toHaveCount(0);
+});
+
+
+test('uncertain outcome clears the copied day until a fresh authorized read reconciles it',async({page})=>{
+  const fixture=await mockPortal(page);
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const day=page.locator('#bookingCalendarDates button').first();
+  await expect(day).toBeVisible();
+  const date=await day.getAttribute('data-booking-date');
+  const assignments=[{startAt:date+'T10:00:00',endAt:date+'T10:30:00',items:['服務']}];
+  fixture.bookingDays={[date]:{date,complete:true,bookings:[{bookingName:'甲先生',status:'confirmed',assignments}]}};
+  fixture.bookingRows={confirmed:[{id:'10000000-0000-4000-8000-000000000010',bookingName:'甲先生',
+    startAt:date+'T10:00:00',endAt:date+'T10:30:00',updatedAt:'2026-12-01T00:00:00+00:00',canNoShow:true,assignments}]};
+  fixture.loseNoShow=date;
+  await day.click();
+  await expect(page.locator('#bookingDayCopy')).toBeVisible();
+  await page.getByRole('button',{name:'已確認預約',exact:true}).click();
+  await page.getByRole('button',{name:'無故未到',exact:true}).click();
+  await page.locator('#bookingNoShowChecked').check();
+  await page.locator('#bookingCompletionSave').click();
+  await expect(page.locator('#bookingCompletionError')).toContainText('暫時無法確認結果');
+  await page.locator('#bookingCompletionCancel').click();
+  await expect(page.locator('#bookingDayCopy')).toBeHidden();
+  await expect(page.locator('#bookingDayList li')).toHaveCount(0);
+  await expect(page.locator('#bookingDayStatus')).toContainText('重新整理');
+  await day.click();
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(1);
+  await page.locator('#refreshPortal').click();
+  await expect(page.locator('#bookingDayStatus')).toHaveText(date+'｜沒有預約。');
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(2);
 });

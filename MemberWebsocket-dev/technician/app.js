@@ -506,7 +506,7 @@
   }
 
   async function loadBookingDay(day, {focus = false} = {}) {
-    if (!canEdit(state) || !day) return;
+    if (!canEdit(state) || agendaUncertain || !day) return;
     clearBookingDay();
     agendaDay = day;
     if (focus) paintBookingCalendar(day);
@@ -545,7 +545,7 @@
   }
 
   function moveBookingCalendar(delta) {
-    if (!canEdit(state)) return;
+    if (!canEdit(state) || agendaUncertain) return;
     clearBookingDay();
     agendaDay = '';
     agendaMonth = monthAfter(agendaMonth,delta);
@@ -561,7 +561,7 @@
   byId('bookingCalendarNext').addEventListener('click',()=>moveBookingCalendar(1));
   dayRetry.addEventListener('click',()=>void loadBookingDay(agendaDay));
   dayCopy.addEventListener('click',async()=>{
-    if (!canEdit(state) || busy || bookingBusy || !dayText || dayCopy.hidden) return;
+    if (!canEdit(state) || busy || bookingBusy || agendaUncertain || !dayText || dayCopy.hidden) return;
     const snapshot = dayReader;
     const text = dayText;
     try {
@@ -752,6 +752,10 @@
       if (error.denied) { fail(error); return; }
       completion.ready = false;
       agendaUncertain = error.uncertain === true;
+      if (agendaUncertain && agendaDay) {
+        clearBookingDay();
+        dayStatus.textContent = agendaDay+'｜預約結果待確認，請重新整理後再查看或複製。';
+      }
       byId('bookingCompletionError').textContent = agendaUncertain
         ? '暫時無法確認結果。請關閉視窗後，按「重新整理」核對，不要重複送出。'
         : (error.message || '暫時無法更新預約，請重新載入預約清單。');
@@ -817,12 +821,12 @@
       const data = await request('technician.bootstrap');
       if (epoch !== marker) return;
       render(data);
-      if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       if (selectedBookingStatus && canEdit(state)) {
         const selected = selectedBookingStatus;
         clearBookings();
         void loadBookings(selected, {fromReload:true});
       }
+      if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       unknownWrite = null;
       if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
       return true;
