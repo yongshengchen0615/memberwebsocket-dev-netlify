@@ -4,3 +4,10 @@
 .frontdesk-technician-tabs button { display:grid;gap:.25rem;align-content:end; }
 .frontdesk-technician-tabs button[aria-pressed="true"],.frontdesk-status-tabs button[aria-pressed="true"] { background:var(--theme-accent-soft,#ddf3e9);color:var(--theme-text,#16362b);border-color:#33705b; }
 .technician-tab-pending { display:inline-grid;place-items:center;justify-self:end;box-sizing:border-box;min-inline-size:1.7em;min-block-size:1.7em;padding:.2em .35em;border-radius:999px;background:#9c3d31;color:#fff;font-size:.875em;line-height:1;font-weight:900;font-variant-numeric:tabular-nums; }
+.technician-tab-counts { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.2rem; }
+.technician-tab-count { display:inline-grid;place-items:center;box-sizing:border-box;min-inline-size:1.7em;min-block-size:1.7em;padding:.2em .35em;border-radius:999px;font-size:.875em;line-height:1;font-weight:900;font-variant-numeric:tabular-nums; }
+.technician-tab-count[data-status="new"],.frontdesk-status-tabs [data-view="new"] { --status-bg:#9c3d31;--status-text:#fff; }
+.technician-tab-count[data-status="confirmed"],.frontdesk-status-tabs [data-view="confirmed"] { --status-bg:#176047;--status-text:#fff; }
+.technician-tab-count[data-status="modification"],.frontdesk-status-tabs [data-view="modification"] { --status-bg:#f3cc66;--status-text:#342300; }
+.technician-tab-count,.frontdesk-status-tabs [data-view] { background:var(--status-bg);color:var(--status-text); }
+.frontdesk-status-tabs [data-view][aria-pressed="true"] { background:var(--status-bg);color:var(--status-text);outline:2px solid currentColor;outline-offset:-4px; }

@@ -304,6 +304,19 @@ test('shared switched store: validated consent, own pending queue, independently
    [{technicianId:worker,items:[{serviceId:service.get(b.id).serviceId,quantity:1}]},
     {technicianId:worker2,items:[{serviceId:service.get(b.id).serviceId,quantity:1}]}],
   ])).rows[0].id;
+  await h.db.exec(sql('20261205164440_frontdesk_status_tabs.sql'));
+  await toTenant(b,`insert into SHOP.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result)
+    values('synthetic','member','BOOKING_UPDATED','booking',$1,'success')`,[group]);
+  const statusRoster=(await adopted('booking.technicians')).technicians;
+  assert.deepEqual(statusRoster.map(k=>[k.technicianId,k.newCount,k.modificationCount,k.confirmedCount])
+    .filter(k=>k[0]),[[worker,1,1,0],[worker2,0,1,0]]);
+  const listStatus=async(tech,status)=>(await adopted('booking.technician.list',{technicianId:tech,status})).bookings.map(x=>x.id);
+  assert.deepEqual(await listStatus(worker,'new'),[foreign.id]);
+  assert.deepEqual(await listStatus(worker,'modification'),[group]);
+  assert.deepEqual(await listStatus(worker2,'new'),[]);
+  assert.deepEqual(await listStatus(worker2,'modification'),[group]);
+  const unassigned=statusRoster.find(k=>k.technicianId===null);
+  assert.equal((await listStatus(null,'confirmed')).length,unassigned.confirmedCount);
   const distribution=new Map((await adopted('booking.technicians')).technicians.map(x=>[x.technicianId,x.pendingCount]));
   assert.deepEqual([distribution.get(worker),distribution.get(worker2)],[2,1],'a team appointment counts once for each assigned technician');
   assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker2,status:'pending'})).bookings.map(x=>x.id),[group]);

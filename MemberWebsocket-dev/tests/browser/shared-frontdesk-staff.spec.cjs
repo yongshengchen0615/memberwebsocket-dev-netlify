@@ -114,7 +114,8 @@ async function setup(page, options = {}) {
     if (verify) return ok(fixture.notificationResults[input.business] || { verified: true });
     if (input.action==='shared-frontdesk.booking.technicians')return ok(fixture.techRosters?.[input.business]);
     if (input.action==='shared-frontdesk.booking.technician.list')return ok({bookings:(fixture.bookings[input.business]||[]).filter(x=>
-      x.status===input.status&&x.technicianId===input.technicianId)});
+      x.status===(input.status==='confirmed'?'confirmed':'pending')&&x.technicianId===input.technicianId&&
+      (input.status==='confirmed'||input.status==='pending'||(x.reviewKind||'new')===input.status))});
     if (input.action === 'shared-frontdesk.bookings') {
       const page = fixture.bookingPages[input.business]?.[input.cursor?.id || 'first'];
       return ok({
@@ -450,33 +451,50 @@ test('shared editor keeps the original date and sends same-day time, people and 
  expect(sent.bookingDate).toBeUndefined();
 });
 
-test('technician tabs label cross-store numbers and scope pending/confirmed views, preserving unassigned bookings',async({page})=>{
+test('merchant and technician tabs scope three reviewed states and preserve unassigned bookings',async({page})=>{
  const f=await setup(page,{width:320});
  f.technicianWorkspace=true;
  f.techRosters={
-  'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1},{technicianId:null,name:'未分配技師／現場安排',pendingCount:1}]},
-  'shop-b':{business:'shop-b',storeName:'乙商家',technicians:[{technicianId:vacationTech,name:'10號',pendingCount:1}]},
+  'shop-a':{business:'shop-a',storeName:'甲商家',technicians:[{technicianId:vacationTech,name:'10號',newCount:1,sortOrder:9},{technicianId:null,name:'未分配技師／現場安排',newCount:1},{technicianId:'20000000-0000-4000-8000-000000000002',name:'11號',newCount:1,sortOrder:10},{technicianId:'20000000-0000-4000-8000-000000000003',name:'12號',confirmedCount:20,sortOrder:1}]},
+  'shop-b':{business:'shop-b',storeName:'乙櫃檯',technicians:[{technicianId:vacationTech,name:'10號',newCount:1,confirmedCount:1,modificationCount:1}]},
  };
  f.bookings['shop-a'][0].technicianId=vacationTech;
  f.bookings['shop-a'].push(booking('10000000-0000-4000-8000-000000000006','甲未指定',{technicianId:null}));
  f.bookings['shop-b'][0].technicianId=vacationTech;
  f.bookings['shop-b'].push(booking('10000000-0000-4000-8000-000000000007','乙已確認',{status:'confirmed',technicianId:vacationTech,
   participants:[{position:1,services:[{title:'腳底'}]}]}));
+ f.bookings['shop-b'].push(booking('10000000-0000-4000-8000-000000000008','乙待審改單',{reviewKind:'modification',technicianId:vacationTech}));
  await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const merchants=page.getByRole('navigation',{name:'依商家查看預約'});
  const nav=page.getByRole('navigation',{name:'依技師查看預約'});
- await expect(nav.getByRole('button',{name:'10號 1 筆預約待審核',exact:true})).toHaveAttribute('aria-pressed','true');
- await expect(nav.getByRole('button',{name:'乙商家｜10號 1 筆預約待審核'})).toBeVisible();
+ await expect(merchants.getByRole('button',{name:/甲商家，待確認 2 筆/})).toHaveAttribute('aria-pressed','true');
+ await expect(merchants.getByRole('button',{name:/乙櫃檯，待確認 1 筆，已確認 1 筆，待審核修改 1 筆/}).locator('[data-status]')).toHaveCount(3);
+ await expect(nav.locator('.technician-tab-title')).toHaveText(['10號','11號','12號','未分配技師／現場安排']);
+ const currentTech=nav.getByRole('button',{name:/^10號，待確認 1 筆/});
+ await currentTech.focus();
+ f.techRosters['shop-a'].technicians.find(x=>x.name==='11號').modificationCount=2;
+ await page.locator('#refreshBookings').evaluate(button=>button.click());
+ await expect(nav.locator('.technician-tab-title')).toHaveText(['11號','10號','12號','未分配技師／現場安排']);
+ await expect(currentTech).toBeFocused();
+ await expect(nav.getByRole('button',{name:/^10號，待確認 1 筆/})).toHaveAttribute('aria-pressed','true');
  await expect(page.getByText('甲客戶')).toBeVisible();
- await nav.getByRole('button',{name:'未分配技師／現場安排 1 筆預約待審核'}).click();
+ await nav.getByRole('button',{name:/未分配技師／現場安排，待確認 1 筆/}).click();
  await expect(page.getByText('甲未指定')).toBeVisible();
  await expect(page.getByText('甲客戶')).toHaveCount(0);
- await nav.getByRole('button',{name:'乙商家｜10號 1 筆預約待審核'}).click();
+ await merchants.getByRole('button',{name:/乙櫃檯/}).click();
  await expect(page.getByText('乙客戶')).toBeVisible();
  await expect(page.getByText('甲未指定')).toHaveCount(0);
- await page.getByRole('navigation',{name:'預約狀態'}).getByRole('button',{name:'已確認'}).click();
+ const views=page.getByRole('navigation',{name:'預約狀態'});
+ await expect(views.getByRole('button',{name:'待確認',exact:true})).toHaveCSS('background-color','rgb(156, 61, 49)');
+ await views.getByRole('button',{name:'已確認',exact:true}).click();
+ await expect(views.getByRole('button',{name:'已確認',exact:true})).toHaveCSS('background-color','rgb(23, 96, 71)');
  await expect(page.getByText('乙已確認')).toBeVisible();
  await expect(page.getByRole('button',{name:'修改預約',exact:true})).toBeVisible();
  await expect(page.getByText('乙客戶')).toHaveCount(0);
+ await views.getByRole('button',{name:'待審核修改',exact:true}).click();
+ await expect(views.getByRole('button',{name:'待審核修改',exact:true})).toHaveCSS('background-color','rgb(243, 204, 102)');
+ await expect(page.getByText('乙待審改單')).toBeVisible();
+ await expect(page.getByText('乙已確認')).toHaveCount(0);
  expect(f.requests.some(x=>x.business==='shop-c'&&x.action.startsWith('shared-frontdesk.booking.technician'))).toBe(false);
 });
 
@@ -499,9 +517,9 @@ test('lost confirmation response does not block editing after the same booking i
  await dialog.getByRole('button',{name:'取消',exact:true}).click();
 
  const nav=page.getByRole('navigation',{name:'依技師查看預約'});
- await nav.getByRole('button',{name:'未分配技師 0 筆預約待審核'}).click();
+ await nav.getByRole('button',{name:/未分配技師，待確認 0 筆/}).click();
  await expect(page.locator('#bookingStatus')).toContainText('目前沒有');
- await nav.getByRole('button',{name:'10號 1 筆預約待審核'}).click();
+ await nav.getByRole('button',{name:/^10號，待確認 1 筆/}).click();
  await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
 
  row.status='confirmed';
@@ -532,10 +550,10 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
  const pending=tech.locator('.technician-tab-pending');
  await expect(pending).toHaveText('108');
- await expect(tech).toHaveAccessibleName(/108 筆預約待審核/);
+ await expect(tech).toHaveAccessibleName(/待確認 108 筆/);
  expect(await pending.evaluate(el=>{
   const style=getComputedStyle(el),bg=style.backgroundColor;
-  const badge=el.getBoundingClientRect(),name=el.parentElement.querySelector('.technician-tab-title').getBoundingClientRect();
+  const badge=el.getBoundingClientRect(),name=el.closest('button').querySelector('.technician-tab-title').getBoundingClientRect();
   const luminance=color=>color.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
   const [a,b]=[luminance(style.color),luminance(bg)].sort((x,y)=>y-x);
   return style.color==='rgb(255, 255, 255)'&&(a+.05)/(b+.05)>=4.5 && badge.bottom<=name.top+1

@@ -3,6 +3,8 @@
  const params=new URLSearchParams(location.search),nested=new URLSearchParams((params.get('liff.state')||'').split('?').pop());
  const business=params.get('business')||nested.get('business'),bookingId=params.get('bookingId')||nested.get('bookingId');
  const targetBusiness=params.get('targetBusiness')||nested.get('targetBusiness')||null;
+ const merchantNav=document.getElementById('frontdeskMerchantTabs');
+ const clearWorkspaceTabs=()=>window.FrontdeskTechnicianTabs?.clear(merchantNav,techNav);
  const techNav=document.getElementById('frontdeskTechnicianTabs'),statusTabs=document.getElementById('frontdeskStatusTabs');
  const fromLink=params.get('technician')||nested.get('technician')||null;
  let technicianWorkspace=false,activeTech=null;
@@ -161,7 +163,7 @@
   const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
-   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();if(techNav){techNav.hidden=true;techNav.replaceChildren();}showBookingToolbar(false);pageCursors=[null];nextCursor=null;
+   epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
    clearPrivateHistory();
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
@@ -194,12 +196,12 @@
   return request(bookingView==='confirmed'?'frontdesk.booking.edit.list':'frontdesk.bookings',cursor?{cursor}:{});
  }
  function paintBookingView(){
-  if(viewPicker)viewPicker.value=bookingView;
+  if(viewPicker)viewPicker.value=bookingView==='confirmed'?'confirmed':'pending';
   for(const button of statusTabs?.querySelectorAll('[data-view]')||[])button.setAttribute('aria-pressed',String(button.dataset.view===bookingView));
  }
- async function selectBookingView(){
+ async function selectBookingView(nextView){
   if(busy||pending.size||editAttempt||!idToken){paintBookingView();return;}
-  const oldView=bookingView;bookingView=viewPicker.value==='confirmed'?'confirmed':'pending';
+  const oldView=bookingView;bookingView=nextView||(viewPicker.value==='confirmed'?'confirmed':'pending');
   const generation=++epoch;lock(true);
   try{
    const result=await readBookingPage(null);
@@ -212,7 +214,7 @@
  statusTabs?.addEventListener('click',event=>{
   const button=event.target.closest('[data-view]');
   if(!button||button.dataset.view===bookingView)return;
-  viewPicker.value=button.dataset.view;void selectBookingView();
+  void selectBookingView(button.dataset.view);
  });
  function closeBookingEditor(force=false){
   if(!editor||(!force&&editAttempt))return;
@@ -342,7 +344,7 @@
   if(summary)summary.textContent=bookings.length?`${pageCursors.length>1||nextCursor?'本頁':'共'} ${bookings.length} 筆預約，請依狀態處理。`:'目前沒有需要處理的預約';
   if(!bookings.length){
    const empty=node('div');empty.className='frontdesk-empty';
-   empty.append(node('h3',bookingView==='confirmed'?'目前沒有尚未開始的已確認預約':'目前沒有待處理的預約'),node('p',bookingView==='confirmed'?'完成預約確認後，可在這裡修改技師和服務項目。':'新預約送達後會顯示在這裡。'));
+   empty.append(node('h3',bookingView==='confirmed'?'目前沒有尚未開始的已確認預約':'目前沒有'+(window.FrontdeskTechnicianTabs?.emptyLabel(bookingView)||'待處理')+'的預約'),node('p',bookingView==='confirmed'?'完成預約確認後，可在這裡修改技師和服務項目。':bookingView==='modification'?'會員送出的待審核改單會顯示在這裡。':'新預約送達後會顯示在這裡。'));
    list.append(empty);return;
   }
   const labels={pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消',completed:'已完成'};
@@ -802,7 +804,7 @@
   const activeStore=targetBusiness||business;
   const currentStore=shared.find(x=>x.business===targetBusiness);
   if(targetBusiness&&!currentStore)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
-  if(!technicianWorkspace||!techNav)return {adoptedName:currentStore?.name};
+  if(!technicianWorkspace||!techNav){clearWorkspaceTabs();return {adoptedName:currentStore?.name};}
   const rosterResults=await Promise.allSettled([business,...shared.map(x=>x.business)].map(slug=>
    request('frontdesk.booking.technicians',{targetBusiness:slug===business?null:slug})));
   if(stale())return {};
@@ -811,25 +813,31 @@
   const label={adoptedName:currentStore?.name,sourceName:!targetBusiness&&typeof ownRoster?.sourceStoreDisplayName==='string'?ownRoster.sourceStoreDisplayName:''};
   const activeRoster=rosters.find(x=>x?.business===activeStore);
   if(!activeRoster)throw Object.assign(Error('目前無法確認此商家的技師分頁。'),{denied:true});
+  const tabs=window.FrontdeskTechnicianTabs;
   const selected=activeRoster.technicians.find(x=>x.technicianId===activeTech?.technicianId)||
    activeRoster.technicians.find(x=>(x.technicianId||'unassigned')===fromLink)||
-   activeRoster.technicians.find(x=>Number(x.pendingCount)>0)||activeRoster.technicians[0];
+   tabs.ordered(activeRoster)[0];
   if(!selected)return label;
   const last=activeTech?.technicianId;
   activeTech={...selected,business:activeStore,key:window.FrontdeskTechnicianTabs.key(activeStore,selected.technicianId)};
-  if(last!==undefined&&last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;}
+  if(last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;bookingView=tabs.firstView(activeTech);paintBookingView();}
   const onSelect=async entry=>{
    if(busy||pending.size||editAttempt)return;
    if(bookingId||entry.business!==activeStore){openTechnicianStore(entry);return;}
    if(entry.key===activeTech?.key)return;
    activeTech=entry;closeBookingEditor(true);clearPrivateHistory();list.replaceChildren();
-   pageCursors=[null];nextCursor=null;bookingView='pending';paintBookingView();
+   pageCursors=[null];nextCursor=null;bookingView=tabs.firstView(entry);paintBookingView();
    lock(true);
    try{await load();techNav.querySelector('[data-technician-key="'+entry.key+'"]')?.focus({preventScroll:true});}
    catch(error){failure(error);}
    finally{lock(false);}
   };
-  window.FrontdeskTechnicianTabs.render(techNav,rosters,{home:business,selected:bookingId?null:activeTech.key,onSelect});
+  tabs.render(techNav,rosters,{merchantHost:merchantNav,home:business,activeBusiness:activeStore,
+   selected:bookingId?null:activeTech.key,onSelect,onStore:store=>{
+    if(busy||pending.size||editAttempt||(!bookingId&&store.business===activeStore))return;
+    const first=tabs.ordered(store)[0];
+    if(first)openTechnicianStore({...first,business:store.business});
+   }});
   const heading=toolbar?.querySelector('h2');
   if(heading)heading.textContent=bookingId?'本筆預約':activeTech.name+'｜預約';
   return label;
@@ -846,7 +854,7 @@
   // Permission downgrade is a privacy boundary and always purges history.
   if(!person||person.status!=='approved'||person.permissionMode!=='review'){
    closeBookingEditor(true);clearPrivateHistory();pageCursors=[null];nextCursor=null;
-   if(techNav){techNav.hidden=true;techNav.replaceChildren();}
+   clearWorkspaceTabs();
   }
    if(!person||person.status!=='approved'||person.permissionMode!=='review')stopSync();
   if(!person){
@@ -954,7 +962,7 @@
  }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;closeBookingEditor(true);idToken=null;activeTech=null;if(techNav){techNav.hidden=true;techNav.replaceChildren();}historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   stopSync();epoch++;closeBookingEditor(true);idToken=null;activeTech=null;clearWorkspaceTabs();historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
@@ -973,6 +981,6 @@
  window.addEventListener('online',resumeSync);
  window.addEventListener('focus',resumeSync);
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();if(techNav){techNav.hidden=true;techNav.replaceChildren();}showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

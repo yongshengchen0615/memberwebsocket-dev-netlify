@@ -1555,7 +1555,7 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
    expect(p.technicianId).toBe(techId);
    if(!p.targetBusiness)return route.fulfill({json:{ok:true,data:{bookings:[]}}});
    expect(p.targetBusiness).toBe('shop-b');
-   data={bookings:pickedStatus===p.status?[{id,status:pickedStatus,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'B 待審核預約',
+   data={bookings:pickedStatus===(p.status==='new'?'pending':p.status)?[{id,status:pickedStatus,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'B 待審核預約',
       participants:[{position:1,services:[{title:'身體指壓'}]}]}]:[]};
   }else if(p.action==='frontdesk.booking.update'){
    expect(p.targetBusiness).toBe('shop-b');expect(p.bookingId).toBe(id);
@@ -1569,17 +1569,17 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  await page.goto(base+'/frontdesk/?business=shop-a&targetBusiness=shop-b');
  await expect(page.locator('#status')).toHaveText('共用櫃檯｜正在處理 商家 B 的預約。');
  await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
- await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/^商家 B｜10號，待確認 1 筆/})).toHaveAttribute('aria-pressed','true');
  const tabs=page.getByRole('navigation',{name:'依技師查看預約'});
- const pending=tabs.getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'}).locator('.technician-tab-pending');
- const empty=tabs.getByRole('button',{name:'A 店共用櫃檯｜10號 0 筆預約待審核',exact:true});
+ const pending=tabs.getByRole('button',{name:/^商家 B｜10號，待確認 1 筆/}).locator('.technician-tab-pending');
+ const empty=page.getByRole('navigation',{name:'依商家查看預約'}).getByRole('button',{name:/A 店共用櫃檯，待確認 0 筆/});
  await page.evaluate(()=>document.documentElement.dataset.theme='light');
  await expect(pending).toHaveText('1');
  await expect(tabs.getByText(/筆預約待審核/)).toHaveCount(0);
  await expect(empty.locator('.technician-tab-pending')).toHaveCount(0);
  expect(await pending.evaluate(el=>{
   const style=getComputedStyle(el),badge=el.getBoundingClientRect();
-  const name=el.parentElement.querySelector('.technician-tab-title').getBoundingClientRect();
+  const name=el.closest('button').querySelector('.technician-tab-title').getBoundingClientRect();
   return style.color==='rgb(255, 255, 255)'&&style.backgroundColor==='rgb(156, 61, 49)'
    &&Math.abs(badge.width-badge.height)<=1 && badge.bottom<=name.top+1;
  })).toBe(true);
@@ -1627,7 +1627,7 @@ test('frontdesk cancellation detail link remains scoped until the reviewer opens
  await expect(page.getByText('預約人：取消紀錄測試')).toBeVisible();
  await expect(page.getByRole('navigation',{name:'預約狀態'})).toBeHidden();
  expect(calls.some(x=>x.action==='frontdesk.booking.technician.list')).toBe(false);
- await page.getByRole('button',{name:'10號 1 筆預約待審核'}).click();
+ await page.getByRole('button',{name:/^10號，待確認 1 筆/}).click();
  await expect(page.getByText('預約人：其他待審預約')).toBeVisible();
  await expect(page.getByText('預約人：取消紀錄測試')).toHaveCount(0);
  expect(new URL(page.url()).searchParams.has('bookingId')).toBe(false);
