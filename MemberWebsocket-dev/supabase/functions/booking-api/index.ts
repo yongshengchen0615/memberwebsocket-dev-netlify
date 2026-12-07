@@ -815,7 +815,9 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
   const slotBufferMinutes = member ? Number(settings.slot_buffer_minutes ?? 0) : 0; // Admin phone availability stays unchanged.
   if (useRoster) {
     const one = legacyRosterParticipant(items, settings, member);
-    const active = await supabase.from("booking_technicians").select("id,gender,allowed_service_ids").eq("is_active", true);
+    const active = member && businessContext()
+      ? await supabase.rpc("platform_member_booking_active_technicians")
+      : await supabase.from("booking_technicians").select("id,gender,allowed_service_ids").eq("is_active", true);
     if (active.error) throw mapDatabaseError(active.error);
     const slots = await readBookingRosterSlots(supabase, {
       cfg: settings, duration, primaryId: one.technicianId, activeTechnicians: active.data || [],
@@ -826,11 +828,20 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any):
       storeServiceMinutes, totalAmount:totalAmount(items), earliestBookingDate, latestBookingDate:latestBookingDate || null, slots };
   }
   const occupiedPaddingDays = occupiedDatePaddingDays(slotBufferMinutes);
-  const bookings = await supabase.from("bookings")
-    .select("id,start_at,end_at")
-    .gte("booking_date", addDays(date, -occupiedPaddingDays)).lte("booking_date", addDays(date, occupiedPaddingDays))
-    .in("status", ["pending", "confirmed"]);
+  const legacyPrimary = member && businessContext() && settings.require_primary_technician === true
+    ? String(settings.primary_technician_id || "") : "";
+  const [bookings, roster] = await Promise.all([
+    supabase.from("bookings").select("id,start_at,end_at")
+      .gte("booking_date", addDays(date, -occupiedPaddingDays)).lte("booking_date", addDays(date, occupiedPaddingDays))
+      .in("status", ["pending", "confirmed"]),
+    legacyPrimary ? supabase.rpc("platform_member_booking_active_technicians") : null,
+  ]);
   if (bookings.error) throw mapDatabaseError(bookings.error);
+  if (roster?.error) throw mapDatabaseError(roster.error);
+  if (roster && !(roster.data || []).some((row: any) => row.id === legacyPrimary)) {
+    return { serverNow:new Date().toISOString(), settings:settingsClient(settings), totalDurationMinutes:duration,
+      storeServiceMinutes, totalAmount:totalAmount(items), earliestBookingDate, latestBookingDate:latestBookingDate || null, slots:[] };
+  }
   const occupied = (bookings.data || []).filter((row: any) => row.id !== excludedId).map(occupiedRange);
   const workStart = timeToMinutes(settings.work_start_time);
   const workEnd = workWindow(settings.work_start_time, settings.work_end_time).end;

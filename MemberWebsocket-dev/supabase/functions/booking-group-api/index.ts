@@ -206,7 +206,12 @@ function assertBookingDateWindow(cfg: any, date: string) {
   if (date < earliest) throw new ApiError(409,"BOOKING_TOO_EARLY","尚未符合提前預約天數。");
   if (latest && date > latest) throw new ApiError(409,"BOOKING_TOO_FAR","此日期超過可預約範圍。");
 }
-async function activeTechs(s: SupabaseClient) {
+async function activeTechs(s: SupabaseClient, memberRead = false) {
+  if (memberRead && businessContext()) {
+    const result = await s.rpc("platform_member_booking_active_technicians");
+    if (result.error) throw mapDbError(result.error);
+    return result.data || [];
+  }
   const r = await s.from("booking_technicians").select("*").eq("is_active",true).order("sort_order",{ascending:true}).order("created_at",{ascending:true}); if (r.error) throw mapDbError(r.error); return r.data || [];
 }
 
@@ -254,12 +259,12 @@ async function fullBooking(s: SupabaseClient, id: string) {
   return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
 }
 
-async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSalutation = "") {
+async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSalutation = "", memberRead = false) {
   const cfg = await memberBookingConfig(s,m), raw = Array.isArray(body.participants) ? body.participants : [];
   if (raw.length < 1 || raw.length > Number(cfg.max_party_size || 1)) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。");
   const primaryId = optionalUuid(cfg.primary_technician_id,"主要技師");
   if (cfg.require_primary_technician !== false && !primaryId) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_MISSING","管理端尚未設定主要技師。");
-  const active = await activeTechs(s), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
+  const active = await activeTechs(s, memberRead), techMap = new Map(active.map((x:any)=>[String(x.id),x]));
   if (cfg.require_primary_technician !== false && !techMap.has(primaryId)) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師目前未開放預約。");
 
   const serviceIds = new Set<string>(), selectedTechs = new Set<string>(), normalized:Json[] = [];
@@ -360,7 +365,7 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   const recent = query && (body.activeHistory === true ? activeMemberBookingQuery(query) : query)
     .order("created_at",{ascending:false}).limit(50);
   const [cfg,techs,br] = await Promise.all([
-    settings(s), activeTechs(s),
+    settings(s), activeTechs(s, true),
     recent,
   ]);
   if (br?.error) throw mapDbError(br.error);
@@ -370,7 +375,7 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
   assertSelfBookingRequest(body);
-  const g=await normalizeGroup(s,m,body,m.salutation || ""), date=dateValue(body.bookingDate), cfg=g.cfg, today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
+  const g=await normalizeGroup(s,m,body,m.salutation || "",true), date=dateValue(body.bookingDate), cfg=g.cfg, today=bookingToday(cfg), earliest=addDays(today,Number(cfg.min_advance_days||0)), max=Number(cfg.max_advance_days||0), latest=max>0?addDays(today,max):"";
   if (date < earliest || (latest && date > latest)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, slots:[] };
   if (await isActiveBookingHoliday(s,date)) return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:g.primaryId,maxAdvanceDays:max}, totalDurationMinutes:g.duration, totalAmount:g.amount, holidayBlocked:true, slots:[] };
   let excluded="";

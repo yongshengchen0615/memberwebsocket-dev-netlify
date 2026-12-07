@@ -25,10 +25,10 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
-function normalize(db) {
+function normalize(db, useMemberRoster = false) {
   const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null };
   const code = source.slice(source.indexOf('async function normalizeGroup('), source.indexOf('async function slots('));
-  return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr');
+  return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr', useMemberRoster);
 }
 
 test('slot normalization overlaps settings and active technician reads without changing its quote', async () => {
@@ -81,4 +81,21 @@ test('slot tier lookup starts while normalization is pending and keeps authorita
     assert.equal(result.latestBookingDate, '2026-12-10');
     assert.equal(result.slots.length, 0);
   }
+});
+
+
+test('the business slot read rejects a stale suspended technician using one scoped roster projection', async () => {
+  const calls = [];
+  const db = {
+    rpc(name) { calls.push(name); return Promise.resolve({ data: [] }); },
+    from(table) {
+      assert.equal(table, 'booking_settings');
+      return { select: () => ({ eq: () => ({ single: () => {
+        calls.push(table);
+        return Promise.resolve({ data: settings });
+      } }) }) };
+    },
+  };
+  await assert.rejects(normalize(db, true), { code: 'BOOKING_PRIMARY_TECHNICIAN_DISABLED' });
+  assert.deepEqual(calls, ['booking_settings','platform_member_booking_active_technicians']);
 });
