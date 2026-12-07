@@ -413,7 +413,10 @@
     for (const button of bookingList.querySelectorAll('button')) button.disabled = busy || bookingBusy || agendaUncertain;
     bookingMore.disabled = busy || bookingBusy || agendaUncertain;
     refresh.disabled = busy || bookingBusy;
-    bookingConfirm.disabled = bookingBusy || agendaUncertain || !completion?.ready;
+    const confirmation = byId('bookingNoShowChecked');
+    confirmation.disabled = bookingBusy || agendaUncertain;
+    bookingConfirm.disabled = bookingBusy || agendaUncertain || !completion?.ready
+      || (completion.kind === 'noShow' && !confirmation.checked);
     byId('bookingCompletionCancel').disabled = bookingBusy;
   }
 
@@ -459,6 +462,14 @@
       button.addEventListener('click', () => void previewCompletion(row,button));
       li.append(button);
     }
+    if (selectedBookingStatus === 'confirmed' && row.canNoShow === true) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = '無故未到';
+      button.addEventListener('click', () => openNoShow(row,button));
+      li.append(button);
+    }
     bookingList.append(li);
   }
 
@@ -502,6 +513,28 @@
     }
   }
 
+  function setBookingDialogMode(noShow) {
+    byId('bookingCompletionTitle').textContent = noShow ? '確認標記無故未到' : '確認完成服務';
+    byId('bookingNoShowConfirmation').hidden = !noShow;
+    byId('bookingNoShowChecked').checked = false;
+    bookingConfirm.textContent = noShow ? '確認標記無故未到' : '確認完成並結算';
+  }
+
+  function openNoShow(row,button) {
+    if (busy || bookingBusy || agendaUncertain || selectedBookingStatus !== 'confirmed' ||
+      visibleBookings.get(row.id) !== row || row.canNoShow !== true) return;
+    setBookingDialogMode(true);
+    completion = {kind:'noShow',params:{bookingId:row.id,expectedUpdatedAt:row.updatedAt},button,ready:true};
+    byId('bookingCompletionItems').replaceChildren();
+    byId('bookingCompletionSummary').textContent =
+      (row.bookingName || '會員')+'｜'+displayBookingTime(row.startAt)+' 至 '+displayBookingTime(row.endAt)+
+      '。這不會核銷票券或扣點；若商家開啟爽約規則，會依規則計次。';
+    byId('bookingCompletionError').textContent = '';
+    bookingStatus.textContent = '';
+    bookingDialog.showModal();
+    syncBookingButtons();
+  }
+
   async function previewCompletion(row,button) {
     if (busy || bookingBusy || agendaUncertain || selectedBookingStatus !== 'confirmed' ||
       visibleBookings.get(row.id) !== row || row.canComplete !== true) return;
@@ -514,7 +547,8 @@
       const data = await request('technician.booking.preview',params);
       if (current !== bookingSequence) return;
       if (data?.bookingId !== row.id || !Array.isArray(data.items)) throw asError('無法確認服務明細。');
-      completion = {params,button,ready:data.items.length>0};
+      setBookingDialogMode(false);
+      completion = {kind:'completion',params,button,ready:data.items.length>0};
       byId('bookingCompletionSummary').textContent =
         '預約人數：'+data.people+' 位｜服務總金額（未扣優惠）：'+data.totalAmount+' 元｜待核銷優惠：'+data.pendingBenefits+' 筆';
       const items = data.items.map(item => {
@@ -540,19 +574,21 @@
 
   async function completeService() {
     if (bookingBusy || busy || agendaUncertain || !completion?.ready || !bookingDialog.open) return;
+    const noShow = completion.kind === 'noShow';
+    if (noShow && !byId('bookingNoShowChecked').checked) return;
     const current = ++bookingSequence;
     bookingBusy = true;
     syncBookingButtons();
-    byId('bookingCompletionError').textContent = '正在確認完成並結算…';
+    byId('bookingCompletionError').textContent = noShow ? '正在標記無故未到…' : '正在確認完成並結算…';
     try {
-      const result = await request('technician.booking.complete',completion.params,true);
+      const result = await request(noShow ? 'technician.booking.no_show' : 'technician.booking.complete',completion.params,true);
       if (current !== bookingSequence) return;
-      if (result?.completed !== true || result.bookingId !== completion.params.bookingId)
+      if ((noShow ? result?.noShow !== true : result?.completed !== true) || result.bookingId !== completion.params.bookingId)
         throw asError('暫時無法確認結果。請重新整理，不要重複送出。',{uncertain:true});
       bookingDialog.close();
       bookingBusy = false;
       await loadBookings('confirmed');
-      if (current+1 === bookingSequence) setStatus('服務已完成並結算。');
+      if (current+1 === bookingSequence) setStatus(noShow ? '已標記無故未到。' : '服務已完成並結算。');
     } catch (error) {
       if (current !== bookingSequence) return;
       if (error.denied) { fail(error); return; }
@@ -560,7 +596,7 @@
       agendaUncertain = error.uncertain === true;
       byId('bookingCompletionError').textContent = agendaUncertain
         ? '暫時無法確認結果。請關閉視窗後，按「重新整理」核對，不要重複送出。'
-        : (error.message || '暫時無法結算，請重新載入預約清單。');
+        : (error.message || '暫時無法更新預約，請重新載入預約清單。');
     } finally {
       if (current === bookingSequence) {
         bookingBusy = false;
@@ -572,6 +608,7 @@
   for (const [key,button] of Object.entries(bookingTabs))
     button.addEventListener('click', () => void loadBookings(key));
   bookingMore.addEventListener('click', () => void loadBookings(selectedBookingStatus,{append:true}));
+  byId('bookingNoShowChecked').addEventListener('change',syncBookingButtons);
   bookingConfirm.addEventListener('click', () => void completeService());
   byId('bookingCompletionCancel').addEventListener('click', () => {
     if (!bookingBusy) bookingDialog.close();
@@ -582,6 +619,7 @@
   bookingDialog.addEventListener('close', () => {
     const trigger = completion?.button;
     completion = null;
+    setBookingDialogMode(false);
     byId('bookingCompletionItems').replaceChildren();
     byId('bookingCompletionSummary').textContent = '';
     byId('bookingCompletionError').textContent = '';

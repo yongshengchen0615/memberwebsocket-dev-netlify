@@ -251,6 +251,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   // The portal fixture uses the actual workspace RPC without the desk/LINE routes.
   await h.db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
   await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
+  await executeMigration(h.db,'20261205163230_technician_booking_outcomes.sql');
 
   const workspace=(p_action,p_body,p_actor=worker,error,p_tenant_id=t.id)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body
@@ -265,6 +266,9 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(Object.hasOwn(upcoming[0],'phone'),false);
   assert.equal(Object.hasOwn(upcoming[0],'memberId'),false);
   const upcomingVersion={bookingId,expectedUpdatedAt:upcoming[0].updatedAt};
+  assert.equal(upcoming[0].canNoShow,false);
+  await workspace('booking.no_show',upcomingVersion,worker,'BOOKING_NOT_FINISHED_YET');
+
   await workspace('booking.preview',upcomingVersion,worker,'BOOKING_NOT_FINISHED_YET');
   await workspace('booking.complete',upcomingVersion,stranger,'TECHNICIAN_LINK_REQUIRED');
   await workspace('booking.list',{status:'confirmed'},worker,'TECHNICIAN_UNAVAILABLE',other.id);
@@ -333,6 +337,35 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const displayedConflict=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===shiftedConflict);
   assert.equal(displayedConflict.bookingName,'櫃檯人員預約');
   assert.deepEqual(displayedConflict.assignments[0].items,['服務']);
+  assert.equal(displayedConflict.canComplete,false);
+  assert.equal(displayedConflict.canNoShow,false);
+  const conflictVersion={bookingId:shiftedConflict,expectedUpdatedAt:displayedConflict.updatedAt};
+  await workspace('booking.no_show',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
+  await workspace('booking.complete',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
+
+  const absent=await booking(historyDay,'22:00','22:30',{participantEnd:'22:30',historical:'confirmed'});
+  const absentRow=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===absent);
+  assert.equal(absentRow.canNoShow,true);
+  const absentVersion={bookingId:absent,expectedUpdatedAt:absentRow.updatedAt};
+  await workspace('booking.no_show',absentVersion,groupWorker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
+  await workspace('booking.no_show',absentVersion,worker,'TECHNICIAN_UNAVAILABLE',other.id);
+  await workspace('booking.no_show',{...absentVersion,expectedUpdatedAt:'2020-01-01T00:00:00Z'},worker,'BOOKING_CONFLICT');
+  // The cancellation guard blocks both types of outcome while review is pending.
+  await h.db.query(`update ${schema}.bookings set cancellation_requested_at=now(),cancellation_requested_by=$2,cancellation_source_status='confirmed' where id=$1`,[absent,user('9')]);
+  const pendingCancel=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===absent);
+  assert.deepEqual([pendingCancel.canComplete,pendingCancel.canNoShow],[false,false]);
+  await workspace('booking.no_show',{bookingId:absent,expectedUpdatedAt:pendingCancel.updatedAt},worker,'BOOKING_CANCELLATION_PENDING');
+  await h.db.query(`update ${schema}.bookings set cancellation_requested_at=null,cancellation_requested_by=null,cancellation_source_status=null,cancellation_reviewed_at=now(),cancellation_reviewed_by=$2,cancellation_decision='rejected' where id=$1`,[absent,owner]);
+  absentVersion.expectedUpdatedAt=(await workspace('booking.list',{status:'confirmed'})).bookings.find(row=>row.id===absent).updatedAt;
+
+  assert.deepEqual(await workspace('booking.no_show',absentVersion),{bookingId:absent,noShow:true});
+  await workspace('booking.no_show',absentVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE|BOOKING_CONFLICT');
+  assert.deepEqual((await h.db.query(`select status,no_show_by from ${schema}.bookings where id=$1`,[absent])).rows,[{status:'no_show',no_show_by:worker}]);
+  assert.deepEqual((await h.db.query(`select marked_by from ${schema}.booking_no_show_events where booking_id=$1`,[absent])).rows,[{marked_by:worker}]);
+  assert.equal((await h.db.query(`select count(*)::int n from ${schema}.booking_completion_settlements where booking_id=$1`,[absent])).rows[0].n,0);
+  assert.equal((await h.db.query(`select count(*)::int n from ${schema}.notice_outbox where booking_id=$1 and event_key like '%:no_show:%'`,[absent])).rows[0].n,0);
+  assert.equal((await h.db.query("select count(*)::int n from platform_private.audit_events where action='TECHNICIAN_BOOKING_NO_SHOW' and detail->>'bookingId'=$1",[absent])).rows[0].n,1);
+
   await h.db.query(`insert into ${schema}.admins(line_user_id,display_name,role,status) values($1,'測試管理員','admin','active')
     on conflict(line_user_id) do update set role='admin',status='active'`,[owner]);
   await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now()
