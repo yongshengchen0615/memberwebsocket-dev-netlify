@@ -1550,9 +1550,11 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
   else if(p.action==='frontdesk.sync.status')data={revision:'1'};
   else if(p.action==='frontdesk.booking.technicians')data=p.targetBusiness
    ?{business:'shop-b',storeName:'商家 B',technicians:[{technicianId:techId,name:'10號',pendingCount:pickedStatus==='pending'?1:0}]}
-   :{business:'shop-a',storeName:'商家 A',technicians:[{technicianId:techId,name:'10號',pendingCount:0}]};
+   :{business:'shop-a',storeName:'商家 A',sourceStoreDisplayName:'A 店共用櫃檯',technicians:[{technicianId:techId,name:'10號',pendingCount:0}]};
   else if(p.action==='frontdesk.booking.technician.list'){
-   expect(p.targetBusiness).toBe('shop-b');expect(p.technicianId).toBe(techId);
+   expect(p.technicianId).toBe(techId);
+   if(!p.targetBusiness)return route.fulfill({json:{ok:true,data:{bookings:[]}}});
+   expect(p.targetBusiness).toBe('shop-b');
    data={bookings:pickedStatus===p.status?[{id,status:pickedStatus,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',endTime:'11:00',name:'B 待審核預約',
       participants:[{position:1,services:[{title:'身體指壓'}]}]}]:[]};
   }else if(p.action==='frontdesk.booking.update'){
@@ -1561,12 +1563,16 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
   }else throw Error(p.action);
   return route.fulfill({json:{ok:true,data}});
  });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#status')).toHaveText('共用櫃檯｜A 店共用櫃檯');
+ await expect(page.locator('#businessName')).toHaveText('來源 A｜櫃檯');
  await page.goto(base+'/frontdesk/?business=shop-a&targetBusiness=shop-b');
+ await expect(page.locator('#status')).toHaveText('共用櫃檯｜正在處理 商家 B 的預約。');
  await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
  await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'})).toHaveAttribute('aria-pressed','true');
  const tabs=page.getByRole('navigation',{name:'依技師查看預約'});
  const pending=tabs.getByRole('button',{name:'商家 B｜10號 1 筆預約待審核'}).locator('.technician-tab-pending');
- const empty=tabs.getByRole('button',{name:'10號 0 筆預約待審核',exact:true});
+ const empty=tabs.getByRole('button',{name:'A 店共用櫃檯｜10號 0 筆預約待審核',exact:true});
  await page.evaluate(()=>document.documentElement.dataset.theme='light');
  await expect(pending).toHaveText('1');
  await expect(tabs.getByText(/筆預約待審核/)).toHaveCount(0);
@@ -1590,7 +1596,7 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  grant=false;await page.reload();
  await expect(page.locator('#status')).toContainText('未開放給此共用櫃檯');
  await expect(page.getByText('預約人：B 待審核預約')).toHaveCount(0);
- expect(calls.filter(p=>p.action==='frontdesk.booking.technician.list').every(p=>p.targetBusiness==='shop-b')).toBe(true);
+ expect(calls.filter(p=>p.action==='frontdesk.booking.technician.list').every(p=>!p.targetBusiness||p.targetBusiness==='shop-b')).toBe(true);
 });
 
 test('frontdesk cancellation detail link remains scoped until the reviewer opens a technician tab',async({page})=>{

@@ -48,6 +48,12 @@ async function visit(page,{operator=false,holdGet,holdSourceGet,failSourceGet=fa
     if(holdSourceGet)await holdSourceGet;
     if(failSourceGet){failSourceGet=false;return route.fulfill({status:503,json:{ok:false,error:{code:'TEMPORARY_ERROR'}}});}
     data=merchantRoute || (operator?{canManage:false}:{canManage:true,version:1,active:false,isSource:false,sourceReady:false});break;
+   case 'platform.frontdesk.shared-ops.source.label.save':
+    expect(merchantRoute.isSource).toBe(true);
+    expect(input.sourceVersion).toBe(merchantRoute.version);
+    expect(input.displayNameVersion).toBe(merchantRoute.displayNameVersion??0);
+    expect(input.enabled).toBeUndefined();
+    data=merchantRoute={...merchantRoute,displayName:input.displayName,displayNameVersion:input.displayNameVersion+1};break;
    case 'platform.frontdesk.shared-ops.source.save':
     expect(input.sourceVersion).toBe(merchantRoute.version);
     expect(merchantRoute.isSource).toBe(false);
@@ -142,7 +148,7 @@ test('revoking settings access discards an old in-flight owner response',async({
  }finally{release();}
 });
 
-test('source merchant is labelled and locked while another merchant can choose that entrance',async({browser})=>{
+test('source can set its own label without adopting itself, while another merchant can choose the entrance',async({browser})=>{
  const source=await browser.newPage({viewport:{width:390,height:844}});
  const receiver=await browser.newPage({viewport:{width:390,height:844}});
  try {
@@ -150,10 +156,17 @@ test('source merchant is labelled and locked while another merchant can choose t
   const a=await visit(source,{merchantRoute:{...ready,isSource:true},
     notificationSource:{mode:'custom',enabled:true,defaultAvailable:true,isMerchantSharedSource:true}});
   await expect(source.locator('[name=notificationSource]')).toBeDisabled();
-  await expect(source.locator('[data-merchant-source-state]')).toHaveText('此商家已被選為共用通知來源，不能選用共用通知。');
-  await expect(source.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeDisabled();
-  await expect(source.getByRole('button',{name:'儲存共用通知選擇'})).toBeDisabled();
+  await expect(source.locator('[data-merchant-source-state]')).toContainText('此商家是共用櫃檯來源');
+  await expect(source.getByRole('checkbox',{name:'使用共用入口與通知'})).toBeHidden();
+  const ownSave=source.getByRole('button',{name:'儲存櫃檯顯示名稱'});
+  await expect(ownSave).toBeDisabled();
+  await source.getByLabel('櫃檯商家顯示名稱').fill(' A 店共用櫃檯 ');
+  await ownSave.click();
+  await expect(source.locator('[data-merchant-source-state]')).toContainText('已儲存本商家的櫃檯顯示名稱');
+  await source.getByRole('button',{name:'重新讀取共用來源'}).click();
+  await expect(source.getByLabel('櫃檯商家顯示名稱')).toHaveValue('A 店共用櫃檯');
   expect(a.calls.some(c=>c.action.endsWith('source.save'))).toBe(false);
+  expect(a.calls.find(c=>c.action.endsWith('source.label.save'))).toMatchObject({displayName:'A 店共用櫃檯',sourceVersion:2,displayNameVersion:0});
   const scenario=await visit(receiver,{merchantRoute:{...ready,isSource:false},
     notificationSource:{mode:'custom',enabled:true,defaultAvailable:false,offeredShares:[]}});
   const line=receiver.getByRole('tabpanel',{name:'LINE 設定'});

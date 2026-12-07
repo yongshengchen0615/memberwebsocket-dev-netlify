@@ -5,7 +5,7 @@ const rootActions = new Set(['get','source.get','source.save','portal.save','sto
 const rootPrefix = 'platform.root.frontdesk-shared.';
 const merchantPrefix = 'platform.frontdesk.shared-ops.';
 export const sharedFrontdeskRootAction = action => typeof action==='string' && action.startsWith(rootPrefix) && rootActions.has(action.slice(rootPrefix.length));
-export const sharedFrontdeskMerchantAction = action => ['get','save','source.get','source.save'].some(suffix=>action===merchantPrefix+suffix);
+export const sharedFrontdeskMerchantAction = action => ['get','save','source.get','source.save','source.label.save'].some(suffix=>action===merchantPrefix+suffix);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請檢查共用櫃檯設定欄位。');
 const fields = {
@@ -67,19 +67,21 @@ export async function sharedFrontdeskMerchant({db,actor,issuedAt,tenant,body}) {
     if (operation==='get') return {canManage:false};
     throw new PlatformError(403,'FRONTDESK_SHARED_OPS_OWNER_REQUIRED','僅商家擁有者可選擇共用櫃檯。');
   }
+  const saveLabel=operation==='label.save';
+  if(saveLabel&&(!Number.isSafeInteger(body.sourceVersion)||body.sourceVersion<1||body.sourceVersion>2147483647))throw invalid();
   if (operation==='save' && (typeof body.enabled!=='boolean'||
       (source&&body.enabled&&(!Number.isSafeInteger(body.sourceVersion)||body.sourceVersion<1)))) throw invalid();
   const displayName=typeof body.displayName==='string'?body.displayName.trim():'';
-  if(source&&operation==='save'){
+  if(source&&(operation==='save'||saveLabel)){
     if(!Number.isSafeInteger(body.displayNameVersion)||body.displayNameVersion<0||body.displayNameVersion>2147483647)throw invalid();
-    if(body.enabled&&(!displayName||Array.from(displayName).length>60||/[\u0000-\u001f\u007f-\u009f]/u.test(displayName)))
+    if((body.enabled||saveLabel)&&(!displayName||Array.from(displayName).length>60||/[\u0000-\u001f\u007f-\u009f]/u.test(displayName)))
       throw new PlatformError(400,'MERCHANT_SHARED_FRONTDESK_DISPLAY_NAME_INVALID','請輸入 1 至 60 字的櫃檯商家顯示名稱。');
   }
   const result=await db.rpc(source?'platform_merchant_frontdesk_labeled_choice':'platform_shared_frontdesk_merchant_consent',{
     p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:operation,p_enabled:operation==='save'?body.enabled:null,
-    ...(source?{p_source_version:operation==='save'&&body.enabled?body.sourceVersion:null,
-      p_display_name:operation==='save'&&body.enabled?displayName:null,
-      p_display_name_version:operation==='save'?body.displayNameVersion:null}:{}),
+    ...(source?{p_source_version:(saveLabel||(operation==='save'&&body.enabled))?body.sourceVersion:null,
+      p_display_name:(saveLabel||(operation==='save'&&body.enabled))?displayName:null,
+      p_display_name_version:(operation==='save'||saveLabel)?body.displayNameVersion:null}:{}),
   });
   if (result.error) throw sharedError(result.error);
   return {canManage:true,...result.data};
