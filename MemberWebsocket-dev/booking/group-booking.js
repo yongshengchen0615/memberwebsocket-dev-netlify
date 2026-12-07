@@ -253,7 +253,7 @@
     if (legacyNote?.closest('label')) legacyNote.closest('label').hidden = true;
     renderGroupControls();
     const scroller=section.closest('.booking-selection-modal-body');
-    if(scroller)requiredScroll=window.BookingRequiredScroll?.install(scroller,missingScrollFields);
+    if(scroller)requiredScroll=window.BookingRequiredScroll?.installBookingDialog(scroller,missingScrollFields);
   }
 
   function missingScrollFields() {
