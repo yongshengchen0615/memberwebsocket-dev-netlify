@@ -298,3 +298,11 @@ test('TECH-AGENDA edge scopes all booking actions to the verified subject, never
  assert.ok(record.every(x=>x.p_tenant_id===tenantId && x.p_actor===lineUserId && x.p_channel_id===context.loginChannelId));
  assert.deepEqual(rates,[false,false,false,false,false,true]);
 });
+
+test('我的預約 is the last technician workspace section after working hours and leave', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../technician/index.html'), 'utf8');
+  const panels = [...html.matchAll(/<section id="([^"]+)"/g)].map(match => match[1]);
+  require('node:assert/strict').deepEqual(panels.slice(-3), ['workHoursPanel', 'vacationsPanel', 'bookingWorkspace']);
+});

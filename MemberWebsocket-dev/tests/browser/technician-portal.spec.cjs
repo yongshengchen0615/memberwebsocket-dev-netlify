@@ -118,6 +118,12 @@ async function mockPortal(page, overrides = {}) {
       return fail(403, 'TECHNICIAN_PERMISSION_REQUIRED', '尚未開通技師排班權限。');
     if (input.action === 'technician.booking.list')
       return reply(200,{ok:true,data:{bookings:fixture.bookingRows?.[input.status]??[],nextCursor:null}});
+    if (input.action === 'technician.booking.no_show') {
+      const row=fixture.bookingRows?.confirmed.find(item=>item.id===input.bookingId&&item.updatedAt===input.expectedUpdatedAt);
+      if (!row?.canNoShow) return fail(404,'TECHNICIAN_BOOKING_NOT_AVAILABLE','找不到可由你處理的預約。');
+      fixture.bookingRows.confirmed=fixture.bookingRows.confirmed.filter(item=>item.id!==row.id);
+      return reply(200,{ok:true,data:{bookingId:row.id,noShow:true}});
+    }
     if (input.action === 'technician.booking.preview' || input.action === 'technician.booking.complete') {
       const row = fixture.bookingRows?.confirmed.find(row=>row.id===input.bookingId && row.updatedAt===input.expectedUpdatedAt);
       if (!row?.canComplete) return fail(404,'TECHNICIAN_BOOKING_NOT_AVAILABLE','找不到可由你處理的預約。');
@@ -735,4 +741,37 @@ test('AC-LEAVE-POLICY-002: closed leave window retains calendar viewing and reje
  const newDay=page.locator('[data-vacation-date="'+day(6)+'"]');
  if(await newDay.count()===0)await page.locator('#vacationNextMonth').click();
  await expect(newDay).toBeDisabled();
+});
+
+test('technician no-show needs explicit confirmation and never appears for desk-created bookings',async({page})=>{
+  const fixture=await mockPortal(page,{width:320});
+  fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  const id='10000000-0000-4000-8000-000000000010';
+  const expectedUpdatedAt='2026-12-01T00:00:00+00:00';
+  const row={id,bookingName:'陳先生',updatedAt:expectedUpdatedAt,canComplete:true,canNoShow:true,
+    startAt:'2026-12-01T14:00:00',endAt:'2026-12-01T14:40:00',assignments:[]};
+  fixture.bookingRows={confirmed:[row,{...row,id:id.slice(0,-1)+'1',bookingName:'櫃檯人員預約',canComplete:false,canNoShow:false}],cancelled:[]};
+  await page.goto(origin+'/technician/?business=shop-a');
+  const agenda=page.getByRole('region',{name:'我的預約'});
+  expect(await agenda.evaluate(node=>node.parentElement.lastElementChild===node)).toBe(true);
+  const writes=()=>fixture.requests.filter(x=>x.action==='technician.booking.no_show');
+  await agenda.getByRole('button',{name:'已確認預約'}).click();
+  await expect(agenda.getByText('櫃檯人員預約')).toBeVisible();
+  const opener=agenda.getByRole('button',{name:'無故未到',exact:true});
+  await expect(opener).toHaveCount(1);
+  await opener.click();
+  const dialog=agenda.getByRole('dialog',{name:'確認標記無故未到'});
+  const checkbox=dialog.getByRole('checkbox');
+  const confirm=dialog.getByRole('button',{name:'確認標記無故未到'});
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button',{name:'返回'}).click();
+  expect(writes()).toHaveLength(0);
+  await opener.click();
+  await checkbox.check();
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(agenda.getByText('陳先生')).toHaveCount(0);
+  await expect(page.locator('#portalStatus')).toHaveText('已標記無故未到。');
+  expect(writes()).toEqual([{action:'technician.booking.no_show',business:'shop-a',idToken:staffToken,bookingId:id,expectedUpdatedAt}]);
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.complete')).toHaveLength(0);
 });

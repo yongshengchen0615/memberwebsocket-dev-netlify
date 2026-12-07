@@ -17,6 +17,8 @@ const errors = [
   ['TECHNICIAN_BOOKING_NOT_AVAILABLE',404,'找不到可由你處理的預約。'],
   ['BOOKING_CANCELLATION_PENDING',409,'這筆預約正在處理取消，請聯絡管理員。'],
   ['BOOKING_NOT_FINISHED_YET',409,'預約時段尚未結束，無法確認完成。'],
+  ['BOOKING_NO_SHOW_TOO_EARLY',409,'服務結束與商家設定的寬限時間過後，才能標記無故未到。'],
+  ['BOOKING_NO_SHOW_NOT_ALLOWED',409,'這筆預約不能標記無故未到，請重新整理。'],
   ['BOOKING_CONFLICT',409,'預約已更新，請重新開啟預約清單。'],
   ['TECHNICIAN_REAUTH_REQUIRED',401,'技師 LINE 登入已失效，請重新登入。'],
   ['TECHNICIAN_LINK_REQUIRED',403,'管理員尚未分配技師資料。'],
@@ -69,7 +71,7 @@ export async function technicianRpc(db, name, args) {
 const actions = new Map(Object.entries({
   'technician.public':'public','technician.apply':'apply','technician.bootstrap':'bootstrap',
   'technician.booking.list':'booking.list','technician.booking.preview':'booking.preview',
-  'technician.booking.complete':'booking.complete',
+  'technician.booking.complete':'booking.complete','technician.booking.no_show':'booking.no_show',
   'technician.schedule.save':'schedule.save','technician.vacation.add':'vacation.add',
   'technician.vacation.remove':'vacation.remove','technician.vacation.save':'vacation.save',
 }));
@@ -96,7 +98,7 @@ function requestData(action, body) {
       typeof cursor.startAt!=='string' || !civilCursorDate.test(cursor.startAt)) throw bookingInvalid();
     return {status,cursor:{id:cursor.id.toLowerCase(),startAt:cursor.startAt}};
   }
-  if (action==='booking.preview' || action==='booking.complete') {
+  if (action==='booking.preview' || action==='booking.complete' || action==='booking.no_show') {
     const {bookingId,expectedUpdatedAt}=body;
     if (typeof bookingId!=='string' || !technicianIdPattern.test(bookingId) ||
       typeof expectedUpdatedAt!=='string' || !bookingVersion.test(expectedUpdatedAt) ||
