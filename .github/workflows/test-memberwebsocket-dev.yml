@@ -141,6 +141,7 @@ jobs:
             MemberWebsocket-dev/tests/integration/point_ticket_multi_quantity.cjs \
             MemberWebsocket-dev/tests/integration/point_card_shared_guard_sql.cjs \
             MemberWebsocket-dev/tests/integration/booking_settings_notification_sql.cjs \
+            MemberWebsocket-dev/tests/integration/member_pending_booking_cap_sql.cjs \
             MemberWebsocket-dev/tests/integration/ticket_booking_choice.cjs \
             MemberWebsocket-dev/tests/integration/event_ticket_booking_guide.cjs \
             MemberWebsocket-dev/tests/integration/booking_accessible.cjs \
