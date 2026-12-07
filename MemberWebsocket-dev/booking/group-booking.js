@@ -4,6 +4,7 @@
   const system = window.BookingSystem;
   if (!system || typeof system.request !== 'function') return;
 
+  let requiredScroll;
   const originalRequest = system.request.bind(system);
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
   const TYPE_PREFIX = '__TYPE__:';
@@ -167,6 +168,7 @@
     renderParticipantCards();
     updateCardSummaries();
     updateSelectionSummary();
+    requiredScroll?.refresh();
   });
 
   window.addEventListener('booking:member-loaded', (event) => {
@@ -250,6 +252,33 @@
     const legacyNote = document.getElementById('memberNote');
     if (legacyNote?.closest('label')) legacyNote.closest('label').hidden = true;
     renderGroupControls();
+    const scroller=section.closest('.booking-selection-modal-body');
+    if(scroller)requiredScroll=window.BookingRequiredScroll?.install(scroller,missingScrollFields);
+  }
+
+  function missingScrollFields() {
+    if(!state.catalogReady||!state.services.length) return [];
+    const card=document.querySelector('#participantCardList .participant-card[open]');
+    if(!card)return [];
+    const index=Number(card.dataset.participantIndex);
+    const fields=[];
+    const add=(selector,label)=>{
+      const element=card.querySelector(selector);
+      if(element)fields.push({element,message:`${participantLabel(index)}：${label}`});
+    };
+    if(!['male','female'].includes(state.participantGenders[index])){
+      add('.participant-gender-field','請選擇性別');
+    }
+    const primary=technicianById(state.primaryTechnicianId);
+    if(state.requirePrimaryTechnician&&primary&&technicianEligibleForParticipant(index,primary)&&
+       !state.participantTechnicians.includes(state.primaryTechnicianId)){
+      add('.participant-technician-field','請選擇主要技師');
+    }
+    const items=index===0?state.primaryItems:extraSelectionsToItems(state.extras[index-1]);
+    if(items.length===0&&state.services.some(service=>technicianOffersService(technicianById(state.participantTechnicians[index]),service.serviceId))){
+      add('.service-picker-fieldset','請選擇服務項目');
+    }
+    return fields;
   }
 
   function renderGroupControls() {
@@ -312,6 +341,7 @@
     const root = document.getElementById('participantCardList');
     if (!root) return;
     state.openCardIndex = clamp(state.openCardIndex, 0, state.partySize - 1);
+    requiredScroll?.clear();
     root.replaceChildren();
     for (let index = 0; index < state.partySize; index += 1) {
       const details = document.createElement('details');
@@ -341,6 +371,7 @@
         // Keep the active participant open and collapse the others in one synchronous update.
         event.preventDefault();
         if (state.openCardIndex === index) return;
+        requiredScroll?.clear();
         state.openCardIndex = index;
         root.querySelectorAll('.participant-card').forEach((card) => {
           card.open = Number(card.dataset.participantIndex) === index;

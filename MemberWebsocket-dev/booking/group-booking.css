@@ -82,3 +82,14 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* Inline status leaves keyboard focus and the selected controls in place. */
+.booking-required-scroll-notice {
+  margin: .35rem 0 .4rem;
+  padding: .55rem .7rem;
+  border-inline-start: .25rem solid currentColor;
+  color: var(--theme-text, #273c34);
+  background-color: var(--theme-surface-raised, #f1f5ee);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
