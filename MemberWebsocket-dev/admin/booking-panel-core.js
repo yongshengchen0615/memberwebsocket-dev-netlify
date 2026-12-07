@@ -735,8 +735,13 @@
     return state.badgeStartPromise;
   }
 
-  async function requestFunction(name, action, payload = {}, write = false) {
+  async function requestFunction(name, action, payload = {}, write = false, expectedScope) {
     const { config, idToken } = await context();
+    if (expectedScope && (window.BusinessContext?.generation !== expectedScope.generation ||
+      config.business !== expectedScope.business || idToken !== expectedScope.idToken ||
+      window.BusinessWorkspace?.allows('booking') === false)) {
+      throw clientError('BUSINESS_FORBIDDEN', '登入商家或預約權限已變更，請重新讀取。');
+    }
     const endpoint = `${String(config.supabaseUrl || '').replace(/\/$/, '')}/functions/v1/${name}`;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), write ? 30000 : 15000);
@@ -763,6 +768,17 @@
   const contactRequest = (action, payload = {}) => requestFunction('booking-contact-api', action, payload, false);
   const groupDetailsRequest = (action, payload = {}) => requestFunction('booking-group-details-api', action, payload, false);
   const resourceRequest = (action, payload = {}) => requestFunction('booking-group-api', action, payload, false);
+  window.MemberAdminBookingDayCopy = Object.freeze({
+    load(date) {
+      if (window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('booking') === false)
+        return Promise.reject(clientError('FEATURE_DISABLED', '目前沒有預約資料的查看權限。'));
+      const session = window.MemberAdminSession?.get?.();
+      if (!session?.idToken) return Promise.reject(clientError('AUTH_REQUIRED', '請重新登入管理端。'));
+      return requestFunction('booking-api', 'admin.booking.calendar.day-copy', { date }, false, {
+        generation: window.BusinessContext?.generation, business: session.config?.business, idToken: session.idToken,
+      });
+    },
+  });
   window.MemberAdminBookingLegacyClosures = Object.freeze({
     list: (business) => manageRequest('admin.booking.legacy-closures.list', { business }),
     archive: (business, calendarItemId, expectedUpdatedAt) =>
@@ -979,6 +995,7 @@
       technicianName: String(booking.technicianName || ''),
       partySize: Math.max(1, Number(booking.partySize || 1)),
       cancellationRequestedAt: booking.cancellationRequestedAt || null,
+      updatedAt: String(booking.updatedAt || ''),
     })).filter((booking) => booking.bookingId && booking.bookingDate);
     window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot', { detail: { bookings } }));
   }

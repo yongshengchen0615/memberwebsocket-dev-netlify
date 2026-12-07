@@ -148,7 +148,9 @@
     ui.dayTitle = node('h4', 'calendar-day-title');
     ui.dayTitle.tabIndex = -1;
     ui.dayBody = node('div', 'calendar-day-body');
-    ui.day.append(dayToolbar, ui.dayTitle, ui.dayBody);
+    ui.day.append(dayToolbar, ui.dayTitle);
+    if (scope === 'booking') mountDayCopy(ui);
+    ui.day.append(ui.dayBody);
     grid.after(ui.day);
     if (summary) {
       summary.classList.add('calendar-navigation-summary');
@@ -351,7 +353,114 @@
       ? root.document.activeElement.dataset.calendarMiniDate : '';
     ui.miniGrid.replaceChildren(...miniDates);
     if (focusedMiniDate) miniDates.find(date => date.dataset?.calendarMiniDate === focusedMiniDate)?.focus({preventScroll:true});
+    updateDayCopy(ui);
     if (isDay) renderDay(ui);
+  }
+
+  const dayCopyStatuses = {
+    pending:'待確認', confirmed:'已確認', completed:'已完成', cancellation_requested:'取消申請待審核',
+  };
+  function formatDayCopy(date, bookings) {
+    const clean = value => String(value || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+    const times = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+    const lines = bookings.map(row => {
+      if (!row || !times.test(row.startAt) || !times.test(row.endAt) ||
+          !Object.hasOwn(dayCopyStatuses, row.status) || !Array.isArray(row.services) || !Array.isArray(row.technicianNames))
+        throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
+      const labels = [clean(row.name) || '會員', dayCopyStatuses[row.status], row.partySize > 1 ? row.partySize + ' 人' : ''];
+      const staff = row.technicianNames.map(clean).filter(Boolean).join('、');
+      const services = row.services.map(clean).filter(Boolean).join('、');
+      return [
+        clean(row.startAt) + '–' + (row.startAt.slice(0,10) === row.endAt.slice(0,10) ? row.endAt.slice(11) : row.endAt),
+        labels.filter(Boolean).join('｜'),
+        staff ? '技師：' + staff : '',
+        services ? '服務項目：' + services : '',
+      ].filter(Boolean).join('\n');
+    });
+    return [date + ' 預約（台北時間，共 ' + lines.length + ' 筆）', ...lines].join('\n\n');
+  }
+
+  function resetDayCopy(ui) {
+    const view = ui.dayCopy;
+    view.model = null;
+    view.manual.value = '';
+    view.manual.hidden = true;
+    view.status.textContent = '';
+    view.copy.disabled = true;
+    view.reload.hidden = true;
+  }
+  function isDayCopyCurrent(ui, model) {
+    return ui.dayCopy.model === model && ui.view === 'day' && ui.date === model.date &&
+      ui.options.dayCopyScope?.() === model.scope;
+  }
+  function mountDayCopy(ui) {
+    const area = node('div', 'calendar-day-copy');
+    area.hidden = true;
+    const copy = button('複製當日預約', 'data-calendar-day-copy');
+    const reload = button('重新讀取', 'data-calendar-day-copy-reload');
+    const status = node('p', 'calendar-day-copy-status');
+    status.setAttribute('role', 'status');
+    status.setAttribute('data-day-copy-status', '');
+    const manual = node('textarea', 'calendar-day-copy-manual');
+    manual.readOnly = true;
+    manual.hidden = true;
+    manual.setAttribute('aria-label', '當日預約，可手動選取複製');
+    area.append(copy, reload, status, manual);
+    ui.day.append(area);
+    ui.dayCopy = {area, copy, reload, status, manual, model:null};
+    reload.addEventListener('click', () => { resetDayCopy(ui); updateDayCopy(ui); });
+    copy.addEventListener('click', () => {
+      const view = ui.dayCopy, model = view.model;
+      if (!model?.text || !isDayCopyCurrent(ui, model)) return;
+      const useManual = () => {
+        if (!isDayCopyCurrent(ui, model)) return;
+        view.manual.value = model.text;
+        view.manual.hidden = false;
+        view.manual.focus();
+        view.manual.select();
+        view.status.textContent = '無法自動複製，請選取下方文字手動複製。';
+      };
+      try {
+        if (typeof root.navigator?.clipboard?.writeText !== 'function') { useManual(); return; }
+        // Use the prepared text inside the click gesture (including Safari).
+        Promise.resolve(root.navigator.clipboard.writeText(model.text)).then(() => {
+          if (isDayCopyCurrent(ui, model)) view.status.textContent = '已複製當日 ' + model.count + ' 筆預約。';
+        }, useManual);
+      } catch (_) { useManual(); }
+    });
+  }
+  function updateDayCopy(ui) {
+    const view = ui.dayCopy;
+    if (!view) return;
+    const scope = ui.view === 'day' && typeof ui.options.loadDayCopy === 'function' ? ui.options.dayCopyScope?.() : '';
+    view.area.hidden = !scope;
+    if (!scope) { resetDayCopy(ui); return; }
+    // The timeline snapshot is only an invalidation signal, never the data
+    // source for the complete day. Identical refreshes need no extra fetch.
+    const revision = JSON.stringify(ui.options.rows
+      .filter(row => bookingSegment(row, ui.date))
+      .map(row => JSON.stringify([row.bookingId, row.bookingDate, row.updatedAt, row.startTime, row.endTime,
+        row.status, row.memberDisplayName, row.technicianName, row.partySize, row.cancellationRequestedAt]))
+      .sort());
+    if (view.model?.scope === scope && view.model.date === ui.date && view.model.revision === revision) return;
+    resetDayCopy(ui);
+    const model = {scope, date:ui.date, revision, count:0, text:''};
+    view.model = model;
+    view.status.textContent = '正在讀取當日預約…';
+    void Promise.resolve().then(() => isDayCopyCurrent(ui, model) && ui.options.loadDayCopy(model.date)).then(result => {
+      if (!isDayCopyCurrent(ui, model)) return;
+      if (result?.date !== model.date || !Array.isArray(result.bookings)) throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
+      model.count = result.bookings.length;
+      model.text = model.count ? formatDayCopy(model.date, result.bookings) : '';
+      view.copy.disabled = !model.count;
+      view.reload.hidden = false;
+      view.status.textContent = model.count ? '當日共 ' + model.count + ' 筆可複製預約。' : '這一天沒有可複製的預約。';
+    }).catch(() => {
+      if (!isDayCopyCurrent(ui, model)) return;
+      view.copy.disabled = true;
+      view.reload.hidden = false;
+      view.status.textContent = '無法完整讀取當日預約，請重新讀取。';
+    });
   }
 
   function entryButton(ui, row, segment) {
@@ -424,7 +533,14 @@
     ui.dayBody.replaceChildren(...content);
   }
 
-  const api = Object.freeze({connect, shiftDate, monthSequence, monthDates, bookingSegment});
+  function clearBookingDayCopy(grid) {
+    const ui = instances.get(grid);
+    if (!ui?.dayCopy) return;
+    resetDayCopy(ui);
+    ui.dayCopy.area.hidden = true;
+  }
+
+  const api = Object.freeze({connect, shiftDate, monthSequence, monthDates, bookingSegment, clearBookingDayCopy});
   root.MemberAdminCalendarNavigation = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

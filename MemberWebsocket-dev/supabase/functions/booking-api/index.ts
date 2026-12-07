@@ -1,3 +1,4 @@
+import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
@@ -1305,6 +1306,51 @@ async function adminBookings(supabase: SupabaseClient): Promise<Json[]> {
   return await hydrateBookings(supabase, sorted);
 }
 
+// Date-scoped export, independent of the capped operational bootstrap. Keep
+// the returned fields narrower than a booking detail or contact response.
+async function adminDayBookingCopy(supabase: SupabaseClient, rawDate: unknown): Promise<Json> {
+  const date = typeof rawDate === "string" ? rawDate : "";
+  const parsed = /^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(date) ? new Date(date + "T00:00:00Z") : null;
+  if (!parsed || !Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new ApiError(400, "INVALID_DATE", "請選擇正確的預約日期。");
+  }
+  const next = date === "9999-12-31" ? "10000-01-01" : addDays(date, 1);
+  const columns = "id,booking_date,start_at,end_at,status,party_size,member_id,service_recipient_member_id,request_id," +
+    "contact_surname,contact_salutation,cancellation_requested_at,cancellation_reviewed_at," +
+    "members!bookings_member_id_fkey(display_name),booking_technicians(name)," +
+    "booking_items(service_title,quantity),booking_participants(booking_technicians(name))";
+  const rows = await readCompleteBookingDay(async (from: number, to: number) => {
+    const result = await supabase.from("bookings").select(columns, { count: "exact" })
+      .in("status", ["pending", "confirmed", "completed"])
+      .lt("start_at", next + "T00:00:00").gt("end_at", date + "T00:00:00")
+      .order("start_at", { ascending: true }).order("id", { ascending: true }).range(from, to);
+    if (result.error) throw mapDatabaseError(result.error);
+    return result;
+  }, () => new ApiError(409, "BOOKING_DAY_COPY_INCOMPLETE", "無法確認當日預約已完整載入，請重新讀取再複製。"));
+  const replacements = await verifiedFrontdeskReplacements(supabase, rows);
+  const nameText = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+  const bookings = rows.map(row => {
+    const surname = nameText(row.contact_surname, 80);
+    const title = row.contact_salutation === "mr" ? "先生" : row.contact_salutation === "ms" ? "小姐" : "";
+    const names = (row.booking_participants || []).map((member: any) => nameText(member?.booking_technicians?.name, 80)).filter(Boolean);
+    const fallback = nameText(row.booking_technicians?.name, 80);
+    const contact = surname ? surname + title : nameText(row.members?.display_name, 100);
+    return {
+      startAt: localTimestamp(row.start_at).replace("T", " ").slice(0, 16),
+      endAt: localTimestamp(row.end_at).replace("T", " ").slice(0, 16),
+      name: replacements.has(String(row.id)) ? "櫃檯人員預約" : contact || (!row.member_id ? "電話預約" : "會員"),
+      status: row.cancellation_requested_at && !row.cancellation_reviewed_at && row.status !== "completed" ? "cancellation_requested" : row.status,
+      partySize: Math.max(1, Number(row.party_size || 1)),
+      technicianNames: [...new Set(names.length ? names : fallback ? [fallback] : [])],
+      services: (row.booking_items || []).map((item: any) => {
+        const service = nameText(item?.service_title, 120);
+        return service && item.quantity > 1 ? service + " × " + Number(item.quantity) : service;
+      }).filter(Boolean),
+    };
+  });
+  return { date, bookings };
+}
+
 async function adminBookingSummary(supabase: SupabaseClient, identity: Identity): Promise<Json> {
   const [pendingResult, cancellationResult, accessibleReceiptResult, notificationResult] = await Promise.all([
     supabase.from("bookings")
@@ -1581,6 +1627,7 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
   }
 
   await authorizeAdmin(supabase, identity);
+  if (action === "admin.booking.calendar.day-copy") return await adminDayBookingCopy(supabase, body.date);
   if (action === "admin.booking.summary") return await adminBookingSummary(supabase, identity);
   if (action === "admin.booking.notifications.read") return await adminMarkBookingNotificationsRead(supabase, identity, body);
   if (["admin.booking.risk.get","admin.booking.risk.save","admin.booking.risk.revoke","admin.booking.risk.release"].includes(action)) return await bookingRisk(supabase,identity,action,body);
