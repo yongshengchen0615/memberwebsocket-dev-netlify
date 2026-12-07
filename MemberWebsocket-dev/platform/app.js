@@ -133,10 +133,1899 @@
     // A verified denial completes this attempt; a later page visit may retry LINE.
     try { window.sessionStorage.removeItem(AUTO_LOGIN_ATTEMPT_KEY); } catch {}
   }
+  let rootSettingsState=null;
+  const rootDisplaySurfaces=['membership','points','events','calendar','booking'];
+  const rootCadenceFields=['startStep','durationMin','durationMax','durationStep'];
   function clearRootMerchantEntry(){
     rootBrowseGeneration++;
+    rootSettingsState=null;
     if(el('rootMerchantEntry'))el('rootMerchantEntry').hidden=true;
     el('rootMerchantEntrySummary')?.replaceChildren();
+    for(const id of ['rootMerchantDisplayForm','rootMerchantFrontdeskForm','rootMerchantRejectionForm','rootMerchantTechnicianLeaveForm','rootMerchantBookingMessagesForm','rootMerchantBookingCommonForm','rootMerchantFrontdeskShareForm','rootMerchantModuleLoginForm','rootMerchantModuleNotifyForm']){
+      const target=el(id);
+      if(target){target.reset();target.hidden=true;target.querySelector('button[type="submit"]').disabled=false;}
+    }
+    if(el('rootMerchantBookingMessages'))el('rootMerchantBookingMessages').hidden=true;
+    if(el('rootMerchantLoadBookingMessages'))el('rootMerchantLoadBookingMessages').disabled=false;
+    if(el('rootMerchantTicketRules'))el('rootMerchantTicketRules').hidden=true;
+    if(el('rootMerchantLoadTicketRule'))el('rootMerchantLoadTicketRule').disabled=false;
+    if(el('rootMerchantTicketRule')){el('rootMerchantTicketRule').replaceChildren();el('rootMerchantTicketRule').disabled=false;}
+    if(el('rootMerchantTiers'))el('rootMerchantTiers').hidden=true;
+    if(el('rootMerchantLoadTiers'))el('rootMerchantLoadTiers').disabled=false;
+    el('rootMerchantTierRows')?.replaceChildren();
+    if(el('rootMerchantTerms'))el('rootMerchantTerms').hidden=true;
+    if(el('rootMerchantTermsChoice'))el('rootMerchantTermsChoice').hidden=true;
+    if(el('rootMerchantTermsSelect')){el('rootMerchantTermsSelect').replaceChildren();el('rootMerchantTermsSelect').disabled=false;}
+    if(el('rootMerchantLoadTerms'))el('rootMerchantLoadTerms').disabled=false;
+    if(el('rootMerchantModuleLine'))el('rootMerchantModuleLine').hidden=true;
+    if(el('rootMerchantLineFeature')){el('rootMerchantLineFeature').replaceChildren();el('rootMerchantLineFeature').disabled=false;}
+    if(el('rootMerchantLoadModuleLine'))el('rootMerchantLoadModuleLine').disabled=false;
+    if(el('rootMerchantTechnicianLine'))el('rootMerchantTechnicianLine').hidden=true;
+    if(el('rootMerchantLoadTechnicianLine'))el('rootMerchantLoadTechnicianLine').disabled=false;
+    if(el('rootMerchantDeskLine'))el('rootMerchantDeskLine').hidden=true;
+    if(el('rootMerchantLoadDeskLine'))el('rootMerchantLoadDeskLine').disabled=false;
+    if(el('rootMerchantFrontdeskShare'))el('rootMerchantFrontdeskShare').hidden=true;
+    if(el('rootMerchantLoadFrontdeskShare'))el('rootMerchantLoadFrontdeskShare').disabled=false;
+    if(el('rootMerchantFrontdeskShareState'))el('rootMerchantFrontdeskShareState').textContent='';
+    for(const id of ['rootMerchantBookingTypeOrdering','rootMerchantPointCardOrdering']){
+      const editor=el(id);
+      if(editor){editor.hidden=true;editor.open=false;editor.lastElementChild.replaceChildren();}
+    }
+    if(el('rootMerchantPrices')){
+      const form=el('rootMerchantPricesForm'),pick=el('rootMerchantPriceService');
+      el('rootMerchantPrices').hidden=el('rootMerchantPriceChoice').hidden=form.hidden=true;
+      el('rootMerchantLoadPrices').disabled=pick.disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();pick.replaceChildren();el('rootMerchantPricePublications').replaceChildren();
+    }
+    if(el('rootMerchantGrantMessages')){
+      const form=el('rootMerchantGrantMessagesForm');
+      el('rootMerchantGrantMessages').hidden=form.hidden=true;
+      el('rootMerchantLoadGrantMessages').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.presetId.replaceChildren();
+    }
+    if(el('rootMerchantFixedTickets')){
+      const form=el('rootMerchantFixedTicketsForm');
+      el('rootMerchantFixedTickets').hidden=form.hidden=true;
+      el('rootMerchantLoadFixedTickets').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.templateId.replaceChildren();el('rootMerchantFixedTicketLocationRows').replaceChildren();
+    }
+    if(el('rootMerchantMemberActivities')){
+      const form=el('rootMerchantMemberActivitiesForm');
+      el('rootMerchantMemberActivities').hidden=form.hidden=true;
+      el('rootMerchantLoadMemberActivities').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.activityId.replaceChildren();el('rootMerchantMemberActivityOfferRules').replaceChildren();
+    }
+    if(el('rootMerchantEventTickets')){
+      const form=el('rootMerchantEventTicketsForm');
+      el('rootMerchantEventTickets').hidden=form.hidden=true;
+      el('rootMerchantLoadEventTickets').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.ticketId.replaceChildren();
+      for(const id of ['rootMerchantEventLocationRows','rootMerchantEventPrizeRows','rootMerchantEventOfferRules'])
+        el(id).replaceChildren();
+    }
+    if(el('rootMerchantPointTicketTemplates')){
+      const form=el('rootMerchantPointTicketTemplatesForm');
+      el('rootMerchantPointTicketTemplates').hidden=form.hidden=true;
+      el('rootMerchantLoadPointTicketTemplates').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.ticketId.replaceChildren();
+      el('rootMerchantPointTicketLocationRows').replaceChildren();
+      el('rootMerchantPointTicketPrizeRows').replaceChildren();
+    }
+    if(el('rootMerchantNoShow')){
+      const form=el('rootMerchantNoShowForm');
+      el('rootMerchantNoShow').hidden=form.hidden=true;
+      el('rootMerchantLoadNoShow').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();
+    }
+    if(el('rootMerchantBookingResources')){
+      const form=el('rootMerchantBookingResourcesForm');
+      el('rootMerchantBookingResources').hidden=form.hidden=true;
+      el('rootMerchantLoadBookingResources').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.primaryTechnicianId.replaceChildren();
+    }
+    if(el('rootMerchantPointCards')){
+      const form=el('rootMerchantPointCardsForm');
+      el('rootMerchantPointCards').hidden=form.hidden=true;
+      el('rootMerchantLoadPointCards').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.cardId.replaceChildren();
+      el('rootMerchantPointRewards').replaceChildren();
+    }
+    if(el('rootMerchantTechnicianRoster')){
+      const form=el('rootMerchantTechnicianRosterForm');
+      el('rootMerchantTechnicianRoster').hidden=form.hidden=true;
+      el('rootMerchantLoadTechnicianRoster').disabled=form.querySelector('fieldset').disabled=false;
+      form.reset();form.elements.technicianId.replaceChildren();
+      el('rootMerchantTechnicianRosterServices').replaceChildren();
+    }
+    if(el('rootMerchantTechnicianSchedule')){
+      el('rootMerchantTechnicianSchedule').hidden=true;
+      el('rootMerchantTechnicianScheduleList').disabled=false;
+      el('rootMerchantTechnicianScheduleChoice').hidden=true;
+      const pick=el('rootMerchantTechnicianScheduleId');
+      pick.replaceChildren();pick.disabled=false;
+      for(const id of ['rootMerchantTechnicianScheduleForm','rootMerchantTechnicianVacationForm']){
+        const form=el(id);form.reset();form.hidden=true;form.querySelector('fieldset').disabled=false;
+      }
+      el('rootMerchantTechnicianVacationDays').replaceChildren();
+      el('rootMerchantTechnicianVacationDraft').textContent='';
+    }
+    if(el('rootMerchantReceiptPolicy'))el('rootMerchantReceiptPolicy').hidden=true;
+    if(el('rootMerchantLoadReceiptPolicy'))el('rootMerchantLoadReceiptPolicy').disabled=false;
+    if(el('rootMerchantReceiptPolicyForm')){
+      const form=el('rootMerchantReceiptPolicyForm');
+      form.hidden=true;form.reset();form.querySelector('fieldset').disabled=false;
+      el('rootMerchantReceiptLocationRows').replaceChildren();
+    }
+    if(el('rootMerchantCatalog'))el('rootMerchantCatalog').hidden=true;
+    if(el('rootMerchantLoadCatalog'))el('rootMerchantLoadCatalog').disabled=false;
+    if(el('rootMerchantBookingTypeForm')){
+      const form=el('rootMerchantBookingTypeForm');
+      form.hidden=true;form.reset();form.querySelector('fieldset').disabled=false;
+      form.elements.typeId.replaceChildren();form.elements.pointCardId.replaceChildren();
+    }
+    if(el('rootMerchantCatalogForm')){
+      const form=el('rootMerchantCatalogForm');
+      form.hidden=true;form.reset();form.querySelector('fieldset').disabled=false;
+      form.elements.serviceId.replaceChildren();form.elements.typeId.replaceChildren();
+    }
+    if(el('rootMerchantBookingCommon'))el('rootMerchantBookingCommon').hidden=true;
+    if(el('rootMerchantLoadBookingCommon'))el('rootMerchantLoadBookingCommon').disabled=false;
+    el('rootLeaveWindows')?.replaceChildren();el('rootLeaveQuotas')?.replaceChildren();
+    el('rootFrontdeskNewReasons')?.replaceChildren();el('rootFrontdeskModificationReasons')?.replaceChildren();
+    const visibility=el('rootMerchantVersionVisibility');
+    for(const label of visibility?.querySelectorAll('label')||[])label.remove();
+    if(el('rootMerchantSettingsStatus'))el('rootMerchantSettingsStatus').textContent='';
+    if(el('rootMerchantSettingsReload'))el('rootMerchantSettingsReload').hidden=true;
+  }
+  function addRootRejectionReason(kind,value={}){
+    const modifying=kind==='modification';
+    const parent=el(modifying?'rootFrontdeskModificationReasons':'rootFrontdeskNewReasons');
+    if(parent.childElementCount>=30){el('rootMerchantSettingsStatus').textContent='每種拒絕原因最多 30 筆。';return null;}
+    const row=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent='拒絕原因';row.append(legend);
+    row.dataset.reasonId=value.id||'custom_'+crypto.randomUUID();
+    for(const [key,title,type,limit] of [
+      ['label','原因名稱','text',120],['memberDescription','顯示給會員的說明','textarea',400],
+      ['requiresConflictTime','需登記衝突預約時間','checkbox'],['hasVacationTechnicians','需選擇休假技師','checkbox']]){
+      const label=document.createElement('label'),control=document.createElement(type==='textarea'?'textarea':'input');
+      label.textContent=title;
+      if(type!=='textarea')control.type=type;
+      control.dataset.key=key;
+      if(type==='checkbox')control.checked=value[key]===true;
+      else{control.value=value[key]||'';control.maxLength=limit;control.required=true;}
+      label.append(control);row.append(label);
+    }
+    const remove=document.createElement('button');
+    remove.type='button';remove.className='secondary';remove.textContent='移除此原因';
+    remove.addEventListener('click',()=>{
+      row.remove();el(modifying?'rootAddModificationRejectionReason':'rootAddNewRejectionReason').focus();
+    });
+    row.append(remove);parent.append(row);
+    return row;
+  }
+  function addRootLeaveRow(kind,value={}){
+    const parent=el(kind==='window'?'rootLeaveWindows':'rootLeaveQuotas');
+    if(parent.childElementCount>=32){el('rootMerchantSettingsStatus').textContent='每種設定最多 32 組。';return null;}
+    const fields=kind==='window'?
+      [['opensAt','開放開始','datetime-local'],['closesAt','開放截止','datetime-local']]
+      :[['date','休假日期（留空為每日）','date'],['startTime','上班開始','time'],['endTime','上班結束','time'],['maxPeople','最多可休假人數','number']];
+    const row=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent=kind==='window'?'開放時段':'人數限制';row.append(legend);
+    for(const [key,title,type] of fields){
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=title;
+      input.type=type;input.dataset.key=key;input.value=value[key]??'';input.required=key!=='date';
+      if(type==='number'){input.min='0';input.max='999';input.step='1';}
+      label.append(input);row.append(label);
+    }
+    const remove=document.createElement('button');
+    remove.type='button';remove.className='secondary';
+    remove.textContent=kind==='window'?'移除此開放時段':'移除此人數限制';
+    remove.addEventListener('click',()=>{row.remove();el(kind==='window'?'rootLeaveAddWindow':'rootLeaveAddQuota').focus();});
+    row.append(remove);parent.append(row);
+    return row;
+  }
+  const rootBookingMessageFields=['bookingNotice','pendingMessage','reminderMessage','onsiteEditMessage','holidayNotice','outOfRangeNotice'];
+  const rootBookingCommonFields=['pendingBookingLimit','slotIntervalMinutes','minAdvanceDays','maxAdvanceDays','phoneBookingNumber','ticketBookingRequired'];
+  async function loadRootMerchantBookingSettings(common=false){
+    const section=common?'Common':'Messages',group=common?'booking-common':'booking-messages';
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||rootMerchantSurface!=='admin'||document.hidden||el('rootMerchantBooking'+section).hidden)return;
+    const button=el('rootMerchantLoadBooking'+section),status=el('rootMerchantSettingsStatus');
+    const form=el('rootMerchantBooking'+section+'Form'),generation=rootBrowseGeneration;
+    snapshot.busy=true;button.disabled=true;status.textContent='正在讀取預約訊息…';
+    try{
+      const data=await request('platform.root.merchant-entry.'+group+'.get',{business:rootMerchantSlug});
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      const values=common?data?.settings:data?.messages;
+      if(data?.business!==rootMerchantSlug||typeof data.updatedAt!=='string'||!values)
+        throw new Error('無法確認預約設定版本。');
+      snapshot[common?'commonUpdatedAt':'messagesUpdatedAt']=data.updatedAt;
+      for(const key of common?rootBookingCommonFields:rootBookingMessageFields){
+        const input=form.elements[key];
+        if(input.type==='checkbox')input.checked=values[key]===true;
+        else input.value=values[key]??'';
+      }
+      form.hidden=false;status.textContent=common?'已載入共用預約設定。':'已載入預約訊息。';
+    }catch(error){
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      if(error?.status===403||error?.status===401){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      status.textContent=error?.message||'無法載入預約訊息。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;button.disabled=false;}
+    }
+  }
+  function paintRootFrontdeskShare(data,snapshot){
+    if(data?.business!==rootMerchantSlug||!Number.isSafeInteger(data.sourceVersion)
+      ||!Number.isSafeInteger(data.displayNameVersion))throw new Error('無法確認共用櫃檯設定版本。');
+    const form=el('rootMerchantFrontdeskShareForm');
+    snapshot.share=data;
+    el('rootMerchantFrontdeskShareState').textContent=data.isSource?'此商家是總管理員指定的共用來源。':
+      data.sourceReady?`共用來源：${data.sourceName||'已指定'}`:'共用來源尚未就緒。';
+    el('rootMerchantFrontdeskAdoptLabel').hidden=data.isSource===true;
+    form.elements.enabled.checked=data.selected===true;
+    form.elements.displayName.value=data.displayName||'';
+    form.elements.displayName.required=data.isSource===true||data.selected===true;
+    form.hidden=false;
+  }
+  async function rootFrontdeskShareRequest(event,write=false){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='frontdesk'||el('rootMerchantFrontdeskShare').hidden)return;
+    const form=el('rootMerchantFrontdeskShareForm'),status=el('rootMerchantSettingsStatus');
+    const reload=el('rootMerchantLoadFrontdeskShare'),button=form.querySelector('button[type="submit"]');
+    const generation=rootBrowseGeneration,payload={business:rootMerchantSlug};
+    if(write){
+      if(!snapshot.share||form.hidden)return;
+      Object.assign(payload,{kind:snapshot.share.isSource?'label':'choice',sourceVersion:snapshot.share.sourceVersion,
+        displayNameVersion:snapshot.share.displayNameVersion,enabled:form.elements.enabled.checked,
+        displayName:form.elements.displayName.value});
+    }
+    snapshot.busy=true;reload.disabled=true;button.disabled=true;
+    status.textContent=write?'正在儲存共用櫃檯設定…':'正在讀取共用櫃檯設定…';
+    try{
+      const data=await request('platform.root.merchant-entry.frontdesk-share.'+(write?'save':'get'),payload);
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      paintRootFrontdeskShare(data,snapshot);
+      status.textContent=write?'已儲存此商家的設定。':'已載入共用櫃檯設定。';
+    }catch(error){
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      if(error?.status===403||error?.status===401){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      status.textContent=error?.uncertain?'儲存結果尚未確認，請重新載入共用櫃檯設定。':error?.message||'無法處理共用櫃檯設定。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;reload.disabled=false;button.disabled=false;}
+    }
+  }
+  function updateRootNotifyMode(){
+    const settings=el('rootMerchantModuleNotifyForm'),custom=el('rootMerchantModuleNotifyCustom');
+    custom.disabled=custom.hidden=settings.elements.mode.value!=='custom';
+    if(custom.hidden)settings.elements.channelAccessToken.value='';
+  }
+  function clearRootModuleLine(snapshot){
+    if(snapshot)snapshot.line=null;
+    for(const id of ['rootMerchantModuleLoginForm','rootMerchantModuleNotifyForm']){
+      const form=el(id);form.reset();form.hidden=true;form.querySelector('button[type="submit"]').disabled=false;
+    }
+  }
+  function paintRootModuleLine(data,snapshot,feature){
+    if(data?.business!==rootMerchantSlug||data.feature!==feature||!Number.isSafeInteger(data.version))
+      throw new Error('無法確認目前用戶端的 LINE 設定。');
+    clearRootModuleLine(snapshot);
+    snapshot.line=data;
+    const login=el('rootMerchantModuleLoginForm'),notify=el('rootMerchantModuleNotifyForm');
+    for(const key of ['memberChannelId','memberLiffId','messagingChannelId'])login.elements[key].value=data[key]??'';
+    login.hidden=false;
+    if(data.allowMemberNotification===true){
+      notify.elements.mode.value=data.notification?.mode||'inherit';
+      notify.elements.messagingChannelId.value=data.notification?.channelId||'';
+      updateRootNotifyMode();notify.hidden=false;
+    }
+  }
+  async function rootModuleLineRequest(event,mode='load'){
+    event?.preventDefault();
+    const snapshot=rootSettingsState,selector=el('rootMerchantLineFeature');
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='admin'||el('rootMerchantModuleLine').hidden)return;
+    const feature=selector.value,write=mode!=='load',generation=rootBrowseGeneration;
+    if(!rootDisplaySurfaces.includes(feature)||(write&&snapshot.line?.feature!==feature))return;
+    const login=el('rootMerchantModuleLoginForm'),notify=el('rootMerchantModuleNotifyForm');
+    const status=el('rootMerchantSettingsStatus'),load=el('rootMerchantLoadModuleLine');
+    const payload={business:rootMerchantSlug,feature};
+    if(write){
+      Object.assign(payload,{requestId:crypto.randomUUID(),expectedVersion:snapshot.line.version});
+      const form=mode==='login'?login:notify;
+      const keys=mode==='login'?['memberChannelId','memberLiffId','messagingChannelId','channelAccessToken','channelSecret']:
+        ['mode','messagingChannelId','channelAccessToken'];
+      for(const key of keys)payload[key]=form.elements[key].value;
+    }else clearRootModuleLine(snapshot);
+    const action=mode==='load'?'module-line.get':mode==='login'?'module-line.save':'module-notification.save';
+    const buttons=[login,notify].map(form=>form.querySelector('button[type="submit"]'));
+    snapshot.busy=true;selector.disabled=true;load.disabled=true;buttons.forEach(button=>{button.disabled=true;});
+    status.textContent=write?'正在驗證並儲存 LINE 設定…':'正在讀取此用戶端的 LINE 設定…';
+    try{
+      const data=await request('platform.root.merchant-entry.'+action,payload);
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      paintRootModuleLine(data,snapshot,feature);
+      if(write&&payload.expectedVersion===snapshot.version)snapshot.version=data.version;
+      status.textContent=write?'已儲存此商家的設定。':'已載入此用戶端的 LINE 設定。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.code==='PLATFORM_CONFLICT')clearRootModuleLine(snapshot);
+      status.textContent=error?.uncertain?'儲存結果尚未確認。請重新載入 LINE 設定後再操作。':error?.message||'LINE 設定未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){
+        snapshot.busy=false;selector.disabled=false;load.disabled=false;
+        buttons.forEach(button=>{button.disabled=false;});
+      }
+    }
+  }
+  function updateRootDeskLineMode(){
+    const settings=el('rootMerchantDeskLineForm'),mode=settings.elements.notificationSource.value;
+    const custom=el('rootMerchantDeskLineOwn'),borrowed=el('rootMerchantDeskLineBorrowed');
+    custom.disabled=custom.hidden=mode!=='custom';
+    borrowed.hidden=settings.elements.sourceTenantId.disabled=mode!=='borrowed';
+    settings.elements.sourceTenantId.required=mode==='borrowed';
+    if(custom.hidden)settings.elements.channelAccessToken.value='';
+  }
+  function paintRootDeskLine(data,snapshot){
+    if(data?.business!==rootMerchantSlug||!Number.isSafeInteger(data.version)||!data.frontdesk||!data.notificationSource)
+      throw new Error('無法確認此商家的櫃檯 LINE 設定。');
+    snapshot.deskLine=data;
+    const form=el('rootMerchantDeskLineForm'),f=data.frontdesk,s=data.notificationSource;
+    const currentMode=['custom','default','borrowed'].includes(s.mode)?s.mode:'custom';
+    for(const key of ['loginChannelId','liffId','messagingChannelId'])form.elements[key].value=f[key]||'';
+    form.elements.channelAccessToken.value='';
+    form.elements.enabled.checked=f.enabled===true;
+    form.elements.sharedNotificationOnly.checked=f.sharedNotificationOnly===true;
+    form.elements.notificationSource.value=currentMode;
+    form.elements.notificationSource.querySelector('[value="default"]').disabled=currentMode!=='default'&&(!s.defaultAvailable||s.isMerchantSharedSource);
+    const targets=form.elements.sourceTenantId;
+    targets.replaceChildren();
+    for(const choice of s.offeredShares||[]){
+      const option=document.createElement('option');option.value=choice.sourceTenantId;
+      option.textContent=choice.sourceName||'已授權來源';targets.append(option);
+    }
+    if(currentMode==='borrowed'&&s.borrowedSourceTenantId&&![...targets.options].some(o=>o.value===s.borrowedSourceTenantId)){
+      const option=document.createElement('option');option.value=s.borrowedSourceTenantId;
+      option.textContent='目前來源（授權未就緒）';targets.append(option);
+    }
+    form.elements.notificationSource.querySelector('[value="borrowed"]').disabled=currentMode!=='borrowed'&&(!targets.options.length||s.isMerchantSharedSource);
+    if(s.borrowedSourceTenantId)targets.value=s.borrowedSourceTenantId;
+    updateRootDeskLineMode();form.hidden=false;
+  }
+  async function rootDeskLineRequest(event,write=false){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='frontdesk'||el('rootMerchantDeskLine').hidden)return;
+    const form=el('rootMerchantDeskLineForm'),load=el('rootMerchantLoadDeskLine'),button=form.querySelector('button[type="submit"]');
+    const status=el('rootMerchantSettingsStatus'),generation=rootBrowseGeneration,payload={business:rootMerchantSlug};
+    if(write){
+      if(!snapshot.deskLine||form.hidden)return;
+      const f=form.elements,notificationSource=f.notificationSource.value;
+      payload.expectedVersion=snapshot.deskLine.version;payload.requestId=crypto.randomUUID();
+      payload.settings={enabled:f.enabled.checked,loginChannelId:f.loginChannelId.value,liffId:f.liffId.value,notificationSource};
+      if(notificationSource==='custom'){
+        payload.settings.messagingChannelId=f.messagingChannelId.value;
+        payload.settings.sharedNotificationOnly=f.sharedNotificationOnly.checked;
+        payload.channelAccessToken=f.channelAccessToken.value;
+      }else if(notificationSource==='borrowed')payload.settings.sourceTenantId=f.sourceTenantId.value||null;
+    }
+    snapshot.busy=true;load.disabled=true;button.disabled=true;
+    status.textContent=write?'正在驗證並儲存櫃檯 LINE 設定…':'正在讀取櫃檯 LINE 設定…';
+    try{
+      const data=await request('platform.root.merchant-entry.frontdesk-line.'+(write?'save':'get'),payload);
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      paintRootDeskLine(data,snapshot);
+      if(write&&payload.expectedVersion===snapshot.version)snapshot.version=data.version;
+      status.textContent=write?'已儲存此商家的設定。':'已載入櫃檯 LINE 設定。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.status===409){form.reset();form.hidden=true;snapshot.deskLine=null;}
+      status.textContent=error?.uncertain?'尚未確認是否儲存成功，請重新載入櫃檯 LINE 設定。':error?.message||'櫃檯 LINE 設定未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;load.disabled=false;button.disabled=false;}
+    }
+  }
+  async function rootTechnicianLineRequest(event,write=false){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='admin'||el('rootMerchantTechnicianLine').hidden)return;
+    const form=el('rootMerchantTechnicianLineForm'),load=el('rootMerchantLoadTechnicianLine'),button=form.querySelector('button[type="submit"]');
+    const fields=['loginChannelId','liffId','messagingChannelId','oaId'];
+    const status=el('rootMerchantSettingsStatus'),generation=rootBrowseGeneration,payload={business:rootMerchantSlug};
+    if(write){
+      if(!snapshot.technicianLine||form.hidden)return;
+      payload.expectedVersion=snapshot.technicianLine.version;
+      payload.settings={enabled:form.elements.enabled.checked,
+        ...Object.fromEntries(fields.map(key=>[key,form.elements[key].value.trim()]))};
+      payload.channelAccessToken=form.elements.channelAccessToken.value;
+      const current=snapshot.technicianLine.technician;
+      if(current.hasChannelAccessToken&&(['loginChannelId','messagingChannelId'].some(key=>current[key]!==payload.settings[key])||
+       payload.channelAccessToken||current.oaId!==payload.settings.oaId)
+       && !window.confirm('變更登入或通知身分後，既有技師可能需重新驗證與審核。確定儲存？'))return;
+    }
+    snapshot.busy=true;load.disabled=true;button.disabled=true;
+    status.textContent=write?'正在驗證並儲存技師 LINE 設定…':'正在讀取技師 LINE 設定…';
+    try{
+      const data=await request('platform.root.merchant-entry.technician-line.'+(write?'save':'get'),payload);
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Number.isSafeInteger(data.version)||!data.technician)
+        throw new Error('無法確認此商家的技師 LINE 設定。');
+      snapshot.technicianLine=data;
+      for(const key of fields)form.elements[key].value=data.technician[key]||'';
+      form.elements.enabled.checked=data.technician.enabled===true;
+      form.elements.channelAccessToken.value='';form.hidden=false;
+      status.textContent=write?'已儲存此商家的設定。':'已載入技師 LINE 設定。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.status===409){form.reset();form.hidden=true;snapshot.technicianLine=null;}
+      status.textContent=error?.uncertain?'尚未確認是否儲存成功，請重新載入技師 LINE 設定。':error?.message||'技師 LINE 設定未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;load.disabled=false;button.disabled=false;}
+    }
+  }
+  const rootTaipeiDateTime = value=>{
+    if(!value)return '';
+    const date=new Date(value);
+    if(!Number.isFinite(date.getTime()))return '';
+    const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',
+      hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    return fmt.format(date).replace(' ','T');
+  };
+  function paintRootTermsForm(snapshot){
+    const selector=el('rootMerchantTermsSelect'),form=el('rootMerchantTermsForm');
+    const row=snapshot?.terms?.find(x=>x.id===selector.value);
+    form.reset();
+    for(const key of ['version','title','summary','body'])form.elements[key].value=row?.[key]??'';
+    form.elements.effectiveAt.value=rootTaipeiDateTime(row?.effectiveAt);
+    form.elements.required.checked=row?.required??true;
+    form.elements.reconsentExisting.checked=row?.reconsentExisting===true;
+    for(const input of form.querySelectorAll('input,textarea'))input.disabled=Boolean(row&&row.status!=='draft');
+    el('rootMerchantTermsSave').hidden=Boolean(row&&row.status!=='draft');
+    el('rootMerchantTermsActivate').hidden=!(row?.status==='draft'&&row.required===true&&Date.parse(row.effectiveAt)<=Date.now());
+    form.hidden=false;
+  }
+  async function rootTermsRequest(event,command='list'){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='admin'||el('rootMerchantTerms').hidden)return;
+    const form=el('rootMerchantTermsForm'),select=el('rootMerchantTermsSelect'),load=el('rootMerchantLoadTerms');
+    const save=el('rootMerchantTermsSave'),activate=el('rootMerchantTermsActivate'),status=el('rootMerchantSettingsStatus');
+    const generation=rootBrowseGeneration,payload={business:rootMerchantSlug};
+    if(command!=='list'){
+      if(form.hidden)return;
+      const row=snapshot.terms?.find(x=>x.id===select.value);
+      if(row&&row.status!=='draft')return;
+      Object.assign(payload,{requestId:crypto.randomUUID(),id:row?.id??null,expectedUpdatedAt:row?.updatedAt??null});
+      if(command==='draft.save'){
+        const f=form.elements,effective=f.effectiveAt.value;
+        payload.terms={...Object.fromEntries(['version','title','summary','body'].map(key=>[key,f[key].value])),
+          effectiveAt:row?.effectiveAt&&rootTaipeiDateTime(row.effectiveAt)===effective?row.effectiveAt:effective+'+08:00',
+          required:f.required.checked,reconsentExisting:f.reconsentExisting.checked};
+      }else if(!row||activate.hidden||!window.confirm('啟用已儲存的「'+row.title+'」並封存目前生效的條款？未儲存的編輯不會套用。'))return;
+    }
+    snapshot.busy=true;select.disabled=true;load.disabled=true;save.disabled=true;activate.disabled=true;
+    status.textContent=command==='list'?'正在讀取會員條款…':'正在處理會員條款…';
+    try{
+      let id=select.value;
+      if(command!=='list'){
+        const saved=await request('platform.root.merchant-entry.membership-terms.'+command,payload);
+        if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(saved?.business!==rootMerchantSlug||typeof saved.id!=='string')throw uncertainError();
+        id=saved.id;
+      }
+      const data=await request('platform.root.merchant-entry.membership-terms.list',{business:rootMerchantSlug});
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.terms))throw new Error('無法確認目前的會員條款。');
+      snapshot.terms=data.terms;
+      select.replaceChildren();
+      const empty=document.createElement('option');empty.value='';empty.textContent='新增條款草稿';select.append(empty);
+      for(const t of data.terms){
+        const item=document.createElement('option');
+        item.value=t.id;item.textContent=t.version+'｜'+t.title+'（'+({draft:'草稿',active:'使用中',archived:'已封存'}[t.status]||'其他')+'）';
+        select.append(item);
+      }
+      select.value=data.terms.some(x=>x.id===id)?id:'';
+      el('rootMerchantTermsChoice').hidden=false;paintRootTermsForm(snapshot);
+      status.textContent=command==='list'?'已載入會員條款。':'已儲存此商家的設定。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.status===409)form.hidden=true;
+      status.textContent=error?.uncertain?'結果尚未確認，請重新載入會員條款。':error?.message||'會員條款操作未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;select.disabled=false;load.disabled=false;save.disabled=false;activate.disabled=false;}
+    }
+  }
+  const rootTierFields=[
+    ['requiredServiceMinutes','升級所需服務分鐘',10000000],
+    ['usableTicketsPerBooking','每次預約可用票券數',50],
+    ['minOnlineBookingDays','至少提前預約天數（留空則沿用）',365],
+    ['maxOnlineBookingDays','最多提前預約天數',365],
+    ['activityBonusPercent','會員活動加成百分比',100],['activityBonusPoints','會員活動額外點數',50],
+  ];
+  function paintRootTiers(data,snapshot){
+    if(data?.business!==rootMerchantSlug||!Array.isArray(data.tiers)||data.tiers.length!==4)
+      throw new Error('無法取得完整的商家會員階級。');
+    snapshot.tiers=data.tiers;
+    const rows=el('rootMerchantTierRows');rows.replaceChildren();
+    const labels={forest:'森林',midnight:'午夜',ocean:'海洋',sunset:'夕陽',lavender:'薰衣草',
+      rose:'玫瑰',gold:'金色',platinum:'白金',mint:'薄荷',cherry:'櫻桃'};
+    for(const t of data.tiers){
+      const row=document.createElement('fieldset'),legend=document.createElement('legend');
+      row.dataset.tierKey=t.tierKey;legend.textContent=t.tierLabel;row.append(legend);
+      const styleLabel=document.createElement('label'),styles=document.createElement('select');
+      styleLabel.textContent='卡面樣式';styles.name='styleKey';
+      for(const [value,title] of Object.entries(labels)){
+        const option=document.createElement('option');option.value=value;option.textContent=title;styles.append(option);
+      }
+      styles.value=t.styleKey;styleLabel.append(styles);row.append(styleLabel);
+      for(const [key,title,max] of rootTierFields){
+        const label=document.createElement('label'),input=document.createElement('input');
+        label.textContent=title;input.type='number';input.name=key;input.min='0';input.max=String(max);input.step='1';
+        input.required=key!=='minOnlineBookingDays';
+        input.value=t[key]??(input.required?0:'');
+        if(key==='requiredServiceMinutes'&&t.tierKey==='general')input.readOnly=true;
+        label.append(input);row.append(label);
+      }
+      const label=document.createElement('label'),checked=document.createElement('input');
+      checked.type='checkbox';checked.name='showMonthlyPrivileges';checked.checked=t.showMonthlyPrivileges===true;
+      label.append(checked,document.createTextNode('顯示本月階級優惠'));row.append(label);rows.append(row);
+    }
+    el('rootMerchantTiersForm').hidden=false;
+  }
+  async function rootTiersRequest(event,write=false){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='admin'||el('rootMerchantTiers').hidden)return;
+    const form=el('rootMerchantTiersForm'),load=el('rootMerchantLoadTiers'),button=form.querySelector('button[type="submit"]');
+    const generation=rootBrowseGeneration,status=el('rootMerchantSettingsStatus'),payload={business:rootMerchantSlug};
+    if(write){
+      if(form.hidden||!snapshot.tiers)return;
+      const rows=el('rootMerchantTierRows');
+      payload.tiers=snapshot.tiers.map((t,index)=>{
+        const row=rows.children[index],get=key=>row.querySelector('[name="'+key+'"]');
+        return {tierKey:t.tierKey,expectedUpdatedAt:t.expectedUpdatedAt,styleKey:get('styleKey').value,
+          ...Object.fromEntries(rootTierFields.map(([key])=>[key,get(key).value===''?null:get(key).valueAsNumber])),
+          showMonthlyPrivileges:get('showMonthlyPrivileges').checked};
+      });
+    }
+    snapshot.busy=true;load.disabled=true;button.disabled=true;
+    status.textContent=write?'正在儲存會員階級…':'正在讀取會員階級…';
+    try{
+      const data=await request('platform.root.merchant-entry.membership-tiers.'+(write?'save':'get'),payload);
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      paintRootTiers(data,snapshot);
+      status.textContent=write?'已儲存此商家的設定。':'已載入會員階級。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.status===409){form.hidden=true;snapshot.tiers=null;}
+      status.textContent=error?.uncertain?'尚未確認是否儲存成功，請重新載入會員階級。':error?.message||'會員階級操作未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;load.disabled=false;button.disabled=false;}
+    }
+  }
+  async function rootTicketRuleRequest(event,write=false){
+    event?.preventDefault();
+    const snapshot=rootSettingsState;
+    if(!snapshot||snapshot.busy||document.hidden||rootMerchantSurface!=='admin'||el('rootMerchantTicketRules').hidden)return;
+    const form=el('rootMerchantTicketRuleForm'),load=el('rootMerchantLoadTicketRule'),select=el('rootMerchantTicketRule');
+    const status=el('rootMerchantSettingsStatus'),button=form.querySelector('button[type="submit"]'),generation=rootBrowseGeneration;
+    const rule=select.value,visibility=rule==='visibility',payload={business:rootMerchantSlug,rule};
+    if(write){
+      if(form.hidden||snapshot.ticketRule?.rule!==rule)return;
+      payload.expectedUpdatedAt=snapshot.ticketRule.updatedAt;
+      payload.value=visibility?form.elements.visibility.value:form.elements.limit.valueAsNumber;
+    }
+    snapshot.busy=true;load.disabled=true;select.disabled=true;button.disabled=true;
+    status.textContent=write?'正在儲存票券規則…':'正在讀取票券規則…';
+    try{
+      const data=await request('platform.root.merchant-entry.ticket-rules.'+(write?'save':'get'),payload);
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||data.rule!==rule||typeof data.updatedAt!=='string')
+        throw new Error('無法確認此商家的票券規則版本。');
+      snapshot.ticketRule=data;
+      el('rootMerchantTicketCountLabel').hidden=form.elements.limit.disabled=visibility;
+      el('rootMerchantTicketVisibilityLabel').hidden=form.elements.visibility.disabled=!visibility;
+      if(visibility)form.elements.visibility.value=data.value||'eligible_only';
+      else form.elements.limit.value=data.value??0;
+      form.hidden=false;
+      status.textContent=write?'已儲存此商家的設定。':'已載入票券規則。';
+    }catch(error){
+      if(snapshot!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain||error?.status===409){form.hidden=true;snapshot.ticketRule=null;}
+      status.textContent=error?.uncertain?'尚未確認是否儲存成功，請重新載入票券規則。':error?.message||'票券規則操作未完成。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;load.disabled=false;select.disabled=false;button.disabled=false;}
+    }
+  }
+  function paintRootCatalog(catalog, preferredId='', preferredTypeId=''){
+    const form=el('rootMerchantCatalogForm'),f=form.elements;
+    const option=(value,name)=>{const o=document.createElement('option');o.value=value;o.textContent=name;return o;};
+    f.serviceId.replaceChildren(option('','新增預約項目'),...catalog.services.map(item=>option(item.id,item.title+(item.active?'':'（停用）'))));
+    f.typeId.replaceChildren(option('','選擇項目類型'),...catalog.types.map(item=>option(item.id,item.name)));
+    f.serviceId.value=catalog.services.some(item=>item.id===preferredId)?preferredId:'';
+    paintRootCatalogItem(catalog);
+    const typeForm=el('rootMerchantBookingTypeForm'),type=typeForm.elements.typeId;
+    type.replaceChildren(option('','新增項目類型'),...catalog.types.map(item=>option(item.id,item.name)));
+    type.value=catalog.types.some(item=>item.id===preferredTypeId)?preferredTypeId:'';
+    el('rootMerchantCatalogRewards').hidden=el('rootMerchantCatalogRewards').disabled=!catalog.canConfigureRewards;
+    paintRootCatalogType(catalog);
+    form.hidden=typeForm.hidden=false;
+  }
+  function paintRootCatalogType(catalog){
+    const f=el('rootMerchantBookingTypeForm').elements,
+      selected=catalog.types.find(item=>item.id===f.typeId.value);
+    const option=(value,name)=>{const o=document.createElement('option');o.value=value;o.textContent=name;return o;};
+    f.name.value=selected?.name??'';
+    const cards=[...catalog.pointCards];
+    if(selected?.pointCardId&&!cards.some(card=>card.id===selected.pointCardId)){
+      cards.push({id:selected.pointCardId,title:'原設定的集點卡（目前無法使用）'});
+    }
+    f.pointCardId.replaceChildren(option('','不設定自動集點'),...cards.map(card=>option(card.id,card.title)));
+    f.pointCardId.value=selected?.pointCardId??'';
+    f.minutesPerPoint.value=selected?.minutesPerPoint??'';
+  }
+  function paintRootCatalogItem(catalog){
+    const f=el('rootMerchantCatalogForm').elements;
+    const item=catalog.services.find(item=>item.id===f.serviceId.value);
+    for(const key of ['title','typeId','durationMinutes'])f[key].value=item?.[key]??'';
+    f.active.checked=item?.active??true;
+    f.requiresCompanionService.checked=item?.requiresCompanionService===true;
+    f.femaleRequiresFemaleTechnician.checked=item?.femaleRequiresFemaleTechnician===true;
+    f.initialPrice.value='';f.initialPrice.disabled=Boolean(item);
+    el('rootMerchantInitialPrice').hidden=Boolean(item);
+  }
+  async function rootCatalogRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantCatalog').hidden)return;
+    const form=el('rootMerchantCatalogForm'),typeForm=el('rootMerchantBookingTypeForm');
+    const editingType=write==='type',activeForm=editingType?typeForm:form;
+    const fields=form.querySelector('fieldset'),typeFields=typeForm.querySelector('fieldset'),f=activeForm.elements;
+    const load=el('rootMerchantLoadCatalog'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=form.elements.serviceId.value,
+      preferredType=typeForm.elements.typeId.value,saved=false;
+    if(write){
+      if(activeForm.hidden||!snap.catalog||document.hidden)return;
+      if(editingType){
+        const row=snap.catalog.types.find(item=>item.id===preferredType);
+        if(preferredType&&!row)return;
+        const pointCardId=snap.catalog.canConfigureRewards?(f.pointCardId.value||null):null;
+        const minutesPerPoint=snap.catalog.canConfigureRewards&&f.minutesPerPoint.value?f.minutesPerPoint.valueAsNumber:null;
+        if((pointCardId===null)!==(minutesPerPoint===null)){
+          status.textContent='請一併填寫集點卡與每點分鐘數，或兩欄都留空。';return;
+        }
+        payload={...payload,typeId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,name:f.name.value,
+          pointCardId,minutesPerPoint};
+      }else{
+        const row=snap.catalog.services.find(item=>item.id===preferred);
+        if(preferred&&!row)return;
+        const item={title:f.title.value.trim(),typeId:f.typeId.value,durationMinutes:f.durationMinutes.valueAsNumber,
+          active:f.active.checked,requiresCompanionService:f.requiresCompanionService.checked,
+          femaleRequiresFemaleTechnician:f.femaleRequiresFemaleTechnician.checked};
+        if(!row)item.initialPrice=f.initialPrice.valueAsNumber;
+        payload={...payload,serviceId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,item};
+      }
+      const key=JSON.stringify(payload);
+      if(snap.catalogPending?.key!==key)snap.catalogPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.catalogPending.id;
+    }
+    snap.busy=true;typeFields.disabled=fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const result=await request('platform.root.merchant-entry.'+(editingType?'booking-type':'booking-catalog')+'.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(result?.business!==rootMerchantSlug||typeof result.id!=='string')throw new Error('無法確認已儲存的項目，請重新載入。');
+        if(editingType)preferredType=result.id;
+        else preferred=result.id;
+        saved=true;snap.catalogPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.booking-catalog.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.services)||!Array.isArray(data.types)||!Array.isArray(data.pointCards))
+        throw new Error('無法確認預約項目，請重新載入。');
+      snap.catalog=data;paintRootCatalog(data,preferred,preferredType);setupRootOrdering(data,'booking-types');
+      status.textContent=write?(editingType?'已儲存項目類型。':'已儲存預約項目。'):'已載入預約項目。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(saved||error?.status===409){form.hidden=typeForm.hidden=true;snap.catalog=null;snap.catalogPending=null;}
+      status.textContent=saved?'已儲存預約項目，請重新載入清單。':
+        error?.uncertain?'尚未確認儲存結果，請保留原資料並重按儲存。':error?.message||'無法更新預約項目。';
+    }finally{
+      if(snap===rootSettingsState){snap.busy=false;typeFields.disabled=fields.disabled=load.disabled=false;}
+    }
+  }
+  function addRootReceiptLocation(value={},ticket=false){
+    const rows=el(ticket==='fixed'?'rootMerchantFixedTicketLocationRows':ticket==='event'?'rootMerchantEventLocationRows':ticket?'rootMerchantPointTicketLocationRows':'rootMerchantReceiptLocationRows'),status=el('rootMerchantSettingsStatus');
+    if(rows.childElementCount>=20){status.textContent='最多可設定 20 個地點。';return null;}
+    const entry=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent='允許地點';entry.append(legend);
+    for(const [key,labelText,min,max] of [
+      ['name','地點名稱'],['latitude','緯度',-90,90],['longitude','經度',-180,180],['radiusMeters','允許半徑（公尺）',50,2000]
+    ]){
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=labelText;input.dataset.key=key;input.required=true;
+      if(key==='name'){input.type='text';input.maxLength=100;}
+      else{input.type='number';input.min=min;input.max=max;input.step=key==='radiusMeters'?'1':'any';}
+      input.value=value[key]??'';label.append(input);entry.append(label);
+    }
+    const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='移除此地點';
+    remove.addEventListener('click',()=>{entry.remove();el(ticket==='fixed'?'rootMerchantAddFixedTicketLocation':ticket==='event'?'rootMerchantAddEventLocation':ticket?'rootMerchantAddPointTicketLocation':'rootMerchantReceiptAddLocation').focus();});
+    entry.append(remove);rows.append(entry);return entry;
+  }
+  async function rootReceiptPolicyRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantReceiptPolicy').hidden)return;
+    const form=el('rootMerchantReceiptPolicyForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadReceiptPolicy'),status=el('rootMerchantSettingsStatus');
+    const group=el('rootMerchantReceiptLocations'),rows=el('rootMerchantReceiptLocationRows');
+    const payload={business:rootMerchantSlug};
+    if(write){
+      if(form.hidden||!snap.receiptPolicy||document.hidden)return;
+      const settings={storeMinutes:f.storeMinutes.valueAsNumber};
+      if(snap.receiptPolicy.canConfigureSnapshot===true){
+        settings.snapshotRequired=f.snapshotRequired.checked;
+        settings.locations=[...rows.children].map(row=>Object.fromEntries([...row.querySelectorAll('input[data-key]')]
+           .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()])));
+        if(settings.snapshotRequired&&settings.locations.length===0){
+          status.textContent='請先新增至少一個允許的快照地點。';el('rootMerchantReceiptAddLocation').focus();return;
+        }
+      }
+      Object.assign(payload,{expectedUpdatedAt:snap.receiptPolicy.updatedAt,settings});
+      const key=JSON.stringify(payload);
+      if(snap.receiptPending?.key!==key)snap.receiptPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.receiptPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.booking-receipt-policy.'+(write?'save':'get'),payload);
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||typeof data.updatedAt!=='string')throw new Error('無法確認商家的最新設定。');
+      if(write){
+        snap.receiptPolicy={...snap.receiptPolicy,updatedAt:data.updatedAt};snap.receiptPending=null;
+      }else{
+        snap.receiptPolicy=data;
+        f.storeMinutes.value=data.storeMinutes;
+        group.hidden=group.disabled=data.canConfigureSnapshot!==true;
+        f.snapshotRequired.checked=data.snapshotRequired===true;
+        rows.replaceChildren();
+        if(data.canConfigureSnapshot)for(const value of data.locations??[])addRootReceiptLocation(value);
+        form.hidden=false;
+      }
+      status.textContent=write?'已儲存此商家的設定。':'已載入店內服務與快照設定。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.status===409){form.hidden=true;snap.receiptPolicy=null;snap.receiptPending=null;}
+      status.textContent=error?.uncertain?'尚未確認儲存結果，請保留原資料並重按儲存。':error?.message||'操作未完成。';
+    }finally{
+      if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}
+    }
+  }
+  const rootTaipeiDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+  function paintRootTechnicianVacationDays(snap){
+    const form=el('rootMerchantTechnicianVacationForm'),rows=el('rootMerchantTechnicianVacationDays');
+    const month=form.elements.month.value,today=rootTaipeiDate();
+    rows.replaceChildren();
+    if(!/^\d{4}-\d{2}$/.test(month)||!snap.technicianSchedule)return;
+    const cutoff=new Date(Date.parse(today+'T00:00:00Z')+730*86400000).toISOString().slice(0,10);
+    const last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
+    for(let day=1;day<=last;day++){
+      const iso=month+'-'+String(day).padStart(2,'0');
+      const wasOff=snap.technicianSchedule.vacations.some(v=>v.startDate<=iso && iso<=v.endDate);
+      const off=snap.technicianVacationDraft.get(iso)??wasOff;
+      const button=document.createElement('button');button.type='button';button.className='secondary';
+      button.textContent=day;button.setAttribute('aria-label',iso+' 休假');button.setAttribute('aria-pressed',String(off));
+      if(snap.technicianVacationDraft.has(iso))button.dataset.changed='true';
+      button.disabled=iso<today||iso>cutoff;
+      button.addEventListener('click',()=>{
+        if(rootSettingsState!==snap||snap.busy)return;
+        const next=!(snap.technicianVacationDraft.get(iso)??wasOff);
+        if(next===wasOff){snap.technicianVacationDraft.delete(iso);delete button.dataset.changed;}
+        else if(snap.technicianVacationDraft.size<62){snap.technicianVacationDraft.set(iso,next);button.dataset.changed='true';}
+        else{el('rootMerchantSettingsStatus').textContent='一次最多儲存 62 個日期的變更。';return;}
+        button.setAttribute('aria-pressed',String(next));
+        updateRootTechnicianVacationDraft(snap);
+      });
+      rows.append(button);
+    }
+    updateRootTechnicianVacationDraft(snap);
+  }
+  function updateRootTechnicianVacationDraft(snap){
+    const total=snap.technicianVacationDraft.size;
+    el('rootMerchantTechnicianVacationDraft').textContent=total?'尚有 '+total+' 個日期待儲存。':'沒有未儲存的變更。';
+    el('rootMerchantTechnicianVacationForm').querySelector('button[type=submit]').disabled=!total;
+  }
+  async function rootTechnicianScheduleRequest(event,command){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantTechnicianSchedule').hidden)return;
+    const form=el('rootMerchantTechnicianScheduleForm'),vacationForm=el('rootMerchantTechnicianVacationForm');
+    const load=el('rootMerchantTechnicianScheduleList'),pick=el('rootMerchantTechnicianScheduleId');
+    const status=el('rootMerchantSettingsStatus'),controls=[load,pick,form.querySelector('fieldset'),vacationForm.querySelector('fieldset')];
+    const payload={business:rootMerchantSlug};
+    const read=command==='list'||command==='get';
+    if(read && snap.technicianVacationDraft?.size && !window.confirm('這位技師仍有未儲存的排休變更，要捨棄嗎？')){
+      if(snap.technicianSchedule)pick.value=snap.technicianSchedule.technicianId;
+      return;
+    }
+    if(command!=='list'){
+      if(!pick.value){
+        form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
+        return;
+      }
+      payload.technicianId=pick.value;
+    }
+    if(!read){
+      const data=snap.technicianSchedule;
+      if(document.hidden||!data||data.technicianId!==pick.value)return;
+      payload.expectedVersion=data.version;
+      if(command==='schedule.save'){
+        payload.workStartTime=form.elements.workStartTime.value;
+        payload.workEndTime=form.elements.workEndTime.value;
+      }else{
+        const draft=[...snap.technicianVacationDraft];
+        payload.addDates=draft.filter(([,off])=>off).map(([date])=>date);
+        payload.removeDates=draft.filter(([,off])=>!off).map(([date])=>date);
+        if(!draft.length)return;
+      }
+    }
+    snap.busy=true;for(const control of controls)control.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.technician-schedule.'+command,payload);
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug)throw new Error('無法確認此次商家的技師設定。');
+      if(command==='list'){
+        if(!Array.isArray(data.technicians))throw new Error('無法取得技師清單。');
+        const option=(id,label)=>{const o=document.createElement('option');o.value=id;o.textContent=label;return o;};
+        pick.replaceChildren(option('','選擇技師'),...data.technicians.map(t=>option(t.id,t.name+(t.active?'':'（停用）'))));
+        el('rootMerchantTechnicianScheduleChoice').hidden=false;
+        form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();
+        status.textContent=data.technicians.length?'請選擇要設定的技師。':'這個商家還沒有技師。';
+      }else{
+        if(data.technicianId!==payload.technicianId||!data.schedule||!Array.isArray(data.vacations)||typeof data.version!=='string')
+          throw new Error('無法取得技師的班表與休假。');
+        snap.technicianSchedule=data;
+        if(command==='get'||command==='vacation.save')snap.technicianVacationDraft=new Map();
+        if(command==='get')vacationForm.elements.month.value=rootTaipeiDate().slice(0,7);
+        form.elements.workStartTime.value=data.schedule.workStartTime||'';
+        form.elements.workEndTime.value=data.schedule.workEndTime||'';
+        paintRootTechnicianVacationDays(snap);
+        form.hidden=vacationForm.hidden=false;
+        status.textContent=read?'已載入技師班表與休假。':'已儲存此商家的設定。';
+      }
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(read||error?.uncertain||error?.code==='PLATFORM_CONFLICT'){
+        if(read&&snap.technicianSchedule)pick.value=snap.technicianSchedule.technicianId;
+        else if(!read){form.hidden=vacationForm.hidden=true;snap.technicianSchedule=null;snap.technicianVacationDraft=new Map();pick.value='';}
+      }
+      status.textContent=error?.uncertain?'尚未確認儲存結果，請重新選擇技師載入現有班表。':error?.message||'無法更新技師班表。';
+    }finally{
+      if(snap===rootSettingsState){snap.busy=false;for(const control of controls)control.disabled=false;}
+    }
+  }
+  const rootEditorOption=(value,name)=>{const o=document.createElement('option');o.value=value;o.textContent=name;return o;};
+  const rootNoShowNumeric=['thresholdCount','lookbackDays','durationCount','graceMinutes'];
+  function updateRootNoShowRequired(){
+    const f=el('rootMerchantNoShowForm').elements;
+    for(const key of [...rootNoShowNumeric,'durationUnit','contactText'])f[key].required=f.enabled.checked;
+  }
+  async function rootNoShowRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantNoShow').hidden)return;
+    const form=el('rootMerchantNoShowForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadNoShow'),status=el('rootMerchantSettingsStatus'),payload={business:rootMerchantSlug};
+    if(write){
+      if(form.hidden||!snap.noShow||document.hidden)return;
+      const policy={enabled:f.enabled.checked,contactText:f.contactText.value,durationUnit:f.durationUnit.value||null};
+      for(const key of rootNoShowNumeric)policy[key]=f[key].value===''?null:f[key].valueAsNumber;
+      Object.assign(payload,{version:snap.noShow.version,policy});
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.booking-no-show.'+(write?'save':'get'),payload);
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Number.isInteger(data.version))throw new Error('無法確認爽約限制版本。');
+      snap.noShow=data;
+      if(!write){
+        const p=data.policy;
+        if(!p)throw new Error('無法載入爽約政策。');
+        f.enabled.checked=p.enabled===true;
+        for(const key of [...rootNoShowNumeric,'durationUnit','contactText'])f[key].value=p[key]??'';
+        updateRootNoShowRequired();form.hidden=false;
+      }
+      status.textContent=write?'已儲存爽約限制。':'已載入爽約限制。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.status===409||error?.uncertain){form.hidden=true;snap.noShow=null;}
+      status.textContent=error?.uncertain?'尚未確認儲存結果，請重新載入爽約限制。':error?.message||'無法更新爽約限制。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  async function rootBookingResourcesRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantBookingResources').hidden)return;
+    const form=el('rootMerchantBookingResourcesForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadBookingResources'),status=el('rootMerchantSettingsStatus');
+    const payload={business:rootMerchantSlug};
+    if(write){
+      if(form.hidden||!snap.resources||document.hidden)return;
+      const primaryTechnicianId=f.primaryTechnicianId.value||null,requirePrimaryTechnician=f.requirePrimaryTechnician.checked;
+      if(requirePrimaryTechnician&&!primaryTechnicianId){
+        status.textContent='請先選擇主要技師，或取消必須預約主要技師。';f.primaryTechnicianId.focus();return;
+      }
+      Object.assign(payload,{expectedUpdatedAt:snap.resources.updatedAt,maxPartySize:f.maxPartySize.valueAsNumber,
+        primaryTechnicianId,requirePrimaryTechnician});
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.booking-resources.'+(write?'save':'get'),payload);
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||typeof data.updatedAt!=='string')throw new Error('無法確認預約人數與主要技師。');
+      if(write)snap.resources={...snap.resources,...payload,updatedAt:data.updatedAt};
+      else{
+        if(!Array.isArray(data.technicians))throw new Error('技師清單載入失敗。');
+        snap.resources=data;f.maxPartySize.value=data.maxPartySize;
+        f.primaryTechnicianId.replaceChildren(rootEditorOption('','不指定'),...data.technicians.map(t=>rootEditorOption(t.id,t.name)));
+        if(data.technicians.some(t=>t.id===data.primaryTechnicianId))f.primaryTechnicianId.value=data.primaryTechnicianId;
+        f.requirePrimaryTechnician.checked=data.requirePrimaryTechnician===true;
+        form.hidden=false;
+      }
+      status.textContent=write?'已儲存此商家的設定。':'已載入預約人數與主要技師。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.status===409||error?.uncertain){form.hidden=true;snap.resources=null;}
+      status.textContent=error?.uncertain?'尚未確認儲存結果，請重新載入設定。':error?.message||'無法更新預約人數與主要技師。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  function updateRootPointTicketFields(){
+    const f=el('rootMerchantPointTicketTemplatesForm').elements,
+      locations=el('rootMerchantPointTicketLocations'),prizes=el('rootMerchantPointTicketPrizes');
+    locations.hidden=locations.disabled=!f.requiresLocation.checked;
+    prizes.hidden=prizes.disabled=f.ticketType.value!=='lottery';
+  }
+  function addRootPointTicketPrize(value={},event=false){
+    const rows=el(event?'rootMerchantEventPrizeRows':'rootMerchantPointTicketPrizeRows'),status=el('rootMerchantSettingsStatus');
+    if(rows.childElementCount>=100){status.textContent='最多可設定 100 個獎項。';return null;}
+    const row=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent='獎項';row.append(legend);
+    for(const [field,labelText,limit] of [['prizeTitle','獎項名稱',100],['prizeDescription','獎項說明',500],['winRate','機率（%）',0]]){
+      const label=document.createElement('label'),input=document.createElement(field==='prizeDescription'?'textarea':'input');
+      label.textContent=labelText;input.dataset.key=field;input.value=value[field]??'';
+      input.required=field!=='prizeDescription';
+      if(field==='winRate'){input.type='number';input.min='0';input.max='100';input.step='0.0001';}
+      else input.maxLength=limit;
+      label.append(input);row.append(label);
+    }
+    const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='移除此獎項';
+    remove.addEventListener('click',()=>{row.remove();el(event?'rootMerchantAddEventPrize':'rootMerchantAddPointTicketPrize').focus();});
+    row.append(remove);rows.append(row);return row;
+  }
+  function paintRootPointTicket(data){
+    const f=el('rootMerchantPointTicketTemplatesForm').elements,t=data.templates.find(t=>t.id===f.ticketId.value);
+    f.ticketType.replaceChildren(rootEditorOption('coupon','優惠券'));
+    if(data.canUseLottery||t?.ticketType==='lottery')f.ticketType.append(rootEditorOption('lottery','抽獎券'));
+    for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])
+      f[key].value=t?.[key]??({ticketType:'coupon',status:'draft'}[key]??'');
+    f.requiresLocation.checked=t?.requiresLocation===true;
+    el('rootMerchantPointTicketLocationRows').replaceChildren();
+    for(const site of t?.redemptionLocations??[])addRootReceiptLocation(site,true);
+    el('rootMerchantPointTicketPrizeRows').replaceChildren();
+    for(const prize of t?.prizes??[])addRootPointTicketPrize(prize);
+    updateRootPointTicketFields();
+  }
+  async function rootPointTicketRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantPointTicketTemplates').hidden)return;
+    const form=el('rootMerchantPointTicketTemplatesForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadPointTicketTemplates'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.ticketId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.pointTicketTemplates||document.hidden)return;
+      const row=snap.pointTicketTemplates.templates.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const ticket={requiresLocation:f.requiresLocation.checked};
+      for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])ticket[key]=f[key].value;
+      const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-key]')]
+        .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()])));
+      ticket.redemptionLocations=ticket.requiresLocation?rows('rootMerchantPointTicketLocationRows'):[];
+      ticket.prizes=ticket.ticketType==='lottery'?rows('rootMerchantPointTicketPrizeRows'):[];
+      if(ticket.requiresLocation&&!ticket.redemptionLocations.length){status.textContent='請新增至少一個核銷地點。';return;}
+      if(ticket.ticketType==='lottery'&&(!ticket.prizes.length||Math.abs(ticket.prizes.reduce((sum,p)=>sum+p.winRate,0)-100)>0.001)){
+        status.textContent='請確認抽獎券的獎項機率合計為 100%。';return;
+      }
+      payload={...payload,ticketId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,ticket};
+      const key=JSON.stringify(payload);
+      if(snap.pointTicketPending?.key!==key)snap.pointTicketPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.pointTicketPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.point-ticket-templates.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認票券範本是否儲存。');
+        preferred=change.id;saved=true;snap.pointTicketPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.point-ticket-templates.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.templates))throw new Error('無法確認票券範本。');
+      f.ticketId.replaceChildren(rootEditorOption('','新增票券範本'),...data.templates.map(t=>rootEditorOption(t.id,t.title)));
+      if(data.templates.some(t=>t.id===preferred))f.ticketId.value=preferred;
+      snap.pointTicketTemplates=data;paintRootPointTicket(data);form.hidden=false;
+      status.textContent=write?'已儲存票券範本。':'已載入票券範本。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||(error?.status===403&&error?.code!=='PLATFORM_LOTTERY_DISABLED')){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.pointTicketTemplates=null;snap.pointTicketPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入票券範本。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新票券範本。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  const rootOfferTiers={general:'銅級',silver:'銀級',gold:'金級',platinum:'白金級'};
+  const rootOfferDefaults=()=>({allowedTierKeys:Object.keys(rootOfferTiers),visibilityPolicy:'eligible_only',
+    requiredServiceIds:[],requiredServiceMatchMode:'any',requiredServiceGroups:[],
+    minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0});
+  function setupRootOrdering(data,key){
+    const isType=key==='booking-types',editor=el(isType?'rootMerchantBookingTypeOrdering':'rootMerchantPointCardOrdering');
+    const rows=isType?data.types:data.cards;
+    const list=editor.lastElementChild,current=rows.map(row=>({id:row.id,updatedAt:row.updatedAt,title:row.name??row.title}));
+    const render=(focusId,focusDir)=>{
+      list.replaceChildren();
+      const order=document.createElement('ol');
+      for(const [index,row] of current.entries()){
+        const item=document.createElement('li'),title=document.createElement('span');title.textContent=row.title;item.append(title);
+        for(const [offset,name] of [[-1,'向上移'],[1,'向下移']]){
+          const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=name;
+          button.setAttribute('aria-label',row.title+'：'+name);
+          button.disabled=index+offset<0||index+offset>=current.length;
+          button.addEventListener('click',()=>{
+            if(rootSettingsState?.busy)return;
+            const next=index+offset;
+            [current[index],current[next]]=[current[next],current[index]];
+            render(row.id,offset);
+          });
+          item.append(button);
+          if(focusId===row.id&&focusDir===offset&&!button.disabled)queueMicrotask(()=>button.focus());
+        }
+        order.append(item);
+      }
+      const save=document.createElement('button');
+      save.type='button';save.textContent=isType?'儲存項目類型排序':'儲存集點卡排序';
+      save.addEventListener('click',()=>void saveRootOrdering(key,current));
+      list.append(order,save);
+    };
+    editor.hidden=current.length<2;
+    if(!editor.hidden)render();else list.replaceChildren();
+  }
+  async function saveRootOrdering(key,rows){
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||document.hidden)return;
+    const isType=key==='booking-types',editor=el(isType?'rootMerchantBookingTypeOrdering':'rootMerchantPointCardOrdering');
+    const status=el('rootMerchantSettingsStatus');
+    snap.busy=true;let saved=false;
+    const ownerControl=editor.querySelectorAll('button');
+    const disabled=[...ownerControl].map(button=>button.disabled);
+    for(const button of ownerControl)button.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.catalog-order.save',{business:rootMerchantSlug,catalog:key,
+        order:rows.map(({id,updatedAt})=>({id,updatedAt}))});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||data.catalog!==key)throw new Error('無法確認排序結果。');
+      saved=true;snap.busy=false;
+      const previous=isType?snap.catalog:snap.pointCards;
+      if(isType)await rootCatalogRequest({preventDefault(){}});
+      else await rootPointCardsRequest({preventDefault(){}});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(previous===(isType?snap.catalog:snap.pointCards)){
+        editor.hidden=true;editor.open=false;
+        status.textContent='排序已儲存，但需重新載入清單。';
+      }else status.textContent='已儲存排序。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.status===409||error?.uncertain){editor.hidden=true;editor.open=false;}
+      status.textContent=error?.uncertain?'尚未確認排序結果，請重新載入。':error?.message||'無法儲存排序。';
+    }finally{
+      if(snap===rootSettingsState){snap.busy=false;ownerControl.forEach((button,index)=>{button.disabled=disabled[index];});}
+    }
+  }
+  function rootOfferRulesEditor(container,data,original={}){
+    const model={...rootOfferDefaults(),...original};
+    container.replaceChildren();
+    const addField=(parent,title,control)=>{const label=document.createElement('label');
+      label.textContent=title;label.append(control);parent.append(label);return control;};
+    const select=(options,value)=>{const item=document.createElement('select');
+      item.append(...Object.entries(options).map(([v,t])=>rootEditorOption(v,t)));item.value=value;return item;};
+    const number=(min,max,v)=>{const input=document.createElement('input');input.type='number';input.min=min;input.max=max;
+      input.value=v;return input;};
+    const group=(name)=>{const fieldset=document.createElement('fieldset'),legend=document.createElement('legend');
+      legend.textContent=name;fieldset.append(legend);container.append(fieldset);return fieldset;};
+    const tierFields=group('會員階級');
+    const tierChecks=[];
+    for(const [key,label] of Object.entries(rootOfferTiers)){
+      const input=document.createElement('input');input.type='checkbox';input.value=key;input.checked=model.allowedTierKeys.includes(key);
+      tierChecks.push(addField(tierFields,label,input));
+    }
+    const visibility=addField(tierFields,'階級顯示方式',select({eligible_only:'只顯示符合階級',higher_preview:'較高階級可預覽'},model.visibilityPolicy));
+    tierFields.hidden=tierFields.disabled=!data.canConfigureTiers;
+
+    const booking=group('適用預約條件');
+    booking.hidden=booking.disabled=!data.canConfigureBooking;
+    const mode=addField(booking,'預約項目條件',select({any:'任一指定項目',all:'全部指定項目',groups:'任一服務組合'},
+        model.requiredServiceGroups.length?'groups':model.requiredServiceMatchMode));
+    const single=rootPointServiceList(data,model.requiredServiceIds,'選擇適用預約項目，不選代表不限');
+    const many=document.createElement('div'),manyRows=document.createElement('div'),add=document.createElement('button');
+    add.type='button';add.className='secondary';add.textContent='新增適用服務組合';
+    many.append(manyRows,add);
+    const addGroup=(ids)=>{
+      if(manyRows.childElementCount>=10)return;
+      const row=document.createElement('div'),list=rootPointServiceList(data,ids,'選擇此組必備項目'),remove=document.createElement('button');
+      remove.type='button';remove.className='secondary';remove.textContent='移除此組';
+      remove.addEventListener('click',()=>{row.remove();add.focus();});row.append(list,remove);manyRows.append(row);
+    };
+    for(const ids of model.requiredServiceGroups)addGroup(ids);
+    add.addEventListener('click',()=>addGroup([]));
+    booking.append(single,many);
+    const amountMode=addField(booking,'最低預約金額計算',select({none:'不限',total:'以預約總額計算',
+      selected_services:'以指定項目計算'},model.minBookingAmountMode));
+    const amount=addField(booking,'最低預約金額',number(1,10000000,model.minBookingAmount||''));
+    const amountServices=rootPointServiceList(data,model.minBookingServiceIds,'選擇金額計算項目');booking.append(amountServices);
+    const partyMode=addField(booking,'人數限制',select({none:'不限',minimum:'至少',exact:'剛好'},
+      model.maxBookingPartySize?'exact':model.minBookingPartySize?'minimum':'none'));
+    const party=addField(booking,'預約人數',number(1,20,model.minBookingPartySize||''));
+    const switchFields=()=>{
+      single.hidden=mode.value==='groups';many.hidden=!single.hidden;
+      amount.parentElement.hidden=amount.disabled=amountMode.value==='none';amount.required=!amount.disabled;
+      amountServices.hidden=amountMode.value!=='selected_services';
+      party.parentElement.hidden=party.disabled=partyMode.value==='none';party.required=!party.disabled;
+    };
+    for(const input of [mode,amountMode,partyMode])input.addEventListener('change',switchFields);
+    switchFields();
+    return ()=>{
+      const rules={...model},ids=scope=>[...scope.querySelectorAll('input:checked')].map(input=>input.value);
+      if(data.canConfigureTiers){
+        rules.allowedTierKeys=tierChecks.filter(t=>t.checked).map(t=>t.value);rules.visibilityPolicy=visibility.value;
+        if(!rules.allowedTierKeys.length&&model.allowedTierKeys.length)throw new Error('請至少選擇一個會員階級。');
+      }
+      if(data.canConfigureBooking){
+        const groups=mode.value==='groups'?Array.from(manyRows.children,ids):[];
+        if(mode.value==='groups'&&(!groups.length||groups.some(items=>!items.length)))throw new Error('請為每組選擇至少一項服務。');
+        Object.assign(rules,{requiredServiceIds:mode.value==='groups'?[]:ids(single),requiredServiceMatchMode:mode.value==='all'?'all':'any',
+          requiredServiceGroups:groups,minBookingAmountMode:amountMode.value,
+          minBookingAmount:amountMode.value==='none'?0:amount.valueAsNumber,
+          minBookingServiceIds:amountMode.value==='selected_services'?ids(amountServices):[],
+          minBookingPartySize:partyMode.value==='none'?0:party.valueAsNumber,maxBookingPartySize:partyMode.value==='exact'?party.valueAsNumber:0});
+        if(amountMode.value==='selected_services'&&!rules.minBookingServiceIds.length)throw new Error('請選擇金額計算項目。');
+      }
+      return rules;
+    };
+  }
+  const rootTaipeiPriceTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const rootPriceTimeText=value=>rootTaipeiPriceTime.format(new Date(value));
+  function updateRootPriceFields(){
+    const f=el('rootMerchantPricesForm').elements,show=f.mode.value==='scheduled';
+    el('rootMerchantPriceScheduled').hidden=f.publishAt.disabled=!show;f.publishAt.required=show;
+  }
+  function rootSetPriceEditor(snap,publication){
+    if(snap!==rootSettingsState||snap.busy&&publication)return;
+    const form=el('rootMerchantPricesForm'),f=form.elements;
+    snap.priceEdit=publication??null;
+    f.amount.value=publication?.priceAmount??snap.currentPrice?.current.priceAmount??'';
+    f.mode.value=publication?'scheduled':'immediate';f.mode.disabled=Boolean(publication);
+    f.publishAt.value=publication?rootPriceTimeText(publication.publishAt).replace(' ','T'):'';
+    el('rootMerchantPriceSubmit').textContent=publication?'儲存定時價格':'發布價格';
+    el('rootMerchantResetPriceEdit').hidden=!publication;
+    updateRootPriceFields();
+  }
+  function paintRootCurrentPrice(snap,data){
+    snap.currentPrice=data;
+    rootSetPriceEditor(snap);
+    el('rootMerchantPriceCurrent').textContent='目前生效價格：'+new Intl.NumberFormat('zh-TW').format(data.current.priceAmount)+' 元';
+    const list=el('rootMerchantPricePublications');list.replaceChildren();
+    const caption=document.createElement('h4');caption.textContent='價格發布紀錄';list.append(caption);
+    for(const item of data.publications){
+      const row=document.createElement('article'),p=document.createElement('p');
+      p.textContent=rootPriceTimeText(item.publishAt)+'｜'+item.priceAmount+' 元｜'+({scheduled:'待生效',published:'已生效',cancelled:'已取消'}[item.status]||'');
+      row.append(p);
+      if(item.status==='scheduled'){
+        const edit=document.createElement('button'),cancel=document.createElement('button');
+        edit.type=cancel.type='button';edit.className=cancel.className='secondary';
+        edit.textContent='修改定時價格';cancel.textContent='取消定時價格';
+        edit.addEventListener('click',()=>{rootSetPriceEditor(snap,item);el('rootMerchantPricesForm').elements.amount.focus();});
+        cancel.addEventListener('click',event=>void rootPriceRequest(event,'cancel',item));
+        row.append(edit,cancel);
+      }
+      list.append(row);
+    }
+    el('rootMerchantPricesForm').hidden=false;
+  }
+  async function rootPriceRequest(event,command,item=null){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantPrices').hidden)return;
+    const form=el('rootMerchantPricesForm'),fields=form.querySelector('fieldset'),f=form.elements,
+      load=el('rootMerchantLoadPrices'),picker=el('rootMerchantPriceService'),status=el('rootMerchantSettingsStatus');
+    const read=command==='list'||command==='get';
+    const payload={business:rootMerchantSlug};
+    if(command!=='list'){
+      if(!picker.value){form.hidden=true;el('rootMerchantPricePublications').replaceChildren();snap.currentPrice=null;return;}
+      payload.serviceId=picker.value;
+    }
+    if(!read){
+      if(form.hidden||document.hidden||snap.currentPrice?.serviceId!==picker.value)return;
+      if(command==='publish'&&snap.priceEdit){command='reschedule';item=snap.priceEdit;}
+      if(item)Object.assign(payload,{publicationId:item.id,expectedUpdatedAt:item.updatedAt});
+      if(command!=='cancel')Object.assign(payload,{mode:f.mode.value,priceAmount:f.amount.valueAsNumber,
+        expectedPriceVersion:snap.currentPrice.current.priceVersion,
+        publishAt:f.mode.value==='scheduled'?f.publishAt.value+':00+08:00':null});
+      if(!window.confirm(command==='cancel'?'取消這筆定時價格？':'發布這個預約項目的價格？'))return;
+      const key=command+JSON.stringify(payload);
+      if(snap.pricePending?.key!==key)snap.pricePending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.pricePending.id;
+    }
+    let saved=false;
+    snap.busy=true;fields.disabled=load.disabled=picker.disabled=true;
+    try{
+      const data=await request('platform.root.merchant-entry.booking-prices.'+command,payload);
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug)throw new Error('無法確認指定商家的價格。');
+      if(command==='list'){
+        if(!Array.isArray(data.services))throw new Error('無法取得預約項目。');
+        picker.replaceChildren(rootEditorOption('','選擇預約項目'),...data.services.map(t=>rootEditorOption(t.id,t.title)));
+        el('rootMerchantPriceChoice').hidden=false;form.hidden=true;snap.currentPrice=null;
+        el('rootMerchantPricePublications').replaceChildren();
+        status.textContent='請選擇要檢視價格的項目。';return;
+      }
+      let catalog=data;
+      if(!read){
+        if(data.serviceId!==payload.serviceId)throw new Error('無法確認此次發布的項目。');
+        snap.pricePending=null;saved=true;
+        catalog=await request('platform.root.merchant-entry.booking-prices.get',{business:rootMerchantSlug,serviceId:payload.serviceId});
+      }
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(catalog?.business!==rootMerchantSlug||catalog.serviceId!==payload.serviceId||!catalog.current?.priceVersion
+        ||!Array.isArray(catalog.publications))throw new Error('無法確認最新價格。');
+      paintRootCurrentPrice(snap,catalog);
+      status.textContent=read?'已載入預約價格。':command==='cancel'?'已取消定時價格。':'已儲存預約價格。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.currentPrice=null;picker.value='';}
+      status.textContent=saved?'已儲存，但需重新載入價格。':error?.uncertain?'尚未確認結果，請保留原資料並重試。':error?.message||'無法讀取或修改價格。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=picker.disabled=false;}}
+  }
+  function paintRootGrantMessage(data){
+    const f=el('rootMerchantGrantMessagesForm').elements,row=data.presets.find(p=>p.id===f.presetId.value);
+    f.title.value=row?.title??'';f.message.value=row?.message??'';
+    f.status.value=row?.status??'active';f.sortOrder.value=row?.sortOrder??0;
+  }
+  async function rootGrantMessageRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantGrantMessages').hidden)return;
+    const form=el('rootMerchantGrantMessagesForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadGrantMessages'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.presetId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.grantMessages||document.hidden)return;
+      const row=snap.grantMessages.presets.find(p=>p.id===preferred);
+      if(preferred&&!row)return;
+      const preset={title:f.title.value,message:f.message.value,status:f.status.value,sortOrder:f.sortOrder.valueAsNumber};
+      payload={...payload,presetId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,preset};
+      const key=JSON.stringify(payload);
+      if(snap.grantMessagesPending?.key!==key)snap.grantMessagesPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.grantMessagesPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.grant-message-presets.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認預設訊息是否儲存。');
+        preferred=change.id;saved=true;snap.grantMessagesPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.grant-message-presets.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.presets))throw new Error('無法確認預設訊息。');
+      f.presetId.replaceChildren(rootEditorOption('','新增發放範本'),...data.presets.map(p=>rootEditorOption(p.id,p.title)));
+      if(data.presets.some(p=>p.id===preferred))f.presetId.value=preferred;
+      snap.grantMessages=data;paintRootGrantMessage(data);form.hidden=false;
+      status.textContent=write?'已儲存發放預設訊息。':'已載入發放預設訊息。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.grantMessages=null;snap.grantMessagesPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入預設訊息。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新預設訊息。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  const rootFixedTicketText=['title','description','usageMethod','usageInstructions','status'];
+  function updateRootFixedTicketFields(){
+    const f=el('rootMerchantFixedTicketsForm').elements;
+    const schedule=f.scheduleType.value,expiry=f.expiryMode.value;
+    for(const [key,show] of Object.entries({scheduleMonth:schedule==='yearly',scheduleDay:['yearly','monthly'].includes(schedule),
+      scheduleWeekday:schedule==='weekly',expiryDays:expiry==='days_after_issue',expiryDate:expiry==='fixed_date'})){
+      f[key].parentElement.hidden=f[key].disabled=!show;f[key].required=show;
+    }
+    const places=el('rootMerchantFixedTicketLocations');places.hidden=places.disabled=!f.requiresLocation.checked;
+  }
+  function paintRootFixedTicket(snap){
+    const f=el('rootMerchantFixedTicketsForm').elements,data=snap.fixedTickets,row=data.templates.find(r=>r.id===f.templateId.value);
+    const schedules={birthday_month:'生日月',yearly:'每年',monthly:'每月',weekly:'每週'};
+    const enabled=key=>!data.disabledTypes.includes(key==='birthday_month'?'birthday':'fixed');
+    f.scheduleType.replaceChildren(...Object.entries(schedules).filter(([key])=>enabled(key)||key===row?.scheduleType)
+      .map(([key,title])=>rootEditorOption(key,title+(enabled(key)?'':'（目前已停用）'))));
+    for(const key of rootFixedTicketText)f[key].value=row?.definition[key]??(key==='status'?'draft':'');
+    for(const key of ['scheduleMonth','scheduleDay','scheduleWeekday','expiryMode','expiryDate','expiryDays','quota','accent','notifyTime'])
+      f[key].value=row?.[key]??({scheduleWeekday:1,expiryMode:'month_end',quota:0,accent:'#27665b'}[key]??'');
+    f.scheduleType.value=row?.scheduleType??(enabled('monthly')?'monthly':enabled('birthday_month')?'birthday_month':'');
+    f.calendarEnabled.checked=row?.calendarEnabled===true;f.notifyLine.checked=row?.notifyLine===true;
+    f.requiresLocation.checked=row?.definition.requiresLocation===true;
+    el('rootMerchantFixedTicketCalendar').hidden=f.calendarEnabled.disabled=!data.canConfigureCalendar;
+    const tierFields=el('rootMerchantFixedTicketTiers'),tiers=tierFields.lastElementChild;
+    tierFields.hidden=tierFields.disabled=!data.canConfigureTiers;
+    tiers.replaceChildren();
+    for(const [key,name] of Object.entries(rootOfferTiers)){
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';input.value=key;input.checked=row?.allowedTierKeys?.includes(key)??true;
+      label.append(input,document.createTextNode(name));tiers.append(label);
+    }
+    el('rootMerchantFixedTicketLocationRows').replaceChildren();
+    for(const site of row?.definition.redemptionLocations??[])addRootReceiptLocation(site,'fixed');
+    updateRootFixedTicketFields();
+  }
+  async function rootFixedTicketRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantFixedTickets').hidden)return;
+    const form=el('rootMerchantFixedTicketsForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadFixedTickets'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.templateId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.fixedTickets||document.hidden)return;
+      const row=snap.fixedTickets.templates.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const definition=Object.fromEntries(rootFixedTicketText.map(key=>[key,f[key].value.trim()]));
+      definition.requiresLocation=f.requiresLocation.checked;
+      definition.redemptionLocations=definition.requiresLocation?
+        [...el('rootMerchantFixedTicketLocationRows').children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-key]')]
+          .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()]))):[];
+      if(definition.requiresLocation&&!definition.redemptionLocations.length){status.textContent='請新增至少一個核銷地點。';return;}
+      if(!f.scheduleType.value){status.textContent='這個商家目前沒有可設定的固定票券週期。';return;}
+      const allowedTierKeys=snap.fixedTickets.canConfigureTiers?
+        [...el('rootMerchantFixedTicketTiers').querySelectorAll('input:checked')].map(i=>i.value):row?.allowedTierKeys??Object.keys(rootOfferTiers);
+      if(!allowedTierKeys.length){status.textContent='請至少選擇一個會員階級。';return;}
+      const n=key=>f[key].disabled?null:Number(f[key].value);
+      const settings={definition,allowedTierKeys,scheduleType:f.scheduleType.value,expiryMode:f.expiryMode.value,
+        scheduleMonth:n('scheduleMonth'),scheduleDay:n('scheduleDay'),scheduleWeekday:n('scheduleWeekday'),
+        expiryDays:n('expiryDays'),expiryDate:f.expiryDate.disabled?null:f.expiryDate.value||null,
+        accent:f.accent.value,quota:f.quota.valueAsNumber,notifyLine:f.notifyLine.checked,notifyTime:f.notifyTime.value||null,
+        calendarEnabled:snap.fixedTickets.canConfigureCalendar?f.calendarEnabled.checked:row?.calendarEnabled===true};
+      payload={...payload,templateId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,settings};
+      const key=JSON.stringify(payload);
+      if(snap.fixedTicketsPending?.key!==key)snap.fixedTicketsPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.fixedTicketsPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.fixed-tickets.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認固定票券是否儲存。');
+        preferred=change.id;saved=true;snap.fixedTicketsPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.fixed-tickets.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.templates)||!Array.isArray(data.disabledTypes))
+        throw new Error('無法確認固定票券。');
+      f.templateId.replaceChildren(rootEditorOption('','新增固定票券'),...data.templates.map(t=>rootEditorOption(t.id,t.definition.title)));
+      if(data.templates.some(t=>t.id===preferred))f.templateId.value=preferred;
+      snap.fixedTickets=data;paintRootFixedTicket(snap);form.hidden=false;
+      status.textContent=write?'已儲存固定票券設定。':'已載入固定票券。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.fixedTickets=null;snap.fixedTicketsPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入固定票券。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新固定票券。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  const rootMemberActivityFields=['title','description','status','startsOn','endsOn','linkLabel','linkUrl'];
+  function paintRootMemberActivity(snap){
+    const f=el('rootMerchantMemberActivitiesForm').elements,data=snap.memberActivities;
+    const activity=data.activities.find(item=>item.id===f.activityId.value);
+    for(const key of rootMemberActivityFields)f[key].value=activity?.[key]??(key==='status'?'draft':'');
+    snap.memberActivityOfferCollect=rootOfferRulesEditor(el('rootMerchantMemberActivityOfferRules'),data,activity?.rules);
+  }
+  async function rootMemberActivityRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantMemberActivities').hidden)return;
+    const form=el('rootMerchantMemberActivitiesForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadMemberActivities'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.activityId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.memberActivities||document.hidden)return;
+      const row=snap.memberActivities.activities.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const activity=Object.fromEntries(rootMemberActivityFields.map(key=>[key,f[key].value.trim()]));
+      if(activity.linkUrl&&!/^https:\/\//i.test(activity.linkUrl)){status.textContent='活動網址必須以 https:// 開頭。';return;}
+      if(activity.endsOn&&activity.endsOn<activity.startsOn){status.textContent='活動結束日期不能早於開始日期。';return;}
+      try{activity.rules=snap.memberActivityOfferCollect();}catch(error){status.textContent=error.message;return;}
+      payload={...payload,activityId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,activity};
+      const key=JSON.stringify(payload);
+      if(snap.memberActivityPending?.key!==key)snap.memberActivityPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.memberActivityPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.member-activities.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認會員活動是否儲存。');
+        preferred=change.id;saved=true;snap.memberActivityPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.member-activities.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.activities)||!Array.isArray(data.services))
+        throw new Error('無法確認會員活動。');
+      f.activityId.replaceChildren(rootEditorOption('','新增會員活動'),...data.activities.map(item=>rootEditorOption(item.id,item.title)));
+      if(data.activities.some(item=>item.id===preferred))f.activityId.value=preferred;
+      snap.memberActivities=data;paintRootMemberActivity(snap);form.hidden=false;
+      status.textContent=write?'已儲存會員活動。':'已載入會員活動。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.memberActivities=null;snap.memberActivityPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入會員活動。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新會員活動。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  function updateRootEventFields(){
+    const f=el('rootMerchantEventTicketsForm').elements,referral=f.ticketType.value==='referral',
+      locations=el('rootMerchantEventLocations'),prizes=el('rootMerchantEventPrizes');
+    el('rootMerchantEventGeoToggle').hidden=f.requiresLocation.disabled=referral;
+    locations.hidden=locations.disabled=referral||!f.requiresLocation.checked;
+    prizes.hidden=prizes.disabled=f.ticketType.value!=='lottery';
+    el('rootMerchantEventEnds').hidden=f.endsOn.disabled=f.validityMode.value==='relative';
+    f.endsOn.required=f.validityMode.value==='both';
+    el('rootMerchantEventDays').hidden=f.validityDays.disabled=f.validityMode.value==='fixed';
+    f.validityDays.required=!f.validityDays.disabled;
+  }
+  function paintRootEventTicket(snap){
+    const f=el('rootMerchantEventTicketsForm').elements,data=snap.eventTickets,t=data.tickets.find(item=>item.id===f.ticketId.value);
+    const kinds={coupon:'優惠券',lottery:'抽獎券',referral:'好友邀請券',membership_join:'加入會員券'};
+    f.ticketType.replaceChildren(...Object.entries(kinds).filter(([key])=>!data.disabledTypes.includes(key)||key===t?.definition.ticketType)
+      .map(([key,label])=>rootEditorOption(key,label+(data.disabledTypes.includes(key)?'（目前已停用）':''))));
+    for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])
+      f[key].value=t?.definition[key]??({ticketType:'coupon',status:'draft'}[key]??'');
+    for(const key of ['startsOn','endsOn','validityMode','validityDays','quota','linkUrl','linkLabel'])
+      f[key].value=t?.[key]??({validityMode:'fixed',quota:0}[key]??'');
+    f.requiresLocation.checked=t?.definition.requiresLocation===true;
+    el('rootMerchantEventLocationRows').replaceChildren();el('rootMerchantEventPrizeRows').replaceChildren();
+    for(const site of t?.definition.redemptionLocations??[])addRootReceiptLocation(site,'event');
+    for(const prize of t?.definition.prizes??[])addRootPointTicketPrize(prize,true);
+    snap.eventOfferCollect=rootOfferRulesEditor(el('rootMerchantEventOfferRules'),data,t?.rules);
+    updateRootEventFields();
+  }
+  async function rootEventTicketRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantEventTickets').hidden)return;
+    const form=el('rootMerchantEventTicketsForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadEventTickets'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.ticketId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.eventTickets||document.hidden)return;
+      const row=snap.eventTickets.tickets.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const definition={requiresLocation:f.ticketType.value!=='referral'&&f.requiresLocation.checked};
+      for(const key of ['title','ticketType','description','usageMethod','usageInstructions','status'])definition[key]=f[key].value;
+      const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-key]')]
+        .map(input=>[input.dataset.key,input.type==='number'?input.valueAsNumber:input.value.trim()])));
+      definition.redemptionLocations=definition.requiresLocation?rows('rootMerchantEventLocationRows'):[];
+      definition.prizes=f.ticketType.value==='lottery'?rows('rootMerchantEventPrizeRows'):[];
+      if(definition.requiresLocation&&!definition.redemptionLocations.length){status.textContent='請新增至少一個核銷地點。';return;}
+      let rules;
+      try{rules=snap.eventOfferCollect();}catch(error){status.textContent=error.message;return;}
+      payload={...payload,ticketId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,event:{
+        definition,rules,link:{url:f.linkUrl.value.trim(),label:f.linkLabel.value.trim(),expectedUrl:row?.linkUrl??'',expectedLabel:row?.linkLabel??''},
+        startsOn:f.startsOn.value||null,endsOn:f.validityMode.value==='relative'?null:f.endsOn.value||null,
+        validityMode:f.validityMode.value,validityDays:f.validityMode.value==='fixed'?null:f.validityDays.valueAsNumber,quota:f.quota.valueAsNumber}};
+      const key=JSON.stringify(payload);
+      if(snap.eventTicketPending?.key!==key)snap.eventTicketPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.eventTicketPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.event-tickets.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認活動票券是否儲存。');
+        preferred=change.id;saved=true;snap.eventTicketPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.event-tickets.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.tickets)||!Array.isArray(data.services)||!Array.isArray(data.disabledTypes))
+        throw new Error('無法確認活動票券。');
+      f.ticketId.replaceChildren(rootEditorOption('','新增活動票券'),...data.tickets.map(t=>rootEditorOption(t.id,t.definition.title)));
+      if(data.tickets.some(t=>t.id===preferred))f.ticketId.value=preferred;
+      snap.eventTickets=data;paintRootEventTicket(snap);form.hidden=false;
+      status.textContent=write?'已儲存活動票券。':'已載入活動票券。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||['BUSINESS_FORBIDDEN','PLATFORM_ADMIN_REQUIRED'].includes(error?.code)){
+        clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;
+      }
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.eventTickets=null;snap.eventTicketPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入活動票券。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新活動票券。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  const rootPointStyles={citrus:'柑橘',coral:'珊瑚',lagoon:'青綠',skyline:'天空',violet:'紫羅蘭',berry:'莓果',
+    cocoa:'可可',lime:'萊姆',denim:'靛藍',peach:'蜜桃'};
+  function updateRootPointExpiry(){
+    const f=el('rootMerchantPointCardsForm').elements,on=f.expiryMode.value==='date';
+    el('rootMerchantPointCardsExpiry').hidden=f.expiresOn.disabled=!on;f.expiresOn.required=on;
+  }
+  function rootPointServiceList(data,selected=[],name='服務項目'){
+    const list=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent=name;list.append(summary);
+    for(const item of data.services){
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';input.value=item.id;input.checked=selected.includes(item.id);
+      label.append(input,document.createTextNode(item.title+(item.active?'':'（停用）')));list.append(label);
+    }
+    for(const id of selected.filter(id=>!data.services.some(item=>item.id===id))){
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.type='checkbox';input.value=id;input.checked=true;
+      label.append(input,document.createTextNode('已不可選的原有項目（儲存前請取消）'));list.append(label);
+    }
+    return list;
+  }
+  function addRootPointReward(data,value={}){
+    const rows=el('rootMerchantPointRewards'),status=el('rootMerchantSettingsStatus');
+    if(rows.childElementCount>=100){status.textContent='每張集點卡最多設定 100 個兌換節點。';return null;}
+    const row=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent='兌換節點';row.append(legend);
+    const field=(name,control)=>{const label=document.createElement('label');label.textContent=name;label.append(control);row.append(label);};
+    const threshold=document.createElement('input'),template=document.createElement('select'),mode=document.createElement('select');
+    threshold.type='number';threshold.min='1';threshold.max='100';threshold.required=true;threshold.dataset.field='threshold';
+    threshold.value=value.thresholdStamps??'';
+    template.required=true;template.dataset.field='template';
+    template.append(rootEditorOption('','選擇票券'),...data.templates.filter(t=>t.status==='active'||t.id===value.ticketTemplateId)
+      .map(t=>rootEditorOption(t.id,t.title+(t.status==='active'?'':'（原有未啟用票券）'))));
+    template.value=value.ticketTemplateId??'';
+    mode.dataset.field='mode';mode.append(...Object.entries({any:'任一指定項目',all:'全部指定項目',groups:'任一服務組合'}).map(([v,t])=>rootEditorOption(v,t)));
+    mode.value=value.requiredServiceGroups?.length?'groups':value.requiredServiceMatchMode==='all'?'all':'any';
+    mode.disabled=!data.canConfigureBooking;
+    field('集滿點數',threshold);field('兌換票券',template);field('預約條件方式',mode);
+    mode.parentElement.hidden=!data.canConfigureBooking;
+    row.previousBookingRules=data.canConfigureBooking?null:
+      {requiredServiceMatchMode:value.requiredServiceMatchMode??'any',requiredServiceIds:value.requiredServiceIds??[],
+        requiredServiceGroups:value.requiredServiceGroups??[]};
+    const single=rootPointServiceList(data,value.requiredServiceIds,'選擇指定項目，不選代表不限');
+    single.dataset.field='single';
+    const groupFields=document.createElement('div');groupFields.dataset.field='groups';
+    const groups=document.createElement('div'),addGroup=document.createElement('button');
+    addGroup.type='button';addGroup.className='secondary';addGroup.textContent='新增一組服務項目';
+    const addGroupFields=(ids=[])=>{
+      if(groups.childElementCount>=10){status.textContent='每個節點最多 10 組。';return;}
+      const group=document.createElement('div'),list=rootPointServiceList(data,ids,'選擇此組必備項目');
+      const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='移除此組';
+      remove.addEventListener('click',()=>{group.remove();addGroup.focus();});
+      group.append(list,remove);groups.append(group);
+    };
+    for(const ids of value.requiredServiceGroups??[])addGroupFields(ids);
+    addGroup.addEventListener('click',()=>addGroupFields());
+    groupFields.append(groups,addGroup);
+    const update=()=>{single.hidden=!data.canConfigureBooking||mode.value==='groups';
+      groupFields.hidden=!data.canConfigureBooking||mode.value!=='groups';};mode.addEventListener('change',update);update();
+    const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='移除此兌換節點';
+    remove.addEventListener('click',()=>{row.remove();el('rootMerchantAddPointReward').focus();});
+    row.append(single,groupFields,remove);rows.append(row);return row;
+  }
+  function paintRootPointCard(data){
+    const f=el('rootMerchantPointCardsForm').elements,c=data.cards.find(card=>card.id===f.cardId.value);
+    const keys=['title','status','accent','styleKey','expiryMode','expiresOn','usageMethod','usageInstructions','benefitDescription'];
+    const defaults={status:'draft',accent:'#27665b',styleKey:'lagoon',expiryMode:'unlimited'};
+    f.styleKey.replaceChildren(...Object.entries(rootPointStyles).map(([v,t])=>rootEditorOption(v,t)));
+    for(const key of keys)f[key].value=c?.[key]??defaults[key]??'';
+    updateRootPointExpiry();el('rootMerchantPointRewards').replaceChildren();
+    for(const reward of c?.rewards??[])addRootPointReward(data,reward);
+  }
+  async function rootPointCardsRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantPointCards').hidden)return;
+    const form=el('rootMerchantPointCardsForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadPointCards'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.cardId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.pointCards||document.hidden)return;
+      const row=snap.pointCards.cards.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const card={};
+      for(const key of ['title','status','accent','styleKey','expiryMode','expiresOn','usageMethod','usageInstructions','benefitDescription'])
+        card[key]=key==='expiresOn'&&f.expiryMode.value==='unlimited'?'':f[key].value;
+      const ids=scope=>[...scope.querySelectorAll('input:checked')].map(input=>input.value);
+      card.rewards=[...el('rootMerchantPointRewards').children].map(row=>{
+        const get=key=>row.querySelector('[data-field='+key+']');
+        const group=get('mode').value==='groups';
+        return {thresholdStamps:get('threshold').valueAsNumber,ticketTemplateId:get('template').value,
+          ...(row.previousBookingRules??{requiredServiceMatchMode:get('mode').value==='all'?'all':'any',
+            requiredServiceIds:group?[]:ids(get('single')),
+            requiredServiceGroups:group?[...get('groups').firstElementChild.children].map(ids):[]})};
+      });
+      if([...el('rootMerchantPointRewards').children].some((row,i)=>row.querySelector('[data-field=mode]').value==='groups'
+        &&(!card.rewards[i].requiredServiceGroups.length||card.rewards[i].requiredServiceGroups.some(ids=>!ids.length)))){
+        status.textContent='每個服務組合都需要選擇至少一個項目。';return;
+      }
+      payload={...payload,cardId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,card};
+      const key=JSON.stringify(payload);
+      if(snap.pointCardsPending?.key!==key)snap.pointCardsPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.pointCardsPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.point-cards.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認集點卡儲存結果。');
+        preferred=change.id;saved=true;snap.pointCardsPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.point-cards.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.cards)||!Array.isArray(data.services)||!Array.isArray(data.templates))
+        throw new Error('無法確認集點卡設定。');
+      f.cardId.replaceChildren(rootEditorOption('','新增集點卡'),...data.cards.map(c=>rootEditorOption(c.id,c.title)));
+      if(data.cards.some(c=>c.id===preferred))f.cardId.value=preferred;
+      snap.pointCards=data;paintRootPointCard(data);form.hidden=false;setupRootOrdering(data,'point-cards');
+      status.textContent=write?'已儲存集點卡設定。':'已載入集點卡設定。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(saved||error?.code==='PLATFORM_CONFLICT'){form.hidden=true;snap.pointCards=null;snap.pointCardsPending=null;}
+      status.textContent=saved?'已儲存，但需重新載入集點卡設定。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新集點卡。';
+    }finally{if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}}
+  }
+  function paintRootTechnicianProfile(data){
+    const f=el('rootMerchantTechnicianRosterForm').elements,id=f.technicianId.value;
+    const row=data.technicians.find(item=>item.id===id);
+    f.name.value=row?.name??'';
+    f.gender.value=['male','female'].includes(row?.gender)?row.gender:'';
+    f.sortOrder.value=row?.sortOrder??0;
+    f.active.checked=row?.active??false;
+    const services=el('rootMerchantTechnicianRosterServices');
+    services.replaceChildren();
+    if(!data.services.length)services.textContent='目前沒有已啟用的服務項目。可先新增停用的技師，待有項目後再啟用。';
+    for(const item of data.services){
+      const control=document.createElement('input'),label=document.createElement('label');
+      control.type='checkbox';control.name='serviceIds';control.value=item.id;
+      control.checked=row?.allowedServiceIds?.includes(item.id)===true;
+      label.append(control,document.createTextNode(item.title));services.append(label);
+    }
+    if(row?.allowedServiceIds?.some(id=>!data.services.some(s=>s.id===id))){
+      const note=document.createElement('p');
+      note.textContent='部分原有項目已停用。儲存時只保留目前啟用且勾選的項目。';services.append(note);
+    }
+  }
+  async function rootTechnicianRosterRequest(event,write=false){
+    event.preventDefault();
+    const snap=rootSettingsState,generation=rootBrowseGeneration;
+    if(!snap||snap.busy||rootMerchantSurface!=='admin'||el('rootMerchantTechnicianRoster').hidden)return;
+    const form=el('rootMerchantTechnicianRosterForm'),fields=form.querySelector('fieldset'),f=form.elements;
+    const load=el('rootMerchantLoadTechnicianRoster'),status=el('rootMerchantSettingsStatus');
+    let payload={business:rootMerchantSlug},preferred=f.technicianId.value,saved=false;
+    if(write){
+      if(form.hidden||!snap.roster||document.hidden)return;
+      const row=snap.roster.technicians.find(item=>item.id===preferred);
+      if(preferred&&!row)return;
+      const serviceIds=[...form.querySelectorAll('[name=serviceIds]:checked')].map(input=>input.value).sort();
+      if(f.active.checked&&!serviceIds.length){status.textContent='啟用技師前請選擇至少一個可服務項目。';return;}
+      payload={...payload,technicianId:row?.id??null,expectedUpdatedAt:row?.updatedAt??null,
+        profile:{name:f.name.value.trim(),gender:f.gender.value,sortOrder:f.sortOrder.valueAsNumber,active:f.active.checked,serviceIds}};
+      const key=JSON.stringify(payload);
+      if(snap.rosterPending?.key!==key)snap.rosterPending={key,id:crypto.randomUUID()};
+      payload.requestId=snap.rosterPending.id;
+    }
+    snap.busy=true;fields.disabled=load.disabled=true;
+    try{
+      if(write){
+        const change=await request('platform.root.merchant-entry.technician-roster.save',payload);
+        if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+        if(change?.business!==rootMerchantSlug||typeof change.id!=='string')throw new Error('無法確認儲存結果，請重新載入。');
+        preferred=change.id;saved=true;snap.rosterPending=null;
+      }
+      const data=await request('platform.root.merchant-entry.technician-roster.get',{business:rootMerchantSlug});
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(data?.business!==rootMerchantSlug||!Array.isArray(data.technicians)||!Array.isArray(data.services))
+        throw new Error('無法確認技師資料，請重新載入。');
+      const option=(value,name)=>{const o=document.createElement('option');o.value=value;o.textContent=name;return o;};
+      f.technicianId.replaceChildren(option('','新增技師'),...data.technicians.map(t=>option(t.id,t.name+(t.active?'':'（停用）'))));
+      if(data.technicians.some(t=>t.id===preferred))f.technicianId.value=preferred;
+      snap.roster=data;paintRootTechnicianProfile(data);form.hidden=false;
+      status.textContent=write?'已儲存技師資料。':'已載入技師資料。';
+    }catch(error){
+      if(snap!==rootSettingsState||generation!==rootBrowseGeneration)return;
+      if(error?.status===401||error?.status===403){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(saved||error?.code==='PLATFORM_CONFLICT'||error?.code==='INVALID_TECHNICIAN_SERVICES'){
+        form.hidden=true;snap.roster=null;snap.rosterPending=null;
+      }
+      status.textContent=saved?'已儲存，但需重新載入技師資料。':
+        error?.uncertain?'尚未確認結果，請保留原資料並重按儲存。':error?.message||'無法更新技師。';
+    }finally{
+      if(snap===rootSettingsState){snap.busy=false;fields.disabled=load.disabled=false;}
+    }
+  }
+  function paintRootMerchantSettings(data){
+    rootSettingsState={version:data.settingsVersion,leaveVersion:data.technicianLeave?.version,pending:null,busy:false};
+    if(data.canEditDisplay===true && data.surface==='admin'){
+      const target=el('rootMerchantDisplayForm'),visibility=el('rootMerchantVersionVisibility');
+      target.elements.pageTitle.value=data.title||'';
+      for(const feature of rootDisplaySurfaces){
+        if(data.features?.[feature]!==true)continue;
+        const label=document.createElement('label'),control=document.createElement('input');
+        control.type='checkbox';control.name='versionVisibility';control.value=feature;
+        control.checked=data.versionVisibility?.[feature]!==false;
+        label.append(control,document.createTextNode(permissionLabel(feature,feature)));visibility.append(label);
+      }
+      visibility.hidden=!visibility.querySelector('input');
+      target.hidden=false;
+      const features=el('rootMerchantLineFeature');
+      for(const feature of rootDisplaySurfaces.filter(key=>data.features?.[key]===true)){
+        const option=document.createElement('option');
+        option.value=feature;option.textContent=permissionLabel(feature,feature);features.append(option);
+      }
+      el('rootMerchantModuleLine').hidden=features.options.length===0;
+      el('rootMerchantTerms').hidden=data.features?.membership!==true;
+      el('rootMerchantTiers').hidden=data.canEditTiers!==true;
+      const rules=el('rootMerchantTicketRule');
+      for(const [value,text,allowed] of [
+        ['pointcard-limit','集點卡每次可用票券上限',data.features?.points===true],
+        ['event-ticket-limit','活動票券每日使用上限',data.features?.events===true],
+        ['visibility','票券階級顯示方式',data.features?.points===true&&data.features?.events===true&&data.canEditTiers===true],
+      ]){
+        if(!allowed)continue;
+        const option=document.createElement('option');option.value=value;option.textContent=text;rules.append(option);
+      }
+      el('rootMerchantTicketRules').hidden=rules.options.length===0;
+      el('rootMerchantPointTicketTemplates').hidden=el('rootMerchantPointCards').hidden=data.features?.points!==true;
+      el('rootMerchantFixedTickets').hidden=el('rootMerchantEventTickets').hidden=data.features?.events!==true;
+      el('rootMerchantMemberActivities').hidden=data.features?.calendar!==true;
+      el('rootMerchantGrantMessages').hidden=data.features?.membership!==true;
+      el('rootMerchantNoShow').hidden=el('rootMerchantBookingResources').hidden=data.features?.booking!==true;
+      el('rootMerchantPrices').hidden=data.features?.booking!==true||state.config?.pricePublishing!==true;
+      el('rootMerchantReceiptPolicy').hidden=el('rootMerchantCatalog').hidden=el('rootMerchantBookingMessages').hidden=el('rootMerchantBookingCommon').hidden=data.features?.booking!==true;
+    }
+    if(data.surface==='admin'&&Number.isSafeInteger(data.technicianLeave?.version)&&data.technicianLeave?.policy){
+      const target=el('rootMerchantTechnicianLeaveForm'),p=data.technicianLeave.policy;
+      el('rootMerchantTechnicianRoster').hidden=el('rootMerchantTechnicianSchedule').hidden=el('rootMerchantTechnicianLine').hidden=false;
+      target.elements.leaveEnabled.checked=p.enabled===true;
+      target.elements.restrictWindows.checked=p.restrictWindows===true;
+      target.elements.maxMonths.value=p.maxMonths??'';
+      for(const value of p.windows||[])addRootLeaveRow('window',value);
+      for(const value of p.quotas||[])addRootLeaveRow('quota',value);
+      target.hidden=false;
+    }
+    if(data.canEditFrontdeskDisplay===true && data.surface==='frontdesk'){
+      el('rootMerchantFrontdeskShare').hidden=false;
+      el('rootMerchantDeskLine').hidden=false;
+      const target=el('rootMerchantFrontdeskForm'),cadence=el('rootMerchantCadence');
+      const defaults={startStep:10,durationMin:10,durationMax:1430,durationStep:10};
+      target.elements.pageTitle.value=data.pageTitle||'';
+      target.elements.editCadence.checked=Boolean(data.conflictCadence);
+      for(const field of rootCadenceFields)target.elements[field].value=data.conflictCadence?.[field]??defaults[field];
+      cadence.hidden=cadence.disabled=!target.elements.editCadence.checked;
+      target.hidden=false;
+      const rejection=el('rootMerchantRejectionForm'),policy=data.rejectionSettings;
+      if(policy){
+        rejection.elements.newTitle.value=policy.dropdownTitle||'';
+        rejection.elements.modTitle.value=policy.modification?.dropdownTitle||'';
+        for(const reason of policy.reasons||[])addRootRejectionReason('new',reason);
+        for(const reason of policy.modification?.reasons||[])addRootRejectionReason('modification',reason);
+        rejection.hidden=false;
+      }
+    }
+  }
+  async function saveRootMerchantSettings(event,surface){
+    event.preventDefault();
+    const form=event.currentTarget,snapshot=rootSettingsState;
+    const isLeave=surface==='leave',isRejection=surface==='rejection',isMessages=surface==='booking-messages',isCommon=surface==='booking-common',dateVersion=isMessages||isCommon;
+    if(!snapshot||snapshot.busy||form.hidden||document.hidden||(isLeave||dateVersion?'admin':isRejection?'frontdesk':surface)!==rootMerchantSurface)return;
+    const feedback=el('rootMerchantSettingsStatus'),retry=el('rootMerchantSettingsReload');
+    const action='platform.root.merchant-entry.'+(dateVersion?surface+'.save':isLeave?'technician-leave.save':surface==='admin'?'title.save':'frontdesk-preferences.save');
+    const versionField=isCommon?'commonUpdatedAt':isMessages?'messagesUpdatedAt':isLeave?'leaveVersion':'version';
+    const base={business:rootMerchantSlug,...(dateVersion?{expectedUpdatedAt:snapshot[versionField]}:{expectedVersion:snapshot[versionField]})};
+    if(surface==='admin'){
+      base.title=form.elements.pageTitle.value;
+      const toggles=[...form.querySelectorAll('input[name="versionVisibility"]')];
+      if(toggles.length)base.versionVisibility=Object.fromEntries(toggles.map(x=>[x.value,x.checked]));
+    }else if(isCommon){
+      base.settings=Object.fromEntries(rootBookingCommonFields.map(key=>{
+        const input=form.elements[key];
+        return [key,input.type==='checkbox'?input.checked:input.type==='number'?input.valueAsNumber:input.value];
+      }));
+      if(base.settings.maxAdvanceDays>0&&base.settings.maxAdvanceDays<base.settings.minAdvanceDays){
+        feedback.textContent='最遠可預約天數不可少於須提前的天數。';form.elements.maxAdvanceDays.focus();return;
+      }
+    }else if(isMessages){
+      base.messages=Object.fromEntries(rootBookingMessageFields.map(key=>[key,form.elements[key].value]));
+    }else if(isRejection){
+      const reasons=id=>[...el(id).children].map(row=>({id:row.dataset.reasonId,enabled:true,
+        ...Object.fromEntries([...row.querySelectorAll('[data-key]')].map(x=>[x.dataset.key,x.type==='checkbox'?x.checked:x.value]))}));
+      base.preferences={rejectionSettings:{dropdownTitle:form.elements.newTitle.value,reasons:reasons('rootFrontdeskNewReasons'),
+        modification:{dropdownTitle:form.elements.modTitle.value,reasons:reasons('rootFrontdeskModificationReasons')}}};
+    }else if(isLeave){
+      const rows=id=>[...el(id).children].map(row=>Object.fromEntries([...row.querySelectorAll('input')]
+        .map(x=>[x.dataset.key,x.value])));
+      const windows=rows('rootLeaveWindows'),quotas=rows('rootLeaveQuotas');
+      if(windows.some(x=>x.opensAt>=x.closesAt)||quotas.some(x=>x.endTime!=='00:00'&&x.startTime>=x.endTime)){
+        feedback.textContent='請確認排休設定的開始與截止時間。';return;
+      }
+      base.policy={enabled:form.elements.leaveEnabled.checked,restrictWindows:form.elements.restrictWindows.checked,
+        maxMonths:form.elements.maxMonths.value===''?null:form.elements.maxMonths.valueAsNumber,windows,
+        quotas:quotas.map(q=>({...q,date:q.date||null,maxPeople:Number(q.maxPeople)}))};
+    }else{
+      base.preferences={pageTitle:form.elements.pageTitle.value};
+      if(form.elements.editCadence.checked){
+        const cadence=Object.fromEntries(rootCadenceFields.map(x=>[x,form.elements[x].valueAsNumber]));
+        if(cadence.durationMin>cadence.durationMax){feedback.textContent='最長服務時長不可小於最短服務時長。';form.elements.durationMax.focus();return;}
+        base.preferences.conflictCadence=cadence;
+      }
+    }
+    const signature=JSON.stringify({action,base});
+    if(snapshot.pending&&snapshot.pending.signature!==signature){
+      feedback.textContent='上一次儲存可能已成功，請重新載入後再修改。';retry.hidden=false;return;
+    }
+    const generation=rootBrowseGeneration;
+    const requestId=snapshot.pending?.requestId||crypto.randomUUID();
+    const button=form.querySelector('button[type="submit"]');
+    snapshot.busy=true;button.disabled=true;retry.hidden=true;feedback.textContent='正在儲存此商家的設定…';
+    try{
+      const result=await request(action,{...base,requestId});
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      if(result?.business!==rootMerchantSlug||(dateVersion?typeof result.updatedAt!=='string':
+        !Number.isSafeInteger(result.version)||result.version<=snapshot[versionField]))throw uncertainError();
+      snapshot[versionField]=dateVersion?result.updatedAt:result.version;snapshot.pending=null;
+      feedback.textContent='已儲存此商家的設定。';
+    }catch(error){
+      if(generation!==rootBrowseGeneration||snapshot!==rootSettingsState)return;
+      if(error?.status===403||error?.status===401){clearRootMerchantEntry();el('platformStatus').textContent='無法再存取此商家的設定。';return;}
+      if(error?.uncertain===true)snapshot.pending={signature,requestId};
+      if(error?.code==='PLATFORM_CONFLICT'||snapshot.pending)retry.hidden=false;
+      feedback.textContent=error?.message||'無法儲存，請重試。';
+    }finally{
+      if(snapshot===rootSettingsState){snapshot.busy=false;button.disabled=false;}
+    }
   }
   async function openRootMerchantEntry(){
     if(!rootBrowseReady||document.hidden||!state.idToken)return;
@@ -150,9 +2039,9 @@
     }
     el('platformStatus').textContent='正在確認總管理員權限…';
     try{
-      const data=await request('platform.root.merchant-entry.get',{business:rootMerchantSlug,surface});
+      const data=await request('platform.root.merchant-entry.settings.get',{business:rootMerchantSlug,surface});
       if(version!==rootBrowseGeneration||!rootBrowseReady||document.hidden)return;
-      if(data?.readOnly!==true||data.business!==rootMerchantSlug||data.surface!==surface||typeof data.name!=='string')
+      if(data?.readOnly!==false||!Number.isSafeInteger(data.settingsVersion)||data.business!==rootMerchantSlug||data.surface!==surface||typeof data.name!=='string')
         throw new Error('無法確認所選商家。請從總管理端重開。');
       const title=surface==='frontdesk'?'櫃檯設定':'管理商家';
       el('rootMerchantEntryTitle').textContent=title+'｜'+data.name;
@@ -167,15 +2056,140 @@
       const other=el('rootMerchantOtherSurface');
       other.hidden=surface==='admin'&&!(data.features?.booking===true&&data.features?.frontdesk===true);
       other.href=rootMerchantHref(surface==='frontdesk'?'admin':'frontdesk',data.business);
-      other.textContent=surface==='frontdesk'?'檢視商家':'檢視櫃檯設定';
+      other.textContent=surface==='frontdesk'?'管理商家':'櫃檯設定';
+      paintRootMerchantSettings(data);
       el('rootMerchantEntry').hidden=false;
-      el('platformStatus').textContent='已確認總管理員身分。';
+      el('platformStatus').textContent='已確認總管理員設定權限。';
     }catch(error){
       if(version!==rootBrowseGeneration)return;
       el('platformStatus').textContent=error?.message||'無法載入商家檢視。請從總管理端重開。';
     }
   }
   if(rootMerchantSurface!==null){
+    el('rootMerchantDisplayForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'admin'));
+    el('rootMerchantFrontdeskForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'frontdesk'));
+    el('rootMerchantLoadTicketRule')?.addEventListener('click',event=>void rootTicketRuleRequest(event));
+    el('rootMerchantTicketRuleForm')?.addEventListener('submit',event=>void rootTicketRuleRequest(event,true));
+    el('rootMerchantTicketRule')?.addEventListener('change',()=>{
+      el('rootMerchantTicketRuleForm').hidden=true;
+      if(rootSettingsState)rootSettingsState.ticketRule=null;
+    });
+    el('rootMerchantLoadTiers')?.addEventListener('click',event=>void rootTiersRequest(event));
+    el('rootMerchantTiersForm')?.addEventListener('submit',event=>void rootTiersRequest(event,true));
+    el('rootMerchantLoadTerms')?.addEventListener('click',event=>void rootTermsRequest(event));
+    el('rootMerchantTermsSelect')?.addEventListener('change',()=>{if(rootSettingsState?.terms)paintRootTermsForm(rootSettingsState);});
+    el('rootMerchantTermsForm')?.addEventListener('submit',event=>void rootTermsRequest(event,'draft.save'));
+    el('rootMerchantTermsActivate')?.addEventListener('click',event=>void rootTermsRequest(event,'activate'));
+    el('rootMerchantLoadModuleLine')?.addEventListener('click',event=>void rootModuleLineRequest(event));
+    el('rootMerchantLineFeature')?.addEventListener('change',()=>clearRootModuleLine(rootSettingsState));
+    el('rootMerchantModuleLoginForm')?.addEventListener('submit',event=>void rootModuleLineRequest(event,'login'));
+    el('rootMerchantModuleNotifyForm')?.addEventListener('submit',event=>void rootModuleLineRequest(event,'notify'));
+    el('rootMerchantModuleNotifyForm')?.elements.mode.addEventListener('change',updateRootNotifyMode);
+    el('rootMerchantLoadDeskLine')?.addEventListener('click',event=>void rootDeskLineRequest(event));
+    el('rootMerchantDeskLineForm')?.addEventListener('submit',event=>void rootDeskLineRequest(event,true));
+    el('rootMerchantDeskLineForm')?.elements.notificationSource.addEventListener('change',updateRootDeskLineMode);
+    el('rootMerchantLoadFrontdeskShare')?.addEventListener('click',event=>void rootFrontdeskShareRequest(event));
+    el('rootMerchantFrontdeskShareForm')?.addEventListener('submit',event=>void rootFrontdeskShareRequest(event,true));
+    el('rootMerchantFrontdeskShareForm')?.elements.enabled.addEventListener('change',event=>{
+      el('rootMerchantFrontdeskShareForm').elements.displayName.required=event.currentTarget.checked;
+    });
+    el('rootMerchantRejectionForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'rejection'));
+    el('rootAddNewRejectionReason')?.addEventListener('click',()=>addRootRejectionReason('new')?.querySelector('input')?.focus());
+    el('rootAddModificationRejectionReason')?.addEventListener('click',()=>addRootRejectionReason('modification')?.querySelector('input')?.focus());
+    el('rootMerchantLoadBookingMessages')?.addEventListener('click',()=>void loadRootMerchantBookingSettings());
+    el('rootMerchantLoadReceiptPolicy')?.addEventListener('click',event=>void rootReceiptPolicyRequest(event));
+    el('rootMerchantReceiptPolicyForm')?.addEventListener('submit',event=>void rootReceiptPolicyRequest(event,true));
+    el('rootMerchantReceiptAddLocation')?.addEventListener('click',()=>addRootReceiptLocation()?.querySelector('input')?.focus());
+    el('rootMerchantLoadCatalog')?.addEventListener('click',event=>void rootCatalogRequest(event));
+    el('rootMerchantCatalogForm')?.addEventListener('submit',event=>void rootCatalogRequest(event,true));
+    el('rootMerchantBookingTypeForm')?.addEventListener('submit',event=>void rootCatalogRequest(event,'type'));
+    el('rootMerchantBookingTypeForm')?.elements.typeId.addEventListener('change',()=>{
+      if(rootSettingsState?.catalog)paintRootCatalogType(rootSettingsState.catalog);
+    });
+
+    el('rootMerchantCatalogForm')?.elements.serviceId.addEventListener('change',()=>{
+      if(rootSettingsState?.catalog)paintRootCatalogItem(rootSettingsState.catalog);
+    });
+    el('rootMerchantLoadBookingCommon')?.addEventListener('click',()=>void loadRootMerchantBookingSettings(true));
+    el('rootMerchantBookingCommonForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'booking-common'));
+    el('rootMerchantBookingMessagesForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'booking-messages'));
+    el('rootMerchantLoadPrices')?.addEventListener('click',event=>void rootPriceRequest(event,'list'));
+    el('rootMerchantPriceService')?.addEventListener('change',event=>void rootPriceRequest(event,'get'));
+    el('rootMerchantPricesForm')?.addEventListener('submit',event=>void rootPriceRequest(event,'publish'));
+    el('rootMerchantPricesForm')?.elements.mode.addEventListener('change',updateRootPriceFields);
+    el('rootMerchantResetPriceEdit')?.addEventListener('click',()=>{if(rootSettingsState&&!rootSettingsState.busy)rootSetPriceEditor(rootSettingsState);});
+    el('rootMerchantLoadGrantMessages')?.addEventListener('click',event=>void rootGrantMessageRequest(event));
+    el('rootMerchantGrantMessagesForm')?.addEventListener('submit',event=>void rootGrantMessageRequest(event,true));
+    el('rootMerchantGrantMessagesForm')?.elements.presetId.addEventListener('change',()=>{
+      if(rootSettingsState?.grantMessages)paintRootGrantMessage(rootSettingsState.grantMessages);
+    });
+    el('rootMerchantLoadFixedTickets')?.addEventListener('click',event=>void rootFixedTicketRequest(event));
+    el('rootMerchantFixedTicketsForm')?.addEventListener('submit',event=>void rootFixedTicketRequest(event,true));
+    el('rootMerchantFixedTicketsForm')?.elements.templateId.addEventListener('change',()=>{
+      if(rootSettingsState?.fixedTickets)paintRootFixedTicket(rootSettingsState);
+    });
+    for(const key of ['scheduleType','expiryMode','requiresLocation'])
+      el('rootMerchantFixedTicketsForm')?.elements[key].addEventListener('change',updateRootFixedTicketFields);
+    el('rootMerchantAddFixedTicketLocation')?.addEventListener('click',()=>addRootReceiptLocation({},'fixed')?.querySelector('input')?.focus());
+    el('rootMerchantLoadMemberActivities')?.addEventListener('click',event=>void rootMemberActivityRequest(event));
+    el('rootMerchantMemberActivitiesForm')?.addEventListener('submit',event=>void rootMemberActivityRequest(event,true));
+    el('rootMerchantMemberActivitiesForm')?.elements.activityId.addEventListener('change',()=>{
+      if(rootSettingsState?.memberActivities)paintRootMemberActivity(rootSettingsState);
+    });
+    el('rootMerchantLoadEventTickets')?.addEventListener('click',event=>void rootEventTicketRequest(event));
+    el('rootMerchantEventTicketsForm')?.addEventListener('submit',event=>void rootEventTicketRequest(event,true));
+    el('rootMerchantEventTicketsForm')?.elements.ticketId.addEventListener('change',()=>{
+      if(rootSettingsState?.eventTickets)paintRootEventTicket(rootSettingsState);
+    });
+    for(const key of ['ticketType','validityMode','requiresLocation'])
+      el('rootMerchantEventTicketsForm')?.elements[key].addEventListener('change',updateRootEventFields);
+    el('rootMerchantAddEventLocation')?.addEventListener('click',()=>addRootReceiptLocation({},'event')?.querySelector('input')?.focus());
+    el('rootMerchantAddEventPrize')?.addEventListener('click',()=>addRootPointTicketPrize({},true)?.querySelector('input')?.focus());
+    el('rootMerchantLoadPointTicketTemplates')?.addEventListener('click',event=>void rootPointTicketRequest(event));
+    el('rootMerchantPointTicketTemplatesForm')?.addEventListener('submit',event=>void rootPointTicketRequest(event,true));
+    el('rootMerchantPointTicketTemplatesForm')?.elements.ticketId.addEventListener('change',()=>{
+      if(rootSettingsState?.pointTicketTemplates)paintRootPointTicket(rootSettingsState.pointTicketTemplates);
+    });
+    el('rootMerchantPointTicketTemplatesForm')?.elements.ticketType.addEventListener('change',updateRootPointTicketFields);
+    el('rootMerchantPointTicketTemplatesForm')?.elements.requiresLocation.addEventListener('change',updateRootPointTicketFields);
+    el('rootMerchantAddPointTicketLocation')?.addEventListener('click',()=>addRootReceiptLocation({},true)?.querySelector('input')?.focus());
+    el('rootMerchantAddPointTicketPrize')?.addEventListener('click',()=>addRootPointTicketPrize()?.querySelector('input')?.focus());
+    el('rootMerchantLoadNoShow')?.addEventListener('click',event=>void rootNoShowRequest(event));
+    el('rootMerchantNoShowForm')?.addEventListener('submit',event=>void rootNoShowRequest(event,true));
+    el('rootMerchantNoShowForm')?.elements.enabled.addEventListener('change',updateRootNoShowRequired);
+    el('rootMerchantLoadBookingResources')?.addEventListener('click',event=>void rootBookingResourcesRequest(event));
+    el('rootMerchantBookingResourcesForm')?.addEventListener('submit',event=>void rootBookingResourcesRequest(event,true));
+    el('rootMerchantLoadPointCards')?.addEventListener('click',event=>void rootPointCardsRequest(event));
+    el('rootMerchantPointCardsForm')?.addEventListener('submit',event=>void rootPointCardsRequest(event,true));
+    el('rootMerchantPointCardsForm')?.elements.cardId.addEventListener('change',()=>{
+      if(rootSettingsState?.pointCards)paintRootPointCard(rootSettingsState.pointCards);
+    });
+    el('rootMerchantPointCardsForm')?.elements.expiryMode.addEventListener('change',updateRootPointExpiry);
+    el('rootMerchantAddPointReward')?.addEventListener('click',()=>{
+      if(rootSettingsState?.pointCards)addRootPointReward(rootSettingsState.pointCards)?.querySelector('input')?.focus();
+    });
+    el('rootMerchantLoadTechnicianRoster')?.addEventListener('click',event=>void rootTechnicianRosterRequest(event));
+    el('rootMerchantTechnicianRosterForm')?.addEventListener('submit',event=>void rootTechnicianRosterRequest(event,true));
+    el('rootMerchantTechnicianRosterForm')?.elements.technicianId.addEventListener('change',()=>{
+      if(rootSettingsState?.roster)paintRootTechnicianProfile(rootSettingsState.roster);
+    });
+    el('rootMerchantTechnicianScheduleList')?.addEventListener('click',event=>void rootTechnicianScheduleRequest(event,'list'));
+    el('rootMerchantTechnicianScheduleId')?.addEventListener('change',event=>void rootTechnicianScheduleRequest(event,'get'));
+    el('rootMerchantTechnicianScheduleForm')?.addEventListener('submit',event=>void rootTechnicianScheduleRequest(event,'schedule.save'));
+    el('rootMerchantTechnicianVacationForm')?.addEventListener('submit',event=>void rootTechnicianScheduleRequest(event,'vacation.save'));
+    el('rootMerchantTechnicianVacationForm')?.elements.month.addEventListener('change',()=>{
+      if(rootSettingsState?.technicianSchedule)paintRootTechnicianVacationDays(rootSettingsState);
+    });
+    el('rootMerchantLoadTechnicianLine')?.addEventListener('click',event=>void rootTechnicianLineRequest(event));
+    el('rootMerchantTechnicianLineForm')?.addEventListener('submit',event=>void rootTechnicianLineRequest(event,true));
+    el('rootMerchantTechnicianLeaveForm')?.addEventListener('submit',event=>void saveRootMerchantSettings(event,'leave'));
+    el('rootLeaveAddWindow')?.addEventListener('click',()=>addRootLeaveRow('window')?.querySelector('input')?.focus());
+    el('rootLeaveAddQuota')?.addEventListener('click',()=>addRootLeaveRow('quota')?.querySelector('input')?.focus());
+    el('rootMerchantFrontdeskForm')?.elements.editCadence.addEventListener('change',event=>{
+      const cadence=el('rootMerchantCadence');
+      cadence.hidden=cadence.disabled=!event.currentTarget.checked;
+    });
+    el('rootMerchantSettingsReload')?.addEventListener('click',()=>void openRootMerchantEntry());
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)clearRootMerchantEntry();
       else void openRootMerchantEntry();
@@ -228,6 +2242,26 @@
       'platform.tenant.expiry.save','platform.tenant.save',
       'platform.tenant.features.save','platform.application.approve',
       'platform.application.submit','platform.line.save',
+      'platform.root.merchant-entry.title.save','platform.root.merchant-entry.frontdesk-preferences.save','platform.root.merchant-entry.technician-leave.save',
+      'platform.root.merchant-entry.booking-messages.save','platform.root.merchant-entry.booking-common.save',
+      'platform.root.merchant-entry.booking-catalog.save','platform.root.merchant-entry.booking-type.save',
+      'platform.root.merchant-entry.booking-receipt-policy.save',
+      'platform.root.merchant-entry.booking-no-show.save',
+      'platform.root.merchant-entry.booking-prices.publish','platform.root.merchant-entry.booking-prices.reschedule','platform.root.merchant-entry.booking-prices.cancel',
+      'platform.root.merchant-entry.grant-message-presets.save',
+      'platform.root.merchant-entry.catalog-order.save',
+      'platform.root.merchant-entry.fixed-tickets.save',
+      'platform.root.merchant-entry.member-activities.save',
+      'platform.root.merchant-entry.event-tickets.save',
+      'platform.root.merchant-entry.point-ticket-templates.save',
+      'platform.root.merchant-entry.booking-resources.save',
+      'platform.root.merchant-entry.point-cards.save',
+      'platform.root.merchant-entry.technician-roster.save',
+      'platform.root.merchant-entry.technician-schedule.schedule.save','platform.root.merchant-entry.technician-schedule.vacation.save',
+      'platform.root.merchant-entry.frontdesk-share.save','platform.root.merchant-entry.module-line.save',
+      'platform.root.merchant-entry.module-notification.save','platform.root.merchant-entry.frontdesk-line.save',
+      'platform.root.merchant-entry.technician-line.save','platform.root.merchant-entry.membership-terms.draft.save',
+      'platform.root.merchant-entry.membership-terms.activate','platform.root.merchant-entry.membership-tiers.save','platform.root.merchant-entry.ticket-rules.save',
       'platform.title.save','platform.root.admin-login.save','platform.notifications.save',
       'platform.notifications.test',
     ]);
@@ -759,10 +2793,10 @@
         group.setAttribute('role','group');group.setAttribute('aria-label',label);
         footer.append(group);return group;
       };
-      if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired&&tenant.onboarding?.adminReady===true){
-        const entryGroup=actionGroup('總管理員檢視','tenant-settings-actions');
-        const surfaces=[['admin','管理商家（檢視）']];
-        if(tenant.features?.booking===true&&tenant.features?.frontdesk===true)surfaces.push(['frontdesk','櫃檯設定（檢視）']);
+      if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired){
+        const entryGroup=actionGroup('總管理員設定','tenant-settings-actions');
+        const surfaces=[['admin','管理商家（設定）']];
+        if(tenant.features?.booking===true&&tenant.features?.frontdesk===true)surfaces.push(['frontdesk','櫃檯設定']);
         for(const [surface,label] of surfaces){
           const entry=document.createElement('a');
           entry.href=merchantBridgeHref(surface,tenant.slug);entry.textContent=label;

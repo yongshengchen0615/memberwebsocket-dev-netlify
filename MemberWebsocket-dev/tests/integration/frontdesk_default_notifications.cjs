@@ -747,5 +747,82 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   await review(roster.version,undefined,'suspended');
   await desk('get',{},args(),/BUSINESS_FORBIDDEN/);
   await desk('get',{},args(staff,b));
+  const price=migrationPrice=>sql(migrationPrice).match(/create or replace function platform_private\.booking_price_authority_lock\(\)[\s\S]*?end \$locks\$;/i)[0];
+  await h.db.exec(price('20261105044538_booking_item_price_publishing.sql'));
+  await apply(['20261205164000_root_merchant_settings_authority.sql','20261205164020_root_merchant_frontdesk_line.sql',
+   '20261205164030_root_merchant_technician_line.sql']);
+  const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
+  let checks=0;
+  const verifiedIdentity=async code=>({lineUserId:code==='root'?h.root:ownerB,issuedAtMs:Date.now()});
+  const rootHandler=createPlatformHandler({db:{rpc:h.rpc},allowedOrigins:h.allowedOrigins,encryptionKey:()=>key,
+   verifyIdentity:verifiedIdentity,verifyApplicantIdentity:verifiedIdentity,fetchImpl:async(url,params)=>{
+    checks++;
+    const credential=params?.body?.get?.('access_token')??new Headers(params?.headers).get('authorization')??'';
+    const channel=String(credential).includes('default-preset')?preset:String(credential).includes('tech-token')?'2010123456':rotated;
+    if(url.endsWith('/verify'))return new Response(JSON.stringify({client_id:channel,expires_in:3600}));
+    if(url.endsWith('/bot/info'))return new Response(JSON.stringify({basicId:'@fixture-'+channel,userId:userId('9')}));
+    throw Error('Unexpected third-party request');
+   }});
+  const rootCall=async(action,body={},idToken='root')=>{
+   const r=await rootHandler(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+    body:JSON.stringify({action,idToken,business:b.slug,...body})}));
+   return {status:r.status,...await r.json()};
+  };
+  const get='platform.root.merchant-entry.frontdesk-line.get',save='platform.root.merchant-entry.frontdesk-line.save';
+  const initial=await rootCall(get);
+  assert.equal(initial.status,200,JSON.stringify(initial)+' '+h.rpc.lastError?.message);
+  assert.equal(initial.data.business,b.slug);
+  assert.equal(initial.data.frontdesk.loginChannelId,loginB);
+  assert.equal(Object.hasOwn(initial.data,'staff'),false);
+  assert.equal(Object.hasOwn(initial.data,'tenantId'),false);
+  const edit={requestId:crypto.randomUUID(),expectedVersion:initial.data.version,channelAccessToken:'synthetic-unique-frontdesk-test-token',
+   settings:{notificationSource:'custom',loginChannelId:loginB,liffId:loginB+'-desk',messagingChannelId:rotated,enabled:true}};
+  assert.equal((await rootCall(save,edit,'merchant')).status,403);
+  assert.equal(checks,0);
+  const changed=await rootCall(save,edit);
+  assert.equal(changed.status,200,JSON.stringify(changed)+' '+h.rpc.lastError?.message);
+  assert.equal(checks,2);assert.equal(changed.data.version,initial.data.version+1);
+  assert.equal(changed.data.frontdesk.messagingChannelId,rotated);
+  assert.equal(Object.hasOwn(changed.data,'staff'),false);
+  assert.doesNotMatch(JSON.stringify(changed),/synthetic-unique-frontdesk-test-token|envelope/);
+  assert.equal((await rootCall(save,edit)).status,200);
+  assert.equal(checks,2,'successful idempotent replay must not call LINE again');
+  assert.equal((await rootCall(save,{...edit,requestId:crypto.randomUUID()})).status,409);
+  assert.equal((await rootCall(save,{...edit,settings:{...edit.settings,loginChannelId:loginA,liffId:loginA+'-desk'}})).status,409);
+  assert.equal((await h.db.query("select updated_by from platform_private.tenants where id=$1",[b.id])).rows[0].updated_by,h.root);
+  assert.equal((await h.db.query("select module_line#>>'{booking,frontdesk,messagingChannelId}' val from platform_private.tenants where id=$1",[a.id])).rows[0].val,custom);
+  const next=(source,version,sourceTenantId)=>({requestId:crypto.randomUUID(),expectedVersion:version,settings:{
+   notificationSource:source,loginChannelId:loginB,liffId:loginB+'-desk',enabled:true,...(sourceTenantId?{sourceTenantId}:{})}});
+  const absentShare=await rootCall(save,next('borrowed',changed.data.version,a.id));
+  assert.equal(absentShare.status,409,'root may not opt in to another merchant without the existing share grant');
+  const presetResult=await rootCall('platform.root.default-frontdesk.save',{enabled:true,messagingChannelId:preset,
+   expectedVersion:1,requestId:crypto.randomUUID(),channelAccessToken:'synthetic-default-preset-token-012345',business:undefined});
+  assert.equal(presetResult.status,200,JSON.stringify(presetResult)+' '+h.rpc.lastError?.message);
+  const selectedDefault=await rootCall(save,next('default',changed.data.version));
+  assert.equal(selectedDefault.status,200,JSON.stringify(selectedDefault)+' '+h.rpc.lastError?.message);
+  assert.equal(selectedDefault.data.notificationSource.mode,'default');
+  await rpc('platform_frontdesk_share_save',{...args(ownerA,a),p_recipient_slug:b.slug,p_active:true,
+   p_request_id:crypto.randomUUID(),p_payload_hash:'d'.repeat(64)});
+  const borrowed=await rootCall(save,next('borrowed',selectedDefault.data.version,a.id));
+  assert.equal(borrowed.status,200,JSON.stringify(borrowed)+' '+h.rpc.lastError?.message);
+  assert.equal(borrowed.data.notificationSource.mode,'borrowed');
+  assert.equal(borrowed.data.notificationSource.borrowedSourceTenantId,a.id);
+  assert.equal(checkedNoStaff(borrowed.data),true);
+  const techRead='platform.root.merchant-entry.technician-line.get',techWrite='platform.root.merchant-entry.technician-line.save';
+  const techBefore=await rootCall(techRead);
+  assert.equal(techBefore.status,200,JSON.stringify(techBefore)+' '+h.rpc.lastError?.message);
+  const techEdit={expectedVersion:techBefore.data.version,channelAccessToken:'synthetic-root-tech-token-fixture',
+   settings:{enabled:true,loginChannelId:'2010111111',liffId:'2010111111-fixture',messagingChannelId:'2010123456',oaId:''}};
+  assert.equal((await rootCall(techWrite,techEdit,'merchant')).status,403);
+  const techConfigured=await rootCall(techWrite,techEdit);
+  assert.equal(techConfigured.status,200,JSON.stringify(techConfigured)+' '+h.rpc.lastError?.message);
+  assert.equal(techConfigured.data.technician.hasChannelAccessToken,true);
+  assert.equal(techConfigured.data.technician.messagingChannelId,'2010123456');
+  assert.equal(Object.hasOwn(techConfigured.data,'applications'),false);
+  assert.equal(Object.hasOwn(techConfigured.data,'technicians'),false);
+  assert.doesNotMatch(JSON.stringify(techConfigured),/synthetic-root-tech-token|envelope|botUserId/);
+  assert.equal((await rootCall(techWrite,techEdit)).status,409);
+  function checkedNoStaff(data){return !Object.hasOwn(data,'staff')&&!JSON.stringify(data).includes('envelope');}
+
  }finally{await h.db.close();}
 });
