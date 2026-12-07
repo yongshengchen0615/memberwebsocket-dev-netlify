@@ -269,3 +269,32 @@ test('AC-ITEM-GENDER: rollout backfills each item once and isolates explicit ove
   assert.match(definition,/v_service\.female_requires_female_technician/);
  }finally{await h.db.close();}
 });
+
+test('AC-ADMIN-CONFIRM: canonical member notice survives the atomic management transition and cannot duplicate',async()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const h=await setup({fullPlatform:true});
+ try{
+  const migration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205164205_admin_confirmation_both_notices.sql'),'utf8');
+  // This fixture focuses on the pre-existing membership outbox. Technician
+  // procedure and trigger acquisition are exercised in technician_booking_notices.
+  await h.db.exec(migration.split('-- Retain existing event keys')[0]);
+  const b=await h.make(),version=(await h.state(b)).updated_at;
+  const call=(actor=owner,expected=version,transaction=h.db)=>
+    transaction.query('select public.platform_admin_confirm_booking($1,$2,clock_timestamp(),$3,$4,$5) result',
+      [h.t.id,actor,b,expected,'請提早 5 分鐘抵達']);
+  await assert.rejects(call(memberLine),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED/);
+  await assert.rejects(call(owner,'2000-01-01T00:00:00Z'),/BOOKING_CONFLICT/);
+  await assert.rejects(h.db.transaction(async tx=>{
+    await call(owner,version,tx);throw Error('ROLLBACK_ADMIN_CONFIRMED');
+  }),/ROLLBACK_ADMIN_CONFIRMED/);
+  const rows=()=>h.q("select recipient,event_key,message_text from S.notice_outbox where booking_id=$1 and channel='member'",[b]);
+  assert.equal((await h.state(b)).status,'pending');assert.equal((await rows()).length,0);
+  assert.equal((await call()).rows[0].result,b);
+  await assert.rejects(call(),/BOOKING_CONFLICT/);
+  const confirm=(await rows()).filter(row=>row.event_key.includes(':confirmed:'));
+  assert.equal(confirm.length,1,'the canonical member trigger enqueues exactly one confirmation');
+  assert.equal(confirm[0].recipient,memberLine);
+  assert.match(confirm[0].message_text,/^【預約確認】/);
+  assert.equal((await h.q("select count(*)::int n from S.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED' and actor_role='admin'",[b]))[0].n,1);
+ }finally{await h.db.close();}
+});

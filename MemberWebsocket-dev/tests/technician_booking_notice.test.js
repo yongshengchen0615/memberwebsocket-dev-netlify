@@ -87,3 +87,17 @@ test('cancelled card includes unnamed booking-safe details and coworker schedule
   assert.ok(view.includes(label),label);
  assert.doesNotMatch(view,/0912345678|0912.?345.?678|０９１２|0911000000|886 911|同事私人備註|0911345679|https:\/\//);
 });
+
+test('admin confirmation distinguishes the sender while preserving technician LINE privacy',async()=>{
+ const {deliverTechnicianBookingNotice}=await handler();
+ let sent;
+ const result=await deliverTechnicianBookingNotice(id,{...current,card:{...current.card,kind:'admin-confirmed',
+  bookingName:'陳先生',items:['腳底'],phone:'0912345678'}},async(_url,opts)=>{
+  sent=JSON.parse(opts.body).messages[0];
+  return new Response(null,{status:200});
+ });
+ assert.equal(result.accepted,true);
+ assert.match(sent.altText,/^管理端確認預約/);
+ assert.match(JSON.stringify(sent.contents),/陳先生.*腳底/);
+ assert.doesNotMatch(JSON.stringify(sent),/0912345678|櫃檯確認預約/);
+});
