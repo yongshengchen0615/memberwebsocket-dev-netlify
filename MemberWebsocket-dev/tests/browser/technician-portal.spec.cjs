@@ -872,12 +872,18 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
 });
 
 
-test('uncertain outcome clears the copied day until a fresh authorized read reconciles it',async({page})=>{
+test('uncertain outcome clears the copied day and calendar markers until a fresh authorized read reconciles it',async({page})=>{
   const fixture=await mockPortal(page);
   fixture.application={status:'approved',linked:true,displayName:'測試技師'};
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const month=today.slice(0,7)+'-01';
+  const otherDate=month.slice(0,8)+'02';
+  fixture.bookingMonths={[month]:{month,dates:[month,otherDate]}};
   await page.goto(origin+'/technician/?business=shop-a');
   const day=page.locator('#bookingCalendarDates button').first();
-  await expect(day).toBeVisible();
+  await expect(day).toHaveAccessibleName(month+'，有預約');
+  const marked=page.locator('#bookingCalendarDates [data-booked]');
+  await expect(marked).toHaveCount(2);
   const date=await day.getAttribute('data-booking-date');
   const assignments=[{startAt:date+'T10:00:00',endAt:date+'T10:30:00',items:['服務']}];
   fixture.bookingDays={[date]:{date,complete:true,bookings:[{bookingName:'甲先生',status:'confirmed',assignments}]}};
@@ -893,13 +899,18 @@ test('uncertain outcome clears the copied day until a fresh authorized read reco
   await expect(page.locator('#bookingCompletionError')).toContainText('暫時無法確認結果');
   await page.locator('#bookingCompletionCancel').click();
   await expect(page.locator('#bookingDayCopy')).toBeHidden();
+  await expect(marked).toHaveCount(0);
   await expect(page.locator('#bookingDayList li')).toHaveCount(0);
   await expect(page.locator('#bookingDayStatus')).toContainText('重新整理');
   await day.click();
   expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(1);
+  fixture.bookingMonths[month].dates=[otherDate];
   await page.locator('#refreshPortal').click();
   await expect(page.locator('#bookingDayStatus')).toHaveText(date+'｜沒有預約。');
   expect(fixture.requests.filter(x=>x.action==='technician.booking.day')).toHaveLength(2);
+  await expect(marked).toHaveAccessibleName(otherDate+'，有預約');
+  await expect(day).toHaveAccessibleName(date);
+  expect(fixture.requests.filter(x=>x.action==='technician.booking.month')).toHaveLength(2);
 });
 
 test('own booking calendar marks only returned booked dates and keeps today and selection distinct', async ({page})=>{

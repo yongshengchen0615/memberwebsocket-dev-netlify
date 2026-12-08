@@ -879,12 +879,12 @@
       if (epoch !== marker) return;
       const refreshBookingMonth = Boolean(agendaMonth);
       render(data);
-      if (refreshBookingMonth && canEdit(state)) void loadBookingMonth();
       if (selectedBookingStatus && canEdit(state)) {
         const selected = selectedBookingStatus;
         clearBookings();
         void loadBookings(selected, {fromReload:true});
       }
+      if (refreshBookingMonth && canEdit(state)) void loadBookingMonth();
       if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       unknownWrite = null;
       if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');
