@@ -421,6 +421,29 @@ test('CALENDAR_SCOPE_DATE_CREATE — three exclusive admin calendar views with d
   expect(calls(info.fixture,'admin.calendar-items.batch')).toHaveLength(0);
 });
 
+test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service out of its catalogue', async ({page:p},info) => {
+  // The shared DOM integration lane has no physical viewport; Chromium covers the narrow layout.
+  await p.setViewportSize?.({width:375,height:812});
+  info.fixture.services.push({serviceId:'service-3',title:'QA Foot service',serviceType:'Foot',
+    durationMinutes:25,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form = p.locator('[data-phone-booking-form]');
+  const body = form.locator('.booking-phone-service-group[aria-label="Body服務"]');
+  const foot = form.locator('.booking-phone-service-group[aria-label="Foot服務"]');
+  await body.locator('button[aria-label="增加 QA service"]').click();
+  await foot.locator('button[aria-label="增加 QA Foot service"]').click();
+  await expect(foot).toBeHidden();
+  const selectedTitles = () => form.evaluate(el => Array.from(el.querySelectorAll('.booking-phone-selected-item strong'),
+    title => title.textContent).join('|'));
+  await expect.poll(selectedTitles).toBe('QA service|QA Foot service');
+  await expect(body.locator('button[aria-label="增加 QA second service"]')).toBeVisible();
+  await form.locator('button[aria-label="移除 QA Foot service"]').click();
+  await expect(foot.locator('button[aria-label="增加 QA Foot service"]')).toBeVisible();
+  await expect.poll(selectedTitles).toBe('QA service');
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
 test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then rebook',async({page:p},info)=>{
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   info.fixture.bookings.push({
@@ -446,10 +469,26 @@ test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then
   const previewCount = calls(info.fixture,'admin.booking.phone.slots').length;
   await form.locator('button[aria-label="增加 QA second service"]').click();
   await expect(form.locator('[data-phone-service-message]')).toContainText('相同類型「Body」');
-  await form.locator('button[aria-label="增加 QA service"]').click();
-  await expect(form.locator('[data-phone-service-message]')).toContainText('請先移除');
+  await expect(form.locator('button[aria-label="增加 QA service"]')).toBeHidden();
   await expect(form.locator('.booking-phone-selected-item')).toHaveCount(1);
   expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(previewCount);
+  const removal = form.locator('button[aria-label="移除 QA service"]');
+  // Chromium drives a native keypress; JSDOM exercises the resulting activation and focus handler.
+  const activate = control => typeof control.press === 'function' ? control.press('Enter')
+    : control.evaluate(button => { button.focus(); button.click(); });
+  const focused = control => control.evaluate(button => button === button.ownerDocument.activeElement);
+  await activate(removal);
+  await expect(form.locator('.booking-phone-selected-item')).toHaveCount(0);
+  const originalAdd = group.locator('button[aria-label="增加 QA service"]');
+  await expect(originalAdd).toBeVisible();
+  await expect.poll(() => focused(originalAdd)).toBe(true);
+  expect(await group.evaluate(el => Array.from(el.querySelectorAll('.booking-phone-service-option button'))
+    .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')).join('|')
+  )).toBe('增加 QA service|增加 QA second service');
+  await activate(originalAdd);
+  await expect.poll(() => focused(removal)).toBe(true);
+  await expect(originalAdd).toBeHidden();
+  await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：40 分鐘');
   const occupied=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
   const overlapping=form.locator('.booking-phone-slot').filter({hasText:'10:30'});
   await expect(occupied).toBeDisabled();

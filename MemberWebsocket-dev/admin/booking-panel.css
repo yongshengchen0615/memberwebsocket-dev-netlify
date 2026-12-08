@@ -394,6 +394,8 @@
 .booking-admin-modal .booking-phone-service-picker,
 .booking-admin-modal .booking-phone-selected-list{display:grid;gap:10px}
 .booking-admin-modal .booking-phone-service-group{display:grid;gap:8px}
+.booking-admin-modal .booking-phone-service-group[hidden],
+.booking-admin-modal .booking-phone-service-option[hidden]{display:none}
 .booking-admin-modal .booking-phone-service-group>strong{font-size:13px;color:var(--theme-text,#17352e)}
 .booking-admin-modal .booking-phone-service-option,
 .booking-admin-modal .booking-phone-selected-item{
