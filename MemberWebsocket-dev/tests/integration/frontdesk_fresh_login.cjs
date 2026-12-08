@@ -223,9 +223,11 @@ test('AC-FD-IDLE-BROWSER: same-channel entry restores an opaque key until exactl
   assert.equal(body.operation,'begin');
   assert.match(body.key,/^[0-9a-f]{64}$/);
   assert.equal(open('2010999999-other').restore(),'missing','no unsent or unverified session on disk');
+  time+=5000; // lost bootstrap reply then a retry does not restart the idle clock
   first.acknowledge('begin');
+  assert.equal(first.remainingMs(),30*60*1000-5000);
   assert.equal(open('2010888888-other').restore(),'missing','do not borrow a different LINE channel');
-  time+=30*60*1000-1;
+  time+=30*60*1000-5001;
   const switched=open('2010999999-another');
   assert.equal(switched.restore(),'ready');
   assert.equal(switched.payload().operation,'check');

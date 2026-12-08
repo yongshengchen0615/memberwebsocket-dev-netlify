@@ -41,7 +41,7 @@
       acknowledge(operation) {
         if (!current || operation === 'check' || (operation === 'begin' && !pendingBegin)) return;
         if (operation === 'touch' && (pendingBegin || read()?.key !== current.key)) return;
-        current = { key: current.key, activityAt: now() };
+        if (operation === 'touch') current = { key: current.key, activityAt: now() };
         pendingBegin = false;
         save(current);
       },

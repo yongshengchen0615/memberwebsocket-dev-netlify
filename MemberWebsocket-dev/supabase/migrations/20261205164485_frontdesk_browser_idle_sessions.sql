@@ -27,14 +27,17 @@ begin
   delete from platform_private.frontdesk_browser_idle_sessions
    where key_hash in (
     select key_hash from platform_private.frontdesk_browser_idle_sessions
-     where last_activity_at < checked_at-interval '1 day'
+     where key_hash<>p_key_hash and last_activity_at < checked_at-interval '1 day'
      order by last_activity_at limit 10 for update skip locked
    );
   insert into platform_private.frontdesk_browser_idle_sessions(key_hash,actor_hash,channel_id,last_activity_at)
     values (p_key_hash,caller_hash,p_channel,checked_at) on conflict do nothing;
-  return found;
+  if found then return true; end if;
+  -- A bootstrap can commit the marker before its business response is lost.
+  -- Accept only that still-active marker and do not extend its lifetime.
+  checked_at:=clock_timestamp();
  end if;
- if p_operation='check' then
+ if p_operation in ('begin','check') then
   return exists(select 1 from platform_private.frontdesk_browser_idle_sessions
    where key_hash=p_key_hash and actor_hash=caller_hash and channel_id=p_channel
     and ended_at is null and last_activity_at>checked_at-interval '30 minutes');

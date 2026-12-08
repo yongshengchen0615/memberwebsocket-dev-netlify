@@ -143,6 +143,9 @@ test('AC-FD-IDLE: server expiry is absolute at 30 minutes of inactivity, not pol
   assert.equal(await call('touch',other),false);
   await db.query("update platform_private.frontdesk_browser_idle_sessions set last_activity_at=clock_timestamp()-interval '29 minutes 57 seconds'");
   assert.equal(await call('check'),true);
+  assert.equal(await call('begin'),true,'same active identity can retry a lost bootstrap response');
+  assert.equal(await call('begin',other),false);
+  assert.equal(await call('begin',staff,'2010123456'),false);
   assert.ok((await db.query("select last_activity_at < clock_timestamp()-interval '29 minutes' unchanged from platform_private.frontdesk_browser_idle_sessions")).rows[0].unchanged);
   assert.equal(await call('touch'),true);
   assert.ok((await db.query("select last_activity_at > clock_timestamp()-interval '30 seconds' advanced from platform_private.frontdesk_browser_idle_sessions")).rows[0].advanced);

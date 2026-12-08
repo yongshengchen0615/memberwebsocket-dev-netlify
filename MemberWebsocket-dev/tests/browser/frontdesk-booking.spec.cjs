@@ -1723,3 +1723,82 @@ test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle 
  await expect(page.locator('#bookings')).toBeEmpty();
  await expect(page.getByRole('status').first()).toContainText('請重新登入');
 });
+
+for (const scenario of ['hide open rejection', 'reauthenticate after an uncertain write', 'retry the same write after reauth', 'discard a prior staff member’s uncertain write']) {
+ test('FRONTDESK_IDLE_RECOVERY — '+scenario,async({page})=>{
+  const clock=new Date('2026-12-08T05:00:00Z');
+  await page.clock.install({time:clock});
+  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+   'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-desk"};'}));
+  const same=scenario==='retry the same write after reauth';
+  const different=scenario.startsWith('discard');
+  const ids=[];
+  let bootstraps=0;
+  await page.route('https://fixture.supabase.co/**',async route=>{
+   const b=route.request().postDataJSON();let data;
+   if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+   else if(b.action==='frontdesk.bootstrap'){
+    bootstraps++;data={staff:{id:b.idToken==='verified-other'?'other-staff':'initial-staff',displayName:b.idToken==='verified-other'?'另一位櫃檯人員':'櫃檯人員',status:'approved',permissionMode:'review'}};
+   }else if(b.action==='frontdesk.sync.status')data={revision:'1'};
+   else if(b.action==='frontdesk.idle')data={active:true};
+   else if(b.action==='frontdesk.bookings')data={bookings:((!same&&!different&&ids.length)||ids.length>1)?[]:[{
+     id:'10000000-0000-4000-8000-000000000001',status:'pending',updatedAt:'2026-12-08T00:00:00Z',
+     name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};
+   else if(b.action==='frontdesk.booking.update'){
+    ids.push(b.requestId);if(ids.length===1)return route.abort('failed');data={booking:{status:b.status}};
+   }else throw Error('UNEXPECTED_ACTION '+b.action);
+   await route.fulfill({json:{ok:true,data}});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(base+'/frontdesk/?business=shop-a');
+  await expect(page.locator('#bookings')).toContainText('測試預約');
+  if(scenario==='hide open rejection'){
+   await page.getByRole('button',{name:'拒絕預約',exact:true}).click();
+   await expect(page.getByRole('dialog')).toContainText('原預約資料');
+  }else{
+   await page.getByRole('button',{name:'確認預約',exact:true}).click();
+   await expect(page.getByRole('button',{name:'重試相同操作'})).toBeVisible();
+  }
+  await page.clock.fastForward(30*60*1000+1000);
+  await expect(page.locator('#bookings')).toBeEmpty();
+  const login=page.getByRole('button',{name:'重新登入'});
+  await expect(login).toBeVisible();
+  if(scenario==='hide open rejection'){
+   await expect(page.locator('[data-frontdesk-rejection-dialog]')).toHaveCount(0);
+   expect(ids).toHaveLength(0);
+  }else{
+   // Mock the supported LIFF reauthentication handoff, without a live LINE account.
+   await page.evaluate(()=>{window.liff.openWindow=()=>{window.openedLogin=true;};});
+   await login.click();
+   await expect.poll(()=>page.evaluate(()=>window.openedLogin)).toBe(true);
+   expect(ids).toHaveLength(1);
+   // Emulate completion of the verified external LINE callback in the same
+   // document to exercise the in-memory request reconciliation. Real browser
+   // navigation drops the in-memory write and simply reloads the booking list.
+   await page.evaluate(switchStaff=>{
+    delete window.liff.openWindow;
+    if(switchStaff)window.liff.getIDToken=()=> 'verified-other';
+    window.liff.isInClient=()=>false;
+    const nonce='a'.repeat(32),url=new URL(location.href);
+    sessionStorage.setItem('frontdesk_line_reauth:shop-a',JSON.stringify({
+     nonce,pathname:url.pathname,business:'shop-a',liffId:'2010999999-desk',targetBusiness:null,createdAt:Date.now()
+    }));
+    url.searchParams.set('frontdesk_line_reauth',nonce);history.replaceState({},'',url);
+   },different);
+   await login.click();
+   await expect.poll(()=>bootstraps).toBeGreaterThan(1);
+   if(different)await expect(page.locator('#account')).toContainText('另一位櫃檯人員');
+   if(same||different){
+    await page.getByRole('button',{name:same?'重試相同操作':'確認預約',exact:true}).click();
+    await expect(page.locator('#status')).toContainText('預約已確認');
+    expect(ids).toHaveLength(2);
+    expect(ids[0]===ids[1]).toBe(same);
+   }else{
+    await expect(page.getByRole('button',{name:'重新整理'})).toBeEnabled();
+    await page.getByRole('button',{name:'重新整理'}).click();
+    await expect(page.locator('#status')).toContainText('已更新櫃檯人員資格');
+    expect(ids).toHaveLength(1);
+   }
+  }
+ });
+}
