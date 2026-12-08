@@ -70,15 +70,38 @@
       state.config.grantedFeatures?.[joinDestinations[saved.entry]] === false) return null;
     return saved;
   }
-  function returnAfterJoin(profile) {
-    if (profile?.profileComplete !== true || profile.membershipRequired !== false || profile.status !== 'active')
-      return false;
+  async function returnAfterJoin(profile) {
+    const isComplete = value => value?.profileComplete === true &&
+      value.membershipRequired === false && value.status === 'active';
+    if (!isComplete(profile)) return false;
     const saved=verifiedJoinReturn();
     if (!saved) return false;
-    const next = new URL('/'+saved.entry+'/', window.location.origin);
-    if (saved.business) next.searchParams.set('business',saved.business);
-    try { window.location.replace(next.href); } catch { return false; }
     state.joinReturn=null;
+    const config=state.config,idToken=state.idToken;
+    const original = new URL('/'+saved.entry+'/', window.location.origin);
+    if (saved.business) original.searchParams.set('business',saved.business);
+    let target=original;
+    if (saved.business && window.liff?.isInClient?.()) {
+      const feature=joinDestinations[saved.entry];
+      const context=window.BusinessContext,generation=context?.generation;
+      let id=null;
+      try { id=await context?.memberReturnLiff(config,feature); }
+      catch (_) { /* Fall back to the original first-party page automatically. */ }
+      if (state.config!==config||state.idToken!==idToken||
+          context?.slug!==saved.business||context?.generation!==generation||
+          !isComplete(state.profile)||config.grantedFeatures?.[feature]!==true) return false;
+      if (id) {
+        target = new URL('/'+encodeURIComponent(id)+'/', 'https://liff.line.me');
+        target.searchParams.set('business',saved.business);
+      }
+    }
+    // A same-window replacement doesn't rely on an SDK openWindow call
+    // (which can be a silent no-op) or another click after saving.
+    try { window.location.replace(target.href); }
+    catch (_) {
+      if (target===original) return false;
+      try { window.location.replace(original.href); } catch (_) { return false; }
+    }
     return true;
   }
 
@@ -126,7 +149,7 @@
         announceTourReady(state.profile);
         return;
       }
-      if (returnAfterJoin(state.profile)) return;
+      if (await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       await completeLoginProgress('會員資料已準備完成');
       showStartupView('member');
@@ -162,7 +185,7 @@
         if (!els.memberView.classList.contains('hidden')) setView('profileSetup');
         return;
       }
-      if (returnAfterJoin(profile)) return;
+      if (await returnAfterJoin(profile)) return;
       renderProfile(profile);
       setView('member');
     };
@@ -425,7 +448,7 @@
       }
       const result = await window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.profile.save', { birthday, phone, surname: String(document.getElementById('profileSurname').value || '').trim(), salutation: document.getElementById('profileSalutation').value, termsId: state.terms.id, termsVersion: state.terms.version, accepted: true, ...(state.phoneVerificationRequired ? { otpCode: String(els.profilePhoneCode.value || '').trim() } : {}) });
       state.profile = result.profile || {};
-      if (returnAfterJoin(state.profile)) return;
+      if (await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);
@@ -576,7 +599,7 @@
       });
       updateTerms(result.terms);
       state.profile = result.profile || state.profile;
-      if (returnAfterJoin(state.profile)) return;
+      if (await returnAfterJoin(state.profile)) return;
       renderProfile(state.profile);
       setView('member');
       announceTourReady(state.profile);
