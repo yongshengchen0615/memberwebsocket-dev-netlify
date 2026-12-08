@@ -2,7 +2,7 @@
  'use strict';
  const panels={membership:'members',points:'cards',events:'events',calendar:'calendar',booking:'booking'};
  const lineFeatures=['membership','points','events','calendar','booking'];
- let latest=null,grantSignature='',technicianScope='',technicianAllowed=false;
+ let latest=null,grantSignature='',technicianScope='',technicianAllowed=false,sharedTerms=null;
  // Keep each optional integration with the modules it actually consumes.
  // CSS/inert do not reset forms or overwrite the module's own disabled state.
  const integrations=[
@@ -136,6 +136,33 @@
  }
 
 
+ function syncSharedTerms(status,data){
+  const needed=data.features?.membership!==true
+    && ['points','events','calendar','booking'].some(key=>data.features?.[key]===true);
+  if(sharedTerms && (!needed || sharedTerms.business!==data.business?.slug)){
+   const {marker,button,panel,label}=sharedTerms;
+   marker.replaceWith(panel);button.remove();panel.hidden=false;panel.classList.add('hidden');
+   if(label)panel.setAttribute('aria-labelledby',label);else panel.removeAttribute('aria-labelledby');
+   sharedTerms=null;
+  }
+  if(!status||!needed||sharedTerms)return;
+  const panel=document.getElementById('memberTermsPanel');
+  if(!panel)return;
+  const marker=document.createComment('member-terms original location');
+  panel.before(marker);
+  const button=document.createElement('button');
+  button.type='button';button.id='sharedMemberTermsShortcut';button.className='button button-outline';button.textContent='設定會員加入條款';
+  button.setAttribute('aria-controls',panel.id);button.setAttribute('aria-expanded','false');
+  panel.classList.add('hidden');panel.hidden=true;
+  sharedTerms={marker,button,panel,label:panel.getAttribute('aria-labelledby'),business:data.business?.slug};
+  panel.setAttribute('aria-labelledby',button.id);
+  button.addEventListener('click',()=>{
+   panel.hidden=!panel.hidden;panel.classList.toggle('hidden',panel.hidden);
+   button.setAttribute('aria-expanded',String(!panel.hidden));
+   if(!panel.hidden)window.dispatchEvent(new CustomEvent('member-workspace-selected',{detail:{workspace:'terms'}}));
+  });
+  status.append(button,panel);
+ }
  function apply(data){
   const native=data.authorization==='platform-root';
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
@@ -167,12 +194,9 @@
     (native?'｜以總管理員身分編輯商家設定。 ':'｜審核已通過，已核准功能可立即使用。 ');
    const back=document.createElement('a');back.href=native?'/platform/':'/admin/';back.dataset.businessSwitch='true';back.textContent=native?'返回總管理端':'返回我的商家';back.className='button button-outline';
    status.append(text,back);document.querySelector('#adminView')?.prepend(status);
-   if(!native&&!data.features.membership&&['points','events','calendar','booking'].some(key=>data.features[key])){
-    const terms=document.getElementById('memberTermsPanel');
-    if(terms){const button=document.createElement('button');button.type='button';button.className='button button-outline';button.textContent='設定會員加入條款';button.onclick=()=>{terms.hidden=false;terms.classList.toggle('hidden');window.dispatchEvent(new CustomEvent('member-workspace-selected',{detail:{workspace:'terms'}}));};status.append(button,terms);}
-   }
   }
   const status=document.getElementById('businessWorkspaceStatus');
+  syncSharedTerms(status,data);
   if(status){
    let frontdesk=status.querySelector('[data-frontdesk-settings-entry]');
    if((!native||window.NativeMerchantWorkbench) && data.features?.booking===true && data.features?.frontdesk===true && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(data.business?.slug||'')){

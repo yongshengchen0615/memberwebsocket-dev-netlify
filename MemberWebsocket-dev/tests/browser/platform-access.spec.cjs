@@ -1479,7 +1479,7 @@ test('native admin uses actual scoped tier and terms transactions without export
   await h.db.exec(read('20261129130000_monthly_tier_privilege_visibility.sql').split('$monthly$;')[0]+'$monthly$;');
   await h.db.exec(read('20261130062000_tier_min_online_booking_days.sql').split('$tier_min$;')[0]+'$tier_min$;');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164240_root_native_admin_workspace.sql']) await h.db.exec(read(file));
+    '20261205164240_root_native_admin_workspace.sql','20261205164445_root_native_shared_member_terms.sql']) await h.db.exec(read(file));
   const schema='business_'+first.id.replaceAll('-','');
   const before=(await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count;
   const target={business:first.slug,surface:'admin'};
@@ -1517,13 +1517,28 @@ test('native admin uses actual scoped tier and terms transactions without export
   expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
   expect((await call('admin.terms.list')).status).toBe(403);
+  // Booking uses the same membership terms even without the membership-card
+  // module. Do not make a root join the merchant or enable the membership card.
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','true') where id=$1",[first.id]);
+  const bookingOnly=await call('admin.terms.list');
+  expect(bookingOnly.status).toBe(200);
+  expect(bookingOnly.body.data.terms.find(item=>item.id===row.id)).toMatchObject({status:'active'});
+  const sharedDraft={...draft,requestId:crypto.randomUUID(),version:'booking-only-v2',title:'預約共用條款'};
+  const shared=await call('admin.terms.draft.save',sharedDraft);
+  expect(shared.status).toBe(200);
+  const sharedRow=(await call('admin.terms.list')).body.data.terms.find(item=>item.id===shared.body.data.id);
+  expect(sharedRow).toMatchObject({title:sharedDraft.title,status:'draft'});
+  expect((await call('admin.terms.activate',{id:sharedRow.id,expectedUpdatedAt:sharedRow.updated_at,requestId:crypto.randomUUID()})).status).toBe(200);
+  expect((await call('admin.member-tiers.save',{tierSettings})).status).toBe(403);
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[first.id])).rows[0].features).toMatchObject({booking:true,membership:false});
+  expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('admin.bootstrap')).status).toBe(403);
  }finally{await h.db.close();}
 });
 
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
- const calls=[];let term,pointCard,revoked=false;
+ const calls=[];let term,pointCard,revoked=false,membership=true;
  const demoTicket={ticketTemplateId:'TEMPLATE-DEMO',title:'原生兌換優惠券',ticketType:'coupon',status:'active'};
  const shop='original-admin-fixture';
  await page.setViewportSize({width:390,height:860});
@@ -1549,14 +1564,14 @@ test('native admin mounts the original workbench and saves terms with no merchan
   const respond=(status,body)=>r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json:body});
   const ok=data=>respond(200,{ok:true,data});
   if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
-  if(b.action==='platform.business.public')return ok({business:shop,name:'原生工作台測試商家',features:{membership:true,points:true,events:true,calendar:true}});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'原生工作台測試商家',features:{membership,points:true,events:true,calendar:true}});
   if(!b.workbenchSession)return respond(403,{ok:false,error:{code:'BUSINESS_FORBIDDEN'}});
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(revoked)return respond(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED',message:'僅總管理員可管理商家。'}});
   if(b.action==='admin.bootstrap')return ok({
    authorization:'platform-root',business:{slug:shop,name:'原生工作台測試商家'},profile:{displayName:'原生工作台測試商家'},role:'總管理員',
-   features:{membership:true,points:true,events:true,calendar:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
+   features:{membership,points:true,events:true,calendar:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
    memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
   });
   if(b.action==='admin.event-tickets.list')return ok({eventTickets:readMock('eventTickets')});
@@ -1583,7 +1598,8 @@ test('native admin mounts the original workbench and saves terms with no merchan
   if(b.action==='admin.terms.draft.save'){
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    const version=new Date().toISOString();
-   if(term)expect(b.expectedUpdatedAt).toBe(term.updated_at);
+   if(b.id)expect(b.expectedUpdatedAt).toBe(term.updated_at);
+   else expect(b.expectedUpdatedAt).toBeNull();
    term={id:'fd42683e-60d1-4ccc-af72-675a97a88b53',version:b.version,title:b.title,summary:b.summary,body:b.body,
     required:b.required,effective_at:b.effectiveAt,reconsent_existing:b.reconsentExisting,updated_at:version,status:'draft',scope:'production'};
    return ok({id:term.id});
@@ -1664,6 +1680,23 @@ test('native admin mounts the original workbench and saves terms with no merchan
   {action:'admin.fixed-tickets.save',endpoint:'/functions/v1/platform-api'},
   {action:'admin.calendar-items.save',endpoint:'/functions/v1/platform-api'},
  ]);
+ // With the membership card closed, points still uses the same terms.
+ membership=false;
+ await page.reload();
+ await expect(page.locator('#membersTab')).toBeHidden();
+ const sharedTerms=page.getByRole('button',{name:'設定會員加入條款',exact:true});
+ await sharedTerms.click();
+ await expect(page.locator('#termsVersionList')).toContainText('原生條款測試');
+ await page.locator('#termsNewDraft').click();
+ await page.locator('#termsVersion').fill('points-v2');
+ await page.locator('#termsTitle').fill('集點卡共用條款');
+ await page.locator('#termsBody').fill('未開通會員卡，不影響已開通功能共用條款。');
+ await page.locator('#termsEffectiveAt').fill('2026-11-01T09:00');
+ await page.locator('#termsSave').click();
+ await expect.poll(()=>term?.title).toBe('集點卡共用條款');
+ await page.reload();
+ await sharedTerms.click();
+ await expect(page.locator('#termsVersionList')).toContainText('集點卡共用條款');
  revoked=true;
  await page.waitForTimeout(1000);
  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -1833,16 +1866,19 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
     requiresLocation:false,redemptionLocations:[],validityMode:'both',validityDays:10,quota:5};
   const request={eventTicket,calendarEnabled:true,requestId:crypto.randomUUID()};
   const {eventTicket:ticket}=await check('admin.event-tickets.save',request);
-  expect(ticket).toMatchObject({title:common.title,validityDays:10,usedCount:0,claimedCount:0,minBookingAmount:500});
+  expect(ticket).toMatchObject({title:common.title,validityDays:10,usedCount:0,claimedCount:0,minBookingAmount:500,visibilityPolicy:'higher_preview'});
   expect((await check('admin.event-tickets.save',request)).eventTicket.eventTicketId).toBe(ticket.eventTicketId);
   const listing=await check('admin.calendar-items.list');
   expect(listing.calendarItems).toHaveLength(1);
   const mirror=listing.calendarItems[0];
   expect(mirror.linkUrl).toContain('source=event-ticket-calendar&eventTicketId='+ticket.eventTicketId);
   expect((await call('admin.calendar-items.delete',{calendarItemId:mirror.calendarItemId,expectedUpdatedAt:mirror.updatedAt})).status).toBe(409);
-  const {calendarItem:manual}=await check('admin.calendar-items.save',{calendarItem:{...common,itemType:'event',
+  const {calendarItem:manual}=await check('admin.calendar-items.save',{calendarItem:{...common,itemType:'event',visibilityPolicy:'eligible_only',
     title:'原生會員活動',linkLabel:'詳情',linkUrl:'https://example.test/events'},requestId:crypto.randomUUID()});
   expect(manual).toMatchObject({title:'原生會員活動',minBookingPartySize:2,maxBookingPartySize:2,linkLabel:'詳情'});
+  expect(manual.visibilityPolicy).toBe('eligible_only');
+  expect((await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===ticket.eventTicketId).visibilityPolicy)
+    .toBe('higher_preview');
   expect((await call('admin.event-tickets.list',{business:other.slug})).status).toBe(401);
   expect((await call('admin.event-tickets.list',{surface:'frontdesk'})).status).toBe(403);
   const update={eventTicket:{...eventTicket,eventTicketId:ticket.eventTicketId,title:'原生工作台新標題'},
