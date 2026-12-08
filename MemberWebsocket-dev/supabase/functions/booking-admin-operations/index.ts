@@ -1,3 +1,4 @@
+import { bookingAdminDatabaseError } from "../_shared/booking-admin-database-error.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
 import { businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { bookingTicketUsageError } from "../_shared/booking-ticket-usage.ts";
@@ -60,6 +61,8 @@ function mapDatabaseError(error: unknown): ApiError {
   const bookingError = bookingTicketUsageError(error, (status, code, message) => new ApiError(status, code, message));
   if (bookingError) return bookingError as ApiError;
   const raw = error as { message?: string; details?: string; code?: string };
+  const known = bookingAdminDatabaseError(raw);
+  if (known) return new ApiError(known.status, known.code, known.message);
   const message = `${raw?.message || ""} ${raw?.details || ""}`;
   const rules: Array<[string, number, string, string]> = [
     ["CORRECTION_CONTEXT_REQUIRED",409,"CORRECTION_CONTEXT_REQUIRED","原訂單的獎勵技師紀錄無法唯一確認，不能安全補正，請先核對歷史資料。"],
@@ -521,6 +524,18 @@ async function completeBooking(supabase: SupabaseClient, identity: Identity, bod
   const adminNote = asText(body.adminNote, 500);
   if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
     throw new ApiError(400, "INVALID_INPUT", "缺少預約版本，請重新整理。");
+  }
+
+  if (body.confirmDisabledMember != null && typeof body.confirmDisabledMember !== "boolean") {
+    throw new ApiError(400, "INVALID_INPUT", "停用會員的結算確認資料不正確。");
+  }
+  if (body.confirmDisabledMember === true) {
+    const { data, error } = await supabase.rpc("admin_confirm_disabled_booking_completion", {
+      p_booking_id: bookingId, p_expected_updated_at: expectedUpdatedAt,
+      p_actor: identity.lineUserId, p_admin_note: adminNote,
+    });
+    if (error) throw mapDatabaseError(error);
+    return { booking: await hydrateBooking(supabase, bookingId), settlement: data?.settlement, receiptId: data?.receiptId || "" };
   }
 
   // Receipt snapshots are optional evidence. If one is waiting for review, completing

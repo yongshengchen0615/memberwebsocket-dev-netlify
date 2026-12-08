@@ -1790,7 +1790,7 @@
     const finishPending = window.AdminBookingUX?.begin?.();
     const message = els.bookingAdminCrudModalBody.querySelector('[data-modal-message]');
     try {
-      await fn();
+      if (await fn() === false) return;
       state.selected.clear();
       // Keep the modal open until the authoritative catalog is refreshed.
       // Otherwise a user can immediately trigger another batch action while
@@ -3044,22 +3044,52 @@
         ${caution}
         ${differenceNote}
         ${reserveNote}
+        <div data-disabled-member-settlement class="form-message hidden" role="alert">
+          <strong>此用戶已停用，確定要結算嗎？</strong>
+          <p>完成後不發點、不累積會員時數，也不核銷待使用優惠。會員仍維持停用。</p>
+        </div>
         <div data-modal-message class="form-message hidden"></div>
         <div class="booking-admin-modal-actions">
           <button data-cancel class="button button-outline" type="button">返回</button>
+          <button data-confirm-disabled-member class="button button-dark hidden" type="button">確定結算（不發會員獎勵）</button>
           <button class="button button-dark" type="submit" ${preview.hasParticipantDetails ? '' : 'disabled'}>確認完成並結算</button>
         </div>
       </form>`;
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
+    const submit = form.querySelector('[type="submit"]');
+    const confirmDisabled = form.querySelector('[data-confirm-disabled-member]');
+    const warning = form.querySelector('[data-disabled-member-settlement]');
+    const generation = window.BusinessContext?.generation;
+    const complete = (options = {}) => {
+      if (generation !== window.BusinessContext?.generation) {
+        throw clientError('BUSINESS_FORBIDDEN', '商家已切換，請重新讀取預約。');
+      }
+      return operationsRequest('admin.booking.status.complete', {
+        bookingId: booking.bookingId, expectedUpdatedAt: booking.updatedAt, adminNote, ...options,
+      }, true);
+    };
+    confirmDisabled.addEventListener('click', async () => {
+      if (confirmDisabled.disabled) return;
+      confirmDisabled.disabled = true;
+      await runModalAction(() => complete({ confirmDisabledMember: true }));
+    });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!preview.hasParticipantDetails) return;
-      await runModalAction(async () => operationsRequest('admin.booking.status.complete', {
-        bookingId: booking.bookingId,
-        expectedUpdatedAt: booking.updatedAt,
-        adminNote,
-      }, true));
+      if (submit.disabled) return;
+      await runModalAction(async () => {
+        try { await complete(); }
+        catch (error) {
+          if (error?.code !== 'BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED') throw error;
+          submit.disabled = true;
+          submit.classList.add('hidden');
+          warning.classList.remove('hidden');
+          confirmDisabled.classList.remove('hidden');
+          confirmDisabled.focus();
+          return false;
+        }
+      });
     });
     showModal();
   }
