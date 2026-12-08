@@ -167,7 +167,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   });
   await opener.click();
   const availability=page.locator('#bookingAdminTechnicianAvailability');
-  await availability.locator('summary').click();
+  const availabilityToggle=availability.getByText('上班時段與休假',{exact:true});
+  await availabilityToggle.click();
+  await expect(availability.locator('[data-discard-vacations]')).toBeHidden();
   await expect(availability.getByLabel('上班開始')).toHaveValue('09:00');
   await availability.getByLabel('上班開始').fill('19:00');
   await availability.getByLabel('上班結束').fill('02:00');
@@ -266,7 +268,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(page.getByText(/儲存班表。不用綁 LINE，即可開放會員預約。/)).toBeVisible();
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
   await manualEdit.click();
-  await expect(availability.locator('summary')).toBeVisible();
+  await expect(availabilityToggle).toBeVisible();
   await name.fill('手動技師已改名');
   await save.click();
   await expect(editor).toBeHidden();
