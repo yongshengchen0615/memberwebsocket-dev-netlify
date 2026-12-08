@@ -59,10 +59,17 @@
           (top.has(key) && nested?.has(key) && top.get(key) !== nested.get(key))) return null;
       }
       const entry = top.get('joinFrom') ?? nested?.get('joinFrom');
+      if (entry == null) return undefined; // No hint, distinct from an invalid hint.
       const business = top.get('business') ?? nested?.get('business') ?? '';
       return Object.hasOwn(joinDestinations, entry) && (!business || /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business))
         ? {entry,business} : null;
     } catch { return null; }
+  }
+  function resolveJoinReturn(before, after) {
+    // An invalid or conflicting explicit hint cannot fall back to tab storage.
+    if (before === null || after === null || (before && after &&
+      (before.entry !== after.entry || before.business !== after.business))) return null;
+    return after || before;
   }
   function verifiedJoinReturn() {
     const saved=state.joinReturn;
@@ -95,6 +102,7 @@
         target.searchParams.set('business',saved.business);
       }
     }
+    window.BusinessContext?.clearMemberJoin?.(saved.business);
     // A same-window replacement doesn't rely on an SDK openWindow call
     // (which can be a silent no-op) or another click after saving.
     try { window.location.replace(target.href); }
@@ -105,8 +113,18 @@
     return true;
   }
 
+  function persistJoinReturn() {
+    const returning = verifiedJoinReturn();
+    if (!returning) return;
+    const current = new URL(window.location.href);
+    if (current.searchParams.has('joinFrom')) return;
+    current.searchParams.set('joinFrom',returning.entry);
+    if (returning.business) current.searchParams.set('business',returning.business);
+    try { window.history.replaceState(window.history.state,'',current.pathname+current.search+current.hash); } catch (_) {}
+  }
+
   async function boot() {
-    state.joinReturn = captureJoinReturn();
+    const beforeLine = captureJoinReturn();
     startupMark('start');
     setView('loading');
     try {
@@ -115,15 +133,9 @@
       startupMark('config-ready');
       startLoginProgress('正在驗證 LINE 身分…', 48);
       state.idToken = await window.MemberSystem.signIn(state.config, 'member', { deferPresence: true });
-      const returning = verifiedJoinReturn();
-      if (returning) {
-        const current = new URL(window.location.href);
-        if (!current.searchParams.has('joinFrom')) {
-          current.searchParams.set('joinFrom',returning.entry);
-          if (returning.business) current.searchParams.set('business',returning.business);
-          try { window.history.replaceState(window.history.state,'',current.pathname+current.search+current.hash); } catch (_) {}
-        }
-      }
+      // LINE may restore additional query parameters only after LIFF init.
+      state.joinReturn = resolveJoinReturn(beforeLine, captureJoinReturn());
+      persistJoinReturn();
       startLoginProgress('正在同步會員資料…', 92);
       startupMark('bootstrap-start');
       const membership = window.MemberSystem.request(state.config, 'member', state.idToken, 'user.member.bootstrap', { view: 'first-screen' });
@@ -135,6 +147,13 @@
       const result = await membership;
       startupMark('bootstrap-ready');
       state.profile = result.profile || {};
+      // No URL hint survived. Restore this tab's recent click only for an
+      // authenticated applicant, not a normal visit by an existing member.
+      // null means an explicit hint was invalid, so do not use the backup.
+      if (state.joinReturn === undefined && state.profile.membershipRequired === true) {
+        state.joinReturn = window.BusinessContext?.readMemberJoin?.(state.config);
+        persistJoinReturn();
+      }
       state.phoneVerificationRequired = result.phoneVerificationRequired === true;
       renderPhoneVerificationControls();
       updateTerms(result.terms);
