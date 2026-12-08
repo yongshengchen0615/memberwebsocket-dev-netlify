@@ -442,12 +442,17 @@ test('downward user scrolling rebounds only when an applicable unfinished field 
   await page.mouse.wheel(0,310);
   await expect(notice).toHaveText('請選擇性別');
   expect(await notice.evaluate(n=>n.getBoundingClientRect().top>=n.parentElement.getBoundingClientRect().top)).toBe(true);
+  const afterGenderReturn=await body.evaluate(e=>e.scrollTop);
   await page.mouse.wheel(0,310);
+  // The notice already exists. Wait for the second wheel to actually finish;
+  // otherwise its deferred compositor scroll can land after our next setup.
+  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBe(afterGenderReturn+310);
   await expect(notice).toHaveText('請選擇性別');
   await body.getByLabel('性別').selectOption('female');
   await expect(notice).toHaveCount(0);
   await body.evaluate(e=>{e.scrollTop=92;});
-  await page.waitForTimeout(275); // a separate wheel gesture, rather than inertia from the first
+  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBe(92);
+  await page.waitForTimeout(275); // start a separate wheel gesture after the settled scroll
   await page.mouse.wheel(0,280);
   await expect(notice).toHaveText('請選擇服務項目');
   await page.getByRole('button',{name:'增加'}).click();
