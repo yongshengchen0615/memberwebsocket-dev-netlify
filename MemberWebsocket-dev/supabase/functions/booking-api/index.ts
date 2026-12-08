@@ -1,3 +1,5 @@
+import { formatBookingPhone } from "../_shared/booking-contact-phone.ts";
+import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
 import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
@@ -1344,9 +1346,9 @@ async function adminDayBookingCopy(supabase: SupabaseClient, rawDate: unknown): 
   }
   const next = date === "9999-12-31" ? "10000-01-01" : addDays(date, 1);
   const columns = "id,booking_date,start_at,end_at,status,party_size,member_id,service_recipient_member_id,request_id," +
-    "contact_surname,contact_salutation,cancellation_requested_at,cancellation_reviewed_at," +
-    "members!bookings_member_id_fkey(display_name),booking_technicians(name)," +
-    "booking_items(service_title,quantity),booking_participants(booking_technicians(name))";
+    "contact_source,contact_surname,contact_salutation,contact_phone,cancellation_requested_at,cancellation_reviewed_at," +
+    "members!bookings_member_id_fkey(display_name,surname,salutation,phone),recipient:members!bookings_service_recipient_member_id_fkey(salutation),booking_technicians(name)," +
+    "booking_items(service_title,quantity),booking_participants(position,gender,booking_technicians(name),booking_participant_items(service_title,quantity))";
   const rows = await readCompleteBookingDay(async (from: number, to: number) => {
     const result = await supabase.from("bookings").select(columns, { count: "exact" })
       .in("status", ["pending", "confirmed", "completed"])
@@ -1357,23 +1359,40 @@ async function adminDayBookingCopy(supabase: SupabaseClient, rawDate: unknown): 
   }, () => new ApiError(409, "BOOKING_DAY_COPY_INCOMPLETE", "無法確認當日預約已完整載入，請重新讀取再複製。"));
   const replacements = await verifiedFrontdeskReplacements(supabase, rows);
   const nameText = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+  const serviceLabels = (items: any[]) => (items || []).map((item: any) => {
+    const service = nameText(item?.service_title, 120);
+    return service && item.quantity > 1 ? service + " × " + Number(item.quantity) : service;
+  }).filter(Boolean);
   const bookings = rows.map(row => {
-    const surname = nameText(row.contact_surname, 80);
-    const title = row.contact_salutation === "mr" ? "先生" : row.contact_salutation === "ms" ? "小姐" : "";
+    const replacement = replacements.has(String(row.id));
+    const fromMember = (row.contact_source || "member") === "member";
+    const { firstParticipantGender } = adminBookingPersonGender(row);
+    const bookingPersonSalutation = nameText(row.contact_salutation, 10).toLowerCase()
+      || (fromMember ? nameText(row.members?.salutation, 10).toLowerCase() : "");
+    const gender = bookingPersonSalutation === "mr" ? "male" : bookingPersonSalutation === "ms" ? "female" : "";
+    const surname = nameText(row.contact_surname, 80) || (fromMember ? nameText(row.members?.surname, 80) : "");
+    const title = bookingPersonSalutation === "mr" ? "先生" : bookingPersonSalutation === "ms" ? "小姐" : "";
     const names = (row.booking_participants || []).map((member: any) => nameText(member?.booking_technicians?.name, 80)).filter(Boolean);
     const fallback = nameText(row.booking_technicians?.name, 80);
     const contact = surname ? surname + title : nameText(row.members?.display_name, 100);
+    const phone = replacement ? "" : formatBookingPhone(nameText(row.contact_phone, 30)
+      || (fromMember ? nameText(row.members?.phone, 30) : ""));
     return {
       startAt: localTimestamp(row.start_at).replace("T", " ").slice(0, 16),
       endAt: localTimestamp(row.end_at).replace("T", " ").slice(0, 16),
-      name: replacements.has(String(row.id)) ? "櫃檯人員預約" : contact || (!row.member_id ? "電話預約" : "會員"),
+      name: replacement ? "櫃檯人員預約" : contact || (!row.member_id ? "電話預約" : "會員"),
+      phone,
+      gender: replacement ? "" : gender,
       status: row.cancellation_requested_at && !row.cancellation_reviewed_at && row.status !== "completed" ? "cancellation_requested" : row.status,
       partySize: Math.max(1, Number(row.party_size || 1)),
       technicianNames: [...new Set(names.length ? names : fallback ? [fallback] : [])],
-      services: (row.booking_items || []).map((item: any) => {
-        const service = nameText(item?.service_title, 120);
-        return service && item.quantity > 1 ? service + " × " + Number(item.quantity) : service;
-      }).filter(Boolean),
+      services: serviceLabels(row.booking_items),
+      participants: (row.booking_participants || []).map((person: any) => ({
+        position: Number(person.position),
+        gender: nameText(person.gender, 12) || (Number(person.position) === 1 ? firstParticipantGender : ""),
+        services: serviceLabels(person.booking_participant_items),
+        technicianName: nameText(person.booking_technicians?.name, 80),
+      })),
     };
   });
   return { date, bookings };

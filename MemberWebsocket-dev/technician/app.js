@@ -493,15 +493,23 @@
       if (!row || !Object.hasOwn(dayLabels,row.status) || typeof row.bookingName !== 'string' ||
           !Array.isArray(row.assignments) || !row.assignments.length)
         throw asError('當日預約資料不完整，請重試。');
-      return {
-        heading: '【'+dayLabels[row.status]+'】'+(agendaLine(row.bookingName) || '會員'),
-        details: row.assignments.map(a => {
-          if (!a || !time(a.startAt) || !time(a.endAt) || !Array.isArray(a.items) || a.items.some(x=>typeof x!=='string'))
-            throw asError('當日預約資料不完整，請重試。');
-          const items = a.items.map(agendaLine).filter(Boolean).join('、');
-          return displayBookingTime(a.startAt)+' 至 '+displayBookingTime(a.endAt)+(items?'｜'+items:'');
-        }),
-      };
+      const name = agendaLine(row.bookingName) || '會員';
+      const details = [];
+      const clipboard = [];
+      for (const a of row.assignments) {
+        if (!a || !time(a.startAt) || !time(a.endAt) || !Array.isArray(a.items) || a.items.some(x=>typeof x!=='string'))
+          throw asError('當日預約資料不完整，請重試。');
+        const items = a.items.map(agendaLine).filter(Boolean).join('、');
+        details.push(displayBookingTime(a.startAt)+' 至 '+displayBookingTime(a.endAt)+(items?'｜'+items:''));
+        const date = a.startAt.slice(0,10);
+        const endDate = a.endAt.slice(0,10);
+        clipboard.push([
+          '日期：'+date, '時間：'+a.startAt.slice(11,16), '預約人：'+name,
+          '狀態：'+dayLabels[row.status], '預約項目：'+(items || '未記錄'),
+          ...(endDate !== date ? ['結束時間：'+endDate+' '+a.endAt.slice(11,16)] : []),
+        ].join('\n'));
+      }
+      return {heading:'【'+dayLabels[row.status]+'】'+name,details,clipboard};
     });
   }
 
@@ -533,7 +541,7 @@
       dayList.replaceChildren(list);
       dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
       if (rows.length) {
-        dayText = day+' 當日預約（台灣時間）\n\n'+rows.map(row=>[row.heading,...row.details].join('\n')).join('\n\n');
+        dayText = rows.flatMap(row=>row.clipboard).join('\n\n');
         dayCopy.hidden = false;
       }
     } catch (error) {
