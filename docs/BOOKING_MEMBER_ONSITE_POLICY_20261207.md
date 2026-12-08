@@ -22,3 +22,14 @@
   that relies on the new setting. Use synthetic tenant fixtures only.
 
 - The native total-admin workbench shares the setting without expanding tenant or write permissions. Apply the separate 20261205164460 migration after the roster member rule. Shop-clock legacy ordinary reservations keep their pre-existing capacity path; the explicit onsite option and roster writes use the new policy.
+
+- **AC-ONSITE-RETRY:** If a group create or group edit already committed but
+  its response was lost, closing the onsite option cannot turn the exact
+  retry into a definitive failure. If the new policy rejects the request,
+  the Edge route checks the verified member's committed request in the
+  current merchant schema (and the original booking ID for an edit), and
+  returns the existing booking without repeating side effects. No match
+  preserves the policy rejection; an unavailable reconciliation remains
+  uncertain. Ordinary successful writes add no extra database query.
+  The compatibility single-booking route uses the same committed-request
+  lookup with its additional single-party and member-contact restrictions.

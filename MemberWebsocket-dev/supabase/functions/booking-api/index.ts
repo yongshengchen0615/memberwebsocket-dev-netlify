@@ -1,6 +1,6 @@
 import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
-import { memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
+import { findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -1608,6 +1608,26 @@ async function bookingRisk(supabase: SupabaseClient, identity: Identity, action:
   return result.data || {restricted:false};
 }
 
+async function recoverLegacyMemberOnsiteWrite(s: SupabaseClient, member: any, body: Json, updating: boolean) {
+  const requestId=asText(body.requestId,100);
+  if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) return null;
+  const bookingId=updating ? requireUuid(body.bookingId,"預約") : "";
+  let booking: Json;
+  try {
+    const committed=await findCommittedMemberOnsiteWrite(s,member.id,requestId,bookingId,true);
+    if (!committed) return null;
+    [booking]=await hydrateBookings(s,[committed]);
+  } catch {
+    throw new ApiError(503,"API_RESPONSE_UNCERTAIN","目前無法確認預約送出結果，請稍後以相同內容確認。");
+  }
+  const reminder=normalizeMemberReminder(body);
+  if (booking.bookingDate!==requireDate(body.bookingDate) || booking.startTime!==normalizeTime(body.startTime)
+      || booking.reminderEnabled!==reminder.enabled || booking.reminderTime!==reminder.time.slice(0,5)) {
+    throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
+  }
+  return {booking};
+}
+
 async function route(supabase: SupabaseClient, identity: Identity, clientType: ClientType, action: string, body: Json): Promise<Json> {
   if (clientType === "member") {
     const member = await requireJoinedMember(supabase, identity);
@@ -1636,8 +1656,17 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
       return data;
     }
     if (action === "user.booking.slots") return await generateSlots(supabase, body, member);
-    if (action === "user.booking.create") return await userCreate(supabase, identity, member, body);
-    if (action === "user.booking.update") return await userUpdate(supabase, identity, member, body);
+    if (action === "user.booking.create" || action === "user.booking.update") {
+      const updating=action === "user.booking.update";
+      try {
+        return await (updating ? userUpdate(supabase,identity,member,body) : userCreate(supabase,identity,member,body));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code!=="BOOKING_ONSITE_UNAVAILABLE") throw error;
+        const committed=await recoverLegacyMemberOnsiteWrite(supabase,member,body,updating);
+        if (committed) return committed;
+        throw error;
+      }
+    }
     if (action === "user.booking.cancel") return await userCancel(supabase, identity, member, body);
     throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的會員預約操作。");
   }

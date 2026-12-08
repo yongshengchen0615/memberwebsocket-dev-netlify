@@ -4,7 +4,7 @@ import { readBookingRosterSlots } from '../_shared/booking-roster-slots.ts';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
-import { bookingTechnicianViolation, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
+import { bookingTechnicianViolation, findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
@@ -584,6 +584,32 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   await audit(s,i,"admin",id?"BOOKING_TECHNICIAN_UPDATED":"BOOKING_TECHNICIAN_CREATED","booking_technician",saved.id,{name,isActive,sortOrder,gender:saved.gender,allowedServiceIds:saved.allowed_service_ids}); return {technician:techClient(saved)};
 }
 
+// Reconcile only when the new policy would otherwise give an uncertain retry
+// a definitive rejection. Never replay benefits, reminders, audit, or notices
+// to obtain the result of a request that already committed.
+async function recoverCommittedMemberOnsiteWrite(s: SupabaseClient, m: any, body: Json, updating: boolean) {
+  const requestId=asText(body.requestId,100);
+  if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) return null;
+  const bookingId=updating ? uuid(body.bookingId,"預約") : "";
+  let booking: Awaited<ReturnType<typeof fullBooking>>;
+  try {
+    const committed=await findCommittedMemberOnsiteWrite(s,m.id,requestId,bookingId);
+    if (!committed) return null;
+    booking=await fullBooking(s,committed.id);
+  } catch {
+    throw new ApiError(503,"API_RESPONSE_UNCERTAIN","目前無法確認預約送出結果，請稍後以相同內容確認。");
+  }
+  if (booking.memberId!==m.id || booking.requestId!==requestId
+      || ("isDelegatedBooking" in booking && booking.isDelegatedBooking)) return null;
+  const reminder=reminderInput(body);
+  if (booking.bookingDate!==dateValue(body.bookingDate) || booking.startTime!==timeValue(body.startTime)
+      || booking.reminderEnabled!==reminder.p_reminder_enabled
+      || String(booking.reminderTime).slice(0,5)!==reminder.p_reminder_time.slice(0,5)) {
+    throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
+  }
+  return {booking};
+}
+
 async function route(s: SupabaseClient, i: Identity, clientType: ClientType, action: string, body: Json) {
   if (clientType === "member") {
     const m=await member(s,i);
@@ -591,8 +617,17 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
       return body.view === "day-history" ? memberDayHistory(s,m,body) : memberBootstrap(s,m,body);
     }
     if (action==="user.booking.group.slots") return slots(s,m,body);
-    if (action==="user.booking.group.create") return createBooking(s,i,m,body);
-    if (action==="user.booking.group.update") return updateBooking(s,i,m,body);
+    if (action==="user.booking.group.create" || action==="user.booking.group.update") {
+      const updating=action==="user.booking.group.update";
+      try {
+        return await (updating ? updateBooking(s,i,m,body) : createBooking(s,i,m,body));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code!=="BOOKING_ONSITE_UNAVAILABLE") throw error;
+        const committed=await recoverCommittedMemberOnsiteWrite(s,m,body,updating);
+        if (committed) return committed;
+        throw error;
+      }
+    }
     throw new ApiError(404,"ACTION_NOT_FOUND","不支援的多人預約操作。");
   }
   await admin(s,i);

@@ -45,3 +45,15 @@ export function memberOnsiteViolation(participant, services, allowance) {
     message: '此預約無法使用現場安排，請選擇可服務的技師；若沒有可選技師，這次無法預約。',
   };
 }
+
+// Only recovery uses this indexed lookup. Use the tenant-scoped client and
+// member established by the route, never member identity from the request.
+export async function findCommittedMemberOnsiteWrite(s, memberId, requestId, bookingId, legacySingle = false) {
+  let query=s.from('bookings').select(legacySingle ? '*' : 'id')
+    .eq('request_id',requestId).eq('member_id',memberId).is('service_recipient_member_id',null);
+  if (bookingId) query=query.eq('id',bookingId);
+  if (legacySingle) query=query.eq('party_size',1).eq('contact_source','member');
+  const result=await query.maybeSingle();
+  if (result.error) throw result.error;
+  return result.data;
+}
