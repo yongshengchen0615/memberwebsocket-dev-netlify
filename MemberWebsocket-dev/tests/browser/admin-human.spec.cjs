@@ -421,6 +421,26 @@ test('CALENDAR_SCOPE_DATE_CREATE — three exclusive admin calendar views with d
   expect(calls(info.fixture,'admin.calendar-items.batch')).toHaveLength(0);
 });
 
+test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service out of its catalogue', async ({page:p},info) => {
+  await p.setViewportSize({width:375,height:812});
+  info.fixture.services.push({serviceId:'service-3',title:'QA Foot service',serviceType:'Foot',
+    durationMinutes:25,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form = p.locator('[data-phone-booking-form]');
+  const body = form.locator('.booking-phone-service-group[aria-label="Body服務"]');
+  const foot = form.locator('.booking-phone-service-group[aria-label="Foot服務"]');
+  await body.getByRole('button',{name:'增加 QA service',exact:true}).click();
+  await foot.getByRole('button',{name:'增加 QA Foot service',exact:true}).click();
+  await expect(foot).toBeHidden();
+  await expect(form.locator('.booking-phone-selected-item strong')).toHaveText(['QA service','QA Foot service']);
+  await expect(body.getByRole('button',{name:'增加 QA second service',exact:true})).toBeVisible();
+  await form.getByRole('button',{name:'移除 QA Foot service',exact:true}).click();
+  await expect(foot.getByRole('button',{name:'增加 QA Foot service',exact:true})).toBeVisible();
+  await expect(form.locator('.booking-phone-selected-item strong')).toHaveText(['QA service']);
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
 test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then rebook',async({page:p},info)=>{
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   info.fixture.bookings.push({
@@ -446,10 +466,21 @@ test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then
   const previewCount = calls(info.fixture,'admin.booking.phone.slots').length;
   await form.locator('button[aria-label="增加 QA second service"]').click();
   await expect(form.locator('[data-phone-service-message]')).toContainText('相同類型「Body」');
-  await form.locator('button[aria-label="增加 QA service"]').click();
-  await expect(form.locator('[data-phone-service-message]')).toContainText('請先移除');
+  await expect(form.locator('button[aria-label="增加 QA service"]')).toBeHidden();
   await expect(form.locator('.booking-phone-selected-item')).toHaveCount(1);
   expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(previewCount);
+  await form.getByRole('button', {name:'移除 QA service', exact:true}).press('Enter');
+  await expect(form.locator('.booking-phone-selected-item')).toHaveCount(0);
+  const originalAdd = group.getByRole('button', {name:'增加 QA service', exact:true});
+  await expect(originalAdd).toBeVisible();
+  await expect(originalAdd).toBeFocused();
+  expect(await group.locator('.booking-phone-service-option button').evaluateAll(buttons =>
+    buttons.filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label'))
+  )).toEqual(['增加 QA service', '增加 QA second service']);
+  await originalAdd.press('Enter');
+  await expect(form.getByRole('button', {name:'移除 QA service', exact:true})).toBeFocused();
+  await expect(originalAdd).toBeHidden();
+  await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：40 分鐘');
   const occupied=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
   const overlapping=form.locator('.booking-phone-slot').filter({hasText:'10:30'});
   await expect(occupied).toBeDisabled();

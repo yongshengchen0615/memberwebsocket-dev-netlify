@@ -2203,7 +2203,19 @@
           : '請先選擇預約項目。';
       }
     };
-    const renderSelections = () => {
+    const catalogGroups = [];
+    const catalogButtons = new Map();
+    const renderSelections = (focusServiceId) => {
+      for (const group of catalogGroups) {
+        let available = 0;
+        for (const [serviceId, row] of group.options) {
+          row.hidden = selected.has(serviceId);
+          if (!row.hidden) available++;
+        }
+        group.section.hidden = !available;
+        group.heading.textContent = group.name + '（' + available + '）';
+      }
+      let focusTarget;
       selectedList.replaceChildren();
       if (!selected.size) {
         const empty = document.createElement('p');
@@ -2240,13 +2252,17 @@
           for (const [id, count] of next) selected.set(id, count);
           clearMessage(serviceMessage);
           clearMessage(message);
+          const restoreFocus = document.activeElement === remove;
           renderSelections();
+          if (restoreFocus) catalogButtons.get(serviceId)?.focus({ preventScroll: true });
           refreshSlots();
         });
         row.append(summary, remove);
         selectedList.appendChild(row);
+        if (serviceId === focusServiceId) focusTarget = remove;
       }
       showDuration();
+      focusTarget?.focus({ preventScroll: true });
     };
     const groups = new Map();
     services.forEach((service) => {
@@ -2260,8 +2276,9 @@
       section.setAttribute('aria-label', name + '服務');
       colorType(section, name);
       const heading = document.createElement('strong');
-      heading.textContent = name + '（' + rows.length + '）';
       section.appendChild(heading);
+      const options = [];
+      catalogGroups.push({ section, heading, name, options });
       for (const service of rows) {
         const row = document.createElement('div');
         row.className = 'booking-phone-service-option';
@@ -2287,11 +2304,13 @@
           selected.set(service.serviceId, 1);
           clearMessage(serviceMessage);
           clearMessage(message);
-          renderSelections();
+          renderSelections(document.activeElement === add ? service.serviceId : undefined);
           refreshSlots();
         });
         row.append(description, add);
         section.appendChild(row);
+        options.push([service.serviceId, row]);
+        catalogButtons.set(service.serviceId, add);
       }
       servicePicker.appendChild(section);
     }

@@ -91,7 +91,7 @@
     "frontdesk-shared/index.html": "f8686af7baa7e064153ecef16dea5212f68021f41cbc9475f913e9f27942dea5",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "e1a5e48cfbfd3669c115bf20142cf681195008616009d53b43341f624d43eb5b",
+    "admin/index.html": "35396eccb943ed71d59201de12dc5c523155eaac670722f1a66b5e1d5628676b",
     "admin/app.js": "fc2ded6303e9ae604594907ddee3aea1b17473e55a4b2b30d09762ddaa26ce02",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -102,8 +102,8 @@
     "admin/fixed-ticket-calendar-option.js": "0d8c7e62ffa2d493b596b9be72d2d378f3525f88a71fe4b06791eee5ccdd91cc",
     "admin/pointcard-redemption-limit.js": "7fed2db533622905b14215d5a94c073335629b89333ab3e7a6a3f0d89aad644f",
     "admin/event-ticket-redemption-limit.js": "92c5a6d7b99eef752e27cebbd5c2bf65fc31f9123b7d89144ef427268b4d793e",
-    "admin/booking-panel.js": "82f80e980369d821c58474ca849f64e9de4673365594378e6e12a0c47fc530d9",
-    "admin/booking-panel-core.js": "6d9a50602fb7c0c56ae43d02724e30b2af6a4c2b337dffe7de11aa085c972685",
+    "admin/booking-panel.js": "a2f4f7500b3992f5fc755abfc6e653a320d5eb6b299eb8ae65ccd9c7bff90d05",
+    "admin/booking-panel-core.js": "756ef12b114298ad09cbccebe4f18fdb5bc91bb87b4d0beb87713ae7bfb2906b",
     "admin/booking-resources.js": "72c971d04585b43d9a25c11710efab26285799162977e4c9d4be4ef8f5248c24",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "b19d3f55055fc1a3892adabea137badfed85c76f698ef451034dad6dfec1eb68",
@@ -715,8 +715,9 @@
     {
       "id": "booking.phone-conflict",
       "module": "booking",
-      "name": "管理端登記預約：無須客人電話，沿用會員等效服務時間、灰色不可選時段、取消後重訂與單人／多人預約佔用（BOOKING_PHONE_CONFLICT／BOOKING_PHONE_SERVICE_DURATION）",
+      "name": "管理端登記預約：選中項目移至下方、移除後回原分類；無須客人電話，沿用會員等效服務時間、灰色不可選時段、取消後重訂與單人／多人預約佔用（BOOKING_PHONE_CONFLICT／BOOKING_PHONE_SERVICE_DURATION）",
       "cases": [
+        "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION"
       ]
