@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const app = fs.readFileSync(path.join(__dirname, '../frontdesk/app.js'), 'utf8');
 const scopedActionStart = app.indexOf(' const scopedActions=');
 const scopedActionEnd = app.indexOf(' const pages=',scopedActionStart);
-const requestStart = app.indexOf(' async function request(action,body={}){');
+const requestStart = app.indexOf(' async function request(action,body={},interactive=false){');
 const readStart = app.indexOf(' const frontdeskReadActions=');
 const requestEnd = app.indexOf(' function clearPrivateHistory(){', requestStart);
 assert.ok(requestStart > 0 && requestEnd > requestStart, 'frontdesk request boundary exists');
@@ -17,7 +17,7 @@ function harness() {
   const calls = [];
   const context = {
     config: { supabaseFunctionUrl: 'https://fixture.supabase.co/functions/v1/api', supabasePublishableKey: 'public-a' },
-    business: 'shop-a', targetBusiness: null, idToken: 'identity-a', AbortSignal,
+    business: 'shop-a', targetBusiness: null, idToken: 'identity-a', idleSession: null, AbortSignal,
     fetch(url, init) {
       return new Promise((resolve, reject) => calls.push({ url, init, body: JSON.parse(init.body), resolve, reject }));
     },

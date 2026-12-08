@@ -34,6 +34,8 @@
 
  // External entries must complete a new LINE Login callback. LIFF in-app
  // signs in automatically on init and does not support explicit login/logout.
+ let idleSession=null,idleAlarm=null,idleTouch=null,idleExpired=false;
+ const idleMessage='櫃檯已閒置 30 分鐘，請重新登入。';
  const LOGIN_QUERY='frontdesk_line_reauth',LOGIN_KEY='frontdesk_line_reauth:'+business,LOGIN_AGE_MS=300000;
  const authError=(code,message)=>Object.assign(Error(message),{code,denied:true});
  function redirectToLineLogin(liffId){
@@ -78,10 +80,14 @@
    throw authError('LIFF_SDK_MISSING','LINE 登入元件未載入，請重新開啟商家櫃檯入口。');
   try{await window.liff.init({liffId});}
   catch{throw authError('LIFF_INIT_ERROR','無法完成 LINE 登入初始化，請重新開啟商家櫃檯入口。');}
-  if(window.liff.isInClient()){
+  const restored=idleSession?.restore();
+  const inClient=window.liff.isInClient();
+  let callback=false;
+  if(inClient){
+   if(restored==='expired')throw authError('FRONTDESK_IDLE_EXPIRED',idleMessage+' 請重新從 LINE 開啟入口。');
    if(!window.liff.isLoggedIn())
     throw authError('AUTH_REQUIRED','LINE 尚未完成登入，請從 LINE 再次開啟商家櫃檯入口。');
-  }else if(!consumeLineLoginCallback(liffId)){
+  }else if(!(callback=consumeLineLoginCallback(liffId))&&!(restored==='ready'&&window.liff.isLoggedIn())){
    if(window.liff.isLoggedIn()){
     try{window.liff.logout();}
     catch{throw authError('AUTH_LOGOUT_FAILED','無法清除先前的 LINE 登入，請重新開啟商家櫃檯入口。');}
@@ -96,6 +102,7 @@
   const token=window.liff.getIDToken();
   if(typeof token!=='string'||!token.trim())
    throw authError('LIFF_ID_TOKEN_MISSING','無法取得 LINE 身分憑證，請重新開啟商家櫃檯入口。');
+  if(idleSession&&(callback||(inClient&&restored==='missing')))idleSession.begin();
   return token;
  }
 
@@ -127,12 +134,15 @@
  // a write. The key includes every credential, tenant and query input.
  const frontdeskReadActions=new Set(['frontdesk.booking.technicians','frontdesk.booking.technician.list','frontdesk.source.stores','frontdesk.public','frontdesk.bootstrap','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots']);
  const pendingReads=new Map();
- async function request(action,body={}){
+ async function request(action,body={},interactive=false){
   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
   const apiKey=config.supabasePublishableKey;
   const {targetBusiness:requestedTarget,...fields}=body;
   const target=scopedActions.has(action)?(requestedTarget===undefined?targetBusiness:requestedTarget):null;
-  const payload=JSON.stringify({...fields,action,business,idToken,...(target?{targetBusiness:target}:{})});
+  const session=idleSession;
+  const idle=idToken&&session?session.payload({interactive}):null;
+  if(idToken&&session&&!idle)throw authError('FRONTDESK_IDLE_EXPIRED',idleMessage);
+  const payload=JSON.stringify({...fields,action,business,idToken,...(target?{targetBusiness:target}:{}),...(idle?{frontdeskIdle:idle}:{})});
   const read=frontdeskReadActions.has(action);
   const key=read?JSON.stringify([endpoint,apiKey,payload]):null;
   if(!read)pendingReads.clear();
@@ -144,6 +154,7 @@
     data=await response.json();
    }catch{throw Object.assign(Error('無法確認伺服器結果，請重試相同操作。'),{uncertain:true});}
    if(!response.ok||!data?.ok)throw Object.assign(Error(data?.error?.message||'櫃檯服務暫時無法使用。'),{code:data?.error?.code,denied:response.status===401||response.status===403,uncertain:response.status>=500});
+   if(idle&&session===idleSession){session.acknowledge(idle.operation);armFrontdeskIdle();}
    return data.data;
   })();
   if(read)pendingReads.set(key,operation);
@@ -160,7 +171,7 @@
  }
  function failure(error,keepAccount=false){
   status.textContent=error.message;
-  const invalidIdentity=['AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
+  const invalidIdentity=['FRONTDESK_IDLE_EXPIRED','AUTH_INVALID','FRONTDESK_AUTH_INVALID','AUTH_REQUIRED',
    'LIFF_ID_TOKEN_MISSING','AUTH_LOGOUT_FAILED','AUTH_STORAGE_UNAVAILABLE','LIFF_INIT_ERROR','LIFF_SDK_MISSING'].includes(error.code);
   if(error.denied||invalidIdentity){
    epoch++;stopSync();closeBookingEditor(true);list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;
@@ -168,6 +179,9 @@
    if(!keepAccount||invalidIdentity)account.replaceChildren();
   }
   if(invalidIdentity){
+   stopIdleAlarm();
+   if(error.code==='FRONTDESK_IDLE_EXPIRED'){idleExpired=true;refresh.textContent='重新登入';}
+   idleSession?.invalidate();
    idToken=null;
    if(['AUTH_INVALID','FRONTDESK_AUTH_INVALID'].includes(error.code))
     status.textContent='LINE 身分已失效，請重新開啟商家櫃檯入口完成身分驗證。';
@@ -960,9 +974,20 @@
   }
   return person.permissionMode==='review';
  }
+ function stopIdleAlarm(){if(idleAlarm!==null){window.clearTimeout(idleAlarm);idleAlarm=null;}}
+ function armFrontdeskIdle(){
+  stopIdleAlarm();
+  if(!idToken||!idleSession)return;
+  // timer-policy: deadline; reason=clear protected desk data when staff idle deadline expires; cleanup=stopIdleAlarm on pagehide or auth failure; test=frontdesk_fresh_login.cjs
+  idleAlarm=window.setTimeout(()=>{idleAlarm=null;failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));},idleSession.remainingMs());
+ }
+ function touchFrontdeskIdle(event){
+  if(!event.isTrusted||document.hidden||!idToken||idleTouch||idleSession?.payload({interactive:true})?.operation!=='touch')return;
+  idleTouch=request('frontdesk.idle',{},true).catch(error=>{if(error.denied)failure(error);}).finally(()=>{idleTouch=null;});
+ }
  async function start(){
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在載入櫃檯身分與預約資料…');try{
-   stopSync();epoch++;closeBookingEditor(true);idToken=null;activeTech=null;clearWorkspaceTabs();historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
+   stopIdleAlarm();idleExpired=false;refresh.textContent='重新整理';idleSession=null;stopSync();epoch++;closeBookingEditor(true);idToken=null;activeTech=null;clearWorkspaceTabs();historyLoaded=false;clearPrivateHistory();pageCursors=[null];nextCursor=null;
    account.replaceChildren();list.replaceChildren();
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
@@ -970,17 +995,23 @@
    const data=await request('frontdesk.public');frontdeskPolicy=data.frontdesk||{};const title=String(frontdeskPolicy.pageTitle||'').trim()||data.name+'｜櫃檯';document.getElementById('businessName').textContent=title;document.title=title+'｜櫃檯工作台';
    if(bookingId){const heading=document.getElementById('frontdeskHistoryHeading');if(heading)heading.textContent='本筆預約處理紀錄';const historyMessage=document.querySelector('[data-frontdesk-history-status]');if(historyMessage)historyMessage.textContent='僅顯示這筆預約的原預約資料及對應的現場預約資料。';}
    if(!data.frontdesk?.enabled||!data.frontdesk.liffId)throw Error('商家尚未啟用櫃檯入口，請聯絡管理員完成 LINE 設定後再申請。');
+   if(frontdeskPolicy.idlePolicyVersion===1&&window.FrontdeskBrowserIdle)
+    idleSession=window.FrontdeskBrowserIdle.create({liffId:data.frontdesk.liffId});
    idToken=await authenticateLineOnOpen(data.frontdesk.liffId);
    if(!idToken)return;
    await load({syncLineName:true});
   }catch(error){failure(error);}finally{finishFeedback?.();lock(false);window.dispatchEvent(new CustomEvent('frontdesk-ready'));}
  }
- refresh.onclick=async()=>{if(busy||pending.size||editAttempt){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')suspendSync();else resumeSync();});
+ refresh.onclick=async()=>{if(busy||pending.size||editAttempt){status.textContent='請先完成目前操作或重試相同操作。';return;}if(!idToken){if(idleExpired){if(window.liff?.isInClient?.()&&typeof window.liff.openWindow==='function'){
+   const target=new URL(location.href);target.searchParams.delete(LOGIN_QUERY);window.liff.openWindow({url:target.href,external:true});return;
+  }await start();return;}status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
+ document.addEventListener('click',touchFrontdeskIdle,true);
+ document.addEventListener('change',touchFrontdeskIdle,true);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')suspendSync();else if(idToken&&idleSession&&!idleSession.remainingMs())failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));else resumeSync();});
  window.addEventListener('offline',suspendSync);
  window.addEventListener('online',resumeSync);
  window.addEventListener('focus',resumeSync);
  window.addEventListener('pageshow',event=>{if(event.persisted)void start();});
- window.addEventListener('pagehide',()=>{stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
+ window.addEventListener('pagehide',()=>{stopIdleAlarm();stopSync();epoch++;closeBookingEditor(true);idToken=null;list.replaceChildren();clearWorkspaceTabs();showBookingToolbar(false);pageCursors=[null];nextCursor=null;clearPrivateHistory();});
  void start();
 })();

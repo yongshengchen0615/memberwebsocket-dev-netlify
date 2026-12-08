@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end(fs.readFileSync(path.resolve(__dirname,'../../member-system.js')));
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-browser-idle.js':'frontdesk-browser-idle.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -1689,4 +1689,37 @@ test('AC-DESK-PERSON-001: remove the chosen person without a quantity editor or 
  expect(calls.find(x=>x.action==='frontdesk.booking.edit.slots').participants).toEqual(expected);
  expect(calls.find(x=>x.action==='frontdesk.booking.edit.save')).toMatchObject({bookingId:id,startTime:'10:00',participants:expected});
  expect(calls.find(x=>x.action==='frontdesk.booking.edit.save').bookingDate).toBeUndefined();
+});
+
+test('FRONTDESK_IDLE_POLICY — trusted activity renews; polls do not, and idle clears visible booking data',async({page})=>{
+ const calls=[];
+ await page.clock.install({time:new Date('2026-12-08T05:00:00Z')});
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-desk",login:()=>{},logout:()=>{}};'}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const b=route.request().postDataJSON();calls.push(b);let data;
+  if(b.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  else if(b.action==='frontdesk.bootstrap')data={staff:{displayName:'櫃檯人員',status:'approved',permissionMode:'review'}};
+  else if(b.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(b.action==='frontdesk.idle')data={active:true};
+  else if(b.action==='frontdesk.bookings')data={bookings:[{id:'10000000-0000-4000-8000-000000000001',status:'pending',
+    updatedAt:'2026-12-08T00:00:00Z',name:'測試預約',partySize:1,startAt:'2026-12-08T10:00:00',endAt:'2026-12-08T11:00:00',services:[{title:'測試服務',quantity:1}]}]};
+  else throw Error('UNEXPECTED_ACTION '+b.action);
+  await route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#bookings')).toContainText('測試預約');
+ const initial=calls.find(x=>x.action==='frontdesk.bootstrap').frontdeskIdle;
+ expect(initial.operation).toBe('begin');
+ expect(initial.key).toMatch(/^[0-9a-f]{64}$/);
+ await page.clock.fastForward(29*60*1000);
+ await expect(page.locator('#bookings')).toContainText('測試預約');
+ await page.locator('#themeToggleButton').click();
+ await expect.poll(()=>calls.filter(x=>x.action==='frontdesk.idle').length).toBe(1);
+ expect(calls.find(x=>x.action==='frontdesk.idle').frontdeskIdle).toEqual({key:initial.key,operation:'touch'});
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('frontdesk-idle-v1:2010999999')).activityAt)).toBeGreaterThan(Date.parse('2026-12-08T05:28:00Z'));
+ expect(calls.filter(x=>x.action==='frontdesk.sync.status').every(x=>x.frontdeskIdle?.operation==='check')).toBe(true);
+ await page.clock.fastForward(30*60*1000+1);
+ await expect(page.locator('#bookings')).toBeEmpty();
+ await expect(page.getByRole('status').first()).toContainText('請重新登入');
 });

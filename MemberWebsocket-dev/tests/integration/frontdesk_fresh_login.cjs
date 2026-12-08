@@ -12,9 +12,10 @@ const fixtureHtml='<!doctype html><html><head><title>Frontdesk</title></head><bo
 
 async function session({url=entry,storage=new Map(),loggedIn=true,inClient=false,token='verified-id-token',
   storageBlocked=false,logoutFails=false,logoutNoop=false,initFails=false,
-  bootstrapError=null,permissionMode='notify_only'}={}){
+  bootstrapError=null,permissionMode='notify_only',idlePolicy=false,clock=null}={}){
  const dom=new JSDOM(fixtureHtml,{url,runScripts:'outside-only'});
  const w=dom.window,calls=[];
+ if(clock)w.Date.now=clock;
  Object.defineProperty(w,'sessionStorage',{configurable:true,value:{
    getItem(k){if(storageBlocked)throw Error('disabled');return storage.get(k)||null;},
    setItem(k,v){if(storageBlocked)throw Error('disabled');storage.set(k,v);},
@@ -31,18 +32,19 @@ async function session({url=entry,storage=new Map(),loggedIn=true,inClient=false
    if(!opts?.body)return{ok:true,json:async()=>({
      supabaseFunctionUrl:'https://db.test/functions/v1/api',supabasePublishableKey:'public'
    })};
-   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken,input.syncLineName]);
+   const input=JSON.parse(opts.body);calls.push(['request',input.action,input.idToken,input.syncLineName,input.frontdeskIdle]);
    if(input.action==='frontdesk.bootstrap'&&bootstrapError)return{
      ok:false,status:401,json:async()=>({ok:false,error:{code:bootstrapError,message:'LINE 身分失效'}})
    };
    const data=input.action==='frontdesk.public'
-     ? {name:'商家',frontdesk:{enabled:true,liffId:'2010999999-desk'}}
+     ? {name:'商家',frontdesk:{enabled:true,liffId:'2010999999-desk',...(idlePolicy?{idlePolicyVersion:1}:{})}}
      :input.action==='frontdesk.bootstrap'
      ? {staff:{displayName:'櫃檯人員',status:'approved',permissionMode}}
      : {bookings:[{id:'booking-a',status:'pending',name:'私有預約',updatedAt:'v1',services:[]}]};
    return{ok:true,status:200,json:async()=>({ok:true,data})};
  };
  const ready=new Promise(resolve=>w.addEventListener('frontdesk-ready',resolve,{once:true}));
+ if(idlePolicy)w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8'));
  w.eval(source);await ready;
  return{
    dom,w,storage,calls,
@@ -205,4 +207,74 @@ test('AC-FD-AUTH-012: no manual re-login UI is generated anywhere in the frontde
  const html=fs.readFileSync(path.join(__dirname,'../../frontdesk/index.html'),'utf8');
  assert.doesNotMatch(html,/重新登入 LINE/);
   assert.ok(html.includes('app.js?v=20261122-frontdesk-reads1-loading-20261123-2-confirm'));
+});
+
+test('AC-FD-IDLE-BROWSER: same-channel entry restores an opaque key until exactly 30 minutes idle',()=>{
+ const dom=new JSDOM(fixtureHtml,{url:entry,runScripts:'outside-only'}),w=dom.window;
+ try{
+  const source=fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8');
+  w.eval(source);
+  let time=1700000000000;
+  const open=(liffId)=>w.FrontdeskBrowserIdle.create({liffId,now:()=>time});
+  const first=open('2010999999-desk');
+  assert.equal(first.restore(),'missing');
+  first.begin();
+  const body=first.payload();
+  assert.equal(body.operation,'begin');
+  assert.match(body.key,/^[0-9a-f]{64}$/);
+  assert.equal(open('2010999999-other').restore(),'missing','no unsent or unverified session on disk');
+  first.acknowledge('begin');
+  assert.equal(open('2010888888-other').restore(),'missing','do not borrow a different LINE channel');
+  time+=30*60*1000-1;
+  const switched=open('2010999999-another');
+  assert.equal(switched.restore(),'ready');
+  assert.equal(switched.payload().operation,'check');
+  assert.equal(switched.payload().key,body.key);
+  switched.acknowledge('check');
+  time+=1;
+  assert.equal(open('2010999999-desk').restore(),'expired');
+ }finally{dom.window.close();}
+});
+
+test('AC-FD-IDLE-BROWSER: only a confirmed activity response refreshes the marker; an old response cannot restore invalidated signin',()=>{
+ const dom=new JSDOM(fixtureHtml,{url:entry,runScripts:'outside-only'}),w=dom.window;
+ try{
+  w.eval(fs.readFileSync(path.join(__dirname,'../../frontdesk-browser-idle.js'),'utf8'));
+  let time=1700000000000;
+  const open=()=>w.FrontdeskBrowserIdle.create({liffId:'2010999999-desk',now:()=>time});
+  const live=open();live.begin();live.acknowledge('begin');
+  time+=25*60*1000;
+  assert.equal(live.payload({interactive:true}).operation,'touch');
+  live.acknowledge('touch');
+  time+=6*60*1000;
+  assert.equal(open().restore(),'ready');
+  live.invalidate();
+  live.acknowledge('touch');
+  assert.equal(open().restore(),'expired');
+ }finally{dom.window.close();}
+});
+
+test('AC-FD-IDLE-ENTRY: switch merchant entrance under the verified source without looping through LINE Login',async()=>{
+ let now=1700000000000;
+ const clock=()=>now;
+ const first=await session({idlePolicy:true,clock});
+ assert.equal(first.actions.includes('frontdesk.bootstrap'),false);
+ const storage=first.storage, callback=first.redirect;
+ first.close();
+ const initial=await session({url:callback,storage,idlePolicy:true,clock});
+ const saved=initial.calls.find(c=>c[1]==='frontdesk.bootstrap')[4];
+ assert.equal(saved.operation,'begin');
+ initial.close();
+ now+=30*60*1000-1;
+ const switched=await session({url:entry+'&targetBusiness=shop-b',storage,idlePolicy:true,clock});
+ assert.equal(switched.callsNamed('logout').length,0);
+ assert.equal(switched.callsNamed('login').length,0);
+ assert.deepEqual(switched.calls.find(c=>c[1]==='frontdesk.bootstrap')[4],{key:saved.key,operation:'check'});
+ switched.close();
+ now+=1;
+ const expired=await session({url:entry+'&targetBusiness=shop-b',storage,idlePolicy:true,clock});
+ try{
+  assert.equal(expired.actions.includes('frontdesk.bootstrap'),false);
+  assert.equal(expired.callsNamed('login').length,1);
+ }finally{expired.close();}
 });

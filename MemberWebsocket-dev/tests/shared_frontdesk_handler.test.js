@@ -23,7 +23,7 @@ test('shared portal projects safe settings and does not authenticate public visi
  const {handler,calls}=setup(async()=>assert.fail('unexpected RPC'),async()=>assert.fail('public needs no token'));
  assert.equal((await handler(request('shared-frontdesk.public',{},'https://evil.example'))).status,403);
  assert.equal(calls.length,0);
- assert.deepEqual((await (await handler(request('shared-frontdesk.public'))).json()).data,{enabled:true,liffId:channel+'-shared'});
+ assert.deepEqual((await (await handler(request('shared-frontdesk.public'))).json()).data,{enabled:true,liffId:channel+'-shared',idlePolicyVersion:1});
 });
 test('shared apply uses only verified current LINE identity and does not grant stores',async()=>{
  const {handler}=setup(async(name,args)=>{
@@ -201,4 +201,19 @@ test('a source can save its own desk label with a verified tenant and without up
   p_actor:user,p_tenant_id:tenant,p_issued_at:payload.issuedAt,p_action:'label.save',
   p_enabled:null,p_source_version:9,p_display_name:'共用櫃檯 A',p_display_name_version:4
  }}]);
+});
+
+test('AC-FD-IDLE-SHARED: background requests cannot extend the server idle deadline',async()=>{
+ const {handler,calls}=setup(async(name,args)=>{
+  if(name==='platform_frontdesk_browser_idle_session')return {data:true};
+  if(name==='platform_shared_frontdesk_request')return {data:{revision:1}};
+  assert.fail('unexpected RPC '+name);
+ });
+ const response=await handler(request('shared-frontdesk.sync.status',{idToken:'verified-fixture',business:'shop-a',
+  frontdeskIdle:{key:'b'.repeat(64),operation:'touch'}}));
+ assert.equal(response.status,200);
+ const gate=calls.find(x=>x.name==='platform_frontdesk_browser_idle_session');
+ assert.equal(gate?.args.p_operation,'check');
+ assert.equal(gate.args.p_channel,channel);
+ assert.equal(gate.args.p_actor,user);
 });

@@ -13,7 +13,7 @@ function frontdeskSyncHarness(source) {
   });
   const document = { ...events('d:'), visibilityState: 'visible' }, navigator = { onLine: true };
   const context = {
-    window: events('w:'), document, navigator, idToken: 'synthetic-staff', busy: false, pending: new Map(), status: {},
+    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, busy: false, pending: new Map(), status: {},
     setTimeout(fn, delay) { const key = ++timerId; timers.set(key, { fn, at: now + delay }); return key; },
     clearTimeout(key) { timers.delete(key); },
     request(action) { return new Promise((resolve, reject) => probes.push({ action, resolve, reject })); },
