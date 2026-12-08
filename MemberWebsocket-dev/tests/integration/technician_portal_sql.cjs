@@ -260,6 +260,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
   await executeMigration(h.db,'20261205163230_technician_booking_outcomes.sql');
   await executeMigration(h.db,'20261205164430_technician_booking_day.sql');
+  await executeMigration(h.db,'20261205164534_technician_booking_month.sql');
 
   const workspace=(p_action,p_body,p_actor=worker,error,p_tenant_id=t.id)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body
@@ -281,6 +282,18 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await workspace('booking.complete',upcomingVersion,stranger,'TECHNICIAN_LINK_REQUIRED');
   await workspace('booking.list',{status:'confirmed'},worker,'TECHNICIAN_UNAVAILABLE',other.id);
   await workspace('booking.list',{status:'pending'},worker,'PLATFORM_INVALID_INPUT');
+  const expectedMonth=plusTwo.slice(0,7)+'-01';
+  const monthly=(month,who=worker,error,tenant=t.id)=>workspace('booking.month',{month},who,error,tenant);
+  const flagged=await monthly(expectedMonth);
+  assert.deepEqual(Object.keys(flagged).sort(),['dates','month']);
+  assert.equal(flagged.month,expectedMonth);
+  assert.ok(flagged.dates.includes(plusTwo));
+  assert.ok(!(await monthly(expectedMonth,groupWorker)).dates.includes(plusTwo));
+  await monthly(expectedMonth,stranger,'TECHNICIAN_LINK_REQUIRED');
+  await monthly(expectedMonth,worker,'TECHNICIAN_UNAVAILABLE',other.id);
+  await monthly('2026-02-02',worker,'PLATFORM_INVALID_INPUT');
+  await monthly('2026-13-01',worker,'PLATFORM_INVALID_INPUT');
+  await workspace('booking.month',{month:expectedMonth,technicianId:tech.technicianId},worker,'PLATFORM_INVALID_INPUT');
   const daily=(date,who=worker,error,tenant=t.id)=>workspace('booking.day',{date},who,error,tenant);
   assert.deepEqual(await daily(plusTwo),{date:plusTwo,complete:true,bookings:[{
     bookingName:upcoming[0].bookingName,status:'confirmed',assignments:upcoming[0].assignments
@@ -371,6 +384,9 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(largeDay[0].assignments[0].startAt,largeDate+'T22:00:00');
   assert.equal(largeDay.at(-1).assignments[0].endAt,nextDate+'T00:15:00');
   assert.deepEqual((await daily(nextDate)).bookings,[largeDay.at(-1)]);
+  const monthOf=day=>day.slice(0,7)+'-01';
+  assert.ok(!(await monthly(monthOf(largeDate))).dates.includes(largeDate));
+  assert.ok(!(await monthly(monthOf(nextDate))).dates.includes(nextDate));
 
   const conflictVersion={bookingId:shiftedConflict,expectedUpdatedAt:displayedConflict.updatedAt};
   await workspace('booking.no_show',conflictVersion,worker,'TECHNICIAN_BOOKING_NOT_AVAILABLE');
@@ -405,6 +421,12 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
     where id=$1`,[shiftedConflict,owner]);
   const cancelledConflict=(await workspace('booking.list',{status:'cancelled'})).bookings.find(row=>row.id===shiftedConflict);
   assert.equal(cancelledConflict.bookingName,'櫃檯人員預約','origin is retained after a status change');
+  const overnight=await booking(largeDate,'23:45','00:15',{historical:'confirmed'});
+  assert.ok((await monthly(monthOf(largeDate))).dates.includes(largeDate));
+  assert.ok((await monthly(monthOf(nextDate))).dates.includes(nextDate));
+  await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now()
+    where id=$1`,[overnight,owner]);
+  assert.ok(!(await monthly(monthOf(nextDate))).dates.includes(nextDate));
 
   await h.db.query(`update ${schema}.bookings set status='pending' where id=$1`,[bookingId]);
   await h.db.query('update '+schema+'.booking_settings set primary_technician_id=$1,require_primary_technician=false where id=1',[savedPrimary.primary_technician_id]);
@@ -541,6 +563,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await h.db.query('update '+schema+'.bookings set cancelled_at=clock_timestamp() where id=$1',[cancelled]);
   assert.deepEqual((await workspace('booking.list',{status:'cancelled'},replacement)).bookings,[],
    'a newly paired LINE principal cannot inherit the previous person’s cancelled history');
+  assert.deepEqual((await monthly(monthOf(largeDate),replacement)).dates,[]);
+  await monthly(expectedMonth,worker,'TECHNICIAN_LINK_REQUIRED');
   assert.deepEqual(await read(),{schedules:[],vacations:[]});
   assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_vacations where archived_at is not null')).rows[0].n,4,'pairing archives all remaining active leave rows');
   const inactive=await admin('roster.update',{...edit,requestId:crypto.randomUUID(),
@@ -611,6 +635,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    'only the first valid OA-rotation reapplication owns a receipt');
   await self('apply',renewed,replacement,'TECHNICIAN_REVIEW_REQUIRED');
   assert.deepEqual((await h.db.query("select has_function_privilege('service_role','platform_private.technician_booking_day(text,uuid,timestamptz,date)','execute') granted")).rows[0],{granted:false});
+  assert.deepEqual((await h.db.query("select has_function_privilege('service_role','platform_private.technician_booking_month(text,uuid,timestamptz,date)','execute') granted")).rows[0],{granted:false});
   const triggers=(await h.db.query(`select count(*)::int n from pg_trigger g join pg_class c on c.oid=g.tgrelid
     join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($1,$2) and tgname='technician_availability_guard'`,
    [t.runtime_schema,other.runtime_schema])).rows[0].n;

@@ -288,6 +288,7 @@ test('TECH-AGENDA edge scopes all booking actions to the verified subject, never
  const bookingId=vacationId,expectedUpdatedAt='2026-12-01T00:00:00.123456+00:00';
  for(const [action,body] of [['list',{status:'completed'}],['list',{status:'confirmed',cursor:{id:bookingId,startAt:'x'}}],
   ['day',{date:'2026-02-30'}],['day',{date:'2026-12-07T00:00:00Z'}],
+  ['month',{month:'2026-13-01'}],['month',{month:'2026-12-02'}],['month',{month:'1899-01-01'}],
   ['complete',{bookingId}],['preview',{bookingId,expectedUpdatedAt:'not-a-date'}]]){
   assert.equal((await handle(memberWrite('technician.booking.'+action,body))).status,400);
  }
@@ -295,13 +296,14 @@ test('TECH-AGENDA edge scopes all booking actions to the verified subject, never
  assert.equal((await handle(memberWrite('technician.booking.list',{status:'cancelled',technicianId:techId}))).status,200);
  assert.equal((await handle(memberWrite('technician.booking.preview',{bookingId,expectedUpdatedAt}))).status,200);
  assert.equal((await handle(memberWrite('technician.booking.day',{date:'2026-12-07',tenantId:'wrong',technicianId:techId}))).status,200);
+ assert.equal((await handle(memberWrite('technician.booking.month',{month:'2026-12-01',tenantId:'wrong',technicianId:techId}))).status,200);
  const res=await handle(memberWrite('technician.booking.complete',{bookingId,expectedUpdatedAt,
   requestId:techId,tenantId:'wrong',recipient:lineUserId,role:'admin',technicianId:techId}));
  assert.equal(res.status,409);
  assert.equal((await res.json()).error.code,'BOOKING_CONFLICT');
- assert.deepEqual(record.map(x=>x.p_body),[{status:'cancelled'},{bookingId,expectedUpdatedAt},{date:'2026-12-07'},{bookingId,expectedUpdatedAt}]);
+ assert.deepEqual(record.map(x=>x.p_body),[{status:'cancelled'},{bookingId,expectedUpdatedAt},{date:'2026-12-07'},{month:'2026-12-01'},{bookingId,expectedUpdatedAt}]);
  assert.ok(record.every(x=>x.p_tenant_id===tenantId && x.p_actor===lineUserId && x.p_channel_id===context.loginChannelId));
- assert.deepEqual(rates,[false,false,false,false,false,false,false,true]);
+ assert.deepEqual(rates,[false,false,false,false,false,false,false,false,false,true]);
 });
 
 test('我的預約 is the last technician workspace section after working hours and leave', () => {
