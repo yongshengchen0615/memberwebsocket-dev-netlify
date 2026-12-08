@@ -90,6 +90,9 @@
   let agendaDay = '';
   let dayText = '';
   let dayReader = null;
+  let monthReader = null;
+  let bookedDates = new Set();
+  const monthStatus = byId('bookingMonthStatus');
 
   function setStatus(text, error = false) {
     status.textContent = text;
@@ -422,6 +425,7 @@
     if (!agendaMonth) {
       agendaMonth = todayTaipei().slice(0,7)+'-01';
       paintBookingCalendar();
+      void loadBookingMonth();
     }
     setBusy(busy);
   }
@@ -456,13 +460,54 @@
       button.type = 'button';
       button.dataset.bookingDate = day;
       button.textContent = String(n);
-      button.setAttribute('aria-label',day);
+      setBookingDateMarker(button);
       button.setAttribute('aria-pressed',String(agendaDay===day));
       if (day===today) button.setAttribute('aria-current','date');
       dates.push(button);
     }
     dayGrid.replaceChildren(...dates);
     if (focusDay) dayGrid.querySelector('[data-booking-date="' + focusDay + '"]')?.focus({preventScroll:true});
+  }
+
+  function setBookingDateMarker(button) {
+    const day = button.dataset.bookingDate;
+    const booked = bookedDates.has(day);
+    button.toggleAttribute('data-booked',booked);
+    button.setAttribute('aria-label',booked ? day+'，有預約' : day);
+  }
+
+  function clearBookingMonth() {
+    monthReader?.abort();
+    monthReader = null;
+    bookedDates.clear();
+    for (const button of dayGrid.querySelectorAll('[data-booking-date]')) setBookingDateMarker(button);
+    monthStatus.textContent = '';
+  }
+
+  async function loadBookingMonth() {
+    clearBookingMonth();
+    if (!canEdit(state) || !agendaMonth || agendaUncertain) return;
+    const month = agendaMonth;
+    const reader = new AbortController();
+    monthReader = reader;
+    monthStatus.textContent = '正在載入本月有預約的日期…';
+    try {
+      const data = await request('technician.booking.month',{month},false,reader.signal);
+      if (monthReader !== reader || !canEdit(state) || agendaMonth !== month) return;
+      const last = new Date(dayUtc(month).getUTCFullYear(),dayUtc(month).getUTCMonth()+1,0).getDate();
+      const valid = new Set(Array.from({length:last},(_,index)=>month.slice(0,8)+String(index+1).padStart(2,'0')));
+      if (data?.month !== month || !Array.isArray(data.dates) || data.dates.length > last ||
+          !data.dates.every(date=>valid.has(date))) throw asError('本月預約日期資料不完整。');
+      bookedDates = new Set(data.dates);
+      for (const button of dayGrid.querySelectorAll('[data-booking-date]')) setBookingDateMarker(button);
+      monthStatus.textContent = '';
+    } catch (error) {
+      if (monthReader !== reader) return;
+      if (error.denied) { fail(error); return; }
+      monthStatus.textContent = '無法標示本月的預約日期。你仍可選擇日期查看。';
+    } finally {
+      if (monthReader === reader) monthReader = null;
+    }
   }
 
   function clearBookingDay(resetSelection = false) {
@@ -475,6 +520,7 @@
     dayManualText.value = '';
     dayList.replaceChildren();
     if (resetSelection) {
+      clearBookingMonth();
       agendaMonth = '';
       agendaDay = '';
       dayGrid.replaceChildren();
@@ -558,6 +604,7 @@
     agendaDay = '';
     agendaMonth = monthAfter(agendaMonth,delta);
     paintBookingCalendar();
+    void loadBookingMonth();
     dayStatus.textContent = '選擇日期查看當日預約（台灣時間）。';
   }
 
@@ -753,6 +800,7 @@
       bookingDialog.close();
       bookingBusy = false;
       if (agendaDay) void loadBookingDay(agendaDay);
+      void loadBookingMonth();
       await loadBookings('confirmed');
       if (current+1 === bookingSequence) setStatus(noShow ? '已標記無故未到。' : '服務已完成並結算。');
     } catch (error) {
@@ -760,6 +808,7 @@
       if (error.denied) { fail(error); return; }
       completion.ready = false;
       agendaUncertain = error.uncertain === true;
+      if (agendaUncertain) clearBookingMonth();
       if (agendaUncertain && agendaDay) {
         clearBookingDay();
         dayStatus.textContent = agendaDay+'｜預約結果待確認，請重新整理後再查看或複製。';
@@ -828,12 +877,14 @@
     try {
       const data = await request('technician.bootstrap');
       if (epoch !== marker) return;
+      const refreshBookingMonth = Boolean(agendaMonth);
       render(data);
       if (selectedBookingStatus && canEdit(state)) {
         const selected = selectedBookingStatus;
         clearBookings();
         void loadBookings(selected, {fromReload:true});
       }
+      if (refreshBookingMonth && canEdit(state)) void loadBookingMonth();
       if (agendaDay && canEdit(state)) void loadBookingDay(agendaDay);
       unknownWrite = null;
       if (!background || data.application?.status !== 'pending') setStatus('已更新技師資格與排班。');

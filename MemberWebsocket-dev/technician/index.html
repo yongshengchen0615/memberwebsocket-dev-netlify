@@ -9,10 +9,10 @@
  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
  <title>技師｜工作時間與休假</title>
  <link rel="stylesheet" href="../theme.css">
- <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1-vacation-calendar-20261204-3&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&large-text=20261205-1&calendar-only=20261205-1&booking-workspace=20261205-2&booking-day=20261207-1">
+ <link rel="stylesheet" href="./styles.css?v=technician-portal-20261204-1-vacation-calendar-20261204-3&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&large-text=20261205-1&calendar-only=20261205-1&booking-workspace=20261205-2&booking-day=20261207-1&booking-month=20261209-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&calendar-only=20261205-1&booking-workspace=20261205-2&leave-policy=20261206-1&booking-outcomes=20261207-1&application-title=20261207-1&booking-day=20261208-1" defer></script>
+ <script src="./app.js?v=technician-portal-20261204-1-vacation-calendar-20261205-1-theme-toggle-20261204-1&admin-leave=20261205-1-early-booking-20261205-1&application-chat=20261205-2&calendar-only=20261205-1&booking-workspace=20261205-2&leave-policy=20261206-1&booking-outcomes=20261207-1&application-title=20261207-1&booking-day=20261208-1&booking-month=20261209-2" defer></script>
 </head>
 <body>
  <main class="technician-shell">
@@ -108,6 +108,8 @@
     </div>
     <div class="vacation-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
     <div id="bookingCalendarDates" class="vacation-calendar" role="group" aria-labelledby="bookingCalendarMonth"></div>
+    <p class="help">黃色日期：有預約</p>
+    <p id="bookingMonthStatus" class="help" role="status"></p>
     <p id="bookingDayStatus" class="help" role="status">選擇日期查看當日預約（台灣時間）。</p>
     <div class="booking-switch">
      <button id="bookingDayCopy" class="secondary" type="button" hidden>複製當日預約</button>
