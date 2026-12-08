@@ -22,7 +22,7 @@ test('AC-FD-SYNC-002: unsaved drafts do not get overwritten, and subscription is
   assert.match(settings, /if \(dirty && !force\)/);
   assert.match(settings, /active\.get\(root\)\?\.dispose\(\)/);
   assert.match(settings, /channel\?\.close\(\)/);
-  assert.match(settings, /JSON\.stringify\(\[result\.version, result\.frontdesk, result\.staff, result\.notificationSource\]\)/);
+  assert.match(settings, /JSON\.stringify\(\[result\.version, result\.frontdesk, result\.staff, result\.notificationSource, result\.pendingActivation\]\)/);
 });
 test('AC-FD-THEME-001: merchant frontdesk follows explicit light and dark tokens, not OS preference', () => {
   const css = read('frontdesk/styles.css');

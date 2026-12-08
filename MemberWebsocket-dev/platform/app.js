@@ -2811,8 +2811,7 @@
       };
       if(!merchantEntry&&rootCanEnterMerchant&&tenant.status==='active'&&!tenant.expired){
         const entryGroup=actionGroup('總管理員設定','tenant-settings-actions');
-        const surfaces=[['admin','管理商家']];
-        if(tenant.features?.booking===true&&tenant.features?.frontdesk===true)surfaces.push(['frontdesk','櫃檯設定']);
+        const surfaces=[['admin','管理商家'],['frontdesk','櫃檯設定']];
         for(const [surface,label] of surfaces){
           const entry=document.createElement('a');
           if(!window.NativeMerchantWorkbench)continue;

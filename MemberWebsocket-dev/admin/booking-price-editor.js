@@ -7,7 +7,7 @@
     const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(value)).map(x=>[x.type,x.value]));
     return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
   };
-  async function open({service,request,onSaved=async()=>{}}) {
+  async function open({service,request,pendingActivation=false,onSaved=async()=>{}}) {
     closeCurrent?.();
     const opener=document.activeElement;
     const overlay=document.createElement('div');overlay.className='booking-price-overlay';
@@ -17,6 +17,12 @@
     dialog.querySelector('[data-current]').textContent=`目前價格 ${money(service.priceAmount)}`;
     overlay.append(dialog);document.body.append(overlay);
     const form=dialog.querySelector('form'),price=form.elements.priceAmount,mode=form.elements.mode,date=form.elements.publishAt,submit=form.querySelector('[type="submit"]'),message=form.querySelector('[data-message]'),history=dialog.querySelector('[data-history]'),reset=form.querySelector('[data-reset]');
+    if(pendingActivation){
+      mode.querySelector('[value="immediate"]').remove();
+      mode.value='scheduled';
+      dialog.querySelector('.booking-price-hint').textContent='僅預存排程，不會變更目前價格或正式排程。另行開通後，才按設定時間生效；已成立預約保留原價。';
+      dialog.querySelector('h4').textContent='預存調價';
+    }
     price.value=String(service.priceAmount);let editing=null,busy=false,pending=null;
     const close=()=>{if(busy)return;document.removeEventListener('keydown',key);overlay.remove();if(closeCurrent===close)closeCurrent=null;if(opener?.isConnected)opener.focus();};
     const key=e=>{
@@ -29,23 +35,23 @@
     };
     closeCurrent=close;document.addEventListener('keydown',key);dialog.querySelector('[data-close]').addEventListener('click',close);
     overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
-    const updateMode=()=>{const scheduled=mode.value==='scheduled';form.querySelector('[data-time]').classList.toggle('hidden',!scheduled);date.required=scheduled;submit.textContent=editing?'儲存改期':scheduled?'設定發佈時間':'立即發佈';};
+    const updateMode=()=>{const scheduled=mode.value==='scheduled';form.querySelector('[data-time]').classList.toggle('hidden',!scheduled);date.required=scheduled;submit.textContent=editing?'儲存改期':scheduled?(pendingActivation?'預存調價':'設定發佈時間'):'立即發佈';};
     mode.addEventListener('change',()=>{pending=null;updateMode();});
     form.addEventListener('input',()=>{pending=null;});
-    reset.addEventListener('click',()=>{editing=null;pending=null;reset.classList.add('hidden');mode.disabled=false;mode.value='immediate';date.value='';price.value=String(service.priceAmount);message.textContent='';updateMode();});
+    reset.addEventListener('click',()=>{editing=null;pending=null;reset.classList.add('hidden');mode.disabled=false;mode.value=pendingActivation?'scheduled':'immediate';date.value='';price.value=String(service.priceAmount);message.textContent='';updateMode();});
     const setBusy=value=>{busy=value;dialog.setAttribute('aria-busy',String(value));for(const el of form.querySelectorAll('input,select,button'))el.disabled=value;mode.disabled=value||Boolean(editing);};
     async function loadHistory(){
       const data=await request('admin.booking.price.catalog',{serviceId:service.serviceId});
       if(!overlay.isConnected)return;history.replaceChildren();
       const rows=Array.isArray(data.publications)?data.publications:[];
-      if(!rows.length){history.textContent='尚無價格發佈紀錄。';return;}
+      if(!rows.length){history.textContent=pendingActivation?'尚無預存調價。':'尚無價格發佈紀錄。';return;}
       for(const row of rows){
         const line=document.createElement('div');line.className='booking-price-history-row';
-        const text=document.createElement('p');text.textContent=`${money(row.priceAmount)} · ${time(row.publishAt)} · ${{scheduled:'待發佈',published:'已發佈',cancelled:'已取消'}[row.status]||row.status}`;line.append(text);
+        const text=document.createElement('p');text.textContent=`${money(row.priceAmount)} · ${time(row.publishAt)} · ${row.pendingActivation?(row.expired?'生效時間已過，請改期或撤回':'待開通') : ({scheduled:'待發佈',published:'已發佈',cancelled:'已取消'}[row.status]||row.status)}`;line.append(text);
         if(row.status==='scheduled'){
           const actions=document.createElement('div');actions.className='booking-price-history-actions';
           const edit=document.createElement('button');edit.type='button';edit.className='button button-outline';edit.textContent='改期';edit.addEventListener('click',()=>{if(busy)return;editing=row;pending=null;price.value=String(row.priceAmount);date.value=local(row.publishAt);mode.value='scheduled';mode.disabled=true;reset.classList.remove('hidden');message.textContent='正在修改此筆排程；其他價格不受影響。';updateMode();price.focus();});
-          const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-danger';cancel.textContent='取消排程';let cancelId=null;
+          const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-danger';cancel.textContent=row.pendingActivation?'撤回預存':'取消排程';let cancelId=null;
           cancel.addEventListener('click',async()=>{
             if(busy||!window.confirm(`取消 ${time(row.publishAt)} 的 ${money(row.priceAmount)} 價格排程？`))return;
             cancelId ||= crypto.randomUUID();setBusy(true);message.textContent='處理中…';

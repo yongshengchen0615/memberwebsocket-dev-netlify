@@ -26,10 +26,13 @@ const officialId = /^@[a-zA-Z0-9._-]{2,80}$/;
 const invalid = message => new PlatformError(400,'PLATFORM_INVALID_INPUT',message);
 const id = value => typeof value==='string' && technicianIdPattern.test(value);
 
-export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,renderTechnicianReviewNotice=null}) {
+export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,renderTechnicianReviewNotice=null,allowClosedLineSettings=false,allowClosedScheduleSettings=false}) {
   const action=actions.get(body.action);
-  if (!tenant?.id || tenant.features?.booking!==true) throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家未開通預約與技師功能。');
-  if (tenant.features.technician===false) throw new PlatformError(403,'FEATURE_DISABLED','總管理員尚未開放此商家的技師功能。');
+  const closedLineSettings=allowClosedLineSettings===true&&(action==='settings.save'||(action==='get'&&body.includeReviewServices!==true));
+  const closedScheduleSettings=allowClosedScheduleSettings===true&&['availability.get','availability.schedule.save','availability.vacation.save'].includes(action);
+  const closedSettings=closedLineSettings||closedScheduleSettings;
+  if (!tenant?.id || (!closedSettings&&tenant.features?.booking!==true)) throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家未開通預約與技師功能。');
+  if (!closedSettings&&tenant.features.technician===false) throw new PlatformError(403,'FEATURE_DISABLED','總管理員尚未開放此商家的技師功能。');
   const request=(p_action,p_body={},rpc='platform_technician_admin')=>technicianRpc(db,rpc,{
     p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action,p_body,
   });

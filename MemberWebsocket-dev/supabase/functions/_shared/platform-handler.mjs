@@ -41,6 +41,17 @@ function nativePointsDto(data) {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SQL_ERRORS = {
   BOOKING_SERVICE_CONFLICT:[409,'這個預約項目已變更，請重新載入。'],
+  BOOKING_SERVICE_PRICE_DRAFT_IN_USE:[409,'請先撤回這個預約項目的預存調價，再移除項目。'],
+  FRONTDESK_SHARE_UNAVAILABLE:[409,'無法選用此商家的共用通知，請確認來源仍開放且已授權。'],
+  FRONTDESK_DEFAULT_NOT_CONFIGURED:[409,'總管理員尚未開啟預設櫃檯通知。'],
+  FRONTDESK_SHARED_SOURCE_REQUIRES_CUSTOM:[409,'共用櫃檯的來源商家必須使用自己的櫃檯通知。'],
+  FRONTDESK_LINE_DRAFT_CONFLICT:[409,'櫃檯原 LINE 設定已變更，請重新確認預存內容後再開通。'],
+  FRONTDESK_PREFERENCE_DRAFT_CONFLICT:[409,'櫃檯原設定已變更，請重新確認預存內容後再開通。'],
+  TECHNICIAN_VACATION_DRAFT_CONFLICT:[409,'有預存休假日期已過期或正式休假已變更，請先撤回預存休假設定再開通。'],
+  TECHNICIAN_SCHEDULE_DRAFT_CONFLICT:[409,'預存班表的原設定已變更，請確認班表後再開通。'],
+  TECHNICIAN_LEAVE_DRAFT_CONFLICT:[409,'預存排休設定的原版本已變更，請重新確認並儲存後再開通。'],
+  BOOKING_PRICE_DRAFT_INVALID_TIME:[409,'有預存調價的生效時間已過或超出商家有效期限，請先改期或撤回。'],
+  BOOKING_SERVICE_IN_USE:[409,'票券、集點卡或會員活動仍使用這個預約項目，不能移除。'],
   BOOKING_SERVICE_TYPE_IN_USE:[409,'仍有預約項目使用此類型，不能移除。'],
   DUPLICATE_SERVICE_TYPE:[409,'已有相同名稱的項目類型。'],
   BOOKING_REWARD_POINT_CARD_UNAVAILABLE:[409,'此集點卡未啟用或已過期。'],
@@ -243,7 +254,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         // No unregistered route may fall through to a different login mode.
         const readDesk=['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get',
           'platform.frontdesk.shared-ops.source.get','platform.frontdesk.shared-ops.get'].includes(body.action);
-        const writeDesk=['platform.frontdesk.settings.save','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save',
+        const writeDesk=['platform.frontdesk.settings.save','platform.frontdesk.settings.discard','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save',
           'platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete',
           'platform.frontdesk.notification-share.save','platform.frontdesk.shared-ops.source.save','platform.frontdesk.shared-ops.source.label.save',
           'platform.frontdesk.shared-ops.save'].includes(body.action);
@@ -254,10 +265,12 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readTechnicianLine=body.action==='platform.technician.get'&&!readTechnicianReview;
         const writeTechnicianLine=body.action==='platform.technician.settings.save';
         const writeRosterProfile=body.action==='admin.booking.resources.technician.save';
+        const discardRosterProfile=body.action==='admin.booking.resources.technician.discard-draft';
         const writeTechnicianLifecycle=['platform.technician.roster.unlink','platform.technician.roster.remove'].includes(body.action);
         const writeTechnicianReview=['platform.technician.review','platform.technician.roster.create','platform.technician.roster.update'].includes(body.action);
         const readTechnician=readTechnicianLine||['platform.technician.leave-policy.get','platform.technician.availability.get'].includes(body.action);
-        const writeTechnician=writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
+        const discardTechnicianVacation=body.action==='platform.technician.availability.vacation.discard-draft';
+        const writeTechnician=discardTechnicianVacation||writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
           'platform.technician.availability.vacation.add','platform.technician.availability.vacation.save',
           'platform.technician.availability.vacation.remove'].includes(body.action);
         const ticketRules=new Map([
@@ -276,7 +289,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
         const readAdmin=body.surface==='admin'&&(readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeGrantPreset||writeRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const writeAdmin=body.surface==='admin'&&(writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -292,7 +305,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         const tenant=result.data;
         if(tenant?.business!==body.business||!tenant.tenantId||
-          (isDesk&&(tenant.features?.booking!==true||tenant.features?.frontdesk!==true)))
+          (isDesk&&tenant.settingsOnly!==true&&(tenant.features?.booking!==true||tenant.features?.frontdesk!==true)))
           throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開放櫃檯設定或已停用。');
         const limit=await db.rpc('consume_api_rate_limit',{
           p_principal_hash:await payloadHash(['workbench',tenant.actor,tenant.tenantId]),
@@ -315,6 +328,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               input={id,expectedUpdatedAt,requestId,preset,hash:await payloadHash({id,expectedUpdatedAt,preset})};
             }
             const result=await db.rpc('platform_root_native_grant_presets',{p_slug:tenant.business,p_session_hash:digest,p_input:input});
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
+          }
+          if(discardRosterProfile){
+            const {technicianId,expectedUpdatedAt,requestId}=body;
+            if(!uuid.test(technicianId||'')||!nativeDate(expectedUpdatedAt)||!uuid.test(requestId||''))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新讀取技師設定後再試。');
+            const result=await db.rpc('platform_root_discard_technician_profile',{
+              p_slug:tenant.business,p_session_hash:digest,p_technician_id:technicianId,
+              p_expected_updated_at:expectedUpdatedAt,p_request_id:requestId,
+            });
             if(result.error)throw databaseError(result.error);
             return json({ok:true,data:result.data});
           }
@@ -355,7 +379,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               p_expected_updated_at:save?body.expectedUpdatedAt:null,p_input:save?{value}:null,
             });
             if(response.error)throw databaseError(response.error);
-            return json({ok:true,data:{[key]:response.data.value,updatedAt:response.data.updatedAt}});
+            return json({ok:true,data:{[key]:response.data.value,updatedAt:response.data.updatedAt,
+              ...(response.data.pendingActivation===true?{pendingActivation:true,draftConflict:response.data.draftConflict===true}:{}),
+              ...(response.data.draftConflict===true?{draftConflict:true}:{})}});
           }
           if(readModuleLine||writeModuleLine){
             const callLine=async(action,feature=null,input={})=>{
@@ -365,7 +391,9 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               if(response.error)throw databaseError(response.error);
               if(response.data?.authorization!=='platform-root'||response.data.tenant?.slug!==tenant.business)
                 throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法確認此商家的 LINE 設定。');
-              return response.data;
+              return {...response.data,tenant:{...response.data.tenant,
+                configurableLineFeatures:CLIENT_VERSION_SURFACES.filter(key=>record(response.data.tenant.moduleLine?.[key])),
+              }};
             };
             if(readModuleLine)return json({ok:true,data:await callLine('get')});
             const {feature,purpose,mode,expectedVersion,requestId}=body;
@@ -373,8 +401,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               !Number.isSafeInteger(expectedVersion)||expectedVersion<1)
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入這個入口的 LINE 設定。');
             const current=(await callLine('get')).tenant;
-            if(current.features?.[feature]!==true)throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未核准。');
             const selected=current.moduleLine?.[feature];
+            if(!record(selected))throw new PlatformError(403,'FEATURE_DISABLED','此功能尚未開放設定。');
             if(body.action==='platform.line.save'){
               const key={membership:'memberLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId',booking:'bookingLiffId'}[feature];
               const ownerLine=body.line;
@@ -400,9 +428,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               }else{
                 if(selected?.notifications?.member?.mode!=='custom'||selected.notifications.member.channelId!==channel)
                   throw new PlatformError(400,'INVALID_NOTIFICATION_CREDENTIALS','新增通道、換通道或重新啟用時須輸入 Token。');
-                const stored=await db.rpc('platform_notification_credentials',{p_tenant_id:tenant.tenantId,p_feature:feature});
+                const stored=await db.rpc('platform_root_native_module_line_envelope',{
+                  p_slug:tenant.business,p_session_hash:digest,p_feature:feature,p_channel:channel,
+                });
                 if(stored.error)throw databaseError(stored.error);
-                envelope=stored.data?.member?.envelope;
+                envelope=stored.data;
                 if(!envelope)throw new PlatformError(409,'NOTIFICATION_NOT_CONFIGURED','找不到可沿用的通知憑證。');
                 const credential=await openCredentials(key,envelope,await encryptionKey());
                 await verifyNotificationToken(credential.channelAccessToken,channel,fetchImpl);
@@ -419,7 +449,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 typeof body.title!=='string'||Array.from(body.title.trim()).length>60||/[\u0000-\u001f\u007f]/.test(body.title)||
                 (visibility!==undefined&&(!record(visibility)||!Object.keys(visibility).length||
                  Object.entries(visibility).some(([key,value])=>!CLIENT_VERSION_SURFACES.includes(key)||typeof value!=='boolean'))))
-                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認抬頭、版本號與已開放的用戶端設定。');
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認抬頭、版本號與用戶端設定。');
               const title=body.title.trim()||null;
               const hash=await payloadHash({expectedVersion:body.expectedVersion,title,...(visibility?{visibility}:{})});
               input={requestId:body.requestId,expectedVersion:body.expectedVersion,title,hash,...(visibility?{versionVisibility:visibility}:{})};
@@ -428,19 +458,42 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               p_slug:tenant.business,p_session_hash:digest,p_action:writeClientDisplay?'save':'get',p_input:input,
             });
             if(display.error)throw databaseError(display.error);
-            return json({ok:true,data:display.data});
+            return json({ok:true,data:{...display.data,tenant:{
+              ...display.data.tenant,clientVersionFeatures:CLIENT_VERSION_SURFACES,
+            }}});
           }
           if(readTechnicianReview){
             const reviewed=await db.rpc('platform_root_native_technician_review_read',{
               p_slug:tenant.business,p_session_hash:digest,
             });
-            if(reviewed.error)throw databaseError(reviewed.error);
+            if(reviewed.error)throw reviewed.error.message==='TECHNICIAN_UNAVAILABLE'?
+              technicianDatabaseError(reviewed.error):databaseError(reviewed.error);
             return json({ok:true,data:reviewed.data});
+          }
+          const nativeLeaveRead=body.action==='platform.technician.leave-policy.get';
+          const nativeLeaveSave=body.action==='platform.technician.leave-policy.save';
+          if(nativeLeaveRead||nativeLeaveSave){
+            const response=await db.rpc('platform_root_native_technician_availability',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:nativeLeaveSave?'policy.save':'policy.get',p_technician:null,
+              p_input:nativeLeaveSave?{version:body.version,policy:body.policy}:{},
+            });
+            if(response.error)throw ['TECHNICIAN_LEAVE_INVALID_POLICY','TECHNICIAN_UNAVAILABLE'].includes(response.error.message)?
+              technicianDatabaseError(response.error):databaseError(response.error);
+            return json({ok:true,data:response.data});
+          }
+          if(discardTechnicianVacation){
+            if(!uuid.test(body.technicianId||'')||!(/^[a-f0-9]{64}$/).test(body.expectedVersion||''))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新讀取這位技師的排班資料再試。');
+            const response=await db.rpc('platform_root_native_technician_availability',{
+              p_slug:tenant.business,p_session_hash:digest,p_action:'vacation.discard-draft',p_technician:body.technicianId,
+              p_input:{expectedVersion:body.expectedVersion},
+            });
+            if(response.error)throw databaseError(response.error);
+            return json({ok:true,data:response.data});
           }
           if(readTechnician||writeTechnician){
             const technicianOps={
               'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove'],
-              'platform_admin_technician_leave_policy':['get','save'],
             };
             let reviewNotice;
             const bridge={rpc:async(name,args)=>{
@@ -463,7 +516,6 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                 (name==='platform_technician_review_provisioning'&&body.action==='platform.technician.review'&&args.p_action==='approve'));
               if(!line&&!lifecycle&&!reviewed&&(!Object.hasOwn(technicianOps,name)||!technicianOps[name].includes(args.p_action)))
                 throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
-              const policy=name==='platform_admin_technician_leave_policy';
               const response=line?await db.rpc('platform_root_native_technician_line',{
                 p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,p_input:args.p_body,
               }):lifecycle?await db.rpc('platform_root_native_technician_roster_lifecycle',{
@@ -473,16 +525,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               }):reviewed?await db.rpc('platform_root_native_technician_review_write',{
                 p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,p_input:args.p_body,
               }):await db.rpc('platform_root_native_technician_availability',{
-                p_slug:tenant.business,p_session_hash:digest,p_action:policy?'policy.'+args.p_action:args.p_action,
-                p_technician:policy?null:args.p_technician_id,p_input:args.p_body,
+                p_slug:tenant.business,p_session_hash:digest,p_action:args.p_action,
+                p_technician:args.p_technician_id,p_input:args.p_body,
               });
-              if(['WORKBENCH_SESSION_INVALID','PLATFORM_ADMIN_REQUIRED','BUSINESS_FORBIDDEN','TENANT_REAUTH_REQUIRED']
+              if(['WORKBENCH_SESSION_INVALID','PLATFORM_ADMIN_REQUIRED','BUSINESS_FORBIDDEN','TENANT_REAUTH_REQUIRED','TECHNICIAN_VACATION_DRAFT_CONFLICT']
                 .includes(response.error?.message))throw databaseError(response.error);
               if(reviewed&&!response.error&&body.action==='platform.technician.review')reviewNotice=response.data?.notification;
               return response;
             }};
             const data=await technicianAdmin({db:bridge,actor:tenant.actor,issuedAt:tenant.issuedAt,
-              tenant:{id:tenant.tenantId,name:tenant.name,features:tenant.features},body,encryptionKey,fetchImpl,renderTechnicianReviewNotice});
+              tenant:{id:tenant.tenantId,name:tenant.name,features:tenant.features},body,encryptionKey,fetchImpl,renderTechnicianReviewNotice,
+              allowClosedLineSettings:readTechnicianLine||writeTechnicianLine,
+              allowClosedScheduleSettings:['platform.technician.availability.get','platform.technician.availability.schedule.save','platform.technician.availability.vacation.save'].includes(body.action)});
             return json({ok:true,data});
           }
 
@@ -505,6 +559,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(nativeOfferReads.has(body.action)||nativeOfferWrites.has(body.action)){
             const action=body.action;
             const args=nativeOfferInput(body,{record,nativeId,nativeDate,uuid});
+            if(action==='admin.event-tickets.save'&&Object.hasOwn(body,'calendarDraftOnly')){
+              if(body.calendarDraftOnly!==true||!Object.hasOwn(body,'calendarEnabled'))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新載入日曆開通狀態。');
+              args.calendarDraftOnly=true;
+            }
             if(action==='admin.event-tickets.save'&&Object.hasOwn(body,'calendarEnabled')){
               if(typeof body.calendarEnabled!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認加入日曆設定。');
               Object.assign(args,{calendarEnabled:body.calendarEnabled,origin});
@@ -550,10 +609,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             const requestId=typeof body.requestId==='string'&&body.requestId.startsWith('COPY-')?body.requestId.slice(5):'';
             if(!uuid.test(requestId)||!nativeId(body.sourceId)||typeof body.title!=='string'||body.title.trim().length<1||body.title.length>100)
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認要複製的票券與名稱。');
+            if(body.draftOnly!==undefined&&typeof body.draftOnly!=='boolean')
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新開啟票券設定。');
             const title=body.title.trim();
-            const result=await db.rpc('platform_root_native_offer_copy',{
+            const identity=[body.kind,body.sourceId,title];
+            const preconfigure=body.draftOnly===true;
+            if(preconfigure&&!nativeDate(body.expectedUpdatedAt))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','來源票券版本有誤，請重新載入。');
+            const result=await db.rpc(preconfigure?'platform_root_native_offer_draft_copy':'platform_root_native_offer_copy',{
               p_slug:tenant.business,p_session_hash:digest,p_kind:body.kind,p_id:body.sourceId,
-              p_title:title,p_request_id:requestId,p_payload_hash:await payloadHash([body.kind,body.sourceId,title]),
+              p_title:title,p_request_id:requestId,
+              ...(preconfigure?{p_source_version:body.expectedUpdatedAt}:{}),
+              p_payload_hash:await payloadHash(preconfigure?[...identity,body.expectedUpdatedAt,'draft']:identity),
             });
             if(result.error)throw databaseError(result.error);
             return json({ok:true,data:result.data});
@@ -609,7 +676,10 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           if(body.action==='admin.member-tiers.save'){
             if(!Array.isArray(body.tierSettings)||body.tierSettings.length!==4)
               throw new PlatformError(400,'INVALID_TIER_SETTINGS','請確認會員階級設定。');
+            if(body.draftOnly!==undefined&&typeof body.draftOnly!=='boolean')
+              throw new PlatformError(400,'INVALID_TIER_SETTINGS','請重新開啟會員等級設定。');
             input.tierSettings=body.tierSettings;
+            if(body.draftOnly!==undefined)input.draftOnly=body.draftOnly;
           }
           if(['admin.terms.draft.save','admin.terms.activate'].includes(body.action)){
             if(!uuid.test(body.requestId||'')||(body.id!=null&&(!uuid.test(body.id)||!validDate(body.expectedUpdatedAt)))
@@ -638,15 +708,78 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
               f?.calendar===true?offers('admin.calendar-items.list'):{},
             ]);
             const data=panels.reduce((prev,panel)=>({...prev,...panel,stats:{...prev.stats,...panel.stats}}),native.data);
-            return json({ok:true,data});
+            return json({ok:true,data:{...data,configurableFeatures:{...data.configurableFeatures,membership:data.tierSettingsPending===true,booking:true,events:true,eventDefinitions:true,activityDefinitions:true}}});
           }
           return json({ok:true,data:native.data});
         }
+        const deskSettingsOnly=tenant.settingsOnly===true;
         if(body.action==='platform.frontdesk.access')
-          return json({ok:true,data:{authorization:'platform-root',tenant:{
+          return json({ok:true,data:{authorization:'platform-root',...(deskSettingsOnly?{settingsOnly:true}:{}),tenant:{
             name:tenant.name,slug:tenant.business,status:'active',expired:false,onboarding:{adminReady:true},
-            features:{booking:true,frontdesk:true},
+            features:{booking:tenant.features?.booking===true,frontdesk:tenant.features?.frontdesk===true},
           }}});
+        if(body.action==='platform.frontdesk.settings.discard'){
+          if(!deskSettingsOnly)throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','只有尚未套用的櫃檯設定可撤回。');
+          if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1)
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','操作識別碼或版本不正確。');
+          const input={requestId:body.requestId,expectedVersion:body.expectedVersion};
+          const discarded=await db.rpc('platform_root_closed_frontdesk_line',{
+            p_slug:tenant.business,p_session_hash:digest,p_action:'line.discard',
+            p_input:{...input,payloadHash:await payloadHash(['line.discard',input])},
+          });
+          if(discarded.error)throw databaseError(discarded.error);
+          return json({ok:true,data:discarded.data});
+        }
+        if(deskSettingsOnly&&['platform.frontdesk.shared-ops.source.get','platform.frontdesk.shared-ops.source.save',
+          'platform.frontdesk.shared-ops.source.label.save'].includes(body.action)){
+          const bridge={rpc:(name,args)=>{
+            if(name!=='platform_merchant_frontdesk_labeled_choice'||args.p_actor!==tenant.actor
+              ||args.p_tenant_id!==tenant.tenantId||args.p_issued_at!==tenant.issuedAt)
+              throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+            return db.rpc('platform_root_closed_assigned_frontdesk',{p_slug:tenant.business,p_session_hash:digest,
+              p_action:args.p_action,p_enabled:args.p_enabled,p_source_version:args.p_source_version??body.sourceVersion??null,
+              p_display_name:args.p_display_name,p_version:args.p_display_name_version});
+          }};
+          const settings=await sharedFrontdeskMerchant({db:bridge,body,actor:tenant.actor,issuedAt:tenant.issuedAt,allowClosedSource:true,
+            tenant:{id:tenant.tenantId,features:tenant.features,capabilities:{dataPlaneVerified:true}}});
+          return json({ok:true,data:settings});
+        }
+        if(deskSettingsOnly){
+          const lineSettings=body.action==='platform.frontdesk.settings.save';
+          if(!lineSettings&&!['platform.frontdesk.get','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save'].includes(body.action))
+            throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','櫃檯功能開通後才可執行此操作。');
+          const draft=(action,input={})=>db.rpc('platform_root_closed_frontdesk_preferences',{
+            p_slug:tenant.business,p_session_hash:digest,p_action:action,p_input:input,
+          });
+          if(body.action==='platform.frontdesk.get'){
+            const settings=await draft('get');
+            if(settings.error)throw databaseError(settings.error);
+            return json({ok:true,data:settings.data});
+          }
+          const bridge={rpc:async(name,args)=>{
+            if(args.p_actor!==tenant.actor||args.p_tenant_id!==tenant.tenantId||args.p_issued_at!==tenant.issuedAt)
+              throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+            let saved;
+            if(lineSettings&&args.p_action==='settings.save'&&['platform_frontdesk_replay','platform_frontdesk_admin'].includes(name)){
+              const replay=name==='platform_frontdesk_replay';
+              saved=await db.rpc('platform_root_closed_frontdesk_line',{p_slug:tenant.business,p_session_hash:digest,
+                p_action:replay?'line.replay':'line.save',p_input:replay?{requestId:args.p_request_id,payloadHash:args.p_hash}:args.p_body});
+            }else if(lineSettings&&['platform_frontdesk_default_opt_in','platform_frontdesk_borrowed_opt_in'].includes(name)){
+              const borrowed=name==='platform_frontdesk_borrowed_opt_in';
+              saved=await db.rpc('platform_root_closed_frontdesk_line',{p_slug:tenant.business,p_session_hash:digest,
+                p_action:borrowed?'line.borrowed.save':'line.default.save',p_input:{requestId:args.p_request_id,payloadHash:args.p_payload_hash,
+                  expectedVersion:args.p_expected_version,loginChannelId:args.p_login_channel,liffId:args.p_liff_id,enabled:args.p_enabled,
+                  ...(borrowed?{sourceTenantId:args.p_source_tenant_id}:{})}});
+            }else if(name==='platform_frontdesk_admin'&&['preferences.save','rejection-settings.save'].includes(args.p_action)){
+              saved=await draft(args.p_action,args.p_body);
+            }else throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+            if(saved.error)throw databaseError(saved.error);
+            return saved;
+          }};
+          const data=await frontdeskAdmin({db:bridge,body,actor:tenant.actor,issuedAt:tenant.issuedAt,
+            tenant:{id:tenant.tenantId,features:tenant.features},encryptionKey,fetchImpl,allowClosedPreferences:true,allowClosedLine:lineSettings});
+          return json({ok:true,data});
+        }
         const call=async(action,input={})=>{
           const response=await db.rpc('platform_root_native_frontdesk_settings',{
             p_slug:tenant.business,p_session_hash:digest,p_action:action,p_input:input,
