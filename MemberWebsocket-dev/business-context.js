@@ -238,6 +238,29 @@
  // A cross-LIFF return resolves exactly one public entry for this merchant,
  // without changing the membership page's active LINE ID or feature context.
  const memberReturnKeys=Object.freeze({booking:'bookingLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId'});
+ const joinReturnKey='member-join-return:v1';
+ const joinEntries=Object.freeze({booking:'booking',points:'points',event:'events',calendar:'calendar'});
+ function rememberMemberJoin(source,business){
+  if(source!==entry||!Object.hasOwn(joinEntries,source)||!slug||business!==slug||!allows(joinEntries[source]))return;
+  try{window.sessionStorage.setItem(joinReturnKey,JSON.stringify({entry:source,business,savedAt:Date.now()}));}catch{}
+ }
+ function readMemberJoin(config){
+  if(entry!=='member'||!slug||config.business!==slug)return null;
+  try{
+   const saved=JSON.parse(window.sessionStorage.getItem(joinReturnKey)||'null');
+   const age=Date.now()-saved?.savedAt;
+   if(saved?.business===slug&&Object.hasOwn(joinEntries,saved.entry)&&allows(joinEntries[saved.entry])&&age>=0&&age<10*60*1000)
+    return {entry:saved.entry,business:slug};
+  }catch{}
+  return null;
+ }
+ function clearMemberJoin(business){
+  if(entry!=='member'||!slug||business!==slug)return;
+  try{
+   const pending=JSON.parse(window.sessionStorage.getItem(joinReturnKey)||'null');
+   if(pending?.business===business)window.sessionStorage.removeItem(joinReturnKey);
+  }catch{}
+ }
  async function memberReturnLiff(config,feature){
   if(entry!=='member'||!slug||!configs.has(config)||config.business!==slug||
      !Object.hasOwn(memberReturnKeys,feature)||!allows(feature))return null;
@@ -249,7 +272,7 @@
   return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
     typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,memberReturnLiff,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

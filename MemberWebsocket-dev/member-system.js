@@ -1198,6 +1198,7 @@
     // the originating page's query string/authentication data.
     const surface = /^\/(booking|points|event|calendar)(?:\/|\/index\.html)?$/.exec(new URL(window.location.href).pathname)?.[1];
     if (surface) {
+      window.BusinessContext?.rememberMemberJoin?.(surface, config?.business);
       const join = new URL(url);
       join.searchParams.set('joinFrom', surface);
       url = join.href;

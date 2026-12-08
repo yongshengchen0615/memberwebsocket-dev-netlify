@@ -11,7 +11,14 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>new Promise(r=>server.close(r)));
 const journeys=['production','testing'].flatMap(environment=>['points','booking','event','calendar'].map(surface=>({environment,surface})));
 journeys.push({environment:'testing',surface:'booking',fallback:'foreign-config'},
-              {environment:'testing',surface:'booking',fallback:'sdk-noop'});
+              {environment:'testing',surface:'booking',fallback:'sdk-noop'},
+              {environment:'testing',surface:'booking',fallback:'callback-lost-source'},
+              {environment:'testing',surface:'booking',fallback:'source-after-init'},
+              {environment:'testing',surface:'booking',fallback:'expired-join'},
+              {environment:'testing',surface:'booking',fallback:'other-merchant-join'},
+              {environment:'testing',surface:'booking',fallback:'no-callback'},
+              {environment:'testing',surface:'booking',fallback:'active-no-callback'},
+              ...['points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'no-callback'})));
 for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environment+'_'+surface+(fallback?'_'+fallback:'')+' — membership-required recovery discovers the same merchant membership LIFF',async({page})=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8')),calls=[],errors=[],nativeLaunches=[];
  const native=environment==='testing'&&surface==='booking';
@@ -20,6 +27,21 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
  const terms={id:'test-only-terms',version:'1',title:'合成條款',body:'合成條款',required:true};
  const active={memberId:'synthetic-member',displayName:'Synthetic',status:'active',profileComplete:true,membershipRequired:false};
  let joined=false, corruptedReturnLookup=false;
+ const noReturn=['expired-join','other-merchant-join','active-no-callback'].includes(fallback);
+ const callbackWithoutSource=noReturn||['callback-lost-source','source-after-init','no-callback'].includes(fallback);
+ const callbackTransform = callbackWithoutSource ? `if(url.includes('/member/')){
+   const u=new URL(url);u.searchParams.delete('joinFrom');
+   if(${JSON.stringify(!['no-callback','active-no-callback'].includes(fallback))})u.searchParams.set('liff.state','/?business=merchant-a');
+   const key='member-join-return:v1';
+   if(${JSON.stringify(fallback==='source-after-init')})sessionStorage.removeItem(key);
+   if(${JSON.stringify(fallback==='expired-join'||fallback==='other-merchant-join')}){
+     const stored=JSON.parse(sessionStorage.getItem(key)||'{}');
+     ${fallback==='expired-join'?'stored.savedAt=Date.now()-11*60*1000;':"stored.business='merchant-b';"}
+     sessionStorage.setItem(key,JSON.stringify(stored));
+   }
+   location.assign(u);return;
+ }` : '';
+ const settledMemberUrl=base+'/member/?business=merchant-a&joinFrom='+surface;
  await page.setViewportSize({width:390,height:844});
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/config.json*',r=>r.fulfill({json:{...profile,realtimeEnabled:false}}));
@@ -31,7 +53,7 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
   expect([...url.searchParams.entries()]).toEqual([['business','merchant-a']]);
   return route.fulfill({status:302,headers:{location:base+'/'+surface+'/?business=merchant-a'+(native?'&native-handoff=1':'')}});
  });
- await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:"window.initializedLiffIds=[];window.liff={init:async({liffId})=>{if("+JSON.stringify(native)+"&&!"+JSON.stringify(fallback==='foreign-config')+"&&location.pathname==='/booking/'&&sessionStorage.getItem('qa-enrolled')&&!location.search.includes('native-handoff=1'))throw Error('Incorrect LIFF context after enrollment');window.initializedLiffIds.push(liffId);},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic',getProfile:async()=>({displayName:'Synthetic'}),openWindow:({url})=>{if("+JSON.stringify(fallback==='sdk-noop')+"&&url.startsWith('https://liff.line.me/'))return;location.assign(url);}};"}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:"window.initializedLiffIds=[];window.liff={init:async({liffId})=>{if("+JSON.stringify(native)+"&&!"+JSON.stringify(fallback==='foreign-config')+"&&location.pathname==='/booking/'&&sessionStorage.getItem('qa-enrolled')&&!location.search.includes('native-handoff=1'))throw Error('Incorrect LIFF context after enrollment');if("+JSON.stringify(fallback==='source-after-init')+"&&location.pathname==='/member/'&&!location.search.includes('joinFrom')){const u=new URL(location.href);u.searchParams.set('joinFrom','booking');history.replaceState({},'',u);}window.initializedLiffIds.push(liffId);},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic',getProfile:async()=>({displayName:'Synthetic'}),openWindow:({url})=>{if("+JSON.stringify(fallback==='sdk-noop')+"&&url.startsWith('https://liff.line.me/'))return;"+callbackTransform+"location.assign(url);}};"}));
  await page.route(profile.supabaseUrl+'/functions/v1/**',async route=>{
   const headers={'Access-Control-Allow-Origin':base,'Access-Control-Allow-Headers':'content-type,apikey','Access-Control-Allow-Methods':'POST,OPTIONS'};
   if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
@@ -45,14 +67,22 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
   }
   if(!joined&&String(body.action).endsWith('.bootstrap')&&!String(body.action).startsWith('user.member.'))return route.fulfill({status:403,headers,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED',message:'請先加入會員'}}});
   if(body.action==='user.member.profile.save')joined=true;
+  if(fallback==='active-no-callback'&&body.action==='user.member.bootstrap')joined=true;
   return route.fulfill({headers,json:{ok:true,data:{state:'claimed',profile:joined?active:{profileComplete:false,membershipRequired:true},terms}}});
  });
  await page.goto(base+'/'+surface+'/?business=merchant-a');
  await expect(page.locator('#joinMemberButton')).toBeVisible();
  await expect(page.locator('#retryButton')).toBeHidden();
  await page.locator('#joinMemberButton').click();
- await expect(page).toHaveURL(base+'/member/?business=merchant-a&joinFrom='+surface);
+ await expect(page).toHaveURL(new RegExp('/member/'));
  await expect.poll(()=>page.evaluate(()=>window.initializedLiffIds)).toEqual(['2010787602-Member']);
+ if(fallback==='active-no-callback'){
+  await expect(page.locator('#memberView')).toBeVisible();
+  await expect(page).toHaveURL(base+'/member/?business=merchant-a');
+  expect(nativeLaunches).toEqual([]);
+  expect(calls.some(c=>c.action==='user.member.profile.save')).toBe(false);
+  return;
+ }
  await expect(page.locator('#profileSetupView')).toBeVisible();
  expect(calls.filter(c=>c.action==='platform.business.public').map(c=>c.feature)).toEqual([features[surface],'membership']);
  await page.locator('#profileSurname').fill('林');
@@ -65,11 +95,23 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
  await page.locator('#profilePhone').fill('0912345678');
  await page.locator('#joinTermsAccepted').check();
  await expect(page.locator('#joinTermsAccepted')).toBeChecked();
- await expect(page).toHaveURL(base+'/member/?business=merchant-a&joinFrom='+surface);
+ if(!callbackWithoutSource)await expect(page).toHaveURL(settledMemberUrl);
+ if(fallback==='source-after-init'){
+  await expect(page).toHaveURL(/joinFrom=booking/);
+  expect(await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'))).toBeNull();
+ }
  if(native)await page.evaluate(()=>sessionStorage.setItem('qa-enrolled','1'));
  await page.locator('#saveProfileButton').click();
+ if(noReturn){
+  await expect(page.locator('#memberView')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp('/member/'));
+  expect(nativeLaunches).toEqual([]);
+  expect(calls.filter(c=>c.action==='user.member.profile.save')).toHaveLength(1);
+  return;
+ }
  const direct=fallback==='foreign-config';
  await expect(page).toHaveURL(base+'/'+surface+'/?business=merchant-a'+(native&&!direct?'&native-handoff=1':''));
+ if(['callback-lost-source','no-callback'].includes(fallback))expect(await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'))).toBeNull();
  if(direct)expect(corruptedReturnLookup).toBe(true);
  expect(nativeLaunches).toEqual(direct?[]:['/2010787602-'+surface+'/']);
  await expect.poll(()=>page.evaluate(()=>window.initializedLiffIds)).toEqual(['2010787602-'+surface]);
