@@ -127,3 +127,40 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   assert.equal(JSON.stringify(await admin('get')).includes('envelope'),false);
  }finally{await h.db.close();}
 });
+
+test('AC-FD-IDLE: server expiry is absolute at 30 minutes of inactivity, not polling, and bound to LINE identity and channel',async()=>{
+ const {PGlite}=require('@electric-sql/pglite');
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon; create role authenticated; create role service_role; create schema platform_private;');
+  await db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261205164485_frontdesk_browser_idle_sessions.sql'),'utf8'));
+  const call=async(action,actor=staff,loginChannel=channel,key='a'.repeat(64))=>
+    (await db.query('select public.platform_frontdesk_browser_idle_session($1,$2,$3,$4) value',[key,actor,loginChannel,action])).rows[0].value;
+  assert.equal(await call('begin'),true);
+  assert.equal(await call('check'),true);
+  assert.equal(await call('check',other),false);
+  assert.equal(await call('check',staff,'2010123456'),false);
+  assert.equal(await call('touch',other),false);
+  await db.query("update platform_private.frontdesk_browser_idle_sessions set last_activity_at=clock_timestamp()-interval '29 minutes 57 seconds'");
+  assert.equal(await call('check'),true);
+  assert.equal(await call('begin'),true,'same active identity can retry a lost bootstrap response');
+  assert.equal(await call('begin',other),false);
+  assert.equal(await call('begin',staff,'2010123456'),false);
+  assert.ok((await db.query("select last_activity_at < clock_timestamp()-interval '29 minutes' unchanged from platform_private.frontdesk_browser_idle_sessions")).rows[0].unchanged);
+  assert.equal(await call('touch'),true);
+  assert.ok((await db.query("select last_activity_at > clock_timestamp()-interval '30 seconds' advanced from platform_private.frontdesk_browser_idle_sessions")).rows[0].advanced);
+  await db.query("update platform_private.frontdesk_browser_idle_sessions set last_activity_at=clock_timestamp()-interval '30 minutes'");
+  assert.equal(await call('check'),false);
+  assert.equal(await call('touch'),false);
+  assert.equal(await call('begin'),false,'elapsed session cannot be restarted with the same key');
+  assert.equal(await call('begin',staff,channel,'b'.repeat(64)),true);
+  assert.equal(await call('end',staff,channel,'b'.repeat(64)),true);
+  assert.equal(await call('check',staff,channel,'b'.repeat(64)),false);
+  assert.equal(await call('begin',staff,channel,'b'.repeat(64)),false,'logged-out session cannot be restored');
+  for(const role of ['anon','authenticated']){
+   await db.exec('set role '+role);
+   await assert.rejects(call('check'),/permission denied/);
+   await db.exec('reset role');
+  }
+ }finally{await db.close();}
+});

@@ -143,3 +143,27 @@ test('AC-OPS-005: frontdesk booking window and elapsed-time failures are not mis
   assert.notEqual(error.message,'目前無法確認櫃檯服務，請稍後重試。');
  }
 });
+
+test('AC-FD-IDLE-EDGE: an expired browser session is rejected before booking scope, even with a valid LINE token',async()=>{
+ const {createFrontdeskHandler}=await import('../supabase/functions/_shared/frontdesk-handler.mjs');
+ const actor='U'+'4'.repeat(32),channel='2010999999',calls=[];
+ const db={rpc:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='consume_api_rate_limit')return {data:true};
+  if(name==='platform_frontdesk_context')return {data:{id:'10000000-0000-4000-8000-000000000001',frontdesk:{loginChannelId:channel}}};
+  if(name==='platform_frontdesk_browser_idle_session')return {data:false};
+  return {data:{bookings:[]}};
+ }};
+ const handler=createFrontdeskHandler({db,allowedOrigins:new Set(),verifyIdentity:async(token,aud)=>{
+  assert.equal(token,'verified');assert.equal(aud,channel);return {lineUserId:actor,issuedAtMs:Date.now()};
+ }});
+ const response=await handler(new Request('https://frontdesk.test',{method:'POST',body:JSON.stringify({action:'frontdesk.bookings',business:'shop-a',
+  idToken:'verified',frontdeskIdle:{key:'f'.repeat(64),operation:'check'}})}));
+ assert.equal(response.status,401);
+ assert.equal((await response.json()).error.code,'FRONTDESK_IDLE_EXPIRED');
+ const gate=calls.find(x=>x.name==='platform_frontdesk_browser_idle_session');
+ assert.equal(gate.args.p_actor,actor);
+ assert.equal(gate.args.p_channel,channel);
+ assert.notEqual(gate.args.p_key_hash,'f'.repeat(64));
+ assert.equal(calls.some(x=>x.name==='platform_frontdesk_request'),false);
+});

@@ -1,3 +1,4 @@
+import { checkFrontdeskBrowserIdle, frontdeskIdlePolicyVersion } from './frontdesk-browser-idle.mjs';
 import { PlatformError } from './platform-policy.mjs';
 import { verifyFrontdeskIdToken } from './platform-auth.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
@@ -16,7 +17,7 @@ const date = value => {
 const reason = /^(?:[a-z][a-z0-9_-]{0,90})$/;
 const invalid = () => new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的商家、預約與操作。');
 const actionMap = new Map(Object.entries({
-  'shared-frontdesk.public':'public','shared-frontdesk.bootstrap':'bootstrap','shared-frontdesk.apply':'apply',
+  'shared-frontdesk.public':'public','shared-frontdesk.idle':'idle','shared-frontdesk.bootstrap':'bootstrap','shared-frontdesk.apply':'apply',
   'shared-frontdesk.notifications.verify':'notifications.verify','shared-frontdesk.bookings':'bookings','shared-frontdesk.history':'history','shared-frontdesk.sync.status':'sync.status',
   'shared-frontdesk.booking.edit.list':'booking.edit.list','shared-frontdesk.booking.edit.options':'booking.edit.options',
   'shared-frontdesk.booking.edit.slots':'booking.edit.slots','shared-frontdesk.booking.edit.save':'booking.edit.save',
@@ -101,20 +102,23 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       catch (error) {throw new PlatformError(error?.status||400,'INVALID_JSON','請求格式不正確。');}
       const action=actionMap.get(body?.action);
       if (!action) throw invalid();
-      const needsStore=!['public','bootstrap','apply'].includes(action);
+      const needsStore=!['public','bootstrap','apply','idle'].includes(action);
       if (needsStore?(typeof body.business!=='string'||body.business.length<3||body.business.length>40||!businessSlug.test(body.business))
         :body.business!==undefined) throw invalid();
       const input=fieldsFor(action,body);
       await rate('shared-frontdesk:ingress:'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false);
       const portal=await rpc('platform_shared_frontdesk_public');
       if (action==='public') return json({ok:true,data:{enabled:portal?.enabled===true,
-        ...(portal?.enabled===true&&typeof portal.liffId==='string'?{liffId:portal.liffId}:{})}});
+        ...(portal?.enabled===true&&typeof portal.liffId==='string'?{liffId:portal.liffId,idlePolicyVersion:frontdeskIdlePolicyVersion}:{})}});
       if (portal?.enabled!==true || typeof portal.loginChannelId!=='string')
         throw new PlatformError(403,'SHARED_FRONTDESK_UNAVAILABLE','共用櫃檯入口目前未開放。');
       const identity=await verifyIdentity(body.idToken,portal.loginChannelId);
       if(!/^U[0-9a-f]{32}$/.test(identity?.lineUserId||'')||!Number.isFinite(identity.issuedAtMs))
         throw new PlatformError(401,'SHARED_FRONTDESK_AUTH_INVALID','共用櫃檯登入已失效，請重新登入。');
       await rate('shared-frontdesk:actor:'+identity.lineUserId,action==='apply'||action==='notifications.verify'||['booking.update','booking.reject_phone','booking.edit.save'].includes(action));
+      if(action==='idle'&&body.frontdeskIdle===undefined)throw invalid();
+      await checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action,identity,channel:portal.loginChannelId,bootstrap:action==='bootstrap'});
+      if (action==='idle') return json({ok:true,data:{active:true}});
       const identityArgs={p_actor:identity.lineUserId,p_channel_id:portal.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
       if (action==='bootstrap') {
