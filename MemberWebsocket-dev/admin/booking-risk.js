@@ -20,7 +20,7 @@
    section.replaceChildren(lead,scope);
    const summary=node('div','',{class:'booking-risk-overview','aria-label':'爽約政策概況'});
    const metric=(title,value,detail)=>{const card=node('div','',{class:'booking-risk-metric'});card.append(node('span',title),node('strong',String(value)),node('small',detail));summary.append(card);};
-   metric('目前政策',current.policy.enabled?'啟用':'停用','不追溯歷史爽約；停用時暫停限制');
+   metric(current.preactivation?'預先設定':'目前政策',current.policy.enabled?'啟用':'停用','不追溯歷史爽約；停用時暫停限制');
    if(!settingsOnly){
     metric('未到期的限制',restrictions.filter(active).length,'包含停用期間保留的紀錄');
     metric('最近爽約紀錄',(current.events||[]).length,'最多顯示最近 100 筆');
@@ -44,7 +44,7 @@
     if(type==='checkbox')input.checked=value===true;else if(type==='number'){input.min=ranges[key][0];input.max=ranges[key][1];input.step='1';}
     return addField(key,title,input);
    };
-   group('01  政策開關','預設停用；儲存並確認後才會生效。');field('enabled','啟用限制','checkbox');
+   group('01  政策開關',current.preactivation?'預約尚未開通；先儲存政策，等另行開通後才套用。':'預設停用；儲存並確認後才會生效。');field('enabled','啟用限制','checkbox');
    group('02  爽約計次','依現有服務結束時間及伺服器規則判定；啟用後才開始計次，不追溯歷史。');
    field('lookback_days','計次期間（天）');field('threshold_count','達到幾次爽約');field('grace_minutes','服務結束後寬限（分鐘）');
    group('03  限制期限','只影響新線上預約，不會取消既有預約；既有限制保留原政策快照及期限。');field('duration_count','限制期限數量');
@@ -75,7 +75,7 @@
     try{
      const result=await request(action,body);if(!result?.policy)throw Error('無法確認操作結果，請更新後核對。');
      current=result;conflict=false;draw();
-     const messages={get:'已更新紀錄。',save:'政策已儲存並重新載入。',revoke:'已撤銷該筆爽約計次，限制狀態已重新核對。',release:'已人工解除指定限制，爽約計次與歷程仍保留。'};
+     const messages={get:'已更新紀錄。',save:result.preactivation?'政策已預先儲存；另行開通預約後才套用。':'政策已儲存並重新載入。',revoke:'已撤銷該筆爽約計次，限制狀態已重新核對。',release:'已人工解除指定限制，爽約計次與歷程仍保留。'};
      const output=announce(messages[action]);(action==='get'?section.querySelector('[data-risk-refresh]'):output).focus();
     }catch(error){
      if(error?.code==='BOOKING_CONFLICT')conflict=true;
@@ -101,7 +101,7 @@
    };
    form.addEventListener('submit',event=>{
     event.preventDefault();if(busy||conflict)return;const policy=collect();if(!validate(policy))return;
-    const message=policy.enabled?policyText(policy)+'\n啟用後才開始計次，不追溯歷史爽約；既有限制保留原期限，尚未到期者會恢復執行。\n只影響新的線上預約；不取消既有預約，也不影響登入、點數與票券。\n確認儲存此政策？':p.enabled?'停用後限制暫停執行，紀錄不刪除；再次啟用時，尚未到期的既有限制依原期限恢復。\n確認停用政策？':'確認儲存目前爽約政策設定？';
+    const message=current.preactivation?'確認預先儲存爽約政策？另行開通預約後才套用。':policy.enabled?policyText(policy)+'\n啟用後才開始計次，不追溯歷史爽約；既有限制保留原期限，尚未到期者會恢復執行。\n只影響新的線上預約；不取消既有預約，也不影響登入、點數與票券。\n確認儲存此政策？':p.enabled?'停用後限制暫停執行，紀錄不刪除；再次啟用時，尚未到期的既有限制依原期限恢復。\n確認停用政策？':'確認儲存目前爽約政策設定？';
     if(message&&!window.confirm(message)){status.textContent='已取消儲存，政策草稿仍保留。';save.focus();return;}void run('save',{policy});
    });
    refresh.addEventListener('click',()=>{

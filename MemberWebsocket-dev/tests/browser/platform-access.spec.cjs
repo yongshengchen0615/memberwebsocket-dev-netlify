@@ -1376,7 +1376,7 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
  };
  try {
   await installRootSettingsFixture(h.db);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164518_root_preconfigure_frontdesk_preferences.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   const merchant='U'+'2'.repeat(32);
   const first=await h.approve(merchant,'native-desk-access-one');
@@ -1397,8 +1397,321 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
   expect((await send({...request,business:second.slug})).status).toBe(401);
   expect((await send({...request,action:'platform.bootstrap',idToken:'root'})).status).toBe(403);
   expect((await send({...request,action:'platform.frontdesk.history.list',status:'confirmed'})).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','false'),'{frontdesk}','false') WHERE id=$1",[first.id]);
+  const closed=await send(request);
+  expect(closed.status,JSON.stringify(closed.body)).toBe(200);
+  expect(closed.body.data).toMatchObject({authorization:'platform-root',settingsOnly:true,tenant:{features:{booking:false,frontdesk:false}}});
+  const reopened=await send({action:'platform.root.merchant-workbench.open',...target,idToken:'root'});
+  expect(reopened.status).toBe(200);
+  const newSession=await send({action:'platform.root.merchant-workbench.exchange',...target,handoff:reopened.body.data.handoff});
+  expect(newSession.status).toBe(200);
+  const closedCall=(action,payload={})=>send({action,...target,workbenchSession:newSession.body.data.session,...payload});
+  expect((await closedCall('platform.frontdesk.history.list',{status:'confirmed'})).status).toBe(403);
+  expect((await closedCall('platform.frontdesk.staff.batch',{updates:[]})).status).toBe(403);
+  const before=await closedCall('platform.frontdesk.get');
+  expect(before.status,JSON.stringify(before.body)).toBe(200);
+  const live=async()=>(await h.db.query("SELECT module_line#>'{booking,frontdesk}' AS cfg FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].cfg;
+  const prior=await live();
+  const preferences={pageTitle:'未開通先預存的櫃檯',conflictCadence:{startStep:2,durationMin:30,durationMax:90,durationStep:2}};
+  const payload={preferences,expectedVersion:before.body.data.version,requestId:crypto.randomUUID()};
+  const saved=await closedCall('platform.frontdesk.preferences.save',payload);
+  expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(saved.body.data).toMatchObject({pendingActivation:true,frontdesk:preferences,staff:[]});
+  expect(await closedCall('platform.frontdesk.preferences.save',payload)).toEqual(saved);
+  expect((await closedCall('platform.frontdesk.preferences.save',{...payload,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await closedCall('platform.frontdesk.get')).body.data).toEqual(saved.body.data);
+  const rejection={...saved.body.data.frontdesk.rejectionSettings,dropdownTitle:'預存拒絕原因選單'};
+  const rejected=await closedCall('platform.frontdesk.rejection-settings.save',{expectedVersion:saved.body.data.version,
+   requestId:crypto.randomUUID(),rejectionSettings:rejection});
+  expect(rejected.status,JSON.stringify(rejected.body)).toBe(200);
+  expect(rejected.body.data.frontdesk).toMatchObject({...preferences,rejectionSettings:{dropdownTitle:rejection.dropdownTitle}});
+  expect(await live()).toEqual(prior);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  expect(await live()).toEqual(prior);
+  const activated=await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','true') WHERE id=$1 RETURNING version,module_line#>'{booking,frontdesk}' AS cfg",[first.id]);
+  expect(activated.rows[0].version).toBeGreaterThan(rejected.body.data.version);
+  expect(activated.rows[0].cfg).toMatchObject({...preferences,rejectionSettings:{dropdownTitle:rejection.dropdownTitle}});
+  expect(await live()).toEqual(activated.rows[0].cfg);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await send(request)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+async function installNativeFrontdeskLineFixture(db){
+ const read=file=>fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8');
+ for(const file of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql',
+    '20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql',
+    '20261119230000_frontdesk_staff_delete.sql','20261126210000_frontdesk_notification_preferences.sql',
+    '20261126224000_frontdesk_staff_batch_permissions.sql'])await db.exec(read(file));
+ await installRootSettingsFixture(db);
+ for(const file of ['20261201203000_frontdesk_shared_outbound_oa.sql','20261201215000_frontdesk_line_settings_edit.sql',
+    '20261204123000_frontdesk_operator_settings_access.sql','20261204183000_root_default_frontdesk_notifications.sql','20261204184000_merchant_share_frontdesk_oa.sql']){
+  const migration=read(file);
+  await db.exec(file.startsWith('20261204123000')?
+    migration.replace("'public.platform_frontdesk_history(text,uuid,timestamptz,text)'::regprocedure,", ''):migration);
+  }
+ const shared=read('20261205103000_merchant_shared_frontdesk_source.sql');
+ const sourceGuard=shared.indexOf('create function platform_private.is_merchant_frontdesk_shared_source');
+ await db.exec(shared.slice(sourceGuard,shared.indexOf('$fn$;',sourceGuard)+5));
+ const operatorPatch=read('20261205162800_merchant_operator_action_platform_rpc.sql');
+ const patchStart=operatorPatch.indexOf('do $patch$');
+ await db.exec(operatorPatch.slice(patchStart,operatorPatch.indexOf('end $patch$;',patchStart)+12)
+   .replace('where permission is not null', "where permission is not null AND signature LIKE 'public.platform_frontdesk_%'"));
+ await db.exec(read('20261205164020_root_merchant_frontdesk_line.sql'));
+ for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164518_root_preconfigure_frontdesk_preferences.sql','20261205164519_root_preconfigure_frontdesk_line.sql',
+    '20261205164520_root_preconfigure_assigned_frontdesk.sql'])
+  await db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+}
+
+test('closed native frontdesk LINE settings stage a verified route rather than enabling it',async()=>{
+ const token='fixture-frontdesk-notification-token-only-314159',proofs=[];
+ const h=await businessFixture({beforeWebhookMigration:true,lineProvider:async(url,options)=>{
+  proofs.push(url);
+  if(url==='https://api.line.me/v2/oauth/verify'&&options.body.get('access_token')===token)
+   return Response.json({client_id:'2010123456',expires_in:3600});
+  if(url==='https://api.line.me/v2/bot/info'&&options.headers.Authorization==='Bearer '+token)
+   return Response.json({basicId:'@fixtureDesk',userId:'U'+'3'.repeat(32)});
+  throw Error('Unexpected outbound provider call');
+ }});
+ try{
+  await installNativeFrontdeskLineFixture(h.db);
+  const first=await h.approve('U'+'2'.repeat(32),'closed-native-frontdesk-line');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','false'),'{frontdesk}','false') WHERE id=$1",[first.id]);
+  const target={business:first.slug,surface:'frontdesk'};
+  const open=await h.call({action:'platform.root.merchant-workbench.open',...target});
+  expect(open.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,...target,workbenchSession:exchange.body.data.session,...payload});
+  const initial=await call('platform.frontdesk.get');expect(initial.status).toBe(200);
+  const payload={requestId:crypto.randomUUID(),expectedVersion:initial.body.data.version,settings:{
+   notificationSource:'custom',loginChannelId:'2010787602',liffId:'2010787602-desk',messagingChannelId:'2010123456',enabled:true},
+   channelAccessToken:token};
+  const save=await call('platform.frontdesk.settings.save',payload);
+  expect(save.status,JSON.stringify(save.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(save.body.data).toMatchObject({pendingActivation:true,frontdesk:{liffId:payload.settings.liffId,messagingChannelId:payload.settings.messagingChannelId}});
+  expect(JSON.stringify(save.body)).not.toContain(token);expect(JSON.stringify(save.body)).not.toContain('envelope');
+  expect(await call('platform.frontdesk.settings.save',payload)).toEqual(save);
+  expect(await call('platform.frontdesk.get')).toEqual(save);
+  expect(proofs).toEqual(['https://api.line.me/v2/oauth/verify','https://api.line.me/v2/bot/info']);
+  const live=async()=>(await h.db.query("SELECT module_line#>'{booking,frontdesk}' AS cfg FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].cfg;
+  const route=async()=>(await h.db.query("SELECT channel_id,envelope FROM platform_private.module_notification_routes WHERE tenant_id=$1 AND feature='booking' AND purpose='frontdesk'",[first.id])).rows[0];
+  expect(await live()).toBe(null);expect(await route()).toBeUndefined();
+  const preference=await call('platform.frontdesk.preferences.save',{expectedVersion:save.body.data.version,requestId:crypto.randomUUID(),preferences:{pageTitle:'一起預存的抬頭'}});
+  expect(preference.status,JSON.stringify(preference.body)).toBe(200);
+  expect(preference.body.data.frontdesk).toMatchObject({pageTitle:'一起預存的抬頭',liffId:payload.settings.liffId});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  expect(await route()).toBeUndefined();
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','true') WHERE id=$1",[first.id]);
+  expect(await live()).toMatchObject({pageTitle:'一起預存的抬頭',liffId:payload.settings.liffId,enabled:true});
+  expect(await route()).toMatchObject({channel_id:payload.settings.messagingChannelId,envelope:{version:1}});
+  expect(JSON.stringify(await route())).not.toContain(token);
+  expect(proofs).toHaveLength(2);
+ }finally{await h.db.close();}
+});
+
+test('closed native frontdesk default LINE is adopted only on activation, and only when still available',async()=>{
+ const h=await businessFixture({beforeWebhookMigration:true,lineProvider:async()=>{throw Error('Unexpected LINE call');}});
+ try{
+  await installNativeFrontdeskLineFixture(h.db);
+  const first=await h.approve('U'+'2'.repeat(32),'closed-native-frontdesk-default');
+  const setFeature=(name,enabled)=>h.db.query(
+   'UPDATE platform_private.tenants SET features=jsonb_set(features,ARRAY[$2]::text[],to_jsonb($3::boolean)) WHERE id=$1',
+   [first.id,name,enabled]);
+  const source=async()=>(await h.db.query('SELECT mode FROM platform_private.frontdesk_notification_source WHERE tenant_id=$1',[first.id])).rows[0]?.mode;
+  const live=async()=>(await h.db.query("SELECT module_line#>'{booking,frontdesk}' AS cfg FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].cfg;
+  await setFeature('booking',false);await setFeature('frontdesk',false);
+  await h.db.query(`UPDATE platform_private.default_frontdesk_notification SET enabled=true,channel_id='2010123456',
+    oa_id='@fixtureDesk',bot_user_id=$1,envelope='{"data":"fixture-secret-default-route"}'::jsonb WHERE singleton`,
+    ['U'+'3'.repeat(32)]);
+  const target={business:first.slug,surface:'frontdesk'};
+  const open=await h.call({action:'platform.root.merchant-workbench.open',...target});
+  expect(open.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,...target,workbenchSession:exchange.body.data.session,...payload});
+  const initial=await call('platform.frontdesk.get');expect(initial.status).toBe(200);
+  const payload={requestId:crypto.randomUUID(),expectedVersion:initial.body.data.version,settings:{
+   notificationSource:'default',loginChannelId:'2010787602',liffId:'2010787602-desk',enabled:true}};
+  const save=await call('platform.frontdesk.settings.save',payload);
+  expect(save.status,JSON.stringify(save.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(save.body.data).toMatchObject({pendingActivation:true,notificationSource:{mode:'default',defaultAvailable:true},
+   frontdesk:{liffId:'2010787602-desk',hasPendingLine:true}});
+  expect(JSON.stringify(save.body)).not.toContain('fixture-secret-default-route');
+  expect(await call('platform.frontdesk.settings.save',payload)).toEqual(save);
+  expect(await call('platform.frontdesk.get')).toEqual(save);
+  expect(await source()).toBeUndefined();expect(await live()).toBeNull();
+  await setFeature('booking',true);
+  expect(await source()).toBeUndefined();expect(await live()).toBeNull();
+  await h.db.query('UPDATE platform_private.default_frontdesk_notification SET enabled=false WHERE singleton');
+  await expect(setFeature('frontdesk',true)).rejects.toThrow('FRONTDESK_DEFAULT_NOT_CONFIGURED');
+  expect(await source()).toBeUndefined();expect(await live()).toBeNull();
+  await h.db.query('UPDATE platform_private.default_frontdesk_notification SET enabled=true,identity_version=identity_version+1 WHERE singleton');
+  await expect(setFeature('frontdesk',true)).rejects.toThrow('FRONTDESK_LINE_DRAFT_CONFLICT');
+  expect(await source()).toBeUndefined();expect(await live()).toBeNull();
+  const refreshed=await call('platform.frontdesk.get');
+  expect(refreshed.status).toBe(200);
+  const accepted=await call('platform.frontdesk.settings.save',{...payload,requestId:crypto.randomUUID(),expectedVersion:refreshed.body.data.version});
+  expect(accepted.status,JSON.stringify(accepted.body)).toBe(200);
+  await setFeature('frontdesk',true);
+  expect(await source()).toBe('default');
+  expect(await live()).toMatchObject({liffId:'2010787602-desk',enabled:true});
+  const tenantRoutes=await h.db.query("SELECT channel_id FROM platform_private.module_notification_routes WHERE tenant_id=$1 AND purpose='frontdesk'",[first.id]);
+  expect(tenantRoutes.rows).toEqual([]);
+ }finally{await h.db.close();}
+});
+
+test('closed native frontdesk borrowed LINE cannot bypass consent or adopt a revoked source',async()=>{
+ const h=await businessFixture({beforeWebhookMigration:true,lineProvider:async()=>{throw Error('Unexpected LINE call');}});
+ try{
+  await installNativeFrontdeskLineFixture(h.db);
+  const donor=await h.approve('U'+'2'.repeat(32),'fixture-donor-frontdesk');
+  const first=await h.approve('U'+'4'.repeat(32),'closed-native-frontdesk-borrowed');
+  const other=await h.approve('U'+'5'.repeat(32),'fixture-other-merchant');
+  const setFeature=(name,enabled)=>h.db.query(
+   'UPDATE platform_private.tenants SET features=jsonb_set(features,ARRAY[$2]::text[],to_jsonb($3::boolean)) WHERE id=$1',
+   [first.id,name,enabled]);
+  await setFeature('booking',false);await setFeature('frontdesk',false);
+  await h.db.query(`UPDATE platform_private.tenants SET features=features||'{"frontdesk":true}'::jsonb,
+   module_line=coalesce(module_line,'{}')||'{"booking":{"frontdesk":{"enabled":true,"revision":12,"oaId":"@donorDesk"}}}'::jsonb WHERE id=$1`,[donor.id]);
+  const envelope={version:1,iv:'A'.repeat(16),data:'Z'.repeat(50)};
+  await h.db.query(`INSERT INTO platform_private.module_notification_routes(tenant_id,feature,purpose,mode,channel_id,envelope,verified_at)
+   VALUES($1,'booking','frontdesk','custom','2010456789',$2,now())`,[donor.id,JSON.stringify(envelope)]);
+  await h.db.query('INSERT INTO platform_private.frontdesk_notification_shares(source_tenant_id,recipient_tenant_id) VALUES($1,$2)',[donor.id,first.id]);
+  const target={business:first.slug,surface:'frontdesk'};
+  const open=await h.call({action:'platform.root.merchant-workbench.open',...target});
+  expect(open.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,...target,workbenchSession:exchange.body.data.session,...payload});
+  const initial=await call('platform.frontdesk.get');
+  expect(initial.status).toBe(200);
+  const payload={requestId:crypto.randomUUID(),expectedVersion:initial.body.data.version,settings:{
+   notificationSource:'borrowed',sourceTenantId:donor.id,loginChannelId:'2010787602',liffId:'2010787602-desk',enabled:true}};
+  const save=await call('platform.frontdesk.settings.save',payload);
+  expect(save.status,JSON.stringify(save.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(save.body.data.notificationSource).toMatchObject({mode:'borrowed',borrowedSourceTenantId:donor.id,
+   offeredShares:[{sourceTenantId:donor.id,sourceName:donor.name,oaId:'@donorDesk'}]});
+  expect(JSON.stringify(save.body)).not.toContain(envelope.data);
+  const ungranted=await call('platform.frontdesk.settings.save',{...payload,requestId:crypto.randomUUID(),expectedVersion:save.body.data.version,
+   settings:{...payload.settings,sourceTenantId:other.id}});
+  expect(ungranted.body.error?.code).toBe('FRONTDESK_SHARE_UNAVAILABLE');
+  const selected=async()=>(await h.db.query('SELECT mode,source_tenant_id FROM platform_private.frontdesk_notification_source WHERE tenant_id=$1',[first.id])).rows[0];
+  expect(await selected()).toBeUndefined();
+  await setFeature('booking',true);
+  expect(await selected()).toBeUndefined();
+  await h.db.query('UPDATE platform_private.frontdesk_notification_shares SET active=false,version=version+1 WHERE source_tenant_id=$1 AND recipient_tenant_id=$2',[donor.id,first.id]);
+  await expect(setFeature('frontdesk',true)).rejects.toThrow('FRONTDESK_SHARE_UNAVAILABLE');
+  expect(await selected()).toBeUndefined();
+  await h.db.query('UPDATE platform_private.frontdesk_notification_shares SET active=true,version=version+1 WHERE source_tenant_id=$1 AND recipient_tenant_id=$2',[donor.id,first.id]);
+  await expect(setFeature('frontdesk',true)).rejects.toThrow('FRONTDESK_LINE_DRAFT_CONFLICT');
+  const reopened=await call('platform.frontdesk.get');
+  const confirmed=await call('platform.frontdesk.settings.save',{...payload,requestId:crypto.randomUUID(),expectedVersion:reopened.body.data.version});
+  expect(confirmed.status,JSON.stringify(confirmed.body)).toBe(200);
+  await setFeature('frontdesk',true);
+  expect(await selected()).toEqual({mode:'borrowed',source_tenant_id:donor.id});
+  const tenantRoutes=await h.db.query("SELECT channel_id FROM platform_private.module_notification_routes WHERE tenant_id=$1 AND purpose='frontdesk'",[first.id]);
+  expect(tenantRoutes.rows).toEqual([]);
+ }finally{await h.db.close();}
+});
+
+test('closed native frontdesk can discard stale LINE without changing saved preferences or accepting an old version',async()=>{
+ const h=await businessFixture({beforeWebhookMigration:true,lineProvider:async()=>{throw Error('Unexpected LINE call');}});
+ try{
+  await installNativeFrontdeskLineFixture(h.db);
+  const t=await h.approve('U'+'2'.repeat(32),'closed-native-frontdesk-discard');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','false') WHERE id=$1",[t.id]);
+  await h.db.query(`UPDATE platform_private.default_frontdesk_notification SET enabled=true,channel_id='2010123456',
+   oa_id='@fixtureDesk',bot_user_id=$1,envelope='{"data":"fixture-secret-default-route"}'::jsonb WHERE singleton`,['U'+'3'.repeat(32)]);
+  const target={business:t.slug,surface:'frontdesk'};
+  const open=await h.call({action:'platform.root.merchant-workbench.open',...target});
+  expect(open.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,...target,workbenchSession:exchange.body.data.session,...payload});
+  const initial=await call('platform.frontdesk.get');expect(initial.status).toBe(200);
+  const prefs=await call('platform.frontdesk.preferences.save',{requestId:crypto.randomUUID(),expectedVersion:initial.body.data.version,
+   preferences:{pageTitle:'保留這份抬頭'}});
+  expect(prefs.status).toBe(200);
+  const stage={requestId:crypto.randomUUID(),expectedVersion:prefs.body.data.version,settings:{
+   notificationSource:'default',loginChannelId:'2010787602',liffId:'2010787602-desk',enabled:true}};
+  const saved=await call('platform.frontdesk.settings.save',stage);
+  expect(saved.status).toBe(200);
+  await h.db.query('UPDATE platform_private.default_frontdesk_notification SET enabled=false WHERE singleton');
+  const request={requestId:crypto.randomUUID(),expectedVersion:saved.body.data.version};
+  const discarded=await call('platform.frontdesk.settings.discard',request);
+  expect(discarded.status,JSON.stringify(discarded.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(discarded.body.data).toMatchObject({frontdesk:{pageTitle:'保留這份抬頭',hasPendingLine:false,liffId:null}});
+  expect(discarded.body.data.version).toBeGreaterThan(saved.body.data.version);
+  expect(await call('platform.frontdesk.get')).toEqual(discarded);
+  expect(await call('platform.frontdesk.settings.discard',request)).toEqual(discarded);
+  const stale=await call('platform.frontdesk.settings.save',{...stage,requestId:crypto.randomUUID(),expectedVersion:saved.body.data.version});
+  expect(stale.body.error?.code).toBe('PLATFORM_CONFLICT');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','true') WHERE id=$1",[t.id]);
+  const live=(await h.db.query("SELECT module_line#>'{booking,frontdesk}' AS cfg FROM platform_private.tenants WHERE id=$1",[t.id])).rows[0].cfg;
+  expect(live.pageTitle).toBe('保留這份抬頭');expect(live.liffId).toBeUndefined();
+  expect((await h.db.query('SELECT mode FROM platform_private.frontdesk_notification_source WHERE tenant_id=$1',[t.id])).rows).toEqual([]);
+ }finally{await h.db.close();}
+});
+
+test('closed native frontdesk can preselect the assigned shared entrance without adopting it before activation',async()=>{
+ const h=await businessFixture({beforeWebhookMigration:true});
+ try{
+  await installNativeFrontdeskLineFixture(h.db);
+  const source=await h.approve('U'+'2'.repeat(32),'fixture-assigned-source');
+  const t=await h.approve('U'+'4'.repeat(32),'fixture-assigned-recipient');
+  await h.db.query(`UPDATE platform_private.tenants SET features=features||'{"frontdesk":true}'::jsonb,
+   module_line=coalesce(module_line,'{}')||'{"booking":{"frontdesk":{"enabled":true}}}'::jsonb WHERE id=$1`,[source.id]);
+  await h.db.query('UPDATE platform_private.merchant_frontdesk_shared_source SET tenant_id=$1,version=2 WHERE singleton',[source.id]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','false') WHERE id=$1",[t.id]);
+  const target={business:t.slug,surface:'frontdesk'};
+  const open=await h.call({action:'platform.root.merchant-workbench.open',...target});
+  expect(open.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',...target,handoff:open.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,...target,workbenchSession:exchange.body.data.session,...payload});
+  const prefix='platform.frontdesk.shared-ops.source.';
+  const before=await call(prefix+'get');
+  expect(before.status,JSON.stringify(before.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(before.body.data).toMatchObject({version:2,pendingActivation:true,sourceReady:true,active:false,selected:false});
+  const payload={sourceVersion:2,displayNameVersion:before.body.data.displayNameVersion,enabled:true,displayName:'接收店櫃檯顯示'};
+  const stage=await call(prefix+'save',payload);
+  expect(stage.status,JSON.stringify(stage.body)).toBe(200);
+  expect(stage.body.data).toMatchObject({version:2,pendingActivation:true,active:false,selected:true,displayName:'接收店櫃檯顯示'});
+  expect(stage.body.data.liffId??null).toBeNull();
+  expect(await call(prefix+'get')).toEqual(stage);
+  const live=async()=>(await h.db.query('SELECT source_version,display_name FROM platform_private.merchant_frontdesk_shared_choices WHERE tenant_id=$1',[t.id])).rows;
+  expect(await live()).toEqual([]);
+  const enable=()=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','true') WHERE id=$1",[t.id]);
+  await h.db.query('UPDATE platform_private.merchant_frontdesk_shared_source SET version=3 WHERE singleton');
+  await expect(enable()).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await live()).toEqual([]);
+  const refreshed=await call(prefix+'get');
+  const confirmed=await call(prefix+'save',{...payload,sourceVersion:3,displayNameVersion:refreshed.body.data.displayNameVersion});
+  expect(confirmed.status,JSON.stringify(confirmed.body)).toBe(200);
+  await enable();
+  expect(await live()).toEqual([{source_version:3,display_name:'接收店櫃檯顯示'}]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','false') WHERE id=$1",[source.id]);
+  const sourceTarget={...target,business:source.slug};
+  const sourceOpen=await h.call({action:'platform.root.merchant-workbench.open',...sourceTarget});
+  expect(sourceOpen.status).toBe(200);
+  const sourceExchange=await h.call({action:'platform.root.merchant-workbench.exchange',...sourceTarget,handoff:sourceOpen.body.data.handoff});
+  expect(sourceExchange.status).toBe(200);
+  const sourceCall=(action,input={})=>h.call({action,...sourceTarget,workbenchSession:sourceExchange.body.data.session,...input});
+  expect((await sourceCall('platform.frontdesk.shared-ops.get')).status).toBe(403);
+  expect((await sourceCall('platform.frontdesk.history.list',{status:'confirmed'})).status).toBe(403);
+  const original=await sourceCall(prefix+'get');
+  expect(original.body.data).toMatchObject({version:3,isSource:true,selected:false,active:false,pendingActivation:true});
+  expect((await sourceCall(prefix+'save',{...payload,sourceVersion:3,displayNameVersion:original.body.data.displayNameVersion})).body.error?.code)
+   .toBe('MERCHANT_SHARED_FRONTDESK_SELF');
+  const own=await sourceCall(prefix+'label.save',{sourceVersion:3,displayNameVersion:original.body.data.displayNameVersion,displayName:'來源櫃檯名稱'});
+  expect(own.status,JSON.stringify(own.body)).toBe(200);
+  expect(own.body.data).toMatchObject({isSource:true,active:false,hasPendingSource:true,displayName:'來源櫃檯名稱'});
+  const labels=async()=>(await h.db.query('SELECT display_name FROM platform_private.merchant_frontdesk_source_labels WHERE tenant_id=$1',[source.id])).rows;
+  expect(await labels()).toEqual([]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{frontdesk}','true') WHERE id=$1",[source.id]);
+  expect(await labels()).toEqual([{display_name:'來源櫃檯名稱'}]);
  }finally{await h.db.close();}
 });
 
@@ -1418,7 +1731,7 @@ test('native frontdesk root loads and saves in the existing settings form withou
   "window.liff={init:()=>{throw new Error('Merchant LIFF initialized');}}"
  }));
  page.on('pageerror',e=>{if(e.message.includes('Merchant LIFF initialized'))liffInitializations++;});
- let value='原櫃檯抬頭',version=1,revoked=false;
+ let value='原櫃檯抬頭',version=1,revoked=false,liff='2010787602-deskOriginal';
  const calls=[];
  await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
   const body=r.request().postDataJSON();calls.push(body);
@@ -1426,13 +1739,13 @@ test('native frontdesk root loads and saves in the existing settings form withou
   if(body.action==='platform.admin-login.public')return respond(200,{ok:true,data:{adminLiffId:'2010791619-admin',version:1}});
   expect(body.business).toBe('native-desk-ui');
   if(body.action==='platform.business.public')return respond(200,{ok:true,data:{
-   business:body.business,name:'原生測試商家',features:{booking:true,frontdesk:true},
+   business:body.business,name:'原生測試商家',features:{booking:false,frontdesk:false},
   }});
   expect(body.workbenchSession).toBe('f'.repeat(64));
   expect(body).not.toHaveProperty('idToken');
   if(revoked) return respond(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED'}});
-  if(body.action==='platform.frontdesk.access')return respond(200,{ok:true,data:{authorization:'platform-root',tenant:{
-   name:'原生測試商家',slug:body.business,status:'active',expired:false,onboarding:{adminReady:true},features:{booking:true,frontdesk:true}
+  if(body.action==='platform.frontdesk.access')return respond(200,{ok:true,data:{authorization:'platform-root',settingsOnly:true,tenant:{
+   name:'原生測試商家',slug:body.business,status:'active',expired:false,onboarding:{adminReady:true},features:{booking:false,frontdesk:false}
   }}});
   if(body.action==='platform.frontdesk.shared-ops.get')return respond(200,{ok:true,data:{
    enabled:false,rootConfigured:true,rootEnabled:true,active:false,
@@ -1443,18 +1756,32 @@ test('native frontdesk root loads and saves in the existing settings form withou
   if(body.action==='platform.frontdesk.preferences.save'){
    expect(body.expectedVersion).toBe(version);
    value=body.preferences.pageTitle;version++;
+  }else if(body.action==='platform.frontdesk.settings.save'){
+   expect(body.expectedVersion).toBe(version);
+   liff=body.settings.liffId;version++;
   }else expect(body.action).toBe('platform.frontdesk.get');
-  return respond(200,{ok:true,data:{version,frontdesk:{pageTitle:value},notificationSource:{mode:'custom'},staff:[]}});
+  return respond(200,{ok:true,data:{version,pendingActivation:true,canPreconfigureLine:true,
+   frontdesk:{pageTitle:value,enabled:true,liffId:liff,loginChannelId:'2010787602',messagingChannelId:'2010123456',oaId:'@fixtureDesk'},
+   notificationSource:{mode:'custom'},staff:[]}});
  });
  await page.goto(base+'/admin/frontdesk-settings/?business=native-desk-ui&platformWorkbench=1');
  await expect(page.locator('#frontdeskMerchantTitle')).toHaveText('原生測試商家');
  const input=page.getByLabel('櫃檯頁面抬頭');
  await expect(input).toHaveValue('原櫃檯抬頭');
+ const draftLiff=page.getByRole('textbox',{name:'櫃檯 LIFF ID／入口網址'});
+ await expect(draftLiff).toHaveValue('2010787602-deskOriginal');
+ await expect(page.getByRole('button',{name:'複製 Endpoint URL'})).toHaveCount(0);
+ await expect(page.getByRole('tab',{name:'櫃檯人員申請與權限'})).toBeHidden();
  await input.fill('從原本的櫃檯設定儲存');
  await page.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間'}).click();
  await expect.poll(()=>value).toBe('從原本的櫃檯設定儲存');
+ await expect(page.getByText('已預存櫃檯設定，開通後才生效。',{exact:true})).toBeVisible();
  await page.reload();
  await expect(input).toHaveValue('從原本的櫃檯設定儲存');
+ await draftLiff.fill('2010787602-deskDraft');
+ await page.getByRole('button',{name:'驗證並預存櫃檯 LINE 設定'}).click();
+ await expect.poll(()=>liff).toBe('2010787602-deskDraft');
+ await expect(draftLiff).toHaveValue('2010787602-deskDraft');
  expect(liffInitializations).toBe(0);
  expect(calls.some(c=>c.action==='platform.frontdesk.preferences.save')).toBe(true);
  revoked=true;
@@ -1479,7 +1806,8 @@ test('native admin uses actual scoped tier and terms transactions without export
   await h.db.exec(read('20261129130000_monthly_tier_privilege_visibility.sql').split('$monthly$;')[0]+'$monthly$;');
   await h.db.exec(read('20261130062000_tier_min_online_booking_days.sql').split('$tier_min$;')[0]+'$tier_min$;');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164240_root_native_admin_workspace.sql']) await h.db.exec(read(file));
+    '20261205164240_root_native_admin_workspace.sql','20261205164500_root_native_shared_member_terms.sql',
+    '20261205164529_root_preconfigure_membership_tiers.sql']) await h.db.exec(read(file));
   const schema='business_'+first.id.replaceAll('-','');
   const before=(await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count;
   const target={business:first.slug,surface:'admin'};
@@ -1516,18 +1844,86 @@ test('native admin uses actual scoped tier and terms transactions without export
   expect(audit).toEqual([{actor:h.root}]);
   expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
-  expect((await call('admin.terms.list')).status).toBe(403);
+  const parkedDraft={...draft,requestId:crypto.randomUUID(),version:'unopened-v2',title:'未開通預先設定條款'};
+  const parked=await call('admin.terms.draft.save',parkedDraft);
+  expect(parked.status,h.rpc.lastError?.message).toBe(200);
+  expect((await call('admin.terms.list')).body.data.terms.find(item=>item.id===parked.body.data.id))
+   .toMatchObject({title:parkedDraft.title,status:'draft'});
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[first.id])).rows[0].features)
+   .toMatchObject({booking:false,membership:false,points:false,events:false,calendar:false});
+  const {DEFAULT_ENTITLEMENTS}=await import('../../supabase/functions/_shared/platform-entitlements.mjs');
+  await h.db.query('update platform_private.tenants set entitlements=$1 where id=$2',[DEFAULT_ENTITLEMENTS,first.id]);
+  const publicState=await send({action:'platform.business.public',business:first.slug});
+  expect(publicState.status,JSON.stringify(publicState.body)).toBe(200);
+  expect(publicState.body.data.features).toMatchObject({booking:false,membership:false,points:false,events:false,calendar:false});
+  expect(publicState.body.data).not.toHaveProperty('configurableFeatures');
+  const memberEntry=await send({action:'platform.business.public',business:first.slug,feature:'membership'});
+  expect(memberEntry).toMatchObject({status:403,body:{error:{code:'FEATURE_DISABLED'}}});
+  // Booking uses the same membership terms even without the membership-card
+  // module. Do not make a root join the merchant or enable the membership card.
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','true') where id=$1",[first.id]);
+  const bookingOnly=await call('admin.terms.list');
+  expect(bookingOnly.status).toBe(200);
+  expect(bookingOnly.body.data.terms.find(item=>item.id===row.id)).toMatchObject({status:'active'});
+  const sharedDraft={...draft,requestId:crypto.randomUUID(),version:'booking-only-v2',title:'預約共用條款'};
+  const shared=await call('admin.terms.draft.save',sharedDraft);
+  expect(shared.status).toBe(200);
+  const sharedRow=(await call('admin.terms.list')).body.data.terms.find(item=>item.id===shared.body.data.id);
+  expect(sharedRow).toMatchObject({title:sharedDraft.title,status:'draft'});
+  expect((await call('admin.terms.activate',{id:sharedRow.id,expectedUpdatedAt:sharedRow.updated_at,requestId:crypto.randomUUID()})).status).toBe(200);
+  expect((await call('admin.member-tiers.save',{tierSettings})).status).toBe(403);
+  const closedBootstrap=await call('admin.bootstrap');
+  expect(closedBootstrap.body).toMatchObject({ok:true,data:{tierSettingsPending:true,members:[],features:{booking:true},
+   configurableFeatures:{membership:true},tierSettings:[{tierKey:'general',styleKey:'rose'},{},{},{}]}});
+  expect(closedBootstrap.body.data.features.membership).not.toBe(true);
+  const closedSettings=closedBootstrap.body.data.tierSettings.map(({label,updatedAt,...tier})=>({...tier,expectedUpdatedAt:updatedAt}));
+  closedSettings[0].styleKey='mint';
+  closedSettings[1].activityBonusPoints=7;
+  const staged=await call('admin.member-tiers.save',{draftOnly:true,tierSettings:closedSettings});
+  expect(staged.body,h.rpc.lastError?.message).toMatchObject({ok:true,data:{tierSettingsPending:true,
+   tierSettings:[{tierKey:'general',styleKey:'mint'},{tierKey:'silver',activityBonusPoints:7},{},{}]}});
+  const liveTiers=() => h.db.query(`SELECT style_key,activity_bonus_points FROM ${schema}.membership_tier_settings WHERE tier_key IN ('general','silver') ORDER BY tier_key`);
+  expect((await liveTiers()).rows).toEqual([{style_key:'rose',activity_bonus_points:0},{style_key:tierSettings[1].styleKey,activity_bonus_points:tierSettings[1].activityBonusPoints}]);
+  expect((await call('admin.bootstrap')).body.data.tierSettings).toEqual(staged.body.data.tierSettings);
+  expect((await call('admin.member-tiers.save',{draftOnly:true,tierSettings:closedSettings})).status).toBe(409);
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[first.id])).rows[0].features).toMatchObject({booking:true,membership:false});
+  const activateMembership=()=>h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[first.id]);
+  await h.db.query(`UPDATE ${schema}.membership_tier_settings SET style_key='midnight',updated_at=clock_timestamp() WHERE tier_key='general'`);
+  await expect(activateMembership()).rejects.toThrow('PLATFORM_CONFLICT');
+  expect((await liveTiers()).rows[0]).toMatchObject({style_key:'midnight'});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const currentOnConflict=(await call('admin.bootstrap')).body.data;
+  expect(currentOnConflict).toMatchObject({tierSettingsConflict:true,tierSettings:[{styleKey:'midnight'},{},{},{}]});
+  expect(currentOnConflict.features.membership).not.toBe(true);
+  const reconfirmed=currentOnConflict.tierSettings.map(({label,updatedAt,...tier})=>({...tier,expectedUpdatedAt:updatedAt}));
+  reconfirmed[0].styleKey='mint';
+  reconfirmed[1].activityBonusPoints=7;
+  const invalidSettings=reconfirmed.map((tier,i)=>i===1?{...tier,activityBonusPoints:51}:tier);
+  expect((await call('admin.member-tiers.save',{draftOnly:true,tierSettings:invalidSettings})).status).toBe(400);
+  expect((await call('admin.member-tiers.save',{draftOnly:true,tierSettings:reconfirmed})).body.data).toMatchObject({tierSettingsConflict:false});
+  await activateMembership();
+  expect((await liveTiers()).rows).toEqual([{style_key:'mint',activity_bonus_points:0},{style_key:tierSettings[1].styleKey,activity_bonus_points:7}]);
+  expect((await call('admin.member-tiers.save',{draftOnly:true,tierSettings:closedSettings})).status).toBe(409);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false'),entitlements=jsonb_set(entitlements,'{membershipTierEnabled}','false') where id=$1",[first.id]);
+  const disabledTier=await call('admin.bootstrap');
+  expect(disabledTier.body.data).toMatchObject({configurableFeatures:{membership:false},tierSettings:[]});
+  expect(disabledTier.body.data).not.toHaveProperty('tierSettingsPending');
+  expect((await call('admin.member-tiers.save',{draftOnly:true,tierSettings:reconfirmed})).status).toBe(403);
+  expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('admin.bootstrap')).status).toBe(403);
  }finally{await h.db.close();}
 });
 
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
- const calls=[];let term,pointCard,revoked=false;
+ const calls=[];let term,pointCard,revoked=false,membership=true,benefitModules=true;
  const demoTicket={ticketTemplateId:'TEMPLATE-DEMO',title:'原生兌換優惠券',ticketType:'coupon',status:'active'};
  const shop='original-admin-fixture';
  await page.setViewportSize({width:390,height:860});
- let eventTicket=null,calendarItem=null,fixedTicket=null;
+ let eventTicket=null,calendarItem=null,fixedTicket=null,calendarModule=true;
+ let tierRows=['general','silver','gold','platinum'].map((tierKey,index)=>({tierKey,styleKey:'mint',requiredServiceMinutes:index*60,
+   updatedAt:'2026-12-08T12:01:00Z',usableTicketsPerBooking:0,maxOnlineBookingDays:0,activityBonusPoints:0,activityBonusPercent:0}));
+ let pointCap=1,pointCapVersion='2026-12-08T12:01:00Z';
  const readMock=name=>name==='eventTickets'?(eventTicket?[eventTicket]:[]):(calendarItem?[calendarItem]:[]);
  await page.addInitScript(business=>{
   if(new URL(location.href).searchParams.has('platformWorkbench')&&!sessionStorage.getItem('fixture-entered')){
@@ -1549,22 +1945,38 @@ test('native admin mounts the original workbench and saves terms with no merchan
   const respond=(status,body)=>r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json:body});
   const ok=data=>respond(200,{ok:true,data});
   if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
-  if(b.action==='platform.business.public')return ok({business:shop,name:'原生工作台測試商家',features:{membership:true,points:true,events:true,calendar:true}});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'原生工作台測試商家',features:{membership,points:benefitModules,events:benefitModules,calendar:benefitModules&&calendarModule}});
   if(!b.workbenchSession)return respond(403,{ok:false,error:{code:'BUSINESS_FORBIDDEN'}});
   expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
   expect(b).not.toHaveProperty('idToken');
   if(revoked)return respond(403,{ok:false,error:{code:'PLATFORM_ADMIN_REQUIRED',message:'僅總管理員可管理商家。'}});
   if(b.action==='admin.bootstrap')return ok({
-   authorization:'platform-root',business:{slug:shop,name:'原生工作台測試商家'},profile:{displayName:'原生工作台測試商家'},role:'總管理員',
-   features:{membership:true,points:true,events:true,calendar:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
-   memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
+   authorization:'platform-root',business:{slug:shop,name:'原生工作台測試商家'},profile:{displayName:'原生工作台測試商家'},role:'總管理員',configurableFeatures:{points:true,membership:!membership},tierSettingsPending:!membership,
+   features:{membership,points:benefitModules,events:benefitModules,calendar:benefitModules&&calendarModule},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
+   memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:tierRows,cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
   });
+  if(b.action==='admin.member-tiers.save'){
+   expect(b.draftOnly).toBe(true);
+   expect(b.tierSettings[0]).toMatchObject({styleKey:'rose',expectedUpdatedAt:tierRows[0].updatedAt});
+   tierRows=b.tierSettings.map(({expectedUpdatedAt,...item})=>({...item,updatedAt:'2026-12-08T12:02:00Z'}));
+   return ok({tierSettingsPending:true,tierSettings:tierRows});
+  }
+  if(b.action==='admin.pointcard.settings.get'||b.action==='admin.pointcard.settings.save'){
+   if(b.action.endsWith('.save')){
+    expect(b.expectedUpdatedAt).toBe(pointCapVersion);
+    pointCap=b.maxTicketsPerRedemption;pointCapVersion='2026-12-08T12:02:00Z';
+   }
+   return ok({maxTicketsPerRedemption:pointCap,updatedAt:pointCapVersion,pendingActivation:!benefitModules});
+  }
+  if(b.action==='admin.pointcards.list')return ok({cards:pointCard?[pointCard]:[],tickets:[demoTicket]});
   if(b.action==='admin.event-tickets.list')return ok({eventTickets:readMock('eventTickets')});
   if(b.action==='admin.calendar-items.list')return ok({calendarItems:readMock('calendarItems')});
   if(b.action==='admin.event-tickets.save'){
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    expect(b.calendarEnabled).toBe(true);
-   eventTicket={...b.eventTicket,eventTicketId:'EVT-DEMO',updatedAt:new Date().toISOString()};
+   if(!calendarModule)expect(b.calendarDraftOnly).toBe(true);
+   eventTicket={...b.eventTicket,eventTicketId:'EVT-DEMO',updatedAt:new Date().toISOString(),
+     ...(!calendarModule?{pendingCalendarEnabled:true}:{})};
    return ok({eventTicket});
   }
   if(b.action==='admin.calendar-items.save'){
@@ -1576,14 +1988,17 @@ test('native admin mounts the original workbench and saves terms with no merchan
   if(b.action==='admin.fixed-tickets.save'){
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    expect(b.template.calendarEnabled).toBe(true);
+   if(!calendarModule)expect(b.calendarDraftOnly).toBe(true);
    fixedTicket={...b.template,fixedTicketId:'FT-DEMO',updatedAt:new Date().toISOString()};
    return ok({template:fixedTicket,templates:[fixedTicket]});
   }
+  if(b.action==='admin.grant-message-presets.list')return ok({messagePresets:[]});
   if(b.action==='admin.terms.list')return ok({terms:term?[term]:[]});
   if(b.action==='admin.terms.draft.save'){
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    const version=new Date().toISOString();
-   if(term)expect(b.expectedUpdatedAt).toBe(term.updated_at);
+   if(b.id)expect(b.expectedUpdatedAt).toBe(term.updated_at);
+   else expect(b.expectedUpdatedAt).toBeNull();
    term={id:'fd42683e-60d1-4ccc-af72-675a97a88b53',version:b.version,title:b.title,summary:b.summary,body:b.body,
     required:b.required,effective_at:b.effectiveAt,reconsent_existing:b.reconsentExisting,updated_at:version,status:'draft',scope:'production'};
    return ok({id:term.id});
@@ -1664,6 +2079,89 @@ test('native admin mounts the original workbench and saves terms with no merchan
   {action:'admin.fixed-tickets.save',endpoint:'/functions/v1/platform-api'},
   {action:'admin.calendar-items.save',endpoint:'/functions/v1/platform-api'},
  ]);
+ calendarModule=false;
+ await page.reload();
+ await page.locator('#eventsTab').click();
+ await page.locator('#newEventTicketButton').click();
+ await page.locator('#eventTicketTitle').fill('票券已開但日曆未開的表單');
+ await page.locator('#eventTicketDescription').fill('測試獨立日曆選項');
+ await page.locator('#eventTicketUsageMethod').fill('出示使用');
+ await page.locator('#eventTicketUsageInstructions').fill('限活動日');
+ await page.locator('#eventTicketStartsOn').fill('2099-12-20');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ const independentChoice=page.locator('#eventTicketAddToCalendar');
+ await expect(independentChoice).toBeVisible();
+ await independentChoice.check();
+ await page.locator('#saveEventTicketButton').click();
+ await expect.poll(()=>eventTicket?.title).toBe('票券已開但日曆未開的表單');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.getByRole('button',{name:/票券已開但日曆未開的表單/}).click();
+ await expect(independentChoice).toBeChecked();
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.locator('#newEventTicketButton').click();
+ await page.locator('#eventTicketType').selectOption('fixed');
+ await page.locator('#eventTicketTitle').fill('固定券已開但日曆未開的表單');
+ await page.locator('#eventTicketDescription').fill('測試固定券獨立日曆選項');
+ await page.locator('#eventTicketUsageMethod').fill('出示使用');
+ await page.locator('#eventTicketUsageInstructions').fill('限活動日');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ const independentFixedChoice=page.locator('#fixedTicketCalendarEnabled');
+ await expect(independentFixedChoice).toBeVisible();
+ await independentFixedChoice.check();
+ await page.locator('#saveEventTicketButton').click();
+ await expect.poll(()=>fixedTicket?.title).toBe('固定券已開但日曆未開的表單');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.getByRole('button',{name:/固定券已開但日曆未開的表單/}).click();
+ await expect(independentFixedChoice).toBeChecked();
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ calendarModule=true;
+ // With the membership card closed, points still uses the same terms.
+ membership=false;
+ await page.reload();
+ await expect(page.getByRole('tab',{name:'會員卡（未開通）'})).toBeVisible();
+ const sharedTerms=page.getByRole('button',{name:'設定會員加入條款',exact:true});
+ await sharedTerms.click();
+ await expect(page.locator('#termsVersionList')).toContainText('原生條款測試');
+ await page.locator('#termsNewDraft').click();
+ await page.locator('#termsVersion').fill('points-v2');
+ await page.locator('#termsTitle').fill('集點卡共用條款');
+ await page.locator('#termsBody').fill('未開通會員卡，不影響已開通功能共用條款。');
+ await page.locator('#termsEffectiveAt').fill('2026-11-01T09:00');
+ await page.locator('#termsSave').click();
+ await expect.poll(()=>term?.title).toBe('集點卡共用條款');
+ await page.reload();
+ await sharedTerms.click();
+ await expect(page.locator('#termsVersionList')).toContainText('集點卡共用條款');
+ benefitModules=false;
+ await page.reload();
+ await sharedTerms.click();
+ await expect(page.locator('#termsVersionList')).toContainText('集點卡共用條款');
+ await sharedTerms.click();
+ await page.getByRole('tab',{name:'會員卡（未開通）'}).click();
+ await expect(page.locator('#memberDirectoryTab')).toBeHidden();
+ await expect(page.locator('#memberUsageTab')).toBeHidden();
+ await expect(page.locator('#tierGeneralStyle')).toHaveValue('mint');
+ await page.locator('#tierGeneralStyle').selectOption('rose');
+ await page.locator('#saveTierSettingsButton').click();
+ await expect(page.locator('#tierSettingsFormMessage')).toContainText('已預存');
+ await page.reload();
+ await page.getByRole('tab',{name:'會員卡（未開通）'}).click();
+ await expect(page.locator('#tierGeneralStyle')).toHaveValue('rose');
+ expect(await page.evaluate(()=>['membership','points','events','calendar','booking'].every(key=>!window.BusinessWorkspace.allows(key)))).toBe(true);
+ await page.getByRole('button',{name:'管理發放預設訊息'}).click();
+ await expect(page.locator('#messagePresetTitle')).toBeEditable();
+ await page.locator('#closeMessagePresetModal').click();
+ await page.getByRole('tab',{name:'集點卡（未開通）'}).click();
+ const pointCapForm=page.locator('#pointCardGlobalTicketSettings');
+ await expect(pointCapForm.getByLabel('單次最多使用票券數')).toHaveValue('1');
+ await pointCapForm.getByLabel('單次最多使用票券數').fill('3');
+ await pointCapForm.getByRole('button',{name:'儲存票券使用設定'}).click();
+ await expect(pointCapForm.getByRole('status')).toContainText('已預存集點卡票券使用設定，開通後才套用');
+ expect(pointCap).toBe(3);
+ await expect(page.locator('#cardListItems')).toContainText('原本工作台新增集點卡');
+ await page.locator('#newCardButton').click();
+ await expect(page.locator('#cardTitle')).toBeEditable();
+ await page.locator('#cardEditorModal .editor-modal-close').click();
  revoked=true;
  await page.waitForTimeout(1000);
  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -1696,7 +2194,8 @@ test('native points settings preserve drafts, order, rewards and existing member
     .replaceAll('public.',schema+'.').replace('search_path = public, pg_temp','search_path = '+schema+', pg_temp');
   await h.db.exec(deleteTicket);
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164240_root_native_admin_workspace.sql','20261205164250_root_native_admin_points.sql']) await h.db.exec(read(file));
+    '20261205164240_root_native_admin_workspace.sql','20261205164250_root_native_admin_points.sql',
+    '20261205164370_root_native_ticket_rules.sql','20261205164504_root_preconfigure_points.sql','20261205164525_root_preconfigure_pointcard_ticket_limit.sql']) await h.db.exec(read(file));
   const target={business:first.slug,surface:'admin'};
   const opened=await send({...target,action:'platform.root.merchant-workbench.open',idToken:'root'});
   expect(opened.status).toBe(200);
@@ -1755,7 +2254,44 @@ test('native points settings preserve drafts, order, rewards and existing member
   expect(await check('admin.tickets.delete',{ticketTemplateId:leftover.ticketTemplateId,expectedUpdatedAt:leftover.updatedAt}))
     .toMatchObject({deleted:true});
   await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{points}','false') WHERE id=$1",[first.id]);
-  expect((await call('admin.pointcards.list')).status).toBe(403);
+  // Separate the enabled and disabled scenarios without waiting a real minute.
+  // Only this disposable DB's test actor bucket is cleared.
+  const {payloadHash}=await import('../../supabase/functions/_shared/platform-crypto.mjs');
+  const bucket=await payloadHash(['workbench',h.root,first.id]);
+  await h.db.query("delete from public.api_rate_limits where principal_hash=$1 and bucket_type='write'",[bucket]);
+  const preconfigured=(await check('admin.tickets.save',{ticket:{...ticket,title:'尚未開通的兌換券'},requestId:crypto.randomUUID()})).ticket;
+  const preconfiguredCard=(await check('admin.pointcards.save',{
+   card:{...card,title:'尚未開通的集點卡',rewards:[{...card.rewards[0],ticketTemplateId:preconfigured.ticketTemplateId}]},
+   requestId:crypto.randomUUID(),
+  })).card;
+  expect((await check('admin.pointcards.list')).cards).toContainEqual(expect.objectContaining({cardId:preconfiguredCard.cardId}));
+  expect(await check('admin.bootstrap')).toMatchObject({configurableFeatures:{points:true}});
+  const storedPointLimit=async()=>(await h.db.query(`SELECT max_tickets_per_redemption,updated_at FROM ${schema}.point_card_settings WHERE id=1`)).rows[0];
+  const livePointLimit=await storedPointLimit();
+  const limit=await check('admin.pointcard.settings.get');
+  expect(limit).toMatchObject({maxTicketsPerRedemption:livePointLimit.max_tickets_per_redemption,pendingActivation:true});
+  const pointLimitInput={maxTicketsPerRedemption:3,expectedUpdatedAt:limit.updatedAt};
+  const parkedLimit=await check('admin.pointcard.settings.save',pointLimitInput);
+  expect(parkedLimit).toMatchObject({maxTicketsPerRedemption:3,pendingActivation:true,draftConflict:false});
+  expect(await storedPointLimit()).toEqual(livePointLimit);
+  expect(await check('admin.pointcard.settings.get')).toEqual(parkedLimit);
+  expect((await call('admin.pointcard.settings.save',pointLimitInput)).status).toBe(409);
+  await h.db.query(`UPDATE ${schema}.point_card_settings SET max_tickets_per_redemption=7,updated_at=clock_timestamp()+interval '1 second' WHERE id=1`);
+  const setPointsOn=()=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{points}','true') WHERE id=$1",[first.id]);
+  await expect(setPointsOn()).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await storedPointLimit()).toMatchObject({max_tickets_per_redemption:7});
+  const pointLimitConflict=await check('admin.pointcard.settings.get');
+  expect(pointLimitConflict).toMatchObject({maxTicketsPerRedemption:3,pendingActivation:true,draftConflict:true});
+  await check('admin.pointcard.settings.save',{...pointLimitInput,expectedUpdatedAt:pointLimitConflict.updatedAt});
+  expect((await call('admin.pointcards.delete',{cardId:preconfiguredCard.cardId,expectedUpdatedAt:preconfiguredCard.updatedAt})).status).toBe(403);
+  expect((await call('admin.points.grant',{})).status).toBe(403);
+  expect((await h.db.query(`SELECT stamps FROM ${schema}.point_balances`)).rows).toEqual([{stamps:1}]);
+  const {DEFAULT_ENTITLEMENTS}=await import('../../supabase/functions/_shared/platform-entitlements.mjs');
+  await h.db.query('update platform_private.tenants set entitlements=$1 where id=$2',[DEFAULT_ENTITLEMENTS,first.id]);
+  expect(await send({action:'platform.business.public',business:first.slug,feature:'points'}))
+   .toMatchObject({status:403,body:{error:{code:'FEATURE_DISABLED'}}});
+  await setPointsOn();
+  expect(await storedPointLimit()).toMatchObject({max_tickets_per_redemption:3});
  }finally{await h.db.close();}
 });
 
@@ -1767,7 +2303,8 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
   const read=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
   for(const f of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
     '20261205164240_root_native_admin_workspace.sql','20261205164260_root_native_admin_offers.sql',
-    '20261205164270_root_native_fixed_offer_settings.sql']) await h.db.exec(read(f));
+    '20261205164270_root_native_fixed_offer_settings.sql','20261205164526_root_preconfigure_new_event_tickets.sql','20261205164527_root_preconfigure_member_activities.sql','20261205164528_root_preconfigure_fixed_tickets.sql',
+    '20261205164530_root_preconfigure_offer_copy.sql','20261205164531_root_defer_calendar_integration.sql']) await h.db.exec(read(f));
   await h.db.exec(read('20261205162100_event_ticket_type_issuance.sql')
     .match(/CREATE FUNCTION platform_private\.activity_ticket_type_enabled\([\s\S]+?\$\$;/)[0]);
   const allowed={membership:true,points:false,events:true,calendar:true,integrations:false,booking:true,testing:false,usage:false};
@@ -1833,16 +2370,19 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
     requiresLocation:false,redemptionLocations:[],validityMode:'both',validityDays:10,quota:5};
   const request={eventTicket,calendarEnabled:true,requestId:crypto.randomUUID()};
   const {eventTicket:ticket}=await check('admin.event-tickets.save',request);
-  expect(ticket).toMatchObject({title:common.title,validityDays:10,usedCount:0,claimedCount:0,minBookingAmount:500});
+  expect(ticket).toMatchObject({title:common.title,validityDays:10,usedCount:0,claimedCount:0,minBookingAmount:500,visibilityPolicy:'higher_preview'});
   expect((await check('admin.event-tickets.save',request)).eventTicket.eventTicketId).toBe(ticket.eventTicketId);
   const listing=await check('admin.calendar-items.list');
   expect(listing.calendarItems).toHaveLength(1);
   const mirror=listing.calendarItems[0];
   expect(mirror.linkUrl).toContain('source=event-ticket-calendar&eventTicketId='+ticket.eventTicketId);
   expect((await call('admin.calendar-items.delete',{calendarItemId:mirror.calendarItemId,expectedUpdatedAt:mirror.updatedAt})).status).toBe(409);
-  const {calendarItem:manual}=await check('admin.calendar-items.save',{calendarItem:{...common,itemType:'event',
+  const {calendarItem:manual}=await check('admin.calendar-items.save',{calendarItem:{...common,itemType:'event',visibilityPolicy:'eligible_only',
     title:'原生會員活動',linkLabel:'詳情',linkUrl:'https://example.test/events'},requestId:crypto.randomUUID()});
   expect(manual).toMatchObject({title:'原生會員活動',minBookingPartySize:2,maxBookingPartySize:2,linkLabel:'詳情'});
+  expect(manual.visibilityPolicy).toBe('eligible_only');
+  expect((await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===ticket.eventTicketId).visibilityPolicy)
+    .toBe('higher_preview');
   expect((await call('admin.event-tickets.list',{business:other.slug})).status).toBe(401);
   expect((await call('admin.event-tickets.list',{surface:'frontdesk'})).status).toBe(403);
   const update={eventTicket:{...eventTicket,eventTicketId:ticket.eventTicketId,title:'原生工作台新標題'},
@@ -1878,7 +2418,336 @@ test('native merchant offer forms use exact tenant definitions and keep ticket c
   const boot=await check('admin.bootstrap');
   expect(boot).toMatchObject({authorization:'platform-root',eventTickets:[],calendarItems:[],members:[]});
   await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','false') WHERE id=$1",[first.id]);
-  expect((await call('admin.event-tickets.list')).status).toBe(403);
+  const liveOfferCounts=async()=>(await h.db.query(`SELECT
+    (SELECT count(*)::int FROM ${schema}.event_tickets) tickets,
+    (SELECT count(*)::int FROM ${schema}.event_ticket_claims) claims,
+    (SELECT count(*)::int FROM ${schema}.calendar_items) calendar,
+    (SELECT count(*)::int FROM ${schema}.realtime_events) realtime`)).rows[0];
+  const beforeOffer=await liveOfferCounts();
+  expect(await check('admin.event-tickets.list')).toMatchObject({eventTickets:[],pendingActivation:true});
+  const closedOffer={eventTicket:{...eventTicket,title:'活動未開通先存票券定義',status:'active'},
+    calendarEnabled:true,draftOnly:true,requestId:crypto.randomUUID()};
+  const closedSave=await check('admin.event-tickets.save',closedOffer);
+  expect(closedSave).toMatchObject({pendingActivation:true,eventTicket:{title:closedOffer.eventTicket.title,status:'active'}});
+  expect(closedSave.eventTicket.eventTicketId).toBeTruthy();
+  expect(await check('admin.event-tickets.save',closedOffer)).toEqual(closedSave);
+  expect((await call('admin.event-tickets.save',{...closedOffer,eventTicket:{...closedOffer.eventTicket,title:'同請求不可換資料'}})).status).toBe(409);
+  expect((await call('admin.event-tickets.list',{business:other.slug})).status).toBe(401);
+  expect((await check('admin.event-tickets.list')).eventTickets).toContainEqual(expect.objectContaining({eventTicketId:closedSave.eventTicket.eventTicketId}));
+  const draft=closedSave.eventTicket;
+  const edit={...closedOffer,eventTicket:{...closedOffer.eventTicket,eventTicketId:draft.eventTicketId,title:'開通後採用修訂稿'},
+   expectedUpdatedAt:draft.updatedAt,requestId:crypto.randomUUID()};
+  const edited=(await check('admin.event-tickets.save',edit)).eventTicket;
+  expect(edited).toMatchObject({eventTicketId:draft.eventTicketId,title:edit.eventTicket.title});
+  expect((await call('admin.event-tickets.save',{...edit,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.event-tickets.delete',{eventTicketId:draft.eventTicketId,expectedUpdatedAt:draft.updatedAt,draftOnly:true})).status).toBe(409);
+  const discarded=(await check('admin.event-tickets.save',{...closedOffer,requestId:crypto.randomUUID()})).eventTicket;
+  expect(await check('admin.event-tickets.delete',{eventTicketId:discarded.eventTicketId,expectedUpdatedAt:discarded.updatedAt,draftOnly:true}))
+   .toMatchObject({deleted:true,draftOnly:true});
+  expect((await check('admin.event-tickets.list')).eventTickets.map(row=>row.eventTicketId)).toEqual([draft.eventTicketId]);
+  expect(await liveOfferCounts()).toEqual(beforeOffer);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','false') WHERE id=$1",[first.id]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','true') WHERE id=$1",[first.id]);
+  expect(await liveOfferCounts()).toMatchObject({tickets:beforeOffer.tickets+1,calendar:beforeOffer.calendar,claims:beforeOffer.claims});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','true') WHERE id=$1",[first.id]);
+  expect(await liveOfferCounts()).toMatchObject({tickets:beforeOffer.tickets+1,calendar:beforeOffer.calendar+1,claims:beforeOffer.claims});
+  expect((await check('admin.event-tickets.list')).eventTickets).toContainEqual(expect.objectContaining({
+   eventTicketId:edited.eventTicketId,title:edited.title,status:'active',
+  }));
+  const pendingBeforeRace=await liveOfferCounts();
+  expect((await call('admin.event-tickets.save',{...closedOffer,draftOnly:true,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect(await liveOfferCounts()).toEqual(pendingBeforeRace);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','false') WHERE id=$1",[first.id]);
+  const existing=(await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===edited.eventTicketId);
+  expect(existing).toMatchObject({eventTicketId:edited.eventTicketId,title:edited.title});
+  const existingSave={eventTicket:{...closedOffer.eventTicket,eventTicketId:existing.eventTicketId,title:'既有活動票券預存修改'},
+   expectedUpdatedAt:existing.updatedAt,draftOnly:true,requestId:crypto.randomUUID()};
+  const stagedExisting=(await check('admin.event-tickets.save',existingSave)).eventTicket;
+  expect(stagedExisting).toMatchObject({eventTicketId:edited.eventTicketId,title:existingSave.eventTicket.title,pendingActivation:true});
+  expect(await liveOfferCounts()).toEqual(pendingBeforeRace);
+  const liveDefinition=async()=>(await h.db.query(`SELECT title,updated_at FROM ${schema}.event_tickets WHERE event_ticket_id=$1`,[edited.eventTicketId])).rows[0];
+  expect(await liveDefinition()).toMatchObject({title:edited.title});
+  const openEvents=()=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','true') WHERE id=$1",[first.id]);
+  await h.db.query(`UPDATE ${schema}.event_tickets SET title='外部最新版本',updated_at=clock_timestamp()+interval '1 second' WHERE event_ticket_id=$1`,[edited.eventTicketId]);
+  const afterExternalEdit=await liveOfferCounts();
+  await expect(openEvents()).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await liveOfferCounts()).toEqual(afterExternalEdit);
+  expect(await liveDefinition()).toMatchObject({title:'外部最新版本'});
+  expect((await h.db.query("SELECT features->>'events' events FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].events).toBe('false');
+  expect((await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===existing.eventTicketId))
+   .toMatchObject({title:stagedExisting.title,hasPendingDefinition:true,existingDefinition:true});
+  expect(await check('admin.event-tickets.delete',{eventTicketId:existing.eventTicketId,expectedUpdatedAt:stagedExisting.updatedAt,draftOnly:true}))
+   .toMatchObject({deleted:true,restoredExisting:true,draftOnly:true});
+  const restored=(await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===existing.eventTicketId);
+  expect(restored).toMatchObject({title:'外部最新版本',hasPendingDefinition:false,existingDefinition:true});
+  expect((await call('admin.event-tickets.delete',{eventTicketId:restored.eventTicketId,expectedUpdatedAt:restored.updatedAt,draftOnly:true})).status).toBe(409);
+  const revised=(await check('admin.event-tickets.save',{...existingSave,expectedUpdatedAt:restored.updatedAt,requestId:crypto.randomUUID()})).eventTicket;
+  expect(await liveDefinition()).toMatchObject({title:'外部最新版本'});
+  expect(await liveOfferCounts()).toEqual(afterExternalEdit);
+  await openEvents();
+  expect(await liveDefinition()).toMatchObject({title:revised.title});
+  expect(await liveOfferCounts()).toMatchObject({tickets:pendingBeforeRace.tickets,claims:pendingBeforeRace.claims,calendar:pendingBeforeRace.calendar});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{events}','false'),'{calendar}','false') WHERE id=$1",[first.id]);
+  const beforeUnlink=await liveOfferCounts();
+  const linkedClosed=(await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===existing.eventTicketId);
+  const unlink=(await check('admin.event-tickets.save',{...existingSave,eventTicket:{...existingSave.eventTicket,title:'預存取消加入日曆'},
+    expectedUpdatedAt:linkedClosed.updatedAt,calendarEnabled:false,requestId:crypto.randomUUID()})).eventTicket;
+  expect(unlink).toMatchObject({pendingCalendarEnabled:false,hasPendingDefinition:true});
+  expect(await liveOfferCounts()).toEqual(beforeUnlink);
+  await openEvents();
+  expect(await liveDefinition()).toMatchObject({title:unlink.title});
+  expect(await liveOfferCounts()).toMatchObject({calendar:beforeUnlink.calendar});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','true') WHERE id=$1",[first.id]);
+  expect(await liveOfferCounts()).toMatchObject({calendar:beforeUnlink.calendar-1,claims:beforeUnlink.claims,tickets:beforeUnlink.tickets});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{events}','false'),'{calendar}','false') WHERE id=$1",[first.id]);
+  const unlinkedClosed=(await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===existing.eventTicketId);
+  await check('admin.event-tickets.save',{...existingSave,expectedUpdatedAt:unlinkedClosed.updatedAt,calendarEnabled:true,requestId:crypto.randomUUID()});
+  await openEvents();
+  await h.db.query('SELECT platform_private.sync_root_native_ticket_calendar($1,$2,$3,true,$4)',
+   [schema,h.root,existing.eventTicketId,'https://external-calendar.example']);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','true') WHERE id=$1",[first.id]);
+  const externalMirror=(await h.db.query(`SELECT link_url FROM ${schema}.calendar_items WHERE source_event_ticket_id IS NOT NULL`)).rows;
+  expect(externalMirror).toEqual([{link_url:'https://external-calendar.example/event/?source=event-ticket-calendar&eventTicketId='+existing.eventTicketId}]);
+  expect((await h.db.query("SELECT count(*)::int n FROM platform_private.audit_events WHERE tenant_id=$1 AND action='ROOT_EVENT_CALENDAR_DRAFT_NOT_APPLIED' AND detail->>'reason'='calendar_changed'",[first.id])).rows[0].n).toBe(1);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','false') WHERE id=$1",[first.id]);
+  const targetedFixture=(await h.db.query(`INSERT INTO ${schema}.calendar_items(calendar_item_id,title,item_type,status,starts_on,created_by,updated_by)
+    VALUES('CAL-INTERNAL-BIRTHDAY','自動產生的壽星日期','event','targeted','2099-12-08',$1,$1) RETURNING to_jsonb(updated_at)#>>'{}' AS updated_at`,[h.root])).rows[0];
+  const closedActivities=await check('admin.calendar-items.list');
+  expect(closedActivities).toMatchObject({pendingActivation:true,calendarItems:[]}); // No managed ticket mirror or targeted system item.
+  const beforeActivity=await liveOfferCounts();
+  const parkActivity={calendarItem:{...common,itemType:'event',visibilityPolicy:'eligible_only',
+    title:'會員活動未開通先預存',linkLabel:'詳情',linkUrl:'https://example.test/parked'},draftOnly:true,requestId:crypto.randomUUID()};
+  expect((await call('admin.calendar-items.save',{...parkActivity,calendarItem:{...parkActivity.calendarItem,calendarItemId:'CAL-INTERNAL-BIRTHDAY'},
+    expectedUpdatedAt:targetedFixture.updated_at,requestId:crypto.randomUUID()})).status).toBe(409);
+  const parkedActivity=(await check('admin.calendar-items.save',parkActivity)).calendarItem;
+  expect(parkedActivity).toMatchObject({title:parkActivity.calendarItem.title,pendingActivation:true});
+  expect(await check('admin.calendar-items.save',parkActivity)).toMatchObject({calendarItem:{calendarItemId:parkedActivity.calendarItemId}});
+  const draftUpdate={...parkActivity,calendarItem:{...parkActivity.calendarItem,title:'會員活動預存改稿',calendarItemId:parkedActivity.calendarItemId},
+   expectedUpdatedAt:parkedActivity.updatedAt,requestId:crypto.randomUUID()};
+  const editedActivity=(await check('admin.calendar-items.save',draftUpdate)).calendarItem;
+  expect(editedActivity).toMatchObject({title:draftUpdate.calendarItem.title,calendarItemId:parkedActivity.calendarItemId});
+  expect((await call('admin.calendar-items.save',{...draftUpdate,requestId:crypto.randomUUID()})).status).toBe(409);
+  const discardedActivity=(await check('admin.calendar-items.save',{...parkActivity,calendarItem:{...parkActivity.calendarItem,title:'不發布的活動'},requestId:crypto.randomUUID()})).calendarItem;
+  expect(await check('admin.calendar-items.delete',{calendarItemId:discardedActivity.calendarItemId,expectedUpdatedAt:discardedActivity.updatedAt,draftOnly:true}))
+   .toMatchObject({deleted:true,draftOnly:true});
+  expect((await call('admin.calendar-items.save',{...parkActivity,calendarItem:{...parkActivity.calendarItem,linkUrl:'https://example.test/event/?source=event-ticket-calendar'},requestId:crypto.randomUUID()})).status).toBe(400);
+  expect(await liveOfferCounts()).toEqual(beforeActivity);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','true') WHERE id=$1",[first.id]);
+  expect((await check('admin.calendar-items.list')).calendarItems).toContainEqual(expect.objectContaining({title:editedActivity.title,linkUrl:editedActivity.linkUrl}));
+  expect((await call('admin.calendar-items.save',{...parkActivity,requestId:crypto.randomUUID()})).status).toBe(409);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const publishedActivities=(await check('admin.calendar-items.list')).calendarItems;
+  const originalActivity=publishedActivities.find(row=>row.title===editedActivity.title);
+  const toggleCalendar=enabled=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}',$2::jsonb) WHERE id=$1",[first.id,String(enabled)]);
+  await toggleCalendar(false);
+  const existingSettings=(await check('admin.calendar-items.list')).calendarItems;
+  expect(existingSettings).toMatchObject([{calendarItemId:originalActivity.calendarItemId,title:originalActivity.title,
+    pendingActivation:true,existingDefinition:true,hasPendingDefinition:false}]);
+  const existingActivitySave={...parkActivity,calendarItem:{...parkActivity.calendarItem,title:'既有會員活動預存改名',calendarItemId:originalActivity.calendarItemId},
+   expectedUpdatedAt:existingSettings[0].updatedAt,requestId:crypto.randomUUID()};
+  const activityBeforeEdit=await liveOfferCounts();
+  const stagedActivity=(await check('admin.calendar-items.save',existingActivitySave)).calendarItem;
+  expect(stagedActivity).toMatchObject({title:existingActivitySave.calendarItem.title,existingDefinition:true,hasPendingDefinition:true});
+  expect(await liveOfferCounts()).toEqual(activityBeforeEdit);
+  const readManual=async()=>(await h.db.query(`SELECT title FROM ${schema}.calendar_items WHERE calendar_item_id=$1`,[originalActivity.calendarItemId])).rows[0].title;
+  expect(await readManual()).toBe(originalActivity.title);
+  await h.db.query(`UPDATE ${schema}.calendar_items SET title='外部最新會員活動',updated_at=clock_timestamp() WHERE calendar_item_id=$1`,[originalActivity.calendarItemId]);
+  await expect(toggleCalendar(true)).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await readManual()).toBe('外部最新會員活動');
+  expect(await check('admin.calendar-items.delete',{calendarItemId:stagedActivity.calendarItemId,expectedUpdatedAt:stagedActivity.updatedAt,draftOnly:true}))
+   .toMatchObject({deleted:true,restoredExisting:true,draftOnly:true});
+  const restoredManual=(await check('admin.calendar-items.list')).calendarItems;
+  expect(restoredManual).toMatchObject([{calendarItemId:originalActivity.calendarItemId,
+   title:'外部最新會員活動',existingDefinition:true,hasPendingDefinition:false}]);
+  expect((await call('admin.calendar-items.save',{...existingActivitySave,calendarItem:{...existingActivitySave.calendarItem,calendarItemId:publishedActivities.find(row=>row.linkUrl===externalMirror[0].link_url).calendarItemId},
+   requestId:crypto.randomUUID()})).status).toBe(409);
+  const ready=(await check('admin.calendar-items.save',{...existingActivitySave,expectedUpdatedAt:restoredManual[0].updatedAt,requestId:crypto.randomUUID()})).calendarItem;
+  await toggleCalendar(true);
+  expect(await readManual()).toBe(ready.title);
+  expect(await liveOfferCounts()).toMatchObject({tickets:activityBeforeEdit.tickets,claims:activityBeforeEdit.claims,calendar:activityBeforeEdit.calendar});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','false') WHERE id=$1",[first.id]);
+  const beforeFixedDraft=await liveOfferCounts();
+  const fixedCounts=async()=>(await h.db.query(`SELECT
+    (SELECT count(*)::int FROM ${schema}.fixed_ticket_templates) templates,
+    (SELECT count(*)::int FROM ${schema}.fixed_ticket_grants) grants`)).rows[0];
+  const originalFixed=await fixedCounts();
+  expect(await check('admin.fixed-tickets.list')).toMatchObject({templates:[],pendingActivation:true});
+  const fixedDraft={template:{...fixedTemplate,title:'預存週期發放設定',status:'active',calendarEnabled:false},draftOnly:true,requestId:crypto.randomUUID()};
+  const fixedPending=await check('admin.fixed-tickets.save',fixedDraft);
+  expect(fixedPending).toMatchObject({pendingActivation:true,run:null,template:{title:fixedDraft.template.title,scheduleType:'weekly',notifyLine:true}});
+  expect(await check('admin.fixed-tickets.save',fixedDraft)).toEqual(fixedPending);
+  const birthdayDraft={...fixedDraft,template:{...fixedDraft.template,title:'預存生日券',scheduleType:'birthday_month',
+   scheduleWeekday:null,expiryMode:'month_end',expiryDays:null},requestId:crypto.randomUUID()};
+  const birthday=(await check('admin.fixed-tickets.save',birthdayDraft)).template;
+  expect(birthday).toMatchObject({title:birthdayDraft.template.title,scheduleType:'birthday_month',pendingActivation:true});
+  const birthdayEdit={...birthdayDraft,template:{...birthdayDraft.template,fixedTicketId:birthday.fixedTicketId,title:'預存生日券改稿'},
+   expectedUpdatedAt:birthday.updatedAt,requestId:crypto.randomUUID()};
+  const revisedBirthday=(await check('admin.fixed-tickets.save',birthdayEdit)).template;
+  expect(revisedBirthday).toMatchObject({fixedTicketId:birthday.fixedTicketId,title:birthdayEdit.template.title});
+  expect((await call('admin.fixed-tickets.save',{...birthdayEdit,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect(await check('admin.fixed-tickets.delete',{fixedTicketId:birthday.fixedTicketId,expectedUpdatedAt:revisedBirthday.updatedAt,draftOnly:true}))
+   .toMatchObject({fixedTicketId:birthday.fixedTicketId,deleted:true,draftOnly:true});
+  expect((await call('admin.fixed-tickets.run',{fixedTicketId:fixedPending.template.fixedTicketId})).status).toBe(403);
+  expect(await fixedCounts()).toEqual(originalFixed);
+  expect(await liveOfferCounts()).toEqual(beforeFixedDraft);
+  await openEvents();
+  expect(await fixedCounts()).toMatchObject({templates:originalFixed.templates+1,grants:originalFixed.grants});
+  expect((await check('admin.fixed-tickets.list')).templates).toContainEqual(expect.objectContaining({title:fixedDraft.template.title,notifyLine:true}));
+  expect((await call('admin.fixed-tickets.save',{...fixedDraft,requestId:crypto.randomUUID()})).status).toBe(409);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const publishedFixed=(await check('admin.fixed-tickets.list')).templates.find(row=>row.title===fixedDraft.template.title);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','false') WHERE id=$1",[first.id]);
+  const currentFixed=(await check('admin.fixed-tickets.list')).templates.find(row=>row.fixedTicketId===publishedFixed.fixedTicketId);
+  expect(currentFixed).toMatchObject({title:publishedFixed.title,existingDefinition:true,hasPendingDefinition:false});
+  const reviseExistingFixed={...fixedDraft,template:{...fixedDraft.template,title:'既有固定票券預存調整',fixedTicketId:publishedFixed.fixedTicketId},
+   expectedUpdatedAt:currentFixed.updatedAt,requestId:crypto.randomUUID()};
+  const actualFixedBefore=await fixedCounts();
+  const stagedFixed=(await check('admin.fixed-tickets.save',reviseExistingFixed)).template;
+  expect(stagedFixed).toMatchObject({title:reviseExistingFixed.template.title,existingDefinition:true,hasPendingDefinition:true});
+  expect(await fixedCounts()).toEqual(actualFixedBefore);
+  const readFixed=async()=>(await h.db.query(`SELECT title FROM ${schema}.fixed_ticket_templates WHERE fixed_ticket_id=$1`,[publishedFixed.fixedTicketId])).rows[0].title;
+  expect(await readFixed()).toBe(publishedFixed.title);
+  await h.db.query(`UPDATE ${schema}.fixed_ticket_templates SET title='外部既有固定票券更新',updated_at=clock_timestamp() WHERE fixed_ticket_id=$1`,[publishedFixed.fixedTicketId]);
+  await expect(openEvents()).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await readFixed()).toBe('外部既有固定票券更新');
+  expect(await check('admin.fixed-tickets.delete',{fixedTicketId:stagedFixed.fixedTicketId,expectedUpdatedAt:stagedFixed.updatedAt,draftOnly:true}))
+   .toMatchObject({deleted:true,restoredExisting:true,draftOnly:true});
+  const latestFixed=(await check('admin.fixed-tickets.list')).templates.find(row=>row.fixedTicketId===publishedFixed.fixedTicketId);
+  expect(latestFixed).toMatchObject({title:'外部既有固定票券更新',existingDefinition:true,hasPendingDefinition:false});
+  const reapproved=(await check('admin.fixed-tickets.save',{...reviseExistingFixed,expectedUpdatedAt:latestFixed.updatedAt,requestId:crypto.randomUUID()})).template;
+  await openEvents();
+  expect(await readFixed()).toBe(reapproved.title);
+  expect(await fixedCounts()).toEqual(actualFixedBefore);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const closeBoth=()=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{events}','false'),'{calendar}','false') WHERE id=$1",[first.id]);
+  await closeBoth();
+  const beforeClosedDependency=await fixedCounts();
+  const operationalBefore=await liveOfferCounts();
+  const scheduledCount=async()=>(await h.db.query(`SELECT count(*)::int AS n FROM ${schema}.scheduled_grant_messages`)).rows[0].n;
+  const scheduledBefore=await scheduledCount();
+  const stagedFixedCalendar={...fixedDraft,template:{...fixedDraft.template,title:'先存固定票券的日曆選擇',
+   calendarEnabled:true},requestId:crypto.randomUUID()};
+  expect(await check('admin.fixed-tickets.save',stagedFixedCalendar)).toMatchObject({pendingActivation:true,run:null,
+   template:{title:stagedFixedCalendar.template.title,calendarEnabled:true}});
+  const changedExternally={...stagedFixedCalendar,template:{...stagedFixedCalendar.template,title:'會有較新版本的日曆設定'},
+   requestId:crypto.randomUUID()};
+  await check('admin.fixed-tickets.save',changedExternally);
+  expect(await fixedCounts()).toEqual(beforeClosedDependency);
+  expect(await liveOfferCounts()).toEqual(operationalBefore);
+  expect(await scheduledCount()).toBe(scheduledBefore);
+  await openEvents();
+  const ownFixedCalendar=async(title)=>(await h.db.query(`SELECT fixed_ticket_id,calendar_enabled FROM ${schema}.fixed_ticket_templates WHERE title=$1 AND deleted_at IS NULL`,[title])).rows[0];
+  expect(await ownFixedCalendar(stagedFixedCalendar.template.title)).toMatchObject({calendar_enabled:false});
+  const changedId=(await ownFixedCalendar(changedExternally.template.title)).fixed_ticket_id;
+  await h.db.query(`UPDATE ${schema}.fixed_ticket_templates SET quota=32,updated_at=clock_timestamp() WHERE fixed_ticket_id=$1`,[changedId]);
+  await toggleCalendar(true);
+  expect(await ownFixedCalendar(stagedFixedCalendar.template.title)).toMatchObject({calendar_enabled:true});
+  expect((await h.db.query(`SELECT quota,calendar_enabled FROM ${schema}.fixed_ticket_templates WHERE fixed_ticket_id=$1`,[changedId])).rows)
+   .toEqual([{quota:32,calendar_enabled:false}]);
+  expect((await h.db.query("SELECT detail->>'reason' AS reason FROM platform_private.audit_events WHERE tenant_id=$1 AND action='ROOT_FIXED_CALENDAR_DRAFT_NOT_APPLIED' AND detail->>'templateId'=$2",[first.id,changedId])).rows)
+   .toEqual([{reason:'definition_changed'}]);
+  await closeBoth();
+  const removeTitle=stagedFixedCalendar.template.title;
+  const removalBase=(await check('admin.fixed-tickets.list')).templates.find(row=>row.title===removeTitle);
+  await check('admin.fixed-tickets.save',{...stagedFixedCalendar,expectedUpdatedAt:removalBase.updatedAt,requestId:crypto.randomUUID(),
+   template:{...stagedFixedCalendar.template,fixedTicketId:removalBase.fixedTicketId,calendarEnabled:false}});
+  await openEvents();
+  expect(await ownFixedCalendar(removeTitle)).toEqual({fixed_ticket_id:removalBase.fixedTicketId,calendar_enabled:true});
+  await toggleCalendar(true);
+  expect(await ownFixedCalendar(removeTitle)).toEqual({fixed_ticket_id:removalBase.fixedTicketId,calendar_enabled:false});
+  await closeBoth();
+  const birthdayWithCalendar={...birthdayDraft,template:{...birthdayDraft.template,title:'日曆先開通的預存生日券',calendarEnabled:true},
+   requestId:crypto.randomUUID()};
+  await check('admin.fixed-tickets.save',birthdayWithCalendar);
+  await toggleCalendar(true);
+  expect(await ownFixedCalendar(birthdayWithCalendar.template.title)).toBeUndefined();
+  await openEvents();
+  expect(await ownFixedCalendar(birthdayWithCalendar.template.title)).toMatchObject({calendar_enabled:true});
+  expect(await fixedCounts()).toEqual({templates:beforeClosedDependency.templates+3,grants:beforeClosedDependency.grants});
+  const {realtime,...operationalCounts}=operationalBefore;
+  expect(await liveOfferCounts()).toMatchObject(operationalCounts);
+  expect(await scheduledCount()).toBe(scheduledBefore);
+  await closeBoth();
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const beforePrivateCopies=await liveOfferCounts(),fixedBeforePrivateCopies=await fixedCounts();
+  const closedOffers=(await check('admin.event-tickets.list')).eventTickets;
+  const closedFixed=(await check('admin.fixed-tickets.list')).templates;
+  const sourceManualOffer=closedOffers.find(row=>row.existingDefinition&&row.ticketType==='coupon');
+  expect(sourceManualOffer).toBeTruthy();
+  const sourceFixed=closedFixed.find(row=>row.title===birthdayWithCalendar.template.title);
+  const firstCopy={title:'活動票券私有複本',kind:'event',sourceId:sourceManualOffer.eventTicketId,
+   draftOnly:true,expectedUpdatedAt:sourceManualOffer.updatedAt,requestId:'COPY-'+crypto.randomUUID()};
+  const secondCopy={title:'固定票券私有複本',kind:'fixed',sourceId:sourceFixed.fixedTicketId,
+   draftOnly:true,expectedUpdatedAt:sourceFixed.updatedAt,requestId:'COPY-'+crypto.randomUUID()};
+  expect((await call('admin.settings.copy',{...firstCopy,expectedUpdatedAt:'2020-01-01T00:00:00Z'})).status).toBe(409);
+  expect((await call('admin.settings.copy',{...secondCopy,sourceId:'FT-other-tenant-fixture'})).status).toBe(409);
+  expect((await call('admin.settings.copy',{...firstCopy,business:other.slug})).status).toBe(401);
+  const firstCopied=await check('admin.settings.copy',firstCopy);
+  expect(firstCopied).toMatchObject({kind:'event',status:'draft',pendingActivation:true});
+  expect(await check('admin.settings.copy',firstCopy)).toEqual(firstCopied);
+  const secondCopied=await check('admin.settings.copy',secondCopy);
+  expect(secondCopied).toMatchObject({kind:'fixed',status:'draft',pendingActivation:true});
+  expect(await check('admin.settings.copy',secondCopy)).toEqual(secondCopied);
+  const offersAfterCopy=(await check('admin.event-tickets.list')).eventTickets;
+  expect(offersAfterCopy.find(row=>row.eventTicketId===firstCopied.publicId)).toMatchObject({title:firstCopy.title,status:'draft',
+   pendingCalendarEnabled:false,hasPendingDefinition:true,existingDefinition:false});
+  const fixedAfterCopy=(await check('admin.fixed-tickets.list')).templates;
+  expect(fixedAfterCopy.find(row=>row.fixedTicketId===secondCopied.publicId)).toMatchObject({title:secondCopy.title,status:'draft',
+   calendarEnabled:false,notifyLine:false,hasPendingDefinition:true,existingDefinition:false});
+  expect(await liveOfferCounts()).toEqual(beforePrivateCopies);
+  expect(await fixedCounts()).toEqual(fixedBeforePrivateCopies);
+  expect(await scheduledCount()).toBe(scheduledBefore);
+  expect((await call('admin.settings.copy',{...firstCopy,title:'不是同一次複製'})).status).toBe(409);
+  await openEvents();
+  expect((await call('admin.settings.copy',firstCopy)).status).toBe(409);
+  expect((await call('admin.settings.copy',{...firstCopy,draftOnly:false})).status).toBe(409);
+  const nowOpenOffers=(await check('admin.event-tickets.list')).eventTickets;
+  expect(nowOpenOffers.find(row=>row.eventTicketId===firstCopied.publicId)).toMatchObject({title:firstCopy.title,status:'draft',claimedCount:0});
+  const nowOpenFixed=(await check('admin.fixed-tickets.list')).templates;
+  expect(nowOpenFixed.find(row=>row.title===secondCopy.title)).toMatchObject({status:'draft',calendarEnabled:false,notifyLine:false});
+  expect(await fixedCounts()).toEqual({...fixedBeforePrivateCopies,templates:fixedBeforePrivateCopies.templates+1});
+  expect(await scheduledCount()).toBe(scheduledBefore);
+  // Events are now independently open; only their calendar integration is still closed.
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const beforeIndependentCalendar=await liveOfferCounts();
+  const pendingLink={eventTicket:{...eventTicket,title:'票券已開，預存加入日曆'},calendarDraftOnly:true,calendarEnabled:true,requestId:crypto.randomUUID()};
+  const resultForPending=(await check('admin.event-tickets.save',pendingLink)).eventTicket;
+  expect(resultForPending).toMatchObject({title:pendingLink.eventTicket.title,pendingCalendarEnabled:true});
+  expect((await check('admin.event-tickets.list')).eventTickets.find(row=>row.eventTicketId===resultForPending.eventTicketId))
+    .toMatchObject({pendingCalendarEnabled:true});
+  expect((await liveOfferCounts()).calendar).toBe(beforeIndependentCalendar.calendar);
+  expect((await check('admin.event-tickets.save',pendingLink)).eventTicket.eventTicketId).toBe(resultForPending.eventTicketId);
+  expect((await call('admin.event-tickets.save',{...pendingLink,calendarDraftOnly:undefined,requestId:crypto.randomUUID()})).status).toBe(403);
+  expect((await call('admin.event-tickets.save',{...pendingLink,eventTicket:{...pendingLink.eventTicket,startsOn:''},
+    requestId:crypto.randomUUID()})).status).toBe(400);
+  const calendarStillClosed=await check('admin.calendar-items.list');
+  expect(calendarStillClosed.pendingActivation).toBe(true);
+  expect(calendarStillClosed.calendarItems.every(row=>!row.linkUrl.includes('source=event-ticket-calendar'))).toBe(true);
+  const independentFixed={template:{...fixedTemplate,title:'固定券已開，預存加入日曆',calendarEnabled:true},
+    calendarDraftOnly:true,requestId:crypto.randomUUID()};
+  const resultFixedPending=(await check('admin.fixed-tickets.save',independentFixed)).template;
+  expect(resultFixedPending).toMatchObject({title:independentFixed.template.title,calendarEnabled:true});
+  expect((await ownFixedCalendar(independentFixed.template.title)).calendar_enabled).toBe(false);
+  expect((await check('admin.fixed-tickets.list')).templates.find(row=>row.fixedTicketId===resultFixedPending.fixedTicketId))
+    .toMatchObject({calendarEnabled:true});
+  const fixedUnrelated=await check('admin.fixed-tickets.save',{template:{...independentFixed.template,quota:15,
+    calendarEnabled:false,fixedTicketId:resultFixedPending.fixedTicketId},
+    expectedUpdatedAt:resultFixedPending.updatedAt,requestId:crypto.randomUUID()});
+  expect(fixedUnrelated.template).toMatchObject({quota:15,calendarEnabled:true});
+  expect((await ownFixedCalendar(independentFixed.template.title)).calendar_enabled).toBe(false);
+  expect(await scheduledCount()).toBe(scheduledBefore);
+  await toggleCalendar(true);
+  expect((await check('admin.calendar-items.list')).calendarItems)
+    .toContainEqual(expect.objectContaining({linkUrl:expect.stringContaining(resultForPending.eventTicketId),title:pendingLink.eventTicket.title}));
+  expect((await ownFixedCalendar(independentFixed.template.title)).calendar_enabled).toBe(true);
+  expect((await call('admin.fixed-tickets.save',{...independentFixed,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.event-tickets.save',{...pendingLink,requestId:crypto.randomUUID()})).status).toBe(409);
+
  }catch(error){if(error.where)error.message+= ' ('+error.where+')';throw error;}finally{await h.db.close();}
 });
 
@@ -1889,7 +2758,12 @@ test('native booking settings retain the real settings transactions without read
   await installRootSettingsFixture(h.db);
   const read=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
   for(const f of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164280_root_native_booking_settings.sql','20261205164290_root_native_booking_catalog.sql']) await h.db.exec(read(f));
+    '20261205164280_root_native_booking_settings.sql','20261205164290_root_native_booking_catalog.sql',
+    '20261205164505_root_preconfigure_booking_basics.sql','20261205164506_root_preconfigure_booking_messages.sql',
+    '20261205164507_root_preconfigure_booking_risk.sql','20261205164508_root_preconfigure_booking_snapshot_location.sql',
+    '20261205164509_root_preconfigure_booking_type_names.sql','20261205164510_root_native_type_rename_snapshot_compat.sql',
+    '20261205164511_root_preconfigure_new_booking_services.sql',
+    '20261205164512_root_preconfigure_booking_prices.sql']) await h.db.exec(read(f));
   const flags={membership:true,points:false,events:true,calendar:true,integrations:false,booking:true,testing:false,usage:false};
   const first=await h.approve('U'+'2'.repeat(32),'native-booking-config-shop',flags);
   const other=await h.approve('U'+'2'.repeat(32),'native-booking-config-other',flags);
@@ -1921,6 +2795,7 @@ test('native booking settings retain the real settings transactions without read
     ADD COLUMN IF NOT EXISTS max_party_size int NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS require_primary_technician boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS primary_technician_id uuid;
+   ALTER TABLE ${schema}.calendar_items ADD COLUMN IF NOT EXISTS required_service_groups jsonb NOT NULL DEFAULT '[]';
    ALTER TABLE ${schema}.booking_services
     ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
     ADD COLUMN IF NOT EXISTS service_type text,
@@ -2004,14 +2879,18 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(calendarSql.slice(calendarSql.indexOf('create or replace function public.platform_admin_booking_primary_technician_leave_calendar'),
     calendarSql.indexOf('-- The new projection remains inactive')));
   const secondary=(await h.db.query(`INSERT INTO ${schema}.booking_technicians(name,created_by) VALUES('非主要技師','fixture') RETURNING id`)).rows[0].id;
+  // Availability only includes current/future leave. Derive the fixture
+  // range from the same Taipei calendar as the SQL, even after midnight.
+  const fixtureDate=(await h.db.query("SELECT to_char((now() AT TIME ZONE 'Asia/Taipei')::date+n,'YYYY-MM-DD') AS date FROM generate_series(0,5) AS n ORDER BY n")).rows.map(row=>row.date);
+  const [rangeStart,firstLeave,secondaryStart,secondaryEnd,foreignLeave,rangeEnd]=fixtureDate;
   await h.db.query(`INSERT INTO platform_private.technician_vacations(tenant_id,technician_id,start_date,end_date,reason)
-    VALUES($1,$2,'2026-12-08','2026-12-08','不回傳理由'),($1,$3,'2026-12-09','2026-12-10','不回傳理由'),
-          ($4,$2,'2026-12-11','2026-12-11','非本店資料')`,[first.id,technician,secondary,other.id]);
-  const range={startDate:'2026-12-07',endDate:'2026-12-12'};
+    VALUES($1,$2,$5,$5,'不回傳理由'),($1,$3,$6,$7,'不回傳理由'),($4,$2,$8,$8,'非本店資料')`,
+    [first.id,technician,secondary,other.id,firstLeave,secondaryStart,secondaryEnd,foreignLeave]);
+  const range={startDate:rangeStart,endDate:rangeEnd};
   const calendar=await check('admin.booking.technician-leave.calendar',range);
   expect(calendar).toEqual({technicianLeaves:[
-    {technicianId:technician,displayName:'班表技師',startDate:'2026-12-08',endDate:'2026-12-08'},
-    {technicianId:secondary,displayName:'非主要技師',startDate:'2026-12-09',endDate:'2026-12-10'},
+    {technicianId:technician,displayName:'班表技師',startDate:firstLeave,endDate:firstLeave},
+    {technicianId:secondary,displayName:'非主要技師',startDate:secondaryStart,endDate:secondaryEnd},
   ]});
   expect(await check('admin.booking.technician-leave.calendar',{...range,scope:'primary'}))
    .toEqual({scope:'primary',technicianLeaves:calendar.technicianLeaves.slice(0,1)});
@@ -2043,6 +2922,13 @@ test('native booking settings retain the real settings transactions without read
     portalSql.indexOf('create table platform_private.technician_vacations')));
   await h.db.exec("alter table platform_private.technician_vacations add column source text not null default 'legacy'");
   await h.db.exec(read('20261205164300_root_native_technician_availability.sql'));
+  await h.db.exec(read('20261205164513_root_preconfigure_technician_leave_policy.sql'));
+  await h.db.exec(read('20261205164515_root_preconfigure_technician_schedules.sql'));
+  await h.db.exec(read('20261205164516_root_preconfigure_technician_vacations.sql'));
+  await h.db.exec(read('20261205164380_root_native_roster_profile.sql'));
+  await h.db.exec(read('20261205164517_root_preconfigure_technician_roster.sql'));
+  await h.db.exec(read('20261205164521_root_preconfigure_unpublished_technician_hours.sql'));
+  await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
   await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
       ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
     CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
@@ -2061,11 +2947,12 @@ test('native booking settings retain the real settings transactions without read
   expect((await call('platform.technician.leave-policy.get',{business:other.slug})).status).toBe(401);
   expect((await call('platform.technician.leave-policy.get',{surface:'frontdesk'})).status).toBe(403);
   await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"technician\":false}'::jsonb WHERE id=$1",[first.id]);
-  expect((await call('platform.technician.leave-policy.get')).body.error.code).toBe('TECHNICIAN_UNAVAILABLE');
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:1,policy:leavePolicy,pendingActivation:true});
+  expect(await check('platform.technician.availability.get',{technicianId:technician})).toMatchObject({pendingActivation:true});
   await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true'::jsonb) WHERE id=$1",[first.id]);
   const availability=await check('platform.technician.availability.get',{technicianId:technician});
   expect(availability.version).toMatch(/^[a-f0-9]{64}$/);
-  expect(availability.vacations).toContainEqual(expect.objectContaining({startDate:'2026-12-08'}));
+  expect(availability.vacations).toContainEqual(expect.objectContaining({startDate:firstLeave}));
   expect(JSON.stringify(availability)).not.toContain('不回傳理由');
   const work={technicianId:technician,expectedVersion:availability.version,workStartTime:'10:00',workEndTime:'19:00'};
   const schedule=await check('platform.technician.availability.schedule.save',work);
@@ -2125,6 +3012,31 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('admin.booking.services.batch',{operations:[{op:'delete',serviceId:service.serviceId,
    expectedUpdatedAt:serviceAfter.updatedAt}],requestId:crypto.randomUUID()})).toMatchObject({summary:{deleted:1}});
   await check('admin.booking.type.delete',{typeId:type.id,expectedUpdatedAt:currentType.updatedAt,requestId:crypto.randomUUID()});
+  const baseType=(await check('admin.booking.type.create',{name:'正式目錄舊類型',requestId:crypto.randomUUID()})).id;
+  await check('admin.booking.service.save',{...draft,title:'正式目錄服務',serviceType:'正式目錄舊類型',requestId:crypto.randomUUID()});
+  const typeAt=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===baseType);
+  const oldService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title==='正式目錄服務');
+  const oldBooking=await h.db.transaction(async tx=>{
+   const m=(await tx.query(`INSERT INTO ${schema}.members(line_user_id,member_code,display_name)
+    VALUES($1,'FIXTURE-OLD-CATALOG','舊預約測試會員') RETURNING id`,['U'+'4'.repeat(32)])).rows[0].id;
+   const bid=(await tx.query(`INSERT INTO ${schema}.bookings(request_id,service_id,member_id,booking_date,start_time,end_time,total_duration_minutes,status,technician_id)
+    VALUES($1,$2,$3,(now() AT TIME ZONE 'Asia/Taipei')::date+2,'10:00','11:15',75,'confirmed',$4) RETURNING id`,
+    [crypto.randomUUID(),oldService.serviceId,m,technician])).rows[0].id;
+   await tx.query(`INSERT INTO ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,service_type)
+    VALUES($1,$2,$3,30,$4)`,[bid,oldService.serviceId,oldService.title,typeAt.name]);
+   await tx.query(`INSERT INTO ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,counts_toward_membership)
+    SELECT $1,id,title,duration_minutes,false FROM ${schema}.booking_services WHERE id='00000000-0000-4000-8000-000000000010'`,[bid]);
+   return bid;
+  });
+  const bookingSnapshot=async()=>(await h.db.query(`SELECT service_type FROM ${schema}.booking_items
+    WHERE booking_id=$1 AND service_id=$2`,[oldBooking,oldService.serviceId])).rows;
+  const removableServiceId=(await h.db.query(`INSERT INTO ${schema}.booking_services
+    (title,description,service_type,duration_minutes,price_amount,counts_toward_membership,is_active,created_by)
+    VALUES('可移除的既有服務','__TYPE__:'||$1,$1,30,200,true,true,'fixture') RETURNING id`,[typeAt.name])).rows[0].id;
+  const getRemovableLive=async()=>(await h.db.query(`SELECT is_active,deleted_at FROM ${schema}.booking_services WHERE id=$1`,
+    [removableServiceId])).rows[0];
+  const originalBookingSnapshot=await bookingSnapshot();
+  expect(originalBookingSnapshot).toEqual([{service_type:typeAt.name}]);
   await h.db.exec('TRUNCATE public.api_rate_limits');
   await h.db.exec(`INSERT INTO ${schema}.calendar_items(calendar_item_id,title,item_type,status,starts_on,created_by,updated_by)
     VALUES('legacy-browser','原工作台休假','holiday','active','2099-01-02','fixture','fixture')`);
@@ -2142,21 +3054,23 @@ test('native booking settings retain the real settings transactions without read
   },{...w,business:selection.business,surface:'admin'});
   await page.route('**/config/config.json',r=>r.fulfill({json:{
     supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
-    supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+    supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',pricePublishing:true,
   }}));
   await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
    'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
   }));
   const seen=[];
+  let allowBooking=true;
+  let allowSnapshot=true;
   await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
    const body=route.request().postDataJSON();
    seen.push({action:body.action,url:new URL(route.request().url()).pathname});
    const data=body.action==='admin.bootstrap'
      ? {ok:true,data:{authorization:'platform-root',business:{slug:first.slug,name:'原生預約設定'},profile:{displayName:'原生預約設定'},
-        role:'總管理員',features:{booking:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
+        role:'總管理員',features:{booking:allowBooking,points:allowSnapshot,events:allowSnapshot,calendar:allowSnapshot},configurableFeatures:{booking:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
         memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]}}
      : ['platform.admin-login.public','platform.business.public'].includes(body.action)
-       ? {ok:true,data:{business:first.slug,booking:true,features:{booking:true},adminLiffId:'2010791619-admin',version:1}}
+       ? {ok:true,data:{business:first.slug,booking:allowBooking,features:{booking:allowBooking,points:allowSnapshot,events:allowSnapshot,calendar:allowSnapshot},adminLiffId:'2010791619-admin',version:1}}
        : await browserCall(body);
    await route.fulfill({status:data.ok?200:data.status||403,headers:{'Access-Control-Allow-Origin':base},json:data});
   });
@@ -2192,19 +3106,794 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:2,policy:{maxMonths:4}});
   expect(seen.some(row=>row.action==='admin.booking.bootstrap'||row.action==='admin.booking.summary')).toBe(false);
   expect(seen.filter(row=>row.action?.startsWith('admin.booking.')).every(row=>row.url==='/functions/v1/platform-api')).toBe(true);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','false') WHERE id=$1",[first.id]);
+  const liveLeavePolicy=async()=>(await h.db.query('SELECT version,policy FROM platform_private.technician_self_leave_policies WHERE tenant_id=$1',[first.id])).rows[0];
+  const beforeClosedLeavePolicy=await liveLeavePolicy();
+  const preconfiguredLeave={...beforeClosedLeavePolicy.policy,maxMonths:6};
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:2,canSave:true});
+  expect(await check('platform.technician.leave-policy.save',{version:2,policy:preconfiguredLeave}))
+   .toMatchObject({version:3,policy:preconfiguredLeave,canSave:true,pendingActivation:true});
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:3,policy:preconfiguredLeave,pendingActivation:true});
+  expect((await call('platform.technician.leave-policy.save',{version:2,policy:preconfiguredLeave})).status).toBe(409);
+  expect(await liveLeavePolicy()).toEqual(beforeClosedLeavePolicy);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const liveShift=async()=>(await h.db.query(`SELECT to_char(work_start_time,'HH24:MI') AS start,to_char(work_end_time,'HH24:MI') AS finish
+    FROM platform_private.technician_schedules WHERE tenant_id=$1 AND technician_id=$2 AND archived_at IS NULL`,[first.id,technician])).rows[0];
+  const beforeStagedShift=await liveShift();
+  const stagedAvailability=await check('platform.technician.availability.get',{technicianId:technician});
+  expect(stagedAvailability).toMatchObject({pendingActivation:true,schedule:{workStartTime:beforeStagedShift.start,workEndTime:beforeStagedShift.finish}});
+  const stagedShift={technicianId:technician,expectedVersion:stagedAvailability.version,workStartTime:'09:00',workEndTime:'20:00'};
+  expect(await check('platform.technician.availability.schedule.save',stagedShift)).toMatchObject({
+   schedule:{workStartTime:'09:00',workEndTime:'20:00'},pendingActivation:true});
+  expect((await call('platform.technician.availability.schedule.save',stagedShift)).status).toBe(409);
+  expect((await call('platform.technician.availability.get',{technicianId:technician,business:other.slug})).status).toBe(401);
+  expect(await liveShift()).toEqual(beforeStagedShift);
+  const draftDay=(await h.db.query("SELECT to_char((now() at time zone 'Asia/Taipei')::date+16,'YYYY-MM-DD') AS day")).rows[0].day;
+  const liveLeaveDays=async()=>(await h.db.query(`SELECT to_char(start_date,'YYYY-MM-DD') AS day,source
+    FROM platform_private.technician_vacations WHERE tenant_id=$1 AND technician_id=$2 AND start_date IN ($3,$4)
+    ORDER BY start_date`,[first.id,technician,day,draftDay])).rows;
+  const parkedLeave=(await check('platform.technician.availability.get',{technicianId:technician}));
+  const stageDates={technicianId:technician,expectedVersion:parkedLeave.version,addDates:[draftDay],removeDates:[day]};
+  const stagedDates=await check('platform.technician.availability.vacation.save',stageDates);
+  expect(stagedDates).toMatchObject({pendingActivation:true});
+  expect(stagedDates.vacations).toContainEqual(expect.objectContaining({startDate:draftDay}));
+  expect(stagedDates.vacations.some(row=>row.startDate<=day&&row.endDate>=day)).toBe(false);
+  expect((await call('platform.technician.availability.vacation.save',stageDates)).status).toBe(409);
+  expect(await liveLeaveDays()).toEqual([{day,source:'admin'}]);
+  const discardDates={technicianId:technician,expectedVersion:stagedDates.version};
+  expect((await call('platform.technician.availability.vacation.discard-draft',{...discardDates,business:other.slug})).status).toBe(401);
+  const discarded=await check('platform.technician.availability.vacation.discard-draft',discardDates);
+  expect(discarded).toMatchObject({hasVacationDraft:false,pendingActivation:true,schedule:{workEndTime:'20:00'}});
+  expect(discarded.vacations).toContainEqual(expect.objectContaining({startDate:day}));
+  expect(await check('platform.technician.availability.vacation.save',{...stageDates,expectedVersion:discarded.version}))
+   .toMatchObject({hasVacationDraft:true});
+  expect(await liveLeaveDays()).toEqual([{day,source:'admin'}]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const removableTypeName='關閉期間預存移除';
+  const removableType=(await h.db.query(`INSERT INTO ${schema}.booking_service_types(name,sort_order)
+    VALUES($1,900) RETURNING id`,[removableTypeName])).rows[0].id;
+  const realtimeCount=async()=>Number((await h.db.query(`SELECT count(*) AS n FROM ${schema}.realtime_events
+    WHERE event_type IN ('admin.booking.settings.save','admin.booking.resources.settings.save','admin.booking.messages.save')`)).rows[0].n);
+  const previousEvents=await realtimeCount();
+  const closed=(await check('admin.booking.manage.bootstrap')).settings;
+  expect(closed.pendingBookingLimit).toBe(4);
+  const closedSave=await check('admin.booking.settings.save',{...config,expectedUpdatedAt:closed.updatedAt,pendingBookingLimit:5});
+  expect(closedSave.settings.pendingBookingLimit).toBe(5);
+  const queuedNotifications=async()=>Number((await h.db.query(`SELECT count(*) AS n FROM ${schema}.notice_outbox`)).rows[0].n);
+  const beforeQueued=await queuedNotifications();
+  const catalogNotificationCount=async()=>Number((await h.db.query(`SELECT count(*) n FROM ${schema}.realtime_events
+    WHERE event_type IN ('admin.booking.type.update','admin.booking.type.reorder')`)).rows[0].n);
+  const beforeCatalogNotification=await catalogNotificationCount();
+  const closedRename={typeId:baseType,name:'開通後的新類型',expectedUpdatedAt:typeAt.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.type.update',closedRename)).toMatchObject({id:baseType});
+  expect(await check('admin.booking.type.update',closedRename)).toMatchObject({id:baseType});
+  expect((await call('admin.booking.type.update',{...closedRename,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.booking.type.update',{...closedRename,business:other.slug})).status).toBe(401);
+  const rootCatalog=await check('admin.booking.manage.bootstrap');
+  expect(rootCatalog.serviceTypes.find(row=>row.id===baseType)).toMatchObject({name:closedRename.name});
+  expect(rootCatalog.services.find(row=>row.title==='正式目錄服務')).toMatchObject({serviceType:closedRename.name});
+  const liveNames=async()=>(await h.db.query(`SELECT t.name,s.service_type FROM ${schema}.booking_service_types t
+    CROSS JOIN ${schema}.booking_services s WHERE t.id=$1 AND s.id=$2 AND s.deleted_at IS NULL`,[baseType,oldService.serviceId])).rows[0];
+  expect(await liveNames()).toEqual({name:typeAt.name,service_type:typeAt.name});
+  expect(await catalogNotificationCount()).toBe(beforeCatalogNotification);
+  expect(await bookingSnapshot()).toEqual(originalBookingSnapshot);
+  const readLiveService=async()=>(await h.db.query(`SELECT title,duration_minutes,price_amount,updated_at
+    FROM ${schema}.booking_services WHERE id=$1`,[oldService.serviceId])).rows[0];
+  let beforeExistingEdit=await readLiveService();
+  const visibleExisting=rootCatalog.services.find(row=>row.serviceId===oldService.serviceId);
+  const editExisting={...draft,serviceId:oldService.serviceId,serviceType:closedRename.name,
+    title:'正式項目預存新名稱',durationMinutes:35,priceAmount:visibleExisting.priceAmount,
+    expectedUpdatedAt:visibleExisting.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.service.save',editExisting)).toMatchObject({summary:{updated:1}});
+  expect(await check('admin.booking.service.save',editExisting)).toMatchObject({summary:{updated:1}});
+  const existingAfter=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===oldService.serviceId);
+  expect(existingAfter).toMatchObject({title:editExisting.title,serviceType:closedRename.name,durationMinutes:35,priceAmount:visibleExisting.priceAmount});
+  expect((await call('admin.booking.service.save',{...editExisting,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect(await readLiveService()).toEqual(beforeExistingEdit);
+  expect(await bookingSnapshot()).toEqual(originalBookingSnapshot);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const discardEdit={serviceId:oldService.serviceId,expectedUpdatedAt:existingAfter.updatedAt,requestId:crypto.randomUUID()};
+  expect((await call('admin.booking.service.discard-draft',{...discardEdit,business:other.slug})).status).toBe(401);
+  expect((await call('admin.booking.service.discard-draft',{...discardEdit,expectedUpdatedAt:editExisting.expectedUpdatedAt,requestId:crypto.randomUUID()})).status).toBe(409);
+  await h.db.query(`UPDATE ${schema}.booking_services SET updated_at=clock_timestamp()+interval '1 second' WHERE id=$1`,[oldService.serviceId]);
+  const conflictingLive=await readLiveService();
+  const pendingExisting=(await check('admin.booking.manage.bootstrap')).pendingServiceEdits.find(row=>row.serviceId===oldService.serviceId);
+  expect(pendingExisting).toMatchObject({serviceId:oldService.serviceId,title:editExisting.title,conflicted:true,updatedAt:existingAfter.updatedAt});
+  expect(await check('admin.booking.service.discard-draft',discardEdit)).toMatchObject({discarded:true});
+  expect(await check('admin.booking.service.discard-draft',discardEdit)).toMatchObject({discarded:true});
+  expect(await readLiveService()).toEqual(conflictingLive);
+  const refreshedExisting=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===oldService.serviceId);
+  expect(refreshedExisting.title).toBe(oldService.title);
+  beforeExistingEdit=conflictingLive;
+  expect(await check('admin.booking.service.save',{...editExisting,expectedUpdatedAt:refreshedExisting.updatedAt,requestId:crypto.randomUUID()})).toMatchObject({summary:{updated:1}});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+
+  const removableService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===removableServiceId);
+  const stageServiceRemoval={serviceId:removableServiceId,expectedUpdatedAt:removableService.updatedAt,requestId:crypto.randomUUID()};
+  const createCalendarDependency=(tx,key)=>tx.query(`INSERT INTO ${schema}.calendar_items
+    (calendar_item_id,title,item_type,status,starts_on,created_by,updated_by,required_service_groups)
+    VALUES($1,'限定服務的會員活動','event','active','2099-01-02','fixture','fixture',jsonb_build_array(jsonb_build_array($2::uuid)))`,
+    [key,removableServiceId]);
+  await createCalendarDependency(h.db,'service-remove-active-dependency');
+  expect((await call('admin.booking.service.delete',{...stageServiceRemoval,requestId:crypto.randomUUID()})).body.error?.code).toBe('BOOKING_SERVICE_IN_USE');
+  await h.db.query(`DELETE FROM ${schema}.calendar_items WHERE calendar_item_id='service-remove-active-dependency'`);
+
+  expect(await check('admin.booking.service.delete',stageServiceRemoval)).toMatchObject({summary:{deleted:1}});
+  expect(await check('admin.booking.service.delete',stageServiceRemoval)).toMatchObject({summary:{deleted:1}});
+  const afterServiceRemoval=await check('admin.booking.manage.bootstrap');
+  expect(afterServiceRemoval.services.some(row=>row.serviceId===removableServiceId)).toBe(false);
+  const serviceRemoval=afterServiceRemoval.pendingServiceRemovals.find(row=>row.serviceId===removableServiceId);
+  expect(serviceRemoval).toMatchObject({serviceId:removableServiceId,title:removableService.title});
+  expect(await getRemovableLive()).toEqual({is_active:true,deleted_at:null});
+  expect(await check('admin.booking.service.discard-draft',{
+    serviceId:removableServiceId,expectedUpdatedAt:serviceRemoval.updatedAt,requestId:crypto.randomUUID(),
+  })).toMatchObject({discarded:true});
+  const restoredService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===removableServiceId);
+  expect(restoredService).toMatchObject({title:removableService.title});
+  expect(await check('admin.booking.service.delete',{...stageServiceRemoval,expectedUpdatedAt:restoredService.updatedAt,requestId:crypto.randomUUID()}))
+    .toMatchObject({summary:{deleted:1}});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+
+  const priceAt=(hours)=>new Date(Math.floor((Date.now()+hours*60*60*1000)/60000)*60000).toISOString().replace('.000Z','Z');
+  const stagedPriceAt=priceAt(24);
+  const stagedPriceInput={mode:'scheduled',serviceId:oldService.serviceId,expectedPriceVersion:refreshedExisting.priceVersion,
+    priceAmount:520,publishAt:stagedPriceAt,requestId:crypto.randomUUID()};
+  const stagedPrice=await check('admin.booking.price.publish',stagedPriceInput);
+  expect(stagedPrice.publication).toMatchObject({publicationId:expect.any(String),pendingActivation:true});
+  expect(await check('admin.booking.price.publish',stagedPriceInput)).toEqual(stagedPrice);
+  expect((await check('admin.booking.price.catalog',{serviceId:oldService.serviceId})).publications)
+   .toEqual(expect.arrayContaining([expect.objectContaining({id:stagedPrice.publication.publicationId,priceAmount:520,pendingActivation:true})]));
+  const publishedDraftRows=async()=>(await h.db.query(`SELECT id,price_amount,publish_at FROM ${schema}.booking_service_price_publications
+    WHERE service_id=$1 AND cancelled_at IS NULL`,[oldService.serviceId])).rows;
+  expect(await publishedDraftRows()).toEqual([]);
+  expect((await call('admin.booking.price.publish',{...stagedPriceInput,mode:'immediate',publishAt:null,requestId:crypto.randomUUID()})).status).toBe(400);
+  expect((await call('admin.booking.price.publish',{...stagedPriceInput,business:other.slug,requestId:crypto.randomUUID()})).status).toBe(401);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+
+  const draftTypeCreate={name:'預存新增類型',requestId:crypto.randomUUID()};
+  const newDraftType=await check('admin.booking.type.create',draftTypeCreate);
+  expect(await check('admin.booking.type.create',draftTypeCreate)).toEqual(newDraftType);
+  const readNewDraft=async()=>(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===newDraftType.id);
+  const draftRow=await readNewDraft();
+  expect(draftRow).toMatchObject({name:draftTypeCreate.name,rewardPointCardId:null});
+  const newDraftRename={typeId:newDraftType.id,name:'預存新增類型改名',expectedUpdatedAt:draftRow.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.type.update',newDraftRename)).toEqual(newDraftType);
+  expect(await readNewDraft()).toMatchObject({name:newDraftRename.name});
+  const persistedNewType=async()=>(await h.db.query(`SELECT id,name FROM ${schema}.booking_service_types WHERE id=$1`,[newDraftType.id])).rows[0];
+  expect(await persistedNewType()).toBeUndefined();
+  expect((await call('admin.booking.type.create',{...draftTypeCreate,name:newDraftRename.name,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.booking.type.update',{...newDraftRename,requestId:crypto.randomUUID()})).status).toBe(409);
+  const discardDraft=await check('admin.booking.type.create',{name:'不用開通的草稿',requestId:crypto.randomUUID()});
+  const discardView=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===discardDraft.id);
+  const discardReq={typeId:discardDraft.id,expectedUpdatedAt:discardView.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.type.delete',discardReq)).toMatchObject({deleted:true});
+  expect(await check('admin.booking.type.delete',discardReq)).toMatchObject({deleted:true});
+  expect((await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===discardDraft.id)).toBeUndefined();
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const liveTypeOrder=async()=>(await h.db.query(`SELECT id,sort_order,updated_at FROM ${schema}.booking_service_types
+    ORDER BY sort_order,created_at,id`)).rows;
+  const initialLiveOrder=await liveTypeOrder();
+  const currentDraftOrder=(await check('admin.booking.manage.bootstrap')).serviceTypes;
+  const targetDraftOrder=[...currentDraftOrder].reverse();
+  const reorderDraft={requestId:crypto.randomUUID(),
+    typeOrders:targetDraftOrder.map(row=>({typeId:row.id,expectedUpdatedAt:row.updatedAt}))};
+  expect(await check('admin.booking.type.reorder',reorderDraft)).toMatchObject({reordered:true});
+  expect(await check('admin.booking.type.reorder',reorderDraft)).toMatchObject({reordered:true});
+  expect((await call('admin.booking.type.reorder',{...reorderDraft,requestId:crypto.randomUUID(),typeOrders:reorderDraft.typeOrders.slice(1)})).status).toBe(409);
+  expect((await call('admin.booking.type.reorder',{...reorderDraft,requestId:crypto.randomUUID()})).status).toBe(409);
+  const readOrderedDraft=(await check('admin.booking.manage.bootstrap')).serviceTypes;
+  expect(readOrderedDraft.map(row=>row.id)).toEqual(targetDraftOrder.map(row=>row.id));
+  expect(await liveTypeOrder()).toEqual(initialLiveOrder);
+  expect(await bookingSnapshot()).toEqual(originalBookingSnapshot);
+  const serviceForClosedType={...draft,title:'原工作台預存服務',serviceType:newDraftRename.name,
+    priceAmount:650,durationMinutes:45,isActive:true,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.service.save',serviceForClosedType)).toMatchObject({summary:{created:1}});
+  expect(await check('admin.booking.service.save',serviceForClosedType)).toMatchObject({summary:{created:1}});
+  const closedService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===serviceForClosedType.title);
+  expect(closedService).toMatchObject({serviceType:newDraftRename.name,priceAmount:650,durationMinutes:45,isActive:true});
+  expect(closedService.serviceId).toBeTruthy();
+  const liveClosedService=async()=>(await h.db.query(`SELECT id,title,service_type,price_amount FROM ${schema}.booking_services
+    WHERE id=$1`,[closedService.serviceId])).rows[0];
+  expect(await liveClosedService()).toBeUndefined();
+  const blockedServiceTitle='失敗的整批不能留草稿';
+  expect((await call('admin.booking.services.batch',{requestId:crypto.randomUUID(),operations:[
+    {...serviceForClosedType,op:'create',title:blockedServiceTitle},
+    {...serviceForClosedType,op:'create',serviceType:'沒有這個類型'},
+  ]})).body.error?.code).toBe('BOOKING_SERVICE_TYPE_INVALID');
+  expect((await check('admin.booking.manage.bootstrap')).services.some(row=>row.title===blockedServiceTitle)).toBe(false);
+  const deleteUsedDraftType=await call('admin.booking.type.delete',{typeId:newDraftType.id,
+    expectedUpdatedAt:readOrderedDraft.find(row=>row.id===newDraftType.id).updatedAt,requestId:crypto.randomUUID()});
+  expect(deleteUsedDraftType.body.error?.code).toBe('BOOKING_SERVICE_TYPE_IN_USE');
+
+  const editDraftService={...serviceForClosedType,serviceId:closedService.serviceId,expectedUpdatedAt:closedService.updatedAt,
+    title:'預存服務修改後',priceAmount:680,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.service.save',editDraftService)).toMatchObject({summary:{updated:1}});
+  expect(await check('admin.booking.service.save',editDraftService)).toMatchObject({summary:{updated:1}});
+  expect((await call('admin.booking.service.save',{...editDraftService,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await call('admin.booking.service.save',{...editDraftService,business:other.slug,requestId:crypto.randomUUID()})).status).toBe(401);
+  const draftAfterEdit=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===closedService.serviceId);
+  expect(draftAfterEdit).toMatchObject({title:editDraftService.title,priceAmount:680});
+  expect(await liveClosedService()).toBeUndefined();
+  const discardServiceTitle='捨棄的預存服務';
+  await check('admin.booking.service.save',{...serviceForClosedType,title:discardServiceTitle,requestId:crypto.randomUUID()});
+  const discardService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===discardServiceTitle);
+  const discardServiceOp={serviceId:discardService.serviceId,expectedUpdatedAt:discardService.updatedAt};
+  expect((await call('admin.booking.services.batch',{requestId:crypto.randomUUID(),operations:[
+    {...discardServiceOp,op:'delete'},
+    {...editDraftService,op:'update',expectedUpdatedAt:closedService.updatedAt},
+  ]})).status).toBe(409);
+  expect((await check('admin.booking.manage.bootstrap')).services.some(row=>row.serviceId===discardService.serviceId)).toBe(true);
+  const discardServiceRequest={...discardServiceOp,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.service.delete',discardServiceRequest)).toMatchObject({summary:{deleted:1}});
+  expect(await check('admin.booking.service.delete',discardServiceRequest)).toMatchObject({summary:{deleted:1}});
+  expect((await check('admin.booking.manage.bootstrap')).services.some(row=>row.serviceId===discardService.serviceId)).toBe(false);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+
+  const movedDraft=readOrderedDraft.find(row=>row.id===newDraftType.id);
+  await check('admin.booking.type.update',{...newDraftRename,expectedUpdatedAt:movedDraft.updatedAt,requestId:crypto.randomUUID()});
+  expect((await check('admin.booking.manage.bootstrap')).serviceTypes.map(row=>row.id)).toEqual(targetDraftOrder.map(row=>row.id));
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const closedMessages={...messages,expectedUpdatedAt:closedSave.settings.updatedAt,requestId:crypto.randomUUID(),
+   pendingMessage:'尚未開通的申請訊息'};
+  const closedMessagesSaved=await check('admin.booking.messages.save',closedMessages);
+  expect(closedMessagesSaved.messages.pendingMessage).toBe('尚未開通的申請訊息');
+  expect(await check('admin.booking.messages.save',closedMessages)).toEqual(closedMessagesSaved);
+  expect((await call('admin.booking.messages.save',{...closedMessages,business:other.slug})).status).toBe(401);
+  expect((await call('admin.booking.messages.save',{...closedMessages,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect((await check('admin.booking.manage.bootstrap')).settings.pendingMessage).toBe('尚未開通的申請訊息');
+  const getLivePolicy=async()=>(await h.db.query(`SELECT to_jsonb(p) AS data FROM ${schema}.booking_no_show_policy p WHERE id`)).rows[0].data;
+  const livePolicyBeforeDraft=await getLivePolicy();
+  const liveSnapshot=async()=>(await h.db.query(`SELECT snapshot_location_required AS required,snapshot_locations AS locations
+    FROM ${schema}.booking_settings WHERE id=1`)).rows[0];
+  const originalSnapshot=await liveSnapshot();
+  await h.db.query("UPDATE platform_private.tenants SET features=features||'{\"points\":false,\"events\":false,\"calendar\":false}'::jsonb WHERE id=$1",[first.id]);
+  const snapshotVersion=(await check('admin.booking.manage.bootstrap')).settings.updatedAt;
+  const snapshotLocations=[{name:'預先設定測試門市',latitude:25,longitude:121,radiusMeters:200}];
+  const snapshotCandidate={...config,expectedUpdatedAt:snapshotVersion,pendingBookingLimit:5,snapshotLocations};
+  const snapshotSaved=await check('admin.booking.settings.save',snapshotCandidate);
+  expect(snapshotSaved.settings).toMatchObject({snapshotLocationRequired:true,snapshotLocations,snapshotLocationPreactivation:true});
+  expect((await check('admin.booking.manage.bootstrap')).settings).toMatchObject({snapshotLocations,snapshotLocationPreactivation:true});
+  expect(await liveSnapshot()).toEqual(originalSnapshot);
+  expect((await call('admin.booking.settings.save',snapshotCandidate)).status).toBe(409);
+  expect((await call('admin.booking.settings.save',{...snapshotCandidate,business:other.slug})).status).toBe(401);
+
+  const closedRisk=await check('admin.booking.risk.get');
+  const draftRisk={policy:{...riskChange.policy,version:closedRisk.policy.version,grace_minutes:'55',contact_text:'開通後才套用'}};
+  const closedRiskSaved=await check('admin.booking.risk.save',draftRisk);
+  expect(closedRiskSaved).toMatchObject({settingsOnly:true,policy:{grace_minutes:55,contact_text:'開通後才套用'}});
+  expect(await check('admin.booking.risk.get')).toEqual(closedRiskSaved);
+  expect(await getLivePolicy()).toEqual(livePolicyBeforeDraft);
+  expect((await call('admin.booking.risk.save',draftRisk)).status).toBe(409);
+  expect((await call('admin.booking.risk.save',{...draftRisk,business:other.slug})).status).toBe(401);
+  expect((await call('admin.booking.risk.release')).status).toBe(403);
+  const closedResource=await check('admin.booking.resources.bootstrap');
+  expect((await check('admin.booking.resources.settings.save',{expectedUpdatedAt:closedResource.settings.updatedAt,
+    maxPartySize:4,primaryTechnicianId:technician,requirePrimaryTechnician:true})).settings.maxPartySize).toBe(4);
+  expect(await realtimeCount()).toBe(previousEvents);
+  expect((await call('admin.booking.bootstrap')).status).toBe(403);
+  expect((await call('admin.booking.legacy-closures.list')).status).toBe(403);
+  expect((await call('admin.booking.technician-leave.calendar',range)).status).toBe(403);
+  expect((await h.db.query("SELECT features->>'booking' AS booking FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].booking).toBe('false');
+  allowBooking=false;
+  allowSnapshot=false;
+  await page.reload();
+  const closedStart=seen.length;
+  await page.locator('#technicianTab').click();
+  const closedLeaveForm=page.locator('[data-technician-leave-policy]');
+  await expect(closedLeaveForm.locator('summary')).toBeVisible();
+  await closedLeaveForm.locator('summary').click();
+  await expect(closedLeaveForm.locator('input[name=maxMonths]')).toHaveValue('6');
+  await closedLeaveForm.locator('input[name=maxMonths]').fill('7');
+  await closedLeaveForm.getByRole('button',{name:'儲存排休設定'}).click();
+  await expect(closedLeaveForm.locator('[data-leave-status]')).toContainText('開通後才生效');
+  expect(await liveLeavePolicy()).toEqual(beforeClosedLeavePolicy);
+  expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:4,policy:{maxMonths:7},pendingActivation:true});
+  await expect(page.locator('#bookingAdminTechnicianList')).toBeHidden();
+  const scheduleDraft=page.locator('[data-root-technician-scheduling]');
+  await scheduleDraft.locator(':scope > summary').click();
+  const scheduleSelector=scheduleDraft.getByLabel('選擇要設定班表的技師');
+  await expect(scheduleSelector.locator('option').filter({hasText:'班表技師'})).toHaveCount(1);
+  await scheduleSelector.selectOption(technician);
+  await expect(scheduleDraft.getByLabel('上班開始')).toHaveValue('09:00');
+  await scheduleDraft.getByLabel('上班結束').fill('20:30');
+  await scheduleDraft.getByRole('button',{name:'儲存上班時段'}).click();
+  await expect(scheduleDraft.locator('[data-status]')).toContainText('開通後才生效');
+  expect(await liveShift()).toEqual(beforeStagedShift);
+  await expect(scheduleDraft.getByRole('button',{name:'預存技師休假'})).toBeVisible();
+  await expect(scheduleDraft.getByText('撤回所有預存休假',{exact:true})).toBeVisible();
+  const uiDraftDay=(await h.db.query("SELECT to_char((now() at time zone 'Asia/Taipei')::date+17,'YYYY-MM-DD') AS day")).rows[0].day;
+  const visibleDay=scheduleDraft.locator('[data-vacation-date="'+uiDraftDay+'"]');
+  if(await visibleDay.count()===0)await scheduleDraft.getByRole('button',{name:'下一個月'}).click();
+  await expect(visibleDay).toHaveAttribute('data-saved','false');
+  await visibleDay.click();
+  await scheduleDraft.getByRole('button',{name:'預存技師休假'}).click();
+  await expect(scheduleDraft.locator('[data-status]')).toContainText('已預存技師休假');
+  await expect(visibleDay).toHaveAttribute('data-saved','true');
+  expect(await liveLeaveDays()).toEqual([{day,source:'admin'}]);
+  await scheduleDraft.getByRole('button',{name:'修改技師資料'}).click();
+  const draftRosterEditor=page.locator('#bookingAdminTechnicianModal');
+  await expect(draftRosterEditor).toBeVisible();
+  await expect(draftRosterEditor).not.toHaveAttribute('inert','');
+  await draftRosterEditor.getByLabel('技師名稱').fill('預存班表技師名稱');
+  await draftRosterEditor.getByLabel('技師性別').selectOption('female');
+  await draftRosterEditor.locator('input[value="'+oldService.serviceId+'"]').check();
+  await draftRosterEditor.getByRole('button',{name:'預存技師設定'}).click();
+  await expect(draftRosterEditor).toBeHidden();
+  await expect(scheduleDraft.locator('[data-load-status]')).toContainText('已預存技師設定');
+  const liveRosterName=async()=>(await h.db.query(`SELECT name FROM ${schema}.booking_technicians WHERE id=$1`,[technician])).rows[0].name;
+  expect(await liveRosterName()).toBe('班表技師');
+  await scheduleDraft.getByRole('button',{name:'撤回預存技師資料',exact:true}).click();
+  await scheduleDraft.getByRole('button',{name:'保留預存技師資料',exact:true}).click();
+  await expect(scheduleSelector.locator('option:checked')).toContainText('預存班表技師名稱');
+  await scheduleDraft.getByRole('button',{name:'撤回預存技師資料',exact:true}).click();
+  await scheduleDraft.getByRole('button',{name:'確認撤回預存技師資料',exact:true}).click();
+  await expect(scheduleDraft.locator('[data-load-status]')).toContainText('已撤回預存技師資料');
+  await expect(scheduleSelector.locator('option:checked')).toHaveText('班表技師');
+  await expect(scheduleDraft.getByLabel('上班結束')).toHaveValue('20:30');
+  await scheduleDraft.getByRole('button',{name:'修改技師資料'}).click();
+  await draftRosterEditor.getByLabel('技師名稱').fill('預存班表技師名稱');
+  await draftRosterEditor.getByLabel('技師性別').selectOption('female');
+  await draftRosterEditor.locator('input[value="'+oldService.serviceId+'"]').check();
+  await draftRosterEditor.getByRole('button',{name:'預存技師設定'}).click();
+  await expect(draftRosterEditor).toBeHidden();
+  // Keep each isolated fixture phase within the production write budget.
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await scheduleDraft.getByRole('button',{name:'新增技師',exact:true}).click();
+  await draftRosterEditor.getByLabel('技師名稱').fill('新名冊表單草稿');
+  await draftRosterEditor.getByLabel('技師性別').selectOption('female');
+  await draftRosterEditor.locator('input[value="'+oldService.serviceId+'"]').check();
+  await draftRosterEditor.getByRole('button',{name:'預存技師設定'}).click();
+  await expect(draftRosterEditor).toBeHidden();
+  await expect(scheduleSelector.locator('option:checked')).toContainText('新名冊表單草稿');
+  const configuredHours=(await h.db.query(`SELECT to_char(work_end_time,'HH24:MI') AS closes FROM ${schema}.booking_settings WHERE id=1`)).rows[0].closes;
+  await expect(scheduleDraft.getByLabel('上班結束')).toHaveValue(configuredHours);
+  await scheduleDraft.getByRole('button',{name:'撤回預存技師資料',exact:true}).click();
+  await scheduleDraft.getByRole('button',{name:'確認撤回預存技師資料',exact:true}).click();
+  await expect(scheduleSelector.locator('option').filter({hasText:'新名冊表單草稿'})).toHaveCount(0);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await expect(page.locator('#bookingTab')).toBeVisible();
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingOverviewCalendarWorkspace')).toBeHidden();
+  await expect(page.locator('#bookingAdminQueueSubtab')).toBeHidden();
+  await page.locator('#bookingAdminMessagesSubtab').click();
+  await expect(page.locator('#bookingAdminPendingMessage')).toHaveValue('尚未開通的申請訊息');
+  await page.locator('#bookingAdminPendingMessage').fill('從原工作台預存訊息');
+  await page.locator('#bookingAdminMessagesSave').click();
+  await expect(page.locator('#bookingAdminMessagesStatus')).toContainText('預先儲存');
+  await page.reload();
+  await page.locator('#bookingTab').click();
+  await page.locator('#bookingAdminMessagesSubtab').click();
+  await expect(page.locator('#bookingAdminPendingMessage')).toHaveValue('從原工作台預存訊息');
+  await page.locator('#bookingAdminRiskSubtab').click();
+  await expect(page.locator('#bookingRisk-enabled')).toBeChecked();
+  await expect(page.locator('#bookingRisk-grace_minutes')).toHaveValue('55');
+  await expect(page.locator('.booking-risk-records')).toHaveCount(0);
+  await page.locator('#bookingRisk-grace_minutes').fill('60');
+  await page.getByRole('button',{name:'儲存政策',exact:true}).click();
+  await expect(page.locator('#bookingAdminRiskMount').getByRole('status')).toContainText('另行開通預約後才套用');
+  expect(await getLivePolicy()).toEqual(livePolicyBeforeDraft);
+  const latestDraft=(await check('admin.booking.risk.get')).policy;
+  expect(latestDraft).toMatchObject({grace_minutes:60,version:closedRiskSaved.policy.version+1});
+  await page.reload();
+  await page.locator('#bookingTab').click();
+  await page.locator('#bookingAdminRiskSubtab').click();
+  await expect(page.locator('#bookingRisk-grace_minutes')).toHaveValue('60');
+  await page.locator('#bookingAdminSettingsSubtab').click();
+  await expect(page.locator('#bookingAdminPendingBookingLimit')).toHaveValue('5');
+  await expect(page.locator('#bookingAdminSnapshotSettings')).toBeVisible();
+  await expect(page.locator('#bookingAdminSnapshotLocationRequired')).toBeChecked();
+  await expect(page.locator('#bookingAdminSnapshotPreactivation')).toBeVisible();
+  const locationName=page.locator('#bookingAdminSnapshotLocationRows').getByLabel('地點名稱');
+  await expect(locationName).toHaveValue('預先設定測試門市');
+  await locationName.fill('原工作台預存定位');
+  await page.locator('#bookingAdminPendingBookingLimit').fill('6');
+  await page.locator('#bookingAdminSaveSettingsButton').click();
+  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('已儲存');
+  const activeSnapshotLocations=[{...snapshotLocations[0],name:'原工作台預存定位'}];
+  expect((await check('admin.booking.manage.bootstrap')).settings).toMatchObject({pendingBookingLimit:6,snapshotLocations:activeSnapshotLocations});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await page.locator('#technicianTab').click();
+  await page.locator('#bookingAdminServicesSubtab').click();
+  const names=page.locator('#bookingAdminTypeList strong');
+  await expect(names).toHaveText(targetDraftOrder.map(row=>row.name));
+  await page.getByRole('button',{name:'下移項目類型'+targetDraftOrder[0].name,exact:true}).click();
+  await expect(page.locator('#bookingAdminTypeOrderStatus')).toContainText('開通預約後才套用');
+  await page.locator('#bookingAdminSaveTypeOrderButton').click();
+  await expect(page.locator('#bookingAdminTypeMessage')).toContainText('順序已預先儲存');
+  const uiDraftOrder=[targetDraftOrder[1],targetDraftOrder[0],...targetDraftOrder.slice(2)];
+  await page.reload();
+  await page.locator('#technicianTab').click();
+  await page.locator('#bookingAdminServicesSubtab').click();
+  await expect(names).toHaveText(uiDraftOrder.map(row=>row.name));
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const typeDialog=page.locator('#bookingAdminCrudModal');
+  const draftFromUi='從原工作台新增草稿';
+  const renamedFromUi='從原工作台修改草稿';
+  await page.locator('#bookingAdminNewTypeButton').click();
+  await expect(typeDialog).toBeVisible();
+  await expect(typeDialog).not.toHaveAttribute('inert','');
+  await typeDialog.getByLabel('項目類型名稱').fill(draftFromUi);
+  await typeDialog.getByRole('button',{name:'新增類型',exact:true}).click();
+  const rowFor=name=>page.locator('#bookingAdminTypeList .booking-admin-service-row').filter({has:page.getByText(name,{exact:true})});
+  await expect(rowFor(draftFromUi)).toBeVisible();
+  await rowFor(draftFromUi).getByRole('button',{name:'修改',exact:true}).click();
+  await typeDialog.getByLabel('項目類型名稱').fill(renamedFromUi);
+  await typeDialog.getByRole('button',{name:'儲存修改',exact:true}).click();
+  await expect(rowFor(renamedFromUi)).toBeVisible();
+  const uiType=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.name===renamedFromUi);
+  expect(uiType).toBeDefined();
+  await page.reload();
+  await page.locator('#technicianTab').click();
+  await page.locator('#bookingAdminServicesSubtab').click();
+  await expect(rowFor(renamedFromUi)).toBeVisible();
+  await rowFor(renamedFromUi).getByRole('button',{name:'刪除',exact:true}).click();
+  await expect(rowFor(renamedFromUi)).toHaveCount(0);
+  expect((await check('admin.booking.manage.bootstrap')).serviceTypes.some(row=>row.id===uiType.id)).toBe(false);
+  await expect(typeDialog).toHaveAttribute('inert','');
+  const uiServiceTitle='從原工作台新增服務項目';
+  await page.locator('#bookingAdminNewServiceButton').click();
+  await expect(typeDialog).toBeVisible();
+  await typeDialog.getByLabel('預約項目名稱').fill(uiServiceTitle);
+  await typeDialog.locator('select[data-field=serviceType]').selectOption(newDraftRename.name);
+  await typeDialog.getByLabel('服務時間（分鐘）').fill('60');
+  await typeDialog.getByLabel('價格（NT$）').fill('720');
+  await typeDialog.getByRole('button',{name:'儲存預約項目'}).click();
+  await expect(page.locator('#bookingAdminServiceList').getByText(uiServiceTitle,{exact:true})).toBeVisible();
+  const uiService=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===uiServiceTitle);
+  expect(uiService).toMatchObject({serviceType:newDraftRename.name,durationMinutes:60,priceAmount:720});
+  expect((await h.db.query(`SELECT id FROM ${schema}.booking_services WHERE id=$1`,[uiService.serviceId])).rows).toEqual([]);
+
+
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const serviceRowFor=name=>page.locator('#bookingAdminServiceList .booking-admin-service-row').filter({has:page.getByText(name,{exact:true})});
+  const updatedUiTitle='從原工作台修改服務草稿';
+  await serviceRowFor(uiServiceTitle).getByRole('button',{name:'修改',exact:true}).click();
+  await expect(typeDialog).not.toHaveAttribute('inert','');
+  await typeDialog.getByLabel('預約項目名稱').fill(updatedUiTitle);
+  await typeDialog.getByLabel('價格（NT$）').fill('750');
+  await typeDialog.getByRole('button',{name:'儲存預約項目'}).click();
+  await expect(serviceRowFor(updatedUiTitle)).toBeVisible();
+  await serviceRowFor(updatedUiTitle).getByRole('checkbox').check();
+  await page.locator('#bookingAdminBatchEditButton').click();
+  await typeDialog.getByLabel('價格（NT$）').fill('760');
+  await typeDialog.getByRole('button',{name:'套用批次操作'}).click();
+  await expect(typeDialog).toBeHidden();
+  await page.reload();
+  await page.locator('#technicianTab').click();
+  await page.locator('#bookingAdminServicesSubtab').click();
+  await expect(serviceRowFor(updatedUiTitle)).toBeVisible();
+  await expect(serviceRowFor(updatedUiTitle).getByRole('button',{name:'調整價格',exact:true})).toHaveCount(0);
+  const priceA=async()=>(await check('admin.booking.price.catalog',{serviceId:oldService.serviceId})).publications;
+  const priceB=async()=>(await check('admin.booking.price.catalog',{serviceId:uiService.serviceId})).publications;
+  const reloadedUi=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.serviceId===uiService.serviceId);
+  const priceBAt=priceAt(48);
+  const taipei=new Date(Date.parse(priceBAt)+8*60*60*1000).toISOString().slice(0,16);
+  await serviceRowFor(updatedUiTitle).getByRole('button',{name:'預存調價',exact:true}).click();
+  const priceModal=page.getByRole('dialog',{name:updatedUiTitle+'｜價格設定'});
+  await expect(priceModal).toBeVisible();
+  await expect(priceModal.getByRole('option',{name:'立即發佈',exact:true})).toHaveCount(0);
+  await priceModal.getByLabel('新價格（NT$）').fill('810');
+  await priceModal.getByLabel('生效時間（台北時間 UTC+08:00）').fill(taipei);
+  await priceModal.getByRole('button',{name:'預存調價',exact:true}).click();
+  await expect(priceModal).toBeHidden();
+  const [publishedB]=await priceB();
+  expect(publishedB).toMatchObject({priceAmount:810,pendingActivation:true});
+  expect(new Date(publishedB.publishAt)).toEqual(new Date(priceBAt));
+  expect(await liveClosedService()).toBeUndefined();
+  expect((await call('admin.booking.service.delete',{serviceId:uiService.serviceId,expectedUpdatedAt:reloadedUi.updatedAt,requestId:crypto.randomUUID()})).body.error?.code)
+   .toBe('BOOKING_SERVICE_PRICE_DRAFT_IN_USE');
+  const [aBefore]=await priceA();
+  const aChange={...stagedPriceInput,publicationId:aBefore.id,expectedUpdatedAt:aBefore.updatedAt,publishAt:priceAt(36),priceAmount:535,requestId:crypto.randomUUID()};
+  expect((await check('admin.booking.price.reschedule',aChange)).publication).toMatchObject({publicationId:aBefore.id,pendingActivation:true});
+  expect((await call('admin.booking.price.reschedule',{...aChange,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect(await priceB()).toEqual([publishedB]);
+  const cancelDraft=await check('admin.booking.price.publish',{...stagedPriceInput,publishAt:priceAt(72),requestId:crypto.randomUUID()});
+  const cancelAt=(await priceA()).find(row=>row.id===cancelDraft.publication.publicationId);
+  const withdrawal={serviceId:oldService.serviceId,publicationId:cancelAt.id,expectedUpdatedAt:cancelAt.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.price.cancel',withdrawal)).toMatchObject({publication:{pendingActivation:false}});
+  expect(await check('admin.booking.price.cancel',withdrawal)).toMatchObject({publication:{pendingActivation:false}});
+  expect((await priceA()).map(row=>row.priceAmount)).toEqual([535]);
+  expect(await priceB()).toEqual([publishedB]);
+  expect(await publishedDraftRows()).toEqual([]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const revisedExistingTitle='原表單修改既有預約項目';
+  const existingRow=serviceRowFor(editExisting.title);
+  await expect(existingRow.getByRole('button',{name:'刪除',exact:true})).toHaveCount(0);
+  await expect(existingRow.getByRole('button',{name:'修改',exact:true})).toBeVisible();
+  await existingRow.getByRole('button',{name:'修改',exact:true}).click();
+  await expect(typeDialog.getByLabel('價格（NT$）')).toHaveAttribute('readonly','');
+  await typeDialog.getByLabel('預約項目名稱').fill(revisedExistingTitle);
+  await typeDialog.getByRole('button',{name:'儲存預約項目'}).click();
+  await expect(serviceRowFor(revisedExistingTitle)).toBeVisible();
+  const pendingServiceEdits=page.locator('#bookingAdminPendingServiceEdits');
+  await expect(pendingServiceEdits).toBeVisible();
+  await pendingServiceEdits.getByRole('button',{name:'撤回預存修改 '+revisedExistingTitle,exact:true}).click();
+  await expect(pendingServiceEdits).toBeHidden();
+  await expect(serviceRowFor(oldService.title)).toBeVisible();
+  await serviceRowFor(oldService.title).getByRole('button',{name:'修改',exact:true}).click();
+  await typeDialog.getByLabel('預約項目名稱').fill(revisedExistingTitle);
+  await typeDialog.getByLabel('服務時間（分鐘）').fill('35');
+  await typeDialog.getByRole('button',{name:'儲存預約項目'}).click();
+  await expect(serviceRowFor(revisedExistingTitle)).toBeVisible();
+  expect(await readLiveService()).toEqual(beforeExistingEdit);
+
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const stagedServiceSection=page.locator('#bookingAdminPendingServiceRemovals');
+  await expect(stagedServiceSection).toBeVisible();
+  await stagedServiceSection.getByRole('button',{name:'撤回移除 '+removableService.title,exact:true}).click();
+  await expect(stagedServiceSection).toBeHidden();
+  await serviceRowFor(removableService.title).getByRole('button',{name:'刪除',exact:true}).click();
+  await expect(stagedServiceSection).toBeVisible();
+  await expect(serviceRowFor(removableService.title)).toHaveCount(0);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const beforeDeletion=await check('admin.booking.manage.bootstrap');
+  const liveTypeVersion=beforeDeletion.serviceTypes.find(row=>row.id===baseType).updatedAt;
+  const removableVersion=beforeDeletion.serviceTypes.find(row=>row.id===removableType).updatedAt;
+  const stageDelete={typeId:removableType,expectedUpdatedAt:removableVersion,requestId:crypto.randomUUID()};
+  const deleteInUse=await call('admin.booking.type.delete',{...stageDelete,typeId:baseType,expectedUpdatedAt:liveTypeVersion,requestId:crypto.randomUUID()});
+  expect(deleteInUse.body.error?.code).toBe('BOOKING_SERVICE_TYPE_IN_USE');
+  expect(await check('admin.booking.type.delete',stageDelete)).toMatchObject({deleted:true,pendingActivation:true});
+  expect(await check('admin.booking.type.delete',stageDelete)).toMatchObject({deleted:true,pendingActivation:true});
+  expect((await call('admin.booking.type.delete',{...stageDelete,requestId:crypto.randomUUID()})).status).toBe(409);
+  const afterDeletion=await check('admin.booking.manage.bootstrap');
+  expect(afterDeletion.serviceTypes.some(row=>row.id===removableType)).toBe(false);
+  const pending=afterDeletion.pendingServiceTypeRemovals.find(row=>row.id===removableType);
+  expect(pending.name).toBe(removableTypeName);
+  expect(await liveTypeOrder()).toEqual(initialLiveOrder);
+  const lateService=(await h.db.query(`INSERT INTO ${schema}.booking_services
+    (title,description,service_type,duration_minutes,price_amount,counts_toward_membership,is_active,created_by)
+    VALUES('遲到的既有項目','__TYPE__:'||$1,$1,30,0,true,true,'fixture') RETURNING id`,[removableTypeName])).rows[0].id;
+  const activateBooking=()=>h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  await expect(activateBooking()).rejects.toThrow('BOOKING_SERVICE_TYPE_IN_USE');
+  expect(await liveTypeOrder()).toEqual(initialLiveOrder);
+  expect(await bookingSnapshot()).toEqual(originalBookingSnapshot);
+  const undo={typeId:removableType,expectedUpdatedAt:pending.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.type.restore',undo)).toMatchObject({restored:true});
+  expect(await check('admin.booking.type.restore',undo)).toMatchObject({restored:true});
+  const restored=await check('admin.booking.manage.bootstrap');
+  expect(restored.pendingServiceTypeRemovals).toEqual([]);
+  const restoredVersion=restored.serviceTypes.find(row=>row.id===removableType).updatedAt;
+  expect(restoredVersion).not.toBe(removableVersion);
+  await h.db.query(`DELETE FROM ${schema}.booking_services WHERE id=$1`,[lateService]);
+  expect(await check('admin.booking.type.delete',{...stageDelete,expectedUpdatedAt:restoredVersion,requestId:crypto.randomUUID()}))
+   .toMatchObject({deleted:true,pendingActivation:true});
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await page.reload();
+  await page.locator('#technicianTab').click();
+  await page.locator('#bookingAdminServicesSubtab').click();
+  const removalSection=page.locator('#bookingAdminPendingTypeRemovals');
+  await expect(removalSection).toBeVisible();
+  await expect(rowFor(removableTypeName)).toHaveCount(0);
+  await removalSection.getByRole('button',{name:'撤回移除項目類型'+removableTypeName}).click();
+  await expect(removalSection).toBeHidden();
+  await expect(rowFor(removableTypeName)).toBeVisible();
+  await rowFor(removableTypeName).getByRole('button',{name:'刪除',exact:true}).click();
+  await expect(removalSection).toBeVisible();
+  await expect(rowFor(removableTypeName)).toHaveCount(0);
+  expect(await liveTypeOrder()).toEqual(initialLiveOrder);
+  expect(await catalogNotificationCount()).toBe(beforeCatalogNotification);
+  expect(await liveSnapshot()).toEqual(originalSnapshot);
+  expect((await call('admin.booking.receipt.list')).status).toBe(403);
+  expect(await realtimeCount()).toBe(previousEvents);
+  expect(await queuedNotifications()).toBe(beforeQueued);
+  expect((await h.db.query("SELECT features->>'booking' AS booking FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].booking).toBe('false');
+  expect(seen.slice(closedStart).some(({action})=>
+   ['admin.booking.bootstrap','admin.booking.legacy-closures.list','admin.booking.technician-leave.calendar','admin.booking.summary'].includes(action))).toBe(false);
+  await expect(h.db.transaction(async tx=>{
+   await tx.query(`UPDATE ${schema}.booking_services SET updated_at=clock_timestamp()+interval '1 second' WHERE id=$1`,[oldService.serviceId]);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await readLiveService()).toEqual(beforeExistingEdit);
+  expect(await bookingSnapshot()).toEqual(originalBookingSnapshot);
+  await expect(h.db.transaction(async tx=>{
+   await createCalendarDependency(tx,'service-remove-late-dependency');
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('BOOKING_SERVICE_IN_USE');
+  expect(await getRemovableLive()).toEqual({is_active:true,deleted_at:null});
+  const recordedPrice=async()=>(await h.db.query(`SELECT unit_price_amount FROM ${schema}.booking_items
+    WHERE booking_id=$1 AND service_id=$2`,[oldBooking,oldService.serviceId])).rows;
+  const originalRecordedPrice=await recordedPrice();
+  await expect(h.db.transaction(async tx=>{
+   await tx.query("UPDATE platform_private.root_booking_price_drafts SET publish_at=now()-interval '1 hour' WHERE tenant_id=$1 AND id=$2",
+    [first.id,publishedB.id]);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('BOOKING_PRICE_DRAFT_INVALID_TIME');
+  expect(await publishedDraftRows()).toEqual([]);
+  expect(await recordedPrice()).toEqual(originalRecordedPrice);
+  await expect(h.db.transaction(async tx=>{
+   await tx.query('UPDATE platform_private.technician_self_leave_policies SET version=version+1 WHERE tenant_id=$1',[first.id]);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('TECHNICIAN_LEAVE_DRAFT_CONFLICT');
+  expect(await liveLeavePolicy()).toEqual(beforeClosedLeavePolicy);
+  await expect(h.db.transaction(async tx=>{
+   const readPolicy=async()=>(await tx.query('SELECT version,policy FROM platform_private.technician_self_leave_policies WHERE tenant_id=$1',[first.id])).rows[0];
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','true'),'{technician}','false') WHERE id=$1",[first.id]);
+   expect(await readPolicy()).toEqual(beforeClosedLeavePolicy);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true') WHERE id=$1",[first.id]);
+   expect(await readPolicy()).toEqual({version:4,policy:{...preconfiguredLeave,maxMonths:7}});
+   throw Error('discard synthetic dual-activation branch');
+  })).rejects.toThrow('discard synthetic dual-activation branch');
+  await expect(h.db.transaction(async tx=>{
+   await tx.query("UPDATE platform_private.technician_vacations SET source='technician' WHERE tenant_id=$1 AND technician_id=$2 AND start_date=$3",
+    [first.id,technician,day]);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('TECHNICIAN_VACATION_DRAFT_CONFLICT');
+  expect(await liveLeaveDays()).toEqual([{day,source:'admin'}]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const notLive=(await check('admin.booking.resources.technician.save',{technicianId:null,expectedUpdatedAt:null,requestId:crypto.randomUUID(),
+   name:'尚未發布的技師',sortOrder:12,gender:'female',allowedServiceIds:[oldService.serviceId],isActive:true})).technician;
+  const newTechId=notLive.technicianId;
+  const newAvailable=await check('platform.technician.availability.get',{technicianId:newTechId});
+  expect(newAvailable).toMatchObject({pendingActivation:true,vacations:[]});
+  expect((await call('platform.technician.availability.get',{technicianId:newTechId,business:other.slug})).status).toBe(401);
+  const newShift=await check('platform.technician.availability.schedule.save',{technicianId:newTechId,expectedVersion:newAvailable.version,
+   workStartTime:'10:00',workEndTime:'16:00'});
+  const newDay=(await h.db.query("SELECT to_char((now() at time zone 'Asia/Taipei')::date+19,'YYYY-MM-DD') AS day")).rows[0].day;
+  const newLeave=await check('platform.technician.availability.vacation.save',{technicianId:newTechId,expectedVersion:newShift.version,
+   addDates:[newDay],removeDates:[]});
+  expect(newLeave.vacations).toContainEqual(expect.objectContaining({startDate:newDay}));
+  const newRows=async()=>(await h.db.query(`SELECT t.name,to_char(s.work_start_time,'HH24:MI') AS opens,to_char(s.work_end_time,'HH24:MI') AS closes,
+    to_char(v.start_date,'YYYY-MM-DD') AS day FROM ${schema}.booking_technicians t
+    LEFT JOIN platform_private.technician_schedules s ON s.tenant_id=$1 AND s.technician_id=t.id AND s.archived_at IS NULL
+    LEFT JOIN platform_private.technician_vacations v ON v.tenant_id=$1 AND v.technician_id=t.id WHERE t.id=$2`,[first.id,newTechId])).rows;
+  expect(await newRows()).toEqual([]);
+  await activateBooking();
+  expect(await newRows()).toEqual([{name:'尚未發布的技師',opens:'10:00',closes:'16:00',day:newDay}]);
+  expect(await liveShift()).toEqual({start:'09:00',finish:'20:30'});
+  expect(await liveRosterName()).toBe('預存班表技師名稱');
+  expect(await liveLeaveDays()).toEqual([{day:draftDay,source:'admin'}]);
+  expect((await h.db.query('SELECT 1 FROM platform_private.technician_vacations WHERE tenant_id=$1 AND technician_id=$2 AND $3::date BETWEEN start_date AND end_date',
+   [first.id,technician,uiDraftDay])).rows).toHaveLength(1);
+  expect(await liveLeavePolicy()).toEqual({version:4,policy:{...preconfiguredLeave,maxMonths:7}});
+  expect(await getLivePolicy()).toMatchObject({grace_minutes:60,contact_text:'開通後才套用',version:latestDraft.version+1});
+  expect(await liveSnapshot()).toEqual(originalSnapshot);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{calendar}','true') WHERE id=$1",[first.id]);
+  expect(await liveSnapshot()).toEqual({required:true,locations:activeSnapshotLocations});
+  expect(await liveNames()).toEqual({name:closedRename.name,service_type:closedRename.name});
+  expect(await getRemovableLive()).toMatchObject({is_active:false,deleted_at:expect.any(Date)});
+  expect(await publishedDraftRows()).toEqual([{id:stagedPrice.publication.publicationId,price_amount:535,publish_at:new Date(aChange.publishAt)}]);
+  expect((await h.db.query(`SELECT id,price_amount,publish_at FROM ${schema}.booking_service_price_publications
+    WHERE service_id=$1 AND cancelled_at IS NULL`,[uiService.serviceId])).rows).toEqual([
+      {id:publishedB.id,price_amount:810,publish_at:new Date(priceBAt)},
+    ]);
+  const twoQuotesAt=at=>h.db.transaction(async tx=>{
+   await tx.query("SELECT set_config($1,$2,true)",['booking_prices.'+schema,at]);
+   return (await tx.query(`SELECT ${schema}.booking_price_resolve($1)->>'priceAmount' AS a,
+     ${schema}.booking_price_resolve($2)->>'priceAmount' AS b`,[oldService.serviceId,uiService.serviceId])).rows[0];
+  });
+  expect((await twoQuotesAt(priceAt(12))).b).toBe('760');
+  expect(await twoQuotesAt(priceAt(42))).toEqual({a:'535',b:'760'});
+  expect(await twoQuotesAt(priceAt(60))).toEqual({a:'535',b:'810'});
+  expect(await recordedPrice()).toEqual(originalRecordedPrice);
+
+  expect(await readLiveService()).toMatchObject({title:revisedExistingTitle,duration_minutes:35,price_amount:beforeExistingEdit.price_amount});
+  expect((await h.db.query(`SELECT service_title,unit_duration_minutes FROM ${schema}.booking_items
+    WHERE booking_id=$1 AND service_id=$2`,[oldBooking,oldService.serviceId])).rows)
+   .toEqual([{service_title:oldService.title,unit_duration_minutes:30}]);
+  expect(await bookingSnapshot()).toEqual([{service_type:closedRename.name}]);
+  expect(await persistedNewType()).toEqual({id:newDraftType.id,name:newDraftRename.name});
+  expect(await liveClosedService()).toEqual({id:closedService.serviceId,title:editDraftService.title,
+    service_type:newDraftRename.name,price_amount:680});
+  expect((await h.db.query(`SELECT id,price_amount FROM ${schema}.booking_services WHERE id=$1`,[uiService.serviceId])).rows)
+   .toEqual([{id:uiService.serviceId,price_amount:760}]);
+  expect((await h.db.query(`SELECT id FROM ${schema}.booking_services WHERE id=$1`,[discardService.serviceId])).rows).toEqual([]);
+  expect((await liveTypeOrder()).map(row=>row.id)).toEqual(uiDraftOrder.filter(row=>row.id!==removableType).map(row=>row.id));
+  expect((await h.db.query(`SELECT id FROM ${schema}.booking_service_types WHERE id=$1`,[discardDraft.id])).rows).toEqual([]);
+  expect((await check('admin.booking.manage.bootstrap')).settings).toMatchObject({snapshotLocations:activeSnapshotLocations,snapshotLocationPreactivation:false});
+  expect(await queuedNotifications()).toBe(beforeQueued);
+  expect((await h.db.query('SELECT count(*)::int AS n FROM platform_private.root_booking_risk_drafts WHERE tenant_id=$1',[first.id])).rows)
+    .toEqual([{n:0}]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  expect((await call('admin.booking.risk.save',{policy:{...draftRisk.policy,version:latestDraft.version}})).status).toBe(409);
+  expect((await check('admin.booking.risk.get')).policy).toMatchObject({grace_minutes:60});
+  // Real production snapshots have no service_type column on participant items.
+  const preservedCard=(await h.db.query(`INSERT INTO ${schema}.point_cards(card_id,title,created_by,updated_by)
+    VALUES('CARD-FIXTURE-TYPE','保留集點卡','fixture','fixture') RETURNING id`)).rows[0].id;
+  await h.db.query(`INSERT INTO ${schema}.booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point)
+    VALUES($1,$2,30)`,[baseType,preservedCard]);
+  const liveType=(await check('admin.booking.manage.bootstrap')).serviceTypes.find(row=>row.id===baseType);
+  const liveRename={typeId:baseType,name:'集點關閉時更名',expectedUpdatedAt:liveType.updatedAt,requestId:crypto.randomUUID()};
+  expect(await check('admin.booking.type.update',liveRename)).toMatchObject({id:baseType});
+  expect(await liveNames()).toEqual({name:liveRename.name,service_type:liveRename.name});
+  expect(await bookingSnapshot()).toEqual([{service_type:liveRename.name}]);
+  expect((await h.db.query(`SELECT point_card_id,minutes_per_point FROM ${schema}.booking_service_type_rewards WHERE service_type_id=$1`,
+    [baseType])).rows).toEqual([{point_card_id:preservedCard,minutes_per_point:30}]);
+  expect(await queuedNotifications()).toBe(beforeQueued);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','false') WHERE id=$1",[first.id]);
+  expect((await check('admin.booking.risk.get')).policy).toMatchObject({grace_minutes:60});
   await h.db.query('UPDATE platform_private.super_admins SET enabled=false WHERE line_user_id=$1',[h.root]);
   expect((await call('admin.booking.resources.bootstrap')).status).toBe(403);
+  expect((await call('admin.booking.risk.get')).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('closed native technician roster preconfigures profiles without exposing or activating technicians',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261205164280_root_native_booking_settings.sql','20261205164380_root_native_roster_profile.sql','20261205164505_root_preconfigure_booking_basics.sql','20261205164517_root_preconfigure_technician_roster.sql']){
+    await h.db.exec(read(file));
+  }
+  await h.db.exec(read('20261205164515_root_preconfigure_technician_schedules.sql').split('CREATE FUNCTION platform_private.root_closed_technician_schedule')[0]);
+  await h.db.exec(read('20261205164516_root_preconfigure_technician_vacations.sql').split('CREATE FUNCTION platform_private.root_closed_technician_vacation_projection')[0]);
+  await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
+  const merchant='U'+'2'.repeat(32),first=await h.approve(merchant,'test-closed-native-roster');
+  const other=await h.approve(merchant,'test-closed-native-roster-other');
+  const schema='business_'+first.id.replaceAll('-','');
+  await h.db.exec(`ALTER TABLE ${schema}.booking_technicians ADD COLUMN IF NOT EXISTS removed_at timestamptz,
+    ADD COLUMN IF NOT EXISTS gender text DEFAULT 'unspecified',ADD COLUMN IF NOT EXISTS allowed_service_ids uuid[],
+    ADD COLUMN IF NOT EXISTS sort_order integer DEFAULT 0;
+    ALTER TABLE ${schema}.booking_settings ADD COLUMN IF NOT EXISTS max_party_size int DEFAULT 1,
+     ADD COLUMN IF NOT EXISTS require_primary_technician boolean DEFAULT false,ADD COLUMN IF NOT EXISTS primary_technician_id uuid;
+    ALTER TABLE ${schema}.booking_services ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+     ADD COLUMN IF NOT EXISTS service_type text;`);
+  await h.db.query(`INSERT INTO ${schema}.booking_service_types(name) VALUES('設定用類型') ON CONFLICT DO NOTHING`);
+  const service=(await h.db.query(`INSERT INTO ${schema}.booking_services(title,duration_minutes,price_amount,is_active,created_by,service_type)
+    VALUES('設定用服務',30,400,true,'fixture','設定用類型') RETURNING id`)).rows[0].id;
+  const technician=(await h.db.query(`INSERT INTO ${schema}.booking_technicians(name,created_by)
+    VALUES('正式原名稱','fixture') RETURNING id`)).rows[0].id;
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','false'),'{technician}','false') WHERE id=$1",[first.id]);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});expect(exchanged.status).toBe(200);
+  const call=(action,payload={})=>h.call({action,business,surface,workbenchSession:exchanged.body.data.session,...payload});
+  const check=async(action,payload={})=>{const response=await call(action,payload);expect(response.status,JSON.stringify(response.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);return response.body.data;};
+  const profileView=()=>check('admin.booking.resources.bootstrap');
+  const row=(await profileView()).technicians.find(t=>t.technicianId===technician);
+  const write={technicianId:technician,expectedUpdatedAt:row.updatedAt,requestId:crypto.randomUUID(),name:'預存技師名稱',
+    sortOrder:4,gender:'female',allowedServiceIds:[service],isActive:true};
+  const saved=await check('admin.booking.resources.technician.save',write);
+  expect(saved.technician).toMatchObject({technicianId:technician,name:write.name,pendingActivation:true});
+  expect(await check('admin.booking.resources.technician.save',write)).toEqual(saved);
+  expect((await call('admin.booking.resources.technician.save',{...write,business:other.slug})).status).toBe(401);
+  expect((await call('admin.booking.resources.technician.save',{...write,requestId:crypto.randomUUID()})).status).toBe(409);
+  const create={...write,technicianId:null,expectedUpdatedAt:null,requestId:crypto.randomUUID(),name:'預存新技師'};
+  const created=await check('admin.booking.resources.technician.save',create);
+  expect(created.technician).toMatchObject({pendingActivation:true,name:create.name});
+  expect(await check('admin.booking.resources.technician.save',create)).toEqual(created);
+  expect((await profileView()).technicians).toEqual(expect.arrayContaining([saved.technician,created.technician]));
+  const discarded=await check('admin.booking.resources.technician.save',{...create,requestId:crypto.randomUUID(),name:'不發布的技師草稿'});
+  const discardAction='admin.booking.resources.technician.discard-draft';
+  const discard={technicianId:discarded.technician.technicianId,expectedUpdatedAt:discarded.technician.updatedAt,requestId:crypto.randomUUID()};
+  const hasDraftChildren=async id=>(await h.db.query(`SELECT
+   EXISTS(SELECT 1 FROM platform_private.root_technician_schedule_drafts WHERE tenant_id=$1 AND technician_id=$2) AS shift,
+   EXISTS(SELECT 1 FROM platform_private.root_technician_vacation_drafts WHERE tenant_id=$1 AND technician_id=$2) AS leave`,[first.id,id])).rows[0];
+  await h.db.query("INSERT INTO platform_private.root_technician_schedule_drafts(tenant_id,technician_id,opens,closes,updated_by) VALUES($1,$2,'10:00','16:00','fixture')",
+   [first.id,discard.technicianId]);
+  await h.db.query("INSERT INTO platform_private.root_technician_vacation_drafts(tenant_id,technician_id,day,on_leave,updated_by) VALUES($1,$2,current_date+7,true,'fixture')",
+   [first.id,discard.technicianId]);
+  expect(await hasDraftChildren(discard.technicianId)).toEqual({shift:true,leave:true});
+  expect((await call(discardAction,{...discard,expectedUpdatedAt:row.updatedAt,requestId:crypto.randomUUID()})).status).toBe(409);
+  expect(await check(discardAction,discard)).toEqual({discarded:true,technicianId:discard.technicianId});
+  expect(await check(discardAction,discard)).toEqual({discarded:true,technicianId:discard.technicianId});
+  expect((await call(discardAction,{...discard,business:other.slug})).status).toBe(401);
+  expect((await profileView()).technicians.some(row=>row.technicianId===discard.technicianId)).toBe(false);
+  expect(await hasDraftChildren(discard.technicianId)).toEqual({shift:false,leave:false});
+  const live=async()=>(await h.db.query(`SELECT id,name FROM ${schema}.booking_technicians WHERE id=ANY($1) ORDER BY name`,
+   [[technician,created.technician.technicianId]])).rows;
+  expect(await live()).toEqual([{id:technician,name:'正式原名稱'}]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[first.id]);
+  expect(await live()).toEqual([{id:technician,name:'正式原名稱'}]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true') WHERE id=$1",[first.id]);
+  expect(await live()).toEqual(expect.arrayContaining([{id:technician,name:write.name},{id:created.technician.technicianId,name:create.name}]));
  }finally{await h.db.close();}
 });
 
 test('native technician LINE settings reuse original proof, version and tenant boundaries',async()=>{
- const token='fixture-only-access-token-123456789',providerCalls=[];
+ const token='fixture-only-access-token-123456789',otherToken='fixture-only-other-token-0987654321',providerCalls=[];
  const h=await businessFixture({lineProvider:async(url,options)=>{
   providerCalls.push(url);
   if(url==='https://api.line.me/v2/oauth/verify' && options.body.get('access_token')===token)
    return Response.json({client_id:'2010123456',expires_in:3600});
   if(url==='https://api.line.me/v2/bot/info' && options.headers.Authorization==='Bearer '+token)
    return Response.json({basicId:'@fixtureTech',userId:'U'+'3'.repeat(32)});
+  if(url==='https://api.line.me/v2/oauth/verify' && options.body.get('access_token')===otherToken)
+   return Response.json({client_id:'2010123457',expires_in:3600});
+  if(url==='https://api.line.me/v2/bot/info' && options.headers.Authorization==='Bearer '+otherToken)
+   return Response.json({basicId:'@fixtureNewTech',userId:'U'+'4'.repeat(32)});
   throw Error('UNEXPECTED_FIXTURE_PROVIDER_CALL');
  }});
  try{
@@ -2216,7 +3905,8 @@ test('native technician LINE settings reuse original proof, version and tenant b
   const original=tech.indexOf('create function public.platform_technician_admin(');
   await h.db.exec(tech.slice(original,tech.indexOf('$fn$;',original)+5));
   for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
-    '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql']){
+    '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql',
+    '20261205164514_root_preconfigure_technician_line.sql','20261205164320_root_native_technician_review_read.sql']){
     await h.db.exec(read(file));
   }
   const merchant='U'+'2'.repeat(32);
@@ -2261,9 +3951,49 @@ test('native technician LINE settings reuse original proof, version and tenant b
    has_function_privilege('authenticated','public.platform_root_native_technician_line(text,text,text,jsonb)','EXECUTE') as direct
    from platform_private.technician_routes`)).rows).toEqual([{routes:1,direct:false}]);
   await h.db.query("update platform_private.tenants set features=features||'{\"technician\":false}'::jsonb where id=$1",[first.id]);
-  expect((await call('platform.technician.get')).status).toBe(403);
+  const liveTechLine=async()=>(await h.db.query('select config,envelope from platform_private.technician_routes where tenant_id=$1',[first.id])).rows[0];
+  const originalRoute=await liveTechLine();
+  const draftRead=await call('platform.technician.get');
+  expect(draftRead.status,JSON.stringify(draftRead.body)).toBe(200);
+  expect(draftRead.body.data).toMatchObject({version:3,canEditSettings:true,pendingActivation:true,technician:{enabled:false}});
+  const nextSettings={...settings,liffId:'2010787602-technicianNew'};
+  const draft=await save({expectedVersion:3,settings:nextSettings});
+  expect(draft.status,JSON.stringify(draft.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(draft.body.data).toMatchObject({version:4,pendingActivation:true,
+    technician:{...nextSettings,hasChannelAccessToken:true}});
+  expect(JSON.stringify(draft.body)).not.toContain(token);
+  expect(JSON.stringify(draft.body)).not.toContain('envelope');
+  expect(await call('platform.technician.get')).toEqual(draft);
+  expect(await liveTechLine()).toEqual(originalRoute);
+  expect((await save({expectedVersion:3,settings:nextSettings})).status).toBe(409);
+  expect((await call('platform.technician.get',{includeReviewServices:true})).status).toBe(403);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{technician}','true') where id=$1",[first.id]);
+  expect((await liveTechLine()).config).toMatchObject(nextSettings);
+  expect((await liveTechLine()).envelope).toEqual(preserved);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','false'),'{technician}','false') WHERE id=$1",[second.id]);
+  const otherOpen=await h.call({action:'platform.root.merchant-workbench.open',business:second.slug,surface});
+  expect(otherOpen.status).toBe(200);
+  const otherSession=await h.call({action:'platform.root.merchant-workbench.exchange',business:second.slug,surface,handoff:otherOpen.body.data.handoff});
+  expect(otherSession.status).toBe(200);
+  const callOther=(action,payload={})=>h.call({action,business:second.slug,surface,workbenchSession:otherSession.body.data.session,...payload});
+  const coldSettings={...settings,messagingChannelId:'2010123457',oaId:'@fixtureNewTech'};
+  const coldDraft=await callOther('platform.technician.settings.save',{expectedVersion:1,settings:coldSettings,channelAccessToken:otherToken});
+  expect(coldDraft.status,JSON.stringify(coldDraft.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
+  expect(coldDraft.body.data).toMatchObject({version:2,pendingActivation:true,technician:{...coldSettings,hasChannelAccessToken:true}});
+  expect(JSON.stringify(coldDraft.body)).not.toContain(otherToken);
+  expect(JSON.stringify(coldDraft.body)).not.toContain('envelope');
+  const coldEdited=await callOther('platform.technician.settings.save',{expectedVersion:2,settings:{...coldSettings,liffId:'2010787602-techFirst'}});
+  expect(coldEdited.status,JSON.stringify(coldEdited.body)).toBe(200);
+  const coldRoute=async()=>(await h.db.query('SELECT config,envelope FROM platform_private.technician_routes WHERE tenant_id=$1',[second.id])).rows[0];
+  expect(await coldRoute()).toBeUndefined();
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','true') WHERE id=$1",[second.id]);
+  expect(await coldRoute()).toBeUndefined();
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true') WHERE id=$1",[second.id]);
+  expect(await coldRoute()).toMatchObject({config:{...coldSettings,revision:4,liffId:'2010787602-techFirst'},envelope:{version:1}});
+  expect(JSON.stringify(await coldRoute())).not.toContain(otherToken);
+  expect(providerCalls).toEqual(Array.from({length:3},()=>['https://api.line.me/v2/oauth/verify','https://api.line.me/v2/bot/info']).flat());
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
-  expect((await save({expectedVersion:3})).status).toBe(403);
+  expect((await save({expectedVersion:4})).status).toBe(403);
  }finally{await h.db.close();}
 });
 
@@ -2524,10 +4254,21 @@ test('native technician review saves proofs, creates and reassigns roster atomic
 test('platform merchant card and both original settings pages use separate native handoffs',async({page})=>{
  const business='original-merchant-links',adminToken='d'.repeat(64),deskToken='f'.repeat(64),login='fixture-platform-login';
  const org={id:'11111111-1111-4111-8111-111111111111',slug:business,name:'原商家入口測試',
-  ownerLineUserId:'U'+'2'.repeat(32),features:{membership:true,booking:true,technician:true,frontdesk:true},
+  ownerLineUserId:'U'+'2'.repeat(32),features:{membership:true,booking:true,technician:false,frontdesk:false},
   status:'active',expired:false,onboarding:{adminReady:true}};
  const opened=[],exchanged=[];
- let siteTitle='原本的頁面抬頭',siteVersion=1,lineLiff='2010777777-originalMember',preset=null;
+ let closedEventLimit=2,eventLimitVersion='2026-12-08T12:00:00Z';
+ let parkedEvent=null, existingOfferDraft=null, parkedActivityUi=null, existingActivityUiDraft=null, parkedFixedUi=null, existingFixedUiDraft=null, fixedUiCopy=null;
+ const existingFixedUi={fixedTicketId:'FT-existing-fixture',title:'原本的固定票券',description:'原本說明',usageMethod:'出示使用',usageInstructions:'限活動期間',
+  scheduleType:'weekly',scheduleWeekday:4,expiryMode:'month_end',status:'draft',notifyLine:true,calendarEnabled:true,
+  pendingActivation:true,existingDefinition:true,hasPendingDefinition:false,updatedAt:'2026-12-08T09:00:00Z'};
+ const existingActivityUi={calendarItemId:'CAL-existing-fixture',title:'原本的會員活動',startsOn:'2099-12-20',itemType:'event',status:'draft',
+  pendingActivation:true,existingDefinition:true,hasPendingDefinition:false,updatedAt:'2026-12-08T10:00:00Z'};
+ const existingOffer={eventTicketId:'EVT-legacy',title:'既有活動票券',description:'原設定',usageMethod:'出示使用',
+  usageInstructions:'限活動期間。',ticketType:'coupon',status:'draft',updatedAt:'2026-12-08T11:00:00Z',
+  pendingActivation:true,hasPendingDefinition:false,existingDefinition:true,pendingCalendarEnabled:true,startsOn:'2099-12-21'};
+ let visibility='eligible_only',visibilityVersion='2026-12-08T12:00:00Z',visibilityConflict=false;
+ let siteTitle='原本的頁面抬頭',siteVersion=1,lineLiff='2010777777-originalMember',preset=null,displayVisibility={},technicianRevision=3,technicianLiff='2010787602-nativeTech';
  await page.setViewportSize({width:390,height:860});
  await page.route(/\/(?:config\/)?config\.json(?:\?|$)/,r=>r.fulfill({json:{
   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
@@ -2565,8 +4306,96 @@ test('platform merchant card and both original settings pages use separate nativ
    expect(b).toMatchObject({business,workbenchSession:b.surface==='admin'?adminToken:deskToken});
    expect(b).not.toHaveProperty('idToken');
    if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:business,name:org.name},
-    features:org.features,profile:{displayName:'測試總管理員'},role:'總管理員',memberPage:{page:1,pageSize:100,total:0,totalPages:1},
+    features:org.features,configurableFeatures:{events:true,eventDefinitions:true,activityDefinitions:true},profile:{displayName:'測試總管理員'},role:'總管理員',memberPage:{page:1,pageSize:100,total:0,totalPages:1},
     entitlements:{},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+   if(b.action==='admin.event-ticket.settings.get'||b.action==='admin.event-ticket.settings.save'){
+    if(b.action.endsWith('.save')){
+     expect(b.expectedUpdatedAt).toBe(eventLimitVersion);
+     closedEventLimit=b.maxTicketsPerDay;eventLimitVersion='2026-12-08T12:01:00Z';
+    }
+    return ok({maxTicketsPerDay:closedEventLimit,updatedAt:eventLimitVersion,pendingActivation:true});
+   }
+   if(b.action==='admin.ticket-visibility.get'||b.action==='admin.ticket-visibility.save'){
+    if(b.action.endsWith('.save')){
+     expect(b.expectedUpdatedAt).toBe(visibilityVersion);
+     visibility=b.visibilityPolicy;visibilityVersion='2026-12-08T12:02:00Z';visibilityConflict=false;
+    }
+    return ok({visibilityPolicy:visibility,updatedAt:visibilityVersion,pendingActivation:true,draftConflict:visibilityConflict});
+   }
+   if(b.action==='admin.event-tickets.list')return ok({eventTickets:[existingOfferDraft||existingOffer,...(parkedEvent?[parkedEvent]:[])],pendingActivation:true});
+   if(b.action==='admin.event-tickets.save'){
+    expect(b.requestId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(b.draftOnly).toBe(true);
+    if(b.eventTicket.eventTicketId===existingOffer.eventTicketId){
+     expect(b.expectedUpdatedAt).toBe(existingOffer.updatedAt);
+     expect(b.calendarEnabled).toBe(false);
+     existingOfferDraft={...b.eventTicket,updatedAt:'2026-12-08T12:03:00Z',pendingActivation:true,
+      existingDefinition:true,hasPendingDefinition:true};
+     return ok({eventTicket:existingOfferDraft,pendingActivation:true});
+    }
+    expect(b.calendarEnabled).toBe(true);
+    parkedEvent={...b.eventTicket,pendingCalendarEnabled:true,eventTicketId:'EVT-parked',updatedAt:'2026-12-08T12:02:01Z',pendingActivation:true,hasPendingDefinition:true};
+    return ok({eventTicket:parkedEvent,pendingActivation:true});
+   }
+   if(b.action==='admin.event-tickets.delete'){
+    if(b.eventTicketId===existingOffer.eventTicketId){
+     expect(b).toMatchObject({expectedUpdatedAt:existingOfferDraft.updatedAt,draftOnly:true});
+     existingOfferDraft=null;
+     return ok({deleted:true,draftOnly:true,restoredExisting:true});
+    }
+    expect(b).toMatchObject({eventTicketId:parkedEvent.eventTicketId,expectedUpdatedAt:parkedEvent.updatedAt,draftOnly:true});
+    parkedEvent=null;
+    return ok({deleted:true,draftOnly:true});
+   }
+   if(b.action==='admin.calendar-items.list')return ok({pendingActivation:true,calendarItems:[existingActivityUiDraft||existingActivityUi,...(parkedActivityUi?[parkedActivityUi]:[])],bookingServices:[]});
+   if(b.action==='admin.calendar-items.save'){
+    expect(b.draftOnly).toBe(true);
+    expect(b.calendarItem.itemType).toBe('event');
+    if(b.calendarItem.calendarItemId===existingActivityUi.calendarItemId){
+     expect(b.expectedUpdatedAt).toBe(existingActivityUi.updatedAt);
+     existingActivityUiDraft={...b.calendarItem,existingDefinition:true,hasPendingDefinition:true,pendingActivation:true,updatedAt:'2026-12-08T12:05:00Z'};
+     return ok({calendarItem:existingActivityUiDraft,pendingActivation:true});
+    }
+    parkedActivityUi={...b.calendarItem,calendarItemId:'CAL-DRAFT-fixture',pendingActivation:true,hasPendingDefinition:true,updatedAt:'2026-12-08T12:04:00Z'};
+    return ok({calendarItem:parkedActivityUi,pendingActivation:true});
+   }
+   if(b.action==='admin.calendar-items.delete'){
+    if(b.calendarItemId===existingActivityUi.calendarItemId){
+     expect(b).toMatchObject({expectedUpdatedAt:existingActivityUiDraft.updatedAt,draftOnly:true});
+     existingActivityUiDraft=null;
+     return ok({deleted:true,draftOnly:true,restoredExisting:true});
+    }
+    expect(b).toMatchObject({calendarItemId:parkedActivityUi.calendarItemId,expectedUpdatedAt:parkedActivityUi.updatedAt,draftOnly:true});
+    parkedActivityUi=null;
+    return ok({deleted:true,draftOnly:true});
+   }
+   const fixedRows=()=>[existingFixedUiDraft||existingFixedUi,...(parkedFixedUi?[parkedFixedUi]:[]),...(fixedUiCopy?[fixedUiCopy]:[])];
+   if(b.action==='admin.settings.copy'){
+    expect(b).toMatchObject({kind:'fixed',draftOnly:true,expectedUpdatedAt:existingFixedUi.updatedAt,
+      sourceId:existingFixedUi.fixedTicketId,title:'未開通固定券複本'});
+    expect(b.requestId).toMatch(/^COPY-[a-f0-9-]{36}$/);
+    fixedUiCopy={...existingFixedUi,title:b.title,fixedTicketId:'FT-DRAFT-copy-fixture',existingDefinition:false,
+      hasPendingDefinition:true,calendarEnabled:false,notifyLine:false,updatedAt:'2026-12-08T12:10:00Z'};
+    return ok({kind:'fixed',publicId:fixedUiCopy.fixedTicketId,status:'draft',pendingActivation:true});
+   }
+   if(b.action==='admin.fixed-tickets.list')return ok({pendingActivation:true,templates:fixedRows()});
+   if(b.action==='admin.fixed-tickets.save'){
+    expect(b.draftOnly).toBe(true);
+    if(b.template.fixedTicketId===existingFixedUi.fixedTicketId){
+     expect(b.expectedUpdatedAt).toBe(existingFixedUi.updatedAt);
+     existingFixedUiDraft={...b.template,existingDefinition:true,hasPendingDefinition:true,pendingActivation:true,updatedAt:'2026-12-08T12:06:30Z'};
+     return ok({template:existingFixedUiDraft,templates:fixedRows(),pendingActivation:true,run:null});
+    }
+    expect(b.template).toMatchObject({title:'尚未開通先存生日券',scheduleType:'birthday_month',notifyLine:true});
+    parkedFixedUi={...b.template,fixedTicketId:'FT-DRAFT-fixture',pendingActivation:true,hasPendingDefinition:true,updatedAt:'2026-12-08T12:06:00Z'};
+    return ok({template:parkedFixedUi,templates:fixedRows(),pendingActivation:true,run:null});
+   }
+   if(b.action==='admin.fixed-tickets.delete'){
+    expect(b).toMatchObject({fixedTicketId:existingFixedUi.fixedTicketId,expectedUpdatedAt:existingFixedUiDraft.updatedAt,draftOnly:true});
+    existingFixedUiDraft=null;
+    return ok({templates:fixedRows(),deleted:true,restoredExisting:true,draftOnly:true,pendingActivation:true});
+   }
+   if(b.action==='admin.fixed-tickets.run')throw Error('Closed settings must not run the issuer');
    if(b.action==='admin.grant-message-presets.list')return ok({messagePresets:preset?[preset]:[]});
    if(b.action==='admin.grant-message-presets.save'){
     expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -2576,10 +4405,19 @@ test('platform merchant card and both original settings pages use separate nativ
    if(b.action==='platform.client-display.get'||b.action==='platform.title.save'){
     if(b.action==='platform.title.save'){
      expect(b.expectedVersion).toBe(siteVersion);expect(b.surface).toBe('admin');
-     siteVersion++;siteTitle=b.title;
+     expect(b.versionVisibility).toEqual({calendar:false});siteVersion++;siteTitle=b.title;displayVisibility={...displayVisibility,...b.versionVisibility};
     }
     return ok({authorization:'platform-root',permissions:{clientPageTitle:true},
-     tenant:{...org,siteTitle,version:siteVersion,clientVersionVisibility:{}}});
+     tenant:{...org,siteTitle,version:siteVersion,clientVersionVisibility:displayVisibility,clientVersionFeatures:['membership','points','events','calendar','booking']}});
+   }
+   if(b.action==='platform.technician.get'||b.action==='platform.technician.settings.save'){
+    expect(b.surface).toBe('admin');expect(b.includeReviewServices).toBeUndefined();
+    if(b.action.endsWith('.save')){
+     expect(b.expectedVersion).toBe(technicianRevision);technicianRevision++;technicianLiff=b.settings.liffId;
+    }
+    return ok({business,version:technicianRevision,pendingActivation:true,canEditSettings:true,
+     technician:{enabled:true,liffId:technicianLiff,loginChannelId:'2010787602',messagingChannelId:'2010123456',
+      oaId:'@fixtureTech',hasChannelAccessToken:true}});
    }
    if(b.action==='platform.native-line.get'||b.action==='platform.line.save'){
     if(b.action==='platform.line.save'){
@@ -2587,22 +4425,170 @@ test('platform merchant card and both original settings pages use separate nativ
      siteVersion++;lineLiff=b.line.memberLiffId;
     }
     return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
-     tenant:{...org,version:siteVersion,line:{},moduleLine:{membership:{line:{memberChannelId:'2010777777',memberLiffId:lineLiff}}}}});
+     tenant:{...org,version:siteVersion,line:{},configurableLineFeatures:['membership','calendar'],
+      moduleLine:{membership:{line:{memberChannelId:'2010777777',memberLiffId:lineLiff}},calendar:{line:{}}}}});
    }
-   if(b.action==='platform.frontdesk.access')return ok({authorization:'platform-root',tenant:org});
-   if(b.action==='platform.frontdesk.get')return ok({version:1,frontdesk:{pageTitle:'原櫃檯設定'},notificationSource:{mode:'custom'},staff:[]});
-   if(b.action==='platform.frontdesk.shared-ops.get')return ok({enabled:false});
-   if(b.action==='platform.frontdesk.shared-ops.source.get')return ok({version:1,canManage:true});
+   if(b.action==='platform.frontdesk.access')return ok({authorization:'platform-root',settingsOnly:true,tenant:org});
+   const offeredShares=[{sourceTenantId:'12345678-1234-4234-8234-123456789abc',sourceName:'已授權測試商家',oaId:'@fixtureDonor'}];
+   if(b.action==='platform.frontdesk.get')return ok({version:1,pendingActivation:true,canPreconfigureLine:true,
+    frontdesk:{pageTitle:'原櫃檯設定'},notificationSource:{mode:'custom',defaultAvailable:true,offeredShares},staff:[]});
+   if(b.action==='platform.frontdesk.settings.save'){
+    expect(b.settings).toMatchObject({loginChannelId:'2010787602',liffId:'2010787602-presetDesk',enabled:true});
+    expect(b.channelAccessToken).toBe('');
+    if(b.expectedVersion===1)expect(b.settings.notificationSource).toBe('default');
+    else expect(b.settings).toMatchObject({notificationSource:'borrowed',sourceTenantId:offeredShares[0].sourceTenantId});
+    return ok({version:b.expectedVersion+1,pendingActivation:true,canPreconfigureLine:true,
+     frontdesk:{pageTitle:'原櫃檯設定',liffId:b.settings.liffId,loginChannelId:b.settings.loginChannelId,hasPendingLine:true},
+     notificationSource:{mode:b.settings.notificationSource,borrowedSourceTenantId:b.settings.sourceTenantId,defaultAvailable:true,offeredShares},staff:[]});
+   }
+   if(b.action==='platform.frontdesk.settings.discard'){
+    expect(b.expectedVersion).toBe(3);
+    return ok({version:4,pendingActivation:true,canPreconfigureLine:true,
+     frontdesk:{pageTitle:'原櫃檯設定',hasPendingLine:false},notificationSource:{mode:'custom',defaultAvailable:true,offeredShares},staff:[]});
+   }
+   if(b.action==='platform.frontdesk.shared-ops.get')throw Error('Closed settings must not load operational consent');
+   if(b.action==='platform.frontdesk.shared-ops.source.get')return ok({version:1,canManage:true,
+    sourceReady:true,sourceName:'指定來源測試商家',isSource:false,active:false,selected:false,pendingActivation:true,displayNameVersion:0});
+   if(b.action==='platform.frontdesk.shared-ops.source.save'){
+    expect(b).toMatchObject({enabled:true,sourceVersion:1,displayNameVersion:0,displayName:'預存共用名稱'});
+    return ok({version:1,canManage:true,sourceReady:true,sourceName:'指定來源測試商家',isSource:false,
+     active:false,selected:true,pendingActivation:true,hasPendingSource:true,displayNameVersion:1,displayName:b.displayName});
+   }
   }
   return ok({});
  });
  await page.goto(base+'/platform/');
  const card=page.locator('.tenant-card').filter({hasText:org.name});
  await expect(card).toBeVisible();
+ await expect(card.getByRole('link',{name:'櫃檯設定',exact:true})).toBeVisible();
  await card.getByRole('link',{name:'管理商家',exact:true}).click();
  await expect(page).toHaveURL(new RegExp('/admin/\\?business='+business+'&platformWorkbench=1$'));
  await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
  await expect(page.locator('#roleLabel')).toHaveText('總管理員');
+ await expect(page.locator('#platformMerchantViewLink')).toHaveCount(0);
+ await page.getByRole('tab',{name:'會員活動（未開通）'}).click();
+ await expect(page.locator('#adminCalendarGrid')).toBeHidden();
+ await page.getByRole('button',{name:'＋ 新增會員活動'}).click();
+ await page.locator('#calendarItemTitle').fill('尚未開通先存會員活動');
+ await page.locator('#calendarItemStatus').selectOption('draft');
+ await page.locator('#saveCalendarItemButton').click();
+ await expect(page.locator('#calendarItemFormMessage')).toContainText('已預存會員活動');
+ await page.locator('#calendarEditorModal .editor-modal-close').click();
+ await page.getByRole('button',{name:/尚未開通先存會員活動/}).click();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'捨棄預存活動'}).click();
+ await expect(page.locator('#calendarItemFormMessage')).toContainText('已捨棄預存會員活動');
+ await page.locator('#calendarEditorModal .editor-modal-close').click();
+ expect(parkedActivityUi).toBeNull();
+ await page.getByRole('button',{name:/原本的會員活動/}).click();
+ await expect(page.locator('#deleteCalendarItemButton')).toBeDisabled();
+ await page.locator('#calendarItemTitle').fill('原本會員活動的預存修改');
+ await page.locator('#saveCalendarItemButton').click();
+ await expect(page.locator('#calendarItemFormMessage')).toContainText('已預存會員活動');
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'撤回預存修改'}).click();
+ await expect(page.locator('#calendarItemFormMessage')).toContainText('原會員活動未變更');
+ await expect(page.locator('#calendarItemTitle')).toHaveValue(existingActivityUi.title);
+ await page.locator('#calendarEditorModal .editor-modal-close').click();
+ await page.getByRole('tab',{name:'活動票券（未開通）'}).click();
+ const globalLimit=page.locator('#eventTicketGlobalUsageSettings');
+ await expect(globalLimit.getByLabel('每日最多使用活動票券數')).toHaveValue('2');
+ await expect(page.locator('#eventTicketCalendarWorkspace')).toBeHidden();
+ await expect(page.locator('#newEventTicketButton')).toBeVisible();
+ await page.locator('#newEventTicketButton').click();
+ await expect(page.locator('#eventTicketType option[value="fixed"]')).toHaveJSProperty('disabled',false);
+ await page.locator('#eventTicketType').selectOption('fixed');
+ await page.locator('#eventTicketTitle').fill('尚未開通先存生日券');
+ await page.locator('#eventTicketDescription').fill('預存生日票券');
+ await page.locator('#eventTicketUsageMethod').fill('出示使用');
+ await page.locator('#eventTicketUsageInstructions').fill('限活動期間');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ await page.locator('#fixedTicketScheduleType').selectOption('birthday_month');
+ await expect(page.locator('#fixedTicketRunButton')).toBeHidden();
+ const fixedCalendarControl=page.locator('#fixedTicketCalendarEnabled');
+ await expect(fixedCalendarControl).toBeVisible();
+ await fixedCalendarControl.check();
+ await expect(page.locator('#fixedTicketCalendarSummary')).toContainText('開通後');
+ await page.locator('#saveEventTicketButton').click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已預存固定票券');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await expect(page.locator('#eventTicketListItems')).toContainText('尚未開通先存生日券');
+ expect(parkedFixedUi.calendarEnabled).toBe(true);
+ await page.getByRole('button',{name:/尚未開通先存生日券/}).click();
+ await expect(fixedCalendarControl).toBeChecked();
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.getByRole('button',{name:/原本的固定票券/}).click();
+ await expect(fixedCalendarControl).toBeChecked();
+ await fixedCalendarControl.uncheck();
+ await expect(page.locator('#deleteEventTicketButton')).toBeHidden();
+ await page.locator('#eventTicketTitle').fill('原本固定票券的預存修改');
+ await page.locator('#saveEventTicketButton').click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已預存固定票券');
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'撤回預存修改'}).click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('原固定票券設定未變更');
+ await expect(page.locator('#eventTicketTitle')).toHaveValue(existingFixedUi.title);
+ await expect(fixedCalendarControl).toBeChecked();
+ await expect(page.locator('#copySettings-event')).toBeVisible();
+ await page.locator('#copySettings-event').click();
+ await page.getByLabel('複本名稱').fill('未開通固定券複本');
+ await page.getByRole('button',{name:'建立草稿複本'}).click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已預存票券複本');
+ await expect(page.locator('#eventTicketTitle')).toHaveValue('未開通固定券複本');
+ await expect(fixedCalendarControl).not.toBeChecked();
+ await expect(page.locator('#fixedTicketNotifyLine')).not.toBeChecked();
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await page.locator('#newEventTicketButton').click();
+ await page.locator('#eventTicketTitle').fill('未開通也能預存活動票券');
+ await page.locator('#eventTicketDescription').fill('預存，不先顯示給會員。');
+ await page.locator('#eventTicketUsageMethod').fill('出示使用');
+ await page.locator('#eventTicketUsageInstructions').fill('限活動期間。');
+ await page.locator('#eventTicketStatus').selectOption('draft');
+ await page.locator('#eventTicketStartsOn').fill('2099-12-20');
+ await expect(page.locator('#eventTicketAddToCalendar')).toBeVisible();
+ await page.locator('#eventTicketAddToCalendar').check();
+ await page.locator('#saveEventTicketButton').click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已預存活動票券，開通前不會對會員開放');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await expect(page.locator('#eventTicketListItems')).toContainText('未開通也能預存活動票券');
+ await page.locator('#eventTicketListItems [data-event-ticket-id="EVT-parked"]').click();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.locator('#deleteEventTicketButton').click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已捨棄預存活動票券');
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ expect(parkedEvent).toBeNull();
+ await page.locator('#eventTicketListItems [data-event-ticket-id="EVT-legacy"]').click();
+ await expect(page.locator('#deleteEventTicketButton')).toBeHidden();
+ await page.locator('#eventTicketTitle').fill('既有活動票券預存修改');
+ await expect(page.locator('#eventTicketAddToCalendar')).toBeChecked();
+ await page.locator('#eventTicketAddToCalendar').uncheck();
+ await page.locator('#saveEventTicketButton').click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('已預存活動票券');
+ await expect(page.getByRole('button',{name:'撤回預存修改'})).toBeVisible();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'撤回預存修改'}).click();
+ await expect(page.locator('#eventTicketFormMessage')).toContainText('原票券設定未變更');
+ await expect(page.locator('#eventTicketTitle')).toHaveValue(existingOffer.title);
+ await page.locator('#eventTicketEditorModal .editor-modal-close').click();
+ await globalLimit.getByLabel('每日最多使用活動票券數').fill('6');
+ await globalLimit.getByRole('button',{name:'儲存活動票券使用設定'}).click();
+ await expect(globalLimit.getByRole('status')).toContainText('已預存活動票券使用設定，開通後才套用');
+ expect(closedEventLimit).toBe(6);
+ const visibilityPanel=page.locator('#ticketVisibilitySettings');
+ await expect(visibilityPanel).toBeVisible();
+ await expect(visibilityPanel.getByLabel('會員端顯示方式')).toHaveValue('eligible_only');
+ await expect(visibilityPanel.getByRole('button',{name:'儲存顯示規則'})).toBeDisabled();
+ await visibilityPanel.getByLabel('會員端顯示方式').selectOption('higher_preview');
+ await visibilityPanel.getByRole('button',{name:'儲存顯示規則'}).click();
+ await expect(visibilityPanel.getByRole('status')).toContainText('已預存顯示規則，開通後才套用');
+ expect(visibility).toBe('higher_preview');
+ visibilityConflict=true;
+ await visibilityPanel.getByRole('button',{name:'重新載入'}).click();
+ await expect(visibilityPanel.locator('#ticketVisibilityChangeStatus')).toContainText('原設定已變更');
+ await visibilityPanel.getByRole('button',{name:'儲存顯示規則'}).click();
+ await expect(visibilityPanel.getByRole('status')).toContainText('已預存顯示規則，開通後才套用');
+ expect(visibilityConflict).toBe(false);
+ await page.locator('#membersTab').click();
  await page.getByRole('button',{name:'管理發放預設訊息'}).click();
  await page.locator('#messagePresetTitle').fill('原版預設訊息表單');
  await page.locator('#messagePresetBody').fill('驗證預設訊息，可保存不發送。');
@@ -2612,12 +4598,17 @@ test('platform merchant card and both original settings pages use separate nativ
  await page.locator('#clientPageTitleTab').click();
  const title=page.locator('#clientPageTitleInput');
  await expect(title).toHaveValue('原本的頁面抬頭');
+ const closedCalendarVersion=page.locator('[data-version-feature="calendar"]');
+ await expect(closedCalendarVersion).toBeVisible();
+ await expect(closedCalendarVersion).toBeEnabled();
+ await closedCalendarVersion.uncheck();
  await title.fill('從原工作台更新抬頭');
- await page.getByRole('button',{name:'儲存網頁抬頭'}).click();
+ await page.getByRole('button',{name:'儲存用戶端設定'}).click();
  await expect(page.locator('#clientPageTitleStatus')).toContainText('已儲存');
  await page.reload();
  await page.locator('#clientPageTitleTab').click();
  await expect(title).toHaveValue('從原工作台更新抬頭');
+ await expect(closedCalendarVersion).not.toBeChecked();
  await page.locator('#lineSettingsTab').click();
  const memberLine=page.locator('#businessLine-membership');
  await expect(memberLine.locator('[name="memberLiffId"]')).toHaveValue('2010777777-originalMember');
@@ -2628,9 +4619,51 @@ test('platform merchant card and both original settings pages use separate nativ
  await page.reload();
  await page.locator('#lineSettingsTab').click();
  await expect(memberLine.locator('[name="memberLiffId"]')).toHaveValue('2010777777-editedMember');
+ await page.locator('#businessLineFeatureTab-calendar').click();
+ const calendarLine=page.locator('#businessLineSection-calendar');
+ await expect(calendarLine.locator('[name="calendarLiffId"]')).toBeEditable();
+ await expect(calendarLine).toContainText('此功能尚未開通');
+ await expect(calendarLine.locator('[data-feature-client]')).toHaveCount(0);
+ await page.locator('#businessLineFeatureTab-technician').click();
+ const technicianLine=page.locator('#businessLineSection-technician');
+ await expect(technicianLine.locator('input[name=liffId]')).toHaveValue('2010787602-nativeTech');
+ await expect(technicianLine).toContainText('開通預約與技師功能後才生效');
+ await expect(technicianLine.locator('a[href*="liff.line.me"]')).toHaveCount(0);
+ await technicianLine.locator('input[name=liffId]').fill('2010787602-nativeTechStaged');
+ await technicianLine.getByRole('button',{name:'驗證並預存技師 LINE 設定'}).click();
+ await expect(technicianLine.getByRole('status').first()).toContainText('已預存');
+ await expect(technicianLine.locator('input[name=channelAccessToken]')).toHaveValue('');
  await page.locator('#businessWorkspaceStatus').getByRole('link',{name:'櫃檯設定',exact:true}).click();
  await expect(page).toHaveURL(new RegExp('/admin/frontdesk-settings/\\?business='+business+'&platformWorkbench=1$'));
  await expect(page.getByLabel('櫃檯頁面抬頭')).toHaveValue('原櫃檯設定');
+ await expect(page.getByRole('heading',{name:'櫃檯作業模式'})).toBeHidden();
+ await page.getByRole('checkbox',{name:'使用共用入口與通知'}).check();
+ await page.getByLabel('櫃檯商家顯示名稱').fill('預存共用名稱');
+ await page.getByRole('button',{name:'預存共用通知選擇'}).click();
+ await expect(page.getByText('已預存；開通預約與櫃檯後才套用。',{exact:true})).toBeVisible();
+ await expect(page.getByRole('link',{name:'開啟來源商家的櫃檯入口'})).toBeHidden();
+ const deskSource=page.locator('select[name=notificationSource]');
+ await deskSource.selectOption('default');
+ await expect(page.locator('input[name=channelAccessToken]')).toBeHidden();
+ await page.locator('input[name=liffId]').fill('2010787602-presetDesk');
+ await page.locator('input[name=liffId]').press('Tab');
+ await expect(page.locator('input[name=loginChannelId]')).toHaveValue('2010787602');
+ await page.getByRole('button',{name:'驗證並預存櫃檯 LINE 設定'}).click();
+ await expect(page.getByText('已預存櫃檯設定，開通後才生效。',{exact:true})).toBeVisible();
+ await expect(deskSource).toHaveValue('default');
+ await expect(page.locator('input[name=liffId]')).toHaveValue('2010787602-presetDesk');
+ await deskSource.selectOption({label:'商家共用：已授權測試商家（@fixtureDonor）'});
+ await page.getByRole('button',{name:'驗證並預存櫃檯 LINE 設定'}).click();
+ await expect(page.getByRole('button',{name:'驗證並預存櫃檯 LINE 設定'})).toBeEnabled();
+ await expect(deskSource).toHaveValue('borrowed:12345678-1234-4234-8234-123456789abc');
+ await page.getByRole('button',{name:'撤回預存 LINE 設定',exact:true}).click();
+ await page.getByRole('button',{name:'保留預存設定',exact:true}).click();
+ await expect(deskSource).toHaveValue('borrowed:12345678-1234-4234-8234-123456789abc');
+ await page.getByRole('button',{name:'撤回預存 LINE 設定',exact:true}).click();
+ await page.getByRole('button',{name:'確認撤回預存 LINE 設定',exact:true}).click();
+ await expect(deskSource).toHaveValue('custom');
+ await expect(page.getByLabel('櫃檯頁面抬頭')).toHaveValue('原櫃檯設定');
+ await expect(page.locator('#platformMerchantViewLink')).toHaveCount(0);
  await page.locator('#frontdeskManageBusiness').click();
  await expect(page).toHaveURL(new RegExp('/admin/\\?business='+business+'&platformWorkbench=1$'));
  await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
@@ -2649,11 +4682,12 @@ test('native display title settings use the original versioned form contract for
   await installRootSettingsFixture(h.db);
   const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164350_root_native_client_display.sql']){
+    '20261205164350_root_native_client_display.sql','20261205164501_root_preconfigure_client_display.sql']){
    await h.db.exec(read(file));
   }
   const first=await h.approve('U'+'2'.repeat(32),'test-root-original-display');
   const other=await h.approve('U'+'2'.repeat(32),'test-root-other-display');
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','false') where id=$1",[first.id]);
   const business=first.slug,surface='admin';
   const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
   expect(opened.status).toBe(200);
@@ -2664,15 +4698,17 @@ test('native display title settings use the original versioned form contract for
   expect(readback.status,JSON.stringify(readback.body)).toBe(200);
   expect(readback.body.data).toMatchObject({authorization:'platform-root',permissions:{clientPageTitle:true},tenant:{slug:business,siteTitle:null,status:'active',expired:false}});
   const data={expectedVersion:readback.body.data.tenant.version,requestId:crypto.randomUUID(),title:'原工作台的網頁抬頭',
-    versionVisibility:{booking:false}};
+    versionVisibility:{booking:false,calendar:false}};
   expect((await call('platform.title.save',{...data,business:other.slug})).status).toBe(401);
   expect((await call('platform.title.save',{...data,surface:'frontdesk'})).status).toBe(403);
   expect((await call('platform.title.save',{...data,versionVisibility:{unknown:true}})).status).toBe(400);
   const saved=await call('platform.title.save',data);
   expect(saved.status,JSON.stringify(saved.body)).toBe(200);
   expect(saved.body.data.tenant).toMatchObject({slug:business,version:data.expectedVersion+1,siteTitle:data.title,
-    clientVersionVisibility:{booking:false}});
+    clientVersionVisibility:{booking:false,calendar:false},features:{calendar:false}});
   expect((await call('platform.title.save',data)).body.data).toEqual(saved.body.data);
+  expect(saved.body.data.tenant.clientVersionFeatures).toContain('calendar');
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[first.id])).rows[0].features.calendar).toBe(false);
   expect((await call('platform.title.save',{...data,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await call('platform.client-display.get')).body.data).toEqual({...saved.body.data,permissions:{clientPageTitle:true}});
   expect((await h.db.query(`select actor,tenant_id from platform_private.audit_events where action='ROOT_MERCHANT_SITE_TITLE_UPDATED'`)).rows)
@@ -2689,9 +4725,11 @@ test('native LINE tab configures only the selected merchant module and notificat
   await installRootSettingsFixture(h.db);
   const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164360_root_native_module_line.sql']){
+    '20261205164360_root_native_module_line.sql','20261205164502_root_preconfigure_module_line.sql']){
    await h.db.exec(read(file));
   }
+  expect((await h.db.query(`select has_function_privilege('authenticated',
+    'public.platform_root_native_module_line_envelope(text,text,text,text)','execute') as allowed`)).rows[0].allowed).toBe(false);
   const first=await h.approve('U'+'2'.repeat(32),'test-root-original-line');
   const other=await h.approve('U'+'2'.repeat(32),'test-root-other-line');
   const business=first.slug,surface='admin';
@@ -2724,8 +4762,42 @@ test('native LINE tab configures only the selected merchant module and notificat
   expect((await call('platform.native-line.get')).body.data.tenant).toEqual(delivered.body.data.tenant);
   expect((await h.db.query('select module_line from platform_private.tenants where id=$1',[other.id])).rows).toEqual([{module_line:{}}]);
   await h.db.query("update platform_private.tenants set features=features||'{\"membership\":false}'::jsonb where id=$1",[first.id]);
-  expect((await call('platform.line.save',data)).status).toBe(403);
-  expect((await call('platform.native-line.get')).body.data.tenant.moduleLine).not.toHaveProperty('membership');
+  const parkedRead=(await call('platform.native-line.get')).body.data.tenant;
+  expect(parkedRead.features.membership).toBe(false);
+  expect(parkedRead.moduleLine.membership.line.memberLiffId).toBe(data.line.memberLiffId);
+  const beforeShared=(await h.db.query('select line_config from platform_private.tenants where id=$1',[first.id])).rows[0].line_config;
+  const prepared={...data,line:{...data.line,memberLiffId:'2010777777-parkedMember'},
+   expectedVersion:parkedRead.version,requestId:crypto.randomUUID()};
+  const parkedEntry=await call('platform.line.save',prepared);
+  expect(parkedEntry.status,JSON.stringify(parkedEntry.body)+' '+h.rpc.lastError?.message).toBe(200);
+  const parkedNotice=await call('platform.notifications.save',{...notice,channelAccessToken:'',
+   expectedVersion:parkedEntry.body.data.tenant.version,requestId:crypto.randomUUID()});
+  expect(parkedNotice.status,JSON.stringify(parkedNotice.body)+' '+h.rpc.lastError?.message).toBe(200);
+  const reread=(await call('platform.native-line.get')).body.data.tenant;
+  expect(reread).toMatchObject({features:{membership:false},moduleLine:{membership:{
+   line:{memberLiffId:prepared.line.memberLiffId},notifications:{member:{mode:'custom',channelId:notice.messagingChannelId}},
+  }}});
+  expect(JSON.stringify(reread)).not.toContain(token);
+  expect((await h.rpc('platform_notification_credentials',{p_tenant_id:first.id,p_feature:'membership'})).data).toEqual({});
+  expect((await h.db.query('select line_config from platform_private.tenants where id=$1',[first.id])).rows[0].line_config).toEqual(beforeShared);
+  const {DEFAULT_ENTITLEMENTS}=await import('../../supabase/functions/_shared/platform-entitlements.mjs');
+  await h.db.query('update platform_private.tenants set entitlements=$1 where id=$2',[DEFAULT_ENTITLEMENTS,first.id]);
+  expect(await h.call({action:'platform.business.public',business,feature:'membership'}))
+   .toMatchObject({status:403,body:{error:{code:'FEATURE_DISABLED'}}});
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[first.id]);
+  expect((await h.rpc('platform_notification_credentials',{p_tenant_id:first.id,p_feature:'membership'})).data)
+   .toMatchObject({member:{mode:'custom'}});
+  // First-ever closed-module save cannot seed the shop's shared login.
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','false') where id=$1",[other.id]);
+  const otherOpened=await h.call({action:'platform.root.merchant-workbench.open',business:other.slug,surface});
+  const otherExchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business:other.slug,surface,handoff:otherOpened.body.data.handoff});
+  const otherCall=(action,body={})=>h.call({business:other.slug,surface,action,workbenchSession:otherExchanged.body.data.session,...body});
+  const otherBefore=(await otherCall('platform.native-line.get')).body.data.tenant;
+  const firstParked=await otherCall('platform.line.save',{feature:'calendar',expectedVersion:otherBefore.version,
+   requestId:crypto.randomUUID(),line:{memberChannelId:'2010888888',calendarLiffId:'2010888888-futureCalendar'}});
+  expect(firstParked.status,JSON.stringify(firstParked.body)+' '+h.rpc.lastError?.message).toBe(200);
+  expect((await h.db.query('select line_config,features from platform_private.tenants where id=$1',[other.id])).rows[0])
+   .toMatchObject({line_config:{},features:{calendar:false}});
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('platform.native-line.get')).status).toBe(403);
  }finally{await h.db.close();}
@@ -2737,7 +4809,10 @@ test('native ticket limit and visibility settings preserve the three original ve
   await installRootSettingsFixture(h.db);
   const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164370_root_native_ticket_rules.sql']){
+    '20261205164240_root_native_admin_workspace.sql','20261205164250_root_native_admin_points.sql',
+    '20261205164370_root_native_ticket_rules.sql','20261205164504_root_preconfigure_points.sql',
+    '20261205164523_root_preconfigure_event_ticket_limit.sql','20261205164524_root_preconfigure_ticket_visibility.sql',
+    '20261205164525_root_preconfigure_pointcard_ticket_limit.sql']){
     await h.db.exec(read(file));
   }
   const first=await h.approve('U'+'2'.repeat(32),'native-ticket-controls');
@@ -2770,8 +4845,95 @@ test('native ticket limit and visibility settings preserve the three original ve
     .toEqual([{scope:'all'}]);
   expect((await h.db.query(`select actor from platform_private.audit_events where tenant_id=$1 and action='ROOT_MERCHANT_TICKET_RULE_UPDATED'`,[first.id])).rows)
     .toEqual(Array.from({length:3},()=>({actor:h.root})));
-  await h.db.query("update platform_private.tenants set features=features||'{\"events\":false}'::jsonb where id=$1",[first.id]);
-  expect((await call('admin.event-ticket.settings.get')).status).toBe(403);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{events}','false') where id=$1",[first.id]);
+  const liveLimit=async()=>(await h.db.query(`SELECT max_tickets_per_day,updated_at FROM ${schema}.event_ticket_settings WHERE id=1`)).rows[0];
+  const beforeClosed=await liveLimit();
+  const pending=await call('admin.event-ticket.settings.get');
+  expect(pending.status,JSON.stringify(pending.body)).toBe(200);
+  expect(pending.body.data).toMatchObject({maxTicketsPerDay:5,pendingActivation:true});
+  const oldForm={expectedUpdatedAt:pending.body.data.updatedAt,maxTicketsPerDay:8};
+  const staged=await call('admin.event-ticket.settings.save',oldForm);
+  expect(staged.status,JSON.stringify(staged.body)).toBe(200);
+  expect(staged.body.data).toMatchObject({maxTicketsPerDay:8,pendingActivation:true});
+  expect((await call('admin.event-ticket.settings.get')).body.data).toEqual(staged.body.data);
+  expect((await call('admin.event-ticket.settings.save',oldForm)).status).toBe(409);
+  expect(await liveLimit()).toEqual(beforeClosed);
+  await expect(h.db.transaction(async tx=>{
+   await tx.query(`UPDATE ${schema}.event_ticket_settings SET max_tickets_per_day=6,updated_at=clock_timestamp()+interval '1 second' WHERE id=1`);
+   await tx.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','true') WHERE id=$1",[first.id]);
+  })).rejects.toThrow('PLATFORM_CONFLICT');
+  expect(await liveLimit()).toEqual(beforeClosed);
+  await h.db.query(`UPDATE ${schema}.event_ticket_settings SET max_tickets_per_day=6,updated_at=clock_timestamp()+interval '1 second' WHERE id=1`);
+  const drift=await call('admin.event-ticket.settings.get');
+  expect(drift.body.data).toMatchObject({maxTicketsPerDay:8,pendingActivation:true,draftConflict:true});
+  const confirmed=await call('admin.event-ticket.settings.save',{expectedUpdatedAt:drift.body.data.updatedAt,maxTicketsPerDay:8});
+  expect(confirmed.body.data).toMatchObject({maxTicketsPerDay:8,pendingActivation:true,draftConflict:false});
+  expect(await liveLimit()).toMatchObject({max_tickets_per_day:6});
+  const events=async()=>(await h.db.query(`SELECT scope FROM ${schema}.realtime_events WHERE event_type='admin.event-ticket.settings.save'`)).rows;
+  expect((await events()).sort((a,b)=>a.scope.localeCompare(b.scope))).toEqual([{scope:'admin'},{scope:'event'}]);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','true') WHERE id=$1",[first.id]);
+  expect(await liveLimit()).toMatchObject({max_tickets_per_day:8});
+  expect(await events()).toHaveLength(4);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{events}','false'),'{points}','false') WHERE id=$1",[first.id]);
+  const readRules=async()=>(await h.db.query(`SELECT max_tickets_per_day,visibility_policy FROM ${schema}.event_ticket_settings WHERE id=1`)).rows[0];
+  const initialVisibility=await call('admin.ticket-visibility.get');
+  expect(initialVisibility.status,JSON.stringify(initialVisibility.body)).toBe(200);
+  expect(initialVisibility.body.data).toMatchObject({visibilityPolicy:'higher_preview',pendingActivation:true});
+  const pointRuleBase=(await call('admin.pointcard.settings.get')).body.data.updatedAt;
+  const pointRule=await call('admin.pointcard.settings.save',{maxTicketsPerRedemption:0,expectedUpdatedAt:pointRuleBase});
+  expect(pointRule.body.data).toMatchObject({maxTicketsPerRedemption:0,pendingActivation:true});
+  const currentCap=await call('admin.event-ticket.settings.get');
+  const cap=await call('admin.event-ticket.settings.save',{expectedUpdatedAt:currentCap.body.data.updatedAt,maxTicketsPerDay:9});
+  expect(cap.status,JSON.stringify(cap.body)).toBe(200);
+  const visibility=await call('admin.ticket-visibility.save',{expectedUpdatedAt:initialVisibility.body.data.updatedAt,visibilityPolicy:'eligible_only'});
+  expect(visibility.status,JSON.stringify(visibility.body)).toBe(200);
+  expect(visibility.body.data).toMatchObject({visibilityPolicy:'eligible_only',pendingActivation:true});
+  expect(await readRules()).toEqual({max_tickets_per_day:8,visibility_policy:'higher_preview'});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{points}','true') WHERE id=$1",[first.id]);
+  expect(await readRules()).toEqual({max_tickets_per_day:8,visibility_policy:'higher_preview'});
+  expect((await call('admin.pointcard.settings.get')).body.data).toMatchObject({maxTicketsPerRedemption:0});
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{events}','true') WHERE id=$1",[first.id]);
+  expect(await readRules()).toEqual({max_tickets_per_day:9,visibility_policy:'eligible_only'});
+  const toggle=async(feature,enabled)=>h.db.query('UPDATE platform_private.tenants SET features=jsonb_set(features,ARRAY[$2::text],to_jsonb($3::boolean)) WHERE id=$1',[first.id,feature,enabled]);
+  const savePolicy=(base,policy)=>call('admin.ticket-visibility.save',{expectedUpdatedAt:base,visibilityPolicy:policy});
+  await toggle('points',false);
+  await toggle('events',false);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const pendingVersion=(await call('admin.ticket-visibility.get')).body.data.updatedAt;
+  const parked=await savePolicy(pendingVersion,'higher_preview');
+  expect(parked.body.data).toMatchObject({pendingActivation:true,visibilityPolicy:'higher_preview'});
+  expect((await savePolicy(pendingVersion,'eligible_only')).status).toBe(409);
+  expect((await call('admin.ticket-visibility.get',{business:outsider.slug})).status).toBe(401);
+  const capBase=(await call('admin.event-ticket.settings.get')).body.data.updatedAt;
+  expect((await call('admin.event-ticket.settings.save',{expectedUpdatedAt:capBase,maxTicketsPerDay:10})).status).toBe(200);
+  await toggle('events',true);
+  expect(await readRules()).toEqual({max_tickets_per_day:10,visibility_policy:'eligible_only'});
+  expect((await call('admin.ticket-visibility.get')).body.data).toMatchObject({draftConflict:false,pendingActivation:true});
+  await h.db.query(`UPDATE ${schema}.event_ticket_settings SET updated_at=clock_timestamp()+interval '1 second' WHERE id=1`);
+  await expect(toggle('points',true)).rejects.toThrow('PLATFORM_CONFLICT');
+  const conflicted=(await call('admin.ticket-visibility.get')).body.data;
+  expect(conflicted).toMatchObject({draftConflict:true,visibilityPolicy:'higher_preview'});
+  expect((await savePolicy(conflicted.updatedAt,'higher_preview')).status).toBe(200);
+  await toggle('points',true);
+  expect(await readRules()).toEqual({max_tickets_per_day:10,visibility_policy:'higher_preview'});
+  await toggle('points',false);
+  await h.db.query("UPDATE platform_private.tenants SET entitlements=jsonb_set(entitlements,'{membershipTierEnabled}','false') WHERE id=$1",[first.id]);
+  expect((await call('admin.ticket-visibility.get')).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET entitlements=jsonb_set(entitlements,'{membershipTierEnabled}','true') WHERE id=$1",[first.id]);
+  const dormantBase=(await call('admin.ticket-visibility.get')).body.data.updatedAt;
+  expect((await savePolicy(dormantBase,'eligible_only')).status).toBe(200);
+  await h.db.query("UPDATE platform_private.tenants SET entitlements=jsonb_set(entitlements,'{membershipTierEnabled}','false') WHERE id=$1",[first.id]);
+  await toggle('points',true);
+  await h.db.query(`UPDATE ${schema}.event_ticket_settings SET updated_at=clock_timestamp()+interval '1 second' WHERE id=1`);
+  await h.db.query("UPDATE platform_private.tenants SET entitlements=jsonb_set(entitlements,'{membershipTierEnabled}','true') WHERE id=$1",[first.id]);
+  expect(await readRules()).toEqual({max_tickets_per_day:10,visibility_policy:'higher_preview'});
+  const resume=(await call('admin.ticket-visibility.get')).body.data;
+  expect(resume).toMatchObject({visibilityPolicy:'eligible_only',draftConflict:true});
+  expect(resume.pendingActivation).not.toBe(true);
+  expect((await savePolicy(resume.updatedAt,'eligible_only')).body.data).toMatchObject({visibilityPolicy:'eligible_only'});
+  expect(await readRules()).toEqual({max_tickets_per_day:10,visibility_policy:'eligible_only'});
+
  }finally{await h.db.close();}
 });
 
@@ -2781,9 +4943,10 @@ test('native member grant presets can be edited without enabling member or sendi
   await installRootSettingsFixture(h.db);
   const read=file=>fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8');
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164390_root_native_grant_presets.sql'])await h.db.exec(read(file));
+    '20261205164390_root_native_grant_presets.sql','20261205164503_root_preconfigure_grant_presets.sql'])await h.db.exec(read(file));
   const first=await h.approve('U'+'2'.repeat(32),'native-grant-preset-a');
   const other=await h.approve('U'+'2'.repeat(32),'native-grant-preset-b');
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
   for(const org of [first,other]){
    const schema='business_'+org.id.replaceAll('-','');
    await h.db.exec(`create table if not exists ${schema}.grant_message_presets (
@@ -2813,6 +4976,7 @@ test('native member grant presets can be edited without enabling member or sendi
   expect((await call('admin.grant-message-presets.save',archive)).body.data.messagePreset.status).toBe('archived');
   expect((await call('admin.members.list')).status).toBe(403);
   expect((await call('admin.points.grant',change)).status).toBe(403);
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[first.id])).rows[0].features.membership).toBe(false);
   expect((await h.db.query('select actor from platform_private.audit_events where tenant_id=$1 and action=$2',
     [first.id,'ROOT_MERCHANT_GRANT_MESSAGE_PRESET_SAVED'])).rows).toEqual([{actor:h.root},{actor:h.root}]);
  }finally{await h.db.close();}

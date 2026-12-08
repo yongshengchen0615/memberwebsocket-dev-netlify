@@ -248,19 +248,20 @@
         pending = null;
         dirty = false;
         mutationEpoch++;
-        snapshot = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource]);
+        snapshot = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource, result.pendingActivation]);
         data = result;
         render();
-        if (action === 'platform.frontdesk.rejection-settings.save') {
+        if (action === 'platform.frontdesk.rejection-settings.save' && result.pendingActivation!==true) {
           // Refresh the booking review dialog in this tab without polling.
           window.dispatchEvent(new CustomEvent('member-admin:frontdesk-rejection-settings-updated'));
         }
-        syncState.textContent = '最新版本已儲存並同步。';
-        status.textContent = action === 'platform.frontdesk.staff.delete' ? '櫃檯帳號已移除；如需重新使用，須重新申請並審核。' :
+        syncState.textContent = result.pendingActivation?'預存版本已儲存。':'最新版本已儲存並同步。';
+        status.textContent = action==='platform.frontdesk.settings.discard'?'已撤回預存的櫃檯 LINE 設定，原設定不變。':
+          result.pendingActivation?'已預存櫃檯設定，開通後才生效。':action === 'platform.frontdesk.staff.delete' ? '櫃檯帳號已移除；如需重新使用，須重新申請並審核。' :
           action === 'platform.frontdesk.staff.batch' ? '所有已修改的人員申請與權限已一次儲存。' :
            action === 'platform.frontdesk.rejection-settings.save' ? '拒絕預約與拒絕修改原因已一起儲存。' : '櫃檯設定與人員權限已儲存。';
         // Invalidate other open tabs; never send credentials or staff data.
-        channel?.postMessage({ business });
+        if(result.pendingActivation!==true)channel?.postMessage({ business });
       } catch (error) {
         if (!alive()) return;
         if (!error.uncertain) pending = null;
@@ -309,6 +310,11 @@
       const usingBorrowed = source?.mode === 'borrowed';
       const currentSource = usingBorrowed?'borrowed:'+(source.borrowedSourceTenantId || ''):usingDefault?'default':'custom';
       const hasRejectionSettings = Boolean(cfg.rejectionSettings && Array.isArray(cfg.rejectionSettings.reasons));
+      const pendingActivation=data.pendingActivation===true;
+      const canEditLine=!pendingActivation||data.canPreconfigureLine===true;
+      tabButtons.get('line').textContent=pendingActivation&&!canEditLine?'櫃檯共用設定':'LINE 設定';
+      for(const key of ['staff','confirmed','rejected'])tabButtons.get(key).hidden=pendingActivation;
+      if(pendingActivation&&['staff','confirmed','rejected'].includes(selectedTab))selectTab('line');
       tabButtons.get('rejectionSettings').hidden = !hasRejectionSettings;
       if (!hasRejectionSettings && selectedTab === 'rejectionSettings') selectTab('line');
       const hasSettings = Boolean(cfg.liffId && (cfg.messagingChannelId || ((usingDefault || usingBorrowed) && source.enabled)));
@@ -318,7 +324,9 @@
       overview.append(node('p', cfg.enabled === false ? '此商家的櫃檯服務目前已停用，請檢查下方通知設定。' :
         hasSettings ? 'LINE 設定已儲存，可在下方修改。更換登入或通知 Channel 將要求櫃檯人員重新完成相關驗證。' :
         '先完成 LINE 登入與官方帳號設定，再審核櫃檯人員的使用申請。'));
-      content.append(overview);
+      if(pendingActivation)content.append(node('p',canEditLine?'可預存櫃檯 LINE、抬頭、衝突時間與拒絕原因，開通後才套用。':
+        '可預存櫃檯抬頭、衝突時間與拒絕原因，開通後才套用。','business-line-summary'));
+      else content.append(overview);
       const form = node('form', '', 'frontdesk-config-form');
       const login = node('fieldset', '', 'frontdesk-setup-card');
       login.append(node('legend', '1. 櫃檯登入入口'));
@@ -345,7 +353,7 @@
       entry.append(liff.wrap, channel.wrap);
       login.append(entry);
       const endpoint = location.origin + '/frontdesk/?business=' + encodeURIComponent(business);
-      login.append(node('p', '櫃檯頁面網址（請貼到 LINE Developers 的 LIFF Endpoint URL 欄位）'));
+      if(!pendingActivation)login.append(node('p', '櫃檯頁面網址（請貼到 LINE Developers 的 LIFF Endpoint URL 欄位）'));
       const code = node('code', endpoint, 'frontdesk-endpoint');
       const copy = node('button', '複製 Endpoint URL', 'button button-outline');
       copy.type = 'button';
@@ -357,12 +365,12 @@
           status.textContent = '請手動複製上方的 Endpoint URL。';
         }
       };
-      login.append(code, copy);
+      if(!pendingActivation)login.append(code, copy);
       form.append(login);
 
       const notifications = node('fieldset', '', 'frontdesk-setup-card frontdesk-notification-card');
       notifications.append(node('legend', '2. 預約通知'));
-      const summary = node('p', usingBorrowed
+      const summary = node('p', pendingActivation?'驗證後只會預存通知設定，不會啟用入口或寄送通知。':usingBorrowed
         ? (source.enabled ? '使用 '+source.borrowedSourceName+' 提供的通知官方帳號：'+source.borrowedOaId
           : '原商家提供的共用通知已暫停。未選擇其他來源前，不會改用商家原先的通知。')
         : usingDefault
@@ -379,7 +387,8 @@
         const own=node('option','商家自訂');own.value='custom';
         const preset=node('option','總管理員預設（僅通知）');preset.value='default';
         preset.disabled=!source.defaultAvailable && !usingDefault;
-        sourceSelect.append(own,preset);
+        sourceSelect.append(own);
+        sourceSelect.append(preset);
         for(const share of source.offeredShares || []){
           const opt=node('option','商家共用：'+share.sourceName+'（'+share.oaId+'）');
           opt.value='borrowed:'+share.sourceTenantId;sourceSelect.append(opt);
@@ -393,7 +402,7 @@
         if (sourceSelect.disabled) notifications.append(node('p','此商家已被選為共用通知來源，不能選用共用通知。'));
         label.append(sourceSelect);notifications.append(label,
           node('small','這個選單只切換通知帳號，不共用登入或人員權限。商家自己的 LINE Login 與通知官方帳號須同屬一個 LINE Provider。'));
-        if (!source.defaultAvailable && !sourceSelect.disabled) {
+        if (!pendingActivation&&!source.defaultAvailable && !sourceSelect.disabled) {
           notifications.append(node('p','總管理員尚未啟用全站預設通知。若要使用總管理員指定的商家入口與通知，請由有此商家櫃檯設定權限的管理員在上方「總管理員指定的共用櫃檯」選用。'));
         }
       }
@@ -421,7 +430,7 @@
       sharingLabel.append(sharedNotificationOnly, node('span', '允許與其他商家共用此 LINE 官方帳號作為櫃檯通知出口'));
       notifications.append(sharingLabel);
       notifications.append(node('small', '共用模式只允許寄送通知，不接管其他商家的 Webhook；各商家仍須各自完成 Token 驗證、櫃檯人員申請及權限審核。櫃檯 LINE Login 與通知 Messaging API 必須屬於同一 Provider。'));
-      const saveButton = node('button', '驗證並儲存櫃檯設定', 'button button-outline frontdesk-primary');
+      const saveButton = node('button', pendingActivation?'驗證並預存櫃檯 LINE 設定':'驗證並儲存櫃檯設定', 'button button-outline frontdesk-primary');
       saveButton.type = 'submit';
       form.append(notifications, saveButton);
       function toggleFields() {
@@ -459,7 +468,7 @@
         const liffChanged = Boolean(cfg.liffId && cfg.liffId !== liff.input.value.trim());
         const messagingChanged = Boolean(cfg.messagingChannelId && cfg.messagingChannelId !== messaging.input.value.trim());
         const preset=Boolean(source && sourceSelect.value!=='custom');
-        if ((source && sourceSelect.value!==currentSource) || loginChanged || liffChanged || (!preset && messagingChanged)) {
+        if (!pendingActivation&&((source && sourceSelect.value!==currentSource) || loginChanged || liffChanged || (!preset && messagingChanged))) {
           const warning = source && sourceSelect.value!==currentSource
             ? '切換通知來源不會改變櫃檯人員權限。現有人員須加入新的通知官方帳號並完成驗證；舊通知不會被改寄。確定繼續？'
             : loginChanged
@@ -484,7 +493,36 @@
           channelAccessToken: preset ? '' : token.input.value.trim()
         }, saveButton);
       });
-      content.append(form);
+      if(canEditLine)content.append(form);
+      if(pendingActivation&&cfg.hasPendingLine===true){
+        const box=node('div','','frontdesk-form-actions');
+        const discard=node('button','撤回預存 LINE 設定','button button-outline');
+        const cancel=node('button','保留預存設定','button button-outline');
+        discard.type=cancel.type='button';
+        cancel.hidden=true;
+        const reset=()=>{
+          cancel.hidden=true;
+          discard.textContent='撤回預存 LINE 設定';
+          status.textContent='已保留原預存設定。';
+        };
+        cancel.addEventListener('click',reset);
+        discard.addEventListener('click',()=>{
+          if(busy)return;
+          if(pending){
+            if(pending.action==='platform.frontdesk.settings.discard')void save(pending.action,pending.body,discard);
+            return;
+          }
+          if(cancel.hidden){
+            cancel.hidden=false;
+            discard.textContent='確認撤回預存 LINE 設定';
+            status.textContent='只撤回預存的 LINE 設定，不更改現行通知、抬頭或其他設定。';
+            return;
+          }
+          void save('platform.frontdesk.settings.discard',{expectedVersion:data.version},discard);
+        });
+        box.append(discard,cancel);
+        content.append(box);
+      }
       if(source?.canShare===true || source?.outgoingShares?.length){
         const shareForm=node('form','','frontdesk-setup-card frontdesk-share-form');
         shareForm.append(node('h3','分享本商家的自訂櫃檯通知'),
@@ -1059,7 +1097,7 @@
         const result = await request('platform.frontdesk.get');
         if (!alive() || readMutationEpoch !== mutationEpoch ||
             (background && (busy || pending))) return;
-        const next = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource]);
+        const next = JSON.stringify([result.version, result.frontdesk, result.staff, result.notificationSource, result.pendingActivation]);
         const changed = force || next !== snapshot;
         if (changed) {
           const focusedEditor = details.contains(document.activeElement) &&
@@ -1072,7 +1110,7 @@
           snapshot = next;
           dirty = false;
           render();
-          status.textContent = '已同步最新櫃檯設定與人員申請。';
+          status.textContent = result.pendingActivation?'已載入預存櫃檯設定。':'已同步最新櫃檯設定與人員申請。';
         } else if (!background) {
           status.textContent = '櫃檯設定與伺服器一致。';
         }

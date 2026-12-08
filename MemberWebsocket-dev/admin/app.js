@@ -14,7 +14,7 @@
   const LEGACY_POINT_CARD_STYLE_MAP = Object.freeze({ forest: 'lagoon', midnight: 'skyline', ocean: 'denim', sunset: 'coral', lavender: 'violet', rose: 'berry', gold: 'citrus', platinum: 'cocoa', mint: 'lime', cherry: 'peach' });
   let technicianLeaveCalendarRequest = null;
   let primaryLeaveCalendarRequest = null;
-  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
+  const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], activityDrafts: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
   const els = {};
   const LOGIN_PROGRESS_TICK_MS = 650;
   const MEMBER_PRESENCE_POLL_MS = 15_000;
@@ -189,6 +189,11 @@
     els.eventTicketForm.addEventListener('submit', saveEventTicket);
     els.resetEventTicketButton.addEventListener('click', resetEventTicketForm);
     els.deleteEventTicketButton.addEventListener('click', deleteEventTicket);
+    document.getElementById('closedActivityList')?.addEventListener('click',event=>{
+      const button=event.target.closest('[data-closed-activity-id]');
+      if(!button||window.BusinessWorkspace?.closedActivityDefinitions?.()!==true)return;
+      loadCalendarItemForm(button.dataset.closedActivityId,false);openEditorModal('calendar',button);
+    });
     els.newCalendarItemButton.addEventListener('click', () => { resetCalendarItemForm(); openEditorModal('calendar'); });
     els.adminCalendarPreviousMonthButton.addEventListener('click', () => changeAdminCalendarMonth(-1));
     els.adminCalendarNextMonthButton.addEventListener('click', () => changeAdminCalendarMonth(1));
@@ -405,6 +410,11 @@
 
   function openEditorModal(key, opener) {
     const entry = state.editorModals[key]; if (!entry) return;
+    if(key==='calendar')entry.modal.dataset.activityDefinitionDraft=String(window.BusinessWorkspace?.closedActivityDefinitions?.()===true);
+    if(key==='eventTicket'){
+      entry.modal.dataset.eventDefinitionDraft=String(window.BusinessWorkspace?.closedEventDefinitions?.()===true);
+      entry.modal.dataset.calendarIntegrationDraft=String(window.BusinessWorkspace?.deferredOfferCalendar?.()===true);
+    }
     entry.opener = opener instanceof HTMLElement ? opener : document.activeElement;
     entry.modal.classList.remove('hidden');
     const refreshTicketMap = () => {
@@ -717,7 +727,10 @@
           const requestStartedAt = Date.now();
           const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.bootstrap', {});
           assertCompleteAdminBootstrap(result);
-          applyAdminBootstrap(result, requestStartedAt);
+          const deferredPoints=applyAdminBootstrap(result, requestStartedAt);
+          if(deferredPoints&&state.activePanel==='cards')await ensureAdminPanelData('cards');
+          if(window.BusinessWorkspace?.closedEventDefinitions?.()===true&&state.activePanel==='events')await ensureAdminPanelData('events');
+          if(window.BusinessWorkspace?.closedActivityDefinitions?.()===true&&state.activePanel==='calendar')await ensureAdminPanelData('calendar');
           if (!window.MemberAdminSession.isReady()) window.MemberAdminSession.establish(state.config, state.idToken);
           els.syncStatus.textContent = `已完整同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`;
           els.syncStatus.classList.remove('error');
@@ -753,6 +766,13 @@
     // Keep its original optimistic version so a conflicting save still fails.
     const openEditors = new Set(Object.entries(state.editorModals)
       .filter(([, entry]) => !entry.modal.classList.contains('hidden')).map(([key]) => key));
+    const deferredPoints=result.authorization==='platform-root'&&
+      result.configurableFeatures?.points===true&&result.features?.points!==true;
+    const deferredEventDefinitions=result.authorization==='platform-root'&&
+      result.configurableFeatures?.eventDefinitions===true&&result.features?.events!==true;
+    const deferredActivities=result.authorization==='platform-root'&&
+      result.configurableFeatures?.activityDefinitions===true&&result.features?.calendar!==true;
+    state.loadedPanels = { members: true, cards: !deferredPoints, events: !deferredEventDefinitions, calendar: !deferredActivities };
     if(result.features){state.config.grantedFeatures=result.features;window.BusinessWorkspace?.apply(result);}
     if(result.entitlements && Array.isArray(result.entitlements.membershipTiers)) state.entitlements=result.entitlements;
     syncMerchantTierFeature();
@@ -764,18 +784,23 @@
       applyMemberPage(result.memberPage, state.memberPage);
     }
     state.tierSettings = result.tierSettings;
+    state.tierSettingsPending = result.authorization === 'platform-root' && result.tierSettingsPending === true;
+    state.tierSettingsConflict = state.tierSettingsPending && result.tierSettingsConflict === true;
     state.stats = result.stats;
     state.messagePresets = Array.isArray(result.messagePresets) ? result.messagePresets : [];
     renderGrantMessagePresetOptions();
     renderMessagePresetList();
-    state.loadedPanels = { members: true, cards: true, events: true, calendar: true };
     state.summaryLoaded = Object.prototype.hasOwnProperty.call(state.stats, 'todayEntryCount');
     els.displayName.textContent = String(result.profile && result.profile.displayName || '管理員');
     els.roleLabel.textContent = String(result.role || 'Admin');
     renderAdminOverview();
-    applyAdminCards(result, false, openEditors);
-    applyAdminEventTickets(result, false, openEditors);
-    applyAdminCalendarItems(result, openEditors.has('calendar'));
+    if(!deferredPoints)applyAdminCards(result, false, openEditors);
+    if(!deferredEventDefinitions)applyAdminEventTickets(result, false, openEditors);
+    if(!deferredActivities){
+      if(state.activityDrafts.length){state.activityDrafts=[];renderClosedActivityDrafts();}
+      applyAdminCalendarItems(result, openEditors.has('calendar'));
+    }
+    return deferredPoints;
   }
 
   function renderAdminOverview() {
@@ -802,9 +827,24 @@
     if (!action) return;
     const payload = panel === 'cards' ? { includeTickets: true } : {};
     const load = window.MemberSystem.request(state.config, 'admin', state.idToken, action, payload).then((result) => {
-      if (panel === 'cards') applyAdminCards(result);
-      if (panel === 'events') applyAdminEventTickets(result);
-      if (panel === 'calendar') applyAdminCalendarItems(result);
+      if (panel === 'cards') {
+        const openEditors=new Set(['card','ticket'].filter(key=>state.editorModals[key]&&!state.editorModals[key].modal.classList.contains('hidden')));
+        applyAdminCards(result, true, openEditors);
+      }
+      if (panel === 'events') {
+        if ((result.pendingActivation===true)!==(window.BusinessWorkspace?.closedEventDefinitions?.()===true)) return;
+        const openEditors=new Set(state.editorModals.eventTicket?.modal.classList.contains('hidden')===false?['eventTicket']:[]);
+        applyAdminEventTickets(result,true,openEditors);
+      }
+      if (panel === 'calendar') {
+        const closed=window.BusinessWorkspace?.closedActivityDefinitions?.()===true;
+        if ((result.pendingActivation===true)!==closed) return;
+        if(closed){
+          if(Array.isArray(result.bookingServices))state.bookingServices=normalizeBookingServices(result.bookingServices);
+          state.activityDrafts=Array.isArray(result.calendarItems)?result.calendarItems:[];
+          renderClosedActivityDrafts();
+        }else applyAdminCalendarItems(result);
+      }
       state.loadedPanels[panel] = true;
     }).finally(() => { if (state.panelLoads[panel] === load) delete state.panelLoads[panel]; });
     state.panelLoads[panel] = load;
@@ -879,6 +919,20 @@
     }
   }
 
+  function renderClosedActivityDrafts(){
+    const list=document.getElementById('closedActivityList');
+    if(!list)return;
+    list.replaceChildren(...state.activityDrafts.map(item=>{
+      const button=document.createElement('button');button.type='button';button.className='card-list-item';
+      button.dataset.closedActivityId=item.calendarItemId;
+      const title=document.createElement('strong');title.textContent=item.title;
+      const dates=document.createElement('small');dates.textContent=formatAdminDateCompact(item.startsOn)
+        +(item.endsOn?' 至 '+formatAdminDateCompact(item.endsOn):'')+(item.hasPendingDefinition?' · 已預存':' · 既有設定');
+      button.append(title,dates);return button;
+    }));
+    document.getElementById('closedActivityEmpty').hidden=state.activityDrafts.length>0;
+  }
+
   function applyAdminCalendarItems(result, preserveEditor = false) {
     if (Array.isArray(result.bookingServices)) state.bookingServices = normalizeBookingServices(result.bookingServices);
     state.calendarItems = Array.isArray(result.calendarItems) ? result.calendarItems : [];
@@ -951,6 +1005,14 @@
     }
   }
   function renderTierSettings() {
+    const status = document.getElementById('tierPreconfigurationStatus');
+    if (status) {
+      status.hidden = !state.tierSettingsPending;
+      const message = state.tierSettingsConflict
+        ? '現行設定已有更新。請依畫面中的最新內容重新設定並儲存，才可套用預存版本。'
+        : '會員卡尚未開通。此處先儲存設定，開通前不改變會員、預約或優惠的現行權益。';
+      if (status.textContent !== message) status.textContent = message;
+    }
     const inputsByKey = { general: els.tierGeneralMinutes, silver: els.tierSilverMinutes, gold: els.tierGoldMinutes, platinum: els.tierPlatinumMinutes };
     const stylesByKey = { general: els.tierGeneralStyle, silver: els.tierSilverStyle, gold: els.tierGoldStyle, platinum: els.tierPlatinumStyle };
     state.tierSettings.forEach((setting) => {
@@ -999,8 +1061,15 @@
     if (tierSettings.some((t) => t.minOnlineBookingDays !== null && (!Number.isInteger(t.minOnlineBookingDays) || t.minOnlineBookingDays < 0 || t.minOnlineBookingDays > 365))) return showMessage(els.tierSettingsFormMessage, '最少提前預約天數必須留空或填入 0–365 的整數。');
     setSaving(els.saveTierSettingsButton, true, '正在儲存會員等級門檻…');
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-tiers.save', { tierSettings });
+      const payload = state.tierSettingsPending ? { tierSettings, draftOnly: true } : { tierSettings };
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member-tiers.save', payload);
       state.tierSettings = Array.isArray(result.tierSettings) ? result.tierSettings : state.tierSettings;
+      if (result.tierSettingsPending === true) {
+        state.tierSettingsConflict = result.tierSettingsConflict === true;
+        renderTierSettings();
+        showMessage(els.tierSettingsFormMessage, '已預存會員等級、卡面與階級特權，會員卡開通後才會套用。', true);
+        return;
+      }
       renderTierSettings();
       if (await refreshAfterSuccessfulWrite('會員等級與卡面樣式已儲存', els.tierSettingsFormMessage)) showMessage(els.tierSettingsFormMessage, '會員等級、卡面樣式、階級特權與公開設定已儲存。', true);
     } catch (error) { handleActionError(error, els.tierSettingsFormMessage); } finally { setSaving(els.saveTierSettingsButton, false); }
@@ -2020,7 +2089,7 @@
 
   function loadCardForm(cardId) {
     const card = state.cards.find((item) => item.cardId === cardId); if (!card) return;
-    state.selectedCardId = cardId; els.cardId.value = String(card.cardId); els.cardExpectedUpdatedAt.value = String(card.updatedAt || ''); els.cardTitle.value = String(card.title || ''); els.cardUsageMethod.value = String(card.usageMethod || ''); els.cardUsageInstructions.value = String(card.usageInstructions || ''); els.cardBenefitDescription.value = String(card.benefitDescription || ''); els.cardStatus.value = String(card.status || 'draft'); els.cardStyle.value = safePointCardStyle(card.styleKey); updatePointCardStylePreview(); els.cardExpiryMode.value = String(card.expiryMode || 'unlimited'); els.cardExpiresOn.value = String(card.expiresOn || ''); updateCardExpiryUI(); els.cardAccent.value = safeAccent(card.accent); updateAccentValue(); renderRewardRows(card.rewards && card.rewards.length ? card.rewards : [defaultReward(5)]); els.editorKicker.textContent = 'Edit points card'; els.editorTitle.textContent = String(card.title || '編輯集點卡'); updateEditorStatus(els.editorStatus, card.status); els.archiveCardButton.disabled = card.status === 'archived'; els.archiveCardButton.textContent = card.status === 'archived' ? '已封存集點卡' : '封存集點卡'; els.deleteCardButton.disabled = false; hideMessage(els.cardFormMessage); renderCardList();
+    state.selectedCardId = cardId; els.cardId.value = String(card.cardId); els.cardExpectedUpdatedAt.value = String(card.updatedAt || ''); els.cardTitle.value = String(card.title || ''); els.cardUsageMethod.value = String(card.usageMethod || ''); els.cardUsageInstructions.value = String(card.usageInstructions || ''); els.cardBenefitDescription.value = String(card.benefitDescription || ''); els.cardStatus.value = String(card.status || 'draft'); els.cardStyle.value = safePointCardStyle(card.styleKey); updatePointCardStylePreview(); els.cardExpiryMode.value = String(card.expiryMode || 'unlimited'); els.cardExpiresOn.value = String(card.expiresOn || ''); updateCardExpiryUI(); els.cardAccent.value = safeAccent(card.accent); updateAccentValue(); renderRewardRows(card.rewards && card.rewards.length ? card.rewards : [defaultReward(5)]); els.editorKicker.textContent = 'Edit points card'; els.editorTitle.textContent = String(card.title || '編輯集點卡'); updateEditorStatus(els.editorStatus, card.status); els.archiveCardButton.disabled = card.status === 'archived'; els.archiveCardButton.textContent = card.status === 'archived' ? '已封存集點卡' : '封存集點卡'; els.deleteCardButton.disabled = deletingParkedPointSettings(); hideMessage(els.cardFormMessage); renderCardList();
   }
 
   function resetCardForm() {
@@ -2088,11 +2157,19 @@
         const fixed=kind==='event'&&document.getElementById('eventTicketType').value==='fixed'?window.FixedTicketAdmin?.selected():null;
         const sourceId=fixed?.fixedTicketId||document.getElementById(idField).value;
         const copyKind=fixed?'fixed':kind;
+        const draftOnly=kind==='event'&&state.editorModals.eventTicket?.modal.dataset.eventDefinitionDraft==='true';
         const source=fixed||(kind==='card'?state.cards:kind==='ticket'?state.tickets:state.eventTickets).find(x=>(x.cardId||x.ticketTemplateId||x.eventTicketId)===sourceId);
         if(!source || requireRefreshBeforeWrite(els[messageId])) {showMessage(els[messageId],'請先選擇已儲存的設定。');return;}
+        const sourceVersion=source.updatedAt;
+        if(kind==='event'&&((draftOnly&&(!sourceVersion||!window.BusinessWorkspace?.closedEventDefinitions?.()))
+          ||(!draftOnly&&window.BusinessWorkspace?.allows('events')===false))){
+          showMessage(els[messageId],'來源設定或功能狀態已變更，請重新開啟票券設定。');return;
+        }
         let modal=document.getElementById('settingsCopyModal');
         if(!modal){modal=document.createElement('div');modal.id='settingsCopyModal';modal.className='modal';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby','settingsCopyTitle');modal.innerHTML='<section class="modal-card"><h2 id="settingsCopyTitle">複製設定為草稿</h2><p>複製已儲存的設定。請在複本確認規則與效期後再啟用。</p><label>複本名稱<input id="settingsCopyName" maxlength="100" required></label><p id="settingsCopyPreview"></p><p>會員點數、持有票券、使用紀錄及預約綁定不會複製。此操作不發券、不發 LINE 通知。</p><p id="settingsCopyStatus" role="status" aria-live="polite"></p><div class="form-actions"><button id="settingsCopyCancel" type="button" class="button button-refresh">取消</button><button id="settingsCopyConfirm" type="button" class="button button-dark">建立草稿複本</button></div></section>';document.body.append(modal);}
         modal.dataset.businessRequires=kind==='event'?'events':'points';
+        modal.dataset.offerCopyDraft=String(draftOnly);
+        if(kind==='event'){modal.inert=false;modal.dataset.businessAllowed='true';}
         modal.classList.remove('hidden');const input=modal.querySelector('#settingsCopyName');input.disabled=false;input.value=(source.title+'（複本）').slice(0,100);
         modal.querySelector('#settingsCopyPreview').textContent=`來源：${source.title} · 效期：${source.expiresOn||[source.startsOn,source.endsOn].filter(Boolean).join('～')||'不限'}${source.quota!==undefined?' · 限量：'+(source.quota||'不限'):''}${source.rewards?' · '+source.rewards.length+' 個集點節點':''}${source.allowedTierKeys?' · 階級：'+source.allowedTierKeys.map(key=>({general:'一般',silver:'銀級',gold:'金級',platinum:'白金'})[key]||key).join('、'):''}。名稱可在此修改，其餘設定建立後在原編輯器調整。`;
         const status=modal.querySelector('#settingsCopyStatus');status.textContent='';const confirm=modal.querySelector('#settingsCopyConfirm');const cancel=modal.querySelector('#settingsCopyCancel');confirm.disabled=false;cancel.disabled=false;
@@ -2105,10 +2182,14 @@
           if(!operation || operation.title!==title)operation={title,requestId:'COPY-'+crypto.randomUUID()};
           busy=true;confirm.disabled=true;cancel.disabled=true;input.disabled=true;status.textContent='正在建立草稿…';
           try {
-            const result=await window.MemberSystem.request(state.config,'admin',state.idToken,'admin.settings.copy',{kind:copyKind,sourceId,...operation});
+            const result=await window.MemberSystem.request(state.config,'admin',state.idToken,'admin.settings.copy',{
+              kind:copyKind,sourceId,...operation,...(draftOnly?{draftOnly:true,expectedUpdatedAt:sourceVersion}:{})
+            });
             const panel=kind==='event'?'events':'cards';state.loadedPanels[panel]=false;await ensureAdminPanelData(panel);
             if(kind==='card')loadCardForm(result.publicId);else if(kind==='ticket')loadTicketForm(result.publicId);else if(fixed)await window.FixedTicketAdmin.loadCopy(result.publicId);else loadEventTicketForm(result.publicId);
-            busy=false;close();showMessage(els[messageId],'草稿複本已建立。請確認名稱、效期、數量、會員階級與規則後再啟用。',true);
+            busy=false;close();showMessage(els[messageId],result.pendingActivation===true
+              ?'已預存票券複本，開通前不會對會員顯示或發放。'
+              :'草稿複本已建立。請確認名稱、效期、數量、會員階級與規則後再啟用。',true);
           } catch(error){status.textContent=error.message||'無法確認結果，請重試同一操作。';}
           finally{busy=false;confirm.disabled=false;cancel.disabled=false;input.disabled=false;}
         };
@@ -2126,7 +2207,8 @@
     try {
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.pointcards.save', { card: { cardId: els.cardId.value, title: String(els.cardTitle.value || '').trim(), usageMethod, usageInstructions, benefitDescription, rewardTitle: '', rewards, status: els.cardStatus.value, styleKey: safePointCardStyle(els.cardStyle.value), pointCardStyleKey: safePointCardStyle(els.cardStyle.value), expiryMode, expiresOn, accent: safeAccent(els.cardAccent.value) }, expectedUpdatedAt: els.cardExpectedUpdatedAt.value });
       if (result.card) { state.cards = replaceById(state.cards, result.card, 'cardId'); loadCardForm(result.card.cardId); }
-      if (await refreshAfterSuccessfulWrite('集點卡已儲存', els.cardFormMessage)) showMessage(els.cardFormMessage, '已儲存，會員端下次更新時會看到最新設定。', true);
+      if (await refreshAfterSuccessfulWrite('集點卡已儲存', els.cardFormMessage)) showMessage(els.cardFormMessage, window.BusinessWorkspace?.allows('points')===false
+        ?'設定已儲存。集點卡尚未開通，會員端不會顯示。':'已儲存，會員端下次更新時會看到最新設定。', true);
     } catch (error) { handleActionError(error, els.cardFormMessage); } finally { setSaving(els.saveCardButton, false); }
   }
 
@@ -2149,7 +2231,7 @@
     if (requireRefreshBeforeWrite(els.cardFormMessage)) return;
     const cardId = String(els.cardId.value || '').trim();
     const cardTitle = String(els.cardTitle.value || '這張集點卡').trim();
-    if (!cardId || els.deleteCardButton.disabled) return;
+    if (!cardId || els.deleteCardButton.disabled || deletingParkedPointSettings()) return;
     const root = Boolean(window.NativeAdminWorkbench);
     const warning = root
       ? `只有沒有會員使用紀錄的集點卡可永久刪除。此操作會刪除「${cardTitle}」與兌換節點，無法復原。要繼續嗎？`
@@ -2338,7 +2420,7 @@
     updateServiceGroupMode(select, els.eventTicketRequiredServiceIds, editor);
   }
 
-  function loadTicketForm(ticketTemplateId) { const ticket = state.tickets.find((item) => item.ticketTemplateId === ticketTemplateId); if (!ticket) return; state.selectedTicketId = ticketTemplateId; els.ticketTemplateId.value = String(ticket.ticketTemplateId); els.ticketExpectedUpdatedAt.value = String(ticket.updatedAt || ''); els.ticketTitle.value = String(ticket.title || ''); els.ticketType.value = ticket.ticketType === 'lottery' ? 'lottery' : 'coupon'; els.ticketDescription.value = String(ticket.description || ''); els.ticketUsageMethod.value = String(ticket.usageMethod || ''); els.ticketUsageInstructions.value = String(ticket.usageInstructions || ''); els.ticketStatus.value = String(ticket.status || 'draft'); document.getElementById('ticketRequiresLocation').checked = Boolean(ticket.requiresLocation); window.TicketLocationEditors.template.set(Array.isArray(ticket.redemptionLocations) ? ticket.redemptionLocations : []); renderTicketPrizeRows(ticket.prizes && ticket.prizes.length ? ticket.prizes : [defaultPrize()]); updateTicketTypeUI(); els.ticketEditorKicker.textContent = 'Edit ticket'; els.ticketEditorTitle.textContent = String(ticket.title || '編輯票券'); updateEditorStatus(els.ticketEditorStatus, ticket.status); els.deleteTicketButton.disabled = state.writeConfirmationRequired; els.deleteTicketButton.classList.remove('hidden'); hideMessage(els.ticketFormMessage); renderTicketList(); }
+  function loadTicketForm(ticketTemplateId) { const ticket = state.tickets.find((item) => item.ticketTemplateId === ticketTemplateId); if (!ticket) return; state.selectedTicketId = ticketTemplateId; els.ticketTemplateId.value = String(ticket.ticketTemplateId); els.ticketExpectedUpdatedAt.value = String(ticket.updatedAt || ''); els.ticketTitle.value = String(ticket.title || ''); els.ticketType.value = ticket.ticketType === 'lottery' ? 'lottery' : 'coupon'; els.ticketDescription.value = String(ticket.description || ''); els.ticketUsageMethod.value = String(ticket.usageMethod || ''); els.ticketUsageInstructions.value = String(ticket.usageInstructions || ''); els.ticketStatus.value = String(ticket.status || 'draft'); document.getElementById('ticketRequiresLocation').checked = Boolean(ticket.requiresLocation); window.TicketLocationEditors.template.set(Array.isArray(ticket.redemptionLocations) ? ticket.redemptionLocations : []); renderTicketPrizeRows(ticket.prizes && ticket.prizes.length ? ticket.prizes : [defaultPrize()]); updateTicketTypeUI(); els.ticketEditorKicker.textContent = 'Edit ticket'; els.ticketEditorTitle.textContent = String(ticket.title || '編輯票券'); updateEditorStatus(els.ticketEditorStatus, ticket.status); els.deleteTicketButton.disabled = state.writeConfirmationRequired||deletingParkedPointSettings(); els.deleteTicketButton.classList.remove('hidden'); hideMessage(els.ticketFormMessage); renderTicketList(); }
   function resetTicketForm() { state.selectedTicketId = ''; els.ticketForm.reset(); els.ticketTemplateId.value = ''; els.ticketExpectedUpdatedAt.value = ''; els.ticketType.value = 'coupon'; els.ticketStatus.value = ''; document.getElementById('ticketRequiresLocation').checked = false; window.TicketLocationEditors.template.set([]); renderTicketPrizeRows([defaultPrize()]); updateTicketTypeUI(); els.ticketEditorKicker.textContent = 'Create ticket'; els.ticketEditorTitle.textContent = '新增票券'; updateEditorStatus(els.ticketEditorStatus, ''); els.deleteTicketButton.disabled = true; els.deleteTicketButton.classList.add('hidden'); hideMessage(els.ticketFormMessage); renderTicketList(); }
   function defaultPrize(rate) { return { prizeTitle: '', prizeDescription: '', winRate: rate === undefined ? 100 : rate }; }
   function updateTicketTypeUI() { const lottery = els.ticketType.value === 'lottery'; els.ticketPrizeEditor.classList.toggle('hidden', !lottery); if (lottery && !els.ticketPrizeRows.children.length) renderTicketPrizeRows([defaultPrize()]); }
@@ -2387,7 +2469,7 @@
     if (requireRefreshBeforeWrite(els.ticketFormMessage)) return;
     const ticketTemplateId = String(els.ticketTemplateId.value || '').trim();
     const title = String(els.ticketTitle.value || '這張票券').trim();
-    if (!ticketTemplateId || els.deleteTicketButton.disabled) return;
+    if (!ticketTemplateId || els.deleteTicketButton.disabled || deletingParkedPointSettings()) return;
     if (!window.confirm(`確定刪除「${title}」？仍被集點卡兌換節點使用的票券必須先解除引用才能刪除；已發放的會員票券與核銷歷史會保留。`)) return;
     const originalText = els.deleteTicketButton.textContent;
     els.deleteTicketButton.disabled = true;
@@ -2441,6 +2523,7 @@
         state.entitlements?.membershipTierEnabled !== false,
         ticket.ticketType || '',
         ticket.status || '',
+        ticket.pendingActivation === true, ticket.hasPendingDefinition === true,
         safeAccent(ticket.accent),
         selected,
       ]);
@@ -2467,7 +2550,7 @@
         const allowedTiers = Array.isArray(ticket.allowedTierLabels) && ticket.allowedTierLabels.length ? ticket.allowedTierLabels.join('、') : '全部等級';
         const meta = document.createElement('small');
         const tierSummary = state.entitlements?.membershipTierEnabled === false ? '' : `${allowedTiers} · `;
-        meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : ticket.ticketType === 'referral' ? '好友邀請' : ticket.ticketType === 'membership_join' ? '加入會員' : '優惠券'} · ${tierSummary}${dates} · ${limit} · ${statusLabel(ticket.status)}`;
+        meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : ticket.ticketType === 'referral' ? '好友邀請' : ticket.ticketType === 'membership_join' ? '加入會員' : '優惠券'} · ${tierSummary}${dates} · ${ticket.pendingActivation===true?(ticket.hasPendingDefinition===true?'已預存，尚未對客開放':'既有設定，功能尚未開通'):limit+' · '+statusLabel(ticket.status)}`;
         next.append(title, meta);
         if (button) button.remove();
         button = next;
@@ -2524,6 +2607,8 @@
     const ticket = state.eventTickets.find((item) => item.eventTicketId === eventTicketId); if (!ticket) return;
     state.selectedEventTicketId = eventTicketId;
     els.eventTicketId.value = String(ticket.eventTicketId);
+    els.eventTicketForm.dataset.pendingCalendarEnabled=String(ticket.pendingCalendarEnabled===true);
+    if(ticket.pendingActivation===true||typeof ticket.pendingCalendarEnabled==='boolean')els.eventTicketForm.dispatchEvent(new Event('closed-event-ticket-loaded'));
     els.eventTicketExpectedUpdatedAt.value = String(ticket.updatedAt || '');
     els.eventTicketTitle.value = String(ticket.title || '');
     els.eventTicketType.value = ['coupon', 'lottery', 'referral', 'membership_join'].includes(ticket.ticketType) ? ticket.ticketType : 'coupon';
@@ -2548,13 +2633,18 @@
     window.CouponLocationEditor.set(ticket.redemptionLocations?.length ? ticket.redemptionLocations : ticket.requiresLocation ? [{ name: '原核銷地點', latitude: ticket.redemptionLatitude, longitude: ticket.redemptionLongitude, radiusMeters: ticket.redemptionRadiusMeters || 100 }] : []);
     els.eventTicketAccent.value = safeAccent(ticket.accent || '#df6b4d');
     setEventTicketAllowedTiers(ticket.allowedTierKeys);
-    els.deleteEventTicketButton.disabled = false; els.deleteEventTicketButton.classList.remove('hidden'); els.deleteEventTicketButton.textContent = '刪除目前票券';
+    const canDelete=ticket.pendingActivation!==true||ticket.hasPendingDefinition===true;
+    els.deleteEventTicketButton.disabled=!canDelete;
+    els.deleteEventTicketButton.classList.toggle('hidden',!canDelete);
+    els.deleteEventTicketButton.textContent=ticket.pendingActivation===true?
+      (ticket.existingDefinition===true?'撤回預存修改':'捨棄預存票券'):'刪除目前票券';
     renderEventTicketPrizeRows(ticket.prizes && ticket.prizes.length ? ticket.prizes : [defaultPrize()]);
     updateEventTicketTypeUI(); updateEventTicketAccentValue(); updateEventTicketValidityUI();
     els.eventTicketEditorKicker.textContent = 'Edit event ticket'; els.eventTicketEditorTitle.textContent = String(ticket.title || '編輯活動票券'); updateEditorStatus(els.eventTicketEditorStatus, ticket.status); hideMessage(els.eventTicketFormMessage); if (renderList) renderEventTicketList();
   }
 
   function resetEventTicketForm(renderList = true) {
+    delete els.eventTicketForm.dataset.pendingCalendarEnabled;
     state.selectedEventTicketId = ''; els.eventTicketForm.reset(); els.eventTicketId.value = ''; els.eventTicketExpectedUpdatedAt.value = ''; els.eventTicketType.value = 'coupon'; els.eventTicketStatus.value = ''; document.getElementById('eventTicketVisibilityPolicy').value = 'eligible_only'; els.eventTicketRequiredServiceMatchMode.value = 'any'; els.eventTicketMinBookingAmountMode.value = 'none'; els.eventTicketMinBookingAmount.value = '0'; setBookingPartyRuleInputs(els.eventTicketBookingPartyMode,els.eventTicketBookingPartySize,{}); renderRequiredServiceOptions(els.eventTicketMinBookingServiceIds, []); updateEventTicketAmountModeUI(); renderRequiredServiceOptions(els.eventTicketRequiredServiceIds, []); setEventTicketServiceGroups([]); els.eventTicketStartsOn.value = ''; els.eventTicketEndsOn.value = ''; els.eventTicketValidityMode.value = 'fixed'; els.eventTicketValidityDays.value = '30'; els.eventTicketQuota.value = '0'; els.eventTicketRequiresLocation.checked = false; window.CouponLocationEditor.set([]); els.eventTicketAccent.value = '#df6b4d'; setEventTicketAllowedTiers(EVENT_TICKET_TIER_KEYS); els.deleteEventTicketButton.disabled = true; els.deleteEventTicketButton.classList.add('hidden'); els.deleteEventTicketButton.textContent = '刪除目前票券'; renderEventTicketPrizeRows([defaultPrize()]); updateEventTicketTypeUI(); updateEventTicketAccentValue(); updateEventTicketValidityUI(); els.eventTicketEditorKicker.textContent = 'Create event ticket'; els.eventTicketEditorTitle.textContent = '新增活動票券'; updateEditorStatus(els.eventTicketEditorStatus, ''); hideMessage(els.eventTicketFormMessage); if (renderList) renderEventTicketList();
   }
 
@@ -2647,16 +2737,19 @@
     const ticket = { eventTicketId: els.eventTicketId.value, title: String(els.eventTicketTitle.value || '').trim(), ticketType: els.eventTicketType.value, description: String(els.eventTicketDescription.value || '').trim(), usageMethod: String(els.eventTicketUsageMethod.value || '').trim(), usageInstructions: String(els.eventTicketUsageInstructions.value || '').trim(), status: els.eventTicketStatus.value, startsOn: String(els.eventTicketStartsOn.value || '').trim(), endsOn: els.eventTicketValidityMode.value === 'relative' ? '' : String(els.eventTicketEndsOn.value || '').trim(), validityMode: els.eventTicketValidityMode.value, validityDays: els.eventTicketValidityMode.value === 'fixed' ? null : Number(els.eventTicketValidityDays.value), quota: Number(els.eventTicketQuota.value), requiresLocation: els.eventTicketRequiresLocation.checked, redemptionLocations: window.CouponLocationEditor.get(), allowedTierKeys: collectEventTicketAllowedTiers(), visibilityPolicy: document.getElementById('eventTicketVisibilityPolicy').value, requiredServiceIds: collectRequiredServiceIds(els.eventTicketRequiredServiceIds), requiredServiceMatchMode: els.eventTicketRequiredServiceMatchMode.value, requiredServiceGroups: collectRequiredServiceGroups(document.getElementById('eventTicketRequiredServiceGroups')), minBookingAmountMode: els.eventTicketMinBookingAmountMode.value, minBookingAmount: els.eventTicketMinBookingAmountMode.value === 'none' ? 0 : Number(els.eventTicketMinBookingAmount.value), minBookingServiceIds: els.eventTicketMinBookingAmountMode.value === 'selected_services' ? collectRequiredServiceIds(els.eventTicketMinBookingServiceIds) : [], ...readBookingPartyRule(els.eventTicketBookingPartyMode,els.eventTicketBookingPartySize), accent: 'tier:lowest', prizes: els.eventTicketType.value === 'lottery' ? collectEventTicketPrizes() : [] };
     const validationMessage = ticket.requiredServiceMatchMode === 'groups' && (!ticket.requiredServiceGroups.length || ticket.requiredServiceGroups.some(group => !group.length)) ? '請為每個預約組合至少勾選一個項目。' : (validateBookingPartyRule(ticket.minBookingPartySize,ticket.maxBookingPartySize) || validateEventTicketAmountRule(ticket) || validateEventTicket(ticket)); if (validationMessage) return showMessage(els.eventTicketFormMessage, validationMessage);
     // Publishing general offers is an irreversible bulk grant, not merely a visibility toggle.
+    const draftOnly=state.editorModals.eventTicket?.modal.dataset.eventDefinitionDraft==='true';
     const prior = state.eventTickets.find((row) => row.eventTicketId === ticket.eventTicketId);
     const issuingNow = ticket.status === 'active' && ['coupon', 'lottery'].includes(ticket.ticketType)
       && (!prior || prior.status !== 'active');
     if (issuingNow) {
       const limitLabel = ticket.quota > 0 ? `最多使用 ${ticket.quota} 次` : '使用不限量';
-      if (!window.confirm(`啟用「${ticket.title}」將立即發放給所有符合資格的會員，發放張數不設上限；${limitLabel}，只有成功使用／核銷才計入上限。發放後不會因封存自動收回，確定啟用並發放嗎？`)) return;
+      if(draftOnly) {
+        if(!window.confirm(`預存啟用「${ticket.title}」。活動票券功能開通後，才會依原規則發放給符合資格的會員。`))return;
+      } else if (!window.confirm(`啟用「${ticket.title}」將立即發放給所有符合資格的會員，發放張數不設上限；${limitLabel}，只有成功使用／核銷才計入上限。發放後不會因封存自動收回，確定啟用並發放嗎？`)) return;
     }
     setSaving(els.saveEventTicketButton, true, '正在儲存活動票券…');
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.event-tickets.save', { eventTicket: ticket, expectedUpdatedAt: els.eventTicketExpectedUpdatedAt.value });
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.event-tickets.save', { eventTicket: ticket, expectedUpdatedAt: els.eventTicketExpectedUpdatedAt.value, ...(draftOnly?{draftOnly:true}:{}) });
       // Older deployed APIs silently normalize "groups" to "any". Reject that
       // response before loading it into the editor and erasing the user's draft.
       if (ticket.requiredServiceMatchMode === 'groups' && (!result.eventTicket ||
@@ -2676,6 +2769,10 @@
         throw new Error('後端未保留活動票券使用期限設定，請確認 API 與資料庫已升級。');
       }
       if (result.eventTicket) { state.eventTickets = replaceById(state.eventTickets, result.eventTicket, 'eventTicketId'); loadEventTicketForm(result.eventTicket.eventTicketId); }
+      if(result.pendingActivation===true){
+        showMessage(els.eventTicketFormMessage,'已預存活動票券，開通前不會對會員開放。',true);
+        return;
+      }
       if (await refreshAfterSuccessfulWrite('活動票券已儲存', els.eventTicketFormMessage)) showMessage(els.eventTicketFormMessage, ticket.ticketType === 'referral' ? '好友邀請票券已儲存；每成功邀請一位尚未綁定邀請關係的會員，系統會自動發 1 張給邀請者。' : ticket.ticketType === 'membership_join' ? '加入會員票券已儲存；新會員完成加入後由系統自動發放。' : ticket.status === 'active' ? '活動票券已啟用；符合資格的會員已直接取得發放名額，不需要另行領取。' : '活動票券已儲存；草稿或封存狀態不會新增發放。', true);
     } catch (error) { handleActionError(error, els.eventTicketFormMessage); } finally { setSaving(els.saveEventTicketButton, false); }
   }
@@ -2683,19 +2780,31 @@
     if (requireRefreshBeforeWrite(els.eventTicketFormMessage)) return;
     const eventTicketId = String(els.eventTicketId.value || '').trim(); const title = String(els.eventTicketTitle.value || '這張活動票券').trim();
     if (!eventTicketId || els.deleteEventTicketButton.disabled) return;
-    if (!window.confirm(`刪除「${title}」後，會員端將無法再使用；已發放的票券快照與稽核紀錄會保留。確定要刪除嗎？`)) return;
+    const draftOnly=state.editorModals.eventTicket?.modal.dataset.eventDefinitionDraft==='true';
+    if (!window.confirm(draftOnly?`捨棄「${title}」的預存設定？這不會變更任何已發放的票券。`:
+      `刪除「${title}」後，會員端將無法再使用；已發放的票券快照與稽核紀錄會保留。確定要刪除嗎？`)) return;
     const originalText = els.deleteEventTicketButton.textContent;
     els.deleteEventTicketButton.disabled = true; els.deleteEventTicketButton.textContent = '刪除中…'; showOperationProgress('正在刪除活動票券…');
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.event-tickets.delete', { eventTicketId, expectedUpdatedAt: els.eventTicketExpectedUpdatedAt.value });
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.event-tickets.delete', { eventTicketId, expectedUpdatedAt: els.eventTicketExpectedUpdatedAt.value, ...(draftOnly?{draftOnly:true}:{}) });
       state.eventTickets = state.eventTickets.filter((ticket) => ticket.eventTicketId !== eventTicketId); state.selectedEventTicketId = ''; resetEventTicketForm();
+      if(result.draftOnly===true){
+        if(result.restoredExisting===true){
+          delete state.loadedPanels.events;
+          try { await ensureAdminPanelData('events'); }
+          catch { showMessage(els.eventTicketFormMessage,'已撤回預存修改。請重新整理以載入既有設定。',true);return; }
+          loadEventTicketForm(eventTicketId);
+        }
+        showMessage(els.eventTicketFormMessage,result.restoredExisting===true?'已撤回預存修改，原票券設定未變更。':'已捨棄預存活動票券。',true);
+        return;
+      }
       const preserved = Number(result.preservedClaimCount || 0);
       if (await refreshAfterSuccessfulWrite('活動票券已刪除', els.eventTicketFormMessage)) showMessage(els.eventTicketFormMessage, preserved ? `活動票券已刪除；已保留 ${preserved} 筆會員票券歷史。` : '活動票券已刪除。', true);
     } catch (error) { handleActionError(error, els.eventTicketFormMessage); } finally { if (!state.writeConfirmationRequired && els.eventTicketId.value === eventTicketId) { els.deleteEventTicketButton.disabled = false; els.deleteEventTicketButton.textContent = originalText; } }
   }
   function lowestTierOfferAccent(keys) {
     const tier = CALENDAR_ITEM_TIER_KEYS.find((key) => keys.includes(key)) || 'general';
-    const configured = state.tierSettings.find((item) => item?.tierKey === tier);
+    const configured = state.tierSettingsPending ? null : state.tierSettings.find((item) => item?.tierKey === tier);
     const style = configured?.styleKey || DEFAULT_OFFER_TIER_STYLES[tier];
     return OFFER_TIER_STYLE_ACCENTS[style] || OFFER_TIER_STYLE_ACCENTS[DEFAULT_OFFER_TIER_STYLES[tier]];
   }
@@ -3104,6 +3213,7 @@
   }
 
   function renderEventTicketCalendar() {
+    if(window.BusinessWorkspace?.closedEventDefinitions?.()===true)return;
     renderScopedCalendar({
       rows: state.eventTickets, key: 'ticketCalendarMonth',
       gridId: 'eventTicketCalendarGrid', titleId: 'eventTicketCalendarMonthTitle',
@@ -3460,7 +3570,8 @@
   }
 
   function loadCalendarItemForm(calendarItemId, shouldRender) {
-    const item = state.calendarItems.find((value) => value.calendarItemId === calendarItemId); if (!item) return;
+    const items=window.BusinessWorkspace?.closedActivityDefinitions?.()===true?state.activityDrafts:state.calendarItems;
+    const item = items.find((value) => value.calendarItemId === calendarItemId); if (!item) return;
     state.selectedCalendarItemId = calendarItemId;
     els.calendarItemId.value = String(item.calendarItemId || '');
     els.calendarItemExpectedUpdatedAt.value = String(item.updatedAt || '');
@@ -3476,7 +3587,9 @@
     els.calendarItemAccent.value = safeAccent(item.accent || '#df6b4d');
     setCalendarItemAllowedTiers(item.allowedTierKeys);
     setCalendarItemBookingRules(item);
-    els.deleteCalendarItemButton.disabled = false; els.deleteCalendarItemButton.textContent = '刪除目前項目';
+    els.deleteCalendarItemButton.disabled=item.pendingActivation===true&&item.hasPendingDefinition!==true;
+    els.deleteCalendarItemButton.textContent=item.pendingActivation===true?
+      (item.existingDefinition===true?'撤回預存修改':'捨棄預存活動'):'刪除目前項目';
     updateCalendarItemAccentValue(); updateCalendarItemTypeUI(); hideMessage(els.calendarItemFormMessage);
     els.calendarItemEditorKicker.textContent = 'Edit calendar item'; els.calendarItemEditorTitle.textContent = String(item.title || '編輯日曆項目'); updateEditorStatus(els.calendarItemEditorStatus, item.status); if (shouldRender !== false) renderAdminCalendar();
   }
@@ -3521,9 +3634,10 @@
     event.preventDefault(); if (requireRefreshBeforeWrite(els.calendarItemFormMessage)) return; hideMessage(els.calendarItemFormMessage);
     const item = { calendarItemId: String(els.calendarItemId.value || '').trim(), title: String(els.calendarItemTitle.value || '').trim(), itemType: els.calendarItemType.value, description: String(els.calendarItemDescription.value || '').trim(), linkLabel: els.calendarItemType.value === 'event' ? String(els.calendarItemLinkLabel.value || '').trim() : '', linkUrl: els.calendarItemType.value === 'event' ? String(els.calendarItemLinkUrl.value || '').trim() : '', status: els.calendarItemStatus.value, startsOn: String(els.calendarItemStartsOn.value || '').trim(), endsOn: String(els.calendarItemEndsOn.value || '').trim(), allowedTierKeys: els.calendarItemType.value === 'event' ? collectCalendarItemAllowedTiers() : [], visibilityPolicy: els.calendarItemType.value === 'event' ? document.getElementById('calendarItemVisibilityPolicy').value : 'eligible_only', requiredServiceIds: els.calendarItemType.value === 'event' && els.calendarItemRequiredServiceMatchMode.value !== 'groups' ? collectRequiredServiceIds(els.calendarItemRequiredServiceIds) : [], requiredServiceMatchMode: els.calendarItemType.value === 'event' ? els.calendarItemRequiredServiceMatchMode.value : 'any', requiredServiceGroups: els.calendarItemType.value === 'event' && els.calendarItemRequiredServiceMatchMode.value === 'groups' ? collectRequiredServiceGroups(document.getElementById('calendarItemRequiredServiceGroups')) : [], minBookingAmountMode: els.calendarItemType.value === 'event' ? els.calendarItemMinBookingAmountMode.value : 'none', minBookingAmount: els.calendarItemType.value === 'event' && els.calendarItemMinBookingAmountMode.value !== 'none' ? Number(els.calendarItemMinBookingAmount.value) : 0, minBookingServiceIds: els.calendarItemType.value === 'event' && els.calendarItemMinBookingAmountMode.value === 'selected_services' ? collectRequiredServiceIds(els.calendarItemMinBookingServiceIds) : [], ...(els.calendarItemType.value === 'event' ? readBookingPartyRule(els.calendarItemBookingPartyMode,els.calendarItemBookingPartySize) : {minBookingPartySize:0,maxBookingPartySize:0}), accent: els.calendarItemType.value === 'event' ? 'tier:lowest' : safeAccent(els.calendarItemAccent.value) };
     const validationMessage = validateCalendarItem(item); if (validationMessage) return showMessage(els.calendarItemFormMessage, validationMessage);
+    const draftOnly=state.editorModals.calendar?.modal.dataset.activityDefinitionDraft==='true';
     setSaving(els.saveCalendarItemButton, true, '正在儲存日曆項目…');
     try {
-      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.calendar-items.save', { calendarItem: item, expectedUpdatedAt: els.calendarItemExpectedUpdatedAt.value });
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.calendar-items.save', { calendarItem: item, expectedUpdatedAt: els.calendarItemExpectedUpdatedAt.value, ...(draftOnly?{draftOnly:true}:{}) });
       if (!result.calendarItem || (item.itemType === 'event' && (
         Number(result.calendarItem.minBookingPartySize || 0) !== item.minBookingPartySize
         || Number(result.calendarItem.maxBookingPartySize || 0) !== item.maxBookingPartySize
@@ -3531,6 +3645,13 @@
         || Number(result.calendarItem.minBookingAmount || 0) !== item.minBookingAmount
         || JSON.stringify(result.calendarItem.requiredServiceIds || []) !== JSON.stringify(item.requiredServiceIds)
       ))) throw new Error('後端未保留會員活動使用條件，請重新整理並確認 API 與資料庫版本。');
+      if(result.pendingActivation===true){
+        if(!draftOnly)throw new Error('功能狀態已變更，請重新整理。');
+        state.activityDrafts=replaceById(state.activityDrafts,result.calendarItem,'calendarItemId');
+        renderClosedActivityDrafts();loadCalendarItemForm(result.calendarItem.calendarItemId,false);
+        showMessage(els.calendarItemFormMessage,'已預存會員活動；開通前不會顯示在會員日曆。',true);
+        return;
+      }
       if (result.calendarItem) { state.calendarItems = replaceById(state.calendarItems, result.calendarItem, 'calendarItemId'); loadCalendarItemForm(result.calendarItem.calendarItemId); }
       if (await refreshAfterSuccessfulWrite('日曆項目已儲存', els.calendarItemFormMessage)) showMessage(els.calendarItemFormMessage, '日曆項目已儲存；啟用後會顯示在會員日曆。', true);
     } catch (error) { handleActionError(error, els.calendarItemFormMessage); } finally { setSaving(els.saveCalendarItemButton, false); }
@@ -3540,11 +3661,24 @@
     if (requireRefreshBeforeWrite(els.calendarItemFormMessage)) return;
     const calendarItemId = String(els.calendarItemId.value || '').trim(); const title = String(els.calendarItemTitle.value || '這個日曆項目').trim();
     if (!calendarItemId || els.deleteCalendarItemButton.disabled) return;
-    if (!window.confirm('確定要刪除「' + title + '」嗎？這項日期將立即不再顯示於會員日曆。')) return;
+    const draftOnly=state.editorModals.calendar?.modal.dataset.activityDefinitionDraft==='true';
+    if (!window.confirm(draftOnly?('捨棄「'+title+'」的預存設定？'):('確定要刪除「' + title + '」嗎？這項日期將立即不再顯示於會員日曆。'))) return;
     const originalText = els.deleteCalendarItemButton.textContent;
     els.deleteCalendarItemButton.disabled = true; els.deleteCalendarItemButton.textContent = '刪除中…'; showOperationProgress('正在刪除日曆項目…');
     try {
-      await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.calendar-items.delete', { calendarItemId: calendarItemId, expectedUpdatedAt: els.calendarItemExpectedUpdatedAt.value });
+      const result=await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.calendar-items.delete', { calendarItemId: calendarItemId, expectedUpdatedAt: els.calendarItemExpectedUpdatedAt.value, ...(draftOnly?{draftOnly:true}:{}) });
+      if(result.draftOnly===true){
+        state.activityDrafts=state.activityDrafts.filter(item=>item.calendarItemId!==calendarItemId);
+        renderClosedActivityDrafts();resetCalendarItemForm(false);
+        if(result.restoredExisting===true){
+          delete state.loadedPanels.calendar;
+          try { await ensureAdminPanelData('calendar'); }
+          catch { showMessage(els.calendarItemFormMessage,'已撤回預存修改。請重新整理以載入既有設定。',true);return; }
+          loadCalendarItemForm(calendarItemId,false);
+        }
+        showMessage(els.calendarItemFormMessage,result.restoredExisting===true?'已撤回預存修改，原會員活動未變更。':'已捨棄預存會員活動。',true);
+        return;
+      }
       state.calendarItems = state.calendarItems.filter((item) => item.calendarItemId !== calendarItemId); state.selectedCalendarItemId = ''; resetCalendarItemForm();
       if (await refreshAfterSuccessfulWrite('日曆項目已刪除', els.calendarItemFormMessage)) showMessage(els.calendarItemFormMessage, '日曆項目已刪除。', true);
     } catch (error) { handleActionError(error, els.calendarItemFormMessage); } finally { if (!state.writeConfirmationRequired && els.calendarItemId.value === calendarItemId) { els.deleteCalendarItemButton.disabled = false; els.deleteCalendarItemButton.textContent = originalText; } }
@@ -3640,11 +3774,11 @@
   }
   async function openMessagePresetModal() {
     if(window.NativeAdminWorkbench){
-      if(els.manageGrantMessagesButton.disabled||window.BusinessWorkspace?.allows('membership')===false)return;
+      if(els.manageGrantMessagesButton.disabled||!window.BusinessWorkspace?.canConfigureGrantPresets())return;
       els.manageGrantMessagesButton.disabled=true;
       try{
         const result=await window.NativeAdminWorkbench.request('admin.grant-message-presets.list',{});
-        if(window.BusinessWorkspace?.allows('membership')===false)return;
+        if(!window.BusinessWorkspace?.canConfigureGrantPresets())return;
         state.messagePresets=Array.isArray(result.messagePresets)?result.messagePresets:[];
       }catch(error){
         showMessage(els.syncStatus,error?.message||'無法載入發放預設訊息。');return;
@@ -3942,6 +4076,7 @@
     els.clientPageTitleShortcut.classList.toggle('hidden', !titleSelected);
     if (panel !== 'clientPageTitle' && !state.loadedPanels[panel]) ensureAdminPanelData(panel).catch((error) => { setSyncStatus(error && error.message || '資料載入失敗，請稍後再試。', true); });
   }
+  const deletingParkedPointSettings=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('points')===false;
   function switchCardWorkspace(workspace) { state.activeCardWorkspace = workspace; const workspaces = [['cards', 'cardSettingsTab', 'cardSettingsPanel'], ['tickets', 'ticketSettingsTab', 'ticketSettingsPanel']]; workspaces.forEach(([name, tabId, panelId]) => { const selected = name === workspace; els[tabId].setAttribute('aria-selected', String(selected)); els[panelId].classList.toggle('hidden', !selected); }); }
   function updateAccentValue() { els.accentValue.textContent = safeAccent(els.cardAccent.value).toUpperCase(); }
   function updateEditorStatus(element, status) { element.textContent = statusLabel(status); element.className = `editor-status ${status}`; }

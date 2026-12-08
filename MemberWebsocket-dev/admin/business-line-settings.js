@@ -25,6 +25,9 @@
   let grants = {}, tenant = null, loading = false, saving = false, activeFeature = null, navSignature = '';
   let adapter = null, generation = 0, shared = null, settingsApproved = false, delegated = false;
   const views = new Map();
+  const canConfigureLine=(feature,current)=>current?.features?.[feature]===true
+    || (!adapter && Boolean(window.NativeAdminWorkbench) && Array.isArray(current?.configurableLineFeatures)
+      && current.configurableLineFeatures.includes(feature));
   let ownerFeatureFence = null;
   const revokedCodes=new Set(['AUTH_REQUIRED','AUTH_INVALID','TENANT_REAUTH_REQUIRED','TENANT_EXPIRED','TENANT_SUSPENDED','FEATURE_DISABLED','BUSINESS_FORBIDDEN','MERCHANT_SETTING_FORBIDDEN','PLATFORM_APPLICATION_NOT_APPROVED','PLATFORM_APPLICATION_NOT_FOUND','PLATFORM_QUALIFICATION_REQUIRED','PLATFORM_QUALIFICATION_SUSPENDED']);
   const find = id => adapter?.root.querySelector('#' + id) || (!adapter ? document.getElementById(id) : null);
@@ -339,6 +342,10 @@
     if(view.entryState){const current={...tenant.line,...tenant.moduleLine?.[view.feature]?.line};view.entryState.textContent=current[view.key]?'入口設定已儲存；實際 LINE 登入仍需驗收。':'尚未設定入口：先貼上此功能的 LIFF ID 或 LINE 入口網址。';}
     view.links.replaceChildren();
     if (!view.path) { view.links.textContent = '此管理功能不需要額外 LINE 用戶端入口。'; return; }
+    if(tenant.features?.[view.feature]!==true && canConfigureLine(view.feature,tenant)){
+      view.links.textContent='此功能尚未開通。設定可先儲存，但不會開放用戶端入口或發送通知。';
+      return;
+    }
     const endpoint = new URL('/' + view.path + '/', location.origin);
     endpoint.searchParams.set('business', tenant.slug);
     const a = node('a', '開啟' + view.label + '用戶端', 'button button-outline');
@@ -493,7 +500,7 @@
   async function saveEntry(view, event) {
     event.preventDefault();
     const epoch=generation;
-    if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || tenant.features?.[view.feature] !== true) return;
+    if (saving || (!view.pending && pendingOperation()) || !tenant || grants[view.feature] !== true || !canConfigureLine(view.feature,tenant)) return;
     if (!view.pending) {
       // Root admin Login and notification credentials are assigned separately.
       // A granted member feature LIFF is valid before that configuration exists.
@@ -631,9 +638,13 @@
     if (!container) return created;
     for (const [feature, [panelName, label, path, key]] of Object.entries(modules)) {
       const required = feature==='technician' ? 'booking' : feature;
-      const allowed = settingsApproved && grants[required] === true && tenant?.features?.[required] === true
-        && (feature!=='technician'||(tenant.features.technician!==false&&grants.technician!==false&&window.TechnicianPortalAdmin));
+      const technicianOpen=tenant?.features?.booking===true&&tenant.features.technician!==false&&grants.technician!==false;
+      const stageTechnician=feature==='technician'&&!technicianOpen&&!adapter&&Boolean(window.NativeAdminWorkbench)&&canConfigureLine('booking',tenant);
+      const allowed = settingsApproved && grants[required] === true
+        && (feature==='technician'?Boolean(window.TechnicianPortalAdmin)&&(technicianOpen||stageTechnician):canConfigureLine(feature,tenant));
       if (!allowed || !path) { if(views.has(feature))discard(views.get(feature)); views.delete(feature); continue; }
+      const existing=views.get(feature);
+      if(existing&&feature==='technician'&&existing.stageTechnician!==stageTechnician){discard(existing);views.delete(feature);}
       if (views.has(feature)) continue;
       const section = node('section', '', 'business-line-settings'); section.dataset.businessLineFeature = feature;
       section.id=domId('businessLineSection-'+feature);section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby',domId('businessLineFeatureTab-'+feature));
@@ -642,6 +653,7 @@
       const status = node('p'); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
       const view = {feature, label, path, key, section, status, dirty:new Set(),derived:new Set(), links:node('div','','business-client-links')};
       if(feature==='technician'){
+        view.stageTechnician=stageTechnician;
         container.append(section); views.set(feature,view);created.add(view);
         view.technician=window.TechnicianPortalAdmin.mount(section,{mode:'line',business:tenant.slug,request});
         continue;
@@ -682,6 +694,8 @@
       grants=!settingsApproved?{}:delegated?{...result.tenant.features}
         :ownerFeatures(business,serverVersion,result.tenant.features||{});
       tenant={...(tenant&&serverVersion<priorVersion?tenant:result.tenant),settingsPermissions:result.permissions};
+      if(settingsApproved && result.authorization==='platform-root' && !adapter && window.NativeAdminWorkbench)
+        for(const key of Object.keys(modules))if(key!=='technician' && canConfigureLine(key,tenant))grants[key]=true;
       if(!adapter){
         window.BusinessWorkspace?.setLineSettingsAccess?.(business,
           settingsApproved&&Object.keys(modules).some(key=>grants[key]===true));

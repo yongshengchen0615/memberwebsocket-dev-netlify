@@ -23,7 +23,7 @@
     'PLATFORM_QUALIFICATION_SUSPENDED'
   ]);
   let config = null, business = '', idToken = '', nativeSession = null, epoch = 0, checking = false;
-  let reconcileTimer = null;
+  let reconcileTimer = null, settingsOnly = false;
   function stopReconciliation() {
     if (reconcileTimer !== null) {
       window.clearInterval(reconcileTimer);
@@ -161,11 +161,11 @@
     } finally { finishFeedback?.(); }
   }
   function assertAccess(data) {
+    const rootDraft=nativeTarget&&data.authorization==='platform-root'&&data.settingsOnly===true;
     if ((nativeTarget ? data.authorization !== 'platform-root' : data.application?.status !== 'approved') ||
         data.tenant?.slug !== business || data.tenant?.status !== 'active' ||
         data.tenant?.expired || data.tenant?.onboarding?.adminReady !== true ||
-        data.tenant?.features?.booking !== true ||
-        data.tenant?.features?.frontdesk !== true) {
+        (!rootDraft&&(data.tenant?.features?.booking !== true || data.tenant?.features?.frontdesk !== true))) {
       throw Object.assign(new Error('此商家尚未獲得櫃檯設定授權，或商家已停用。'), { code: 'BUSINESS_FORBIDDEN' });
     }
   }
@@ -177,6 +177,13 @@
       const data = await request('platform.frontdesk.access');
       if (epoch !== currentEpoch) return;
       assertAccess(data);
+      if(nativeTarget&&settingsOnly!==(data.settingsOnly===true)){
+        stopReconciliation();
+        window.FrontdeskSettings.clear(root);
+        window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
+        mountSettings(data);
+        return;
+      }
       // Successful background checks are silent; avoid updating the live
       // region every heartbeat when no user-facing state has changed.
       if (status.textContent.startsWith('目前無法重新確認權限'))
@@ -243,10 +250,12 @@
     }
   }
   function mountSettings(data) {
+      settingsOnly=Boolean(nativeTarget&&data.settingsOnly===true);
       gate.hidden = true;
       content.hidden = false;
       el('frontdeskMerchantTitle').textContent = data.tenant.name;
-      setStatus(nativeTarget?'已確認總管理員身分及商家櫃檯權限。':'已確認管理員身分及櫃檯權限。');
+      setStatus(settingsOnly?'櫃檯尚未開通，可先儲存設定，不會開放櫃檯作業。':
+        nativeTarget?'已確認總管理員身分及商家櫃檯權限。':'已確認管理員身分及櫃檯權限。');
       if(nativeTarget){
         const back=el('frontdeskBackToMerchants');
         back.href='/platform/';back.textContent='返回總管理端';back.removeAttribute('data-business-switch');
@@ -258,7 +267,7 @@
       sessionStorage.removeItem(ATTEMPT_KEY);
       window.FrontdeskSettings.mount({ root, request, business });
       window.FrontdeskSharedOpsMode?.mount({
-        root: sharedOpsRoot, sourceRoot: root.querySelector('[data-frontdesk-assigned-source]'), request
+        root: sharedOpsRoot, sourceRoot: root.querySelector('[data-frontdesk-assigned-source]'), request, sourceOnly:settingsOnly
       });
       const details = root.querySelector('[data-frontdesk-settings]');
       // The panel's toggle handler owns its initial load.
