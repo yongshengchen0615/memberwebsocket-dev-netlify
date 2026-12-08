@@ -2,6 +2,7 @@ import { formatBookingPhone } from "../_shared/booking-contact-phone.ts";
 import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
 import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
+import { findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -109,6 +110,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","服務結束後才能標記無故未到。"],
     ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認的一般預約可標記無故未到，請重新整理。"],
     ["TECHNICIAN_BOOKING_CONFLICT",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
+    ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_NOT_FOUND",404,"BOOKING_NOT_FOUND","找不到這筆預約。"],
     ["FRONTDESK_DIRECT_CANCELLATION_DISABLED",409,"CANCELLATION_MODE_CHANGED","商家櫃檯設定已變更，請重新整理後再操作。"],
@@ -758,8 +760,11 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
     throw new ApiError(409, "BOOKING_PRIMARY_TECHNICIAN_MISSING", "管理端尚未設定主要技師。");
   }
   const salutation = String(member?.salutation || "").toLowerCase();
-  return { technicianId, gender: salutation === "mr" ? "male" : salutation === "ms" ? "female" : "",
-    items: visible.map(({serviceId, quantity}) => ({serviceId, quantity})) };
+  const participant={technicianId,gender:salutation==="mr"?"male":salutation==="ms"?"female":"",
+    items:visible.map(({serviceId,quantity})=>({serviceId,quantity}))};
+  const violation=memberOnsiteViolation(participant,visible.map(item=>item.service),settings.allow_member_onsite_female);
+  if (violation) throw new ApiError(409,violation.code,violation.message);
+  return participant;
 }
 
 async function generateSlots(supabase: SupabaseClient, body: Json, member: any, adminPhone = false): Promise<Json> {
@@ -1639,6 +1644,26 @@ async function bookingRisk(supabase: SupabaseClient, identity: Identity, action:
   return result.data || {restricted:false};
 }
 
+async function recoverLegacyMemberOnsiteWrite(s: SupabaseClient, member: any, body: Json, updating: boolean) {
+  const requestId=asText(body.requestId,100);
+  if (!/^BOOK-[A-Za-z0-9-]{8,95}$/.test(requestId)) return null;
+  const bookingId=updating ? requireUuid(body.bookingId,"預約") : "";
+  let booking: Json;
+  try {
+    const committed=await findCommittedMemberOnsiteWrite(s,member.id,requestId,bookingId,true);
+    if (!committed) return null;
+    [booking]=await hydrateBookings(s,[committed]);
+  } catch {
+    throw new ApiError(503,"API_RESPONSE_UNCERTAIN","目前無法確認預約送出結果，請稍後以相同內容確認。");
+  }
+  const reminder=normalizeMemberReminder(body);
+  if (booking.bookingDate!==requireDate(body.bookingDate) || booking.startTime!==normalizeTime(body.startTime)
+      || booking.reminderEnabled!==reminder.enabled || booking.reminderTime!==reminder.time.slice(0,5)) {
+    throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
+  }
+  return {booking};
+}
+
 async function route(supabase: SupabaseClient, identity: Identity, clientType: ClientType, action: string, body: Json): Promise<Json> {
   if (clientType === "member") {
     const member = await requireJoinedMember(supabase, identity);
@@ -1667,8 +1692,17 @@ async function route(supabase: SupabaseClient, identity: Identity, clientType: C
       return data;
     }
     if (action === "user.booking.slots") return await generateSlots(supabase, body, member);
-    if (action === "user.booking.create") return await userCreate(supabase, identity, member, body);
-    if (action === "user.booking.update") return await userUpdate(supabase, identity, member, body);
+    if (action === "user.booking.create" || action === "user.booking.update") {
+      const updating=action === "user.booking.update";
+      try {
+        return await (updating ? userUpdate(supabase,identity,member,body) : userCreate(supabase,identity,member,body));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code!=="BOOKING_ONSITE_UNAVAILABLE") throw error;
+        const committed=await recoverLegacyMemberOnsiteWrite(supabase,member,body,updating);
+        if (committed) return committed;
+        throw error;
+      }
+    }
     if (action === "user.booking.cancel") return await userCancel(supabase, identity, member, body);
     throw new ApiError(404, "ACTION_NOT_FOUND", "不支援的會員預約操作。");
   }

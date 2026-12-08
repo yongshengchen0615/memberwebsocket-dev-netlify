@@ -327,8 +327,8 @@ test('private group clock variants use the living tenant contract without changi
     '20261204205100_booking_roster_admin_edit_bridge.sql',
   ]) await h.db.exec(migration(file));
   await query('select platform_private.install_booking_roster_atomic_writers($1,$2)',[t.id,s]);
-  const atomic=(key,time,owner=mid,items=unspecified)=>one(`select b.id,b.start_at::text,b.updated_at,b.technician_id
-    from ${s}.create_group_booking_roster_atomic($1,$2,$3,$4,null,$5) b`,[key,owner,next,time,items]);
+  const atomic=(key,time,owner=mid,items=unspecified,day=next)=>one(`select b.id,b.start_at::text,b.updated_at,b.technician_id
+    from ${s}.create_group_booking_roster_atomic($1,$2,$3,$4,null,$5) b`,[key,owner,day,time,items]);
   await assert.rejects(atomic('BOOK-atomic-disabled','20:00'),/BOOKING_ROSTER_DISABLED/);
   await query(`update ${s}.booking_settings set technician_hours_enabled=true`);
   const annotated=JSON.stringify([{gender:'female',memberNote:' 測試備註 ',items:[{serviceId:service,quantity:1}]}]);
@@ -466,6 +466,29 @@ test('private group clock variants use the living tenant contract without changi
      where booking_id=any($1::uuid[]) and is_active`,[[onsiteA.id,onsiteB.id]])).n,0);
   assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations where booking_id=$1 and is_active`,[named.id])).n,1);
   await assert.rejects(atomic('BOOK-new-named-conflict',at,mid,parts),/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
+  await h.db.exec(migration('20261205164532_member_onsite_female_policy.sql'));
+  const female=JSON.stringify([{gender:'female',items:[{serviceId:service,quantity:1}]}]);
+  const male=JSON.stringify([{gender:'male',items:[{serviceId:service,quantity:1}]}]);
+  await assert.rejects(atomic('BOOK-unrestricted-female-onsite',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);
+  await query(`update ${s}.booking_services set female_requires_female_technician=true where id=$1`,[service]);
+  await assert.rejects(atomic('BOOK-restricted-male-onsite',at,mid,male),/BOOKING_ONSITE_UNAVAILABLE/);
+  const allowed=await atomic('BOOK-restricted-female-onsite',at,mid,female);
+  assert.equal(allowed.technician_id,null);
+  assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations where booking_id=$1 and is_active`,[allowed.id])).n,0);
+  await query(`update ${s}.booking_settings set allow_member_onsite_female=false`);
+  await assert.rejects(atomic('BOOK-female-onsite-now-closed',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);
+  assert.equal((await atomic('BOOK-restricted-female-onsite',at,mid,female)).id,allowed.id,'committed replay is returned without a new allocation');
+  await assert.rejects(one(`select ${s}.update_group_booking_roster_atomic($1,$2,$3,'BOOK-onsite-update-closed',$4,$5,'21:30',null,$6)`,
+    [allowed.id,allowed.updated_at,user,mid,next,female]),/BOOKING_ONSITE_UNAVAILABLE/);
+  assert.equal((await one(`select request_id from ${s}.bookings where id=$1`,[allowed.id])).request_id,'BOOK-restricted-female-onsite');
+  const clearDay=(await one('select $1::date+1 as day',[next])).day;
+  const namedStillAllowed=await atomic('BOOK-closed-named-guest','19:00',mid,JSON.stringify([{technicianId:tech,gender:'male',items:[{serviceId:service,quantity:1}]}]),clearDay);
+  assert.equal(namedStillAllowed.technician_id,tech);
+  // Reprovisioning an existing tenant leaves the saved toggle and guard intact.
+  await query('select platform_private.install_booking_roster_atomic_writers($1,$2)',[t.id,s]);
+  assert.equal((await one(`select allow_member_onsite_female from ${s}.booking_settings`)).allow_member_onsite_female,false);
+  await assert.rejects(atomic('BOOK-reprovisioned-female-onsite',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);
+
  } finally {await h.db.close();}
 });
 

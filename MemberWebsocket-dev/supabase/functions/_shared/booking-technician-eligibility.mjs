@@ -1,5 +1,5 @@
 // Shared contract for group-booking quotes and writes.
-// Restriction is explicitly set by the administrator on a service TYPE,
+// Restriction is explicitly set by the administrator on the service item,
 // never inferred from a service title such as "油壓".
 // Null allowed_service_ids retains the legacy unrestricted technician policy.
 export function requiresFemaleTechnicianForFemaleClient(service) {
@@ -33,4 +33,27 @@ export function bookingTechnicianViolation(participant, technician, services) {
     return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此項目的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
   }
   return null;
+}
+
+// A missing flag is a legacy response before the merchant schema rollout.
+export function memberOnsiteViolation(participant, services, allowance) {
+  if (participant?.technicianId || allowance === undefined) return null;
+  if (allowance === true && participant?.gender === 'female' &&
+      services.some(requiresFemaleTechnicianForFemaleClient)) return null;
+  return {
+    code: 'BOOKING_ONSITE_UNAVAILABLE',
+    message: '此預約無法使用現場安排，請選擇可服務的技師；若沒有可選技師，這次無法預約。',
+  };
+}
+
+// Only recovery uses this indexed lookup. Use the tenant-scoped client and
+// member established by the route, never member identity from the request.
+export async function findCommittedMemberOnsiteWrite(s, memberId, requestId, bookingId, legacySingle = false) {
+  let query=s.from('bookings').select(legacySingle ? '*' : 'id')
+    .eq('request_id',requestId).eq('member_id',memberId).is('service_recipient_member_id',null);
+  if (bookingId) query=query.eq('id',bookingId);
+  if (legacySingle) query=query.eq('party_size',1).eq('contact_source','member');
+  const result=await query.maybeSingle();
+  if (result.error) throw result.error;
+  return result.data;
 }

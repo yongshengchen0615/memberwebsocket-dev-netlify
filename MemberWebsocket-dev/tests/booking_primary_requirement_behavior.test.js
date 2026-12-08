@@ -7,19 +7,19 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
  const source=fs.readFileSync(path.join(__dirname,'../supabase/functions',slug,'index.ts'),'utf8');
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
- const bookingTechnicianViolation=vm.runInNewContext(policyCode+'\nbookingTechnicianViolation');
- const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation});
+ const {bookingTechnicianViolation,memberOnsiteViolation}=vm.runInNewContext(policyCode+'\n({bookingTechnicianViolation,memberOnsiteViolation})');
+ const handlers=vm.runInNewContext(code+'\n({normalizeGroup, slots, '+(slug==='booking-group-api'?'createBooking, updateBooking':'')+'})',{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,bookingTechnicianViolation,memberOnsiteViolation});
  const actual=handlers.normalizeGroup;
  const normalize=(client,body)=>slug==='booking-group-api'?actual(client,{id:'member-verified'},body):actual(client,body);
- function db(required=true,primaryId=primary) {
-  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required};
+ function db(required=true,primaryId=primary,allowOnsite=undefined,restricted=false) {
+  const cfg={max_party_size:2,primary_technician_id:primaryId,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite,technician_hours_enabled:true})};
   return {async rpc(name,args){
     assert.equal(name,'member_booking_tier_privileges');
     assert.equal(args.p_member_id,'member-verified');
     return {data:{minOnlineBookingDays:null,maxOnlineBookingDays:0},error:null};
   },from(table){
    const value=table==='booking_settings'?cfg:table==='booking_technicians'?[{id:primary,is_active:true,gender:'male',allowed_service_ids:null},{id:other,is_active:true,gender:'female',allowed_service_ids:null}]:table==='booking_service_types'?[]:[
-    {id:service,is_active:true,duration_minutes:30,price_amount:100},{id:store,is_active:true,duration_minutes:10,price_amount:0}
+    {id:service,is_active:true,duration_minutes:30,price_amount:100,female_requires_female_technician:restricted},{id:store,is_active:true,duration_minutes:10,price_amount:0}
    ];
    const q={select(){return q;},eq(){return q;},order(){return q;},in(){return q;},single(){return q;},then(resolve,reject){return Promise.resolve({data:value,error:null}).then(resolve,reject);}};return q;
   }};
@@ -45,6 +45,16 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   const p=body(other).participants[0];await assert.rejects(normalize(db(false,null),{participants:[p,p]}),{code:'DUPLICATE_PARTICIPANT_TECHNICIAN'});
   await assert.rejects(normalize(db(true,null),body(null)),{code:'BOOKING_PRIMARY_TECHNICIAN_MISSING'});
  });
+ test(slug+' enforces merchant onsite policy, item and participant gender regardless of supplied flags',async()=>{
+  const onsite={...body(null).participants[0],gender:'female'};
+  const female={...onsite,technicianId:other};
+  const male={...onsite,gender:'male'};
+  for(const [allowed,restricted,participants] of [
+    [false,true,[onsite]],[true,false,[onsite]],[true,true,[male]],[true,true,[female,male]],
+  ]) await assert.rejects(normalize(db(false,primary,allowed,restricted),{allowMemberOnsiteFemale:true,participants}),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  await normalize(db(false,primary,true,true),{participants:[onsite]});
+  await normalize(db(false,primary,false,true),{participants:[female]});
+ });
  test(slug+' rejects a stale or forged delegated request before touching the database',async()=>{
   for (const name of ['slots','createBooking','updateBooking']) {
    if (!handlers[name]) continue;
@@ -65,3 +75,98 @@ for(const slug of ['booking-group-api','booking-group-slots-api']) {
   assert.equal(submitted.participants.map(p=>p.gender).join(','),'male,female');
  });
 }
+
+// Invoke the verified member route so a SQL replay alone cannot make this pass.
+test('group write reconciles a committed onsite retry without reapplying it',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-group-api/index.ts'),'utf8');
+ const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
+ const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
+ const findCommittedMemberOnsiteWrite=vm.runInNewContext(policyCode+'\nfindCommittedMemberOnsiteWrite');
+ const hooks={findCommittedMemberOnsiteWrite,Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,hasCurrentTermsConsent:async()=>true,formatBookingPhone:s=>s,pendingBookingCapError:()=>null,bookingPriceError:()=>null};
+ const route=vm.runInNewContext(code+`
+   normalizeGroup=async(s)=>{
+    if(s.closedDuringWrite)return {cfg:{},participants:[]};
+    throw new ApiError(409,"BOOKING_ONSITE_UNAVAILABLE","closed");
+   };
+   assertBookingDateWindow=()=>{};
+   assertOriginalBookingOnlineEditable=()=>{};
+   fullBooking=async(s,id)=>s.details(id);
+   route`,hooks);
+ const member='30000000-0000-4000-8000-000000000001', booking='40000000-0000-4000-8000-000000000001';
+ const requestId='BOOK-committed-onsite', identity={lineUserId:'verified-member'};
+ const body={requestId,bookingDate:'2026-12-15',startTime:'15:00',reminderEnabled:true,reminderTime:'18:00'};
+ const row={id:booking,member_id:member,request_id:requestId,service_recipient_member_id:null};
+ const detail={bookingId:booking,memberId:member,requestId,bookingDate:body.bookingDate,startTime:body.startTime,reminderEnabled:true,reminderTime:'18:00:00',isDelegatedBooking:false};
+ function db({committed=row,lookupError=null,afterLookup=detail,closedDuringWrite=false}={}){
+  let writes=0;
+  return {closedDuringWrite,details(id){assert.equal(id,booking);return afterLookup;},
+   rpc(name){
+    assert.equal(closedDuringWrite,true,'Edge rejection must not call a write RPC');
+    assert.match(name,/^(create|update)_group_booking_with_benefits_reminder_v2$/);
+    assert.equal(++writes,1,'recovery never resubmits the rejected write');
+    return {error:{message:'BOOKING_ONSITE_UNAVAILABLE'}};
+   },
+   from(table){
+    const filters={};let excludesDelegated=false;
+    const q={select(){return q;},eq(key,value){filters[key]=value;return q;},
+     is(key,value){assert.equal(key,'service_recipient_member_id');assert.equal(value,null);excludesDelegated=true;return q;},
+     async maybeSingle(){
+      if(table==='members'){
+       assert.deepEqual(filters,{line_user_id:identity.lineUserId});
+       return {data:{id:member,salutation:'ms',status:'active',membership_status:'active'}};
+      }
+      assert.equal(table,'bookings');
+      assert.equal(filters.member_id,member,'ownership must use verified identity');
+      if(!filters.request_id)return {data:filters.id===booking?row:null};
+      assert.equal(excludesDelegated,true);
+      const found=committed&&Object.entries(filters).every(([k,v])=>committed[k]===v)&&!committed.service_recipient_member_id;
+      return {data:found?committed:null,error:lookupError};
+     }};return q;
+   }};
+ }
+ for(const operation of ['create','update']){
+  const action='user.booking.group.'+operation;
+  const input=operation==='update'?{...body,bookingId:booking,expectedUpdatedAt:'2026-12-07T10:00:00Z'}:body;
+  assert.equal((await route(db(),identity,'member',action,input)).booking.bookingId,booking);
+  assert.equal((await route(db({closedDuringWrite:true}),identity,'member',action,input)).booking.bookingId,booking);
+  await assert.rejects(route(db({closedDuringWrite:true,committed:null}),identity,'member',action,input),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  for(const committed of [null,{...row,member_id:'other'},{...row,request_id:'BOOK-other-request'},{...row,service_recipient_member_id:'other'}]){
+   await assert.rejects(route(db({committed}),identity,'member',action,input),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  }
+  await assert.rejects(route(db({afterLookup:{...detail,requestId:'BOOK-changed-concurrently'}}),identity,'member',action,input),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  await assert.rejects(route(db({lookupError:{code:'57014'}}),identity,'member',action,input),{code:'API_RESPONSE_UNCERTAIN'});
+  await assert.rejects(route(db(),identity,'member',action,{...input,reminderTime:'19:00'}),{code:'REQUEST_ID_CONFLICT'});
+ }
+});
+
+test('compatibility single create and edit also recover only owned single-member onsite bookings',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-api/index.ts'),'utf8');
+ const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
+ const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
+ const findCommittedMemberOnsiteWrite=vm.runInNewContext(policyCode+'\nfindCommittedMemberOnsiteWrite');
+ const member='30000000-0000-4000-8000-000000000001', bookingId='40000000-0000-4000-8000-000000000001';
+ const route=vm.runInNewContext(code+`
+   requireJoinedMember=async()=>({id:verifiedMember});
+   userCreate=userUpdate=async()=>{ throw new ApiError(409,"BOOKING_ONSITE_UNAVAILABLE","closed"); };
+   hydrateBookings=async(_,rows)=>rows.map(r=>({
+    bookingId:r.id,bookingDate:'2026-12-15',startTime:'15:00',reminderEnabled:false,reminderTime:'18:00'
+   }));
+   route`,{Deno:{env:{get:()=>''},serve(){}},serveBusiness(){},TextEncoder,findCommittedMemberOnsiteWrite,verifiedMember:member});
+ const body={requestId:'BOOK-compat-retry',bookingDate:'2026-12-15',startTime:'15:00',bookingId};
+ const original={id:bookingId,request_id:body.requestId,member_id:member,contact_source:'member',party_size:1,service_recipient_member_id:null};
+ const db=row=>({from(table){
+  assert.equal(table,'bookings');
+  const filters={};const q={select(){return q;},eq(key,v){filters[key]=v;return q;},is(key,v){filters[key]=v;return q;},
+   async maybeSingle(){return {data:Object.entries(filters).every(([k,v])=>row[k]===v)?row:null};}};
+  return q;
+ }});
+ for(const key of ['create','update']){
+  const action='user.booking.'+key;
+  assert.equal((await route(db(original),{},'member',action,body)).booking.bookingId,bookingId);
+  for (const patch of [{party_size:2},{member_id:'other'},{contact_source:'custom'},{service_recipient_member_id:'other'}]){
+   await assert.rejects(route(db({...original,...patch}),{},'member',action,body),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+  }
+ }
+ const unrelated='40000000-0000-4000-8000-000000000002';
+ await assert.rejects(route(db(original),{},'member','user.booking.update',{...body,bookingId:unrelated}),{code:'BOOKING_ONSITE_UNAVAILABLE'});
+});

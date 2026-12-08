@@ -70,7 +70,9 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     if(!integer(body.maxPartySize,1,10)||typeof body.requirePrimaryTechnician!=='boolean'||
      !text(body.primaryTechnicianId)||body.primaryTechnicianId!==''&&!uuid.test(body.primaryTechnicianId)||
       body.requirePrimaryTechnician&&body.primaryTechnicianId==='')throw invalid('請確認預約人數與主要技師。');
-    return fields(body,['expectedUpdatedAt','maxPartySize','requirePrimaryTechnician','primaryTechnicianId']);
+    if(body.allowMemberOnsiteFemale!==undefined&&typeof body.allowMemberOnsiteFemale!=='boolean')
+      throw invalid('請確認現場安排設定。');
+    return fields(body,['expectedUpdatedAt','maxPartySize','requirePrimaryTechnician','primaryTechnicianId','allowMemberOnsiteFemale']);
   }
   if(!integer(body.slotIntervalMinutes,5,120)||body.slotIntervalMinutes%5!==0||
      !integer(body.minAdvanceDays,0,365)||!integer(body.maxAdvanceDays,0,365)||

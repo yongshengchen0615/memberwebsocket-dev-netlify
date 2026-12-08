@@ -2,7 +2,7 @@ import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
-import { bookingTechnicianViolation } from '../_shared/booking-technician-eligibility.mjs';
+import { bookingTechnicianViolation, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { businessContext, businessEnv, serveBusiness } from '../_shared/business-runtime.ts';
 import { hasCurrentTermsConsent } from "../_shared/membership-terms.ts";
 import { readJsonObject } from "../_shared/request-body.ts";
@@ -133,13 +133,21 @@ async function isActiveBookingHoliday(supabase: ReturnType<typeof db>, date: str
 }
 
 async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salutation = "", useMemberRoster = false) {
+  const settingsFields = "max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled";
+  // Keep both projections literal so PostgREST infers the selected columns.
+  const settingsQuery = supabase.from("booking_settings");
+  const settingsRead = (supabase as any).businessFeatures
+    ? settingsQuery.select(`${settingsFields},allow_member_onsite_female` as const).eq("id", 1).single()
+    : settingsQuery.select(settingsFields).eq("id", 1).single();
   const [settingsResult, techResult] = await Promise.all([
-    supabase.from("booking_settings").select("max_party_size,primary_technician_id,require_primary_technician,min_advance_days,max_advance_days,work_start_time,work_end_time,slot_interval_minutes,slot_buffer_minutes,max_end_overrun_minutes,technician_hours_enabled").eq("id", 1).single(),
+    settingsRead,
     useMemberRoster ? supabase.rpc("platform_member_booking_active_technicians")
       : supabase.from("booking_technicians").select("id,is_active,gender,allowed_service_ids").eq("is_active", true),
   ]);
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
   const settings = settingsResult.data;
+  const allowMemberOnsiteFemale = "allow_member_onsite_female" in settings
+    ? settings.allow_member_onsite_female : undefined;
   const rawParticipants = Array.isArray(body.participants) ? body.participants : [];
   if (rawParticipants.length < 1 || rawParticipants.length > Number(settings.max_party_size || 1)) {
     throw new ApiError(400, "INVALID_PARTY_SIZE", "預約人數超出目前允許範圍。");
@@ -203,7 +211,9 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   let totalAmount = Number(storeService.price_amount || 0);
   const assignments: Json[] = [], staffParticipants: Json[] = [];
   for (const participant of normalized) {
-    const violation = bookingTechnicianViolation(participant, participant.technicianId ? technicianMap.get(participant.technicianId) : null, participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean));
+    const services=participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean);
+    const violation=bookingTechnicianViolation(participant,participant.technicianId?technicianMap.get(participant.technicianId):null,services)
+      || memberOnsiteViolation(participant,services,allowMemberOnsiteFemale);
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantServiceMinutes = 0;
     let hasAddOn = false;

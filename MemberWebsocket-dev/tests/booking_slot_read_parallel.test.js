@@ -25,8 +25,8 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
-function normalize(db, useMemberRoster = false) {
-  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null };
+function normalize(db, useMemberRoster = false, memberOnsiteViolation = () => null) {
+  const context = { STORE_SERVICE_ID: storeId, ApiError, uuid: String, optionalUuid: value => String(value || ''), bookingTechnicianViolation: () => null, memberOnsiteViolation };
   const code = source.slice(source.indexOf('async function normalizeGroup('), source.indexOf('async function slots('));
   return runInNewContext(stripTypeScriptTypes(code) + '\nnormalizeGroup', context)(db, body, 'mr', useMemberRoster);
 }
@@ -98,4 +98,37 @@ test('the business slot read rejects a stale suspended technician using one scop
   };
   await assert.rejects(normalize(db, true), { code: 'BOOKING_PRIMARY_TECHNICIAN_DISABLED' });
   assert.deepEqual(calls, ['booking_settings','platform_member_booking_active_technicians']);
+});
+
+test('the group slot settings projection keeps the merchant toggle optional for legacy schemas', async () => {
+  for (const merchant of [false, true]) {
+    const selections = [];
+    const policyInputs = [];
+    const db = {
+      ...(merchant ? { businessFeatures: { booking: true } } : {}),
+      from(table) {
+        const result = { data: {
+          booking_settings: merchant ? { ...settings, allow_member_onsite_female: false } : settings,
+          booking_technicians: technicians,
+          booking_services: services,
+          booking_service_types: [],
+        }[table] };
+        const query = { select(fields) {
+          if (table === 'booking_settings') selections.push(fields.split(','));
+          return query;
+        }, eq: () => query, in: () => query, single: () => query,
+        then: (resolve, reject) => Promise.resolve(result).then(resolve, reject) };
+        return query;
+      },
+    };
+    const result = await normalize(db, false, (_participant, _services, allowOnsite) => {
+      policyInputs.push(allowOnsite);
+      return null;
+    });
+    assert.equal(selections.length, 1);
+    assert.equal(selections[0].includes('allow_member_onsite_female'), merchant);
+    assert.ok(selections[0].includes('technician_hours_enabled'));
+    assert.deepEqual(policyInputs, [merchant ? false : undefined]);
+    assert.equal(result.assignments[0].technicianId, technicianId);
+  }
 });
