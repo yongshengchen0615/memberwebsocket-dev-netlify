@@ -255,6 +255,22 @@ test('AC-ITEM-GENDER: rollout backfills each item once and isolates explicit ove
   await assert.rejects(check(h.svc),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
   await h.q("update S.booking_service_types set female_requires_female_technician=false where name='QA'");
   await assert.rejects(check(h.svc),/BOOKING_FEMALE_TECHNICIAN_REQUIRED/);
+  const fs=require('node:fs'),path=require('node:path');
+  const phoneRule=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261205164490_admin_phone_booking_service_type_parity.sql'),'utf8');
+  const register=(requestId,clock,items)=>h.q("select (S.admin_create_phone_booking_request($1,$2,current_date+4,$4,'陳','ms','0912345678',$3,'')).id",[requestId,owner,items,clock]);
+  const twoTypeMatches=[{serviceId:h.svc,quantity:1},{serviceId:other,quantity:1}];
+  const legacyId='PHONE-'+crypto.randomUUID();
+  const legacy=(await register(legacyId,'15:00',[{serviceId:h.svc,quantity:2}]))[0].id;
+  await h.db.exec(phoneRule);
+  const phoneDefinition=async schema=>(await h.db.query('select pg_get_functiondef($1::regprocedure) body',[
+    schema+'.admin_create_phone_booking_request(text,text,date,time without time zone,text,text,text,jsonb,text)'])).rows[0].body;
+  const installed=await phoneDefinition(h.s);
+  await h.db.query('select platform_private.install_admin_phone_booking_service_type_parity($1)',[h.s]);
+  assert.equal((await phoneDefinition(h.s)).match(/PHONE_BOOKING_DUPLICATE_SERVICE_TYPE/g)?.length,1,'reapplying the installer must not insert duplicate policy checks');
+  assert.equal(await phoneDefinition(h.s),installed,'reapplying the installer preserves the exact definition');
+  assert.equal((await register(legacyId,'15:00',[{serviceId:h.svc,quantity:2}]))[0].id,legacy,'the new rule preserves exact replay of an existing booking');
+  await assert.rejects(register('PHONE-'+crypto.randomUUID(),'13:00',[{serviceId:h.svc,quantity:2}]),/PHONE_BOOKING_SINGLE_SERVICE_QUANTITY/);
+  await assert.rejects(register('PHONE-'+crypto.randomUUID(),'13:00',twoTypeMatches),/PHONE_BOOKING_DUPLICATE_SERVICE_TYPE/);
   const newPhone=(await h.q("select (S.admin_create_phone_booking_request($1,$2,current_date+4,'10:00','陳','ms','0912345678',$3,'')).id",
     ['PHONE-'+crypto.randomUUID(),owner,[{serviceId:h.svc,quantity:1}]]))[0].id;
   assert.equal((await h.q('select gender from S.booking_participants where booking_id=$1',[newPhone]))[0].gender,'female');
@@ -267,6 +283,8 @@ test('AC-ITEM-GENDER: rollout backfills each item once and isolates explicit ove
   assert.deepEqual(columns,[{is_nullable:'NO',column_default:'false'}]);
   const definition=(await h.db.query('select pg_get_functiondef($1::regprocedure) body',[fresh.runtime_schema+'.validate_group_booking_eligibility(jsonb)'])).rows[0].body;
   assert.match(definition,/v_service\.female_requires_female_technician/);
+  assert.match(await phoneDefinition(fresh.runtime_schema),/PHONE_BOOKING_DUPLICATE_SERVICE_TYPE/,
+    'a newly provisioned tenant receives the same phone policy');
  }finally{await h.db.close();}
 });
 

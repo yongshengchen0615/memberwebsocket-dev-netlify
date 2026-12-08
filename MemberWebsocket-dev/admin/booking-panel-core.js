@@ -2140,8 +2140,8 @@
       '<form class="booking-admin-form booking-phone-form" data-phone-booking-form>',
       '<p class="booking-admin-time">比照用戶端選擇預約項目及開始時段。灰色表示已被預約、已過期或不可使用；必須取消原預約後才會開放。新登記不建立 LINE 會員、點數或票券。</p>',
       '<fieldset class="booking-phone-fieldset"><legend>可選預約項目</legend>',
-      '<p class="booking-phone-help">依服務類型分類；按「增加」後會列入目前選擇。相同項目最多 2 份。</p>',
-      '<div data-phone-service-picker class="booking-phone-service-picker"></div></fieldset>',
+      '<p class="booking-phone-help">每種類型限選一項。若要更換，請先移除原項目。</p>',
+      '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p><div data-phone-service-picker class="booking-phone-service-picker"></div></fieldset>',
       '<fieldset class="booking-phone-fieldset"><legend>目前選擇</legend>',
       '<div data-phone-selected-list class="booking-phone-selected-list"></div>',
       '<p data-phone-duration class="booking-phone-duration" role="status" aria-live="polite">請先選擇預約項目。</p></fieldset>',
@@ -2159,6 +2159,7 @@
     ].join('');
     const form = els.bookingAdminCrudModalBody.querySelector('[data-phone-booking-form]');
     const servicePicker = form.querySelector('[data-phone-service-picker]');
+    const serviceMessage = form.querySelector('[data-phone-service-message]');
     const selectedList = form.querySelector('[data-phone-selected-list]');
     const durationLabel = form.querySelector('[data-phone-duration]');
     const slotGrid = form.querySelector('[data-phone-slot-grid]');
@@ -2166,6 +2167,15 @@
     const submit = form.querySelector('button[type="submit"]');
     const message = form.querySelector('[data-modal-message]');
     const selected = new Map();
+    const colors = window.BookingServiceTypeColor;
+    const category = service => String(service?.serviceType || '').trim() || '其他';
+    const typeKey = service => colors?.normalize(category(service)) || category(service).toLowerCase();
+    const colorType = (element, name) => {
+      const slot = colors?.slot(name);
+      if (!Number.isInteger(slot)) return;
+      element.dataset.serviceTypeColor = String(slot);
+      element.classList.add('booking-phone-type-' + slot);
+    };
     let selectedSlot = null;
     let loadingSlots = false;
     let totalMinutes = null;
@@ -2206,9 +2216,10 @@
         if (!service) continue;
         const row = document.createElement('div');
         row.className = 'booking-phone-selected-item';
+        colorType(row, category(service));
         const summary = document.createElement('span');
         const title = document.createElement('strong');
-        title.textContent = service.title + ' × ' + quantity;
+        title.textContent = service.title;
         const details = document.createElement('small');
         details.textContent = (Number(service.durationMinutes || 0) * quantity) + ' 分鐘 · ' +
           formatMoney(Number(service.priceAmount || 0) * quantity);
@@ -2220,14 +2231,14 @@
         remove.setAttribute('aria-label', '移除 ' + service.title);
         remove.addEventListener('click', () => {
           const next = new Map(selected);
-          if (quantity > 1) next.set(serviceId, quantity - 1);
-          else next.delete(serviceId);
+          next.delete(serviceId);
           if (![...next.keys()].some((id) => services.some((item) => item.serviceId === id && !item.requiresCompanionService))
             && [...next.keys()].some((id) => services.some((item) => item.serviceId === id && item.requiresCompanionService))) {
-            return showMessage(message, '加購項目不能單獨保留，請先移除加購項目。', 'error');
+            return showMessage(serviceMessage, '加購項目不能單獨保留，請先移除加購項目。', 'error');
           }
           selected.clear();
           for (const [id, count] of next) selected.set(id, count);
+          clearMessage(serviceMessage);
           clearMessage(message);
           renderSelections();
           refreshSlots();
@@ -2239,13 +2250,15 @@
     };
     const groups = new Map();
     services.forEach((service) => {
-      const name = String(service.serviceType || '其他').trim() || '其他';
-      if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(service);
+      const key = typeKey(service);
+      if (!groups.has(key)) groups.set(key, { name: category(service), rows: [] });
+      groups.get(key).rows.push(service);
     });
-    for (const [name, rows] of groups) {
+    for (const { name, rows } of groups.values()) {
       const section = document.createElement('section');
       section.className = 'booking-phone-service-group';
+      section.setAttribute('aria-label', name + '服務');
+      colorType(section, name);
       const heading = document.createElement('strong');
       heading.textContent = name + '（' + rows.length + '）';
       section.appendChild(heading);
@@ -2265,12 +2278,14 @@
         add.textContent = '增加';
         add.setAttribute('aria-label', '增加 ' + service.title);
         add.addEventListener('click', () => {
-          if (service.requiresCompanionService && !hasCompanion()) {
-            return showMessage(message, '加購項目需要先選擇一般預約項目。', 'error');
+          if (rows.some(item => selected.has(item.serviceId))) {
+            return showMessage(serviceMessage, '已選擇相同類型「' + name + '」的服務，請先移除原項目。', 'error');
           }
-          const count = selected.get(service.serviceId) || 0;
-          if (count >= 2) return showMessage(message, '相同預約項目最多可選 2 份。', 'error');
-          selected.set(service.serviceId, count + 1);
+          if (service.requiresCompanionService && !hasCompanion()) {
+            return showMessage(serviceMessage, '加購項目需要先選擇一般預約項目。', 'error');
+          }
+          selected.set(service.serviceId, 1);
+          clearMessage(serviceMessage);
           clearMessage(message);
           renderSelections();
           refreshSlots();

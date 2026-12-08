@@ -155,6 +155,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["DUPLICATE_SERVICE_TYPE", 400, "DUPLICATE_SERVICE_TYPE", "項目類型不可重複。"],
     ["INVALID_BOOKING_ITEMS", 400, "INVALID_BOOKING_ITEMS", "請至少選擇一個預約項目。"],
     ["INVALID_BOOKING_QUANTITY", 400, "INVALID_BOOKING_QUANTITY", "每個預約項目的數量只能選擇 1 或 2。"],
+    ["PHONE_BOOKING_DUPLICATE_SERVICE_TYPE", 400, "PHONE_BOOKING_DUPLICATE_SERVICE_TYPE", "相同類型的服務只能選一項，請先移除原項目。"],
+    ["PHONE_BOOKING_SINGLE_SERVICE_QUANTITY", 400, "PHONE_BOOKING_SINGLE_SERVICE_QUANTITY", "登記預約每個項目限選一份。"],
     ["DUPLICATE_BOOKING_SERVICE", 400, "DUPLICATE_BOOKING_SERVICE", "同一個預約項目只能選擇一次，請用數量調整。"],
     ["INVALID_BOOKING_DURATION", 400, "INVALID_BOOKING_DURATION", "預約服務總時間不正確。"],
     ["INVALID_BOOKING_SLOT", 400, "INVALID_BOOKING_SLOT", "這段預約時間超出管理員上班時間。"],
@@ -758,9 +760,24 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
     items: visible.map(({serviceId, quantity}) => ({serviceId, quantity})) };
 }
 
-async function generateSlots(supabase: SupabaseClient, body: Json, member: any): Promise<Json> {
+async function generateSlots(supabase: SupabaseClient, body: Json, member: any, adminPhone = false): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
+  if (adminPhone) {
+    const categories = new Set<string>();
+    for (const item of items) {
+      if (item.serviceId === STORE_SERVICE_ID) continue;
+      if (item.quantity !== 1) {
+        throw new ApiError(400, "PHONE_BOOKING_SINGLE_SERVICE_QUANTITY", "登記預約每個項目限選一份。");
+      }
+      const label = String(item.service.service_type ?? "").trim() || legacyServiceType(item.service.description) || "其他";
+      const category = label.toLocaleLowerCase("zh-Hant-TW");
+      if (categories.has(category)) {
+        throw new ApiError(400, "PHONE_BOOKING_DUPLICATE_SERVICE_TYPE", `已選擇相同類型「${label}」的服務，請先移除原項目。`);
+      }
+      categories.add(category);
+    }
+  }
   assertLegacyMemberGender(member);
   const { settings } = await memberBookingSettings(supabase, member);
   const useRoster = Boolean(member && settings.technician_hours_enabled === true);
@@ -885,7 +902,7 @@ async function adminPhoneSlots(supabase: SupabaseClient, body: Json): Promise<Js
   const result = await generateSlots(supabase, {
     bookingDate: body.bookingDate,
     items: [...raw, { serviceId: STORE_SERVICE_ID, quantity: 1 }],
-  }, null);
+  }, null, true);
   // Phone booking SQL caps occupied duration at 1439 minutes.
   if (Number(result.totalDurationMinutes) > 1439) {
     throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約服務總時間過長。");
