@@ -144,6 +144,7 @@ function render({ booking: value, group, services = [], types = [], primaryTechn
   }[c]));
   const context = {
     els: element,
+    window: {},
     state: { booking: { groups: { [value.bookingId]: group } } },
     completionPreviewData: () => calculate({ booking: value, group, services, types, primaryTechnicianId }),
     escapeHtml,

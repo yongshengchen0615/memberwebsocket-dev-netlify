@@ -95,6 +95,54 @@ test('booking ticket eligibility, service reconciliation and redemption use real
    await assert.rejects(query("select complete_booking_with_benefits_request(id,updated_at,'test:admin','QA') from bookings where id=$1",[booking]),/INVALID_BOOKING_TRANSITION/);
    assert.equal((await query('select count(*)::int n from booking_completion_settlements where booking_id=$1',[booking]))[0].n,1);
   });
+  await t.test('a disabled member’s already-confirmed booking completes without points, time, or ticket consumption',async()=>{
+   const install=fs.readFileSync(path.join(root,'supabase/migrations/20261205164480_confirm_disabled_member_booking_settlement.sql'),'utf8');
+   await db.exec("create schema if not exists platform_private; alter table public.booking_completion_settlements add column if not exists correction_context jsonb; alter table public.bookings add column if not exists service_recipient_member_id uuid");
+   await db.exec(install.split('do $upgrade$')[0]);
+   await db.exec("select platform_private.install_disabled_member_booking_settlement('public')");
+   const previous=(await query("select (create_booking_bundle_request('BOOK-QA-DISABLED-01',$1,'2099-01-01','14:00',$2,'QA')).id id",[other,JSON.stringify([{serviceId:service,quantity:1},{serviceId:second,quantity:1},{serviceId:"00000000-0000-4000-8000-000000000010",quantity:1}])]))[0].id;
+   await query("update bookings set status='confirmed' where id=$1",[previous]);
+   await query("insert into event_ticket_claims(claim_id,event_ticket_id,member_id,ticket_type,ticket_title) values('QA-DISABLED-CLAIM',$1,$2,'coupon','QA event')",[event,other]);
+   await query("select replace_booking_benefit_selections_request($1,$2,$3)",[previous,other,JSON.stringify([{kind:'event',id:'QA-DISABLED-CLAIM'}])]);
+   await query("update members set status='disabled' where id=$1",[other]);
+   const settle=(actor='test:admin')=>query("select complete_booking_with_benefits_request(id,updated_at,$2,'QA') result from bookings where id=$1",[previous,actor]);
+   await assert.rejects(settle('test:ticket-other'),/MEMBERSHIP_REQUIRED|ADMIN_REQUIRED/);
+   await assert.rejects(settle(),/BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED/);
+   assert.equal((await query("select status from bookings where id=$1",[previous]))[0].status,'confirmed');
+   const confirm=(actor='test:admin')=>query("select admin_confirm_disabled_booking_completion(id,updated_at,$2,'QA') result from bookings where id=$1",[previous,actor]);
+   await assert.rejects(confirm('test:ticket-other'),/ADMIN_REQUIRED/);
+   const result=(await confirm())[0].result.settlement;
+   assert.equal(result.serviceMinutes,0);
+   assert.deepEqual(result.rewards,[]);
+   assert.deepEqual(result.redemptions,[]);
+   assert.equal(result.memberRewardsSkipped,true);
+   assert.equal((await query("select status from bookings where id=$1",[previous]))[0].status,'completed');
+   assert.equal((await query("select status from members where id=$1",[other]))[0].status,'disabled');
+   assert.equal((await query("select status from booking_benefit_selections where booking_id=$1",[previous]))[0].status,'cancelled');
+   assert.equal((await query("select status from event_ticket_claims where claim_id='QA-DISABLED-CLAIM'"))[0].status,'claimed');
+   assert.equal((await query("select count(*)::int n from point_entries where member_id=$1",[other]))[0].n,0);
+   assert.equal((await query("select count(*)::int n from service_time_entries where member_id=$1",[other]))[0].n,0);
+   await assert.rejects(confirm(),/INVALID_BOOKING_TRANSITION/);
+   assert.equal((await query("select count(*)::int n from booking_completion_settlements where booking_id=$1",[previous]))[0].n,1);
+   await query("update members set status='active' where id=$1",[other]);
+  });
+  await t.test('pending receipt binds only after explicit disabled-member confirmation; restored accounts require a fresh preview',async()=>{
+   const booked=(await query("select (create_booking_bundle_request('BOOK-QA-DISABLED-02',$1,'2099-01-01','16:00',$2,'QA')).id id",[other,JSON.stringify([{serviceId:service,quantity:1},{serviceId:"00000000-0000-4000-8000-000000000010",quantity:1}])]))[0].id;
+   await query("update bookings set status='confirmed' where id=$1",[booked]);
+   await query("insert into booking_receipts(receipt_id,booking_id,member_id,request_id,object_path,declared_mime_type,declared_size_bytes,status) values('QA-DISABLED-RECEIPT',$1,$2,'QA-RECEIPT-REQ','qa/disabled-receipt','image/jpeg',100,'awaiting_review')",[booked,other]);
+   const call=()=>query("select admin_confirm_disabled_booking_completion(id,updated_at,'test:admin','QA') result from bookings where id=$1",[booked]);
+   await assert.rejects(call(),/BOOKING_DISABLED_MEMBER_STATE_CHANGED/);
+   await query("update members set status='disabled' where id=$1",[other]);
+   try{
+    await assert.rejects(query("select admin_confirm_booking_receipt_request(id,updated_at,'test:admin','QA') from bookings where id=$1",[booked]),/BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED/);
+    assert.equal((await query("select status from booking_receipts where booking_id=$1",[booked]))[0].status,'awaiting_review');
+    const result=(await call())[0].result;
+    assert.equal(result.receiptId,'QA-DISABLED-RECEIPT');
+    assert.equal(result.settlement.memberRewardsSkipped,true);
+    assert.equal((await query("select status from booking_receipts where booking_id=$1",[booked]))[0].status,'bound');
+    assert.deepEqual((await query("select correction_context from booking_completion_settlements where booking_id=$1",[booked]))[0].correction_context,{primaryTechnicianId:null,rules:[],memberRewardsSkipped:true});
+   }finally{await query("update members set status='active' where id=$1",[other]);}
+  });
   await t.test('public roles cannot invoke privileged eligibility, reconciliation or redemption',async()=>{
    for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(options(),/permission denied/);await assert.rejects(redeem('points',['QA-POINT'],'QA-USE-POINT-1'),/permission denied/);await db.exec('reset role');}
   });

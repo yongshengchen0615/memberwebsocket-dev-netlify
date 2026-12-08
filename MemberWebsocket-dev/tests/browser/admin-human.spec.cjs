@@ -10,6 +10,12 @@ test.beforeEach(async({page},info)=>{
   const handleFixtureRoute=async route=>{
     if(route.request().url().includes('/storage/'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text y="40">QA receipt</text></svg>'});
     const {action,operation,...payload}=route.request().postDataJSON();
+    if(info.disabledMemberSettlement && action==='admin.booking.status.complete'){
+      (info.disabledMemberAttempts??=[]).push(payload.confirmDisabledMember);
+      if(payload.confirmDisabledMember!==true)return route.fulfill({status:409,json:{ok:false,error:{
+        code:'BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED',message:'此用戶已停用，確定要結算嗎？',
+      }}});
+    }
     try {
       const data=await transport(host.sessions.get(run),action||operation,payload,new URL(route.request().url()).pathname.split('/').at(-1));
       if((action||operation)==='admin.calendar-items.save'&&info.calendarResponseGate)await info.calendarResponseGate;
@@ -22,6 +28,7 @@ test.beforeEach(async({page},info)=>{
   // Route it through the same response gate so the real pending-write UI
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
+  await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
   await page.route('https://nominatim.openstreetmap.org/**',r=>r.fulfill({json:[{lat:'25.033',lon:'121.5654',display_name:'QA Taipei'}]}));
@@ -858,6 +865,35 @@ test('BOOKING_REJECTION_WALKIN_GUARD — required reason, original window, inclu
     bookingSource:'phone',startTime:'10:30',totalDurationMinutes:20,status:'confirmed',sourceBookingId:'booking-1'
   });
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+});
+
+for (const shouldConfirm of [false,true]) test('BOOKING_DISABLED_MEMBER_SETTLEMENT_'+shouldConfirm+' — no write without explicit confirmation',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  info.fixture.groups['booking-1']={partySize:1,participants:[{
+    position:1,technicianId:'tech-1',technicianName:'QA primary',isPrimaryTechnician:true,items:info.fixture.bookings[0].items,
+  }]};
+  info.disabledMemberSettlement=true;
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  await p.locator('[data-booking-id="booking-1"]').getByRole('button',{name:'確認服務完成'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');
+  await modal.getByRole('button',{name:'確認完成並結算'}).click();
+  const acknowledgment=modal.getByRole('button',{name:'確定結算（不發會員獎勵）'});
+  await expect(acknowledgment).toBeVisible();
+  await expect(modal.locator('[data-disabled-member-settlement]')).toContainText('此用戶已停用，確定要結算嗎？');
+  expect(info.fixture.bookings[0].status).toBe('confirmed');
+  expect(info.disabledMemberAttempts).toEqual([undefined]);
+  if(shouldConfirm){
+    await acknowledgment.click();
+    await expect(modal).toBeHidden();
+    expect(info.disabledMemberAttempts).toEqual([undefined,true]);
+    expect(info.fixture.bookings[0].status).toBe('completed');
+  }else{
+    await modal.getByRole('button',{name:'返回'}).click();
+    await expect(modal).toBeHidden();
+    expect(info.disabledMemberAttempts).toEqual([undefined]);
+    expect(info.fixture.bookings[0].status).toBe('confirmed');
+  }
 });
 
 for(const width of [390,1280])test('BOOKING_COMPLETION_REVIEW_'+width+' — booking details, per-person items, tickets, responsive review and cancel without write',async({page:p},info)=>{
