@@ -2,7 +2,6 @@
   'use strict';
 
   const endpointSuffix = '/functions/v1/fixed-ticket-automation';
-  const templateById = new Map();
   const originalFetch = window.fetch.bind(window);
   const TARGETED_MESSAGE = '此日曆項目由壽星固定票券自動管理；請回到活動票券中的固定票券設定修改或關閉。';
   const FIXED_TIER_HELP = '固定票券只有符合所選會員等級才會自動取得並可使用；票券頁只顯示已取得的票券。日曆呈現依「會員階級顯示規則」，較高階鎖定預覽不可領取或使用。';
@@ -12,15 +11,6 @@
     return url.includes(endpointSuffix);
   }
 
-  function captureTemplates(payload) {
-    const data = payload && payload.data && typeof payload.data === 'object' ? payload.data : {};
-    const templates = Array.isArray(data.templates) ? data.templates : data.template ? [data.template] : [];
-    for (const template of templates) {
-      const id = String(template && template.fixedTicketId || '');
-      if (id) templateById.set(id, template);
-    }
-  }
-
   function ensureControl() {
     const section = document.getElementById('fixedTicketScheduleFields');
     if (!section) return null;
@@ -28,7 +18,7 @@
     if (input) return input;
 
     const block = document.createElement('div');
-    block.className = 'fixed-ticket-inline-actions';
+    block.className = 'fixed-ticket-inline-actions fixed-ticket-calendar-controls';
 
     const label = document.createElement('label');
     label.className = 'fixed-ticket-notify';
@@ -56,6 +46,12 @@
     const input = ensureControl();
     const summary = document.getElementById('fixedTicketCalendarSummary');
     if (!input || !summary) return;
+    if (window.BusinessWorkspace?.closedEventDefinitions?.()||window.BusinessWorkspace?.deferredOfferCalendar?.()) {
+      summary.textContent = input.checked
+        ? '先儲存勾選；活動票券和會員日曆都開通後，才會依發放週期顯示。'
+        : '先儲存取消勾選；活動票券和會員日曆都開通後，此票券不會顯示在會員日曆。';
+      return;
+    }
     if (!input.checked) {
       summary.textContent = '此固定票券不會顯示在會員日曆。';
       return;
@@ -78,10 +74,9 @@
     if (help.textContent !== text) help.textContent = text;
   }
 
-  function syncSelectedTemplate(fixedTicketId) {
+  function loadSelection(template) {
     const input = ensureControl();
     if (!input) return;
-    const template = templateById.get(String(fixedTicketId || ''));
     input.checked = Boolean(template && template.calendarEnabled);
     updateSummary();
     updateTierHelp();
@@ -160,15 +155,10 @@
       } catch (_) {}
     }
 
-    const response = await originalFetch(input, nextInit);
-    try {
-      const payload = await response.clone().json();
-      captureTemplates(payload);
-    } catch (_) {}
-    return response;
+    return originalFetch(input, nextInit);
   };
 
-  window.FixedTicketCalendarOption=Object.freeze({capture:(data)=>captureTemplates({data})});
+  window.FixedTicketCalendarOption=Object.freeze({loadSelection});
 
   function ready() {
     const form = document.getElementById('eventTicketForm');
@@ -186,13 +176,6 @@
     form.addEventListener('change', (event) => {
       if (event.target && event.target.id === 'fixedTicketScheduleType') updateSummary();
       if (event.target && event.target.id === 'eventTicketType') window.queueMicrotask(updateTierHelp);
-    });
-
-    document.getElementById('eventTicketListItems')?.addEventListener('click', (event) => {
-      const fixed = event.target instanceof Element ? event.target.closest('[data-fixed-ticket-id]') : null;
-      if (!fixed) return;
-      const id = String(fixed.getAttribute('data-fixed-ticket-id') || '');
-      window.setTimeout(() => syncSelectedTemplate(id), 0);
     });
 
     document.getElementById('newEventTicketButton')?.addEventListener('click', () => window.setTimeout(resetControl, 0));

@@ -1,7 +1,11 @@
 (() => {
   'use strict';
 
+  const nativeOnly = document.currentScript?.dataset.nativeWorkbenchOnly === 'true';
+  const nativeAllowed = () => window.BusinessWorkspace?.canUseNativeTicketVisibility?.() === true;
   let session;
+  let pendingActivation = false;
+  let draftConflict = false;
   let version = '';
   let savedPolicy = null;
   let busy = false;
@@ -12,6 +16,10 @@
   };
 
   async function request(action, payload = {}) {
+    if (nativeOnly) {
+      if (!nativeAllowed()) throw new Error('目前無法設定會員階級顯示規則。');
+      return window.NativeAdminWorkbench.request(action, payload);
+    }
     return window.MemberSystem.request(session.config, 'admin', session.idToken, action, payload);
   }
 
@@ -30,8 +38,8 @@
     section.setAttribute('aria-labelledby', 'ticketVisibilitySettingsTitle');
     section.innerHTML = `
       <header class="usage-policy-heading">
-        <div><p class="kicker">Member visibility</p><h3 id="ticketVisibilitySettingsTitle">會員階級顯示規則</h3><p>統一控制活動票券、活動日曆與預約入口的顯示方式；不改變會員資格或實際使用權限。</p></div>
-        <div class="usage-policy-current"><span>目前生效</span><strong id="ticketVisibilityCurrent">載入中…</strong></div>
+        <div><p class="kicker">Member visibility</p><h3 id="ticketVisibilitySettingsTitle">會員階級顯示規則</h3><p>設定活動票券、活動日曆與預約入口的預設顯示方式；不改變會員資格或實際使用權限。</p></div>
+        <div class="usage-policy-current"><span id="ticketVisibilityCurrentState">目前生效</span><strong id="ticketVisibilityCurrent">載入中…</strong></div>
       </header>
       <div class="usage-policy-body">
         <div class="usage-policy-control">
@@ -51,7 +59,7 @@
       <p id="ticketVisibilityStatus" class="usage-policy-status" role="status" aria-live="polite">正在載入設定…</p>
       <footer class="usage-policy-footer"><span id="ticketVisibilityChangeStatus">設定載入中</span><div class="usage-policy-buttons"><button id="refreshTicketVisibility" type="button" class="button button-outline">重新載入</button><button id="saveTicketVisibility" type="button" class="button button-dark" disabled>儲存顯示規則</button></div></footer>
     `;
-    panel.prepend(section);
+    panel.insertBefore(section, panel.querySelector(':scope > .card-workspace'));
     section.hidden = true;
     section.classList.add('hidden');
     const select = section.querySelector('#ticketVisibilityPolicy');
@@ -60,21 +68,22 @@
     const refresh = section.querySelector('#refreshTicketVisibility');
 
     function render() {
-      const enabled = tierEnabled === true;
+      const enabled = tierEnabled === true && (!nativeOnly || nativeAllowed());
       section.hidden = !enabled;
       section.classList.toggle('hidden', !enabled);
       section.setAttribute('aria-hidden', String(!enabled));
       const policy = select.value;
       const loaded = savedPolicy !== null;
-      const dirty = loaded && policy !== savedPolicy;
+      const dirty = loaded && (policy !== savedPolicy || draftConflict);
       select.disabled = !enabled || !loaded || busy;
       button.disabled = !enabled || !loaded || !dirty || busy;
       refresh.disabled = !enabled || busy;
       section.dataset.dirty = String(dirty);
+      section.querySelector('#ticketVisibilityCurrentState').textContent = (pendingActivation || draftConflict) ? '預存設定' : '目前生效';
       section.querySelector('#ticketVisibilityCurrent').textContent = loaded ? labels[savedPolicy] : '載入中…';
       section.querySelector('#ticketVisibilityPreviewTitle').textContent = labels[policy] || '尚未設定';
       section.querySelector('#ticketVisibilityPreview').textContent = describe(policy);
-      section.querySelector('#ticketVisibilityChangeStatus').textContent = !loaded ? '設定載入中' : dirty ? '有尚未儲存的變更' : '已與目前設定同步';
+      section.querySelector('#ticketVisibilityChangeStatus').textContent = !loaded ? '設定載入中' : draftConflict ? '原設定已變更，請重新確認預存顯示規則' : dirty ? '有尚未儲存的變更' : pendingActivation ? '開通後才套用' : '已與目前設定同步';
       section.querySelectorAll('[data-visibility-mode]').forEach((card) => {
         card.classList.toggle('is-selected', card.dataset.visibilityMode === policy);
       });
@@ -90,11 +99,15 @@
         if (tierEnabled === null) tierEnabled = session.config?.membershipTierEnabled !== false;
         if (!tierEnabled) { status.textContent = ''; return; }
         const features=session.config.grantedFeatures;
-        if(features&&(features.points!==true||features.events!==true)){status.textContent='';return;}
+        if(nativeOnly ? !nativeAllowed() : features&&(features.points!==true||features.events!==true)){
+          status.textContent='';return;
+        }
         const result = await request('admin.ticket-visibility.get');
         if (!Object.hasOwn(labels, result.visibilityPolicy)) throw new Error('顯示規則資料不正確，請檢查設定。');
         version = String(result.updatedAt || '');
         savedPolicy = result.visibilityPolicy;
+        pendingActivation = result.pendingActivation === true;
+        draftConflict = result.draftConflict === true;
         select.value = savedPolicy;
         status.textContent = '';
       } catch (error) {
@@ -107,7 +120,7 @@
 
     select.addEventListener('change', () => { status.textContent = ''; render(); });
     button.addEventListener('click', async () => {
-      if (busy || tierEnabled !== true || savedPolicy === null || select.value === savedPolicy) return;
+      if (busy || tierEnabled !== true || (nativeOnly && !nativeAllowed()) || savedPolicy === null || (select.value === savedPolicy && !draftConflict)) return;
       busy = true;
       button.textContent = '儲存中…';
       status.textContent = '';
@@ -120,7 +133,9 @@
         version = String(result.updatedAt || '');
         savedPolicy = Object.hasOwn(labels, result.visibilityPolicy) ? result.visibilityPolicy : select.value;
         select.value = savedPolicy;
-        status.textContent = '已儲存顯示規則，會員端將同步更新。';
+        pendingActivation = result.pendingActivation === true;
+        draftConflict = result.draftConflict === true;
+        status.textContent = pendingActivation ? '已預存顯示規則，開通後才套用。' : '已儲存顯示規則，會員端將同步更新。';
       } catch (error) {
         status.textContent = error && error.message || '儲存失敗，請重新載入最新設定。';
       } finally {
@@ -128,6 +143,15 @@
         button.textContent = '儲存顯示規則';
         render();
       }
+    });
+    if (nativeOnly) window.addEventListener('member-admin:features-updated', () => {
+      if (!nativeAllowed()) {
+        version = '';
+        savedPolicy = null;
+        pendingActivation = draftConflict = false;
+      }
+      render();
+      if (nativeAllowed() && !busy) void load();
     });
     refresh.addEventListener('click', () => { void load(); });
     window.addEventListener('admin:membership-tier-feature-changed', (event) => {

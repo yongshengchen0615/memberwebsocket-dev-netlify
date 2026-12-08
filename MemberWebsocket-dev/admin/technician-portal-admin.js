@@ -130,18 +130,19 @@
     }
     function renderSettings(reply) {
       const cfg=reply?.technician || {};
-      const safe=reply?.canEditSettings===true;
+      const safe=reply?.canEditSettings===true,pendingActivation=reply?.pendingActivation===true;
+      if(pendingActivation)content.append(el('p','可預存技師 LINE 設定，開通預約與技師功能後才生效。'));
       const links=el('div','','business-client-links');
       links.append(el('p','在 LINE Developers 的技師 LIFF 設定貼上 Endpoint URL；將技師申請連結放到該商家技師官方帳號的圖文選單。'));
       const urls=el('div','','business-client-links');
-      entryLinks(urls,cfg,business,notify);links.append(urls);
+      if(!pendingActivation)entryLinks(urls,cfg,business,notify);links.append(urls);
       if(!safe){
         content.append(el('p','只有商家負責人可以修改技師 LINE 入口與通知憑證。'));
-        if(cfg.enabled)content.append(links);
+        if(cfg.enabled&&!pendingActivation)content.append(links);
         return;
       }
       const form=el('form');
-      const enabled=input(form,'enabled','啟用技師申請入口','checkbox');
+      const enabled=input(form,'enabled',pendingActivation?'開通後啟用技師申請入口':'啟用技師申請入口','checkbox');
       const liff=input(form,'liffId','技師 LIFF ID 或 LINE 入口網址');
       const login=input(form,'loginChannelId','技師 LINE Login Channel ID');
       const messaging=input(form,'messagingChannelId','通知 Messaging API Channel ID');
@@ -154,7 +155,7 @@
       login.pattern=messaging.pattern='[0-9]{5,30}';
       token.placeholder=cfg.hasChannelAccessToken?'留空沿用已儲存憑證':'輸入通知憑證';
       form.append(el('p','更換通知 Channel 時請填入新 Token；Token 儲存後不回填。','field-help'));
-      const save=button('驗證並儲存技師 LINE 設定',true);save.type='submit';form.append(save);
+      const save=button(pendingActivation?'驗證並預存技師 LINE 設定':'驗證並儲存技師 LINE 設定',true);save.type='submit';form.append(save);
       liff.addEventListener('change',()=>{
         const id=liffId(liff.value);
         if(!id)return;
@@ -184,7 +185,7 @@
         if(nextToken)data.channelAccessToken=nextToken;
         void mutate('platform.technician.settings.save',data,'已儲存技師 LINE 設定。');
       });
-      content.append(form,links);
+      content.append(form);if(!pendingActivation)content.append(links);
     }
     function renderReviews(reply) {
       if(reply?.canReview===false||!Array.isArray(reply?.applications)||!Array.isArray(reply.technicians)){
@@ -302,6 +303,7 @@
         if(!active(stamp))return;
         if(data.roster && !result?.createdTechnicianId)throw Error('無法確認技師建立結果，請以相同資料再試。');
         if(result?.createdTechnicianId)window.dispatchEvent(new CustomEvent('booking-admin:technician-provisioned',{detail:{business}}));
+        if(action==='platform.technician.settings.save'&&result?.pendingActivation===true)message='已預存技師 LINE 設定，開通後才生效。';
         const delivery=result?.notificationStatus;
         if(action==='platform.technician.review'&&delivery==='accepted')message+='LINE 已接受審核通知。';
         else if(action==='platform.technician.review'&&['not_sent','unconfirmed'].includes(delivery))

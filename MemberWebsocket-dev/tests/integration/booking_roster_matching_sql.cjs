@@ -466,7 +466,7 @@ test('private group clock variants use the living tenant contract without changi
      where booking_id=any($1::uuid[]) and is_active`,[[onsiteA.id,onsiteB.id]])).n,0);
   assert.equal((await one(`select count(*)::int n from ${s}.booking_participant_reservations where booking_id=$1 and is_active`,[named.id])).n,1);
   await assert.rejects(atomic('BOOK-new-named-conflict',at,mid,parts),/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
-  await h.db.exec(migration('20261205164450_member_onsite_female_policy.sql'));
+  await h.db.exec(migration('20261205164532_member_onsite_female_policy.sql'));
   const female=JSON.stringify([{gender:'female',items:[{serviceId:service,quantity:1}]}]);
   const male=JSON.stringify([{gender:'male',items:[{serviceId:service,quantity:1}]}]);
   await assert.rejects(atomic('BOOK-unrestricted-female-onsite',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);

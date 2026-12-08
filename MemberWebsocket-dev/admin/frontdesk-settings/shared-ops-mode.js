@@ -18,8 +18,8 @@
     root.replaceChildren();
   }
 
-  function mount({ root, sourceRoot, request }) {
-    if (!root || typeof request !== 'function') return;
+  function mount({ root, sourceRoot, request, sourceOnly=false }) {
+    if ((sourceOnly&&!sourceRoot) || !root || typeof request !== 'function') return;
     clear(root);
     const instance = { sourceRoot };
     sessions.set(root, instance);
@@ -80,7 +80,7 @@
     const updateSourceControls = () => {
       const isSource=sourceModel?.isSource===true;
       sourceToggle.hidden=isSource;
-      sourceEnabled.disabled=sourceBusy||!sourceModel||isSource||(!sourceModel.sourceReady&&!sourceModel.selected);
+      sourceEnabled.disabled=sourceBusy||!sourceModel||isSource||(!sourceModel.sourceReady&&!sourceModel.selected&&!sourceModel.needsSourceReview);
       const showName=(isSource||sourceEnabled.checked)&&!sourceControls.hidden;
       sourceNameField.hidden=sourceNameHelp.hidden=!showName;
       sourceName.required=showName;
@@ -88,12 +88,14 @@
       sourceNameHelp.textContent=isSource
         ? '最多 60 字。顯示在本商家櫃檯工作台，不會變更正式商家名稱、入口或通知。'
         : '必填，最多 60 字。只顯示在共用櫃檯的預約與通知，不會變更正式商家名稱。';
-      sourceSave.textContent=isSource?'儲存櫃檯顯示名稱':'儲存共用通知選擇';
+      sourceSave.textContent=isSource
+        ? (sourceOnly?'預存櫃檯顯示名稱':'儲存櫃檯顯示名稱')
+        : (sourceOnly?'預存共用通知選擇':'儲存共用通知選擇');
       const name=sourceName.value.trim();
       sourceSave.disabled=isSource
-        ? sourceBusy||!validSourceName(name)||name===sourceModel.displayName
+        ? sourceBusy||!validSourceName(name)||(name===sourceModel.displayName&&!sourceModel.needsSourceReview)
         : sourceEnabled.disabled||(showName&&(!sourceModel?.sourceReady||!validSourceName(name)))||
-          (sourceEnabled.checked===sourceModel.selected&&(!showName||name===sourceModel.displayName));
+          (!sourceModel.needsSourceReview&&sourceEnabled.checked===sourceModel.selected&&(!showName||name===sourceModel.displayName));
       sourceRefresh.disabled = sourceBusy;
     };
     function resetSource(message) {
@@ -128,7 +130,11 @@
       sourceName.value=sourceModel.displayName;
       sourceControls.hidden = false;
       sourceEnabled.checked = sourceModel.selected;
-      sourceState.textContent = data.isSource
+      sourceState.textContent = sourceOnly
+        ? data.needsSourceReview ? '原共用來源或設定已變更，請重新確認預存內容。'
+          : data.hasPendingSource ? '已預存；開通預約與櫃檯後才套用。'
+          : '可先儲存，開通預約與櫃檯後才套用。'
+        : data.isSource
         ? '此商家是共用櫃檯來源，可設定本商家的櫃檯顯示名稱。'
         : data.active
         ? '使用「' + data.sourceName + '」的櫃檯入口與通知，預約仍屬於本商家。'
@@ -139,7 +145,7 @@
         : data.wasSelected
         ? '共用來源已更換，請重新選用「' + data.sourceName + '」。'
         : '可選用「' + data.sourceName + '」的櫃檯入口與通知。';
-      sourceEntry.hidden = !(data.active && /^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(data.liffId || '') &&
+      sourceEntry.hidden = sourceOnly || !(data.active && /^[0-9]{5,30}-[A-Za-z0-9_-]+$/.test(data.liffId || '') &&
         /^[a-z][a-z0-9-]{2,39}$/.test(data.business || ''));
       if (sourceEntry.hidden) sourceEntry.removeAttribute('href');
       else sourceEntry.href = 'https://liff.line.me/' + data.liffId + '?' + new URLSearchParams({business:data.business});
@@ -166,7 +172,7 @@
       const isSource=sourceModel.isSource;
       const sourceVersion=sourceModel.version, displayNameVersion=sourceModel.displayNameVersion;
       const displayName=sourceName.value.trim();
-      if (!isSource && !window.confirm(enabled && sourceModel.selected ? '確定儲存共用櫃檯顯示名稱？' : enabled
+      if (!sourceOnly && !isSource && !window.confirm(enabled && sourceModel.selected ? '確定儲存共用櫃檯顯示名稱？' : enabled
         ? '新預約通知會發給來源商家的櫃檯人員。預約資料及確認權限仍屬於本商家。確定選用？'
         : '停止共用後，新的預約通知將使用本商家原本的設定。確定停止？')) return;
       sourceBusy = true;
@@ -176,7 +182,7 @@
           ? await request('platform.frontdesk.shared-ops.source.label.save',{sourceVersion,displayName,displayNameVersion})
           : await request('platform.frontdesk.shared-ops.source.save',{enabled,sourceVersion,displayName:enabled?displayName:null,displayNameVersion});
         acceptSource(result);
-        if (isSource && current() && sourceModel?.isSource) sourceState.textContent='已儲存本商家的櫃檯顯示名稱。';
+        if (!sourceOnly && isSource && current() && sourceModel?.isSource) sourceState.textContent='已儲存本商家的櫃檯顯示名稱。';
       }
       catch (error) {
         if (current()) resetSource(error.message || '無法確認是否儲存，請重新讀取設定。');
@@ -254,7 +260,7 @@
         if (current()) controls();
       }
     });
-    void load();
+    if(!sourceOnly)void load();
     void loadSource();
   }
 

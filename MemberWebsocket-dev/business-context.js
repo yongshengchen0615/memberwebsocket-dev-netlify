@@ -125,21 +125,21 @@
    return config;
   }catch{return null;}
  }
- function readPublic(config,refresh){
+ function readPublic(config,refresh,requestedFeature=memberSurface,timeoutMs=15000){
   const requestedSlug=slug,generation=businessGeneration;
   const url=new URL(config.supabaseFunctionUrl);url.pathname=url.pathname.replace(/\/api\/?$/,'/platform-api');
   const scope=JSON.stringify([url.href,config.supabasePublishableKey,requestedSlug,generation]);
-  const key=JSON.stringify([scope,refresh,memberSurface]);
+  const key=JSON.stringify([scope,refresh,requestedFeature]);
   if(pendingPublic.has(key))return pendingPublic.get(key);
   if(!publicStates.has(scope))publicStates.set(scope,{sequence:0,latestSequence:0,latest:null});
   const state=publicStates.get(scope),sequence=++state.sequence;
-  const startup=(entry==='admin'||Boolean(surface))&&!refresh;
+  const startup=(entry==='admin'||Boolean(surface))&&!refresh&&requestedFeature===memberSurface;
   const lookup=async()=>{
    const controller=new AbortController();
    // timer-policy: deadline; reason=bound each public lookup including body reads; cleanup=finally; test=business_context_connection.test.js
-   const timer=window.setTimeout(()=>controller.abort(),15000);
+   const timer=window.setTimeout(()=>controller.abort(),timeoutMs);
    try{
-    const response=await original(url.href,{method:'POST',headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},body:JSON.stringify({action:'platform.business.public',business:requestedSlug,...(!refresh&&memberSurface?{feature:memberSurface}:{})}),cache:'no-store',signal:controller.signal});
+    const response=await original(url.href,{method:'POST',headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},body:JSON.stringify({action:'platform.business.public',business:requestedSlug,...(!refresh&&requestedFeature?{feature:requestedFeature}:{})}),cache:'no-store',signal:controller.signal});
     const body=await response.json();
     return {response,body,sequence,requestedSlug,generation,state};
    }catch(error){
@@ -235,7 +235,44 @@
   applyFeatures(data.features);
   return config;
  }
- window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
+ // A cross-LIFF return resolves exactly one public entry for this merchant,
+ // without changing the membership page's active LINE ID or feature context.
+ const memberReturnKeys=Object.freeze({booking:'bookingLiffId',points:'pointsLiffId',events:'eventLiffId',calendar:'calendarLiffId'});
+ const joinReturnKey='member-join-return:v1';
+ const joinEntries=Object.freeze({booking:'booking',points:'points',event:'events',calendar:'calendar'});
+ function rememberMemberJoin(source,business){
+  if(source!==entry||!Object.hasOwn(joinEntries,source)||!slug||business!==slug||!allows(joinEntries[source]))return;
+  try{window.sessionStorage.setItem(joinReturnKey,JSON.stringify({entry:source,business,savedAt:Date.now()}));}catch{}
+ }
+ function readMemberJoin(config){
+  if(entry!=='member'||!slug||config.business!==slug)return null;
+  try{
+   const saved=JSON.parse(window.sessionStorage.getItem(joinReturnKey)||'null');
+   const age=Date.now()-saved?.savedAt;
+   if(saved?.business===slug&&Object.hasOwn(joinEntries,saved.entry)&&allows(joinEntries[saved.entry])&&age>=0&&age<10*60*1000)
+    return {entry:saved.entry,business:slug};
+  }catch{}
+  return null;
+ }
+ function clearMemberJoin(business){
+  if(entry!=='member'||!slug||business!==slug)return;
+  try{
+   const pending=JSON.parse(window.sessionStorage.getItem(joinReturnKey)||'null');
+   if(pending?.business===business)window.sessionStorage.removeItem(joinReturnKey);
+  }catch{}
+ }
+ async function memberReturnLiff(config,feature){
+  if(entry!=='member'||!slug||!configs.has(config)||config.business!==slug||
+     !Object.hasOwn(memberReturnKeys,feature)||!allows(feature))return null;
+  const {response,body,requestedSlug,generation}=await readPublic(config,false,feature,4000);
+  if(requestedSlug!==slug||generation!==businessGeneration||config.business!==slug||!allows(feature))return null;
+  if(!response.ok||body?.ok!==true||body.data?.business!==requestedSlug||body.data?.features?.[feature]!==true)return null;
+  const line=body.data.line;
+  const id=line?.[memberReturnKeys[feature]],channel=line?.memberChannelId;
+  return typeof id==='string'&&/^\d{5,30}-[A-Za-z0-9_-]{1,75}$/.test(id)&&
+    typeof channel==='string'&&/^\d{5,30}$/.test(channel)&&id.startsWith(channel+'-')?id:null;
+ }
+ window.BusinessContext=Object.freeze({readEmbeddedConfig,configure,rememberMemberJoin,readMemberJoin,clearMemberJoin,memberReturnLiff,refresh:config=>configure(config,true),allows,allowsBenefit,get slug(){return slug;},get generation(){return businessGeneration;},set(value){if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value))throw Error('Invalid business');slug=value;businessGeneration++;grants=null;publicStates.clear();configs.clear();resetPageTitle();applySiteVersionVisibility('pending');retain();}});
  window.fetch=function(input,init){
   if(slug&&init&&typeof init.body==='string'){
    try{

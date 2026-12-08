@@ -17,7 +17,7 @@
   const featureAllowed=(config,feature)=>!config?.grantedFeatures||config.grantedFeatures[feature]===true;
 
   function cacheCalendarResult(result) {
-    if (!result || typeof result !== 'object') return result;
+    if (!result || typeof result !== 'object' || result.pendingActivation===true) return result;
     const rows = Array.isArray(result.calendarItems) ? result.calendarItems : [];
     rows.forEach((item) => {
       if (item && item.calendarItemId) calendarCache.set(String(item.calendarItemId), item);
@@ -339,9 +339,16 @@
     box.classList.remove('hidden');
   }
 
+  const calendarChoiceIsDraft=()=>window.BusinessWorkspace?.closedEventDefinitions?.()===true
+    ||window.BusinessWorkspace?.deferredOfferCalendar?.()===true;
+
   function updateEventTicketCalendarHint() {
     const checkbox = document.getElementById('eventTicketAddToCalendar');
     if (!checkbox || checkbox.disabled) return;
+    if(calendarChoiceIsDraft()){
+      setEventTicketCalendarStatus(checkbox.checked?'活動票券及日曆都開通後才會套用。':'若將原本勾選改為取消，會等活動票券及日曆都開通後移除。');
+      return;
+    }
     setEventTicketCalendarStatus(checkbox.checked
       ? '儲存票券時，會同步建立或更新日曆中的「活動」；休假日不顯示活動，移除休假後會自動恢復。'
       : '目前不加入日曆；若先前已同步，儲存後會從日曆移除。');
@@ -349,7 +356,7 @@
 
   function handleEventTicketCalendarSubmitCapture(event) {
     const checkbox = document.getElementById('eventTicketAddToCalendar');
-    if (!checkbox || !featureAllowed(lastAdminConfig, 'calendar')) return;
+    if (!checkbox || (!featureAllowed(lastAdminConfig,'calendar')&&!calendarChoiceIsDraft())) return;
     if (checkbox.dataset.syncUnknown === '1') {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -370,12 +377,22 @@
   }
 
   async function syncEventTicketCalendarChoiceFromSelection(force = false) {
-    if(!featureAllowed(lastAdminConfig,'calendar'))return;
+    const draftMode=calendarChoiceIsDraft();
+    if(!draftMode&&!featureAllowed(lastAdminConfig,'calendar'))return;
     const eventTicketId = String(document.getElementById('eventTicketId')?.value || '').trim();
     if (!force && eventTicketId === lastEventTicketId) return;
     lastEventTicketId = eventTicketId;
     const checkbox = document.getElementById('eventTicketAddToCalendar');
     if (!checkbox) return;
+    if(draftMode){
+      ++eventCalendarSyncVersion;
+      checkbox.checked=document.getElementById('eventTicketForm')?.dataset.pendingCalendarEnabled==='true';
+      checkbox.disabled=false;
+      checkbox.dataset.syncUnknown='0';
+      document.getElementById('eventTicketCalendarRetryButton')?.classList.add('hidden');
+      updateEventTicketCalendarHint();
+      return;
+    }
     if (!eventTicketId) {
       ++eventCalendarSyncVersion; // Invalidate an outstanding read for another ticket.
       checkbox.checked = false;
@@ -507,10 +524,16 @@
     if (clientType === 'admin' && action === 'admin.event-tickets.save') {
       if (window.NativeAdminWorkbench?.getSession()) {
         const checked=document.getElementById('eventTicketAddToCalendar');
-        if (featureAllowed(config,'calendar')&&checked?.dataset.syncUnknown==='1')
+        const draftMode=payload.draftOnly===true&&window.BusinessWorkspace?.closedEventDefinitions?.()===true;
+        const integrationDraft=document.getElementById('eventTicketEditorModal')?.dataset.calendarIntegrationDraft==='true';
+        if(integrationDraft!==(window.BusinessWorkspace?.deferredOfferCalendar?.()===true))
+          throw clientError('CALENDAR_LIST_INVALID','日曆開通狀態已變更，請重新開啟票券設定。');
+        const calendarAllowed=draftMode||integrationDraft||featureAllowed(config,'calendar');
+        if (calendarAllowed&&checked?.dataset.syncUnknown==='1')
           throw clientError('CALENDAR_LIST_INVALID','請先重新讀取加入日曆設定。');
-        const nativePayload=featureAllowed(config,'calendar')&&checked&&!checked.disabled
-          ? {...payload,calendarEnabled:checked.checked} : payload;
+        const baseline=document.getElementById('eventTicketForm')?.dataset.pendingCalendarEnabled==='true';
+        const nativePayload=calendarAllowed&&checked&&!checked.disabled&&(!(draftMode||integrationDraft)||checked.checked!==baseline)
+          ? {...payload,calendarEnabled:checked.checked,...(integrationDraft?{calendarDraftOnly:true}:{})} : payload;
         return originalRequest(config, clientType, idToken, action, nativePayload);
       }
       return saveEventTicketWithCalendarSync(config, clientType, idToken, action, payload);
@@ -665,6 +688,7 @@
     document.getElementById('eventTicketCalendarRetryButton')?.addEventListener('click', () => syncEventTicketCalendarChoiceFromSelection(true));
     form.addEventListener('submit', handleEventTicketCalendarSubmitCapture, true);
     form.addEventListener('reset', () => window.setTimeout(() => syncEventTicketCalendarChoiceFromSelection(true), 0));
+    form.addEventListener('closed-event-ticket-loaded', () => syncEventTicketCalendarChoiceFromSelection(true));
     updateEventTicketCalendarHint();
   }
 

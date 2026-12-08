@@ -1,12 +1,17 @@
 (() => {
   'use strict';
 
-  const state = { config: null, idToken: '', updatedAt: '', savedLimit: null, saving: false, loading: null };
+  const state = { config: null, idToken: '', updatedAt: '', savedLimit: null, saving: false, loading: null, pendingActivation: false, draftConflict: false };
 
-  function featureGranted() { return window.BusinessWorkspace?.allows?.('points') !== false; }
+  function featureGranted() {
+    return window.NativeAdminWorkbench
+      ? window.BusinessWorkspace?.canConfigure?.('points')===true
+      : window.BusinessWorkspace?.allows?.('points')!==false;
+  }
   function clearDisabledSettings() {
     state.savedLimit = null;
     state.updatedAt = '';
+    state.pendingActivation = state.draftConflict = false;
     render();
   }
   
@@ -70,7 +75,7 @@
     panel.innerHTML = `
       <header class="usage-policy-heading">
         <div><p class="kicker">Point ticket policy</p><h3 id="pointCardGlobalTicketSettingsTitle">集點卡票券使用設定</h3><p>所有集點卡共用這項設定，跨集點卡選取的票券會合併計算單次張數。</p></div>
-        <div class="usage-policy-current"><span>目前生效</span><strong id="globalTicketCurrentLimit">載入中…</strong></div>
+        <div class="usage-policy-current"><span id="globalTicketLimitStatusLabel">目前生效</span><strong id="globalTicketCurrentLimit">載入中…</strong></div>
       </header>
       <div class="usage-policy-body">
         <div class="usage-policy-control">
@@ -84,7 +89,7 @@
         <div class="usage-policy-preview" aria-live="polite"><span>設定預覽</span><strong id="globalTicketPreview">正在讀取設定…</strong><p id="globalTicketPreviewHint">僅影響單次核銷張數，不變更各集點卡的集點與兌換條件。</p></div>
       </div>
       <div id="globalTicketSettingMessage" class="form-message hidden" role="status" aria-live="polite"></div>
-      <footer class="usage-policy-footer"><span id="globalTicketChangeStatus">設定載入中</span><button id="saveGlobalTicketSettingButton" class="button button-dark" type="button" disabled>儲存票券使用設定</button></footer>
+      <footer class="usage-policy-footer"><span id="globalTicketChangeStatus">設定載入中</span><div class="usage-policy-buttons"><button id="refreshGlobalTicketSettingButton" class="button button-outline" type="button" hidden>重新載入</button><button id="saveGlobalTicketSettingButton" class="button button-dark" type="button" disabled>儲存票券使用設定</button></div></footer>
     `;
     settingsPanel.insertBefore(panel, workspace);
     const input = panel.querySelector('#globalMaxTicketsPerRedemption');
@@ -98,6 +103,9 @@
       });
     });
     panel.querySelector('#saveGlobalTicketSettingButton').addEventListener('click', saveSetting);
+    panel.querySelector('#refreshGlobalTicketSettingButton').addEventListener('click', () => {
+      if (!state.saving) loadSetting().catch(error => showMessage(error.message || '無法載入票券使用設定。', true));
+    });
     render();
     return panel;
   }
@@ -116,18 +124,24 @@
     const input = panel.querySelector('#globalMaxTicketsPerRedemption');
     const value = validLimit(input.value);
     const loaded = state.savedLimit !== null;
-    const dirty = loaded && value !== state.savedLimit;
+    const dirty = loaded && (value !== state.savedLimit || state.draftConflict);
     const status = panel.querySelector('#globalTicketChangeStatus');
     const preview = panel.querySelector('#globalTicketPreview');
+    const effectiveLabel=panel.querySelector('#globalTicketLimitStatusLabel');
+    if(effectiveLabel)effectiveLabel.textContent=
+      state.pendingActivation?'預存設定':'目前生效';
     panel.querySelector('#globalTicketCurrentLimit').textContent = loaded ? limitText(state.savedLimit) : '載入中…';
     preview.textContent = value === null ? '請輸入 0–50 的整數' : `單次最多可使用 ${limitText(value)}`;
-    status.textContent = !loaded ? '設定載入中' : value === null ? '輸入值不正確' : dirty ? '有尚未儲存的變更' : '已與目前設定同步';
+    status.textContent = !loaded ? '設定載入中' : value === null ? '輸入值不正確' : state.draftConflict ? '原設定已變更，請重新確認預存上限' : dirty ? '有尚未儲存的變更' : state.pendingActivation ? '開通後才套用' : '已與目前設定同步';
     panel.querySelector('#globalTicketPreviewHint').textContent = value === 0
       ? '不限張數只取消單次上限；仍須符合點數、票券效期及其他使用限制。'
       : '跨集點卡合併計數；不會改變票券效期、點數與核銷資格。';
     input.disabled = !loaded || state.saving;
     input.setAttribute('aria-invalid', String(loaded && value === null));
     panel.querySelector('#saveGlobalTicketSettingButton').disabled = !loaded || state.saving || !dirty || value === null;
+    const refresh=panel.querySelector('#refreshGlobalTicketSettingButton');
+    refresh.hidden=!state.pendingActivation;
+    refresh.disabled=state.saving;
     panel.dataset.dirty = String(dirty);
     panel.querySelectorAll('[data-policy-limit]').forEach((button) => {
       const active = Number(button.dataset.policyLimit) === value;
@@ -154,8 +168,10 @@
       });
       state.updatedAt = String(result.updatedAt || '');
       state.savedLimit = normalizeLimit(result.maxTicketsPerRedemption);
+      state.pendingActivation = result.pendingActivation === true;
+      state.draftConflict = result.draftConflict === true;
       input.value = String(state.savedLimit);
-      showMessage(state.savedLimit === 0 ? '已儲存：集點卡票券單次使用張數不限。' : `已儲存：會員單次最多可使用 ${state.savedLimit} 張集點卡票券。`);
+      showMessage(state.pendingActivation ? '已預存集點卡票券使用設定，開通後才套用。' : state.savedLimit === 0 ? '已儲存：集點卡票券單次使用張數不限。' : `已儲存：會員單次最多可使用 ${state.savedLimit} 張集點卡票券。`);
     } catch (error) {
       showMessage(error && error.message || '儲存失敗，請重新載入後再試。', true);
     } finally {
@@ -181,6 +197,8 @@
       if (!featureGranted()) { clearDisabledSettings(); return; }
       state.updatedAt = String(result.updatedAt || '');
       state.savedLimit = normalizeLimit(result.maxTicketsPerRedemption);
+      state.pendingActivation = result.pendingActivation === true;
+      state.draftConflict = result.draftConflict === true;
       const input = document.getElementById('globalMaxTicketsPerRedemption');
       if (input) input.value = String(state.savedLimit);
       showMessage('');

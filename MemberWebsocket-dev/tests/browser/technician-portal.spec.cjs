@@ -819,8 +819,11 @@ test('daily calendar reads all results once and copies only the projected visibl
   await page.getByRole('button',{name:'複製當日預約',exact:true}).click();
   await expect(page.locator('#bookingDayStatus')).toContainText('已複製');
   const [text]=await page.evaluate(()=>window.written);
-  expect(text).toContain(date+' 當日預約');
-  expect(text).toContain('【已取消】測試預約 32');
+  expect(text.split('\n\n')[0]).toBe([
+    '日期：'+date,'時間：10:00','預約人：測試預約 1','狀態：已確認','預約項目：腳底按摩',
+  ].join('\n'));
+  expect(text).toContain('預約人：測試預約 32\n狀態：已取消');
+  expect(text).not.toContain('電話：');
   expect(text).not.toContain('0912345678');
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toHaveText(nextDate+'｜沒有預約。');

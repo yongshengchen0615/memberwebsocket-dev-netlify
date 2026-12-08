@@ -2,7 +2,15 @@
  'use strict';
  const panels={membership:'members',points:'cards',events:'events',calendar:'calendar',booking:'booking'};
  const lineFeatures=['membership','points','events','calendar','booking'];
- let latest=null,grantSignature='',technicianScope='',technicianAllowed=false;
+ const nativeGrantPresets=data=>data?.authorization==='platform-root'&&Boolean(window.NativeAdminWorkbench);
+ const canConfigureNative=(feature,data)=>nativeGrantPresets(data)&&data.configurableFeatures?.[feature]===true;
+ const closedActivityDefinitions=data=>canConfigureNative('activityDefinitions',data)&&data.features?.calendar!==true;
+ const closedEventDefinitions=data=>canConfigureNative('eventDefinitions',data)&&data.features?.events!==true;
+ const deferredOfferCalendar=data=>nativeGrantPresets(data)&&data.features?.events===true&&data.features?.calendar!==true;
+ const canUseNativeTicketVisibility=data=>nativeGrantPresets(data)
+  && data.entitlements?.membershipTierEnabled!==false
+  && (data.features?.events===true||canConfigureNative('events',data));
+ let latest=null,grantSignature='',technicianScope='',technicianAllowed=false,sharedTerms=null;
  // Keep each optional integration with the modules it actually consumes.
  // CSS/inert do not reset forms or overwrite the module's own disabled state.
  const integrations=[
@@ -16,7 +24,7 @@
   ['#grantMode option[value="services"]','membership points booking'],
   ['#grantServiceFields','membership points booking'],
   ['#eventTicketCalendarControls','events calendar'],
-  ['#fixedTicketCalendarEnabled','events calendar','.fixed-ticket-inline-actions'],
+  ['#fixedTicketCalendarEnabled','events calendar','.fixed-ticket-calendar-controls'],
   ['#fixedTicketCalendarSummary','events calendar'],
   ['#eventTicketRequiredServiceIds','events booking','fieldset'],
   ['[data-reward-service-rule]','points booking'],
@@ -34,9 +42,11 @@
   ['[data-record-summary-filter="testAutomation"]','membership testing'],
   ['#ticketVisibilitySettings','points events'],
   ['[data-booking-benefits-action]','booking points|events'],
-  ['#memberModal,#memberRecordsModal,#grantModal,#messagePresetModal','membership'],
+  ['#memberModal,#memberRecordsModal,#grantModal','membership'],
+  ['#messagePresetModal','membership'],
   ['#cardEditorModal,#ticketEditorModal','points'],
   ['#eventTicketEditorModal','events'],
+  ['#copySettings-event','events'],
   ['#calendarEditorModal','calendar'],
   ['#eventTicketCalendarInfoModal','events calendar'],
   ['#bookingAdminCrudModal,#bookingAdminTechnicianModal,#accessibleAdminModal,#accessibleAdminRecordModal','booking'],
@@ -45,7 +55,19 @@
   ['#accessibleAdminPointSummary','booking points'],
  ];
  function gate(node,required){
-  const allowed=required.split(' ').every(group=>group.split('|').some(feature=>latest.features?.[feature]===true));
+  const sameCopyMode=node.id!=='settingsCopyModal'||required!=='events'||
+   (node.dataset.offerCopyDraft==='true')===closedEventDefinitions(latest);
+  const allowed=sameCopyMode&&((node.id==='messagePresetModal'&&nativeGrantPresets(latest))
+   || (node.id==='bookingAdminTechnicianModal'&&node.dataset.rootTechnicianDraft==='true'&&canConfigureNative('booking',latest))
+   || (['cardEditorModal','ticketEditorModal'].includes(node.id)&&canConfigureNative('points',latest))
+   || (node.id==='calendarEditorModal'&&closedActivityDefinitions(latest))
+   || (['eventTicketEditorModal','eventTicketCalendarControls','fixedTicketCalendarSummary','copySettings-event'].includes(node.id)&&closedEventDefinitions(latest))
+   || (['eventTicketCalendarControls','fixedTicketCalendarSummary'].includes(node.id)&&deferredOfferCalendar(latest))
+   || (node.id==='settingsCopyModal'&&node.dataset.offerCopyDraft==='true'&&closedEventDefinitions(latest))
+   || (node.classList.contains('fixed-ticket-calendar-controls')&&(closedEventDefinitions(latest)||deferredOfferCalendar(latest)))
+   || (node.id==='ticketVisibilitySettings'&&canUseNativeTicketVisibility(latest))
+   || (node.id==='bookingAdminCrudModal'&&['type','service-create','service-draft'].includes(node.dataset.bookingSettingsForm)&&canConfigureNative('booking',latest))
+   || required.split(' ').every(group=>group.split('|').some(feature=>latest.features?.[feature]===true)));
   if(!allowed&&node.matches('[role="dialog"],.modal,.booking-admin-modal')&&!node.hidden&&!node.classList.contains('hidden')){
    // Run the owner's cleanup (focus/scroll/handlers) before making it inert.
    node.dispatchEvent(new CustomEvent('business-access-revoked',{bubbles:true}));
@@ -59,9 +81,10 @@
   }
  }
  function applyIntegrations(){
+  if(typeof document==='undefined'||!document)return;
   // Retired event-bonus controls must not survive older or dynamically mounted markup.
   document.getElementById('calendarBonusPointsControls')?.remove();
-  if(!latest||typeof document==='undefined'||!document)return;
+  if(!latest)return;
   for(const [selector,required,container]of integrations)for(const match of document.querySelectorAll(selector)){
    const node=container?match.closest(container):match;if(!node)continue;
    gate(node,required);
@@ -91,21 +114,23 @@
   const session=window.MemberAdminSession?.get();
   const candidate=data?.business?.slug||'';
   const hasBooking=data ? data.features?.booking===true : Boolean(session?.idToken&&session.config?.grantedFeatures?.booking!==false);
-  const scope=hasBooking&&data?.features?.technician!==false&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate)?candidate:'';
+  const validMerchant=/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate);
+  const closedCatalog=!hasBooking&&validMerchant&&canConfigureNative('booking',data);
+  const scope=hasBooking&&data?.features?.technician!==false&&validMerchant?candidate:'';
   const legacy=hasBooking&&!candidate&&!session?.config?.business&&!window.BusinessContext?.slug;
   if(technicianScope!==scope)revokeTechnicianScope();
-  technicianScope=scope;technicianAllowed=Boolean(scope||legacy||(hasBooking&&data?.features?.technician===false&&candidate));
-  const catalogOnly=data?.features?.technician===false;
+  technicianScope=scope;technicianAllowed=Boolean(scope||legacy||closedCatalog||(hasBooking&&data?.features?.technician===false&&candidate));
+  const catalogOnly=closedCatalog||data?.features?.technician===false;
   if(tab)tab.textContent=catalogOnly?'預約項目':'技師';
   const heading=document.getElementById('technicianHeading');
   if(heading)heading.textContent=catalogOnly?'預約項目':'技師';
   const intro=document.getElementById('technicianIntro');
-  if(intro)intro.textContent=catalogOnly?'管理預約項目與類型。技師功能由總管理員開通。':'查看技師申請與審核，管理技師名冊和可服務的預約項目。';
+  if(intro)intro.textContent=closedCatalog?'可先設定預約項目類型，開通後才套用。':catalogOnly?'管理預約項目與類型。技師功能由總管理員開通。':'查看技師申請與審核，管理技師名冊和可服務的預約項目。';
   const review=document.getElementById('technicianReviewRoot');
   if(review)review.hidden=catalogOnly;
   if(catalogOnly){
    const editor=document.getElementById('bookingAdminTechnicianModal');
-   if(editor&&!editor.classList.contains('hidden'))editor.querySelector('.booking-admin-modal-close')?.click();
+   if(editor&&editor.dataset.rootTechnicianDraft!=='true'&&!editor.classList.contains('hidden'))editor.querySelector('.booking-admin-modal-close')?.click();
   }
   const roster=document.getElementById('technicianRosterRoot');
   if(roster)roster.dataset.catalogOnly=String(catalogOnly);
@@ -132,21 +157,85 @@
   if(tab?.disabled!==false)return;
   selectTab(tab);
   openTechnicianReview();
-  window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
+  if(window.BusinessWorkspace?.allows('booking')!==false)window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
  }
 
 
+ function syncSharedTerms(status,data){
+  const needed=data.features?.membership!==true
+    && (data.authorization==='platform-root'||['points','events','calendar','booking'].some(key=>data.features?.[key]===true));
+  if(sharedTerms && (!needed || sharedTerms.business!==data.business?.slug)){
+   const {marker,button,panel,label,tab}=sharedTerms;
+   if(tab){tab.hidden=false;tab.disabled=false;delete tab.dataset.businessAllowed;}
+   marker.replaceWith(panel);button.remove();panel.hidden=false;panel.classList.add('hidden');
+   if(label)panel.setAttribute('aria-labelledby',label);else panel.removeAttribute('aria-labelledby');
+   sharedTerms=null;
+  }
+  if(!status||!needed||sharedTerms)return;
+  const panel=document.getElementById('memberTermsPanel');
+  if(!panel)return;
+  const tab=document.getElementById('memberTermsTab');
+  if(tab){tab.hidden=true;tab.disabled=true;tab.dataset.businessAllowed='false';}
+  if(tab?.getAttribute('aria-selected')==='true')window.MemberWorkspaceTabs?.select('tiers');
+  const marker=document.createComment('member-terms original location');
+  panel.before(marker);
+  const button=document.createElement('button');
+  button.type='button';button.id='sharedMemberTermsShortcut';button.className='button button-outline';button.textContent='設定會員加入條款';
+  button.setAttribute('aria-controls',panel.id);button.setAttribute('aria-expanded','false');
+  panel.classList.add('hidden');panel.hidden=true;
+  sharedTerms={marker,button,panel,tab,label:panel.getAttribute('aria-labelledby'),business:data.business?.slug};
+  panel.setAttribute('aria-labelledby',button.id);
+  button.addEventListener('click',()=>{
+   panel.hidden=!panel.hidden;panel.classList.toggle('hidden',panel.hidden);
+   button.setAttribute('aria-expanded',String(!panel.hidden));
+   if(!panel.hidden)window.dispatchEvent(new CustomEvent('member-workspace-selected',{detail:{workspace:'terms'}}));
+  });
+  status.append(button,panel);
+ }
  function apply(data){
   const native=data.authorization==='platform-root';
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
-    +(data.features?.technician===false?'0':'1');
+    +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'');
   const changed=signature!==grantSignature;grantSignature=signature;
   latest=data;
+  if(canUseNativeTicketVisibility(data)&&!document.getElementById('nativeTicketVisibilityScript')){
+   const script=document.createElement('script');
+   script.id='nativeTicketVisibilityScript';
+   script.src='./ticket-visibility.js?v=root-ticket-visibility-20261208-1';
+   script.dataset.nativeWorkbenchOnly='true';
+   script.addEventListener('error',()=>script.remove(),{once:true});
+   document.head.append(script);
+  }
   for(const [feature,name]of Object.entries(panels)){
    const tab=document.getElementById(name+'Tab'),panel=document.getElementById(name+'Panel');
-   const allowed=data.features[feature]===true;
-   if(tab){tab.hidden=!allowed;tab.disabled=!allowed;tab.dataset.businessAllowed=String(allowed);}
-   if(panel){panel.hidden=!allowed;if(!allowed)panel.classList.add('hidden');}
+   const enabled=data.features[feature]===true;
+   const activityDrafts=feature==='calendar'&&closedActivityDefinitions(data);
+   const allowed=enabled||canConfigureNative(feature,data)||activityDrafts;
+   if(tab){
+    tab.hidden=!allowed;tab.disabled=!allowed;tab.dataset.businessAllowed=String(allowed);
+    if(feature==='membership')tab.textContent=allowed&&!enabled?'會員卡（未開通）':'會員卡';
+    if(feature==='calendar')tab.textContent=activityDrafts?'會員活動（未開通）':'會員活動';
+    if(feature==='points')tab.textContent=allowed&&!enabled?'集點卡（未開通）':'集點卡';
+    if(feature==='events')tab.textContent=allowed&&!enabled?'活動票券（未開通）':'活動票券';
+    if(feature==='booking'){
+     tab.dataset.configOnly=String(allowed&&!enabled);
+     tab.setAttribute('aria-label',allowed&&!enabled?'預約（未開通）':'預約');
+    }
+   }
+   if(panel){
+    if(feature==='calendar'){
+     const draftPanel=document.getElementById('closedActivitySettings');
+     const liveCalendar=panel.querySelector('.calendar-workspace');
+     if(draftPanel)draftPanel.hidden=!activityDrafts;
+     if(liveCalendar){liveCalendar.hidden=activityDrafts;liveCalendar.classList.toggle('hidden',activityDrafts);}
+    }
+    if(feature==='events'){
+     panel.dataset.eventSettingsOnly=String(allowed&&!enabled);
+     panel.dataset.eventDefinitionDrafts=String(closedEventDefinitions(data));
+    }
+    panel.hidden=!allowed;
+    if(!allowed)panel.classList.add('hidden');
+   }
   }
   syncTechnicianScope(data);
   const lineTab=document.getElementById('lineSettingsTab'),linePanel=document.getElementById('lineSettingsPanel');
@@ -167,15 +256,19 @@
     (native?'｜以總管理員身分編輯商家設定。 ':'｜審核已通過，已核准功能可立即使用。 ');
    const back=document.createElement('a');back.href=native?'/platform/':'/admin/';back.dataset.businessSwitch='true';back.textContent=native?'返回總管理端':'返回我的商家';back.className='button button-outline';
    status.append(text,back);document.querySelector('#adminView')?.prepend(status);
-   if(!native&&!data.features.membership&&['points','events','calendar','booking'].some(key=>data.features[key])){
-    const terms=document.getElementById('memberTermsPanel');
-    if(terms){const button=document.createElement('button');button.type='button';button.className='button button-outline';button.textContent='設定會員加入條款';button.onclick=()=>{terms.hidden=false;terms.classList.toggle('hidden');window.dispatchEvent(new CustomEvent('member-workspace-selected',{detail:{workspace:'terms'}}));};status.append(button,terms);}
-   }
   }
   const status=document.getElementById('businessWorkspaceStatus');
+  syncSharedTerms(status,data);
+  if(nativeGrantPresets(data)){
+   const preset=document.getElementById('manageGrantMessagesButton');
+   const presetHost=data.features?.membership===true
+    ?document.querySelector('#membersPanel .member-workspace-heading .heading-actions'):status;
+   if(preset&&presetHost&&preset.parentElement!==presetHost)presetHost.append(preset);
+  }
   if(status){
    let frontdesk=status.querySelector('[data-frontdesk-settings-entry]');
-   if((!native||window.NativeMerchantWorkbench) && data.features?.booking===true && data.features?.frontdesk===true && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(data.business?.slug||'')){
+   const frontdeskSettingsAllowed=native?Boolean(window.NativeMerchantWorkbench):data.features?.booking===true&&data.features?.frontdesk===true;
+   if(frontdeskSettingsAllowed&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(data.business?.slug||'')){
     if(!frontdesk){
      frontdesk=document.createElement('a');frontdesk.dataset.frontdeskSettingsEntry='true';
      frontdesk.className='button button-outline';frontdesk.textContent='櫃檯設定';status.append(frontdesk);
@@ -207,7 +300,7 @@
   }
   apply(latest);
   const chosen=requested==='technician'&&technicianAllowed?document.getElementById('technicianTab')
-   :requested&&panels[requested]&&latest.features?.[requested]?document.getElementById(panels[requested]+'Tab'):null;
+   :requested&&panels[requested]&&(latest.features?.[requested]||canConfigureNative(requested,latest))?document.getElementById(panels[requested]+'Tab'):null;
   const current=document.querySelector('.surface-nav [aria-selected="true"]:not([hidden]):not(:disabled)');
   (chosen||current||document.querySelector('.surface-nav button[data-business-allowed="true"]'))?.click();
  }
@@ -247,5 +340,11 @@
   memberLineScope=scope;memberLineAllowed=allowed;
   apply(latest);
  }
- window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
+ function syncBookingDialogAccess() {
+  const dialog=document.getElementById('bookingAdminCrudModal');
+  if(latest&&dialog)gate(dialog,'booking');
+  const tech=document.getElementById('bookingAdminTechnicianModal');
+  if(latest&&tech)gate(tech,'booking');
+ }
+ window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,syncBookingDialogAccess,canConfigureGrantPresets:()=>nativeGrantPresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),canConfigure:feature=>!latest||latest.features?.[feature]===true||canConfigureNative(feature,latest),allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

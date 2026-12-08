@@ -10,6 +10,12 @@ test.beforeEach(async({page},info)=>{
   const handleFixtureRoute=async route=>{
     if(route.request().url().includes('/storage/'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text y="40">QA receipt</text></svg>'});
     const {action,operation,...payload}=route.request().postDataJSON();
+    if(info.disabledMemberSettlement && action==='admin.booking.status.complete'){
+      (info.disabledMemberAttempts??=[]).push(payload.confirmDisabledMember);
+      if(payload.confirmDisabledMember!==true)return route.fulfill({status:409,json:{ok:false,error:{
+        code:'BOOKING_DISABLED_MEMBER_CONFIRM_REQUIRED',message:'此用戶已停用，確定要結算嗎？',
+      }}});
+    }
     try {
       const data=await transport(host.sessions.get(run),action||operation,payload,new URL(route.request().url()).pathname.split('/').at(-1));
       if((action||operation)==='admin.calendar-items.save'&&info.calendarResponseGate)await info.calendarResponseGate;
@@ -22,6 +28,7 @@ test.beforeEach(async({page},info)=>{
   // Route it through the same response gate so the real pending-write UI
   // state is tested, including save-button blocking before acknowledgement.
   await page.route(host.base+'/functions/v1/api',handleFixtureRoute);
+  await page.route(host.base+'/functions/v1/booking-admin-operations',handleFixtureRoute);
   // Keep the obsolete extension stub isolated for retired-path regressions.
   await page.route(host.base+'/functions/v1/grant-automation',handleFixtureRoute);
   await page.route('https://nominatim.openstreetmap.org/**',r=>r.fulfill({json:[{lat:'25.033',lon:'121.5654',display_name:'QA Taipei'}]}));
@@ -414,6 +421,29 @@ test('CALENDAR_SCOPE_DATE_CREATE — three exclusive admin calendar views with d
   expect(calls(info.fixture,'admin.calendar-items.batch')).toHaveLength(0);
 });
 
+test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service out of its catalogue', async ({page:p},info) => {
+  // The shared DOM integration lane has no physical viewport; Chromium covers the narrow layout.
+  await p.setViewportSize?.({width:375,height:812});
+  info.fixture.services.push({serviceId:'service-3',title:'QA Foot service',serviceType:'Foot',
+    durationMinutes:25,priceAmount:100,isActive:true,updatedAt:version,rewardRules:[]});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form = p.locator('[data-phone-booking-form]');
+  const body = form.locator('.booking-phone-service-group[aria-label="Body服務"]');
+  const foot = form.locator('.booking-phone-service-group[aria-label="Foot服務"]');
+  await body.locator('button[aria-label="增加 QA service"]').click();
+  await foot.locator('button[aria-label="增加 QA Foot service"]').click();
+  await expect(foot).toBeHidden();
+  const selectedTitles = () => form.evaluate(el => Array.from(el.querySelectorAll('.booking-phone-selected-item strong'),
+    title => title.textContent).join('|'));
+  await expect.poll(selectedTitles).toBe('QA service|QA Foot service');
+  await expect(body.locator('button[aria-label="增加 QA second service"]')).toBeVisible();
+  await form.locator('button[aria-label="移除 QA Foot service"]').click();
+  await expect(foot.locator('button[aria-label="增加 QA Foot service"]')).toBeVisible();
+  await expect.poll(selectedTitles).toBe('QA service');
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
 test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then rebook',async({page:p},info)=>{
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   info.fixture.bookings.push({
@@ -432,6 +462,33 @@ test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then
   await form.locator('[data-phone-date]').fill(date);
   await form.locator('button[aria-label="增加 QA service"]').click();
   await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：40 分鐘（項目 30 分鐘＋店內服務 10 分鐘');
+  const group = form.locator('.booking-phone-service-group').filter({ hasText: 'Body' });
+  const expectedColor = await p.evaluate(() => String(window.BookingServiceTypeColor.slot('Body')));
+  await expect(group).toHaveAttribute('data-service-type-color', expectedColor);
+  await expect(form.locator('.booking-phone-selected-item')).toHaveAttribute('data-service-type-color', expectedColor);
+  const previewCount = calls(info.fixture,'admin.booking.phone.slots').length;
+  await form.locator('button[aria-label="增加 QA second service"]').click();
+  await expect(form.locator('[data-phone-service-message]')).toContainText('相同類型「Body」');
+  await expect(form.locator('button[aria-label="增加 QA service"]')).toBeHidden();
+  await expect(form.locator('.booking-phone-selected-item')).toHaveCount(1);
+  expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(previewCount);
+  const removal = form.locator('button[aria-label="移除 QA service"]');
+  // Chromium drives a native keypress; JSDOM exercises the resulting activation and focus handler.
+  const activate = control => typeof control.press === 'function' ? control.press('Enter')
+    : control.evaluate(button => { button.focus(); button.click(); });
+  const focused = control => control.evaluate(button => button === button.ownerDocument.activeElement);
+  await activate(removal);
+  await expect(form.locator('.booking-phone-selected-item')).toHaveCount(0);
+  const originalAdd = group.locator('button[aria-label="增加 QA service"]');
+  await expect(originalAdd).toBeVisible();
+  await expect.poll(() => focused(originalAdd)).toBe(true);
+  expect(await group.evaluate(el => Array.from(el.querySelectorAll('.booking-phone-service-option button'))
+    .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')).join('|')
+  )).toBe('增加 QA service|增加 QA second service');
+  await activate(originalAdd);
+  await expect.poll(() => focused(removal)).toBe(true);
+  await expect(originalAdd).toBeHidden();
+  await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：40 分鐘');
   const occupied=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
   const overlapping=form.locator('.booking-phone-slot').filter({hasText:'10:30'});
   await expect(occupied).toBeDisabled();
@@ -488,24 +545,24 @@ test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then
 
 test('BOOKING_PHONE_SERVICE_DURATION — member-style multi-service, exact store minutes and unavailable slots',async({page:p},info)=>{
   info.fixture.settings.storeServiceMinutes=25;
+  info.fixture.services[1].serviceType='Foot';
   info.fixture.services.push({serviceId:'service-3',title:'QA addon',serviceType:'Addons',durationMinutes:15,priceAmount:50,isActive:true,requiresCompanionService:true});
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   await booking(p,'bookingAdminQueueSubtab');
   await click(p,'bookingAdminPhoneCreateButton');
   const form=p.locator('[data-phone-booking-form]');
   await form.locator('[data-phone-date]').fill(date);
-  await expect(form.locator('.booking-phone-service-group')).toHaveCount(2);
+  await expect(form.locator('.booking-phone-service-group')).toHaveCount(3);
   await form.locator('button[aria-label="增加 QA addon"]').click();
-  await expect(form.locator('[data-modal-message]')).toContainText('先選擇一般預約項目');
-  await form.locator('button[aria-label="增加 QA service"]').click();
+  await expect(form.locator('[data-phone-service-message]')).toContainText('先選擇一般預約項目');
   await form.locator('button[aria-label="增加 QA service"]').click();
   await form.locator('button[aria-label="增加 QA second service"]').click();
   await form.locator('button[aria-label="增加 QA addon"]').click();
-  await expect(form.locator('[data-phone-selected-list]')).toContainText('QA service × 2');
-  await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：130 分鐘（項目 105 分鐘＋店內服務 25 分鐘');
+  await expect(form.locator('[data-phone-selected-list]')).toContainText('QA service');
+  await expect(form.locator('[data-phone-duration]')).toContainText('總服務時間：100 分鐘（項目 75 分鐘＋店內服務 25 分鐘');
   const requestCalls=calls(info.fixture,'admin.booking.phone.slots');
   expect(requestCalls.at(-1).payload.items).toEqual([
-    {serviceId:'service-1',quantity:2},{serviceId:'service-2',quantity:1},{serviceId:'service-3',quantity:1},
+    {serviceId:'service-1',quantity:1},{serviceId:'service-2',quantity:1},{serviceId:'service-3',quantity:1},
   ]);
   const first=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
   await expect(first).toBeEnabled();
@@ -514,13 +571,13 @@ test('BOOKING_PHONE_SERVICE_DURATION — member-style multi-service, exact store
   await form.getByRole('button',{name:'確認登記'}).click();
   await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
   const created=info.fixture.bookings.find(b=>b.bookingSource==='phone');
-  expect(created.totalDurationMinutes).toBe(130);
+  expect(created.totalDurationMinutes).toBe(100);
   expect(created.items).toHaveLength(3);
-  expect(created.items[0].quantity).toBe(2);
+  expect(created.items[0].quantity).toBe(1);
   await p.locator('[data-booking-filter="confirmed"]').click();
   const visible=p.locator('#bookingAdminQueue [data-booking-id="'+created.bookingId+'"]');
   await expect(visible).toContainText('總服務時間');
-  await expect(visible).toContainText('130 分鐘');
+  await expect(visible).toContainText('100 分鐘');
   const repeat=transport(info.fixture,'admin.booking.phone.slots',{bookingDate:date,items:[{serviceId:'service-1',quantity:1}]},'booking-api',false);
   expect(repeat.slots.find(slot=>slot.startTime==='10:00')).toMatchObject({available:false,unavailableReason:'occupied'});
 });
@@ -858,6 +915,35 @@ test('BOOKING_REJECTION_WALKIN_GUARD — required reason, original window, inclu
     bookingSource:'phone',startTime:'10:30',totalDurationMinutes:20,status:'confirmed',sourceBookingId:'booking-1'
   });
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
+});
+
+for (const shouldConfirm of [false,true]) test('BOOKING_DISABLED_MEMBER_SETTLEMENT_'+shouldConfirm+' — no write without explicit confirmation',async({page:p},info)=>{
+  seedBooking(info.fixture,'confirmed');
+  info.fixture.groups['booking-1']={partySize:1,participants:[{
+    position:1,technicianId:'tech-1',technicianName:'QA primary',isPrimaryTechnician:true,items:info.fixture.bookings[0].items,
+  }]};
+  info.disabledMemberSettlement=true;
+  await booking(p,'bookingAdminQueueSubtab');
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  await p.locator('[data-booking-id="booking-1"]').getByRole('button',{name:'確認服務完成'}).click();
+  const modal=p.locator('#bookingAdminCrudModal');
+  await modal.getByRole('button',{name:'確認完成並結算'}).click();
+  const acknowledgment=modal.getByRole('button',{name:'確定結算（不發會員獎勵）'});
+  await expect(acknowledgment).toBeVisible();
+  await expect(modal.locator('[data-disabled-member-settlement]')).toContainText('此用戶已停用，確定要結算嗎？');
+  expect(info.fixture.bookings[0].status).toBe('confirmed');
+  expect(info.disabledMemberAttempts).toEqual([undefined]);
+  if(shouldConfirm){
+    await acknowledgment.click();
+    await expect(modal).toBeHidden();
+    expect(info.disabledMemberAttempts).toEqual([undefined,true]);
+    expect(info.fixture.bookings[0].status).toBe('completed');
+  }else{
+    await modal.getByRole('button',{name:'返回'}).click();
+    await expect(modal).toBeHidden();
+    expect(info.disabledMemberAttempts).toEqual([undefined]);
+    expect(info.fixture.bookings[0].status).toBe('confirmed');
+  }
 });
 
 for(const width of [390,1280])test('BOOKING_COMPLETION_REVIEW_'+width+' — booking details, per-person items, tickets, responsive review and cancel without write',async({page:p},info)=>{

@@ -4,10 +4,12 @@ import { verifyNotificationToken } from './notification-routes.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { normalizeRejectionSettings } from './frontdesk-rejection-settings.mjs';
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
-export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl}){
+export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,allowClosedPreferences=false,allowClosedLine=false}){
  const action={'platform.frontdesk.get':'get','platform.frontdesk.notification-source.get':'notification-source.get','platform.frontdesk.notification-share.save':'notification-share.save','platform.frontdesk.history.list':'history.list','platform.frontdesk.settings.save':'settings.save','platform.frontdesk.preferences.save':'preferences.save','platform.frontdesk.rejection-settings.save':'rejection-settings.save','platform.frontdesk.staff.save':'staff.save','platform.frontdesk.staff.batch':'staff.batch','platform.frontdesk.staff.delete':'staff.delete'}[body.action];
  if(!tenant?.id)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇自己的商家。');
- if(tenant.features?.frontdesk!==true || tenant.features?.booking!==true)
+ if((tenant.features?.frontdesk!==true || tenant.features?.booking!==true)&&
+    !(allowClosedPreferences===true&&['preferences.save','rejection-settings.save'].includes(action))&&
+    !(allowClosedLine===true&&action==='settings.save'))
   throw new PlatformError(403,'FEATURE_DISABLED','此商家尚未開通櫃檯設定或預約功能。');
  if(action==='history.list'){
   if(!['confirmed','rejected'].includes(body.status))

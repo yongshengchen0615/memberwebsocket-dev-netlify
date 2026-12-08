@@ -394,6 +394,8 @@
 .booking-admin-modal .booking-phone-service-picker,
 .booking-admin-modal .booking-phone-selected-list{display:grid;gap:10px}
 .booking-admin-modal .booking-phone-service-group{display:grid;gap:8px}
+.booking-admin-modal .booking-phone-service-group[hidden],
+.booking-admin-modal .booking-phone-service-option[hidden]{display:none}
 .booking-admin-modal .booking-phone-service-group>strong{font-size:13px;color:var(--theme-text,#17352e)}
 .booking-admin-modal .booking-phone-service-option,
 .booking-admin-modal .booking-phone-selected-item{
@@ -736,4 +738,28 @@
  #technicianRosterRoot .booking-admin-type-order-footer,#bookingPanel .booking-admin-type-order-footer{display:grid;grid-template-columns:minmax(0,1fr)}
  #technicianRosterRoot .booking-admin-type-order-buttons,#bookingPanel .booking-admin-type-order-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  #technicianRosterRoot .booking-admin-type-order-buttons .button,#bookingPanel .booking-admin-type-order-buttons .button{width:100%;min-width:0}
+}
+
+/* Keep the member booking service-type palette on the phone form only. */
+.booking-phone-form .booking-phone-type-0{--phone-type-bg:#e9f4f6;--phone-type-border:#8fbcc5;--phone-type-accent:#346f7e}
+.booking-phone-form .booking-phone-type-1{--phone-type-bg:#fff0e7;--phone-type-border:#e8b494;--phone-type-accent:#a65d37}
+.booking-phone-form .booking-phone-type-2{--phone-type-bg:#eff0fb;--phone-type-border:#b8bde1;--phone-type-accent:#5b65a3}
+.booking-phone-form .booking-phone-type-3{--phone-type-bg:#edf7f0;--phone-type-border:#a8cfb5;--phone-type-accent:#3c7e56}
+.booking-phone-form .booking-phone-type-4{--phone-type-bg:#fff7df;--phone-type-border:#dfc780;--phone-type-accent:#a07026}
+.booking-phone-form .booking-phone-type-5{--phone-type-bg:#f8edf4;--phone-type-border:#d7adcb;--phone-type-accent:#8f507a}
+.booking-phone-form .booking-phone-type-6{--phone-type-bg:#eaf2fb;--phone-type-border:#aac7e4;--phone-type-accent:#376ca0}
+.booking-phone-form .booking-phone-type-7{--phone-type-bg:#fbecec;--phone-type-border:#e1adad;--phone-type-accent:#ac4f52}
+.booking-phone-form .booking-phone-type-8{--phone-type-bg:#f1f5e9;--phone-type-border:#bdcba9;--phone-type-accent:#5c744a}
+.booking-phone-form .booking-phone-type-9{--phone-type-bg:#f2edf8;--phone-type-border:#c5b2d8;--phone-type-accent:#6f5291}
+.booking-phone-form .booking-phone-type-10{--phone-type-bg:#e8f6f4;--phone-type-border:#a7d3cd;--phone-type-accent:#2d7e77}
+.booking-phone-form .booking-phone-type-11{--phone-type-bg:#f9edf1;--phone-type-border:#d9b1be;--phone-type-accent:#9b5970}
+.booking-admin-modal .booking-phone-form [data-service-type-color]{
+  border:1px solid var(--phone-type-border);
+  border-inline-start:4px solid var(--phone-type-accent);
+  border-radius:12px;
+  background:var(--phone-type-bg)
+}
+.booking-admin-modal .booking-phone-service-group[data-service-type-color]{padding:10px;min-width:0}
+[data-theme="dark"] .booking-admin-modal .booking-phone-form [data-service-type-color]{
+  background:color-mix(in srgb,var(--theme-surface-raised,#203631) 86%,var(--phone-type-accent))
 }

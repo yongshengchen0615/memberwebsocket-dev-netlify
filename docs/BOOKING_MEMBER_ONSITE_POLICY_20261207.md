@@ -16,12 +16,12 @@
   replay and ownership checks still run before the new transaction guard.
 - Onsite does not assign or hold a roster technician. This migration does not
   update existing bookings or change receptionist/phone booking operations.
-- TEST only: verify migration 20261205164450 and the active booking-api,
+- TEST only: verify migration 20261205164532 and the active booking-api,
   booking-group-api, booking-group-slots-api bundles, paired to the admin loader
   and both booking scripts. Secure the migration before enabling the frontend
   that relies on the new setting. Use synthetic tenant fixtures only.
 
-- The native total-admin workbench shares the setting without expanding tenant or write permissions. Apply the separate 20261205164460 migration after the roster member rule. Shop-clock legacy ordinary reservations keep their pre-existing capacity path; the explicit onsite option and roster writes use the new policy.
+- The native total-admin workbench shares the setting without expanding tenant or write permissions. Apply the separate 20261205164533 migration after the roster member rule. Shop-clock legacy ordinary reservations keep their pre-existing capacity path; the explicit onsite option and roster writes use the new policy.
 
 - **AC-ONSITE-RETRY:** If a group create or group edit already committed but
   its response was lost, closing the onsite option cannot turn the exact

@@ -56,3 +56,22 @@ test('migration excludes store service and protects idempotency', () => {
   assert.match(source, /on conflict \(request_id, member_id\)/i);
   assert.match(source, /revoke all on function public\.complete_booking_with_rewards_request/);
 });
+
+test('admin settlement explains membership and a canceled database transaction without exposing raw errors', async () => {
+  const { bookingAdminDatabaseError } = await import('../supabase/functions/_shared/booking-admin-database-error.mjs');
+  for (const code of ['MEMBERSHIP_REQUIRED', 'SERVICE_RECIPIENT_UNAVAILABLE']) {
+    const result = bookingAdminDatabaseError({ code: 'P0001', message: code, details: 'private details' });
+    assert.equal(result.status, 409);
+    assert.equal(result.code, code);
+    assert.match(result.message, /會員/);
+    assert.doesNotMatch(result.message, /private details/);
+  }
+  for (const code of ['57014', '55P03']) {
+    const result = bookingAdminDatabaseError({ code, message: 'private SQL context' });
+    assert.equal(result.status, 503);
+    assert.equal(result.code, 'BOOKING_DATABASE_BUSY');
+    assert.match(result.message, /重新整理/);
+    assert.doesNotMatch(result.message, /private SQL/);
+  }
+  assert.equal(bookingAdminDatabaseError({ code: 'XX000', message: 'unknown' }), null);
+});

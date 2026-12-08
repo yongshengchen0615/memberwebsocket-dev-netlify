@@ -23,7 +23,10 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
   const expectedUpdatedAt=body.expectedUpdatedAt||null;
   if(id!==null&&(!nativeId(id)||!nativeDate(expectedUpdatedAt))||
      id===null&&(!saving||expectedUpdatedAt!==null))throw invalid();
-  if(!saving)return {id,expectedUpdatedAt};
+  const draftOnly=Object.hasOwn(body,'draftOnly')?body.draftOnly:undefined;
+  if(draftOnly!==undefined&&typeof draftOnly!=='boolean')throw invalid();
+  const mode=draftOnly===undefined?{}:{draftOnly};
+  if(!saving)return {id,expectedUpdatedAt,...mode};
   if(!uuid.test(body.requestId||'')||!event&&input.itemType!=='event')throw invalid();
   const groupMode=input.requiredServiceMatchMode==='groups';
   const rules={
@@ -38,7 +41,7 @@ export function nativeOfferInput(body,{record,nativeId,nativeDate,uuid}) {
     ? {...fields(input,['startsOn','endsOn','validityMode','validityDays','quota']),
       definition:fields(input,eventDefinition),rules}
     : {...fields(input,calendarDefinition),rules};
-  return {id,expectedUpdatedAt,requestId:body.requestId,offer};
+  return {id,expectedUpdatedAt,requestId:body.requestId,offer,...mode};
 }
 
 export function nativeOfferOutput(action,data) {
@@ -65,9 +68,12 @@ export function nativeOfferOutput(action,data) {
       maxBookingPartySize:Number(row.max_booking_party_size||0),createdAt:row.created_at,updatedAt:row.updated_at,
     };
     if(!event)return {...common,calendarItemId:row.calendar_item_id,itemType:row.item_type,
-      linkLabel:row.link_label||'',linkUrl:row.link_url||''};
+      linkLabel:row.link_label||'',linkUrl:row.link_url||'',...(data.pendingActivation===true?{pendingActivation:true,
+       existingDefinition:row.existing_definition===true,hasPendingDefinition:row.has_pending_definition===true}:{})};
     const locations=row.requires_location?list(row.redemption_locations):[];
-    return {...common,eventTicketId:row.event_ticket_id,ticketType:row.ticket_type,usageMethod:row.usage_method||'',
+    return {...common,...(data.pendingActivation===true?{pendingActivation:true,pendingCalendarEnabled:row.calendar_enabled===true,
+      existingDefinition:row.existing_definition===true,hasPendingDefinition:row.has_pending_definition===true}:{}),
+      ...(typeof row.calendar_enabled==='boolean'?{pendingCalendarEnabled:row.calendar_enabled}:{}),eventTicketId:row.event_ticket_id,ticketType:row.ticket_type,usageMethod:row.usage_method||'',
       usageInstructions:row.usage_instructions||'',prizes:list(row.prizes),validityMode:row.validity_mode||'fixed',
       validityDays:row.validity_days??null,quota:Number(row.quota||0),claimedCount:Number(row.claimed_count||0),
       usedCount:Number(row.used_count||0),requiresLocation:Boolean(row.requires_location),
@@ -76,10 +82,11 @@ export function nativeOfferOutput(action,data) {
       redemptionRadiusMeters:locations[0]?.radiusMeters??null,requiredServiceTypes:[],
       allowedTierLabels:tiersEnabled?keys.map(key=>tierLabels[key]).filter(Boolean):[]};
   });
-  if(action.endsWith('.save'))return event?{eventTicket:mapped[0]||null}:{calendarItem:mapped[0]||null};
-  if(event)return {eventTickets:mapped,bookingServices:data.bookingServices,
-    stats:{activeEventTicketCount:mapped.filter(row=>row.status==='active').length}};
-  return {calendarItems:mapped,bookingServices:data.bookingServices};
+  const draft=data.pendingActivation===true?{pendingActivation:true}:{};
+  if(action.endsWith('.save'))return event?{eventTicket:mapped[0]||null,...draft}:{calendarItem:mapped[0]||null,...draft};
+  if(event)return {eventTickets:mapped,bookingServices:data.bookingServices,...draft,
+    stats:data.pendingActivation===true?{}:{activeEventTicketCount:mapped.filter(row=>row.status==='active').length}};
+  return {calendarItems:mapped,bookingServices:data.bookingServices,...draft};
 }
 
 export const nativeFixedReads=new Set(['admin.fixed-tickets.list']);
@@ -93,13 +100,19 @@ export function nativeFixedInput(body,{record,nativeId,nativeDate,uuid}) {
   const expectedUpdatedAt=body.expectedUpdatedAt||null;
   if(id!==null&&(!nativeId(id)||!nativeDate(expectedUpdatedAt))||
      id===null&&(!saving||expectedUpdatedAt!==null))throw invalid();
-  if(!saving)return {id,expectedUpdatedAt};
+  if(Object.hasOwn(body,'draftOnly')&&typeof body.draftOnly!=='boolean')throw invalid();
+  const mode=Object.hasOwn(body,'draftOnly')?{draftOnly:body.draftOnly}:{};
+  if(Object.hasOwn(body,'calendarDraftOnly')){
+    if(!saving||body.calendarDraftOnly!==true||typeof template.calendarEnabled!=='boolean')throw invalid();
+    mode.calendarDraftOnly=true;
+  }
+  if(!saving)return {id,expectedUpdatedAt,...mode};
   const settings={
     definition:fields(template,eventDefinition.filter(key=>!['ticketType','prizes'].includes(key))),
     ...fields(template,['scheduleType','scheduleMonth','scheduleDay','scheduleWeekday','expiryMode','expiryDate',
       'expiryDays','accent','allowedTierKeys','quota','notifyLine','notifyTime','calendarEnabled']),
   };
-  return {id,expectedUpdatedAt,settings,requestId:body.requestId};
+  return {id,expectedUpdatedAt,settings,requestId:body.requestId,...mode};
 }
 
 export function nativeFixedOutput(data) {
@@ -107,7 +120,9 @@ export function nativeFixedOutput(data) {
   const keys=['scheduleType','scheduleMonth','scheduleDay','scheduleWeekday','expiryMode','expiryDate',
     'expiryDays','quota','accent','allowedTierKeys','notifyLine','notifyTime','calendarEnabled','updatedAt'];
   const templates=data.templates.map(row=>({...fields(row,keys),...fields(row.definition,eventDefinition.filter(key=>!['ticketType','prizes'].includes(key))),
-    fixedTicketId:row.id,expiryDate:row.expiryDate||''}));
-  if(data.savedId)return {templates,template:templates.find(row=>row.fixedTicketId===data.savedId)||null,run:null};
-  return data.deleted?{templates,deleted:true,fixedTicketId:data.fixedTicketId}:{templates};
+    fixedTicketId:row.id,expiryDate:row.expiryDate||'',...(data.pendingActivation===true?{pendingActivation:true,
+     existingDefinition:row.existingDefinition===true,hasPendingDefinition:row.hasPendingDefinition===true}:{})}));
+  const pending=data.pendingActivation===true?{pendingActivation:true}:{};
+  if(data.savedId)return {templates,template:templates.find(row=>row.fixedTicketId===data.savedId)||null,run:null,...pending};
+  return data.deleted?{templates,deleted:true,fixedTicketId:data.fixedTicketId,...pending,...(data.draftOnly===true?{draftOnly:true,restoredExisting:data.restoredExisting===true}:{})}:{templates,...pending};
 }

@@ -360,24 +360,42 @@
   const dayCopyStatuses = {
     pending:'待確認', confirmed:'已確認', completed:'已完成', cancellation_requested:'取消申請待審核',
   };
-  function formatDayCopy(date, bookings) {
-    const clean = value => String(value || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  function formatDayCopy(bookings) {
+    const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
+    const genderLabel = value => value === 'male' ? '男' : value === 'female' ? '女' : '未填';
+    const ordinals = ['一','二','三','四','五','六','七','八','九','十'];
     const times = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
-    const lines = bookings.map(row => {
+    return bookings.map(row => {
       if (!row || !times.test(row.startAt) || !times.test(row.endAt) ||
           !Object.hasOwn(dayCopyStatuses, row.status) || !Array.isArray(row.services) || !Array.isArray(row.technicianNames))
         throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
-      const labels = [clean(row.name) || '會員', dayCopyStatuses[row.status], row.partySize > 1 ? row.partySize + ' 人' : ''];
-      const staff = row.technicianNames.map(clean).filter(Boolean).join('、');
-      const services = row.services.map(clean).filter(Boolean).join('、');
-      return [
-        clean(row.startAt) + '–' + (row.startAt.slice(0,10) === row.endAt.slice(0,10) ? row.endAt.slice(11) : row.endAt),
-        labels.filter(Boolean).join('｜'),
-        staff ? '技師：' + staff : '',
-        services ? '服務項目：' + services : '',
-      ].filter(Boolean).join('\n');
-    });
-    return [date + ' 預約（台北時間，共 ' + lines.length + ' 筆）', ...lines].join('\n\n');
+      const count = Number(row.partySize);
+      if (!Number.isSafeInteger(count) || count < 1 || count > 10) throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
+      const positions = new Map();
+      for (const person of row.participants ?? []) {
+        if (!person || !Number.isSafeInteger(person.position) || person.position < 1 || person.position > count ||
+            positions.has(person.position) || !Array.isArray(person.services)) throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
+        positions.set(person.position, person);
+      }
+      const lines = [
+        '日期：' + row.startAt.slice(0,10),
+        '時間：' + row.startAt.slice(11),
+        '預約人：' + (clean(row.name) || '會員'),
+        '電話：' + (clean(row.phone) || '未填'),
+        '預約人性別：' + genderLabel(row.gender),
+        '預約人數：' + count + ' 位',
+      ];
+      for (let index = 1; index <= count; index++) {
+        const person = positions.get(index);
+        const legacySolo = count === 1 && !person;
+        const items = person?.services ?? (legacySolo ? row.services : []);
+        lines.push('第' + ordinals[index-1] + '位預約',
+          '性別：' + genderLabel(person?.gender ?? (legacySolo ? row.gender : '')),
+          '預約項目：' + (items.map(clean).filter(Boolean).join('、') || '未記錄'),
+          '預約技師：' + (clean(person?.technicianName) || (legacySolo ? row.technicianNames.map(clean).filter(Boolean).join('、') : '') || '未指定'));
+      }
+      return lines.join('\n');
+    }).join('\n\n');
   }
 
   function resetDayCopy(ui) {
@@ -451,7 +469,7 @@
       if (!isDayCopyCurrent(ui, model)) return;
       if (result?.date !== model.date || !Array.isArray(result.bookings)) throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
       model.count = result.bookings.length;
-      model.text = model.count ? formatDayCopy(model.date, result.bookings) : '';
+      model.text = model.count ? formatDayCopy(result.bookings) : '';
       view.copy.disabled = !model.count;
       view.reload.hidden = false;
       view.status.textContent = model.count ? '當日共 ' + model.count + ' 筆可複製預約。' : '這一天沒有可複製的預約。';

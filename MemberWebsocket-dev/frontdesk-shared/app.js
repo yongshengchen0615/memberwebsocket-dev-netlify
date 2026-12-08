@@ -29,6 +29,8 @@
     validSlug(directBusiness || nestedBusiness || '') ? directBusiness || nestedBusiness : '';
 
   let config, endpoint, idToken = '', staff = null;
+  let idleSession = null, idleAlarm = null, idleTouch = null, idleExpired = false;
+  const idleMessage = '櫃檯已閒置 30 分鐘，請重新登入。';
   let portalEpoch = 0, accessDenialEpoch = 0, portalBusy = false, portalSignal = new AbortController();
   let stores = new Map(), scope = null;
   let technicianWorkspace=false,rosters=[],rosterEpoch=0;
@@ -118,8 +120,12 @@
     try { await sdk.init({ liffId }); }
     catch { throw asError('無法啟動此商家的 LINE 登入，請重新開啟共用櫃檯入口。'); }
     if (!stillCurrent()) return '';
-    if (!sdk.isInClient()) {
-      if (!verifyCallback(liffId)) {
+    const restored = idleSession?.restore(), inClient = sdk.isInClient();
+    let callback = false;
+    if (inClient && restored === 'expired')
+      throw asError(idleMessage + ' 請重新從 LINE 開啟入口。', {status:401,code:'FRONTDESK_IDLE_EXPIRED'});
+    if (!inClient) {
+      if (!(callback = verifyCallback(liffId)) && !(restored === 'ready' && sdk.isLoggedIn())) {
         if (sdk.isLoggedIn()) {
           sdk.logout();
           if (sdk.isLoggedIn())
@@ -132,14 +138,22 @@
     const token = sdk.isLoggedIn() ? sdk.getIDToken() : null;
     if (typeof token !== 'string' || !token.trim())
       throw asError('LINE 登入尚未完成，請重新開啟商家共用櫃檯入口。', { denied: true });
+    if (idleSession && (callback || (inClient && restored === 'missing'))) idleSession.begin();
     return token;
   }
 
-  async function request(action, { active = null, details = {}, write = false, workspaceStore = null } = {}) {
+  async function request(action, { active = null, details = {}, write = false, workspaceStore = null, interactive = false } = {}) {
     const body = { ...details, action };
+    const session = idleSession;
+    let idle = null;
     if (action !== 'shared-frontdesk.public') {
       if (!idToken) throw asError('請先使用 LINE 登入。', { status: 401 });
       body.idToken = idToken;
+      if (session) {
+        idle = session.payload({interactive});
+        if (!idle) throw asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'});
+        body.frontdeskIdle = idle;
+      }
     }
     if (active) {
       const notification = action === 'shared-frontdesk.notifications.verify';
@@ -174,6 +188,7 @@
           uncertain: write && (response.status >= 500 || response.ok),
           ...(action === 'shared-frontdesk.notifications.verify' ? { oaId: payload?.error?.details?.oaId } : {}),
         });
+      if (idle && session === idleSession) { session.acknowledge(idle.operation); armFrontdeskIdle(); }
       return payload.data;
     } finally {
       for (const signal of signals) signal.removeEventListener('abort', abort);
@@ -260,6 +275,16 @@
 
   function handlePortalError(error) {
     if (error.status === 401 || error.status === 403 || error.denied) {
+      stopIdleAlarm();
+      if(error.code==='FRONTDESK_IDLE_EXPIRED'){
+        idleExpired=true;
+        ++portalEpoch;
+        portalSignal.abort();
+        portalBusy=false;
+        refreshPortal.disabled=false;
+        refreshPortal.textContent='重新登入';
+      }
+      idleSession?.invalidate();
       idToken = '';
       pending.clear();
       clearPortal();
@@ -465,7 +490,30 @@
     } else message(surface, error.message || '暫時無法載入資料。', true);
   }
 
+  function stopIdleAlarm(){
+    if (idleAlarm !== null) { window.clearTimeout(idleAlarm); idleAlarm = null; }
+  }
+  function armFrontdeskIdle(){
+    stopIdleAlarm();
+    if (!idToken || !idleSession) return;
+    // timer-policy: deadline; reason=clear protected shared-desk data when staff idle deadline expires; cleanup=stopIdleAlarm on pagehide or auth failure; test=frontdesk_fresh_login.cjs
+    idleAlarm = window.setTimeout(() => {
+      idleAlarm = null;
+      handlePortalError(asError(idleMessage,{status:401,code:'FRONTDESK_IDLE_EXPIRED'}));
+    }, idleSession.remainingMs());
+  }
+  function touchFrontdeskIdle(event) {
+    if (!event.isTrusted || document.hidden || !idToken || idleTouch || idleSession?.payload({interactive:true})?.operation !== 'touch') return;
+    idleTouch = request('shared-frontdesk.idle',{interactive:true}).catch(error => {
+      if(error.status===401 || error.status===403)handlePortalError(error);
+    }).finally(() => {idleTouch=null;});
+  }
+
   async function start() {
+    stopIdleAlarm();
+    idleSession=null;
+    idleExpired=false;
+    refreshPortal.textContent='重新整理權限';
     const marker = ++portalEpoch;
     portalSignal.abort();
     portalSignal = new AbortController();
@@ -484,6 +532,8 @@
       if (marker !== portalEpoch) return;
       if (!info?.enabled || !liffPattern.test(info.liffId || ''))
         throw asError('目前未開放共用櫃檯，請聯絡總管理員。');
+      if (info.idlePolicyVersion===1 && window.FrontdeskBrowserIdle)
+        idleSession=window.FrontdeskBrowserIdle.create({liffId:info.liffId});
       const verified = await signIn(info.liffId, () => marker === portalEpoch);
       if (marker !== portalEpoch || !verified) return;
       idToken = verified;
@@ -1029,7 +1079,14 @@
     else cancel.focus();
   }
 
-  refreshPortal.addEventListener('click', () => void refreshAccess());
+  refreshPortal.addEventListener('click', () => {
+    if (idleExpired && window.liff?.isInClient?.() && typeof window.liff.openWindow==='function') {
+      const target=new URL(location.href);target.searchParams.delete(loginMarker);
+      window.liff.openWindow({url:target.href,external:true});
+      return;
+    }
+    void refreshAccess();
+  });
   applyButton.addEventListener('click', () => void apply());
   storePicker.addEventListener('change', () => selectStore(storePicker.value));
   verifyNotificationButton.addEventListener('click', () => { if (scope) void verifyNotifications(scope); });
@@ -1042,7 +1099,10 @@
     else historyList.replaceChildren();
   });
   reviewDialog.addEventListener('cancel', event => { event.preventDefault(); closeReview(); });
+  document.addEventListener('click',touchFrontdeskIdle,true);
+  document.addEventListener('change',touchFrontdeskIdle,true);
   window.addEventListener('pagehide', () => {
+    stopIdleAlarm();
     portalEpoch++;
     portalSignal.abort();
     idToken = '';

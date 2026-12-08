@@ -132,7 +132,8 @@
     window.addEventListener('activity-ticket-types-changed', event => {
       disabledEventTypes = Array.isArray(event.detail?.disabled) ? event.detail.disabled : [];
       const fixedOption = type.querySelector('option[value="fixed"]');
-      if (fixedOption) fixedOption.disabled = fixedOption.hidden = ['fixed','birthday'].every(kind => disabledEventTypes.includes(kind));
+      if (fixedOption) fixedOption.disabled = fixedOption.hidden =
+        !fixedTicketsGranted() || ['fixed','birthday'].every(kind => disabledEventTypes.includes(kind));
       for (const option of document.getElementById('fixedTicketScheduleType').options)
         option.disabled = option.hidden = disabledEventTypes.includes(option.value === 'birthday_month' ? 'birthday' : 'fixed');
       updateFixedScheduleUI();
@@ -224,7 +225,15 @@
   // The Event Tickets grant is authoritative. Do not make speculative
   // fixed-ticket calls for a disabled merchant feature.
   function fixedTicketsGranted() {
-    return window.BusinessWorkspace?.allows?.('events') !== false;
+    return window.BusinessWorkspace?.allows?.('events') !== false || rootDraftsAllowed();
+  }
+
+  function rootDraftsAllowed(){
+    return Boolean(window.NativeAdminWorkbench?.getSession())&&window.BusinessWorkspace?.closedEventDefinitions?.()===true;
+  }
+
+  function editorIsDraft(){
+    return document.getElementById('eventTicketEditorModal')?.dataset.eventDefinitionDraft==='true';
   }
 
   function clearFixedTemplates() {
@@ -242,15 +251,26 @@
     }
     if (window.NativeAdminWorkbench?.getSession()) {
       const nativePayload={...payload};
+      if(action==='admin.fixed-tickets.save'||action==='admin.fixed-tickets.delete'){
+        if(editorIsDraft())nativePayload.draftOnly=true;
+      }
       if(action==='admin.fixed-tickets.save'){
         nativePayload.template={...payload.template};
-        if(window.BusinessWorkspace?.allows('calendar')!==false){
-          nativePayload.template.calendarEnabled=Boolean(document.getElementById('fixedTicketCalendarEnabled')?.checked);
+        const integrationDraft=document.getElementById('eventTicketEditorModal')?.dataset.calendarIntegrationDraft==='true';
+        if(integrationDraft!==(window.BusinessWorkspace?.deferredOfferCalendar?.()===true))
+          throw new Error('日曆開通狀態已變更，請重新開啟票券設定。');
+        const checked=Boolean(document.getElementById('fixedTicketCalendarEnabled')?.checked);
+        if(integrationDraft){
+          const before=templates.find(item=>item.fixedTicketId===selectedFixedTicketId);
+          if(checked!==Boolean(before?.calendarEnabled)){
+            nativePayload.calendarDraftOnly=true;
+            nativePayload.template.calendarEnabled=checked;
+          }
+        }else if(nativePayload.draftOnly||window.BusinessWorkspace?.allows('calendar')!==false){
+          nativePayload.template.calendarEnabled=checked;
         }
       }
-      const result=await window.NativeAdminWorkbench.request(action,nativePayload);
-      window.FixedTicketCalendarOption?.capture(result);
-      return result;
+      return window.NativeAdminWorkbench.request(action,nativePayload);
     }
     const currentConfig = await loadConfig();
     const idToken = await waitForAdminIdToken();
@@ -284,6 +304,7 @@
           clearFixedTemplates();
           return;
         }
+        if((data.pendingActivation===true)!==rootDraftsAllowed())return;
         templates = Array.isArray(data.templates) ? data.templates : [];
         renderFixedList();
       } catch (error) {
@@ -315,7 +336,7 @@
         const title = document.createElement('strong');
         title.textContent = String(template.title || '未命名固定票券');
         const meta = document.createElement('small');
-        meta.textContent = `固定票券 · ${scheduleLabel(template)} · ${expiryLabel(template)} · ${statusLabel(template.status)}`;
+        meta.textContent = `固定票券 · ${scheduleLabel(template)} · ${expiryLabel(template)} · ${template.pendingActivation?(template.hasPendingDefinition?'已預存，尚未發放':'既有設定，功能尚未開通'):statusLabel(template.status)}`;
         button.append(title, meta);
         return button;
       });
@@ -409,6 +430,7 @@
     document.getElementById('deleteEventTicketButton').classList.remove('hidden');
     updateFixedUI();
     renderFixedList();
+    window.FixedTicketCalendarOption?.loadSelection(template);
     hideMessage();
   }
 
@@ -434,9 +456,11 @@
     if (save && !busy) save.textContent = fixed ? '儲存固定票券' : '儲存活動票券';
     const del = document.getElementById('deleteEventTicketButton');
     if (del && selectedFixedTicketId) {
-      del.disabled = false;
-      del.classList.remove('hidden');
-      del.textContent = '刪除目前固定票券';
+      const selected=templates.find(item=>item.fixedTicketId===selectedFixedTicketId);
+      const canDelete=!editorIsDraft()||selected?.hasPendingDefinition===true;
+      del.disabled=!canDelete;
+      del.classList.toggle('hidden',!canDelete);
+      del.textContent=editorIsDraft()?(selected?.existingDefinition?'撤回預存修改':'捨棄預存固定票券'):'刪除目前固定票券';
     } else if (del && fixed) {
       del.disabled = true;
       del.classList.add('hidden');
@@ -464,7 +488,8 @@
     const enabled = document.getElementById('fixedTicketNotifyLine')?.checked;
     const time = String(document.getElementById('fixedTicketNotifyTime')?.value || '');
     const summary = document.getElementById('fixedTicketNotifySummary');
-    if (summary) summary.textContent = !enabled
+    if (summary&&editorIsDraft()) summary.textContent = '功能未開通，現在只儲存設定，不發券也不傳送 LINE。';
+    else if (summary) summary.textContent = !enabled
       ? '儲存後停用通知，票券仍會依週期發放。設定的時間會保留。'
       : time ? `儲存後於發放日 ${time}（台北時間）通知；票券須先完成發放。`
         : '儲存後於票券發放完成時通知。';
@@ -586,6 +611,10 @@
       selectedUpdatedAt = String(saved.updatedAt || '');
       renderFixedList();
       loadFixedTicket(selectedFixedTicketId);
+      if(data.pendingActivation===true){
+        showMessage('已預存固定票券；開通前不會發放或傳送 LINE。',true);
+        return;
+      }
       const run = data.run || {};
       const issued = Number(run.issued || 0);
       showMessage(issued ? `固定票券已儲存，本次自動發放 ${issued} 張。` : '固定票券已儲存。', true);
@@ -618,19 +647,26 @@
   }
 
   async function deleteFixedTicket() {
-    if (busy || !selectedFixedTicketId) return;
+    if (busy || !selectedFixedTicketId || document.getElementById('deleteEventTicketButton')?.disabled) return;
     const template = templates.find((item) => String(item.fixedTicketId || '') === selectedFixedTicketId);
-    if (!window.confirm(`確定要刪除「${String(template?.title || '這張固定票券')}」嗎？尚未使用的會員票券會立即失效；已使用紀錄會保留。`)) return;
+    const title=String(template?.title||'這張固定票券');
+    if (!window.confirm(editorIsDraft()?`捨棄「${title}」的預存設定？`:
+      `確定要刪除「${title}」嗎？尚未使用的會員票券會立即失效；已使用紀錄會保留。`)) return;
     setBusy(true);
     hideMessage();
     try {
       const data = await request('admin.fixed-tickets.delete', { fixedTicketId: selectedFixedTicketId, expectedUpdatedAt: selectedUpdatedAt });
       templates = Array.isArray(data.templates) ? data.templates : templates.filter((item) => String(item.fixedTicketId || '') !== selectedFixedTicketId);
+      if(data.restoredExisting===true){
+        loadFixedTicket(selectedFixedTicketId);
+        showMessage('已撤回預存修改，原固定票券設定未變更。',true);
+        return;
+      }
       selectedFixedTicketId = '';
       selectedUpdatedAt = '';
       document.getElementById('resetEventTicketButton')?.click();
       renderFixedList();
-      showMessage('固定票券已刪除；未使用的會員票券已立即失效，會員端會自動同步。已使用紀錄仍保留。', true);
+      showMessage(data.draftOnly?'已捨棄預存固定票券。':'固定票券已刪除；未使用的會員票券已立即失效，會員端會自動同步。已使用紀錄仍保留。', true);
     } catch (error) {
       showMessage(error?.message || '固定票券刪除失敗。');
     } finally {

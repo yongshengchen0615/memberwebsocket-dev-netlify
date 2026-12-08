@@ -54,9 +54,10 @@ export async function sharedFrontdeskRoot({db,actor,body}) {
   if (result.error) throw sharedError(result.error);
   return result.data;
 }
-export async function sharedFrontdeskMerchant({db,actor,issuedAt,tenant,body}) {
-  if (!sharedFrontdeskMerchantAction(body.action) || !tenant?.id ||
-      !tenant.capabilities?.dataPlaneVerified || tenant.features?.booking!==true || tenant.features?.frontdesk!==true)
+export async function sharedFrontdeskMerchant({db,actor,issuedAt,tenant,body,allowClosedSource=false}) {
+  const closedSource=allowClosedSource===true&&typeof body.action==='string'&&body.action.startsWith(merchantPrefix+'source.');
+  if (!sharedFrontdeskMerchantAction(body.action) || !tenant?.id || !tenant.capabilities?.dataPlaneVerified ||
+      (!closedSource&&(tenant.features?.booking!==true || tenant.features?.frontdesk!==true)))
     throw new PlatformError(403,'BUSINESS_FORBIDDEN','此商家尚未開通櫃檯。');
   const action=body.action.slice(merchantPrefix.length);
   const source=action.startsWith('source.');

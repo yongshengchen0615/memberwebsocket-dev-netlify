@@ -22,6 +22,7 @@
     stopAvailability: null,
     stopTechnicianEditorPage: null,
     technicianOpener: null,
+    draftRosterContext: null,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -171,6 +172,7 @@
       <details class="booking-admin-resource-box" data-technician-leave-policy>
         <summary><strong>技師排休限制</strong></summary>
         <p>限制技師自行新增或取消休假。管理端仍可調整；既有休假與預約不會自動變更。</p>
+        <p data-leave-activation hidden>可預存設定，開通預約與技師功能後才生效。</p>
         <p data-leave-status role="status" aria-live="polite"></p>
         <button type="button" class="button button-outline" data-leave-reload>重新載入排休設定</button>
         <form data-leave-form class="booking-admin-form" hidden>
@@ -212,6 +214,7 @@
 
     host.appendChild(section);
     bindLeavePolicy(section.querySelector('[data-technician-leave-policy]'));
+    mountClosedTechnicianScheduling(host.closest('#technicianRosterRoot'));
 
     if (!document.getElementById(ids.technicianModal)) {
       const modal = document.createElement('div');
@@ -358,10 +361,28 @@
     const form=panel.querySelector('[data-leave-form]'),fields=panel.querySelector('[data-leave-fields]');
     const status=panel.querySelector('[data-leave-status]'),retry=panel.querySelector('[data-leave-reload]');
     const windows=panel.querySelector('[data-leave-windows]'),quotas=panel.querySelector('[data-leave-quotas]');
-    let loaded=null,busy=false;
+    const originalParent=panel.parentElement,originalNext=panel.nextElementSibling;
+    const roster=panel.closest('#technicianRosterRoot');
+    const note=panel.querySelector('[data-leave-activation]');
+    let loaded=null,busy=false,preconfiguring=false;
     const dirty=()=>{retry.textContent='放棄未儲存修改並重新載入';};
-    const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation});
-    const active=value=>panel.isConnected&&bookingGranted()&&value.business===scope().business&&value.generation===scope().generation;
+    const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation,preconfiguring});
+    function syncLeavePolicyLocation(){
+      const parked=Boolean(window.NativeAdminWorkbench&&roster?.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking'));
+      if(parked!==preconfiguring){
+        preconfiguring=parked;loaded=null;panel.open=false;form.hidden=true;status.textContent='';
+        if(parked)roster.insertBefore(panel,roster.firstChild);
+        else originalParent.insertBefore(panel,originalNext);
+      }
+      note.hidden=!preconfiguring;
+    }
+    syncLeavePolicyLocation();
+    window.addEventListener('member-admin:features-updated',syncLeavePolicyLocation);
+    const active=value=>{
+      const current=scope();
+      return panel.isConnected&&(bookingGranted()||current.preconfiguring)&&value.business===current.business&&
+        value.generation===current.generation&&value.preconfiguring===current.preconfiguring;
+    };
     const control=(parent,label,key,type,value,required)=>{
       const wrap=document.createElement('label'),input=document.createElement('input');
       wrap.textContent=label;input.type=type;input.dataset.key=key;input.value=value??'';input.required=required;
@@ -416,7 +437,8 @@
         if(!active(value)){loaded=null;form.hidden=true;return;}
         if(!data?.policy||!Number.isInteger(data.version))throw Error('未能確認排休設定，請重新載入。');
         paint(data,value);
-        status.textContent=write?'已儲存排休設定。':(loaded.canSave?'':'你可以查看這組設定，但沒有修改權限。');
+        status.textContent=write?(data.pendingActivation?'已預存排休設定，開通後才生效。':'已儲存排休設定。'):
+          (loaded.canSave?'':'你可以查看這組設定，但沒有修改權限。');
       }catch(error){
         if(active(value)){
           status.textContent=error?.message||'無法取得或儲存排休設定。';
@@ -616,7 +638,9 @@
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
-    const stillCurrent = () => bookingGranted() && scopeGeneration === window.BusinessContext?.generation &&
+    const draftRoster=state.draftRosterContext;
+    const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():bookingGranted()) &&
+      scopeGeneration === window.BusinessContext?.generation &&
       business === String(window.BusinessContext?.slug || state.config?.business || '');
     const button = document.getElementById(ids.technicianSave);
     state.savingTechnician = true;
@@ -627,14 +651,19 @@
       editingField.matches('input:not([type="checkbox"]),textarea'))editingField.blur();
     try {
       const fields = { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
-      const result = await request('admin.booking.resources.technician.save', {
-        technicianId,
-        expectedUpdatedAt,
-        ...fields,
-      }, true);
+      const payload={technicianId,expectedUpdatedAt,...fields};
+      const result=draftRoster?
+        await window.NativeAdminWorkbench.request('admin.booking.resources.technician.save',payload):
+        await request('admin.booking.resources.technician.save',payload,true);
       if (!stillCurrent()) return;
       const saved = result.technician;
       if (!saved?.technicianId) throw clientError('API_RESPONSE_ERROR', '無法確認技師儲存結果。');
+      if(draftRoster){
+        if(saved.pendingActivation!==true)throw clientError('API_RESPONSE_ERROR','無法確認預存技師設定。');
+        closeTechnicianModal(true);
+        draftRoster.saved(saved);
+        return;
+      }
       state.data = state.data || { settings: {}, technicians: [] };
       const rows = Array.isArray(state.data.technicians) ? state.data.technicians : [];
       const index = rows.findIndex((item) => item.technicianId === saved.technicianId);
@@ -660,11 +689,13 @@
     } catch (error) {
       if (!stillCurrent()) return;
       showTechnicianModalMessage(error?.code === 'CONFLICT' ? '技師資料已被其他管理者更新，請重新開啟技師資料。' : error?.message || '技師設定儲存失敗。', 'error');
-      if (error?.code === 'CONFLICT') await refresh(false);
+      if (error?.code === 'CONFLICT') {
+        if(draftRoster)await draftRoster.reload();else await refresh(false);
+      }
     } finally {
       state.savingTechnician = false;
       finishPending?.();
-      setButtonBusy(button, false, document.getElementById(ids.technicianId)?.value ? '儲存修改' : '儲存技師');
+      setButtonBusy(button,false,draftRoster?'預存技師設定':document.getElementById(ids.technicianId)?.value?'儲存修改':'儲存技師');
     }
   }
 
@@ -957,9 +988,11 @@
     }
   }
 
-  function openEditTechnicianModal(technician, opener) {
+  function openEditTechnicianModal(technician, opener, draftRoster=null) {
     const form = document.getElementById(ids.technicianForm);
     if (!form || !technician) return;
+    state.draftRosterContext=draftRoster;
+    if(draftRoster)state.stopAvailability?.();
     form.reset();
     document.getElementById(ids.technicianId).value = String(technician.technicianId || '');
     renderLinkedTechnician();
@@ -970,13 +1003,14 @@
     document.getElementById(ids.technicianGender).value = ['male','female'].includes(technician.gender) ? technician.gender : '';
     renderTechnicianServiceChoices(technician.allowedServiceIds);
     document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
-    document.getElementById(ids.technicianSave).textContent = '儲存修改';
+    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存修改';
     showTechnicianModal(opener);
-    configureAvailability(technician.technicianId);
+    if(!draftRoster)configureAvailability(technician.technicianId);
   }
 
-  function openNewTechnicianModal(opener) {
-    if(!bookingGranted())return;
+  function openNewTechnicianModal(opener,draftRoster=null) {
+    if(draftRoster?!draftRoster.allowed():!bookingGranted())return;
+    state.draftRosterContext=draftRoster;
     state.stopAvailability?.();
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
@@ -989,7 +1023,7 @@
     document.getElementById(ids.technicianGender).value = '';
     renderTechnicianServiceChoices([]);
     document.getElementById(ids.technicianTitle).textContent = merchantBooking()?'手動新增未綁 LINE 技師':'新增技師';
-    document.getElementById(ids.technicianSave).textContent = '儲存技師';
+    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存技師';
     showTechnicianModal(opener);
   }
 
@@ -1001,7 +1035,7 @@
     const unlink = document.getElementById('bookingAdminTechnicianUnlink');
     if (!unlink) return;
     const row = state.data?.technicians?.find(row => row.technicianId === technicianId);
-    const controlKey = current && row && lifecycleManager()?.request ? current.id + ':' + technicianId : '';
+    const controlKey = !state.draftRosterContext && current && row && lifecycleManager()?.request ? current.id + ':' + technicianId : '';
     if (controlKey !== (unlink.dataset.lifecycleKey || '')) {
       unlink.dataset.lifecycleKey = controlKey;
       unlink.replaceChildren(...(controlKey ? [rosterLifecycleControl('unlink',row,current.id)] : []));
@@ -1084,10 +1118,144 @@
     document.getElementById(ids.technicianForm)?.querySelectorAll('[data-technician-select]').forEach((button) => { button.disabled = options.length === 0; });
   }
 
-  function configureAvailability(technicianId) {
+  function mountClosedTechnicianScheduling(roster) {
+    if(!roster||!window.NativeAdminWorkbench)return;
+    const root=document.createElement('details');
+    root.className='booking-admin-resource-box';
+    root.dataset.rootTechnicianScheduling='';
+    root.innerHTML=`<summary><strong>預存技師班表</strong></summary>
+      <p>可先設定上班時段與休假日期，開通預約與技師功能後才套用。</p>
+      <p data-load-status role="status" aria-live="polite"></p>
+      <label>選擇要設定班表的技師<select disabled><option value="">請選擇技師</option></select></label>
+      <div class="booking-admin-actions">
+        <button type="button" class="button button-outline" data-closed-edit-profile disabled>修改技師資料</button>
+        <button type="button" class="button button-outline" data-closed-add-profile disabled>新增技師</button>
+        <button type="button" class="button button-outline" data-discard-profile hidden>撤回預存技師資料</button>
+        <button type="button" class="button button-outline" data-keep-profile hidden>保留預存技師資料</button>
+      </div>
+      <details class="booking-admin-resource-box" hidden><summary>上班時間</summary><div></div></details>`;
+    const select=root.querySelector('select'),status=root.querySelector('[data-load-status]');
+    const panel=root.querySelector('details'),body=panel.querySelector('div');
+    const edit=root.querySelector('[data-closed-edit-profile]'),add=root.querySelector('[data-closed-add-profile]');
+    const parked=()=>roster.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking')===true;
+    const discard=root.querySelector('[data-discard-profile]'),keep=root.querySelector('[data-keep-profile]');
+    let requestRevision=0, loaded=false, loading=false, technicianRows=[], services=[], discarding=false, armed=false;
+    const selectedRow=()=>technicianRows.find(row=>row.technicianId===select.value);
+    const syncActions=()=>{
+      edit.disabled=discarding||!loaded||!select.value;add.disabled=discarding||!loaded;
+      discard.hidden=selectedRow()?.pendingActivation!==true;
+      discard.disabled=discarding||!loaded;
+      keep.hidden=discard.hidden||!armed;
+      keep.disabled=discarding;
+      discard.textContent=armed?'確認撤回預存技師資料':'撤回預存技師資料';
+    };
+    function paintOptions(value=''){
+      select.replaceChildren(new Option('請選擇技師',''),...technicianRows.map(row=>new Option(row.name+(row.pendingActivation?'（預存）':''),row.technicianId)));
+      select.value=value;select.disabled=select.options.length<=1;syncActions();
+    }
+    const draftRoster={allowed:()=>root.isConnected&&root.open&&parked(),
+      reload:()=>{loaded=false;return loadRoster();},saved:row=>{
+      const i=technicianRows.findIndex(t=>t.technicianId===row.technicianId);
+      if(i<0)technicianRows.push(row);else technicianRows[i]=row;
+      technicianRows.sort(sortTechnicians);paintOptions(row.technicianId);
+      if(i<0)openSelectedAvailability();
+      status.textContent='已預存技師設定，開通後才生效。';
+      edit.focus({preventScroll:true});
+    }};
+    function sync(){
+      root.hidden=!parked();
+      if(root.hidden){
+        requestRevision++;loaded=false;loading=false;
+        if(select.value)state.stopAvailability?.();
+        select.value='';select.disabled=true;root.open=false;status.textContent='';
+        technicianRows=[];services=[];discarding=armed=false;syncActions();
+        if(state.draftRosterContext===draftRoster)closeTechnicianModal(true);
+      }
+    }
+    async function loadRoster(preferred){
+      if(!root.open||!parked()||loaded||loading)return;
+      const revision=++requestRevision,generation=window.BusinessContext?.generation;
+      loading=true;status.textContent='正在載入技師名單…';
+      try{
+        const data=await window.NativeAdminWorkbench.request('admin.booking.resources.bootstrap',{});
+        if(revision!==requestRevision||generation!==window.BusinessContext?.generation||!parked())return;
+        technicianRows=(Array.isArray(data.technicians)?data.technicians:[])
+          .filter(row=>typeof row?.technicianId==='string'&&typeof row?.name==='string');
+        services=Array.isArray(data.services)?data.services:[];
+        loaded=true;paintOptions(typeof preferred==='string'?preferred:'');
+        if(select.value)openSelectedAvailability();else panel.hidden=true;
+        status.textContent=select.disabled?'目前沒有可設定班表的技師。':'';
+        return true;
+      }catch(error){
+        if(revision===requestRevision)status.textContent=error?.message||'無法載入技師名單，請收合後重開。';
+      }finally{
+        if(revision===requestRevision)loading=false;
+      }
+    }
+    root.addEventListener('toggle',loadRoster);
+    async function prepareEditor(opener,technician=null){
+      if(opener.disabled||!draftRoster.allowed())return;
+      const revision=requestRevision,generation=window.BusinessContext?.generation;
+      edit.disabled=add.disabled=true;
+      try{
+        const catalog=await window.NativeAdminWorkbench.request('admin.booking.manage.bootstrap',{});
+        if(revision!==requestRevision||generation!==window.BusinessContext?.generation||!draftRoster.allowed())return;
+        updateTechnicianServiceCatalog(Array.isArray(catalog.services)?catalog.services.filter(row=>row.isActive===true):services);
+        if(technician)openEditTechnicianModal(technician,opener,draftRoster);
+        else openNewTechnicianModal(opener,draftRoster);
+      }catch(error){if(revision===requestRevision&&draftRoster.allowed())status.textContent=error?.message||'無法載入可服務項目。';}
+      finally{if(revision===requestRevision)syncActions();}
+    }
+    edit.addEventListener('click',()=>void prepareEditor(edit,technicianRows.find(row=>row.technicianId===select.value)));
+    add.addEventListener('click',()=>void prepareEditor(add));
+    function openSelectedAvailability(){
+      armed=false;syncActions();state.stopAvailability?.();
+      if(!select.value||!parked()){panel.hidden=true;return;}
+      configureAvailability(select.value,{panel,body,allowed:id=>parked()&&select.value===id});
+      if(!panel.hidden)panel.open=true;
+    }
+    select.addEventListener('change',openSelectedAvailability);
+    keep.addEventListener('click',()=>{
+      armed=false;syncActions();status.textContent='已保留預存技師資料。';discard.focus();
+    });
+    discard.addEventListener('click',async()=>{
+      const row=selectedRow();
+      if(discarding||!draftRoster.allowed()||row?.pendingActivation!==true)return;
+      if(!armed){
+        armed=true;syncActions();
+        status.textContent='撤回只會清除技師資料草稿。尚未發布的新技師，也會一併撤回其預存班表和休假。';
+        return;
+      }
+      const generation=window.BusinessContext?.generation;
+      discarding=true;select.disabled=true;syncActions();
+      try{
+        const result=await window.NativeAdminWorkbench.request('admin.booking.resources.technician.discard-draft',{
+          technicianId:row.technicianId,expectedUpdatedAt:row.updatedAt,requestId:crypto.randomUUID()
+        });
+        if(generation!==window.BusinessContext?.generation||!parked())return;
+        if(result?.discarded!==true||result.technicianId!==row.technicianId)throw Error('無法確認是否撤回，請重新載入技師名單。');
+        armed=false;loaded=false;state.stopAvailability?.();
+        if(await loadRoster(row.technicianId))status.textContent='已撤回預存技師資料。';
+      }catch(error){
+        if(generation===window.BusinessContext?.generation&&parked()){
+          armed=false;
+          status.textContent=error?.message||'無法撤回，請重新載入技師名單。';
+        }
+      }finally{
+        if(generation===window.BusinessContext?.generation&&parked()){
+          discarding=false;select.disabled=!loaded||select.options.length<=1;syncActions();
+          if(discard.hidden)select.focus();
+        }
+      }
+    });
+    roster.insertBefore(root,roster.firstChild);sync();
+    window.addEventListener('member-admin:features-updated',sync);
+  }
+
+  function configureAvailability(technicianId,draftContext=null) {
     state.stopAvailability?.();
-    const panel=document.getElementById('bookingAdminTechnicianAvailability');
-    const body=document.getElementById('bookingAdminTechnicianAvailabilityBody');
+    const panel=draftContext?.panel||document.getElementById('bookingAdminTechnicianAvailability');
+    const body=draftContext?.body||document.getElementById('bookingAdminTechnicianAvailabilityBody');
     const business=String(window.BusinessContext?.slug||state.config?.business||'');
     const generation=window.BusinessContext?.generation;
     if(!panel||!body||!technicianId||!business||!window.TechnicianPortalAdmin?.managerRequest)return;
@@ -1102,9 +1270,9 @@
     const todayTaipei=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     const monthTitle=new Intl.DateTimeFormat('zh-TW',{timeZone:'UTC',year:'numeric',month:'long'});
     const nextMonth=(step)=>{const date=civilDay(month);date.setUTCMonth(date.getUTCMonth()+step);return isoDate(date);};
-    const scoped=()=>current&&bookingGranted()&&generation===window.BusinessContext?.generation&&
+    const scoped=()=>current&&generation===window.BusinessContext?.generation&&
       business===String(window.BusinessContext?.slug||state.config?.business||'')&&
-      document.getElementById(ids.technicianId)?.value===technicianId;
+      (draftContext?draftContext.allowed(technicianId):bookingGranted()&&document.getElementById(ids.technicianId)?.value===technicianId);
     body.innerHTML=`
       <p data-status role="status" aria-live="polite"></p>
       <button class="button button-outline" type="button" data-reload>重新載入班表</button>
@@ -1129,8 +1297,14 @@
         <p data-selection aria-live="polite"></p>
         <div class="booking-admin-technician-vacation-toolbar">
           <button class="button button-outline" type="button" data-clear-dates>清除選擇</button>
-          <button class="button button-dark" type="submit" data-save-dates>儲存技師休假</button>
+          <button class="button button-dark" type="submit" data-save-dates>${draftContext?'預存技師休假':'儲存技師休假'}</button>
+          <details data-discard-vacations hidden>
+            <summary>撤回所有預存休假</summary>
+            <p>正式休假與預存班表不會變更。</p>
+            <button class="button button-outline" type="button" data-accept-discard-vacations>確認撤回</button>
+          </details>
         </div>
+        <p data-draft-vacation-conflict hidden>預存休假日期已過或原休假已變更，請撤回後重新設定。</p>
       </form>
       <ul data-vacations aria-label="已設定的技師休假"></ul>`;
     const find=selector=>body.querySelector(selector);
@@ -1138,12 +1312,15 @@
     const status=find('[data-status]'),reload=find('[data-reload]');
     const calendar=find('[data-calendar]'),prev=find('[data-prev]'),next=find('[data-next]');
     const clearDates=find('[data-clear-dates]'),saveDates=find('[data-save-dates]');
+    const discardDates=find('[data-discard-vacations]'),acceptDiscard=find('[data-accept-discard-vacations]');
+    const conflictDates=find('[data-draft-vacation-conflict]');
     function syncCalendar() {
       const today=todayTaipei(),last=shift(today,730);
       const canSelect=Boolean(version && !busy && month);
       prev.disabled=!canSelect||month.slice(0,7)<=today.slice(0,7);
       next.disabled=!canSelect||month.slice(0,7)>=last.slice(0,7);
       clearDates.disabled=saveDates.disabled=!canSelect||!selectedDates.size;
+      acceptDiscard.disabled=!version||busy;
       const adding=[...selectedDates.values()].filter(Boolean).length;
       find('[data-selection]').textContent=selectedDates.size
         ? '待新增 '+adding+' 天，待取消 '+(selectedDates.size-adding)+' 天（含其他月份）' : '尚未選擇日期';
@@ -1181,16 +1358,19 @@
     }
     function clear() {
       version='';month='';vacations=[];selectedDates.clear();schedule.reset();schedule.hidden=leave.hidden=true;
-      schedule.classList.add('hidden');leave.classList.add('hidden');list.replaceChildren();calendar.replaceChildren();
+      schedule.classList.add('hidden');leave.classList.add('hidden');discardDates.hidden=conflictDates.hidden=true;
+      list.replaceChildren();calendar.replaceChildren();
     }
     function draw(reply) {
-      if(!reply||!/^[a-f0-9]{64}$/.test(reply.version)||!Array.isArray(reply.vacations))
-        throw Error('無法確認班表資料，請重新載入。');
+      if(!reply||!/^[a-f0-9]{64}$/.test(reply.version)||!Array.isArray(reply.vacations)||
+        (draftContext&&reply.pendingActivation!==true))throw Error('無法確認班表資料，請重新載入。');
       version=reply.version;
       schedule.elements.workStart.value=reply.schedule?.workStartTime||'';
       schedule.elements.workEnd.value=reply.schedule?.workEndTime||'';
-      schedule.hidden=leave.hidden=false;
-      schedule.classList.remove('hidden');leave.classList.remove('hidden');
+      schedule.hidden=false;schedule.classList.remove('hidden');
+      leave.hidden=false;leave.classList.remove('hidden');
+      discardDates.hidden=!(draftContext&&reply.hasVacationDraft);if(discardDates.hidden)discardDates.open=false;
+      conflictDates.hidden=!(draftContext&&reply.vacationDraftConflict);
       vacations=reply.vacations.filter(row=>typeof row?.id==='string'&&
         /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(row.startDate||'')&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(row.endDate||''));
       drawCalendar();
@@ -1213,9 +1393,11 @@
       try{
         const data=await request('platform.technician.availability.'+action,{technicianId,...fields,...(action==='get'?{}:{expectedVersion:version})});
         if(!scoped())return;
-        if(action==='vacation.save')selectedDates.clear();
-        draw(data);status.textContent=success;
-        if(action!=='get'){
+        if(action==='vacation.save'||action==='vacation.discard-draft')selectedDates.clear();
+        draw(data);
+        status.textContent=data.pendingActivation&&action==='schedule.save'?'已預存上班時段，開通後才生效。':
+          data.pendingActivation&&action==='vacation.save'?'已預存技師休假，開通後才生效。':success;
+        if(action!=='get'&&!data.pendingActivation){
           window.dispatchEvent(new Event('member-admin:booking-calendar-opened'));
           window.dispatchEvent(new Event('member-admin:technician-calendar-opened'));
         }
@@ -1248,6 +1430,10 @@
       drawCalendar();
     };
     clearDates.onclick=()=>{if(!clearDates.disabled&&scoped()){selectedDates.clear();drawCalendar();}};
+    acceptDiscard.onclick=()=>{
+      if(draftContext&&!acceptDiscard.disabled&&scoped())
+        void change('vacation.discard-draft',{},'已撤回預存休假，正式休假未變更。');
+    };
     leave.onsubmit=event=>{
       event.preventDefault();
       if(saveDates.disabled)return;
@@ -1299,6 +1485,8 @@
     clearTechnicianModalMessage();
     state.technicianOpener = opener;
     state.stopTechnicianEditorPage?.();
+    modal.dataset.rootTechnicianDraft=String(Boolean(state.draftRosterContext));
+    window.BusinessWorkspace?.syncBookingDialogAccess?.();
     modal.classList.remove('hidden');
     modal.querySelector('.booking-admin-technician-editor-scroll').scrollTop = 0;
     enterTechnicianEditorPage();
@@ -1335,6 +1523,8 @@
       document.activeElement.blur();
     state.stopAvailability?.();
     modal?.classList.add('hidden');
+    if(modal)delete modal.dataset.rootTechnicianDraft;
+    state.draftRosterContext=null;
     state.stopTechnicianEditorPage?.();
     clearTechnicianModalMessage();
     if (restoreFocus && opener?.isConnected && opener.getClientRects().length) opener.focus({preventScroll:true});

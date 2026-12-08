@@ -25,6 +25,7 @@ test.beforeAll(async () => {
   const assets = {
     '/frontdesk-shared/': ['frontdesk-shared/index.html', 'text/html; charset=utf-8'],
     '/frontdesk-shared/app.js': ['frontdesk-shared/app.js', 'application/javascript'],
+    '/frontdesk-browser-idle.js': ['frontdesk-browser-idle.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
     '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
@@ -82,7 +83,8 @@ async function setup(page, options = {}) {
     fixture.requests.push(input);
     const ok = data => route.fulfill({ status: 200, headers, json: { ok: true, data } });
     const fail = (status, code, message, details) => route.fulfill({ status, headers, json: { ok: false, error: { code, message, details } } });
-    if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId });
+    if (input.action === 'shared-frontdesk.public') return ok({ enabled: fixture.enabled, liffId, ...(options.idlePolicy?{idlePolicyVersion:1}:{}) });
+    if (input.action === 'shared-frontdesk.idle' && options.idlePolicy) return ok({active:true});
     if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
     if (input.action === 'shared-frontdesk.bootstrap') {
       const state=structuredClone({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}) });
@@ -682,4 +684,21 @@ test('AC-SHARED-RESUME-003: refreshed permissions follow the selected shop after
  await expect(picker.locator('option')).toHaveText(['請選擇一家商家','乙商家','丙商家']);
  await expect(picker).toHaveValue('shop-b');
  await expect(page.locator('#bookingList')).toContainText('乙客戶');
+});
+
+test('AC-FD-IDLE-SHARED-UI: preserves verification across scoped stores and removes protected detail after inactivity',async({page})=>{
+ await page.clock.install({time:new Date('2026-12-08T05:00:00Z')});
+ const f=await setup(page,{idlePolicy:true});
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(page.locator('#bookingList')).toContainText('甲客戶');
+ const started=f.requests.find(r=>r.action==='shared-frontdesk.bootstrap')?.frontdeskIdle;
+ expect(started?.operation).toBe('begin');
+ await page.goto(origin+'/frontdesk-shared/?business=shop-b');
+ await expect(page.locator('#bookingList')).toContainText('乙客戶');
+ await expect(page.locator('#bookingList')).not.toContainText('甲客戶');
+ const last=f.requests.filter(r=>r.action==='shared-frontdesk.bootstrap').at(-1);
+ expect(last.frontdeskIdle).toEqual({key:started.key,operation:'check'});
+ await page.clock.fastForward(30*60*1000+1);
+ await expect(page.locator('#bookingList')).toBeEmpty();
+ await expect(page.locator('#portalStatus')).toContainText('請重新登入');
 });

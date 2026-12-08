@@ -95,7 +95,7 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
 
 export const nativeCatalogReads=new Set(['admin.booking.price.catalog']);
 export const nativeCatalogWrites=new Set(['admin.booking.type.create','admin.booking.type.update','admin.booking.type.delete',
-  'admin.booking.type.reorder','admin.booking.service.save','admin.booking.service.delete',
+  'admin.booking.type.reorder','admin.booking.type.restore','admin.booking.service.save','admin.booking.service.delete','admin.booking.service.discard-draft',
   'admin.booking.services.batch','admin.booking.price.publish','admin.booking.price.reschedule','admin.booking.price.cancel']);
 export const nativeCatalogPrices=new Set([...nativeCatalogReads,'admin.booking.price.publish','admin.booking.price.reschedule','admin.booking.price.cancel']);
 const systemService='00000000-0000-4000-8000-000000000010';
@@ -130,14 +130,14 @@ export function nativeCatalogInput(body,{record,nativeDate,uuid,pricePublishTime
        new Set(body.typeOrders.map(row=>row.typeId)).size!==body.typeOrders.length)throw invalid('請重新載入項目類型順序。');
     return {requestId:body.requestId,order:body.typeOrders.map(row=>({id:row.typeId,updatedAt:row.expectedUpdatedAt}))};
   }
-  if(['admin.booking.type.create','admin.booking.type.update','admin.booking.type.delete'].includes(action)){
-    const creating=action==='admin.booking.type.create',deleting=action==='admin.booking.type.delete';
+  if(['admin.booking.type.create','admin.booking.type.update','admin.booking.type.delete','admin.booking.type.restore'].includes(action)){
+    const creating=action==='admin.booking.type.create',withoutName=['admin.booking.type.delete','admin.booking.type.restore'].includes(action);
     const out={requestId:body.requestId};
     if(!creating){
       if(!validId(body.typeId)||!nativeDate(body.expectedUpdatedAt))throw invalid('請重新載入這個項目類型。');
       Object.assign(out,fields(body,['typeId','expectedUpdatedAt']));
     }
-    if(deleting)return out;
+    if(withoutName)return out;
     if(!name(body.name,80))throw invalid('項目類型名稱必須介於 1–80 字。');
     out.name=body.name.trim();
     if(Object.hasOwn(body,'rewardMinutesPerPoint')||Object.hasOwn(body,'rewardPointCardId')){
@@ -146,6 +146,10 @@ export function nativeCatalogInput(body,{record,nativeDate,uuid,pricePublishTime
       Object.assign(out,{rewardMinutesPerPoint:minutes,rewardPointCardId:card});
     }
     return out;
+  }
+  if(action==='admin.booking.service.discard-draft'){
+    if(!validService(body.serviceId)||!nativeDate(body.expectedUpdatedAt))throw invalid('請重新載入這個項目草稿。');
+    return fields(body,['requestId','serviceId','expectedUpdatedAt']);
   }
   const ops=action==='admin.booking.services.batch'?body.operations:
     [{...body,op:action==='admin.booking.service.delete'?'delete':body.serviceId?'update':'create'}];
