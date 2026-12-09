@@ -147,9 +147,9 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   if (settingsResult.error) throw new ApiError(500, "DATABASE_ERROR", "無法讀取預約設定。");
   const settings = settingsResult.data;
   const allowMemberOnsiteFemale = "allow_member_onsite_female" in settings
-    ? settings.allow_member_onsite_female : undefined;
+    ? settings.allow_member_onsite_female === true : undefined;
   const allowMemberOnsiteGeneral = "allow_member_onsite_general" in settings
-    ? settings.allow_member_onsite_general : undefined;
+    ? settings.allow_member_onsite_general === true : undefined;
   const rawParticipants = Array.isArray(body.participants) ? body.participants : [];
   if (rawParticipants.length < 1 || rawParticipants.length > Number(settings.max_party_size || 1)) {
     throw new ApiError(400, "INVALID_PARTY_SIZE", "預約人數超出目前允許範圍。");
