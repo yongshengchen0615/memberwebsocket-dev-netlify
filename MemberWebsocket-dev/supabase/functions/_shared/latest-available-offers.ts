@@ -11,6 +11,7 @@ export type CurrentPointOffer = {
   styleKey: string;
   ticketTemplateId: string;
   ticketTitle: string;
+  ticketDescription?: string;
   thresholdStamps: number;
   requiredServiceIds: string[];
   requiredServiceMatchMode: 'any' | 'all';
@@ -21,6 +22,7 @@ export type CurrentPointOffer = {
 export type AvailablePointTicketRef = {
   ticketId: string;
   requiresLocation: boolean;
+  ticketDescription?: string;
   rewardId: string;
   pointCardId: string;
   ticketTemplateId: string;
@@ -82,6 +84,7 @@ export function selectLatestPointOffers(
   const tickets: AvailablePointTicketRef[] = availableTickets.map((row) => ({
     ticketId: text(row.ticket_id),
     requiresLocation: row.requires_location === true,
+    ...(includeEveryTicket ? { ticketDescription: text(row.ticket_description) } : {}),
     rewardId: text(row.reward_id),
     pointCardId: text(row.point_card_id),
     ticketTemplateId: text(row.ticket_template_id),
@@ -122,6 +125,7 @@ export function selectLatestPointOffers(
       styleKey: text(card?.style_key) || "citrus",
       ticketTemplateId,
       ticketTitle: text(template?.title) || "可用優惠",
+      ...(availableTicket.ticketDescription ? { ticketDescription: availableTicket.ticketDescription } : {}),
       thresholdStamps,
       requiredServiceIds,
        requiredServiceMatchMode,
@@ -223,7 +227,7 @@ export async function loadLatestPointOffers(
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.points !== true) return [];
   const ticketsResult = await supabase
     .from("point_tickets")
-    .select("ticket_id,reward_id,point_card_id,ticket_template_id,threshold_stamps,requires_location")
+    .select("ticket_id,reward_id,point_card_id,ticket_template_id,threshold_stamps,requires_location" + (includeEveryTicket ? ",ticket_description" : ""))
     .eq("member_id", memberId)
     .eq("status", "available")
     .limit(200);

@@ -32,7 +32,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     loadLatestPointOffers(db, String(member.id), true, true),
     loadLatestEventOffers(db, String(member.id), tier, true, true),
     allowed('calendar')?db.from('calendar_items')
-      .select('calendar_item_id,title,item_type,starts_on,ends_on,status,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url,audience_type,audience_month,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size')
+      .select('calendar_item_id,title,description,item_type,starts_on,ends_on,status,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url,audience_type,audience_month,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size')
       .eq('item_type', 'event').in('status', ['active', 'targeted'])
       .is('source_event_ticket_id', null).lte('starts_on', today)
       .order('starts_on', { ascending: true }):Promise.resolve(empty),
@@ -254,6 +254,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const hasEnoughPoints = pointCost > 0 && pointBalance >= pointCost;
         return {
           kind: 'points', id: offer.rewardId, title: offer.ticketTitle,
+          description: offer.ticketDescription || '',
           subtitle: `${offer.cardTitle} · 消耗 ${pointCost} 點`,
           statusLabel: !hasEnoughPoints ? '點數不足' : reservedForOtherBooking ? '已預約使用' : locationRestricted ? '可預約選用' : '可使用',
           startsOn: '', endsOn: offer.expiresOn, cardId: offer.cardId, cardTitle: offer.cardTitle, cardStyleKey: offer.styleKey,
@@ -327,6 +328,9 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
       }),
       ...activities.map((item: any) => ({
         kind: 'calendar', id: item.calendar_item_id, title: item.title,
+        // A higher-tier title preview does not need the full public copy in booking.
+        description: isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled)
+          ? String(item.description ?? '').trim() : '',
         tierStyleKey: styleForLowestEligibleTier(item.allowed_tier_keys),
         subtitle: tierEnabled ? (tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).lockReason || '適用於目前會員階級') : '會員活動', statusLabel: tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).locked ? '需升級' : '活動進行中',
         startsOn: item.starts_on || '', endsOn: item.ends_on || item.starts_on || '',

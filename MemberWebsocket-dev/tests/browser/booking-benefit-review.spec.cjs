@@ -306,3 +306,39 @@ test('BOOKING-OFFERS-PARTIAL: keep enabled offers, hide disabled ones, and honor
   await expect(modal).toBeHidden();
   await expect(page.getByRole('button',{name:'確認預約送出',exact:true})).toBeVisible();
 });
+
+test('AC-PUBLIC-OFFER-DESCRIPTIONS: compact mobile offers show public copy with existing controls', async ({ page }) => {
+  await setup(page, 320);
+  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await page.evaluate(() => {
+    window.MemberUI = { ...window.MemberUI, pointCardStyleKey: () => 'ocean' };
+    window.BookingSystem.bookingBenefits = async () => ({ eventTicketMaxPerDay: 0, items: [
+      { kind:'calendar', id:'CAL', title:'會員活動', description:'  活動第一行\n活動第二行  ', selectable:false },
+      { kind:'event', id:'EVENT', selectionId:'CLM', title:'活動票券', description:' 公開說明 <b>純文字</b> ', selectable:true, adminNote:'內部備註' },
+      { kind:'points', id:'REWARD', selectionId:'POINT', title:'集點券', description:' 已發放集點券的說明 ', selectable:true, cardId:'CARD', pointCost:5, pointBalance:10 },
+      { kind:'event', id:'EMPTY', selectionId:'BLANK', title:'空白說明票券', description:' \n ', selectable:true },
+      { kind:'event', id:'HIDDEN', selectionId:'INELIGIBLE', title:'不符合條件', description:'不合資格的票券說明', requiredServiceIds:['OTHER'], selectable:true },
+    ] });
+  });
+  await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
+  await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
+  const dialog = page.getByRole('dialog', { name: '選擇優惠', exact:true });
+  const description = dialog.locator('.booking-benefit-description');
+  await expect(description).toHaveCount(3);
+  const activity = dialog.locator('article[data-benefit-kind="calendar"]');
+  expect(await activity.locator('.booking-benefit-description').textContent()).toBe('活動第一行\n活動第二行');
+  await expect(activity.getByRole('checkbox')).toHaveCount(0);
+  const event = dialog.getByRole('checkbox', { name:'本次預約使用活動票券' });
+  await expect(event).toHaveAccessibleDescription('公開說明 <b>純文字</b>');
+  await expect(dialog.locator('.booking-benefit-description b')).toHaveCount(0);
+  await expect(dialog.getByText('內部備註')).toHaveCount(0);
+  await expect(dialog.getByText('不合資格的票券說明')).toHaveCount(0);
+  const blank = dialog.locator('article').filter({ hasText:'空白說明票券' });
+  await expect(blank.locator('.booking-benefit-description')).toHaveCount(0);
+  const points = dialog.getByRole('checkbox', { name:'本次預約使用集點券' });
+  await expect(points).toHaveAccessibleDescription('已發放集點券的說明');
+  await event.check();
+  await expect(event).toBeChecked();
+  expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([{ kind:'event', id:'CLM' }]);
+  expect(await dialog.locator('#bookingBenefitsList').evaluate(list => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(1);
+});

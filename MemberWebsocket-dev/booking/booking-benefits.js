@@ -351,7 +351,7 @@
         const isSelected = Boolean(selectionId && selected.has(key));
 
         // Preview has a post-review modal, member-tier quotas and party-size rules.
-        // Retain those eligibility checks above; only replace verbose cards.
+        // Keep eligibility checks above; render only the title and public description.
         const card = document.createElement('article');
         card.className = 'booking-benefit booking-benefit-compact';
         if (item.kind === 'event') card.classList.add('event-ticket');
@@ -370,8 +370,22 @@
         title.className = 'booking-benefit-name';
         title.textContent = String(item.title || '可用權益');
 
+        const copy = document.createElement('span');
+        copy.className = 'booking-benefit-copy';
+        copy.append(title);
+        const publicCopy = typeof item.description === 'string' ? item.description.trim() : '';
+        let descriptionId = '';
+        if (publicCopy) {
+          const description = document.createElement('span');
+          description.className = 'booking-benefit-description';
+          descriptionId = `booking-benefit-description-${cardCount}`;
+          description.id = descriptionId;
+          description.textContent = publicCopy;
+          copy.append(description);
+        }
+
         if (kind === 'calendar') {
-          card.append(title);
+          card.append(copy);
         } else {
           const choose = document.createElement('label');
           choose.className = 'booking-benefit-select';
@@ -381,7 +395,8 @@
           input.dataset.bookingBenefitKind = kind;
           input.dataset.bookingBenefitId = selectionId;
           input.setAttribute('aria-label', `本次預約使用${title.textContent}`);
-          choose.append(title, input);
+          if (descriptionId) input.setAttribute('aria-describedby', descriptionId);
+          choose.append(copy, input);
           input.addEventListener('change', () => { void handleSelectionChange(item, input); });
           card.append(choose);
         }

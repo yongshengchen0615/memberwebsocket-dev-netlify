@@ -35,10 +35,11 @@ function fixture(overrides = {}, fail = '') {
       let rows = tables[table] || [];
       let single = false;
       const query = {
-        select() { return query; },
+        select(columns) { calls.push({ table, columns }); return query; },
         eq(key, value) { calls.push({ table, key, value }); rows = rows.filter((row) => row[key] === value); return query; },
         is(key, value) { rows = rows.filter((row) => (row[key] ?? null) === value); return query; },
         in(key, values) { rows = rows.filter((row) => values.includes(row[key])); return query; },
+        lte(key, value) { rows = rows.filter((row) => row[key] <= value); return query; },
         order() { return query; }, limit(value) { rows = rows.slice(0, value); return query; },
         maybeSingle() { single = true; return query; },
         then(resolve, reject) { return Promise.resolve({ data: single ? rows[0] || null : rows, error: fail === table ? new Error('fixture') : null }).then(resolve, reject); },
@@ -183,4 +184,42 @@ test('booking enrichment query failure stays observable for notification retry',
   const { loadBookingConfirmationBenefits } = await benefits;
   const { db } = fixture({}, 'calendar_items');
   await assert.rejects(loadBookingConfirmationBenefits(db, { booking_id: 'booking-1', recipient: 'LINE-1' }), /BENEFIT_QUERY_FAILED/);
+});
+
+test('booking catalog projects only member-facing activity and ticket descriptions', async () => {
+  const { loadBookingBenefits } = await import(pathToFileURL(path.join(root, 'supabase/functions/_shared/booking-benefits.ts')));
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+  const active = { item_type:'event', status:'active', starts_on:today, ends_on:today };
+  const admin_note = 'Private staff note';
+  const { db, calls } = fixture({
+    calendar_items: [
+      { ...active, calendar_item_id:'CAL', title:'活動', allowed_tier_keys:[], description:' 公開活動說明 ', admin_note },
+      { ...active, calendar_item_id:'CAL-HIGH', title:'高階活動', allowed_tier_keys:['platinum'], visibility_policy:'higher_preview', description:'本次不適用的活動說明' },
+      { ...active, calendar_item_id:'CAL-LINKED', title:'票券鏡像', allowed_tier_keys:[], source_event_ticket_id:'event-1', description:'不要重複列出' },
+    ],
+    event_tickets: [{ id:'event-1', event_ticket_id:'EVT', title:'活動票券', status:'active', allowed_tier_keys:['silver'], description:' 公開票券說明 ', admin_note }],
+    event_ticket_claims: [{ event_ticket_id:'event-1', member_id:'member-1', claim_id:'CLM', status:'claimed' }],
+    point_cards: [{ id:'card-1', card_id:'CARD', title:'集點卡', status:'active', expiry_mode:'unlimited', description:'不是票券說明' }],
+    point_card_rewards: [{ id:'reward-1', point_card_id:'card-1', threshold_stamps:5, ticket_template_id:'template-1' }],
+    point_tickets: [
+      { member_id:'member-1', status:'available', ticket_id:'POINT-TICKET', reward_id:'reward-1', point_card_id:'card-1', ticket_template_id:'template-1', threshold_stamps:5, ticket_description:' 已發放集點券說明 ', admin_note },
+      { member_id:'another-member', status:'available', ticket_id:'A-OTHER', reward_id:'reward-1', point_card_id:'card-1', ticket_template_id:'template-1', threshold_stamps:5, ticket_description:'別的會員票券' },
+    ],
+    ticket_templates: [{ id:'template-1', title:'集點券', status:'active', description:'不改寫既有票券說明' }],
+    point_balances: [{ member_id:'member-1', point_card_id:'card-1', stamps:10 }],
+  });
+  const result = await loadBookingBenefits(db, { id:'member-1' }, 'silver', today);
+  const byKind = (kind) => result.items.find(item => item.kind === kind);
+  assert.equal(byKind('event').description, '公開票券說明');
+  assert.equal(byKind('points').description, '已發放集點券說明');
+  assert.equal(byKind('points').selectionId, 'POINT-TICKET');
+  assert.equal(byKind('calendar').description, '公開活動說明');
+  assert.equal(byKind('calendar').selectable, false);
+  assert.ok(result.items.some(item => item.id === 'CAL-HIGH'), 'preserve the existing title preview');
+  assert.doesNotMatch(JSON.stringify(result), /Private staff note|本次不適用的活動說明|不要重複列出|別的會員票券|不改寫既有票券說明/);
+  for (const [table, expectedColumn] of [['calendar_items','description'],['point_tickets','ticket_description']]) {
+    const read = calls.find(call => call.table === table && call.columns);
+    assert.ok(read.columns.split(',').includes(expectedColumn));
+    assert.ok(!read.columns.includes('admin_note'));
+  }
 });
