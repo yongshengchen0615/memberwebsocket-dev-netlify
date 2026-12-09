@@ -34,6 +34,7 @@
     technicianLeaveMonth: '',
     technicianLeaveUnsupportedMonth: '',
     bookableTechniciansByDate: new Map(),
+    workingTechniciansByDate: null,
     selectableTechniciansByDate: null,
     hoursByDate: new Map(),
     legacyHours: null,
@@ -352,8 +353,10 @@
   }
 
   function updateTechnicianBadges(button) {
-    const bookable = state.technicianLeaveMonth === state.month ? state.bookableTechniciansByDate.get(button.dataset.date) || [] : [];
-    const label = bookable.join('、');
+    const workNames = state.technicianLeaveMonth === state.month ? state.workingTechniciansByDate : null;
+    const shown = state.technicianLeaveMonth === state.month
+      ? (workNames || state.bookableTechniciansByDate).get(button.dataset.date) || [] : [];
+    const label = shown.join('、');
     let badge = button.querySelector('.booking-date-technician-available');
     if (!label) badge?.remove();
     else {
@@ -365,8 +368,21 @@
       }
       badge.textContent = label;
     }
+    const rosterOnly = isRosterOnlyDate(button.dataset.date);
+    if (rosterOnly) button.dataset.rosterOnly = 'true';
+    else delete button.dataset.rosterOnly;
+    let status = button.querySelector('.booking-date-roster-only');
+    if (!rosterOnly) status?.remove();
+    else if (!status) {
+      status = document.createElement('small');
+      status.className = 'booking-date-roster-only';
+      status.textContent = '無可線上預約時段';
+      status.setAttribute('aria-hidden','true');
+      button.append(status);
+    }
     button.setAttribute('aria-label', [
-      button.dataset.dateLabel, ...(label ? [`可預約技師：${label}`] : []), '可開啟預約',
+      button.dataset.dateLabel, ...(label ? [`${workNames ? '當天上班技師' : '可預約技師'}：${label}`] : []),
+      rosterOnly ? '無可線上預約時段，查看日期' : '可開啟預約',
     ].join('，'));
   }
 
@@ -495,19 +511,21 @@
     if (confirmed) {
       for (let day = 1; day <= dayCount; day += 1) {
         const date = `${state.month}-${String(day).padStart(2,'0')}`;
-        if (!bookingBlockReason(date)) cards.push(dateCard(date));
+        if (!bookingBlockReason(date) || isRosterOnlyDate(date)) cards.push(dateCard(date));
       }
     }
     els.calendarGrid.replaceChildren(...cards);
     renderTechnicianLeaveStatus();
+    const openCards = cards.filter(card => card.dataset.rosterOnly !== 'true').length;
     if (els.bookingDateCount) {
       els.bookingDateCount.hidden = !confirmed;
-      els.bookingDateCount.textContent = confirmed ? String(cards.length) : '';
+      els.bookingDateCount.textContent = confirmed ? String(openCards) : '';
     }
     if (els.bookingDateListStatus) {
       els.bookingDateListStatus.textContent = failed ? '目前無法取得可預約日期，請再試一次。'
         : !confirmed ? '正在載入可預約日期…'
-        : cards.length ? '選好服務後，才會確認實際時段是否有空位。' : '這個月沒有開放線上預約的日期。';
+        : openCards ? '選好服務後，才會確認實際時段是否有空位。'
+        : cards.length ? '有技師上班的日期會顯示，但目前沒有可線上預約的時段。' : '這個月沒有開放線上預約的日期。';
     }
     if (els.retryBookingDateListButton) els.retryBookingDateListButton.hidden = !failed;
     if (els.bookingDateListPhone) {
@@ -557,13 +575,22 @@
     renderCalendar();
   }
 
+  function isRosterOnlyDate(date) {
+    return state.technicianLeaveMonth === date?.slice(0, 7)
+      && state.workingTechniciansByDate?.has(date)
+      && state.allTechnicianLeaveDates.has(date) && !state.primaryTechnicianLeaveDates.has(date)
+      && !state.holidaysByDate.has(date) && date >= state.today && date >= state.minimumDate
+      && (!state.maximumDate || date <= state.maximumDate);
+  }
+
   function bookingBlockReason(date) {
     if (!date) return '請先選擇日期';
     if (date < state.today) return '日期已過，無法預約';
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return `休假日，無法預約：${holidays.map(item => item.title || '休假日').join('、')}`;
     if (state.primaryTechnicianLeaveDates.has(date)) return '主要技師休假，無法線上預約。';
-    if (state.allTechnicianLeaveDates.has(date)) return '當天所有技師休假，無法預約。';
+    if (state.allTechnicianLeaveDates.has(date)) return isRosterOnlyDate(date)
+      ? '當天有技師上班，但沒有可線上預約的時段。' : '當天所有技師休假，無法預約。';
     if (date < state.minimumDate) return `需提前 ${state.minAdvanceDays} 天，最早可預約 ${formatDate(state.minimumDate)}`;
     if (state.maximumDate && date > state.maximumDate) return `超過可預約範圍，最遠可預約 ${formatDate(state.maximumDate)}`;
     return '';
@@ -752,6 +779,7 @@
     state.technicianLeaveMonth = '';
     state.technicianLeaveUnsupportedMonth = '';
     state.bookableTechniciansByDate.clear();
+    state.workingTechniciansByDate = null;
     state.selectableTechniciansByDate = null;
     state.hoursByDate.clear();
     state.legacyHours = null;
@@ -903,7 +931,11 @@
         typeof result.today === 'string' && result.settings && Array.isArray(result.holidays)) {
         window.dispatchEvent(new Event('booking:dates-ready'));
       }
-      if (result.technicianLeaveSupported === true && els.calendarGrid.childElementCount)
+      const couldShowWorkingStaff = [...state.allTechnicianLeaveDates].some(date => date.startsWith(month + '-')
+        && date >= state.today && date >= state.minimumDate && (!state.maximumDate || date <= state.maximumDate)
+        && !state.holidaysByDate.has(date));
+      if (result.technicianLeaveSupported === true && !state.pendingBookingGate?.blocked
+          && (els.calendarGrid.childElementCount || couldShowWorkingStaff))
         void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
     } catch (_) {
       if (requestSeq !== state.occupancyRequestSeq || month !== state.month) return;
@@ -932,27 +964,37 @@
       if (!current()) return;
       if (result.month !== month || !Array.isArray(result.technicianLeave)) throw new Error('TECHNICIAN_LEAVE_UNAVAILABLE');
 
-      const dates = [...els.calendarGrid.querySelectorAll('.booking-date-item')].map(card => card.dataset.date);
       const safeName = (value) => typeof value === 'string'
         ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 120).join('')
         : '';
-      state.technicianLeaveMonth = month;
-      state.bookableTechniciansByDate = new Map(dates.flatMap(date => {
-        const names = result.bookableTechniciansByDate?.[date];
-        return Array.isArray(names) ? [[date, [...new Set(names.map(safeName).filter(Boolean))]]] : [];
+      const isNameMap = value => value && typeof value === 'object' && !Array.isArray(value);
+      const entries = value => new Map(Object.entries(isNameMap(value) ? value : {}).flatMap(([date,names]) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !date.startsWith(month + '-') || !Array.isArray(names)) return [];
+        const safe = [...new Set(names.map(safeName).filter(Boolean))];
+        return safe.length ? [[date,safe]] : [];
       }));
+      state.technicianLeaveMonth = month;
+      state.bookableTechniciansByDate = entries(result.bookableTechniciansByDate);
+      state.workingTechniciansByDate = isNameMap(result.workingTechniciansByDate) ? entries(result.workingTechniciansByDate) : null;
       state.selectableTechniciansByDate = result.selectableTechnicianIdsByDate ?? null;
       state.technicianLeaveErrorMonth = '';
     } catch (_) {
       if (!current()) return;
       state.technicianLeaveMonth = '';
       state.bookableTechniciansByDate.clear();
+      state.workingTechniciansByDate = null;
       state.selectableTechniciansByDate = null;
       state.technicianLeaveErrorMonth = month;
     }
     publishDatedTechnicians(els.bookingDate.value);
-    // In-place updates preserve the selected card, focus and scroll position.
-    for (const card of els.calendarGrid.querySelectorAll('.booking-date-item')) updateTechnicianBadges(card);
+    const cards = [...els.calendarGrid.querySelectorAll('.booking-date-item')];
+    const rosterOnlyDates = [...(state.workingTechniciansByDate?.keys() || [])].filter(isRosterOnlyDate);
+    const displayed = new Set(cards.map(card => card.dataset.date));
+    // Date-list changes (not ordinary badge refreshes) can add an informational
+    // card without changing slot eligibility. Preserve focus on other updates.
+    if (rosterOnlyDates.some(date => !displayed.has(date)) ||
+        cards.some(card => bookingBlockReason(card.dataset.date) && !isRosterOnlyDate(card.dataset.date))) renderCalendar();
+    else for (const card of cards) updateTechnicianBadges(card);
     renderTechnicianLeaveStatus();
   }
 
