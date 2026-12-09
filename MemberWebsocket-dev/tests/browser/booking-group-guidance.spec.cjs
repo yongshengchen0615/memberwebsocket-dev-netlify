@@ -657,6 +657,14 @@ test('member onsite option requires the right service, guest and merchant settin
  const gender=page.getByRole('combobox',{name:'第一位預約性別'});
  const tech=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
  await gender.selectOption('female');
+ // Assert the real select option, not the unrelated scroll prompt or slot status.
+ await expect(tech.locator('option[value=""]')).toHaveText('請選擇技師');
+ await tech.click();
+ await expect(tech.locator('option')).not.toContainText(['請先選擇預約項目']);
+ await tech.press('Escape');
+ await tech.selectOption('woman');
+ await expect(tech).toHaveValue('woman');
+ await tech.selectOption('');
  await page.evaluate(()=>window.selectFixture('general'));
  await expect(tech.locator('option[value="onsite"]')).toHaveCount(0);
  await page.evaluate(()=>{window.onsiteGeneral=true;return window.loadFixture();});
@@ -694,8 +702,9 @@ test('member onsite option requires the right service, guest and merchant settin
  await page.locator('.participant-add-button').click();
  const second=page.locator('.participant-card[data-participant-index="1"]');
  await second.locator('.participant-gender-field select').selectOption('female');
- await second.getByRole('button',{name:'第二位預約增加 一般項目'}).click();
  const secondTech=second.locator('.participant-technician-field select');
+ await expect(secondTech.locator('option[value=""]')).toHaveText('請選擇技師');
+ await second.getByRole('button',{name:'第二位預約增加 一般項目'}).click();
  await expect(tech.locator('option[value="onsite"]')).toHaveText('現場安排女技師');
  await expect(secondTech.locator('option[value="onsite"]')).toHaveText('現場安排');
  await secondTech.selectOption('onsite');
