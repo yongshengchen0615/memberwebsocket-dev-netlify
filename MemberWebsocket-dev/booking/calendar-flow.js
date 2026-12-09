@@ -32,7 +32,9 @@
     confirmedMonths: new Set(),
     monthErrors: new Set(),
     technicianLeaveMonth: '',
+    technicianLeaveUnsupportedMonth: '',
     bookableTechniciansByDate: new Map(),
+    selectableTechniciansByDate: null,
     hoursByDate: new Map(),
     legacyHours: null,
     pendingBookingGate: null,
@@ -748,7 +750,9 @@
     state.primaryTechnicianLeaveDates.clear();
     state.allTechnicianLeaveDates.clear();
     state.technicianLeaveMonth = '';
+    state.technicianLeaveUnsupportedMonth = '';
     state.bookableTechniciansByDate.clear();
+    state.selectableTechniciansByDate = null;
     state.hoursByDate.clear();
     state.legacyHours = null;
     state.technicianLeaveErrorMonth = '';
@@ -882,6 +886,7 @@
         closeAppointmentModal(false);
       }
       state.confirmedMonths.add(month);
+      state.technicianLeaveUnsupportedMonth=result.technicianLeaveSupported===true?'':month;
       const bookingMonth = state.minimumDate.slice(0, 7);
       const afterBookingWindow = Boolean(state.maximumDate && month > state.maximumDate.slice(0, 7));
       const restoreBookingMonth = wasBlocked && (month < bookingMonth || afterBookingWindow);
@@ -909,6 +914,16 @@
     }
   }
 
+  function publishDatedTechnicians(date) {
+    if (!date) return;
+    const month=date.slice(0,7);
+    const loaded=state.technicianLeaveMonth===month;
+    const technicianIds=loaded
+      ? state.selectableTechniciansByDate?.[date] ?? (state.selectableTechniciansByDate ? [] : undefined)
+      : state.technicianLeaveUnsupportedMonth===month ? undefined : null;
+    window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds}}));
+  }
+
   async function loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope) {
     const current = () => requestSeq === state.occupancyRequestSeq && month === state.month;
     try {
@@ -926,13 +941,16 @@
         const names = result.bookableTechniciansByDate?.[date];
         return Array.isArray(names) ? [[date, [...new Set(names.map(safeName).filter(Boolean))]]] : [];
       }));
+      state.selectableTechniciansByDate = result.selectableTechnicianIdsByDate ?? null;
       state.technicianLeaveErrorMonth = '';
     } catch (_) {
       if (!current()) return;
       state.technicianLeaveMonth = '';
       state.bookableTechniciansByDate.clear();
+      state.selectableTechniciansByDate = null;
       state.technicianLeaveErrorMonth = month;
     }
+    publishDatedTechnicians(els.bookingDate.value);
     // In-place updates preserve the selected card, focus and scroll position.
     for (const card of els.calendarGrid.querySelectorAll('.booking-date-item')) updateTechnicianBadges(card);
     renderTechnicianLeaveStatus();
@@ -1041,6 +1059,7 @@
     state.lastDateTrigger = trigger || null;
     els.bookingDate.disabled = false;
     els.bookingDate.value = date;
+    publishDatedTechnicians(date);
     els.bookingDate.dispatchEvent(new Event('change', { bubbles: true }));
     renderCalendar();
     updateDayAction();

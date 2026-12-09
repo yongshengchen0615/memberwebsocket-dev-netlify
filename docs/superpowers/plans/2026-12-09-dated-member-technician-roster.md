@@ -1,0 +1,7 @@
+# Dated technician selection for new and unlinked staff
+
+Keep TEST #761 as isolated base. Reproduce discrepancies among the admin profile, saved personal shift, member date badges and member group chooser. Never invent an individual's work hours or treat LINE binding as booking permission.
+- New active technician: link directly to the existing guarded schedule editor from the save result. A roster-hours shop needs schedule and eligible services before the worker should appear. Compare with unlinked and established profiles; no notification change.
+- Extend the authenticated month projection with an allowlisted map of selectable technician IDs. Keep legacy date names and required-primary day closure. In roster hours, companion eligibility uses the same on-duty worker and grid rules, retaining the primary provider when required. Do not expose explicit leave events or reasons.
+- When the selected date changes, do not show speculative staff while the month response is pending. Once confirmed, filter each participant using IDs, not labels; individually clear stale selection. Preserve the selected primary condition, onsite modes, unchanged bookings and legacy cached resources. Renew source markers.
+- Verify real scoped PostgreSQL fixture with no schedule, a saved manual shift, required/optional, companion leave and main leave. Check date-to-picker wiring and group browser scenarios, new CTA without altering the save path, safe release and exact TEST. Never write real shops or show a generic success before deployment verification.

@@ -740,6 +740,22 @@
         ? '請到該技師的「修改」→「上班時段與休假」儲存班表。不用綁 LINE，即可開放會員預約。' : '';
       const savedMessage = needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : selected ? '技師設定與 LINE 分配已儲存。' : '技師設定已儲存。';
       showMessage(savedMessage + scheduleHint, needsPrimary ? 'error' : 'success');
+      if(scheduleHint){
+        const message=document.getElementById(ids.message);
+        const scheduleLink=document.createElement('button');
+        scheduleLink.type='button';
+        scheduleLink.className='button button-outline';
+        scheduleLink.textContent='設定這位技師的班表';
+        scheduleLink.addEventListener('click',()=>{
+          if(!stillCurrent())return;
+          const row=state.data?.technicians.find(item=>item.technicianId===saved.technicianId);
+          if(!row?.isActive)return;
+          openEditTechnicianModal(row,scheduleLink);
+          const panel=document.getElementById('bookingAdminTechnicianAvailability');
+          if(panel&&!panel.hidden){panel.open=true;panel.querySelector('summary')?.focus();}
+        });
+        message?.append(' ',scheduleLink);
+      }
     } catch (error) {
       if (!stillCurrent()) return;
       showTechnicianModalMessage(['CONFLICT','PLATFORM_CONFLICT'].includes(error?.code) ? '技師資料已被其他管理者更新，請重新開啟技師資料。' : error?.message || '技師設定儲存失敗。', 'error');

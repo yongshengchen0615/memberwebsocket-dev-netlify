@@ -156,5 +156,43 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.deepEqual(await emitted(second),[]);
   await run('vacation.save',{expectedVersion:empty.version,dates:[otherDay]},owner,t.id,/PLATFORM_CONFLICT/);
 
+  // Bring this isolated fixture's public date projection to the deployed
+  // member-scoped contract. The legacy closure variants are tested separately.
+  const installerSource=fs.readFileSync(path.join(migrations,'20261204204600_booking_roster_internal_base_writers.sql'),'utf8');
+  await h.db.exec(installerSource.slice(0,installerSource.indexOf('create function platform_private.install_booking_roster_internal_base_writers')));
+  await executeMigration(h.db,'20261205164400_member_suspended_technician_roster.sql');
+  const memberDates=fs.readFileSync(path.join(migrations,'20261205164410_member_suspended_technician_dates.sql'),'utf8');
+  const currentProjection=memberDates.indexOf(" d:=pg_get_functiondef('public.platform_member_booking_date_technicians");
+  await h.db.exec(memberDates.slice(0,memberDates.indexOf(' -- For the old shop clock'))+memberDates.slice(currentProjection));
+  await executeMigration(h.db,'20261205164539_member_booking_date_selectable_staff.sql');
+  const newTech=async name=>(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values($1) returning id`,[name])).rows[0].id;
+  const manual=await newTech('手動新增可約'),unscheduled=await newTech('還沒設班表'),away=await newTech('同日休假');
+  const late=await fixtureDate(14),following=await fixtureDate(15);
+  const publicRoster=async()=>query('platform_member_booking_date_technicians',{p_tenant_id:t.id,p_start_date:late,p_end_date:following});
+  const manualBefore=await run('get',{},owner,t.id,undefined,manual);
+  const awayBefore=await run('get',{},owner,t.id,undefined,away);
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=false where id=$1`,[oddTech]);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=true,require_primary_technician=false,primary_technician_id=$1`,[tech]);
+  assert.ok(!(await publicRoster()).selectable[late].includes(manual),'without real hours do not offer phantom slots');
+  await run('schedule.save',{...work,expectedVersion:manualBefore.version},owner,t.id,undefined,manual);
+  const awaySaved=await run('schedule.save',{...work,expectedVersion:awayBefore.version},owner,t.id,undefined,away);
+  await run('vacation.add',{expectedVersion:awaySaved.version,startDate:late,endDate:late},owner,t.id,undefined,away);
+  const optional=await publicRoster();
+  assert.ok(optional.selectable[late].includes(manual));
+  assert.ok(optional.available[late].includes('手動新增可約'));
+  assert.ok(!optional.selectable[late].includes(away));
+  assert.ok(!optional.selectable[late].includes(unscheduled));
+  assert.ok(optional.selectable[following].includes(away));
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set require_primary_technician=true`);
+  const required=await publicRoster();
+  assert.deepEqual(required.available,{},'required-primary mode retains old public badges');
+  assert.ok(required.selectable[late].includes(tech),'required primary on duty is selectable');
+  assert.ok(required.selectable[late].includes(manual),'scheduled manually added companion needs no LINE binding');
+  assert.ok(!required.selectable[late].includes(away),'companions on leave are absent with primary required');
+  assert.ok(required.selectable[following].includes(away));
+  const primaryBeforeLeave=await run('get');
+  await run('vacation.add',{expectedVersion:primaryBeforeLeave.version,startDate:late,endDate:late});
+  assert.equal((await publicRoster()).selectable[late],undefined,'primary leave cannot be bypassed by the manual companion');
+
  }finally{await h.db.close();}
 });

@@ -396,6 +396,8 @@ test('mobile date cards remain usable before technician badges arrive, and retai
   const leave = Promise.withResolvers();
   const requested = Promise.withResolvers();
   const requests = [];
+  const datedTech='10000000-0000-4000-8000-000000000001';
+  await page.addInitScript(()=>window.addEventListener('booking:date-technicians-updated',e=>{window.datedRoster=e.detail;}));
   await page.setViewportSize({ width: 320, height: 820 });
   await page.clock.setFixedTime(new Date('2026-10-30T00:00:00Z'));
   await page.route(endpoint, async route => {
@@ -406,7 +408,7 @@ test('mobile date cards remain usable before technician badges arrive, and retai
       await leave.promise;
       await route.fulfill({ json: { ok: true, data: { month: '2026-10', bookableTechniciansByDate: {
         '2026-10-30': ['林技師', '陳技師'], '2026-10-31': [],
-      }, technicianLeave: [
+      }, selectableTechnicianIdsByDate:{'2026-10-30':[datedTech]}, technicianLeave: [
         { displayName: '王技師', startDate: '2026-10-30', endDate: '2026-11-01', reason: '私人原因不顯示' },
         { displayName: '王技師', startDate: '2026-10-31', endDate: '2026-10-31' },
         { displayName: '<img src=x>名字很長也能在小螢幕顯示的值', startDate: '2026-10-31', endDate: '2026-10-31' },
@@ -461,6 +463,9 @@ test('mobile date cards remain usable before technician badges arrive, and retai
   await expect(otherCard).not.toContainText('王技師');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   expect(requests.map(input => [input.month, input.view])).toEqual([['2026-10', undefined], ['2026-10', 'technician-leave']]);
+  await otherCard.click();
+  await page.locator('#startDayBookingButton').click();
+  await expect.poll(()=>page.evaluate(()=>window.datedRoster)).toEqual({date:'2026-10-30',technicianIds:[datedTech]});
 });
 
 test('month navigation fences delayed leaves and a badge read failure cannot block the new date', async ({ page }) => {
