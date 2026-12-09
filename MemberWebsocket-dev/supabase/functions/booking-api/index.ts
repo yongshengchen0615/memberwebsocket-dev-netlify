@@ -1,3 +1,4 @@
+import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { formatBookingPhone } from "../_shared/booking-contact-phone.ts";
 import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
 import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
@@ -167,8 +168,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_BOOKING_DURATION", 400, "INVALID_BOOKING_DURATION", "預約服務總時間不正確。"],
     ["INVALID_BOOKING_SLOT", 400, "INVALID_BOOKING_SLOT", "這段預約時間超出管理員上班時間。"],
     ["REQUEST_ID_CONFLICT", 409, "REQUEST_ID_CONFLICT", "操作識別碼衝突，請重新操作。"],
-    ["INVALID_BOOKING_REMINDER", 400, "INVALID_BOOKING_REMINDER", "請選擇正確的前一天提醒時間。"],
-    ["REMINDER_TIME_PASSED", 409, "REMINDER_TIME_PASSED", "所選前一天提醒時間已過，請關閉提醒或修改時間。"],
+    ["INVALID_BOOKING_REMINDER", 400, "INVALID_BOOKING_REMINDER", "請選擇預約前 1–24 小時提醒。"],
+    ["REMINDER_TIME_PASSED", 409, "REMINDER_TIME_PASSED", "這個提醒時間已過，請調整提醒時間或關閉提醒。"],
     ["BOOKING_REMINDER_OWNER_MISMATCH", 403, "BOOKING_REMINDER_OWNER_MISMATCH", "無法修改不屬於你的預約。"],
     ["MEMBERSHIP_REQUIRED", 403, "MEMBERSHIP_REQUIRED", "請先加入會員並完成會員資料後再使用預約功能。"],
     ["MEMBER_DISABLED", 403, "MEMBER_DISABLED", "此會員目前已停用，無法預約。"],
@@ -441,14 +442,10 @@ async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, va
   return benefits;
 }
 
-function normalizeMemberReminder(body: Json): { enabled: boolean; time: string } {
-  const enabled = body.reminderEnabled === undefined ? false : body.reminderEnabled;
-  const time = body.reminderTime === undefined ? "18:00" : body.reminderTime;
-  if (typeof enabled !== "boolean" || typeof time !== "string"
-      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-    throw new ApiError(400, "INVALID_BOOKING_REMINDER", "請選擇正確的前一天提醒時間。");
-  }
-  return { enabled, time: `${time}:00` };
+function normalizeMemberReminder(body: Json) {
+  const reminder = normalizeBookingReminder(body);
+  if (!reminder) throw new ApiError(400, "INVALID_BOOKING_REMINDER", "請選擇預約前 1–24 小時提醒。");
+  return reminder;
 }
 
 function bookingClient(row: any, items: any[] = [], benefits: any[] = [], frontdeskReplacement = false): Json {
@@ -477,6 +474,7 @@ function bookingClient(row: any, items: any[] = [], benefits: any[] = [], frontd
     status: row.status,
     memberNote: row.member_note || "",
     reminderEnabled: row.reminder_enabled === true,
+    reminderLeadHours: row.reminder_lead_hours ?? null,
     reminderTime: String(row.reminder_time || "18:00:00").slice(0, 5),
     adminNote: row.admin_note || "",
     rejectionReason: row.rejection_reason_id || row.rejection_reason || null,
@@ -1033,8 +1031,7 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
       p_contact_surname:null, p_contact_salutation:null, p_contact_phone:null} : {p_items:rpcItems}),
     p_member_note: memberNote,
     p_benefits: benefits,
-    p_reminder_enabled: reminder.enabled,
-    p_reminder_time: reminder.time,
+    ...reminder,
   });
   if (created.error) throw mapDatabaseError(created.error);
   const row = Array.isArray(created.data) ? created.data[0] : created.data;
@@ -1092,8 +1089,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
       {p_items:items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }))}),
     p_member_note: asText(body.memberNote, 500), p_actor: identity.lineUserId,
     p_benefits: benefits,
-    p_reminder_enabled: reminder.enabled,
-    p_reminder_time: reminder.time,
+    ...reminder,
   });
   if (result.error) throw mapDatabaseError(result.error);
   const row = Array.isArray(result.data) ? result.data[0] : result.data;
@@ -1656,7 +1652,7 @@ async function recoverLegacyMemberOnsiteWrite(s: SupabaseClient, member: any, bo
   }
   const reminder=normalizeMemberReminder(body);
   if (booking.bookingDate!==requireDate(body.bookingDate) || booking.startTime!==normalizeTime(body.startTime)
-      || booking.reminderEnabled!==reminder.enabled || booking.reminderTime!==reminder.time.slice(0,5)) {
+      || !bookingReminderMatches(booking,reminder)) {
     throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
   }
   return {booking};

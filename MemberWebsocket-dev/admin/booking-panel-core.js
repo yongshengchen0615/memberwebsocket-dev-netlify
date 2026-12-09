@@ -2745,6 +2745,8 @@
     if (booking?.reminderEnabled !== true) {
       return booking?.reminderEnabled === false ? '未設定' : '資料未同步';
     }
+    const hours = Number(booking.reminderLeadHours);
+    if (Number.isInteger(hours) && hours >= 1 && hours <= 24) return `已設定｜預約前 ${hours} 小時`;
     const time = String(booking.reminderTime || '').slice(0, 5);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return '已設定｜提醒時間未取得';
     return `已設定｜預約前一天 ${time}（台灣時間）`;

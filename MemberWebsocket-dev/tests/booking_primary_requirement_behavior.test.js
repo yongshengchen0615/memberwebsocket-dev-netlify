@@ -82,7 +82,8 @@ test('group write reconciles a committed onsite retry without reapplying it',asy
  const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const findCommittedMemberOnsiteWrite=vm.runInNewContext(policyCode+'\nfindCommittedMemberOnsiteWrite');
- const hooks={findCommittedMemberOnsiteWrite,Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,hasCurrentTermsConsent:async()=>true,formatBookingPhone:s=>s,pendingBookingCapError:()=>null,bookingPriceError:()=>null};
+ const reminderDeps=await import('../supabase/functions/_shared/booking-reminder-preference.mjs');
+ const hooks={...reminderDeps,findCommittedMemberOnsiteWrite,Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal,hasCurrentTermsConsent:async()=>true,formatBookingPhone:s=>s,pendingBookingCapError:()=>null,bookingPriceError:()=>null};
  const route=vm.runInNewContext(code+`
    normalizeGroup=async(s)=>{
     if(s.closedDuringWrite)return {cfg:{},participants:[]};
@@ -145,13 +146,14 @@ test('compatibility single create and edit also recover only owned single-member
  const policyCode=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-technician-eligibility.mjs'),'utf8').replace(/^export /gm,'');
  const findCommittedMemberOnsiteWrite=vm.runInNewContext(policyCode+'\nfindCommittedMemberOnsiteWrite');
  const member='30000000-0000-4000-8000-000000000001', bookingId='40000000-0000-4000-8000-000000000001';
+ const reminderDeps=await import('../supabase/functions/_shared/booking-reminder-preference.mjs');
  const route=vm.runInNewContext(code+`
    requireJoinedMember=async()=>({id:verifiedMember});
    userCreate=userUpdate=async()=>{ throw new ApiError(409,"BOOKING_ONSITE_UNAVAILABLE","closed"); };
    hydrateBookings=async(_,rows)=>rows.map(r=>({
     bookingId:r.id,bookingDate:'2026-12-15',startTime:'15:00',reminderEnabled:false,reminderTime:'18:00'
    }));
-   route`,{Deno:{env:{get:()=>''},serve(){}},serveBusiness(){},TextEncoder,findCommittedMemberOnsiteWrite,verifiedMember:member});
+   route`,{...reminderDeps,Deno:{env:{get:()=>''},serve(){}},serveBusiness(){},TextEncoder,findCommittedMemberOnsiteWrite,verifiedMember:member});
  const body={requestId:'BOOK-compat-retry',bookingDate:'2026-12-15',startTime:'15:00',bookingId};
  const original={id:bookingId,request_id:body.requestId,member_id:member,contact_source:'member',party_size:1,service_recipient_member_id:null};
  const db=row=>({from(table){

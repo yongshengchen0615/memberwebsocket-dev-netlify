@@ -1,3 +1,4 @@
+import { normalizeBookingReminder } from "../_shared/booking-reminder-preference.mjs";
 import { serveBusiness } from '../_shared/business-runtime.ts';
 import { readJsonObject } from "../_shared/request-body.ts";
 import { resolveUserTestIdentity, TestModeAuthError } from "../_shared/test-mode-auth.ts";
@@ -59,16 +60,8 @@ async function handleMemberWrite(supabase: any, identity: Identity, member: any,
   const memberNote = asText(body.memberNote, 500);
   // Contact data comes from the authenticated member; client-provided overrides are ignored.
   const contact = requestContact({ contactSource: "member" });
-  const reminderEnabled = body.reminderEnabled === undefined ? false : body.reminderEnabled;
-  const reminderTime = body.reminderTime === undefined ? "18:00" : body.reminderTime;
-  if (typeof reminderEnabled !== "boolean" || typeof reminderTime !== "string"
-      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(reminderTime)) {
-    throw new ApiError(400, "INVALID_BOOKING_REMINDER", "請選擇正確的前一天提醒時間。");
-  }
-  const reminder = {
-    p_reminder_enabled: reminderEnabled,
-    p_reminder_time: `${reminderTime}:00`,
-  };
+  const reminder = normalizeBookingReminder(body);
+  if (!reminder) throw new ApiError(400, "INVALID_BOOKING_REMINDER", "請選擇預約前 1–24 小時提醒。");
 
   let rpc;
   if (action === "user.booking.create") {

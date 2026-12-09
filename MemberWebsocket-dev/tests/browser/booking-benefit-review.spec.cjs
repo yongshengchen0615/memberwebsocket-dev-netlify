@@ -21,7 +21,7 @@ const application = fs.readFileSync(path.join(root, 'booking/app.js'), 'utf8');
 const bookingPage = fs.readFileSync(path.join(root, 'booking/index.html'), 'utf8');
 const benefitMarkup = bookingPage.slice(bookingPage.indexOf('<div id="bookingBenefitModal"'), bookingPage.indexOf('</body>'));
 if (!benefitMarkup.includes('id="backToBookingReviewButton"')) throw Error('Booking benefits markup is missing');
-const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons };\n})();';
+const hook = '\n  window.__bookingBenefitFlowTest = { state, els, openBenefitStep, closeBenefitStep, confirmBooking, updateBenefitSubmitButtons, reminderPreference, reminderError, restoreReminderPreference };\n})();';
 if (!application.trimEnd().endsWith('})();')) throw Error('Unable to install read-only booking-flow test hooks');
 const instrumented = application.trimEnd().slice(0, -5) + hook;
 
@@ -32,7 +32,7 @@ async function setup(page, width = 390) {
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <input id="bookingDate" type="date" value="2026-12-12">
     <input id="bookingReminderEnabled" type="checkbox">
-    <input id="bookingReminderTime" value="18:00">
+    <select id="bookingReminderLeadHours"><option value="1">預約前 1 小時</option><option value="24">預約前 24 小時</option></select>
     <textarea id="memberNote"></textarea>
     <button id="submitBookingButton">確認預約內容</button>
     <div id="bookingConfirmModal" class="booking-modal" role="dialog">
@@ -52,7 +52,7 @@ async function setup(page, width = 390) {
   await page.evaluate(() => {
     const { state, els } = window.__bookingBenefitFlowTest;
     for (const id of ['bookingConfirmModal', 'bookingBenefitModal', 'bookingDate',
-      'bookingReminderEnabled', 'bookingReminderTime', 'memberNote', 'submitBookingButton',
+      'bookingReminderEnabled', 'bookingReminderLeadHours', 'memberNote', 'submitBookingButton',
       'confirmBookingButton', 'closeBookingBenefitButton', 'backToBookingReviewButton', 'skipBookingBenefitsButton',
       'useBookingBenefitsButton', 'bookingConfirmMessage', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus']) {
       els[id] = document.getElementById(id);
@@ -458,4 +458,28 @@ test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier dai
   expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
   await expect(modal.locator('#bookingBenefitsStatus')).toContainText('已取消勾選');
   await expect(modal.locator('#useBookingBenefitsButton')).toBeDisabled();
+});
+
+
+test('AC-LEAD-TIMING: after-midnight slot uses the actual start and restores legacy bookings without conversion', async ({page}) => {
+  await setup(page);
+  const actual=await page.evaluate(()=>{
+    const {state, reminderPreference, reminderError, restoreReminderPreference}=window.__bookingBenefitFlowTest;
+    state.selectedSlot={startAt:'2026-12-13T00:30:00+08:00',startTime:'00:30'};
+    state.serverClockMonotonicMs=performance.now();
+    state.serverClockEpochMs=Date.parse('2026-12-12T22:45:00+08:00');
+    restoreReminderPreference({reminderEnabled:true,reminderLeadHours:1});
+    const onTime=[reminderError(),reminderPreference()];
+    restoreReminderPreference({reminderEnabled:true,reminderLeadHours:24});
+    const elapsed=reminderError();
+    restoreReminderPreference({reminderEnabled:true,reminderTime:'23:00'});
+    const legacy=[reminderError(),reminderPreference()];
+    restoreReminderPreference({reminderEnabled:false});
+    const off=[reminderError(),reminderPreference(),document.querySelectorAll('#bookingReminderLeadHours [value=legacy]').length];
+    return {onTime,elapsed,legacy,off};
+  });
+  expect(actual.onTime).toEqual(['',{reminderEnabled:true,reminderLeadHours:1}]);
+  expect(actual.elapsed).toContain('提醒時間已過');
+  expect(actual.legacy).toEqual(['',{reminderEnabled:true,reminderTime:'23:00'}]);
+  expect(actual.off).toEqual(['',{reminderEnabled:false},0]);
 });

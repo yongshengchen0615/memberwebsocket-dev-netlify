@@ -19,6 +19,7 @@
     submitting: false,
     pendingBookingWrite: null,
     editing: null,
+    legacyReminderTime: null,
     realtimeUnsubscribe: null,
     bookingRenderCount: 0,
     startupTiming: null,
@@ -51,7 +52,7 @@
       'loadingView', 'errorView', 'errorTitle', 'errorMessage', 'joinMemberButton', 'retryButton', 'bookingView',
       'memberName', 'memberProfileName', 'memberCode', 'memberTier',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
-      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderEnabled', 'bookingReminderTime', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
+      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderEnabled', 'bookingReminderLeadHours', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
@@ -66,11 +67,17 @@
     window.addEventListener('member:access-ended', invalidateSlotRead);
     window.addEventListener('pagehide', invalidateSlotRead);
     els.bookingForm.addEventListener('submit', openConfirmation);
+    for (let hours = 1; hours <= 24; hours += 1) {
+      const option = document.createElement('option');
+      option.value = String(hours);
+      option.textContent = `預約前 ${hours} 小時`;
+      els.bookingReminderLeadHours.append(option);
+    }
     els.bookingReminderEnabled.addEventListener('change', () => {
-      els.bookingReminderTime.disabled = !els.bookingReminderEnabled.checked;
+      els.bookingReminderLeadHours.disabled = !els.bookingReminderEnabled.checked;
       state.pendingBookingWrite = null;
     });
-    els.bookingReminderTime.addEventListener('change', () => { state.pendingBookingWrite = null; });
+    els.bookingReminderLeadHours.addEventListener('change', () => { state.pendingBookingWrite = null; });
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
     window.addEventListener('booking:pending-limit-blocked', () => {
@@ -931,32 +938,64 @@
     window.BookingGroupUI?.refreshRequiredFields?.();
   }
 
+  function validReminderHours(value) {
+    return Number.isInteger(value) && value >= 1 && value <= 24;
+  }
+
   function reminderPreference() {
-    return {
-      reminderEnabled: els.bookingReminderEnabled.checked,
-      reminderTime: els.bookingReminderTime.value || '18:00',
-    };
+    if (!els.bookingReminderEnabled.checked) return { reminderEnabled: false };
+    const raw = els.bookingReminderLeadHours.value;
+    return raw === 'legacy' && state.legacyReminderTime
+      ? { reminderEnabled: true, reminderTime: state.legacyReminderTime }
+      : { reminderEnabled: true, reminderLeadHours: Number(raw) };
   }
 
   function resetReminderPreference() {
+    state.legacyReminderTime = null;
+    els.bookingReminderLeadHours.querySelector('[value="legacy"]')?.remove();
+    els.bookingReminderLeadHours.value = '1';
     els.bookingReminderEnabled.checked = false;
-    els.bookingReminderTime.value = '18:00';
-    els.bookingReminderTime.disabled = true;
+    els.bookingReminderLeadHours.disabled = true;
+  }
+
+  function restoreReminderPreference(booking) {
+    resetReminderPreference();
+    const hours = Number(booking.reminderLeadHours);
+    if (validReminderHours(hours)) {
+      els.bookingReminderLeadHours.value = String(hours);
+    } else if (booking.reminderEnabled === true) {
+      const time = String(booking.reminderTime || '18:00').slice(0, 5);
+      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+        state.legacyReminderTime = time;
+        const option = document.createElement('option');
+        option.value = 'legacy';
+        option.textContent = `保留原設定：前一天 ${time}`;
+        els.bookingReminderLeadHours.prepend(option);
+        els.bookingReminderLeadHours.value = 'legacy';
+      }
+    }
+    els.bookingReminderEnabled.checked = booking.reminderEnabled === true;
+    els.bookingReminderLeadHours.disabled = !els.bookingReminderEnabled.checked;
   }
 
   function reminderError() {
-    const { reminderEnabled, reminderTime } = reminderPreference();
+    const { reminderEnabled, reminderLeadHours, reminderTime } = reminderPreference();
     if (!reminderEnabled) return '';
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(reminderTime)) return '請選擇有效的前一天提醒時間。';
+    if (!reminderTime && !validReminderHours(reminderLeadHours)) return '請選擇預約前 1–24 小時提醒。';
     const actualStartDate = String(state.selectedSlot?.startAt || els.bookingDate.value).slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(actualStartDate)) return '請重新選擇預約時段。';
-    const previous = new Date(`${actualStartDate}T00:00:00Z`);
-    previous.setUTCDate(previous.getUTCDate() - 1);
-    const due = Date.parse(`${previous.toISOString().slice(0, 10)}T${reminderTime}:00+08:00`);
-    if (!Number.isFinite(due) || due <= currentServerTimeMs()) {
-      return '所選前一天提醒時間已過，請調整提醒時間，或取消提醒後繼續預約。';
+    const startClock = String(state.selectedSlot?.startTime || '').slice(0, 5);
+    const start = Date.parse(`${actualStartDate}T${startClock}:00+08:00`);
+    if (!Number.isFinite(start)) return '請重新選擇預約時段。';
+    let due = start - reminderLeadHours * 3600000;
+    if (reminderTime) {
+      const previous = new Date(`${actualStartDate}T00:00:00Z`);
+      previous.setUTCDate(previous.getUTCDate() - 1);
+      due = Date.parse(`${previous.toISOString().slice(0, 10)}T${reminderTime}:00+08:00`);
     }
-    return '';
+    return due <= currentServerTimeMs()
+      ? '這個提醒時間已過，請選擇更接近預約的提醒時間，或關閉提醒。'
+      : '';
   }
 
   function openConfirmation(event) {
@@ -970,10 +1009,10 @@
     }
     const reminderValidation = reminderError();
     if (reminderValidation) return showFormMessage(reminderValidation, 'error');
-    const { reminderEnabled, reminderTime } = reminderPreference();
-    els.bookingReminderConfirmSummary.textContent = reminderEnabled
-      ? `前一天 LINE 提醒：${reminderTime}（台北時間）`
-      : '前一天 LINE 提醒：不提醒';
+    const { reminderEnabled, reminderLeadHours, reminderTime } = reminderPreference();
+    els.bookingReminderConfirmSummary.textContent = !reminderEnabled ? 'LINE 提醒：不提醒'
+      : reminderTime ? `LINE 提醒：前一天 ${reminderTime}（台北時間）`
+      : `LINE 提醒：預約前 ${reminderLeadHours} 小時`;
     renderConfirmation(items);
     updateConfirmationAction();
     clearConfirmMessage();
@@ -1641,9 +1680,7 @@
     state.selections = bookingVisibleItems(booking).filter((item) => activeIds.has(item.serviceId))
       .flatMap((item) => Array.from({ length: Number(item.quantity || 1) }, () => ({ serviceId: item.serviceId, selectionId: crypto.randomUUID() })));
     els.memberNote.value = booking.memberNote || '';
-    els.bookingReminderEnabled.checked = booking.reminderEnabled === true;
-    els.bookingReminderTime.value = String(booking.reminderTime || '18:00').slice(0, 5);
-    els.bookingReminderTime.disabled = !els.bookingReminderEnabled.checked;
+    restoreReminderPreference(booking);
     window.BookingBenefits?.setBookingContext?.(booking.bookingId);
     window.BookingBenefits?.setSelection?.(booking.benefits || []);
     els.bookingDate.value = booking.bookingDate;
