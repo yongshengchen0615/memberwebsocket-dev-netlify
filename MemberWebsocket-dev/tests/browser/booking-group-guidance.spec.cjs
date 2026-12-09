@@ -177,6 +177,13 @@ test('mobile group booking scrolls expanded technician field into view and highl
     await page.mouse.wheel(0,420);
   }
   await scrollPast(second.locator('.participant-gender-field'));
+  await expect(rebound).toHaveText(/第一位.*請選擇性別/);
+  await expect(first).toHaveAttribute('open','');
+  await first.locator('.participant-gender-field select').selectOption('male');
+  await expect(rebound).toHaveCount(0);
+  await second.locator('summary').evaluate(el=>el.click());
+  await expect(second).toHaveAttribute('open','');
+  await scrollPast(second.locator('.participant-gender-field'));
   await expect(rebound).toHaveText(/第二位.*請選擇性別/);
   await second.locator('.participant-gender-field select').selectOption('female');
   await expect(rebound).toHaveCount(0);
@@ -443,10 +450,12 @@ test('downward user scrolling rebounds only when an applicable unfinished field 
   await expect(notice).toHaveText('請選擇性別');
   expect(await notice.evaluate(n=>n.getBoundingClientRect().top>=n.parentElement.getBoundingClientRect().top)).toBe(true);
   const afterGenderReturn=await body.evaluate(e=>e.scrollTop);
+  await body.evaluate(el=>el.addEventListener('wheel',()=>{
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{el.dataset.secondWheelSettled='true';}));
+  },{once:true}));
   await page.mouse.wheel(0,310);
-  // The notice already exists. Wait for the second wheel to actually finish;
-  // otherwise its deferred compositor scroll can land after our next setup.
-  await expect.poll(()=>body.evaluate(e=>e.scrollTop)).toBe(afterGenderReturn+310);
+  await expect(body).toHaveAttribute('data-second-wheel-settled','true');
+  await expect.poll(()=>body.evaluate(el=>el.scrollTop)).toBe(afterGenderReturn);
   await expect(notice).toHaveText('請選擇性別');
   await body.getByLabel('性別').selectOption('female');
   await expect(notice).toHaveCount(0);
@@ -826,8 +835,8 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(1);
 });
 
-for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gender'],[true,'technician']]) {
- test(`missing required booking field opens only its guest and outlines service (${grouped?'two guests':'one guest'}, ${missing})`,async({page})=>{
+for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service'],[true,'gender'],[true,'technician']]) {
+ test(`missing required booking field opens only its guest and outlines the required field (${grouped?'two guests':'one guest'}, ${missing})`,async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:grouped?'no-preference':'reduce'});
   await page.setContent(`<section id="appointmentPanel" class="booking-selection-modal">
@@ -835,6 +844,7 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
     <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
     <fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset>
     <div id="selectionSummary"></div><div id="formMessage"></div>
+    <fieldset class="slot-fieldset" style="min-height:100px"><legend>可預約時間</legend><div id="slotGrid"></div></fieldset>
     <input id="bookingDate" value="2099-03-01"><div style="height:640px"></div></div></div></section>`);
   await page.addStyleTag({content:read('booking/group-booking.css')});
   await page.addStyleTag({content:`.booking-selection-modal-body{max-height:295px;overflow:auto;margin:18px}.service-picker-fieldset{min-height:100px}`});
@@ -854,6 +864,19 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
   const cards=page.locator('#participantCardList .participant-card'),first=cards.nth(0),target=cards.nth(grouped?1:0);
   await first.locator('.participant-gender-field select').selectOption('male');
   await first.locator('.participant-technician-field select').selectOption('one');
+  if(missing==='time')await page.evaluate(()=>{
+    window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}}));
+    const grid=document.getElementById('slotGrid');
+    const button=document.createElement('button');
+    button.className='slot-button';
+    button.textContent='15:00';
+    button.setAttribute('aria-pressed','false');
+    button.onclick=()=>{
+      button.setAttribute('aria-pressed','true');
+      window.BookingGroupUI.refreshRequiredFields();
+    };
+    grid.append(button);
+  });
   if(grouped){
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}})));
     await page.locator('.participant-add-button').click();
@@ -870,7 +893,7 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
       return offset>=-1 && offset<20;
     })).toBe(true);
   }
-  const anchor=target.locator(grouped?'summary':'.service-picker-fieldset');
+  const anchor=missing==='time'?page.locator('.slot-fieldset'):target.locator(grouped?'summary':'.service-picker-fieldset');
   const scroller=page.locator('.booking-selection-modal-body');
   const notice=scroller.locator('.booking-required-scroll-notice');
   await anchor.evaluate(el=>{
@@ -888,20 +911,20 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
   await page.mouse.move(rect.x+26,rect.y+140);
   await page.mouse.wheel(0,410);
   await expect(target).toHaveAttribute('open','');
-  const message={service:'請選擇服務項目',gender:'請選擇性別',technician:'請選擇技師'};
-  await expect(target.locator('.booking-required-scroll-notice')).toContainText(message[missing]);
+  const message={time:'請選擇預約時間',service:'請選擇服務項目',gender:'請選擇性別',technician:'請選擇技師'};
+  await expect((missing==='time'?scroller:target).locator('.booking-required-scroll-notice')).toContainText(message[missing]);
   if(grouped)await expect(first).not.toHaveAttribute('open','');
-  const field=target.locator('.service-picker-fieldset');
-  if(missing==='service'){
-    await expect(field).toHaveClass(/booking-required-service-outline/);
-    await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(1);
-    expect(await field.evaluate(el=>getComputedStyle(el).animationName)).toBe(grouped?'booking-required-service-pulse':'none');
-  }else await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(0);
+  const field=missing==='time'?anchor:target.locator({service:'.service-picker-fieldset',gender:'.participant-gender-field',technician:'.participant-technician-field'}[missing]);
+  await expect(field).toHaveClass(/booking-required-field-outline/);
+  await expect(scroller.locator('.booking-required-field-outline')).toHaveCount(1);
+  expect(await field.evaluate(el=>getComputedStyle(el).animationName)).toBe(grouped?'booking-required-field-pulse':'none');
   await expect.poll(()=>notice.evaluate(el=>{
     const rect=el.getBoundingClientRect(),scroller=el.closest('.booking-selection-modal-body').getBoundingClientRect();
     return rect.top>=scroller.top&&rect.bottom<=scroller.bottom;
   })).toBe(true);
-  if(missing==='gender'){
+  if(missing==='time'){
+    await page.getByRole('button',{name:'15:00'}).click();
+  }else if(missing==='gender'){
     await target.locator('.participant-gender-field select').selectOption('male');
   }else if(missing==='technician'){
     await target.locator('.participant-technician-field select').selectOption('two');
@@ -911,6 +934,76 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}})));
   }
   await expect(notice).toHaveCount(0);
-  await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(0);
+  await expect(scroller.locator('.booking-required-field-outline')).toHaveCount(0);
  });
 }
+
+
+for (const missing of ['gender','technician']) {
+  test(`adding a service cannot bypass an earlier unselected ${missing}`, async ({page}) => {
+    await page.setContent(`<section id="appointmentPanel">
+      <div id="scroller" style="height:210px;overflow:auto">
+        <div style="height:60px"></div>
+        <div id="gender" style="height:60px">性別</div>
+        <div id="technician" style="height:60px">技師</div>
+        <div style="height:450px"></div><button id="later">增加服務</button>
+        <div style="height:850px"></div>
+      </div></section>`);
+    await page.addScriptTag({content:read('booking/required-scroll.js')});
+    await page.evaluate(missing=>{
+      const scroller=document.querySelector('#scroller'), control=document.querySelector('#'+missing);
+      let serviceMissing=true;
+      const guard=BookingRequiredScroll.install(scroller,()=>[
+        {element:control,message:missing==='gender'?'請選擇性別':'請選擇技師'},
+        ...(serviceMissing?[{element:document.querySelector('#later'),message:'請選擇服務項目'}]:[]),
+      ]);
+      document.querySelector('#later').onclick=()=>{serviceMissing=false;guard.refresh();};
+    },missing);
+    const body=page.locator('#scroller'), notice=body.locator('.booking-required-scroll-notice');
+    await page.getByRole('button',{name:'增加服務'}).click();
+    await expect.poll(()=>body.evaluate((el,id)=>document.getElementById(id).getBoundingClientRect().bottom<el.getBoundingClientRect().top,missing)).toBe(true);
+    await expect(notice).toHaveCount(0);
+    const rect=await body.boundingBox();
+    await page.mouse.move(rect.x+25,rect.y+150);
+    await page.mouse.wheel(0,420);
+    await expect(notice).toHaveText(missing==='gender'?'請選擇性別':'請選擇技師');
+    await expect(notice).toBeInViewport();
+    await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await expect.poll(()=>body.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBe(0);
+    await expect(notice).not.toBeInViewport();
+    // At the bottom the browser cannot generate a further scroll event.
+    // A genuine downward attempt must still return to the same missing field.
+    await page.mouse.wheel(0,300);
+    await expect(notice).toBeInViewport();
+  });
+}
+
+test('opening or using the technician select dismisses a stale service prompt without skipping the next real scroll', async ({page})=>{
+  await page.setContent(`<section id="appointmentPanel">
+    <div id="scroller" style="height:270px;overflow:auto">
+      <label class="participant-technician-field">技師
+        <select><option value="a">甲技師</option><option value="b">乙技師</option></select>
+      </label><fieldset id="services" class="service-picker-fieldset" style="height:100px"><legend>服務</legend></fieldset>
+      <div style="height:800px"></div>
+    </div></section>`);
+  await page.addScriptTag({content:read('booking/required-scroll.js')});
+  await page.evaluate(()=>{
+    BookingRequiredScroll.install(document.querySelector('#scroller'),()=>[
+      {element:document.querySelector('#services'),message:'請選擇服務項目'},
+    ]);
+  });
+  const body=page.locator('#scroller'), notice=body.locator('.booking-required-scroll-notice');
+  const picker=page.getByRole('combobox',{name:'技師'});
+  const rect=await body.boundingBox();
+  await page.mouse.move(rect.x+230,rect.y+160);
+  await page.mouse.wheel(0,420);
+  await expect(notice).toHaveText('請選擇服務項目');
+  await picker.click();
+  await expect(notice).toHaveCount(0);
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  await expect(notice).toHaveCount(0);
+  await page.mouse.move(rect.x+230,rect.y+165);
+  await page.mouse.wheel(0,420);
+  await expect(notice).toHaveText('請選擇服務項目');
+});

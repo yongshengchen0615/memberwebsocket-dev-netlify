@@ -279,9 +279,9 @@
   function missingParticipantFields(card) {
     const index=Number(card.dataset.participantIndex);
     const fields=[];
-    const add=(selector,label,serviceOutline=false)=>{
+    const add=(selector,label)=>{
       const element=card.querySelector(selector);
-      if(element)fields.push({element,message:`${participantLabel(index)}：${label}`,serviceOutline});
+      if(element)fields.push({element,message:`${participantLabel(index)}：${label}`});
     };
     if(!['male','female'].includes(state.participantGenders[index]))
       add('.participant-gender-field','請選擇性別');
@@ -295,7 +295,7 @@
     }
     const items=index===0?state.primaryItems:extraSelectionsToItems(state.extras[index-1]);
     if(items.length===0&&state.services.some(service=>technicianOffersService(technicianById(state.participantTechnicians[index]),service.serviceId))){
-      add('.service-picker-fieldset','請選擇服務項目',true);
+      add('.service-picker-fieldset','請選擇服務項目');
     }
     return fields;
   }
@@ -308,7 +308,7 @@
 
   function missingScrollFields() {
     if(!state.catalogReady||!state.services.length) return [];
-    return [...document.querySelectorAll('#participantCardList .participant-card')].flatMap(card=>{
+    const missing=[...document.querySelectorAll('#participantCardList .participant-card')].flatMap(card=>{
       const fields=missingParticipantFields(card);
       if(card.open||!fields.length)return fields;
       const summary=card.querySelector('summary');
@@ -323,6 +323,16 @@
         },
       }];
     });
+    if (missing.length) return missing;
+    // Date is already chosen outside this form. A time is only actionable
+    // when at least one actually available slot has been rendered.
+    const slots=document.getElementById('slotGrid');
+    const field=slots?.closest('.slot-fieldset');
+    if (field && slots.querySelector('.slot-button:not([disabled])') &&
+        !slots.querySelector('.slot-button[aria-pressed="true"]')) {
+      missing.push({element:field,message:'請選擇預約時間'});
+    }
+    return missing;
   }
 
   function renderGroupControls() {
@@ -1424,6 +1434,7 @@
 
   window.BookingGroupUI = Object.freeze({
     missingItemsHint,
+    refreshRequiredFields: () => requiredScroll?.refresh(),
     unavailableFemaleHint: () => state.allowMemberOnsiteFemale===false &&
       state.participantTechnicians.some((id,index)=>id && onsiteFemaleForParticipant(index))
       ? '這一天沒有符合本次預約條件的可用時段，無法預約。' : '',
