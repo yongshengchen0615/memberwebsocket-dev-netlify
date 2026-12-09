@@ -102,3 +102,17 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
   background-color: #382509;
   border-color: #ffbc62;
 }
+
+/* Keep the reminder on the missed service area, without shifting its layout. */
+.participant-card .booking-required-service-outline {
+  outline: 2px solid var(--theme-danger,#9c3d31);
+  outline-offset: 2px;
+  animation: booking-required-service-pulse 800ms ease-in-out 2;
+}
+@keyframes booking-required-service-pulse {
+  0%, 100% { outline-color: var(--theme-danger,#9c3d31); }
+  50% { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .participant-card .booking-required-service-outline { animation: none; }
+}

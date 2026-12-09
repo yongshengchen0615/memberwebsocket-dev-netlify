@@ -276,29 +276,53 @@
     if(scroller)requiredScroll=window.BookingRequiredScroll?.installBookingDialog(scroller,missingScrollFields);
   }
 
-  function missingScrollFields() {
-    if(!state.catalogReady||!state.services.length) return [];
-    const card=document.querySelector('#participantCardList .participant-card[open]');
-    if(!card)return [];
+  function missingParticipantFields(card) {
     const index=Number(card.dataset.participantIndex);
     const fields=[];
-    const add=(selector,label)=>{
+    const add=(selector,label,serviceOutline=false)=>{
       const element=card.querySelector(selector);
-      if(element)fields.push({element,message:`${participantLabel(index)}：${label}`});
+      if(element)fields.push({element,message:`${participantLabel(index)}：${label}`,serviceOutline});
     };
-    if(!['male','female'].includes(state.participantGenders[index])){
+    if(!['male','female'].includes(state.participantGenders[index]))
       add('.participant-gender-field','請選擇性別');
-    }
     const primary=technicianById(state.primaryTechnicianId);
     if(state.requirePrimaryTechnician&&primary&&technicianEligibleForParticipant(index,primary)&&
        !state.participantTechnicians.includes(state.primaryTechnicianId)){
       add('.participant-technician-field','請選擇主要技師');
+    }else if(hasOnsitePolicy()&&!state.participantTechnicians[index]&&!state.participantOnsite[index]&&
+       (hasSelectableTechnician(index)||onsiteOptionAllowed(index))){
+      add('.participant-technician-field','請選擇技師');
     }
     const items=index===0?state.primaryItems:extraSelectionsToItems(state.extras[index-1]);
     if(items.length===0&&state.services.some(service=>technicianOffersService(technicianById(state.participantTechnicians[index]),service.serviceId))){
-      add('.service-picker-fieldset','請選擇服務項目');
+      add('.service-picker-fieldset','請選擇服務項目',true);
     }
     return fields;
+  }
+
+  function activateParticipant(card) {
+    const index=Number(card.dataset.participantIndex);
+    state.openCardIndex=index;
+    for(const sibling of card.parentElement.querySelectorAll('.participant-card'))sibling.open=sibling===card;
+  }
+
+  function missingScrollFields() {
+    if(!state.catalogReady||!state.services.length) return [];
+    return [...document.querySelectorAll('#participantCardList .participant-card')].flatMap(card=>{
+      const fields=missingParticipantFields(card);
+      if(card.open||!fields.length)return fields;
+      const summary=card.querySelector('summary');
+      if(!summary)return [];
+      return [{
+        element:summary,
+        reveal:()=>{
+          const missing=missingParticipantFields(card)[0];
+          if(!missing)return null;
+          activateParticipant(card);
+          return missing;
+        },
+      }];
+    });
   }
 
   function renderGroupControls() {
@@ -394,10 +418,7 @@
         event.preventDefault();
         if (state.openCardIndex === index) return;
         requiredScroll?.clear();
-        state.openCardIndex = index;
-        root.querySelectorAll('.participant-card').forEach((card) => {
-          card.open = Number(card.dataset.participantIndex) === index;
-        });
+        activateParticipant(details);
         scrollToParticipantStart(index);
       });
       details.appendChild(summary);
