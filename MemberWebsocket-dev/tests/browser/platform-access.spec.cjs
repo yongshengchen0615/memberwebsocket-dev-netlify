@@ -386,6 +386,10 @@ test('root merchant settings use dedicated LINE at both requested routes without
   for(const file of ['20261129102000_tier_privileges.sql','20261129130000_monthly_tier_privilege_visibility.sql',
     '20261130062000_tier_min_online_booking_days.sql'])
    await h.db.exec(fs.readFileSync(path.resolve(root,'supabase/migrations',file),'utf8'));
+  const readTierMigration=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
+  await h.db.exec(readTierMigration('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
+  await h.db.exec(readTierMigration('20261205164552_tier_ticket_category_limits.sql'));
+
   const schema='business_'+tenant.id.replaceAll('-','');
   expect(schema).toMatch(/^business_[0-9a-f]{32}$/);
   // This projection test needs the latest notice columns, not unrelated
@@ -480,11 +484,13 @@ test('root merchant settings use dedicated LINE at both requested routes without
   const gold=page.locator('#rootMerchantTierRows [data-tier-key="gold"]');
   await gold.getByLabel('卡面樣式').selectOption('ocean');
   await gold.getByLabel('會員活動加成百分比').fill('8');
+  await gold.getByLabel('集點卡單次最多使用票券數').fill('2');
+  await gold.getByLabel('每日最多使用活動票券數').fill('4');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
   const tierGet={action:'platform.root.merchant-entry.membership-tiers.get',business:tenant.slug};
-  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8});
+  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4});
   expect((await h.call(tierGet,'manager')).status).toBe(403);
   await page.getByRole('button',{name:'載入會員條款'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員條款。');

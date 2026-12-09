@@ -79,7 +79,7 @@ test('typed ticket settings save independently across native root, merchant tier
     const card = (await h.db.query(`insert into ${scope}.point_cards(card_id,title,status,created_by,updated_by)
       values('QA-POINT','Synthetic points','active','test','test') returning id`)).rows[0].id;
     await h.db.query(`insert into ${scope}.point_balances(member_id,point_card_id,stamps) values($1,$2,20)`,[member,card]);
-    for(const n of [1,2,3]){
+    for(const n of [1,2,3,9,10]){
       const offer = (await h.db.query(`insert into ${scope}.event_tickets
         (event_ticket_id,title,ticket_type,status,created_by,updated_by)
         values($1,'Synthetic event','coupon','active','test','test') returning id`,['QA-EVT-'+n])).rows[0].id;
@@ -111,12 +111,20 @@ test('typed ticket settings save independently across native root, merchant tier
       set status='used',used_at=($2::date::timestamp+interval '12 hours') AT TIME ZONE 'Asia/Taipei'
       where member_id=$1 and claim_id=$3`,[member,date,ref]);
     await assert.rejects(useOnDay('E-1'),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
+    // A fresh direct-to-booking redemption and its redeemed row belong
+    // to the same transaction; that row is not a prior reservation.
+    await assert.rejects(h.db.exec(`begin;
+      update ${scope}.event_ticket_claims set status='used',
+        used_at=('${date}'::date::timestamp+interval '12 hours') AT TIME ZONE 'Asia/Taipei' where claim_id='E-1';
+      insert into ${scope}.booking_benefit_selections(booking_id,member_id,benefit_kind,benefit_ref,status)
+        values('${second}','${member}','event','E-1','redeemed');
+      commit;`),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
     await useOnDay('E-2');
     assert.equal((await h.db.query('select '+scope+'.booking_event_ticket_daily_usage($1,$2,null) as n',
       [member,date])).rows[0].n,1,'redeeming the reserved claim is not a second use');
     await assert.rejects(h.db.query(`update ${scope}.bookings set booking_date=$2 where id=$1`,
       [next,date]),/EVENT_TICKET_DAILY_LIMIT_REACHED/);
-    for (const n of [4,5,6]) await h.db.query(`insert into ${scope}.point_tickets
+    for (const n of [4,5,6,7,8]) await h.db.query(`insert into ${scope}.point_tickets
       (ticket_id,member_id,point_card_id,threshold_stamps,ticket_type,ticket_title)
       values($1,$2,$3,2,'coupon','Synthetic point')`,['PT-'+n,member,card]);
     await assert.rejects(h.db.query(`select ${scope}.redeem_point_tickets($1,ARRAY['PT-4','PT-5','PT-6'],$2)`,
@@ -124,14 +132,33 @@ test('typed ticket settings save independently across native root, merchant tier
     await h.db.exec(`update ${scope}.event_ticket_settings set max_tickets_per_day=6 where id=1;`);
     const todayQuota = (await h.db.query(`select ${scope}.count_today_usable_event_tickets($1) as r`,['U'+'5'.repeat(32)])).rows[0].r;
     assert.equal(todayQuota.maxTicketsPerDay,3);
-    const pointBatch = [4,5,6].map(n=>({kind:'points',id:'PT-'+n}));
+    const settleDate=dayOffset(7), reservedBooking=await booking(settleDate,'10:00');
+    await select(reservedBooking,'event','E-9');
+    await select(reservedBooking,'event','E-10');
+    await h.db.exec(`update ${scope}.membership_tier_settings set event_tickets_per_day=1 where tier_key='general';`);
+    await h.db.exec(`begin;
+      update ${scope}.event_ticket_claims set status='used',used_at=('${settleDate}'::date::timestamp+interval '12 hours') AT TIME ZONE 'Asia/Taipei'
+        where claim_id in ('E-9','E-10');
+      update ${scope}.booking_benefit_selections set status='redeemed'
+        where booking_id='${reservedBooking}' and benefit_kind='event';
+      commit;`);
+    assert.equal((await h.db.query(`select count(*)::int as n from ${scope}.booking_benefit_selections
+      where booking_id=$1 and settled_event_reservation_date=$2`,[reservedBooking,settleDate])).rows[0].n,2);
+    await h.db.exec(`update ${scope}.membership_tier_settings set event_tickets_per_day=3 where tier_key='general';`);
+
+    const pointBooking=await booking(dayOffset(3),'10:00');
+    await select(pointBooking,'points','PT-4');
+    await select(pointBooking,'points','PT-5');
+    const confirmed=(await h.db.query(`update ${scope}.bookings set status='confirmed' where id=$1 returning updated_at`,[pointBooking])).rows[0];
+    await h.db.exec(`update ${scope}.membership_tier_settings set point_tickets_per_use=1 where tier_key='general'`);
+    assert.equal((await h.db.query('select has_function_privilege($1,$2,$3) as allowed',
+      ['service_role',scope+'.redeem_point_tickets_internal(text,text[],text,boolean)','EXECUTE'])).rows[0].allowed,false);
+    await h.db.query(`select ${scope}.complete_booking_with_benefits_request($1,$2,'test','')`,[pointBooking,confirmed.updated_at]);
+    assert.equal((await h.db.query(`select count(*)::int as n from ${scope}.booking_benefit_selections
+      where booking_id=$1 and benefit_kind='points' and status='redeemed'`,[pointBooking])).rows[0].n,2);
+    const pointBatch = [6,7,8].map(n=>({kind:'points',id:'PT-'+n}));
     await assert.rejects(h.db.query(`select ${scope}.validate_snapshot_ticket_selection($1,null,$2::jsonb,null)`,
       [member,JSON.stringify(pointBatch)]),/TICKET_BATCH_LIMIT_EXCEEDED/);
-
-
-
-
-
 
     const draft = async (payload=null) => (await h.db.query(`
       select platform_private.root_closed_member_tiers(t,$2::jsonb,$3::jsonb) as r
@@ -144,12 +171,11 @@ test('typed ticket settings save independently across native root, merchant tier
     assert.equal(staged.tierSettings[0].pointTicketsPerUse,9);
     assert.equal(staged.tierSettings[0].eventTicketsPerDay,3);
     assert.equal((await h.db.query('select point_tickets_per_use as n from '+closed.runtime_schema+".membership_tier_settings where tier_key='general'")).rows[0].n,null);
-    assert.equal((await root(active))[0].pointTicketsPerUse,2);
+    assert.equal((await root(active))[0].pointTicketsPerUse,1);
     await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[closed.id]);
     const activated=await root(closed);
     assert.equal(activated[0].pointTicketsPerUse,9);
     assert.equal(activated[0].eventTicketsPerDay,3);
-
 
     const future = await h.approve('U'+'4'.repeat(32),'typed-tier-future-'+id);
     const columns=(await h.db.query(`select column_name from information_schema.columns

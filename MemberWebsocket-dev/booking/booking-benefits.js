@@ -213,7 +213,7 @@
     list?.setAttribute('aria-busy', 'true');
   }
 
-  function reconcileSelectedItems(items) {
+  function reconcileSelectedItems(items, eventLimit = null) {
     const byKey = new Map();
     for (const item of Array.isArray(items) ? items : []) {
       const kind = String(item?.kind || '');
@@ -222,6 +222,7 @@
     }
 
     const pointSpendByCard = new Map();
+    let selectedEvents = 0;
     let changed = false;
     for (const [key, selection] of [...selected.entries()]) {
       const item = byKey.get(key);
@@ -230,6 +231,15 @@
           || (item.reservedForBooking && !item.reservedForCurrentBooking)))) {
         selected.delete(key);
         changed = true;
+        continue;
+      }
+      if (selection.kind === 'event') {
+        if (eventLimit !== null && selectedEvents >= eventLimit) {
+          selected.delete(key);
+          changed = true;
+        } else {
+          selectedEvents += 1;
+        }
         continue;
       }
       if (selection.kind !== 'points') continue;
@@ -518,7 +528,6 @@
       const nextItems = (Array.isArray(result?.items) ? result.items : []).filter(allowed);
       const becameReady = currentBookingDate !== '' && !inventoryReady;
       inventoryReady = true;
-      const selectionChanged = reconcileSelectedItems(nextItems);
       const changed = nextEventLimit !== eventTicketMaxPerDay
         || nextCategoryLimitsReady !== categoryLimitsReady
         || nextEventRemaining !== eventTicketRemaining
@@ -528,8 +537,12 @@
       eventTicketRemaining = nextEventRemaining;
       categoryLimitsReady = nextCategoryLimitsReady;
       pointTicketMaxPerRedemption = nextPointLimit;
+      const previousEventCount = selectedEventCount();
+      const selectionChanged = reconcileSelectedItems(nextItems, nextCategoryLimitsReady ? eventSelectionLimit() : null);
       if (changed || selectionChanged) render(nextItems);
       else updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);
+      if (selectedEventCount() < previousEventCount)
+        state('ready', '部分已選活動票卷不符合目前日期的可用張數或使用條件，已取消勾選。');
       if (selectionChanged || becameReady) emitSelectionChange();
     } catch (_) {
       if (current !== sequence || disposed) return;

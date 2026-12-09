@@ -449,10 +449,13 @@ test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier dai
   await expect(page.getByText('舊日期票卷')).toHaveCount(0);
   await page.evaluate(()=>window.__benefitResolvers[1]({
     eventTicketMaxPerDay:1,eventTicketRemaining:0,items:[
-      {kind:'event',id:'NEW',selectionId:'NEW-TICKET',title:'現行日期票卷',selectable:true},
+      {kind:'event',id:'NEW',selectionId:'OLD-TICKET',title:'現行日期票卷',selectable:true},
     ],
   }));
   const modal=page.locator('#bookingBenefitModal');
   await expect(modal.locator('#bookingBenefitLimits')).toContainText('當日還可選 0 張活動票卷');
   await expect(modal.getByRole('checkbox')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
+  await expect(modal.locator('#bookingBenefitsStatus')).toContainText('已取消勾選');
+  await expect(modal.locator('#useBookingBenefitsButton')).toBeDisabled();
 });

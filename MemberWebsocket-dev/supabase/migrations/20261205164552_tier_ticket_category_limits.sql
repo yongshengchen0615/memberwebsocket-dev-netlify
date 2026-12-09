@@ -158,6 +158,41 @@ BEGIN
  EXECUTE format('REVOKE ALL ON FUNCTION %I.enforce_tier_ticket_selection_limit() FROM PUBLIC,anon,authenticated',p_schema);
  EXECUTE format('GRANT EXECUTE ON FUNCTION %I.enforce_tier_ticket_selection_limit() TO service_role',p_schema);
 
+ -- Record provenance only when an actual pending reservation is redeemed.
+ -- A direct redemption inserts a redeemed row (or revives a cancelled one);
+ -- neither may look like a prior reservation to the deferred claim guard.
+ EXECUTE format('ALTER TABLE %I.booking_benefit_selections
+   ADD COLUMN IF NOT EXISTS settled_event_reservation_date date,
+   ADD COLUMN IF NOT EXISTS settled_event_reservation_xid xid8',p_schema);
+ EXECUTE format($ddl$
+   CREATE OR REPLACE FUNCTION %1$I.record_event_ticket_reservation_settlement()
+   RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $record$
+   BEGIN
+     NEW.settled_event_reservation_date:=NULL;
+     NEW.settled_event_reservation_xid:=NULL;
+     IF TG_OP='UPDATE' AND NEW.benefit_kind='event' AND NEW.status IN ('redeemed','applied')
+       AND (OLD.benefit_kind,OLD.booking_id,OLD.member_id,OLD.benefit_ref)
+         IS NOT DISTINCT FROM (NEW.benefit_kind,NEW.booking_id,NEW.member_id,NEW.benefit_ref) THEN
+       IF OLD.status='pending' THEN
+         SELECT b.booking_date INTO NEW.settled_event_reservation_date FROM %1$I.bookings b
+           WHERE b.id=NEW.booking_id AND b.member_id=NEW.member_id AND b.status IN ('pending','confirmed','completed');
+         IF FOUND THEN NEW.settled_event_reservation_xid:=pg_current_xact_id(); END IF;
+       ELSIF OLD.status IN ('redeemed','applied') THEN
+         NEW.settled_event_reservation_date:=OLD.settled_event_reservation_date;
+         NEW.settled_event_reservation_xid:=OLD.settled_event_reservation_xid;
+       END IF;
+     END IF;
+     RETURN NEW;
+   END $record$
+ $ddl$,p_schema);
+ EXECUTE format('REVOKE ALL ON FUNCTION %I.record_event_ticket_reservation_settlement() FROM PUBLIC,anon,authenticated',p_schema);
+ EXECUTE format('GRANT EXECUTE ON FUNCTION %I.record_event_ticket_reservation_settlement() TO service_role',p_schema);
+ EXECUTE format('DROP TRIGGER IF EXISTS event_ticket_reservation_settlement ON %I.booking_benefit_selections',p_schema);
+ EXECUTE format($ddl$
+   CREATE TRIGGER event_ticket_reservation_settlement BEFORE INSERT OR UPDATE ON %1$I.booking_benefit_selections
+     FOR EACH ROW EXECUTE FUNCTION %1$I.record_event_ticket_reservation_settlement()
+ $ddl$,p_schema);
+
  -- Day allowance is checked at transaction end. Reserve and redeem paths
  -- use different row-lock orders. A dedicated per-merchant/member advisory
  -- lock is acquired only after the normal booking and ticket writes, and no
@@ -172,8 +207,10 @@ BEGIN
        SELECT s.member_id,b.booking_date INTO v_member,v_date
        FROM %1$I.booking_benefit_selections s JOIN %1$I.bookings b
          ON b.id=s.booking_id AND b.member_id=s.member_id
-       WHERE s.id=NEW.id AND s.benefit_kind='event' AND s.status='pending'
-         AND b.status IN ('pending','confirmed') AND b.completed_at IS NULL;
+       WHERE s.id=NEW.id AND s.benefit_kind='event'
+         AND ((s.status='pending' AND b.status IN ('pending','confirmed') AND b.completed_at IS NULL)
+           OR (s.status IN ('redeemed','applied') AND s.settled_event_reservation_date=b.booking_date
+             AND s.settled_event_reservation_xid=pg_current_xact_id()));
      ELSIF TG_TABLE_NAME='bookings' THEN
        SELECT b.member_id,b.booking_date INTO v_member,v_date FROM %1$I.bookings b
        WHERE b.id=NEW.id AND b.booking_date IS DISTINCT FROM OLD.booking_date
@@ -188,8 +225,11 @@ BEGIN
        IF EXISTS(SELECT 1 FROM %1$I.booking_benefit_selections s JOIN %1$I.bookings b
           ON b.id=s.booking_id AND b.member_id=s.member_id
           WHERE s.member_id=v_member AND s.benefit_kind='event' AND s.benefit_ref=v_claim
-            AND s.status IN ('pending','redeemed','applied') AND b.booking_date=v_date
-            AND b.status IN ('confirmed','pending','completed')) THEN RETURN NULL; END IF;
+            AND b.booking_date=v_date
+            AND ((s.status='pending' AND b.status IN ('confirmed','pending') AND b.completed_at IS NULL)
+              OR (s.status IN ('redeemed','applied') AND s.settled_event_reservation_date=v_date
+                AND s.settled_event_reservation_xid=pg_current_xact_id()
+                AND b.status IN ('confirmed','pending','completed')))) THEN RETURN NULL; END IF;
      END IF;
      IF v_member IS NULL OR v_date IS NULL THEN RETURN NULL; END IF;
      PERFORM pg_advisory_xact_lock(hashtextextended('ticket-daily-quota:'||%2$L||':'||v_member::text,0));
@@ -231,16 +271,43 @@ BEGIN
  SELECT pg_get_functiondef(to_regprocedure(format('%I.redeem_point_tickets(text,text[],text)',p_schema))) INTO v_source;
  v_anchor:=format('  perform 1 from %I.point_tickets pt',p_schema);
  IF v_source IS NULL THEN RAISE EXCEPTION 'TYPED_POINT_REDEMPTION_MISSING'; END IF;
- IF strpos(v_source,'member_ticket_category_caps(v_member.id)')=0 THEN
+ IF to_regprocedure(format('%I.redeem_point_tickets_internal(text,text[],text,boolean)',p_schema)) IS NULL THEN
    IF strpos(v_source,v_anchor)=0
       OR strpos(substr(v_source,strpos(v_source,v_anchor)+length(v_anchor)),v_anchor)>0
       OR strpos(v_source,'alreadyApplied')=0 OR strpos(v_source,'alreadyApplied')>strpos(v_source,v_anchor)
    THEN RAISE EXCEPTION 'TYPED_POINT_REDEMPTION_ANCHOR_MISMATCH'; END IF;
    v_replacement:=format($patch$
-  v_global_max_tickets := (%1$I.member_ticket_category_caps(v_member.id)->>'pointTicketsPerUse')::integer;
-  if v_global_max_tickets > 0 and cardinality(p_ticket_ids) > v_global_max_tickets then raise exception 'TICKET_BATCH_LIMIT_EXCEEDED'; end if;
+  if not p_reserved_settlement then
+    v_global_max_tickets := (%1$I.member_ticket_category_caps(v_member.id)->>'pointTicketsPerUse')::integer;
+    if v_global_max_tickets > 0 and cardinality(p_ticket_ids) > v_global_max_tickets then raise exception 'TICKET_BATCH_LIMIT_EXCEEDED'; end if;
+  end if;
 $patch$,p_schema)||v_anchor;
-   EXECUTE replace(v_source,v_anchor,v_replacement);
+   v_source:=replace(v_source,v_anchor,v_replacement);
+   v_anchor:=format('FUNCTION %I.redeem_point_tickets(p_line_user_id text, p_ticket_ids text[], p_request_id text)',p_schema);
+   IF strpos(v_source,v_anchor)=0 THEN RAISE EXCEPTION 'TYPED_POINT_REDEMPTION_SIGNATURE_MISMATCH'; END IF;
+   EXECUTE replace(v_source,v_anchor,format('FUNCTION %I.redeem_point_tickets_internal(p_line_user_id text, p_ticket_ids text[], p_request_id text, p_reserved_settlement boolean)',p_schema));
+ END IF;
+ EXECUTE format('REVOKE ALL ON FUNCTION %I.redeem_point_tickets_internal(text,text[],text,boolean) FROM PUBLIC,anon,authenticated,service_role',p_schema);
+ EXECUTE format($ddl$
+   CREATE OR REPLACE FUNCTION %1$I.redeem_point_tickets(p_line_user_id text,p_ticket_ids text[],p_request_id text)
+   RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $redeem$
+     SELECT %1$I.redeem_point_tickets_internal(p_line_user_id,p_ticket_ids,p_request_id,false)
+   $redeem$
+ $ddl$,p_schema);
+
+ -- Only the already-authorized settlement routine can consume the set of
+ -- locked, pending reservations under the original merchant rules.
+ SELECT pg_get_functiondef(to_regprocedure(format('%I.complete_booking_with_benefits_request(uuid,timestamptz,text,text)',p_schema))) INTO v_source;
+ IF v_source IS NULL THEN RAISE EXCEPTION 'TYPED_POINT_SETTLEMENT_MISSING'; END IF;
+ IF strpos(v_source,'redeem_point_tickets_internal(')=0 THEN
+   v_anchor:=format('v_point_result := %I.redeem_point_tickets(',p_schema);
+   IF strpos(v_source,v_anchor)=0 OR strpos(substr(v_source,strpos(v_source,v_anchor)+length(v_anchor)),v_anchor)>0
+     THEN RAISE EXCEPTION 'TYPED_POINT_SETTLEMENT_ANCHOR_MISMATCH'; END IF;
+   v_source:=replace(v_source,v_anchor,format('v_point_result := %I.redeem_point_tickets_internal(',p_schema));
+   v_anchor:='''BOOKING_POINT_'' || replace(p_booking_id::text, ''-'', '''')';
+   IF strpos(v_source,v_anchor)=0 OR strpos(substr(v_source,strpos(v_source,v_anchor)+length(v_anchor)),v_anchor)>0
+     THEN RAISE EXCEPTION 'TYPED_POINT_SETTLEMENT_REQUEST_ANCHOR_MISMATCH'; END IF;
+   EXECUTE replace(v_source,v_anchor,v_anchor||', true');
  END IF;
 
  -- Reuse the real snapshot selection validation, substituting its two
