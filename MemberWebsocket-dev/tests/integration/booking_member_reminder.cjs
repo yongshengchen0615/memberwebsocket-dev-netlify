@@ -244,3 +244,70 @@ test('AC-RM-005: reminder-message SQL migration installs root and tenant columns
     await db.close();
   }
 });
+
+test('AC-LEAD: merchant approval provisions the real legacy installer chain after the relative reminder rollout', async () => {
+  const pg = process.env.CI === 'true' && process.env.POSTGRES_TEST_PORT
+    ? await require('./postgres/database.cjs')() : null;
+  const h = await require('./business-runtime-fixture.cjs')(pg ? { db: pg.db, rolesCreated: pg.rolesCreated } : {});
+  const read = name => fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  try {
+    await h.db.exec(`
+      create schema booking_notifications;
+      create table booking_notifications.config(like public.notice_config including all);
+      create table booking_notifications.outbox(like public.notice_outbox including all);
+      alter table public.booking_settings add column if not exists reminder_enabled boolean not null default false;
+      alter table public.booking_settings add column if not exists reminder_time time not null default '18:00';
+      create table platform_private.technician_applications(tenant_id uuid,technician_id uuid,status text,reapply_allowed boolean);
+    `);
+    await h.db.exec(read('20261031090000_member_booking_reminder_choice.sql'));
+    await h.db.exec(read('20261028032536_member_invitations.sql'));
+    await h.db.exec(read('20261031095500_business_booking_reminder_rollout.sql').split('-- Isolated booking-only tick:')[0]);
+    await h.db.exec(read('20261204204600_booking_roster_internal_base_writers.sql').split('create function platform_private.install_')[0]);
+    await h.db.exec(read('20261205164400_member_suspended_technician_roster.sql'));
+    await h.db.exec(read('20261205164420_member_suspended_technician_writes.sql'));
+    await h.db.exec(read('20261205164540_member_booking_edit_comparison.sql').split('do $projection$')[0]);
+    const before = await h.approve('U'+'e'.repeat(32),'existing-reminder-shop');
+    await h.db.exec(read('20261205164553_booking_reminder_lead_hours.sql'));
+    const fresh = await h.approve('U'+'f'.repeat(32),'new-reminder-shop');
+    await h.db.query('select public.platform_provision_business($1)', [fresh.id]);
+    for (const shop of [before,fresh]) {
+      const s = shop.runtime_schema;
+      const one = (sql,args=[]) => h.db.query(sql,args).then(r=>r.rows[0]);
+      const exact = sig => h.db.query('select pg_get_functiondef($1::regprocedure) as def', [s+'.'+sig]).then(r=>r.rows[0].def);
+      const update = 'update_booking_bundle_with_benefits_reminder(uuid,timestamptz,text,text,uuid,date,time,jsonb,text,jsonb,boolean,time';
+      const legacy = await exact(update+')');
+      const relative = await exact(update+',integer)');
+      assert.match(legacy,/NULL::integer/i);
+      assert.match(relative,/platform_private\.assert_member_booking_technicians_available\(/);
+      assert.ok(relative.includes(shop.id),'new reminder path must retain the right merchant suspension check');
+      assert.match(relative,/platform_private\.member_booking_edit_store\(/);
+      assert.ok(relative.includes(s+'.bookings'),'comparison must stay in the provisioned merchant');
+      assert.equal((await h.db.query("select count(*)::int n from information_schema.columns where table_schema=$1 and table_name='bookings' and column_name='reminder_lead_hours'",[s])).rows[0].n,1);
+      assert.match((await one("select pg_get_functiondef($1::regprocedure) as def",[s+'.notice_sync_day_before_reminders()'])).def,
+        /platform_private\.booking_reminder_due\(/);
+      await h.db.query(`select ${s}.notice_sync_day_before_reminders()`);
+      const member = (await one(`insert into ${s}.members(line_user_id,member_code,status,membership_status,is_test_account)
+        values($1,'PROVISION-REMINDER','active','active',true) returning id`,[memberLine])).id;
+      const tech = (await one(`insert into ${s}.booking_technicians(name,is_active) values('Reminder QA',true) returning id`)).id;
+      await one(`update ${s}.booking_settings set primary_technician_id=$1`,[tech]);
+      await one(`insert into ${s}.booking_service_types(name) values('Reminder QA')`);
+      const service = (await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+        values('Reminder QA',60,100,'Reminder QA',$1) returning id`,[memberLine])).id;
+      const reserve = (key,days) => one(`select b.id,b.reminder_lead_hours from ${s}.create_group_booking_with_benefits_reminder_v2(
+        $1,$2::uuid,(now() at time zone 'Asia/Taipei')::date+$4::integer,'10:00'::time,$3::jsonb,
+        '','member','','','','[]'::jsonb,true,'18:00'::time,3) b`,
+      [key,member,JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]}]),days]);
+      const booking = await reserve('BOOK-provisioned-reminder',5);
+      assert.ok(booking.id);
+      assert.equal(booking.reminder_lead_hours,3);
+      assert.equal((await reserve('BOOK-provisioned-reminder',5)).id,booking.id);
+      await one(`insert into platform_private.technician_applications(tenant_id,technician_id,status,reapply_allowed)
+        values($1,$2,'suspended',false)`,[shop.id,tech]);
+      await assert.rejects(reserve('BOOK-suspended-reminder',6),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+      assert.equal((await one(`select count(*)::int n from ${s}.bookings where request_id='BOOK-suspended-reminder'`)).n,0);
+    }
+  } finally {
+    if(pg) await pg.db.close();
+    else await h.db.close();
+  }
+});

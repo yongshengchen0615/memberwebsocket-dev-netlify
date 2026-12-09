@@ -9,6 +9,44 @@ RETURNS timestamptz LANGUAGE sql IMMUTABLE SET search_path='' AS $due$
 $due$;
 REVOKE ALL ON FUNCTION platform_private.booking_reminder_due(timestamp,time,integer) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Tenant provisioning first copies the old bodies, then attaches tenant-local
+-- suspension and edit-audit guards to those bodies. Keep that input stable:
+-- copying the public compatibility adapters (or the public relative overload
+-- before tenant guards run) would break or bypass that historical sequence.
+DO $provisioning_templates$
+DECLARE v_source text; v_templates jsonb; v_search_path text:=current_setting('search_path');
+ v_filter constant text:=$a$where n.nspname='public' and p.proname in ($a$;
+ v_writer constant text:='pg_catalog.pg_get_functiondef(v_fn.oid)';
+ v_sync constant text:='pg_catalog.pg_get_functiondef(v_sync)';
+ v_guard constant text:='pg_catalog.pg_get_functiondef(v_guard)';
+BEGIN
+ PERFORM set_config('search_path','',true);
+ SELECT pg_get_functiondef('platform_private.install_booking_reminder(text)'::regprocedure) INTO STRICT v_source;
+ IF (length(v_source)-length(replace(v_source,v_filter,'')))<>length(v_filter)
+ OR (length(v_source)-length(replace(v_source,v_writer,'')))<>length(v_writer)
+ OR (length(v_source)-length(replace(v_source,v_sync,'')))<>length(v_sync)
+ OR (length(v_source)-length(replace(v_source,v_guard,'')))<>length(v_guard)
+ THEN RAISE EXCEPTION 'BOOKING_REMINDER_PROVISIONER_ANCHOR_MISMATCH'; END IF;
+ SELECT jsonb_object_agg(p.proname,pg_get_functiondef(p.oid)) INTO STRICT v_templates
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE (n.nspname='public' AND (p.proargnames[p.pronargs]='p_reminder_time' AND p.proname IN
+    ('create_booking_bundle_with_benefits_reminder','update_booking_bundle_with_benefits_reminder',
+     'create_booking_bundle_with_contact_reminder','update_booking_bundle_with_contact_reminder',
+     'create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2',
+     'create_friend_booking_with_reminder') OR p.oid='public.skip_invalid_booking_reminder(uuid,integer)'::regprocedure))
+    OR p.oid='booking_notifications.sync_day_before_reminders()'::regprocedure;
+ EXECUTE format('CREATE FUNCTION platform_private.booking_reminder_provisioning_source(p_name text)
+   RETURNS text LANGUAGE sql IMMUTABLE SET search_path='''' AS %L',
+   format('SELECT %L::jsonb ->> p_name',v_templates::text));
+ REVOKE ALL ON FUNCTION platform_private.booking_reminder_provisioning_source(text) FROM PUBLIC,anon,authenticated,service_role;
+ v_source:=replace(v_source,v_filter,$a$where n.nspname='public' and p.proargnames[p.pronargs]='p_reminder_time' and p.proname in ($a$);
+ v_source:=replace(v_source,v_writer,'platform_private.booking_reminder_provisioning_source(v_fn.proname::text)');
+ v_source:=replace(v_source,v_sync,$a$platform_private.booking_reminder_provisioning_source('sync_day_before_reminders')$a$);
+ v_source:=replace(v_source,v_guard,$a$platform_private.booking_reminder_provisioning_source('skip_invalid_booking_reminder')$a$);
+ EXECUTE v_source;
+ PERFORM set_config('search_path',v_search_path,true);
+END $provisioning_templates$;
+
 CREATE FUNCTION platform_private.install_booking_reminder_lead_hours(p_schema text)
 RETURNS void LANGUAGE plpgsql SET search_path='' AS $install$
 DECLARE f record; v_src text; v_args text; v_pat text; v_name text; v_sync_schema text;
