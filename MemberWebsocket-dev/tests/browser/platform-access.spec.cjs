@@ -3006,6 +3006,9 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(read('20261205164517_root_preconfigure_technician_roster.sql'));
   await h.db.exec(read('20261205164521_root_preconfigure_unpublished_technician_hours.sql'));
   await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
+  // This fixture installs the root surface, not the regular operator RPCs.
+  await h.db.exec(read('20261205164542_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
+  await h.db.exec(read('20261205164543_root_admin_technician_initial_availability.sql'));
   await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
       ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
     CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
@@ -3067,6 +3070,23 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('admin.booking.service.save',create)).toMatchObject({summary:{created:1}});
   const service=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===draft.title);
   expect(service).toMatchObject({priceAmount:400,femaleRequiresFemaleTechnician:true});
+  const technicianDraft={name:'同次儲存技師',gender:'female',sortOrder:9,isActive:true,
+    allowedServiceIds:[service.serviceId],requestId:crypto.randomUUID()};
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  expect((await call('admin.booking.resources.technician.save',technicianDraft)).body.error.code).toBe('TECHNICIAN_SETUP_REQUIRED');
+  const setup={workStartTime:'18:00',workEndTime:'02:00',vacationDates:[day]};
+  async function profiles(){
+    return (await h.db.query(`select id from ${schema}.booking_technicians where name=$1`,[technicianDraft.name])).rows;
+  }
+  expect(await profiles()).toEqual([]);
+  const complete={...technicianDraft,availability:setup};
+  const newTechnician=(await check('admin.booking.resources.technician.save',complete)).technician;
+  expect(await profiles()).toEqual([{id:newTechnician.technicianId}]);
+  expect((await check('admin.booking.resources.technician.save',complete)).technician.technicianId).toBe(newTechnician.technicianId);
+  expect(await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId})).toMatchObject({
+    schedule:{workStartTime:'18:00',workEndTime:'02:00'},vacations:[expect.objectContaining({startDate:day,source:'admin'})],
+    profileSetup:{hoursConfigured:true,leaveConfigured:true},
+  });
   const priceResult=await check('admin.booking.price.publish',{mode:'immediate',serviceId:service.serviceId,
     expectedPriceVersion:service.priceVersion,priceAmount:450,requestId:crypto.randomUUID()});
   expect(priceResult.publication.publicationId).toMatch(/^[a-f0-9-]+$/);

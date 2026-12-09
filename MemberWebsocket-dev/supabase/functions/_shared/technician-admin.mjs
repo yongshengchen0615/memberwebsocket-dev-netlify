@@ -1,7 +1,7 @@
 import { PlatformError } from './platform-policy.mjs';
 import { sealCredentials } from './platform-crypto.mjs';
 import { verifyNotificationToken } from './notification-routes.mjs';
-import { vacationDateChanges, technicianCredential, technicianCredentialScope, technicianIdPattern, technicianRpc } from './technician-handler.mjs';
+import { technicianSetupInput, vacationDateChanges, technicianCredential, technicianCredentialScope, technicianIdPattern, technicianRpc } from './technician-handler.mjs';
 
 const actions = new Map(Object.entries({
   'platform.technician.get':'get',
@@ -110,9 +110,12 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
         !allowedServiceIds.every(id) || new Set(allowedServiceIds).size!==allowedServiceIds.length ||
         !['male','female'].includes(gender) || typeof isActive!=='boolean')
       throw invalid('請確認技師資料、已核准申請與可服務項目。');
+    const availability=body.availability===undefined?undefined:technicianSetupInput(body.availability,action==='roster.update');
+    if(availability===null)throw invalid('請檢查上班時間與休假日期。');
     input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender,
       serviceIds:allowedServiceIds,isActive,requestId,
-      ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{})};
+      ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{}),
+      ...(availability?{availability}:{})};
   }
   if (action?.startsWith('availability.')) {
     const target=action.slice('availability.'.length);

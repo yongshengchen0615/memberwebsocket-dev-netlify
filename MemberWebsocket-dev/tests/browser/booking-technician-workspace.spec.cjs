@@ -31,6 +31,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
       const manual=host.sessions.get(run)?.technicians.find(x=>x.name==='手動技師');
       if(action.endsWith('.get')&&manual?.technicianId===payload.technicianId)
         return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:null,vacations:[]}}});
+      if(action.endsWith('.get')&&payload.technicianId==='new-line-tech')
+        return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:null,vacations:[]}}});
       expect(payload.technicianId).toBe('tech-1');
       if(!action.endsWith('.get')){
         expect(payload.expectedVersion).toBe(avail.version);
@@ -293,14 +295,29 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await page.locator('#bookingAdminSaveTechnicianButton').click();
   await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toHaveText('請選擇技師性別。');
   await gender.selectOption('male');
+  const manualWritesBefore = host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save').length;
   await page.locator('#bookingAdminSaveTechnicianButton').click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toContainText('請設定上班時間');
+  expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(manualWritesBefore);
+  const setup = editor.locator('#bookingAdminInitialAvailability');
+  await expect(setup.getByLabel('上班開始')).toBeFocused();
+  await setup.getByLabel('上班開始').fill('18:00');
+  await setup.getByLabel('上班結束').fill('02:00');
+  await editor.getByRole('button',{name:'儲存技師',exact:true}).click();
+  await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toContainText('請設定休假日');
+  expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(manualWritesBefore);
+  await setup.getByLabel('休假設定').selectOption('none');
+  await editor.getByRole('button',{name:'儲存技師',exact:true}).click();
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
   const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');
   await expect(newManual).toBeVisible();
-  await expect(page.getByText(/儲存班表。不用綁 LINE，即可開放會員預約。/)).toBeVisible();
+  const manualWrites=host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save');
+  expect(manualWrites).toHaveLength(manualWritesBefore+1);
+  expect(manualWrites.at(-1).payload.availability).toEqual({workStartTime:'18:00',workEndTime:'02:00',vacationDates:[]});
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
-  await page.getByRole('button',{name:'設定這位技師的班表'}).click();
+  await manualEdit.click();
   await expect(availabilityToggle).toBeVisible();
+  await availabilityToggle.click();
   await expect(page.locator('#bookingAdminTechnicianAvailability')).toHaveJSProperty('open',true);
   await page.keyboard.press('Escape');
   await expect(editor).toBeHidden();

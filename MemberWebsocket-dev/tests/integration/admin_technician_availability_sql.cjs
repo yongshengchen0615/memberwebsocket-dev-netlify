@@ -222,5 +222,46 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   await run('vacation.add',{expectedVersion:primaryBeforeLeave.version,startDate:late,endDate:late});
   assert.equal((await publicRoster()).selectable[late],undefined,'primary leave cannot be bypassed by the manual companion');
 
+  // New manager setup is part of the profile transaction, not a follow-up
+  // client request. A rejected leave must also roll back written work hours.
+  await executeMigration(h.db,'20261205164542_admin_technician_initial_availability.sql');
+  const createBody={
+   requestId:'a0a00000-0000-4000-8000-000000000001',name:'一次設定測試',gender:'male',sortOrder:99,isActive:true,serviceIds:[service],requireSetup:true,
+   availability:{workStartTime:'18:00',workEndTime:'02:00',vacationDates:['2026-02-30']},
+  };
+  const create=p_body=>h.rpc('platform_technician_admin',{p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action:'roster.create',p_body});
+  const profiles=()=>h.db.query(`select id from ${t.runtime_schema}.booking_technicians where name=$1`,[createBody.name]);
+  const revBefore=(await emitted(t)).length;
+  assert.match((await create(createBody)).error?.message||'created without a valid leave date',/PLATFORM_INVALID_INPUT/);
+  assert.equal((await profiles()).rows.length,0,'failed setup must not write an incomplete profile');
+  assert.equal((await emitted(t)).length,revBefore,'failed setup must not publish stale availability');
+  const incomplete=(await h.db.query(`select to_jsonb(updated_at)#>>'{}' as version from ${t.runtime_schema}.booking_technicians where id=$1`,[unscheduled])).rows[0];
+  const editBody={...createBody,availability:undefined,requireSetup:true,requestId:'a0a00000-0000-4000-8000-000000000002',
+    technicianId:unscheduled,expectedUpdatedAt:incomplete.version};
+  const update=p_body=>h.rpc('platform_technician_admin',{p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_action:'roster.update',p_body});
+  assert.match((await update(editBody)).error?.message||'updated incomplete profile',/TECHNICIAN_SETUP_REQUIRED/);
+  assert.equal((await profiles()).rows.length,0,'editing an incomplete profile must not save partial changes');
+  const noLeave={...createBody,availability:{...createBody.availability,vacationDates:[]}};
+  const first=await create(noLeave);
+  if(first.error)throw first.error;
+  assert.equal((await profiles()).rows.length,1);
+  const setup=await run('get',{},owner,t.id,undefined,first.data.technician.technicianId);
+  assert.deepEqual(setup.schedule,{workStartTime:'18:00',workEndTime:'02:00'});
+  assert.deepEqual(setup.vacations,[]);
+  assert.deepEqual((await create(noLeave)).data,first.data,'a retry does not repeat setup');
+  assert.deepEqual(setup.profileSetup,{hoursConfigured:true,leaveConfigured:true});
+  const id=first.data.technician.technicianId;
+  const savedVersion=first.data.technician.updatedAt;
+  const edit={...editBody,technicianId:id,expectedUpdatedAt:savedVersion,name:'一次設定後改名'};
+  assert.match((await update({...edit,availability:{...noLeave.availability,expectedVersion:'0'.repeat(64)}})).error.message,/PLATFORM_CONFLICT/);
+  assert.equal((await profiles()).rows.length,1,'a stale availability version rolls back the profile edit');
+  const success=await update(edit);
+  if(success.error)throw success.error;
+  assert.equal(success.data.technician.name,edit.name);
+  const afterEdit=await run('get',{},owner,t.id,undefined,id);
+  assert.deepEqual(afterEdit.schedule,setup.schedule,'editing the profile does not rewrite its schedule');
+  const localAudit=await h.db.query(`select action from ${t.runtime_schema}.booking_audit_events where target_id=$1 order by created_at`,[id]);
+  assert.deepEqual(localAudit.rows.map(row=>row.action),['BOOKING_TECHNICIAN_CREATED','BOOKING_TECHNICIAN_UPDATED']);
+
  }finally{await h.db.close();}
 });

@@ -313,3 +313,17 @@ test('我的預約 is the last technician workspace section after working hours 
   const panels = [...html.matchAll(/<section id="([^"]+)"/g)].map(match => match[1]);
   require('node:assert/strict').deepEqual(panels.slice(-3), ['workHoursPanel', 'vacationsPanel', 'bookingWorkspace']);
 });
+
+test('admin technician setup validates explicit leave, distinct clocks, civil dates, and edit version',async()=>{
+  const {technicianSetupInput}=await imports();
+  const overnight={workStartTime:'18:00',workEndTime:'02:00',vacationDates:[]};
+  assert.deepEqual(technicianSetupInput(overnight),overnight,'an explicit empty list means no leave');
+  assert.equal(technicianSetupInput(overnight,true),null,'existing profile requires current availability version');
+  const edit={...overnight,expectedVersion:'f'.repeat(64),vacationDates:['2028-03-01','2028-02-29']};
+  assert.deepEqual(technicianSetupInput(edit,true),{...edit,vacationDates:[...edit.vacationDates].reverse()});
+  for(const invalid of [null,[],{...overnight,vacationDates:undefined},{...overnight,workEndTime:'18:00'},
+    {...overnight,workStartTime:'24:00'},{...overnight,vacationDates:['2027-02-29']},
+    {...overnight,vacationDates:['2028-02-29','2028-02-29']},{...overnight,expectedVersion:'stale'},
+    {...overnight,tenantId},{...overnight,vacationDates:Array(63).fill('2028-03-01')}])
+    assert.equal(technicianSetupInput(invalid),null);
+});

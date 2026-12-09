@@ -12,6 +12,17 @@ const date = value => {
   const parsed = Date.parse(value+'T00:00:00Z');
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0,10) === value;
 };
+export function technicianSetupInput(raw, requireVersion=false) {
+  if (!raw || typeof raw!=='object' || Array.isArray(raw) ||
+      Object.keys(raw).some(key=>!['workStartTime','workEndTime','vacationDates','expectedVersion'].includes(key))) return null;
+  const {workStartTime,workEndTime,vacationDates,expectedVersion}=raw;
+  if (typeof workStartTime!=='string' || !time.test(workStartTime) ||
+      typeof workEndTime!=='string' || !time.test(workEndTime) || workStartTime===workEndTime ||
+      !Array.isArray(vacationDates) || vacationDates.length>62 || !vacationDates.every(date) ||
+      new Set(vacationDates).size!==vacationDates.length ||
+      ((requireVersion||expectedVersion!==undefined) && (typeof expectedVersion!=='string'|| !/^[a-f0-9]{64}$/.test(expectedVersion)))) return null;
+  return {workStartTime,workEndTime,vacationDates:[...vacationDates].sort(),...(expectedVersion?{expectedVersion}:{})};
+}
 const errors = [
   ['FEATURE_DISABLED',403,'總管理員尚未核准這筆預約所需的功能，請聯絡管理員。'],
   ['TECHNICIAN_BOOKING_NOT_AVAILABLE',404,'找不到可由你處理的預約。'],
@@ -26,6 +37,7 @@ const errors = [
   ['TECHNICIAN_OA_REQUIRED',409,'請先加入此商家的技師官方帳號好友，再送出申請。'],
   ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'],
   ['TECHNICIAN_SERVICE_REQUIRED',400,'請至少選擇一項可服務項目。'],
+  ['TECHNICIAN_SETUP_REQUIRED',400,'請設定上班時間與休假日，或選擇沒有休假日。'],
   ['INVALID_TECHNICIAN_GENDER',400,'請選擇技師性別。'],
   ['INVALID_TECHNICIAN_SERVICES',400,'可服務項目已變更，請重新選擇。'],
   ['DUPLICATE_TECHNICIAN',409,'技師名稱不可重複。'],
