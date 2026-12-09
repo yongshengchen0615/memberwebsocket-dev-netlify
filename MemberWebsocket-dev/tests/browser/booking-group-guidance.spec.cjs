@@ -862,14 +862,26 @@ for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gende
     if(missing!=='service')await target.getByRole('button',{name:/增加 測試服務/}).click();
     await first.locator('summary').evaluate(el=>el.click());
     await expect(target).not.toHaveAttribute('open','');
+    // Wait for the manual card switch's smooth scroll. Otherwise under load
+    // its pending frame can move the anchor again before the wheel gesture.
+    await expect.poll(()=>first.locator('summary').evaluate(el=>{
+      const panel=el.closest('.booking-selection-modal-body');
+      const offset=el.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+      return offset>=-1 && offset<20;
+    })).toBe(true);
   }
   const anchor=target.locator(grouped?'summary':'.service-picker-fieldset');
   const scroller=page.locator('.booking-selection-modal-body');
   const notice=scroller.locator('.booking-required-scroll-notice');
   await anchor.evaluate(el=>{
     const scroller=el.closest('.booking-selection-modal-body');
-    scroller.scrollTop+=el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45;
+    scroller.scrollTo({top:scroller.scrollTop+el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45,behavior:'instant'});
   });
+  await expect.poll(()=>anchor.evaluate(el=>{
+    const panel=el.closest('.booking-selection-modal-body');
+    const offset=el.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+    return offset>=40 && offset<=50;
+  })).toBe(true);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await expect(notice).toHaveCount(0);
   const rect=await scroller.boundingBox();
