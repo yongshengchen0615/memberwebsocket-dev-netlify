@@ -200,12 +200,13 @@
   window.addEventListener('booking:date-technicians-updated', event => {
     const {date,technicianIds}=event.detail || {};
     if (date !== document.getElementById('bookingDate')?.value) return;
+    const wasPending=currentDatedRoster()?.ids===null;
     state.datedTechnicians=Array.isArray(technicianIds)
       ? {date,ids:new Set(technicianIds)} : technicianIds===null ? {date,ids:null} : null;
     const changed=reconcileParticipantTechnicians();
     renderParticipantCards();
     updateSelectionSummary();
-    if(changed)reloadSlots();
+    if(changed || (wasPending && technicianIds!==null))reloadSlots();
   });
 
   window.addEventListener('booking:date-selected', () => {

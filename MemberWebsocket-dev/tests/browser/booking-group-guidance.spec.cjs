@@ -705,6 +705,17 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker.locator('option[value="primary"]')).toHaveCount(1);
  await expect(picker.locator('option[value="manual-on"]')).toHaveCount(1);
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(0);
+ const reloads=await page.evaluate(()=>{
+  let count=0;
+  document.getElementById('bookingDate').addEventListener('change',()=>{count++;});
+  window.setDatedRoster('2099-03-01',null);
+  const pending=count;
+  window.setDatedRoster('2099-03-01',['primary','manual-on']);
+  const resolved=count;
+  window.setDatedRoster('2099-03-01',['primary','manual-on']);
+  return [pending,resolved,count];
+ });
+ expect(reloads).toEqual([0,1,1]);
  await picker.selectOption('manual-on');
  await page.evaluate(()=>window.setDatedRoster('2099-03-02',['primary','manual-off']));
  await expect(picker).toHaveValue('');
