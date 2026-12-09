@@ -66,7 +66,8 @@ test('AC-TODAY-006: member booking page cache-busts the changed stylesheet', () 
 
 test('AC-RANGE-001: closed or out-of-range days do not become date cards', () => {
   const flow = read('booking/calendar-flow.js');
-  assert.match(flow, /if \(!bookingBlockReason\(date\)\) cards\.push\(dateCard\(date\)\)/);
+  assert.match(flow, /if \(!bookingBlockReason\(date\) \|\| isRosterOnlyDate\(date\)\) cards\.push\(dateCard\(date\)\)/);
+  assert.match(flow, /function isRosterOnlyDate[\s\S]*!state.primaryTechnicianLeaveDates.has\(date\)[\s\S]*!state.holidaysByDate.has\(date\)[\s\S]*date >= state.minimumDate[\s\S]*date <= state.maximumDate/);
   assert.match(flow, /if \(date < state\.today\) return/);
   assert.match(flow, /if \(holidays\.length\) return/);
   assert.doesNotMatch(flow, /data-record-date|bookingRecordDateDisclosure/);

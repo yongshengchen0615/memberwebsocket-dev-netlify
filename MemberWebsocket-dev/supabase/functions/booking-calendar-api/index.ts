@@ -364,13 +364,17 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
     throw new ApiError(503, "TECHNICIAN_LEAVE_UNAVAILABLE", "可預約技師名單暫時無法載入。");
   // Keep the old response key empty for cached clients. Leave names and
   // ranges remain internal; members receive bookable staff only.
-  const bookableTechniciansByDate = Object.fromEntries(
-    Object.entries(result.data.available || {}).flatMap(([date, names]) => {
+  const projectNames = (source: unknown) => Object.fromEntries(
+    Object.entries(source && typeof source === "object" && !Array.isArray(source) ? source : {}).flatMap(([date, names]) => {
       if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(names)) return [];
       const safeNames = [...new Set(names.map(safeTechnicianDisplayName).filter(Boolean))];
       return safeNames.length ? [[date, safeNames]] : [];
     }),
   );
+  const bookableTechniciansByDate = projectNames(result.data.available);
+  const working = result.data.working;
+  const workingTechniciansByDate = working && typeof working === "object" && !Array.isArray(working)
+    ? projectNames(working) : undefined;
   const selectable = result.data.selectable;
   const selectableTechnicianIdsByDate = selectable && typeof selectable === "object" && !Array.isArray(selectable)
     ? Object.fromEntries(Object.entries(selectable).flatMap(([date, ids]) => {
@@ -379,7 +383,7 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
         /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
       return [[date,safeIds]];
     })) : undefined;
-  return { month, technicianLeave: [], bookableTechniciansByDate, selectableTechnicianIdsByDate };
+  return { month, technicianLeave: [], bookableTechniciansByDate, workingTechniciansByDate, selectableTechnicianIdsByDate };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {

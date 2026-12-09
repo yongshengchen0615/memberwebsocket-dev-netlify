@@ -551,7 +551,9 @@ jobs:
           grep -q 'id="calendarGrid"' MemberWebsocket-dev/booking/index.html
           grep -q 'id="appointmentPanel" class="booking-selection-modal' MemberWebsocket-dev/booking/index.html
           grep -q 'id="closeAppointmentButton"' MemberWebsocket-dev/booking/index.html
-          grep -Fq 'if (!bookingBlockReason(date)) cards.push(dateCard(date))' MemberWebsocket-dev/booking/calendar-flow.js
+          # An on-duty roster card can be informational, but closed dates cannot open booking.
+          grep -Fq 'if (!bookingBlockReason(date) || isRosterOnlyDate(date)) cards.push(dateCard(date))' MemberWebsocket-dev/booking/calendar-flow.js
+          grep -Fq "if (state.pendingBookingGate?.blocked || !state.confirmedMonths.has(date.slice(0, 7)) || bookingBlockReason(date)) return;" MemberWebsocket-dev/booking/calendar-flow.js
           if grep -Eq 'id="bookingRecordDate(Disclosure|List)"' MemberWebsocket-dev/booking/index.html; then
             echo 'Separate booking record navigator must not render in member booking'
             exit 1

@@ -165,6 +165,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   const currentProjection=memberDates.indexOf(" d:=pg_get_functiondef('public.platform_member_booking_date_technicians");
   await h.db.exec(memberDates.slice(0,memberDates.indexOf(' -- For the old shop clock'))+memberDates.slice(currentProjection));
   await executeMigration(h.db,'20261205164539_member_booking_date_selectable_staff.sql');
+  await executeMigration(h.db,'20261205164541_member_booking_date_working_staff.sql');
   const newTech=async name=>(await h.db.query(`insert into ${t.runtime_schema}.booking_technicians(name) values($1) returning id`,[name])).rows[0].id;
   const manual=await newTech('手動新增可約'),unscheduled=await newTech('還沒設班表'),away=await newTech('同日休假');
   const late=await fixtureDate(14),following=await fixtureDate(15);
@@ -183,9 +184,36 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.ok(!optional.selectable[late].includes(away));
   assert.ok(!optional.selectable[late].includes(unscheduled));
   assert.ok(optional.selectable[following].includes(away));
+  const linked=await newTech('已綁定同樣顯示'), offGrid=await newTech('有班但不在預約格');
+  const availableShift=await run('get',{},owner,t.id,undefined,linked);
+  const offGridShift=await run('get',{},owner,t.id,undefined,offGrid);
+  await run('schedule.save',{...work,expectedVersion:availableShift.version},owner,t.id,undefined,linked);
+  await run('schedule.save',{workStartTime:'09:07',workEndTime:'18:00',expectedVersion:offGridShift.version},owner,t.id,undefined,offGrid);
+  await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,technician_id,status)
+    values($1,'2010888877',$2,'合成 LINE 名稱','2010888878',1,$3,'approved')`,[t.id,user('8'),linked]);
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set allowed_service_ids='{}' where id=$1`,[offGrid]);
+  const working=await publicRoster();
+  assert.ok(working.working?.[late]?.includes('手動新增可約'),'date card must list the unlinked working technician');
+  assert.ok(working.working[late].includes('已綁定同樣顯示'),'use the manager roster name, not LINE display');
+  assert.ok(working.working[late].includes('有班但不在預約格'),'on-duty dates do not depend on a service or a per-shop slot grid');
+  assert.ok(!working.selectable[late].includes(offGrid),'a display-only name must not change slot eligibility');
+  assert.ok(!working.working[late].includes('同日休假'));
+  assert.ok(!working.working[late].includes('還沒設班表'));
+  assert.ok(working.working[following].includes('同日休假'));
+  await h.db.query(`update platform_private.technician_applications set status='suspended',reapply_allowed=false where tenant_id=$1 and technician_id=$2`,[t.id,linked]);
+  assert.ok(!(await publicRoster()).working[late].includes('已綁定同樣顯示'),'individual suspension remains authoritative');
+  await h.db.query(`update platform_private.technician_applications set status='approved' where tenant_id=$1 and technician_id=$2`,[t.id,linked]);
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=false`);
+  assert.ok((await publicRoster()).working[late].includes('手動新增可約'),'legacy shop clock does not require LINE either');
+  assert.ok((await publicRoster()).working[late].includes('還沒設班表'),'legacy store hours still apply when there is no individual schedule');
+  await h.db.query(`update ${t.runtime_schema}.booking_settings set technician_hours_enabled=true`);
+
+
   await h.db.query(`update ${t.runtime_schema}.booking_settings set require_primary_technician=true`);
   const required=await publicRoster();
   assert.deepEqual(required.available,{},'required-primary mode retains old public badges');
+  assert.deepEqual(required.working,{},'required-primary mode never advertises optional roster day badges');
   assert.ok(required.selectable[late].includes(tech),'required primary on duty is selectable');
   assert.ok(required.selectable[late].includes(manual),'scheduled manually added companion needs no LINE binding');
   assert.ok(!required.selectable[late].includes(away),'companions on leave are absent with primary required');

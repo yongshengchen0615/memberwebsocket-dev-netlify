@@ -550,3 +550,36 @@ test('primary technician leave removes the card without removing a day with anot
  await other.click();
  await expect(page.locator('#startDayBookingButton')).toBeEnabled();
 });
+
+test('optional-primary date cards show all on-duty roster names even when actual booking slots are unavailable',async({page})=>{
+ const endpoint='https://fixture.supabase.co/functions/v1/booking-calendar-api';
+ await page.setViewportSize({width:320,height:820});
+ await page.clock.setFixedTime(new Date('2026-10-30T00:00:00Z'));
+ const requests=[];
+ await page.route(endpoint,async route=>{
+  if(route.request().method()==='OPTIONS')return route.fulfill({status:204});
+  const body=route.request().postDataJSON();
+  requests.push(body.view||'dates');
+  return route.fulfill({json:{ok:true,data:body.view==='technician-leave'
+   ?{month:'2026-10',workingTechniciansByDate:{'2026-10-30':['未綁測試技師','已綁測試技師']},
+     technicianLeave:[],bookableTechniciansByDate:{},selectableTechnicianIdsByDate:{}}
+   :{month:'2026-10',today:'2026-10-30',settings:{minAdvanceDays:0,maxAdvanceDays:1},technicianLeaveSupported:true,
+     holidays:[],allTechnicianLeaveDates:['2026-10-30','2026-10-31']}}});
+ });
+ await page.goto(baseUrl+'/booking/');
+ await page.evaluate(()=>{
+  window.BookingSystem.loadConfig=async()=>({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+  window.liff={isLoggedIn:()=>true,getIDToken:()=>'synthetic'};
+  window.dispatchEvent(new CustomEvent('booking:settings-updated',{detail:{today:'2026-10-30',settings:{minAdvanceDays:0,maxAdvanceDays:1}}}));
+ });
+ const day=page.locator('.booking-date-item[data-date="2026-10-30"]');
+ await expect(day.locator('.booking-date-technician-available')).toHaveText('未綁測試技師、已綁測試技師');
+ await expect(day).toHaveAccessibleName(/當天上班技師：未綁測試技師、已綁測試技師.*查看日期/);
+ await expect(day.locator('.booking-date-roster-only')).toHaveText('無可線上預約時段');
+ await expect(page.locator('#bookingDateCount')).toHaveText('0');
+ await expect(page.locator('.booking-date-item[data-date="2026-10-31"]')).toHaveCount(0);
+ await day.click();
+ await expect(page.locator('#startDayBookingButton')).toBeDisabled();
+ await expect(page.locator('#bookingDayModal')).toContainText('當天有技師上班，但沒有可線上預約的時段');
+ expect(requests.filter(x=>x==='technician-leave')).toHaveLength(1);
+});

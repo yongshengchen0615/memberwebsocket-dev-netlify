@@ -200,3 +200,5 @@ html[data-theme="dark"] .booking-day-footer .booking-day-out-of-range-notice {
   #bookingDateList .booking-date-label,
   #bookingDateList .booking-date-item .calendar-booking-times { flex-basis: 100%; }
 }
+
+.booking-date-item .booking-date-roster-only { color: var(--theme-text-muted, #51645a); }
