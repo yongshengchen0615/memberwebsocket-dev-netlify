@@ -9,11 +9,11 @@ const cancellation = fs.readFileSync(path.join(root, 'admin/booking-cancellation
 const loader = fs.readFileSync(path.join(root, 'admin/booking-panel.js'), 'utf8');
 const adminHtml = fs.readFileSync(path.join(root, 'admin/index.html'), 'utf8');
 
-test('admin user bookings are rendered newest-created first', () => {
-  assert.match(core, /function compareBookingsNewestFirst\(a, b\)/);
-  assert.match(core, /bookingCreatedTimestamp\(b\) - bookingCreatedTimestamp\(a\)/);
-  assert.match(core, /\.sort\(compareBookingsNewestFirst\)/);
-  assert.match(core, /booking\?\.createdAt/);
+test('admin general bookings are rendered in scheduled date and time order', () => {
+  assert.match(core, /function compareBookingSchedule\(a, b\)/);
+  assert.match(core, /date\(a\)\.localeCompare\(date\(b\)\) \|\| time\(a\)\.localeCompare\(time\(b\)\)/);
+  assert.match(core, /\.sort\(compareBookingSchedule\)/);
+  assert.match(adminHtml, /general-booking-collapse=20261210-1/);
 });
 
 test('cancellation request and cancelled lists are newest first', () => {

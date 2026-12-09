@@ -172,17 +172,23 @@ for (const fromFrontdesk of [true, false]) {
       assert.ok(card,'booking card must be visible in bookingId deep link');
       const source=card.querySelector('.booking-member-meta');
       assert.ok(source);
+      const disclosure=card.querySelector(':scope > summary');
+      assert.ok(disclosure);
+      assert.equal(card.open,true,'bookingId deep link opens the target');
+      const summaryFields=[...disclosure.children].map(field=>field.textContent);
       if(fromFrontdesk){
         assert.match(source.textContent,/預約來源櫃檯人員預約/);
         assert.equal(card.dataset.bookingFrontdeskReplacement,'true');
         assert.equal(card.querySelector('.booking-received-name'),null);
         assert.equal(card.querySelector('.booking-received-phone'),null);
         assert.doesNotMatch(card.textContent,/管理端登記 · 非會員|未取得預約人資料|電話：—/);
+        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：櫃檯人員預約']);
       } else {
         assert.match(source.textContent,/管理端登記 · 非會員/);
         assert.equal(card.dataset.bookingFrontdeskReplacement,'false');
         assert.match(card.querySelector('.booking-received-name').textContent,/李小姐/);
         assert.match(card.querySelector('.booking-received-phone').textContent,/0912345678/);
+        assert.deepEqual(summaryFields,['日期：2026-09-17','預約時間：09:00','預約人：李小姐','電話：0912345678']);
       }
     } finally {observers.forEach(observer=>observer.disconnect());w.close();}
   });
