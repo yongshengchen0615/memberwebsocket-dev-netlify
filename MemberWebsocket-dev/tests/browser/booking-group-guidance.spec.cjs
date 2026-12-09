@@ -679,3 +679,35 @@ test('member onsite option requires the right service, guest and merchant settin
  await expect(tech).toHaveValue('onsite');
  await expect(secondTech.locator('option[value="onsite"]')).toHaveCount(0);
 });
+
+test('dated member technician roster hides those on leave and replaces a stale choice with the same name',async({page})=>{
+ await page.setContent('<main id="appointmentPanel"><div class="booking-selection-modal-body"><fieldset class="service-picker-fieldset"><div id="servicePicker"></div></fieldset><fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset><div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01"></div></main>');
+ await page.evaluate(()=>{
+  window.BookingServiceTypeColor={slot:()=>0};
+  window.BookingSystem={showNotice:()=>{},request:async(_c,_r,_t,action)=>action==='user.booking.group.bootstrap'?{
+   settings:{maxPartySize:2,requirePrimaryTechnician:true,primaryTechnicianId:'primary'},
+   technicians:[{technicianId:'primary',name:'主要',gender:'male',isActive:true},
+    {technicianId:'manual-off',name:'同名技師',gender:'male',isActive:true},
+    {technicianId:'manual-on',name:'同名技師',gender:'male',isActive:true}],bookingGroups:{}
+  }:{settings:{},services:[],bookings:[]}};
+ });
+ await page.addScriptTag({content:read('booking/group-booking.js')});
+ await page.evaluate(async()=>{
+  document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+  await BookingSystem.request({},'member','test','user.booking.bootstrap');
+  window.setDatedRoster=(date,technicianIds)=>{
+   document.getElementById('bookingDate').value=date;
+   window.dispatchEvent(new CustomEvent('booking:date-technicians-updated',{detail:{date,technicianIds}}));
+  };
+  window.setDatedRoster('2099-03-01',['primary','manual-on']);
+ });
+ const picker=page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select');
+ await expect(picker.locator('option[value="primary"]')).toHaveCount(1);
+ await expect(picker.locator('option[value="manual-on"]')).toHaveCount(1);
+ await expect(picker.locator('option[value="manual-off"]')).toHaveCount(0);
+ await picker.selectOption('manual-on');
+ await page.evaluate(()=>window.setDatedRoster('2099-03-02',['primary','manual-off']));
+ await expect(picker).toHaveValue('');
+ await expect(picker.locator('option[value="manual-on"]')).toHaveCount(0);
+ await expect(picker.locator('option[value="manual-off"]')).toHaveCount(1);
+});

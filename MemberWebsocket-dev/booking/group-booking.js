@@ -20,6 +20,7 @@
     allowMemberOnsiteGeneral: undefined,
     participantOnsite: [],
     technicians: [],
+    datedTechnicians: null,
     catalogReady: false,
     primaryServiceFilterKey: '',
     participantTechnicians: [],
@@ -194,6 +195,17 @@
     const editing = state.editingBookingId ? state.bookingGroups.get(state.editingBookingId) : null;
     state.bookingGroups = new Map(Object.entries(event.detail?.bookingGroups || {}));
     if (editing && !state.bookingGroups.has(state.editingBookingId)) state.bookingGroups.set(state.editingBookingId, editing);
+  });
+
+  window.addEventListener('booking:date-technicians-updated', event => {
+    const {date,technicianIds}=event.detail || {};
+    if (date !== document.getElementById('bookingDate')?.value) return;
+    state.datedTechnicians=Array.isArray(technicianIds)
+      ? {date,ids:new Set(technicianIds)} : technicianIds===null ? {date,ids:null} : null;
+    const changed=reconcileParticipantTechnicians();
+    renderParticipantCards();
+    updateSelectionSummary();
+    if(changed)reloadSlots();
   });
 
   window.addEventListener('booking:date-selected', () => {
@@ -562,6 +574,7 @@
     }
   }
   function missingTechnicianHint() {
+    if (currentDatedRoster()?.ids===null) return '正在確認當天的技師名單，請稍候或重新整理。';
     if (!hasOnsitePolicy()) return '';
     reconcileOnsiteChoices();
     for (let index=0;index<state.partySize;index++) {
@@ -579,8 +592,16 @@
     return !Array.isArray(technician?.allowedServiceIds) || technician.allowedServiceIds.includes(serviceId);
   }
 
+  function currentDatedRoster() {
+    if (!state.datedTechnicians) return null;
+    const date=document.getElementById('bookingDate')?.value;
+    return date && state.datedTechnicians?.date===date ? state.datedTechnicians : null;
+  }
+
   function technicianEligibleForParticipant(index, technician) {
     if (!technician?.isActive) return false;
+    const roster=currentDatedRoster();
+    if (roster && !roster.ids?.has(technician.technicianId)) return false;
     const services = participantServices(index);
     if (services.some((svc) => !technicianOffersService(technician, svc.serviceId))) return false;
     if (hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female') return false;
@@ -599,7 +620,7 @@
       const selected = state.participantTechnicians[index];
       if (!selected) continue;
       const technician = technicianById(selected);
-      if (!technician || technicianEligibleForParticipant(index, technician)) continue;
+      if (!technician || currentDatedRoster()?.ids===null || technicianEligibleForParticipant(index, technician)) continue;
       genderRestricted ||= hasFemaleGenderRule(index) && state.participantGenders[index] === 'female' && technician.gender !== 'female';
       state.participantTechnicians[index] = '';
       changed = true;
@@ -623,7 +644,8 @@
     if (hasOnsitePolicy()) {
       const placeholder=document.createElement('option');
       placeholder.value='';placeholder.disabled=true;
-      placeholder.textContent=canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約';
+      placeholder.textContent=currentDatedRoster()?.ids===null ? '正在確認當天技師名單' :
+        canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約';
       select.append(placeholder);
     }
     if (canOnsite) {
@@ -643,7 +665,7 @@
     });
     select.value = state.participantTechnicians[index] ||
       (hasOnsitePolicy() && state.participantOnsite[index] && canOnsite ? 'onsite' : '');
-    if (!select.value) state.participantTechnicians[index] = '';
+    if (!select.value && currentDatedRoster()?.ids!==null) state.participantTechnicians[index] = '';
     if (onsiteFemaleForParticipant(index)) {
       const note = document.createElement('small');
       note.textContent = canOnsite
