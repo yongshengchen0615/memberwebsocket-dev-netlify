@@ -29,4 +29,28 @@ BEGIN
   EXECUTE replace(definition,item.anchor,item.updated);
  END LOOP;
 END $patch$;
+-- Native review pairing transaction.
+-- Mirror the ordinary pairing boundary in the already-locked native helper.
+-- Review/provisioning and the legacy no-setup pairing retain their behavior.
+DO $pairing$
+DECLARE src text;
+ pairing_anchor constant text:=E'   if existing_applicant is not null then\n    update platform_private.technician_applications set technician_id=null';
+ save_anchor constant text:='  insert into platform_private.audit_events(actor,tenant_id,action,detail)
+   values(p_actor,t.id,''TECHNICIAN_ROSTER_SAVED'',';
+BEGIN
+ src:=pg_get_functiondef('platform_private.root_native_technician_review_apply(platform_private.tenants,text,timestamptz,text,jsonb)'::regprocedure);
+ IF length(src)-length(replace(src,pairing_anchor,''))<>length(pairing_anchor)
+ OR length(src)-length(replace(src,save_anchor,''))<>length(save_anchor)
+ THEN RAISE EXCEPTION 'ROOT_NATIVE_TECHNICIAN_PAIRING_SETUP_CONTRACT_CHANGED'; END IF;
+ src:=replace(src,pairing_anchor,$pre$   if existing_applicant is not null then
+    IF p_body ? 'availability' THEN
+     PERFORM platform_private.assert_admin_technician_setup_version(t,tech_id,p_body->'availability');
+     p_body:=jsonb_set(p_body,'{availability}',(p_body->'availability')-'expectedVersion');
+    END IF;
+    update platform_private.technician_applications set technician_id=null$pre$);
+ EXECUTE replace(src,save_anchor,$post$  IF p_body ? 'availability' THEN
+   PERFORM platform_private.apply_admin_technician_setup(t,created_id,p_body->'availability');
+  END IF;
+$post$||save_anchor);
+END $pairing$;
 NOTIFY pgrst,'reload schema';

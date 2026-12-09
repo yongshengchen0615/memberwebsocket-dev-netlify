@@ -278,6 +278,34 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.deepEqual(reopened.schedule,{workStartTime:'19:00',workEndTime:'03:00'});
   assert.ok(reopened.vacations.some(v=>v.startDate===following));
   assert.ok(!reopened.vacations.some(v=>v.startDate===late));
+  const pairing=await newTech('更換 LINE 並補齊班表');
+  await h.db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
+   values($1,'2010888878','{}','U'||repeat('3',32),'{"enabled":true,"loginChannelId":"2010888877","messagingChannelId":"2010888878","identityRevision":1}')`,[t.id]);
+  const approved=async (who,technician)=>(await h.db.query(`insert into platform_private.technician_applications
+   (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,technician_id,status)
+   values($1,'2010888877',$2,'合成換綁','2010888878',1,$3,'approved') returning id`,[t.id,who,technician])).rows[0].id;
+  const oldApp=await approved(user('9'),pairing),newApp=await approved(user('b'),null);
+  const oldRoster=(await h.db.query(`select updated_at::text as at from ${t.runtime_schema}.booking_technicians where id=$1`,[pairing])).rows[0];
+  const beforePair=await run('schedule.save',{
+   ...work,expectedVersion:(await run('get',{},owner,t.id,undefined,pairing)).version,
+  },owner,t.id,undefined,pairing);
+  assert.deepEqual(beforePair.profileSetup,{hoursConfigured:true,leaveConfigured:false});
+  const reassign={...combined,technicianId:pairing,applicantId:newApp,expectedUpdatedAt:oldRoster.at,
+   requestId:crypto.randomUUID(),name:'換綁且完成設定',
+   availability:{workStartTime:'15:00',workEndTime:'23:00',vacationDates:[following],expectedVersion:beforePair.version}};
+  const stalePair=await update({...reassign,availability:{...reassign.availability,expectedVersion:'0'.repeat(64)}});
+  assert.match(stalePair.error?.message||'',/PLATFORM_CONFLICT/);
+  assert.deepEqual(await run('get',{},owner,t.id,undefined,pairing),beforePair);
+  const pairResult=await update(reassign);
+  if(pairResult.error)throw pairResult.error;
+  assert.deepEqual((await update(reassign)).data,pairResult.data);
+  const activeAfterPair=await run('get',{},owner,t.id,undefined,pairing);
+  assert.deepEqual(activeAfterPair.schedule,{workStartTime:'15:00',workEndTime:'23:00'});
+  assert.deepEqual(activeAfterPair.vacations.map(v=>v.startDate),[following]);
+  assert.deepEqual(activeAfterPair.profileSetup,{hoursConfigured:true,leaveConfigured:true});
+  const bindings=await h.db.query('select id,technician_id from platform_private.technician_applications where id in ($1,$2)',[oldApp,newApp]);
+  assert.deepEqual(new Map(bindings.rows.map(r=>[r.id,r.technician_id])),new Map([[oldApp,null],[newApp,pairing]]));
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_schedules where technician_id=$1 and archived_at is not null',[pairing])).rows[0].n,1);
   const localAudit=await h.db.query(`select action from ${t.runtime_schema}.booking_audit_events where target_id=$1 order by created_at`,[id]);
   assert.deepEqual(localAudit.rows.map(row=>row.action),['BOOKING_TECHNICIAN_CREATED','BOOKING_TECHNICIAN_UPDATED','BOOKING_TECHNICIAN_UPDATED']);
 

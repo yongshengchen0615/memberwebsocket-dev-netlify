@@ -2,6 +2,18 @@
 -- removal dates cancel existing leave; an empty list leaves it untouched.
 ALTER TABLE platform_private.technician_schedules ADD COLUMN admin_setup_completed boolean NOT NULL DEFAULT false;
 
+-- Invoked with the availability lock already held, including during LINE re-pairing.
+CREATE FUNCTION platform_private.assert_admin_technician_setup_version(
+ t platform_private.tenants, tech uuid, setup jsonb
+) RETURNS void LANGUAGE plpgsql SET search_path='' AS $fn$
+BEGIN
+ IF setup ? 'expectedVersion' AND setup->>'expectedVersion' IS DISTINCT FROM
+  encode(sha256(convert_to(platform_private.technician_availability_state(t,tech,false)::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'PLATFORM_CONFLICT'; END IF;
+END $fn$;
+REVOKE ALL ON FUNCTION platform_private.assert_admin_technician_setup_version(platform_private.tenants,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION platform_private.assert_admin_technician_setup_version(platform_private.tenants,uuid,jsonb) TO service_role;
+
 CREATE FUNCTION platform_private.apply_admin_technician_setup(
  t platform_private.tenants, tech uuid, setup jsonb
 ) RETURNS void LANGUAGE plpgsql SET search_path='' AS $fn$
@@ -16,11 +28,7 @@ BEGIN
  IF jsonb_array_length(setup->'vacationDates')+jsonb_array_length(removals)>62
    OR (jsonb_array_length(removals)>0 AND NOT setup ? 'expectedVersion') THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('technician:availability:'||t.id::text||':'||tech::text,0));
- IF setup ? 'expectedVersion' THEN
-  snapshot:=platform_private.technician_availability_state(t,tech,false);
-  IF setup->>'expectedVersion' IS DISTINCT FROM encode(sha256(convert_to(snapshot::text,'UTF8')),'hex')
-  THEN RAISE EXCEPTION 'PLATFORM_CONFLICT'; END IF;
- END IF;
+ PERFORM platform_private.assert_admin_technician_setup_version(t,tech,setup);
  PERFORM platform_private.technician_availability_write_by_authority(t,tech,'schedule.save',setup,true);
  IF jsonb_array_length(setup->'vacationDates')+jsonb_array_length(removals)>0 THEN
   snapshot:=platform_private.technician_availability_state(t,tech,false);
@@ -63,12 +71,23 @@ GRANT EXECUTE ON FUNCTION platform_private.require_admin_technician_setup(platfo
 -- validation and replay. The hook runs only on a new profile mutation.
 DO $patch$
 DECLARE src text;
+ pairing_anchor constant text:=E'   if existing_applicant is not null then\n    update platform_private.technician_applications set technician_id=null';
  anchor constant text:='  insert into platform_private.audit_events(actor,tenant_id,action,detail)
    values(p_actor,t.id,''TECHNICIAN_ROSTER_SAVED'',';
 BEGIN
  src:=pg_get_functiondef('public.platform_technician_admin(text,uuid,timestamptz,text,jsonb)'::regprocedure);
  IF length(src)-length(replace(src,anchor,''))<>length(anchor)
  THEN RAISE EXCEPTION 'ADMIN_TECHNICIAN_INITIAL_AVAILABILITY_CONTRACT_CHANGED'; END IF;
+ IF length(src)-length(replace(src,pairing_anchor,''))<>length(pairing_anchor)
+ THEN RAISE EXCEPTION 'ADMIN_TECHNICIAN_PAIRING_SETUP_CONTRACT_CHANGED'; END IF;
+ -- Replay was hashed before this local normalization. Check against the old
+ -- schedule under the lock, then write the new one after archiving the old.
+ src:=replace(src,pairing_anchor,$pair$   if existing_applicant is not null then
+    IF p_body ? 'availability' THEN
+     PERFORM platform_private.assert_admin_technician_setup_version(t,tech_id,p_body->'availability');
+     p_body:=jsonb_set(p_body,'{availability}',(p_body->'availability')-'expectedVersion');
+    END IF;
+    update platform_private.technician_applications set technician_id=null$pair$);
  EXECUTE replace(src,anchor,$hook$  IF p_body ? 'availability' THEN
    PERFORM platform_private.apply_admin_technician_setup(t,created_id,p_body->'availability');
   ELSIF p_body->'requireSetup'='true'::jsonb THEN
