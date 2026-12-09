@@ -1791,7 +1791,11 @@ test('native frontdesk root loads and saves in the existing settings form withou
 });
 
 test('native admin uses actual scoped tier and terms transactions without exporting membership data',async()=>{
- const h=await businessFixture(),origin='https://allowed.test';
+ const memberReads=[];
+ const h=await businessFixture({readNativeMemberWorkspace:async (tenant,action,input)=>{
+  memberReads.push({tenantId:tenant.tenantId,action,input});
+  return {members:[],memberPage:{page:1,pageSize:100,total:0,totalPages:1}};
+ }}),origin='https://allowed.test';
  const send=async(body)=>{
   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
   return {status:response.status,body:await response.json()};
@@ -1817,9 +1821,15 @@ test('native admin uses actual scoped tier and terms transactions without export
   expect(exchanged.status).toBe(200);
   const session=exchanged.body.data.session;
   const call=(action,args={})=>send({...target,workbenchSession:session,action,...args});
-  for(const action of ['admin.members.list','admin.member.remove','platform.frontdesk.get','platform.root.merchant-entry.get'])
+  for(const action of ['admin.member.remove','platform.frontdesk.get','platform.root.merchant-entry.get'])
    expect((await call(action,{idToken:'root'})).status).toBe(403);
   expect((await call('admin.bootstrap',{business:second.slug})).status).toBe(401);
+  expect((await call('admin.members.list',{idToken:'root'})).status).toBe(400);
+  expect((await call('admin.members.list',{business:second.slug})).status).toBe(401);
+  expect(memberReads).toEqual([]);
+  const roster=await call('admin.members.list',{memberPage:1});
+  expect(roster).toMatchObject({status:200,body:{ok:true,data:{members:[]}}});
+  expect(memberReads).toEqual([{tenantId:first.id,action:'admin.members.list',input:{memberPage:1}}]);
   const boot=await call('admin.bootstrap');
   expect(boot.body,h.rpc.lastError?.message).toMatchObject({ok:true,data:{authorization:'platform-root',business:{slug:first.slug},members:[],stats:{}}});
   expect(boot.body.data.tierSettings).toHaveLength(4);
@@ -1844,6 +1854,9 @@ test('native admin uses actual scoped tier and terms transactions without export
   expect(audit).toEqual([{actor:h.root}]);
   expect((await h.db.query('select count(*)::integer as admin_count from '+schema+'.admins')).rows[0].admin_count).toBe(before);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
+  expect(await call('admin.members.list')).toMatchObject({status:403,body:{error:{code:'PLATFORM_FEATURE_DISABLED'}}});
+  expect(await call('admin.member-records.list',{lineUserId:'U'+'2'.repeat(32)})).toMatchObject({status:403,body:{error:{code:'PLATFORM_FEATURE_DISABLED'}}});
+  expect(memberReads).toHaveLength(1);
   const parkedDraft={...draft,requestId:crypto.randomUUID(),version:'unopened-v2',title:'未開通預先設定條款'};
   const parked=await call('admin.terms.draft.save',parkedDraft);
   expect(parked.status,h.rpc.lastError?.message).toBe(200);

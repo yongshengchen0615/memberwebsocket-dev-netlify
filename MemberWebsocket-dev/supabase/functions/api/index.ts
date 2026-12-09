@@ -659,9 +659,12 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
   const normalizedQuery = asText(query,100).toLowerCase();
   const isTestAccount = asText(memberKind,10).toLowerCase() === "test";
   if (isTestAccount) throw new ApiError(410,"TEST_MEMBERS_RETIRED","測試會員功能已移除。");
-  let q = supabase.from("members").select(nativeReadonly
-    ? "id,line_user_id,display_name,line_picture_url,member_code,status,membership_status,birthday,phone,surname,salutation,is_test_account,joined_at,created_at,updated_at"
-    : "*",{ count:"exact" }).eq("is_test_account",isTestAccount);
+  // Give the PostgREST type parser one literal per projection.
+  const membersTable = supabase.from("members");
+  const projection = nativeReadonly
+    ? membersTable.select("id,line_user_id,display_name,line_picture_url,member_code,status,membership_status,birthday,phone,surname,salutation,is_test_account,joined_at,created_at,updated_at",{ count:"exact" })
+    : membersTable.select("*",{ count:"exact" });
+  let q = projection.eq("is_test_account",isTestAccount);
   if (normalizedQuery) q = q.or(`display_name.ilike.%${normalizedQuery.replaceAll(",","")}%,member_code.ilike.%${normalizedQuery.replaceAll(",","")}%`);
   const start = (safePage - 1) * safePageSize;
   const [{ data, count, error },settings] = await Promise.all([
@@ -707,7 +710,7 @@ async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, q
       surname: member.surname || "",
       salutation: member.salutation || "",
       isTestAccount: member.is_test_account === true,
-      testAccountSequence: member.test_account_sequence || null,
+      testAccountSequence: nativeReadonly || !("test_account_sequence" in member) ? null : member.test_account_sequence || null,
       joinedAt: member.joined_at || member.created_at,
       serviceMinutesTotal: minutes,
       tierKey: tier.tier_key,
