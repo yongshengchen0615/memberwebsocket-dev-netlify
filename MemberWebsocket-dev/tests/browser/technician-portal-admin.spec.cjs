@@ -106,10 +106,10 @@ test('AC-TA-003 one approval links the roster and preserves other drafts; revoca
  expect(requests.map(r=>r.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
  expect(requests[1]).toEqual({action:'platform.technician.review',idToken:'synthetic',business:'shop-a',
   applicationId:'pending-row',expectedVersion:1,status:'approved',requestId:expect.any(String),roster:{name:'小江技師',gender:'female',sortOrder:0,allowedServiceIds:['service-a']}});
- expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[{id:'pending-row',displayName:'技師小江',status:'approved',technicianId:'tech-one'}]});
+ expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[{id:'pending-row',displayName:'技師小江',assignable:false,technicianId:'tech-one'}]});
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking-admin:technicians-revoke',{detail:{root:document.getElementById('review')}})));
  await expect(review).toBeEmpty();
- expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[]});
+ expect(await page.evaluate(()=>applicantEvents.at(-1))).toEqual({business:'shop-a',applicants:[],unavailable:true});
 });
 test('AC-TA-004 a late read cannot restore applicant names after booking access is revoked',async({page})=>{
  await prepare(page);

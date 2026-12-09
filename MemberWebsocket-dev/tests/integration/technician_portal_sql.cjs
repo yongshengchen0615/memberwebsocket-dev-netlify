@@ -31,6 +31,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204202000_technician_calendar_grant.sql');
   await executeMigration(h.db,'20261204203000_technician_vacation_calendar_batch.sql');
   await executeMigration(h.db,'20261205091000_admin_technician_availability.sql');
+  await executeMigration(h.db,'20261205164535_admin_technician_line_assignment.sql');
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -74,7 +75,9 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await apply('重播')).application.displayName,'技師甲');
   await self('schedule.save',{workStartTime:'09:00',workEndTime:'17:00'},worker,'TECHNICIAN_LINK_REQUIRED');
   await self('bootstrap',{},worker,'TECHNICIAN_UNAVAILABLE',other.id);
-  const a=(await admin('get')).applications[0];
+  const pendingProjection=await admin('get');
+  assert.deepEqual(pendingProjection.rosterLineAccounts,[]);
+  const a=pendingProjection.applications[0];
   await admin('review',{applicationId:a.id,expectedVersion:99,status:'approved'},owner,t.id,'PLATFORM_CONFLICT');
   const review={applicationId:a.id,expectedVersion:a.version,status:'approved'};
   const accepted=await admin('review',review);
@@ -82,6 +85,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal(accepted.notification.recipientId,worker);assert.equal(accepted.notification.status,'approved');
   assert.equal((await admin('review',review)).notification,undefined,'replay cannot dispatch another LINE notification');
   assert.equal((await self('bootstrap')).schedule,null,'approved is not the same as linked');
+  assert.deepEqual((await admin('get')).rosterLineAccounts,[{id:a.id,displayName:'技師甲',technicianId:null,assignable:true}]);
+  assert.deepEqual((await admin('get',{},user('3'),other.id)).rosterLineAccounts,[]);
   const techFromBefore=(await h.db.query(`select count(*)::int n from ${t.runtime_schema}.booking_technicians`)).rows[0].n;
   await h.db.query(`insert into ${t.runtime_schema}.booking_service_types(name) values('技師測試類型')`);
   const serviceId=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,duration_minutes,price_amount,is_active,created_by,service_type)
@@ -90,6 +95,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    applicantId:a.id,expectedVersion:accepted.applications[0].version};
   const created=await admin('roster.create',p);
   const tech=created.technician;
+  assert.deepEqual((await admin('get')).rosterLineAccounts,[{id:a.id,displayName:'技師甲',technicianId:tech.technicianId,assignable:false}]);
+  await admin('roster.create',{...p,requestId:crypto.randomUUID(),name:'另一個技師'},owner,t.id,'TECHNICIAN_ALREADY_LINKED');
   assert.equal(tech.technicianId,created.createdTechnicianId);assert.deepEqual(tech.allowedServiceIds,[serviceId]);
   assert.deepEqual(await admin('roster.create',p),created,'lost successful response may replay the committed roster');
   await admin('roster.create',{...p,name:'其他名稱'},owner,t.id,'PLATFORM_CONFLICT');
@@ -554,6 +561,10 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await admin('roster.update',edit,owner,t.id,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
   await h.db.query(`update ${t.runtime_schema}.bookings set status='rejected' where id=any($1::uuid[])`,[[groupId,bookingId]]);
   const updated=await admin('roster.update',edit);
+  const paired=(await admin('get')).rosterLineAccounts;
+  assert.equal(paired.find(x=>x.id===a.id).assignable,true);
+  assert.equal(paired.find(x=>x.id===b.id).technicianId,tech.technicianId);
+  assert.equal(paired.find(x=>x.id===b.id).assignable,false);
   assert.equal(updated.updatedTechnicianId,tech.technicianId);
   assert.deepEqual(await admin('roster.update',edit),updated);
   assert.equal((await self('bootstrap')).application.linked,false);
