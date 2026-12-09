@@ -821,6 +821,7 @@
     state.selectedSlot = null;
     els.submitBookingButton.disabled = true;
     els.slotGrid.replaceChildren();
+    window.BookingGroupUI?.refreshRequiredFields?.();
     if (missingItemsHint || !items.length) {
       els.slotHint.textContent = missingItemsHint || '請先選擇至少一個預約項目。';
       return;
@@ -927,6 +928,7 @@
     });
     els.submitBookingButton.disabled = state.submitting || !state.selectedSlot || bookingRestricted();
     clearFormMessage();
+    window.BookingGroupUI?.refreshRequiredFields?.();
   }
 
   function reminderPreference() {

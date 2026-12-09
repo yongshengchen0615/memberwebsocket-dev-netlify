@@ -28,7 +28,7 @@
     function clearNotice() {
       releaseTouchIntent();
       notice?.remove();
-      noticeField?.classList.remove('booking-required-service-outline');
+      noticeField?.classList.remove('booking-required-field-outline');
       notice = null; noticeField = null;
       invalidate();
     }
@@ -37,21 +37,25 @@
           panel?.classList.contains('hidden')) return null;
       const latest = missingFields().find(({element})=>element===missed.element);
       if (!latest) return null;
-      clearNotice();
       const target = latest.reveal ? latest.reveal() : latest;
       if (!target?.element?.getClientRects().length) return null;
       const field = target.element;
-      notice = document.createElement('p');
-      notice.className = 'booking-required-scroll-notice';
-      notice.setAttribute('role','status');
-      notice.setAttribute('aria-atomic','true');
-      noticeField = field;
-      field.before(notice);
-      notice.textContent = target.message;
-      if (target.serviceOutline) field.classList.add('booking-required-service-outline');
-      if (latest.reveal) {
-        notice.tabIndex=-1;
-        notice.focus({preventScroll:true});
+      // Keep a live notice in place on repeated attempts so it is not
+      // re-announced on every wheel event.
+      if (noticeField !== field || !notice?.isConnected || notice.textContent !== target.message) {
+        clearNotice();
+        notice = document.createElement('p');
+        notice.className = 'booking-required-scroll-notice';
+        notice.setAttribute('role','status');
+        notice.setAttribute('aria-atomic','true');
+        noticeField = field;
+        field.before(notice);
+        notice.textContent = target.message;
+        field.classList.add('booking-required-field-outline');
+        if (latest.reveal) {
+          notice.tabIndex=-1;
+          notice.focus({preventScroll:true});
+        }
       }
       scroller.scrollTo({top:scroller.scrollTop + notice.getBoundingClientRect().top - edge().top - 8,behavior:'instant'});
       return scroller.scrollTop;
@@ -68,6 +72,7 @@
       // timer-policy: debounce; reason=release the touch guard after momentum stops on webviews without scrollend; cleanup=scrollend, new input, viewport changes or pagehide; test=MemberWebsocket-dev/tests/browser/booking-group-guidance.spec.cjs
       quietTimer = window.setTimeout(finishTouchIntent, 140);
     }
+    const focusedSelect = el => el?.closest?.('select') === document.activeElement;
     const isEditable = el => el?.closest?.('input, select, textarea, [contenteditable]:not([contenteditable="false"])');
     const obstructed = el => {
       const dialog = el?.closest?.('dialog, [role="dialog"]');
@@ -75,6 +80,7 @@
     };
     function track(event, type, delta) {
       if (!isActive() || !event.isTrusted || event.defaultPrevented || document.hidden || obstructed(event.target)
+          || focusedSelect(event.target)
           || (type === 'key' && (isEditable(event.target) || event.target?.closest?.('summary, button, a')))) return;
       if (!scroller.clientHeight || !scroller.getClientRects().length || panel?.classList.contains('hidden')) return;
       const now = performance.now();
@@ -88,11 +94,15 @@
       // scroll offset to reconstruct which bounds crossed the viewport.
       const scrollTop = Math.min(observedScrollTop,currentScrollTop);
       const travelled = currentScrollTop - scrollTop;
-      pending = {gesture, visible, scrollTop, time:now,
+      const atEnd = currentScrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+      pending = {gesture, visible, scrollTop, time:now, atEnd,
         fields:missingFields().filter(({element}) => element.getClientRects().length).map(item => {
           const bounds = item.element.getBoundingClientRect();
           return {...item,bottom:bounds.bottom+travelled,top:bounds.top+travelled,position:bounds.bottom+currentScrollTop};
-        }).filter(item => item.bottom > visible.top+1 && item.top < visible.bottom)};
+        }).filter(item => item.top < visible.bottom)};
+      // A later click or layout change can leave an unfinished field above
+      // the viewport. At the scroll limit a new gesture may emit no scroll.
+      if (atEnd && pending.fields.some(item => item.bottom <= visible.top+1)) queueCheck();
     }
     scroller.addEventListener('wheel', event => {
       if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
@@ -122,6 +132,7 @@
       if (heldTouchTop === null) finishTouchIntent();
     },{passive:true});
     scroller.addEventListener('keydown', event => {
+      if (isEditable(event.target)) { cancelForControl(event); return; }
       if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
       if (!event.repeat) gesture = null;
       if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowDown','PageDown','End',' '].includes(event.key))
@@ -139,6 +150,9 @@
         return;
       }
       queueTouchExpiry();
+      queueCheck();
+    }, {passive:true});
+    function queueCheck() {
       if (!pending || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -150,7 +164,8 @@
             next.width!==sample.visible.width || next.height!==sample.visible.height || next.scale!==sample.visible.scale) {
           cancelIntent(); return;
         }
-        if (position <= sample.scrollTop + 1) return;
+        if (position <= sample.scrollTop + 1 &&
+            !(sample.atEnd && Math.abs(position - sample.scrollTop) <= 1)) return;
         const current = new Set(missingFields().map(({element})=>element));
         const missed = sample.fields.find(({element,position:oldPosition}) => {
           if (!current.has(element) || !element.isConnected || !element.getClientRects().length) return false;
@@ -158,16 +173,26 @@
           return bottom <= next.top+1 && Math.abs(oldPosition-bottom-position) <= tolerance;
         });
         if (!missed) return;
-        sample.gesture.used = true;
+        invalidate();
+        // Clamp only a touch fling. A wheel or key may start another attempt
+        // before its burst ends, and it must still stop at the same field.
+        if (sample.gesture.type === 'touch') sample.gesture.used = true;
         const correctedTop = returnToField(missed);
         if (sample.gesture.type === 'touch' && correctedTop !== null) {
           heldTouchTop = correctedTop;
           queueTouchExpiry();
         }
       });
-    }, {passive:true});
+    }
     const cancelIntent=()=>{invalidate();releaseTouchIntent();};
-    for (const event of ['focusin','pointerdown','click','change','input']) scroller.addEventListener(event,cancelIntent,true);
+    function cancelForControl(event) {
+      cancelIntent();
+      // Opening/operating the native technician picker is not an attempt to
+      // go on to services. Remove any earlier service prompt at that point.
+      if (event.isTrusted && event.target?.closest?.('.participant-technician-field select') &&
+          noticeField?.matches('.service-picker-fieldset')) clearNotice();
+    }
+    for (const event of ['focusin','pointerdown','click','change','input']) scroller.addEventListener(event,cancelForControl,true);
     function cancelLayoutIntent() {
       if (isActive()) cancelIntent();
       else clearNotice();
