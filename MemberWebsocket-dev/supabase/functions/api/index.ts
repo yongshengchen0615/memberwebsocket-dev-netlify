@@ -1,3 +1,4 @@
+import { PlatformError } from '../_shared/platform-policy.mjs';
 import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
 import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter } from '../_shared/business-runtime.ts';
 import { syncRevision } from '../_shared/sync-revision.mjs';
@@ -652,13 +653,15 @@ async function authorizeAdmin(supabase: SupabaseClient, identity: { lineUserId: 
   });
 }
 
-async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, query = "", memberKind = "real", sharedSettings?: Promise<any[]>): Promise<{ members: any[]; memberPage: Json }> {
+async function membersPage(supabase: SupabaseClient, page = 1, pageSize = 100, query = "", memberKind = "real", sharedSettings?: Promise<any[]>, nativeReadonly = false): Promise<{ members: any[]; memberPage: Json }> {
   const safePageSize = Math.max(1,Math.min(100,Math.floor(Number(pageSize) || 100)));
   const safePage = Math.max(1,Math.floor(Number(page) || 1));
   const normalizedQuery = asText(query,100).toLowerCase();
   const isTestAccount = asText(memberKind,10).toLowerCase() === "test";
   if (isTestAccount) throw new ApiError(410,"TEST_MEMBERS_RETIRED","測試會員功能已移除。");
-  let q = supabase.from("members").select("*",{ count:"exact" }).eq("is_test_account",isTestAccount);
+  let q = supabase.from("members").select(nativeReadonly
+    ? "id,line_user_id,display_name,line_picture_url,member_code,status,membership_status,birthday,phone,surname,salutation,is_test_account,joined_at,created_at,updated_at"
+    : "*",{ count:"exact" }).eq("is_test_account",isTestAccount);
   if (normalizedQuery) q = q.or(`display_name.ilike.%${normalizedQuery.replaceAll(",","")}%,member_code.ilike.%${normalizedQuery.replaceAll(",","")}%`);
   const start = (safePage - 1) * safePageSize;
   const [{ data, count, error },settings] = await Promise.all([
@@ -765,23 +768,26 @@ async function memberPresenceForLineUserIds(supabase: SupabaseClient, lineUserId
 }
 
 
-async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string): Promise<Json> {
-  const memberResult = await supabase.from("members")
+async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, nativeFeatures?: Record<string,boolean>): Promise<Json> {
+  const lookup = supabase.from("members")
     .select("id,line_user_id,display_name,member_code,is_test_account")
-    .eq("line_user_id",lineUserId)
-    .maybeSingle();
+    .eq("line_user_id",lineUserId);
+  if(nativeFeatures) lookup.eq("is_test_account",false);
+  const memberResult=await lookup.maybeSingle();
   if (memberResult.error) throw mapDatabaseError(memberResult.error);
   if (!memberResult.data) throw new ApiError(404,"MEMBER_NOT_FOUND","找不到指定會員。");
   const member = memberResult.data;
 
+  const off=(feature:string)=>nativeFeatures && nativeFeatures[feature]!==true;
+  const empty=()=>Promise.resolve({data:[],error:null});
   const [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
-    supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
-    supabase.from("booking_completion_settlements").select("booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("points") ? empty() : supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("points") ? empty() : supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("events") ? empty() : supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("booking") ? empty() : supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
+    off("booking") ? empty() : supabase.from("booking_completion_settlements").select("booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     supabase.from("audit_logs").select("id,audit_id,action,detail,created_at").eq("target_type","member").eq("target_id",member.line_user_id).in("action",[...PRESENCE_ACTIONS]).order("created_at",{ ascending:false }),
-    supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
+    nativeFeatures ? empty() : supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
   ]);
   for (const result of [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes]) {
     if (result.error) throw mapDatabaseError(result.error);
@@ -806,7 +812,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
     pointCardIds.length
       ? supabase.from("point_cards").select("id,card_id,title").in("id",pointCardIds)
       : Promise.resolve({ data:[],error:null }),
-    eventTicketIds.length
+    eventTicketIds.length && !off("calendar")
       ? supabase.from("calendar_items").select("calendar_item_id,title,item_type,starts_on,ends_on,status,source_event_ticket_id,created_at,updated_at").in("source_event_ticket_id",eventTicketIds).order("starts_on",{ ascending:false })
       : Promise.resolve({ data:[],error:null }),
     serviceIds.length
@@ -951,7 +957,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string):
       event:info?.event || "",
       surface:info?.surface || asText(detail.surface,20),
       reason:asText(detail.reason,30),
-      sessionId:asText(detail.sessionId,80),
+      ...(nativeFeatures?{}:{sessionId:asText(detail.sessionId,80)}),
       occurredAt:row.created_at,
     };
   });
@@ -3260,4 +3266,19 @@ async function handleRequest(request: Request): Promise<Response> {
   }
 }
 
-export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }) };
+// Called only by the platform workbench's authorized same-tenant reader.
+async function readNativeAdminMemberWorkspace(supabase:SupabaseClient,action:string,body:Json,features:Record<string,boolean>) {
+  try {
+    if(action==='admin.members.list')
+      return await membersPage(supabase,Number(body.memberPage??1),Number(body.memberPageSize??100),
+        asText(body.memberQuery,100),'real',undefined,true);
+    if(action==='admin.member-records.list')
+      return await adminMemberRecords(supabase,requireText(body.lineUserId,'會員識別',120),features);
+    throw new ApiError(403,'WORKBENCH_ACTION_UNAVAILABLE','工作台未開放此操作。');
+  }catch(error){
+    if(error instanceof ApiError)throw new PlatformError(error.status,error.code,error.message);
+    throw error;
+  }
+}
+
+export default { fetch: businessHandler('api', handleRequest, { maxRequestBytes: MAX_REQUEST_BYTES, allowedOrigins }), readNativeAdminMemberWorkspace };

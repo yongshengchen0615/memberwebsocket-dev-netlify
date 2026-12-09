@@ -194,6 +194,7 @@
  }
  function apply(data){
   const native=data.authorization==='platform-root';
+  const firstNativeMembershipView=native&&latest?.authorization!=='platform-root';
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
     +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'');
   const changed=signature!==grantSignature;grantSignature=signature;
@@ -242,22 +243,37 @@
   const hasGrants=memberLineScope===data.business?.slug&&memberLineAllowed;
   if(lineTab){lineTab.hidden=!hasGrants;lineTab.disabled=!hasGrants;lineTab.dataset.businessAllowed=String(hasGrants);}
   if(!hasGrants && linePanel){linePanel.hidden=true;linePanel.classList.add('hidden');}
+  const memberRecordsEnabled=data.features?.membership===true;
   const usage=document.getElementById('memberUsageTab');
-  if(usage){usage.hidden=native||!data.features.membership;usage.disabled=usage.hidden;usage.dataset.businessAllowed=String(!usage.hidden);}
+  if(usage){usage.hidden=!memberRecordsEnabled;usage.disabled=usage.hidden;usage.dataset.businessAllowed=String(!usage.hidden);}
+  const directory=document.getElementById('memberDirectoryTab');
+  if(native&&directory){directory.hidden=!memberRecordsEnabled;directory.disabled=directory.hidden;directory.dataset.businessAllowed=String(!directory.hidden);}
   if(native){
-   const directory=document.getElementById('memberDirectoryTab');
-   if(directory){directory.hidden=true;directory.disabled=true;directory.dataset.businessAllowed='false';}
-   if(document.querySelector('#memberDirectoryTab[aria-selected="true"],#memberUsageTab[aria-selected="true"]'))
+   const subtitle=document.querySelector('#memberDirectoryTab small');
+   if(subtitle)subtitle.textContent='查詢會員名冊與會員 360';
+   if((firstNativeMembershipView||!memberRecordsEnabled)&&
+      document.querySelector('#memberDirectoryTab[aria-selected="true"],#memberUsageTab[aria-selected="true"]'))
     window.MemberWorkspaceTabs?.select('tiers');
   }
   if(!document.getElementById('businessWorkspaceStatus')){
    const status=document.createElement('section');status.id='businessWorkspaceStatus';status.className='form-message success';status.setAttribute('role','status');
-   const text=document.createElement('span');text.textContent=(data.business?.name||'商家')+
-    (native?'｜以總管理員身分編輯商家設定。 ':'｜審核已通過，已核准功能可立即使用。 ');
+   const text=document.createElement('span');
+   if(native){
+    status.dataset.nativeWorkbenchContext='true';
+    status.setAttribute('role','region');status.setAttribute('aria-label','目前商家工作台');
+    text.className='native-workbench-context';
+    const role=document.createElement('small');role.className='native-workbench-role';role.textContent='總管理員 · 管理商家';
+    const name=document.createElement('strong');name.dataset.nativeWorkbenchMerchant='true';
+    const mode=document.createElement('span');mode.className='native-workbench-mode';
+    mode.textContent='只管理目前商家。未開通功能可先設定，不會對客人開放。';
+    text.append(role,name,mode);
+   }else text.textContent=(data.business?.name||'商家')+'｜審核已通過，已核准功能可立即使用。 ';
    const back=document.createElement('a');back.href=native?'/platform/':'/admin/';back.dataset.businessSwitch='true';back.textContent=native?'返回總管理端':'返回我的商家';back.className='button button-outline';
    status.append(text,back);document.querySelector('#adminView')?.prepend(status);
   }
   const status=document.getElementById('businessWorkspaceStatus');
+  const currentMerchant=status?.querySelector('[data-native-workbench-merchant]');
+  if(currentMerchant) currentMerchant.textContent=data.business?.name||'商家';
   syncSharedTerms(status,data);
   if(nativeGrantPresets(data)){
    const preset=document.getElementById('manageGrantMessagesButton');

@@ -131,6 +131,7 @@
       window.location.assign('/platform/');
     });
     window.addEventListener('native-admin:access-ended', (event) => {
+      clearNativeMemberReads();
       state.idToken = '';
       window.MemberAdminSession?.clear();
       delete document.documentElement.dataset.memberAdminReady;
@@ -256,6 +257,10 @@
     window.addEventListener('member-workspace-selected', (event) => {
       if (event.detail?.workspace === 'usage' && state.idToken && !state.memberUsage.loaded) {
         void loadMemberUsageRoster().catch(() => {});
+      }
+      if (event.detail?.workspace === 'directory' && window.NativeAdminWorkbench && state.idToken &&
+          window.BusinessWorkspace?.allows('membership')===true && !state.nativeMemberRosterLoaded) {
+        void loadMembersPage(1,state.memberPage.query).catch(error=>setSyncStatus(error?.message||'無法讀取會員名冊。',true));
       }
     });
     els.memberUsageSearch.addEventListener('input', () => {
@@ -660,7 +665,7 @@
   }
 
   async function refreshMemberPresence() {
-    if (!state.config || !state.idToken || !state.members.length) return;
+    if (window.NativeAdminWorkbench || !state.config || !state.idToken || !state.members.length) return;
     if (memberPresencePollPending) {
       memberPresencePollQueued = true;
       return;
@@ -777,7 +782,8 @@
     if(result.entitlements && Array.isArray(result.entitlements.membershipTiers)) state.entitlements=result.entitlements;
     syncMerchantTierFeature();
     applyAdminEntitlementControls();
-    if (state.memberKind === 'real') {
+    if(result.authorization==='platform-root' && result.features?.membership!==true) clearNativeMemberReads();
+    if (state.memberKind === 'real' && (result.authorization!=='platform-root'||!state.nativeMemberRosterLoaded)) {
       state.members = mergeNewerPresenceObservations(result.members, requestStartedAt);
       memberPresencePageVersion++;
       if (memberPresencePollPending) memberPresencePollQueued = true;
@@ -959,7 +965,7 @@
       }
       const serviceTimeCell = document.createElement('td'); serviceTimeCell.textContent = formatServiceMinutes(member.serviceMinutesTotal);
       const dateCell = document.createElement('td'); dateCell.textContent = window.MemberSystem.formatDate(member.joinedAt);
-      const actionsCell = document.createElement('td'); actionsCell.className = 'align-right'; const actions = document.createElement('div'); actions.className = 'row-actions'; actions.append(actionButton('強制下線', 'force-logout', member.lineUserId), actionButton('會員 360', 'view-records', member.lineUserId)); actionsCell.append(actions);
+      const actionsCell = document.createElement('td'); actionsCell.className = 'align-right'; const actions = document.createElement('div'); actions.className = 'row-actions'; if(!window.NativeAdminWorkbench) actions.append(actionButton('強制下線', 'force-logout', member.lineUserId)); actions.append(actionButton('會員 360', 'view-records', member.lineUserId)); actionsCell.append(actions);
       row.append(memberCell, tierCell, statusCell, presenceCell, serviceTimeCell, dateCell, actionsCell); return row;
     }));
     els.memberEmptyState.classList.toggle('hidden', members.length !== 0);
@@ -1084,6 +1090,7 @@
     }, 250);
   }
   async function loadMembersPage(page, query) {
+    if(window.NativeAdminWorkbench && (!state.idToken||window.BusinessWorkspace?.allows('membership')!==true))return;
     const requestVersion = ++state.memberRequestVersion;
     const requestStartedAt = Date.now();
     els.memberPrevPageButton.disabled = true;
@@ -1094,6 +1101,7 @@
       state.members = mergeNewerPresenceObservations(Array.isArray(result.members) ? result.members : [], requestStartedAt);
       memberPresencePageVersion++;
       applyMemberPage(result.memberPage, state.memberPage);
+      if(window.NativeAdminWorkbench) state.nativeMemberRosterLoaded=true;
       renderMembers();
       void refreshMemberPresence().catch(() => {});
     } catch (error) {
@@ -1239,6 +1247,7 @@
   }
 
   async function openMemberRecordsModal(member, showModal = true) {
+    if(window.NativeAdminWorkbench && (!state.idToken||window.BusinessWorkspace?.allows('membership')!==true))return;
     const requestVersion = ++state.memberRecords.requestVersion;
     state.memberRecords.lineUserId = String(member.lineUserId || '');
     state.memberRecords.filter = 'all';
@@ -1301,6 +1310,22 @@
     }
   }
 
+  function clearNativeMemberReads() {
+    if(!window.NativeAdminWorkbench)return;
+    state.nativeMemberRosterLoaded=false;
+    state.memberRequestVersion++;
+    state.members=[];
+    state.memberUsage.requestVersion++;
+    state.memberUsage.members=[];
+    state.memberUsage.loaded=false;
+    els.memberUsageSelect.replaceChildren(new Option('請選擇會員',''));
+    els.memberTableBody.replaceChildren();
+    els.memberRecordsIdentity.textContent='';
+    els.memberRecordsOverview.replaceChildren();
+    closeMemberRecordsModal();
+    clearMemberUsageHistory();
+  }
+
   function clearMemberUsageHistory() {
     state.memberRecords.requestVersion++;
     state.memberRecords.lineUserId = '';
@@ -1320,7 +1345,7 @@
   }
 
   async function loadMemberUsageRoster() {
-    if (!state.idToken) return;
+    if (!state.idToken || (window.NativeAdminWorkbench&&window.BusinessWorkspace?.allows('membership')!==true)) return;
     const usage = state.memberUsage;
     const requestVersion = ++usage.requestVersion;
     usage.loaded = false;
@@ -1535,6 +1560,10 @@
       item.append(small, strong); metricGrid.append(item);
     });
 
+    if(window.NativeAdminWorkbench){
+      els.memberRecordsOverview.replaceChildren(hero,metricGrid);
+      return;
+    }
     const actions = document.createElement('div');
     actions.className = 'member-records-overview-actions';
 

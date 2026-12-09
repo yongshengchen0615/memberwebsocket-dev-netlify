@@ -1919,6 +1919,8 @@ test('native admin mounts the original workbench and saves terms with no merchan
  const calls=[];let term,pointCard,revoked=false,membership=true,benefitModules=true;
  const demoTicket={ticketTemplateId:'TEMPLATE-DEMO',title:'原生兌換優惠券',ticketType:'coupon',status:'active'};
  const shop='original-admin-fixture';
+ const nativeMember={lineUserId:'U'+'9'.repeat(32),displayName:'名冊測試會員',memberCode:'MEM-FIXTURE-READ',
+   status:'active',joinedAt:'2026-12-01T00:00:00Z',tier:'銅級會員',serviceMinutesTotal:30};
  await page.setViewportSize({width:390,height:860});
  let eventTicket=null,calendarItem=null,fixedTicket=null,calendarModule=true;
  let tierRows=['general','silver','gold','platinum'].map((tierKey,index)=>({tierKey,styleKey:'mint',requiredServiceMinutes:index*60,
@@ -1955,6 +1957,11 @@ test('native admin mounts the original workbench and saves terms with no merchan
    features:{membership,points:benefitModules,events:benefitModules,calendar:benefitModules&&calendarModule},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
    memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:tierRows,cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
   });
+  if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage:{page:1,pageSize:100,total:1,totalPages:1}});
+  if(b.action==='admin.member-records.list'){
+   expect(b.lineUserId).toBe(nativeMember.lineUserId);
+   return ok({member:nativeMember,records:{pointCards:[{recordId:'point-fixture',recordType:'point_entry',title:'既有集點紀錄',occurredAt:'2026-12-01T00:00:00Z'}]},counts:{pointCards:1}});
+  }
   if(b.action==='admin.member-tiers.save'){
    expect(b.draftOnly).toBe(true);
    expect(b.tierSettings[0]).toMatchObject({styleKey:'rose',expectedUpdatedAt:tierRows[0].updatedAt});
@@ -2014,7 +2021,18 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
  await expect(page.getByRole('heading',{name:'管理工作台',exact:true})).toBeVisible();
  await expect(page.locator('#roleLabel')).toHaveText('總管理員');
- await expect(page.locator('#memberDirectoryTab')).toBeHidden();
+ await expect(page.locator('#memberDirectoryTab')).toBeVisible();
+ await expect(page.locator('#memberUsageTab')).toBeVisible();
+ expect(calls.filter(call=>call.action==='admin.members.list')).toHaveLength(0);
+ await page.locator('#memberDirectoryTab').click();
+ await expect(page.locator('#memberTableBody')).toContainText('名冊測試會員');
+ await expect(page.getByRole('button',{name:'強制下線'})).toHaveCount(0);
+ await page.locator('#memberUsageTab').click();
+ await page.locator('#memberUsageSelect').selectOption(nativeMember.lineUserId);
+ await expect(page.locator('#memberUsagePanel')).toContainText('既有集點紀錄');
+ await expect(page.getByRole('button',{name:'移除會員全部資料'})).toHaveCount(0);
+
+ await page.locator('#memberTierSettingsTab').click();
  await expect(page.locator('#memberTierSettingsPanel')).toBeVisible();
  await page.locator('#memberTermsTab').click();
  await page.locator('#termsVersion').fill('test-v1');
@@ -4667,9 +4685,23 @@ test('platform merchant card and both original settings pages use separate nativ
  await technicianLine.getByRole('button',{name:'驗證並預存技師 LINE 設定'}).click();
  await expect(technicianLine.getByRole('status').first()).toContainText('已預存');
  await expect(technicianLine.locator('input[name=channelAccessToken]')).toHaveValue('');
+ await page.setViewportSize({width:320,height:780});
+ const scope=page.locator('#businessWorkspaceStatus .native-workbench-context');
+ await expect(scope).toContainText(org.name);
+ await expect(scope).toContainText('總管理員 · 管理商家');
+ await expect(page.locator('#businessWorkspaceStatus').getByRole('link',{name:'返回總管理端'})).toBeVisible();
+ expect(await scope.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
  await page.locator('#businessWorkspaceStatus').getByRole('link',{name:'櫃檯設定',exact:true}).click();
  await expect(page).toHaveURL(new RegExp('/admin/frontdesk-settings/\\?business='+business+'&platformWorkbench=1$'));
  await expect(page.getByLabel('櫃檯頁面抬頭')).toHaveValue('原櫃檯設定');
+ const deskScope=page.locator('#frontdeskNativeContext');
+ await expect(deskScope).toBeVisible();
+ await expect(deskScope).toContainText(org.name);
+ await expect(deskScope).toContainText('總管理員 · 櫃檯設定');
+ await expect(deskScope).toContainText('未開通');
+ expect(await deskScope.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+ await expect(page.locator('#frontdeskManageBusiness')).toHaveAttribute('href','/platform/?openWorkbench=admin&merchant='+business);
+
  await expect(page.getByRole('heading',{name:'櫃檯作業模式'})).toBeHidden();
  await page.getByRole('checkbox',{name:'使用共用入口與通知'}).check();
  await page.getByLabel('櫃檯商家顯示名稱').fill('預存共用名稱');

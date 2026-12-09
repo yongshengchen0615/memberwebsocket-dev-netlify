@@ -1,0 +1,85 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+test('native membership reads use the bound admin workbench, not caller scope or ordinary login',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const {payloadHash}=await import('../supabase/functions/_shared/platform-crypto.mjs');
+ const origin='https://fixture.test',business='same-merchant',tenantId='01234567-89ab-4def-8123-123456789abc',key='a'.repeat(64),member='U'+'2'.repeat(32);
+ const body={business,surface:'admin',workbenchSession:key};
+ let membership=true,revoked=false,afterRead=null;
+ const reads=[];
+ const handler=createPlatformHandler({
+  allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('native workbench cannot impersonate merchant login'),
+  db:{async rpc(name,args){
+   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+   if(name==='platform_root_merchant_workbench_session'){
+    assert.equal(args.p_surface,'admin');
+    assert.equal(args.p_session_hash,await payloadHash(['workbench-session',origin,key]));
+    if(revoked)return {error:{message:'PLATFORM_ADMIN_REQUIRED'}};
+    if(args.p_slug!==business)return {error:{message:'WORKBENCH_SESSION_INVALID'}};
+    return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{membership,booking:false}}};
+   }
+   assert.fail('unexpected RPC '+name);
+  }},
+  readNativeMemberWorkspace:async (tenant,action,input)=>{
+   reads.push([tenant.tenantId,action,input]);afterRead?.();
+   if(action==='admin.members.list')return {members:[],memberPage:{page:1}};
+   return {member:{lineUserId:member},records:{bookings:[{title:'disabled module'}],presence:[]},counts:{bookings:1}};
+  }
+ });
+ const send=payload=>handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',
+  {method:'POST',headers:{Origin:origin},body:JSON.stringify({...body,...payload})}));
+ const list=await send({action:'admin.members.list',memberPage:1,memberPageSize:20,memberQuery:'測試',memberKind:'real'});
+ assert.equal(list.status,200);
+ const usage=await send({action:'admin.member-records.list',lineUserId:member});
+ assert.equal(usage.status,200);
+ assert.deepEqual((await usage.json()).data.records.bookings,[]);
+ assert.deepEqual(reads,[[tenantId,'admin.members.list',{memberPage:1,memberPageSize:20,memberQuery:'測試',memberKind:'real'}],[tenantId,'admin.member-records.list',{lineUserId:member}]]);
+ assert.equal((await send({action:'admin.member-records.list',lineUserId:member,runtimeSchema:'public'})).status,400);
+ assert.equal((await send({action:'admin.member-records.list',lineUserId:member,business:'other-merchant'})).status,401);
+ assert.equal((await send({action:'admin.member-records.list',lineUserId:member,surface:'frontdesk'})).status,403);
+ assert.equal((await send({action:'admin.member.remove',lineUserId:member})).status,403);
+ membership=false;
+ assert.equal((await send({action:'admin.members.list',memberPage:1,memberPageSize:20})).status,403);
+ assert.equal(reads.length,2);
+ membership=true;
+ afterRead=()=>{revoked=true;};
+ const denied=await send({action:'admin.member-records.list',lineUserId:member});
+ assert.equal(denied.status,403);
+ assert.ok(!(await denied.text()).includes('disabled module'));
+});
+
+test('native member read uses the actual records projection without fetching closed modules or a test account', async()=>{
+ const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm'), {stripTypeScriptTypes}=require('node:module');
+ const {PlatformError}=await import('../supabase/functions/_shared/platform-policy.mjs');
+ const src=fs.readFileSync(path.join(__dirname,'../supabase/functions/api/index.ts'),'utf8').replace(/^import .*\n/gm,'')
+   .replace('export default { fetch:','globalThis.memberApi = { fetch:');
+ const context=vm.createContext({businessHandler:(_name,fn)=>fn,PlatformError,Date,Intl,Map,Set,Promise,console});
+ vm.runInContext(stripTypeScriptTypes(src),context);
+ const member={id:'synthetic-member',line_user_id:'U'+'8'.repeat(32),member_code:'SYNTHETIC',display_name:'Fixture Member'};
+ const queries=[];
+ let testAccount=false;
+ const scopedDb={from(table){
+  queries.push({table,filters:[]});
+  const log=queries.at(-1);
+  const q={
+   select(){return q;},eq(key,value){log.filters.push([key,value]);return q;},in(){return q;},
+   order(){return q;},
+   maybeSingle(){return Promise.resolve({data:testAccount && log.filters.some(([k,v])=>k==='is_test_account'&&v===false)?null:member,error:null});},
+   then(resolve,reject){
+    const data=table==='audit_logs'?[{id:'record-fixture',action:'user.member.presence.online',detail:{surface:'member',sessionId:'not-for-native-display'},created_at:'2026-12-01T00:00:00Z'}]:[];
+    return Promise.resolve({data,error:null}).then(resolve,reject);
+   },
+  };
+  return q;
+ }};
+ const read=context.memberApi.readNativeAdminMemberWorkspace;
+ const result=await read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true});
+ assert.deepEqual(queries.map(x=>x.table),['members','audit_logs']);
+ assert.deepEqual(queries[0].filters,[['line_user_id',member.line_user_id],['is_test_account',false]]);
+ assert.equal(result.counts.presence,1);
+ assert.equal(Object.hasOwn(result.records.presence[0],'sessionId'),false);
+ assert.equal(JSON.stringify(result).includes('not-for-native-display'),false);
+ testAccount=true;
+ await assert.rejects(read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true}),
+  e=>e.status===404&&e.code==='MEMBER_NOT_FOUND');
+});

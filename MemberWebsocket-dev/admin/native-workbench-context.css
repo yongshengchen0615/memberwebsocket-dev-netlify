@@ -1,0 +1,64 @@
+/* Only the verified native root workspace decorates these context cards. */
+.native-workbench-context {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  display: grid;
+  gap: .3rem;
+  overflow-wrap: anywhere;
+  color: var(--theme-text);
+  line-height: 1.45;
+}
+.native-workbench-context[hidden] { display: none; }
+.native-workbench-context .native-workbench-role {
+  color: var(--theme-text-muted);
+  font-size: .9rem;
+  font-weight: 650;
+}
+.native-workbench-context strong {
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+.native-workbench-context .native-workbench-mode {
+  color: var(--theme-text-muted);
+  font-size: .875rem;
+}
+#adminView > #businessWorkspaceStatus[data-native-workbench-context] {
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 14px;
+  background: var(--theme-surface-raised);
+  color: var(--theme-text);
+}
+#adminView > #businessWorkspaceStatus[data-native-workbench-context] > .native-workbench-context {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+#adminView > #businessWorkspaceStatus[data-native-workbench-context] > a,
+html[data-frontdesk-page] .frontdesk-page-links[data-native-workbench-navigation] a {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#adminView > #businessWorkspaceStatus[data-native-workbench-context] > a:focus-visible {
+  outline: 3px solid var(--theme-focus-ring, #b64f39);
+  outline-offset: 3px;
+}
+html[data-frontdesk-page] #frontdeskNativeContext {
+  margin-block-start: 1rem;
+  box-sizing: border-box;
+  padding: .9rem 1rem;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 14px;
+  background: var(--theme-surface-raised);
+}
+@media (max-width: 480px) {
+  #adminView > #businessWorkspaceStatus[data-native-workbench-context] > :is(a,button) {
+    inline-size: 100%;
+  }
+  html[data-frontdesk-page] .frontdesk-page-links[data-native-workbench-navigation] {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+  }
+}
