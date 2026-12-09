@@ -66,15 +66,30 @@ test('clipboard copy shows labeled date, start time and contact without end time
     '日期：2026-10-30',
     '時間：11:30',
     '預約人：Chen先生',
-    '電話：+886912345678',
-    '預約人性別：未填',
+    '電話：0912345678',
     '預約人數：1 位',
+    '',
     '第一位預約',
     '性別：未填',
     '預約項目：a11',
     '預約技師：10技師',
   ].join('\n'));
   assert.match(context.BookingCopyText.format(booking), /^營業日 2026-10-30｜11:30–12:40/);
+});
+
+test('multi-person clipboard has exact separators and technician projections omit phone', () => {
+  const vm = require('node:vm'), context = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'booking-copy-text.js'), 'utf8'), context);
+  const booking = {
+    bookingDate:'2026-12-14',startTime:'10:25',name:'林小姐',phone:'+886 900 000 001',partySize:2,
+    participants:[
+      {gender:'female',items:[{serviceTitle:'足部30分'}],technicianName:'05'},
+      {gender:'male',items:[{serviceTitle:'肩頸45分'}],technicianName:'06'},
+    ],
+  };
+  const expected = '日期：2026-12-14\n時間：10:25\n預約人：林小姐\n電話：0900000001\n預約人數：2 位\n\n第一位預約\n性別：女\n預約項目：足部30分\n預約技師：05\n\n第二位預約\n性別：男\n預約項目：肩頸45分\n預約技師：06';
+  assert.equal(context.BookingCopyText.formatClipboard(booking), expected);
+  assert.equal(context.BookingCopyText.formatClipboard(booking, {includePhone:false}), expected.replace('電話：0900000001\n',''));
 });
 
 test('clipboard and LINE formats keep optional notes attached to the correct participant', () => {

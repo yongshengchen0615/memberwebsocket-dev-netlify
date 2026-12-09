@@ -541,20 +541,27 @@
         throw asError('當日預約資料不完整，請重試。');
       const name = agendaLine(row.bookingName) || '會員';
       const details = [];
-      const clipboard = [];
-      for (const a of row.assignments) {
+      const participants = [];
+      for (const [index,a] of row.assignments.entries()) {
         if (!a || !time(a.startAt) || !time(a.endAt) || !Array.isArray(a.items) || a.items.some(x=>typeof x!=='string'))
           throw asError('當日預約資料不完整，請重試。');
         const items = a.items.map(agendaLine).filter(Boolean).join('、');
         details.push(displayBookingTime(a.startAt)+' 至 '+displayBookingTime(a.endAt)+(items?'｜'+items:''));
-        const date = a.startAt.slice(0,10);
-        const endDate = a.endAt.slice(0,10);
-        clipboard.push([
-          '日期：'+date, '時間：'+a.startAt.slice(11,16), '預約人：'+name,
-          '狀態：'+dayLabels[row.status], '預約項目：'+(items || '未記錄'),
-          ...(endDate !== date ? ['結束時間：'+endDate+' '+a.endAt.slice(11,16)] : []),
-        ].join('\n'));
+        participants.push({
+          position:Number.isSafeInteger(a.position) && a.position > 0 ? a.position : index + 1,
+          gender:a.gender,
+          items:a.items.map(agendaLine).filter(Boolean).map(serviceTitle => ({serviceTitle})),
+          missingItemsLabel:'未記錄',
+          technicianName:typeof a.technicianName === 'string' && agendaLine(a.technicianName) || '未記錄',
+        });
       }
+      participants.sort((a,b) => a.position - b.position);
+      const starts = row.assignments.reduce((start,a) => a.startAt < start ? a.startAt : start,row.assignments[0].startAt);
+      const partySize = Number.isSafeInteger(row.partySize) && row.partySize >= participants.length
+        ? row.partySize : participants.length;
+      const clipboard = globalThis.BookingCopyText.formatClipboard({
+        bookingDate:starts.slice(0,10),startTime:starts.slice(11,16),name,partySize,participants,
+      },{includePhone:false});
       return {heading:'【'+dayLabels[row.status]+'】'+name,details,clipboard};
     });
   }
@@ -587,7 +594,7 @@
       dayList.replaceChildren(list);
       dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
       if (rows.length) {
-        dayText = rows.flatMap(row=>row.clipboard).join('\n\n');
+        dayText = rows.map(row=>row.clipboard).join('\n\n');
         dayCopy.hidden = false;
       }
     } catch (error) {

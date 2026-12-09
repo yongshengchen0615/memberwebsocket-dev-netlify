@@ -171,6 +171,7 @@
       const parsed = JSON.parse(String(card.dataset.bookingCopyGroup || ''));
       if (!parsed || !Array.isArray(parsed.participants) || !parsed.participants.length) return null;
       const participants = parsed.participants.map((participant) => ({
+        position: participant?.position,
         gender: participant?.gender,
         memberNote: String(participant?.memberNote || ''),
         technicianName: String(participant?.technicianName || '現場安排'),

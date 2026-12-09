@@ -240,7 +240,7 @@ test('resolved member gender fills only the first missing field and is copied wi
   await page.getByText('複製預約內容').click();
   await expect(page.getByText('已複製')).toBeVisible();
   const copy = await page.evaluate(() => window.copiedText);
-  expect(copy).toContain('預約人性別：女');
+  expect(copy).not.toContain('預約人性別：');
   expect(copy).toContain('第一位預約\n性別：女\n預約項目：腳底 × 2');
   expect(copy).toContain('第二位預約\n性別：男');
   expect(copy).toContain('第三位預約\n性別：未填');
@@ -277,7 +277,8 @@ test('cancellation review copies recorded gender without inferring it from the d
   await page.getByText('複製預約內容').click();
   await expect(page.getByText('已複製')).toBeVisible();
   const copy = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copy).toContain('預約人：王先生\n電話：0912345678\n預約人性別：未填');
+  expect(copy).toContain('預約人：王先生\n電話：0912345678\n預約人數：');
+  expect(copy).not.toContain('預約人性別：');
   expect(copy).toContain('第一位預約\n性別：男\n預約項目：指壓');
   expect(copy).toContain('第二位預約\n性別：未填\n預約項目：腳底');
 });

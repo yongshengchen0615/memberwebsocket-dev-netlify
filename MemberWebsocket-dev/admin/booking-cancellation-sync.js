@@ -406,7 +406,8 @@
     article.dataset.bookingCopyContactName = bookingContactName(row);
     article.dataset.bookingCopyContactSalutation = globalThis.BookingCopyText?.bookingPersonSalutation?.(row) || '';
     article.dataset.bookingCopyFirstParticipantGender = String(row.firstParticipantGender || '');
-    article.dataset.bookingCopyPhone = String(row.contactPhone || '—');
+    article.dataset.bookingFrontdeskReplacement = String(row.frontdeskReplacement === true);
+    article.dataset.bookingCopyPhone = row.frontdeskReplacement === true ? '' : String(row.contactPhone || '—');
     article.dataset.bookingCopyGroup = JSON.stringify({ partySize: row.partySize || row.participants?.length || 1, participants: row.participants?.length ? row.participants : Number(row.partySize || 1) === 1 ? [{ position: 1, technicianName: row.technicianName || '現場安排', items: row.items || [] }] : [] });
     article.dataset.bookingCopyItems = JSON.stringify(row.items || []);
 
@@ -582,28 +583,16 @@
   }
 
   function buildBookingCopyText(booking) {
-    const lines = [
-      bookingDateTime(booking),
-      bookingContactName(booking),
-      `電話：${String(booking.contactPhone || '—')}`,
-      `預約人性別：${globalThis.BookingCopyText?.contactGenderLabel(globalThis.BookingCopyText?.bookingPersonSalutation?.(booking)) || '未填'}`,
-    ];
-    const participants = Array.isArray(booking.participants) ? booking.participants : [];
-    participants.forEach((participant, index) => {
-      lines.push(`${participantLabel(Number(participant.position || index + 1) - 1)}｜性別：${globalThis.BookingCopyText?.genderLabel(globalThis.BookingCopyText?.participantGender?.(participant,index,booking.firstParticipantGender)) || '未填'}`);
+    const participants = Array.isArray(booking.participants) && booking.participants.length
+      ? booking.participants
+      : Number(booking.partySize || 1) === 1
+        ? [{position:1,technicianName:booking.technicianName,items:booking.items}] : [];
+    return globalThis.BookingCopyText.formatClipboard({
+      bookingDate:booking.bookingDate,startTime:booking.startTime,
+      name:bookingContactName(booking),phone:booking.contactPhone,partySize:booking.partySize,
+      firstParticipantGender:booking.firstParticipantGender,participants,
+      omitContact:booking.frontdeskReplacement === true,
     });
-    lines.push('服務項目：');
-    const items = participants.length
-      ? participants.flatMap((participant) => Array.isArray(participant.items) ? participant.items : [])
-      : Array.isArray(booking.items) ? booking.items : [];
-    const visible = items.filter((item) => String(item?.serviceTitle || '').trim());
-    if (!visible.length) lines.push('尚無會員服務項目');
-    else visible.forEach((item) => {
-      const quantity = Math.max(1, Number(item.quantity || 1));
-      const title = String(item.serviceTitle || '服務項目').trim();
-      for (let index = 0; index < quantity; index += 1) lines.push(title);
-    });
-    return lines.join('\n');
   }
 
   async function copyText(text) {

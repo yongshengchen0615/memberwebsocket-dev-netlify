@@ -15,10 +15,11 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
  const h=await fixture();
  try {
   const t=await h.approve(owner,'technician-demo');
-  // The October template in this fixture predates these two production
-  // columns; install the exact roster shapes needed by the new RPC.
+  // The October template predates the production roster and participant
+  // gender columns. Mirror those fields for the day projection.
   await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians
-    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+    add column gender text not null default 'unspecified',add column allowed_service_ids uuid[];
+    alter table ${t.runtime_schema}.booking_participants add column gender text`);
   await executeMigration(h.db,sqlPath);
   await executeMigration(h.db,'20261205163240_technician_application_page_title.sql');
   await executeMigration(h.db,'20261204163000_technician_leave_calendar.sql');
@@ -214,6 +215,36 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    assert.deepEqual(new Set(rows.map(row=>row.technician_id)),new Set(participants.map(p=>p.technicianId)));
    assert.ok(rows.every(row=>row.start_time===start&&row.end_time===end),'all assigned technicians use the common start and finish by closing');
   }
+  await executeMigration(h.db,'20261205161900_technician_booking_completion.sql');
+  const identityMigration=fs.readFileSync(path.join(migrations,'20261205162500_frontdesk_conflict_identity.sql'),'utf8');
+  const projectionMigration=fs.readFileSync(path.join(migrations,'20261205162600_technician_conflict_display_name.sql'),'utf8');
+  // The portal fixture uses the actual workspace RPC without the desk/LINE routes.
+  await h.db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
+  await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
+  await executeMigration(h.db,'20261205163230_technician_booking_outcomes.sql');
+  await executeMigration(h.db,'20261205164430_technician_booking_day.sql');
+  await executeMigration(h.db,'20261205164534_technician_booking_month.sql');
+  await executeMigration(h.db,'20261205164551_technician_booking_day_copy_projection.sql');
+  // Check the two-person group while both technicians still have the shared shift.
+  const readCopyDay=(p_actor)=>rpc('platform_technician_booking_workspace',{
+   p_tenant_id:t.id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action:'booking.day',p_body:{date:plusTwo},
+  });
+  const copySchema=t.runtime_schema;
+  await h.db.query(`update ${copySchema}.booking_participants set gender='female' where booking_id=$1 and position=2`,[open.id]);
+  await h.db.query(`update ${copySchema}.booking_technicians set name='06' where id=$1`,[groupTech.technicianId]);
+  await h.db.query(`update ${copySchema}.bookings set status='confirmed' where id=$1`,[open.id]);
+  try {
+    const first=(await readCopyDay(worker)).bookings[0];
+    const second=(await readCopyDay(groupWorker)).bookings[0];
+    assert.equal(first.partySize,2);
+    assert.equal(second.partySize,2);
+    assert.deepEqual(first.assignments.map(a=>[a.position,a.technicianName]),[[1,'技師甲']]);
+    assert.deepEqual(second.assignments.map(a=>[a.position,a.gender,a.technicianName]),[[2,'female','06']]);
+    assert.deepEqual(Object.keys(second).sort(),['assignments','bookingName','partySize','status']);
+    assert.deepEqual(Object.keys(second.assignments[0]).sort(),['endAt','gender','items','position','startAt','technicianName']);
+  } finally {
+    await h.db.query(`update ${copySchema}.booking_technicians set name='共同時段技師' where id=$1`,[groupTech.technicianId]);
+  }
   await h.db.query(`update ${t.runtime_schema}.bookings set status='rejected' where id=any($1::uuid[])`,[[open.id,closing.id]]);
   await h.db.query(`update ${t.runtime_schema}.booking_settings set work_start_time=$1,work_end_time=$2,
    slot_interval_minutes=$3,max_party_size=$4,primary_technician_id=$5,require_primary_technician=false where id=1`,
@@ -261,15 +292,6 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   // crosses to a leave day. Only the individual's service consumes that tech.
   const groupId=await booking(day,'23:15','00:05',{duration:50,participantEnd:'23:45'});
   const bookingId=await booking(plusTwo,'18:00','18:30');
-  await executeMigration(h.db,'20261205161900_technician_booking_completion.sql');
-  const identityMigration=fs.readFileSync(path.join(migrations,'20261205162500_frontdesk_conflict_identity.sql'),'utf8');
-  const projectionMigration=fs.readFileSync(path.join(migrations,'20261205162600_technician_conflict_display_name.sql'),'utf8');
-  // The portal fixture uses the actual workspace RPC without the desk/LINE routes.
-  await h.db.exec(identityMigration.slice(0,identityMigration.indexOf('do $desk$')));
-  await h.db.exec(projectionMigration.slice(0,projectionMigration.indexOf('do $notice$')));
-  await executeMigration(h.db,'20261205163230_technician_booking_outcomes.sql');
-  await executeMigration(h.db,'20261205164430_technician_booking_day.sql');
-  await executeMigration(h.db,'20261205164534_technician_booking_month.sql');
 
   const workspace=(p_action,p_body,p_actor=worker,error,p_tenant_id=t.id)=>rpc('platform_technician_booking_workspace',{
    p_tenant_id,p_actor,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),p_action,p_body
@@ -305,14 +327,13 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await workspace('booking.month',{month:expectedMonth,technicianId:tech.technicianId},worker,'PLATFORM_INVALID_INPUT');
   const daily=(date,who=worker,error,tenant=t.id)=>workspace('booking.day',{date},who,error,tenant);
   assert.deepEqual(await daily(plusTwo),{date:plusTwo,complete:true,bookings:[{
-    bookingName:upcoming[0].bookingName,status:'confirmed',assignments:upcoming[0].assignments
+    bookingName:upcoming[0].bookingName,status:'confirmed',partySize:1,assignments:upcoming[0].assignments.map(a=>({...a,position:1,gender:null,technicianName:'技師甲'}))
   }]});
   assert.deepEqual((await daily(plusTwo,groupWorker)).bookings,[]);
   await daily(plusTwo,stranger,'TECHNICIAN_LINK_REQUIRED');
   await daily(plusTwo,worker,'TECHNICIAN_UNAVAILABLE',other.id);
   await daily('2026-02-30',worker,'PLATFORM_INVALID_INPUT');
   await workspace('booking.day',{date:plusTwo,technicianId:tech.technicianId},worker,'PLATFORM_INVALID_INPUT');
-
   const historyDay=(await h.db.query("select ((now() at time zone 'Asia/Taipei')::date-2)::text d")).rows[0].d;
   const past=await booking(historyDay,'18:00','18:30',{participantEnd:'18:30',historical:'confirmed'});
   const pastRow=(await workspace('booking.list',{status:'confirmed'})).bookings.find(x=>x.id===past);
