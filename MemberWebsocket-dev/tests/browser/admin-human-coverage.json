@@ -1,4 +1,5 @@
 {
+  "technicianReviewCardArchiveReview": "2026-12-09：已停用的技師在申請卡直接移除。驗證無分配封存、有分配沿用未完成預約與主要技師保護、一般及總管理原生入口、取消不寫入與失敗留在原卡。保留既有名冊移除與全部管理旅程；真實 LINE 驗收另外確認。",
   "bookingMemberOnsiteFemaleReview": "2026-12-07：沿用預約設定與操作者權限，獨立開關只控制女性顧客預約限女性技師項目的現場安排；會員 Chromium 和本機 SQL 驗證逐位條件、設定切換及既有現場名單不占時段。櫃檯處理既有預約不變。",
   "bookingDayCopyFormatReview": "管理端日曆當日複製改按日期、時間、預約人聯絡資料及逐位服務列出；維持原商家管理讀取授權、時段及撤權回歸。技師維持原 API 範圍，沒有電話或其他技師資料。",
   "rootClosedMemberTiersReview": "2026-12-09：原會員卡頁可預存等級門檻、卡面及現行階級特權，開通前不改會員及預約權益。驗證私有預存、重讀、舊版衝突、生效與未開通階級時隱藏；原名冊及使用紀錄不開放。",
@@ -113,7 +114,7 @@
     "frontdesk-shared/index.html": "b217870e83bfc044a7919f4e1ab4e37790c9bfcc2125cd81d477c386ed81a344",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "c89a5cd0407860898969ae44f596d0ca260dc2ac85ceedad8c098710273128aa",
+    "admin/index.html": "099cb3183cb8fd512eb5bb78fce40434973e66689898b747750247300e6759e1",
     "admin/app.js": "5289b36d57cb37966894f9c747b512e7db4509bac248511f60e35bfcefb89775",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -141,7 +142,7 @@
     "platform/index.html": "45162c4fafeb1d2ab17a7a136e45ff10027f9396656d36bfa4a04284d998dcf8",
     "admin/productized-workspace.js": "596f2213a6653eba4947e582ce73b8973030ac5c16fb707fc5b678d9bdc3afdf",
     "platform/platform.css": "268dcaa2452b3c7ceefb05956301ff7f39901031747a66daa48ba67bb62ee6a3",
-    "admin/business-line-settings.css": "dfebd3ebcfb71462482e0fad324ca019e980714e28da65ef4528be4af4928db9",
+    "admin/business-line-settings.css": "2412c8fe79bb364ef6a2ae26e211330773ead982880571a8ded569440d4e145f",
     "booking/common.js": "3b046f81a6c99373de23adc438b0df46206778df3d5d60b04f533af619f8c3ce",
     "admin/frontdesk-settings.js": "cd0e3380c5270bcc9455df65fba8b2bd09933bc4f79d284e0f46545a95c7ea67",
     "frontdesk/app.js": "62e2d05f31d50e545081ace38f6c492968fabd887d5c39353b3ba4a788522a1f",

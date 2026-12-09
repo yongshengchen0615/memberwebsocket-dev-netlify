@@ -4364,6 +4364,16 @@ test('native technician review saves proofs, creates and reassigns roster atomic
   // This fixture installs the native review RPC, not the other native availability routes.
   const nativePairing=read('20261205164548_root_admin_technician_initial_availability.sql').split('-- Native review pairing transaction.')[1];
   await h.db.exec(nativePairing);
+  const lifecycle=read('20261204200000_technician_roster_lifecycle.sql');
+  const lifecycleStart=lifecycle.indexOf('create function public.platform_technician_roster_lifecycle(');
+  await h.db.exec(lifecycle.slice(lifecycleStart,lifecycle.indexOf('$fn$;',lifecycleStart)+5)
+    .replace(' perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));',
+     " perform platform_private.require_operator_action(p_actor,p_tenant_id,p_issued_at,'booking.roster');\n perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));"));
+  for(const file of ['20261205164320_root_native_technician_review_read.sql',
+    '20261205164330_root_native_technician_roster_lifecycle.sql','20261205164544_technician_removal_unsettled_guard.sql',
+    '20261205164545_require_suspended_technician_entrance.sql','20261205164549_technician_review_archive.sql']){
+    await h.db.exec(read(file));
+  }
   const first=await h.approve('U'+'2'.repeat(32),'test-root-real-tech-review');
   const other=await h.approve('U'+'2'.repeat(32),'test-root-other-tech-review');
   const schema='business_'+first.id.replaceAll('-','');
@@ -4461,6 +4471,46 @@ test('native technician review saves proofs, creates and reassigns roster atomic
   expect((await h.db.query('select technician_id from platform_private.technician_applications where id=$1',[next])).rows)
     .toEqual([{technician_id:technicianId}]);
   expect((await call('platform.technician.review',{...approval,business:other.slug})).status).toBe(401);
+  // Move the independent archive scenarios to a fresh rate-limit window.
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  // Both stopped card shapes use the native selected-merchant API.
+  const listReview=async()=>{
+    const result=await call('platform.technician.get',{includeReviewServices:true});
+    expect(result.status,JSON.stringify(result.body)).toBe(200);
+    return result.body.data;
+  };
+  const row=(await listReview()).applications.find(x=>x.id===primary);
+  const alone={applicationId:primary,expectedVersion:row.version,status:'archived'};
+  expect((await call('platform.technician.review',alone)).body.error.code).toBe('TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  expect((await call('platform.technician.review',{...alone,status:'suspended'})).status).toBe(200);
+  expect((await call('platform.technician.review',alone)).body.error.code).toBe('PLATFORM_CONFLICT');
+  const fresh={...alone,expectedVersion:row.version+1};
+  expect((await call('platform.technician.review',{...fresh,business:other.slug})).status).toBe(401);
+  const archived=await call('platform.technician.review',fresh);
+  expect(archived.body.data).toEqual({applicationId:primary,archived:true});
+  expect(await call('platform.technician.review',fresh)).toEqual(archived);
+  const remaining=await listReview();
+  expect(remaining.applications.some(x=>x.id===primary)).toBe(false);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const selected=remaining.applications.find(x=>x.id===next);
+  const roster=remaining.technicians.find(x=>x.id===technicianId);
+  const remove={technicianId,expectedApplicationId:next,expectedUpdatedAt:roster.updatedAt,requestId:crypto.randomUUID()};
+  const removeAction='platform.technician.roster.remove-review';
+  expect((await call(removeAction,remove)).body.error.code).toBe('TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  expect((await call('platform.technician.review',{applicationId:next,expectedVersion:selected.version,status:'suspended'})).status).toBe(200);
+  expect((await call('platform.technician.review',{applicationId:next,expectedVersion:selected.version+1,status:'archived'})).body.error.code).toBe('PLATFORM_CONFLICT');
+  const removed=await call(removeAction,remove);
+  expect(removed.status,JSON.stringify(removed.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
+  expect(removed.body.data).toMatchObject({removed:true,unlinked:true,technicianId});
+  expect(await call(removeAction,remove)).toEqual(removed);
+  expect((await call('platform.technician.roster.remove',remove)).body.error.code).toBe('PLATFORM_CONFLICT');
+  const afterRemoval=await listReview();
+  expect(afterRemoval.applications.some(x=>x.id===next)).toBe(false);
+  expect(afterRemoval.technicians.some(x=>x.id===technicianId)).toBe(false);
+  expect((await h.db.query(`select status,reapply_allowed from platform_private.technician_applications
+    where id in ($1,$2) and review_archived_at is not null`,[primary,next])).rows)
+    .toEqual([{status:'suspended',reapply_allowed:false},{status:'suspended',reapply_allowed:false}]);
+  expect(sent).toHaveLength(2);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('platform.technician.review',approval)).status).toBe(403);
  }finally{await h.db.close();}

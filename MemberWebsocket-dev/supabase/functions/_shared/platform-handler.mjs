@@ -267,7 +267,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeTechnicianLine=body.action==='platform.technician.settings.save';
         const writeRosterProfile=body.action==='admin.booking.resources.technician.save';
         const discardRosterProfile=body.action==='admin.booking.resources.technician.discard-draft';
-        const writeTechnicianLifecycle=['platform.technician.roster.unlink','platform.technician.roster.remove'].includes(body.action);
+        const writeTechnicianLifecycle=['platform.technician.roster.unlink','platform.technician.roster.remove','platform.technician.roster.remove-review'].includes(body.action);
         const writeTechnicianReview=['platform.technician.review','platform.technician.roster.create','platform.technician.roster.update'].includes(body.action);
         const readTechnician=readTechnicianLine||['platform.technician.leave-policy.get','platform.technician.availability.get'].includes(body.action);
         const discardTechnicianVacation=body.action==='platform.technician.availability.vacation.discard-draft';
