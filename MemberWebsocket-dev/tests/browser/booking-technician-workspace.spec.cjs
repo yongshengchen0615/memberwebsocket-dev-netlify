@@ -5,6 +5,7 @@ test.beforeAll(async()=>{host=await startFixture();});
 test.afterAll(async()=>host.close());
 
 test('TECH-ROSTER-001: one top-level technician workspace can approve and provision in one form and preserve legacy unlink/remove safeguards',async({page},info)=>{
+  test.setTimeout(45000); // This whole-workspace journey now also saves and reopens a two-month calendar selection.
   await page.setViewportSize({width:390,height:844});
   const run=String(info.testId);
   const writes=[],availabilityWrites=[];
@@ -31,7 +32,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
     if(action.startsWith('platform.technician.availability.')){
       const manual=host.sessions.get(run)?.technicians.find(x=>x.name.startsWith('手動技師'));
       if(action.endsWith('.get')&&manual?.technicianId===payload.technicianId)
-        return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:{workStartTime:'18:00',workEndTime:'02:00'},vacations:[],profileSetup:{hoursConfigured:true,leaveConfigured:true}}}});
+        return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:{workStartTime:'18:00',workEndTime:'02:00'},
+          vacations:(manual.availability?.vacationDates||[]).map(day=>({id:'initial-leave-'+day,startDate:day,endDate:day,source:'admin'})),
+          profileSetup:{hoursConfigured:true,leaveConfigured:true}}}});
       if(action.endsWith('.get')&&payload.technicianId==='new-line-tech')
         return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:null,vacations:[]}}});
       expect(payload.technicianId).toBe('tech-1');
@@ -339,19 +342,50 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await editor.getByRole('button',{name:'儲存修改',exact:true}).click();
   await expect(editor.locator('#bookingAdminTechnicianModalMessage')).toContainText('請設定休假日');
   expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(manualWritesBefore);
+  const initialCalendar=setup.getByRole('group',{name:'技師休假月曆'});
+  await expect(initialCalendar).toBeVisible();
+  await expect(setup.locator('[type="date"]')).toHaveCount(0);
+  const prev=setup.getByRole('button',{name:'上一個月'});
+  const next=setup.getByRole('button',{name:'下一個月'});
+  await expect(prev).toBeDisabled();
+  const initialToday=initialCalendar.locator('button[aria-current="date"]');
+  const firstDay=await initialToday.getAttribute('data-vacation-date');
+  await initialToday.click();
+  await expect(initialToday).toHaveAttribute('aria-pressed','true');
+  await expect(initialToday).toBeFocused();
+  await next.click();
+  const nextMonthDay=initialCalendar.locator('button[data-vacation-date]:enabled').first();
+  const secondDay=await nextMonthDay.getAttribute('data-vacation-date');
+  expect(secondDay).not.toBe(firstDay);
+  await nextMonthDay.click();
+  await expect(setup.locator('[data-initial-leave-selection]')).toContainText('2 天');
+  await prev.click();
+  await expect(initialToday).toHaveAttribute('aria-pressed','true');
+  await initialToday.click();
+  await expect(initialToday).toHaveAttribute('aria-pressed','false');
+  await initialToday.click();
   await setup.getByLabel('休假設定').selectOption('none');
+  await expect(initialCalendar).toBeHidden();
+  await setup.getByLabel('休假設定').selectOption('dates');
+  await expect(initialCalendar).toBeVisible();
+  await expect(setup.locator('[data-initial-leave-selection]')).toContainText('2 天');
+  expect(host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save')).toHaveLength(manualWritesBefore);
   await editor.getByRole('button',{name:'儲存修改',exact:true}).click();
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
   const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');
   await expect(newManual).toBeVisible();
   const manualWrites=host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save');
   expect(manualWrites).toHaveLength(manualWritesBefore+1);
-  expect(manualWrites.at(-1).payload.availability).toEqual({workStartTime:'18:00',workEndTime:'02:00',vacationDates:[]});
+  expect(manualWrites.at(-1).payload.availability).toEqual({workStartTime:'18:00',workEndTime:'02:00',vacationDates:[firstDay,secondDay]});
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
   await manualEdit.click();
   await expect(availabilityToggle).toBeVisible();
   await availabilityToggle.click();
   await expect(page.locator('#bookingAdminTechnicianAvailability')).toHaveJSProperty('open',true);
+  const reopenedCalendar=page.locator('#bookingAdminTechnicianAvailability [data-calendar]');
+  await expect(reopenedCalendar.locator('button[data-vacation-date="'+firstDay+'"]')).toHaveAttribute('data-saved','true');
+  await page.locator('#bookingAdminTechnicianAvailability [data-next]').click();
+  await expect(reopenedCalendar.locator('button[data-vacation-date="'+secondDay+'"]')).toHaveAttribute('data-saved','true');
   await page.keyboard.press('Escape');
   await expect(editor).toBeHidden();
   await manualEdit.click();
