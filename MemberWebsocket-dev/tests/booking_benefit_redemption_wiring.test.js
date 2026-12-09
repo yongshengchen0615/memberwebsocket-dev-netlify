@@ -29,7 +29,7 @@ test('AC-002/003: selected benefits and explicit no-benefit intent use distinct 
   assert.match(app, /bookingWriteFingerprint\(items, bookingDate, startTime, benefits\)/);
   assert.match(app, /requestId,[\s\S]*?benefits,\s*\}\);/);
   assert.match(app, /if \(state\.submitting \|\| els\.bookingBenefitModal\.classList\.contains\('hidden'\)\) return;/);
-  assert.match(app, /const hasSelectedBenefits = [\s\S]*?els\.useBookingBenefitsButton\.disabled = state\.submitting \|\| !hasSelectedBenefits/);
+  assert.match(app, /const hasSelectedBenefits = [\s\S]*?els\.useBookingBenefitsButton\.disabled = state\.submitting \|\| !dayReady \|\| !hasSelectedBenefits/);
 });
 
 test('AC-004: benefit modal is dismissible and keyboard focus remains inside active dialog', () => {
@@ -142,7 +142,7 @@ test('booking activities are display-only while point and event tickets remain s
   // real DOM grant/revoke cases in feature_dependencies.cjs verify visibility.
   assert.match(ui, /booking-benefit-compact/, 'booking popup uses minimal offer rows');
   assert.match(ui, /ticketRequirementMet\(item\)/, 'server-provided rules still checked at selection time');
-  assert.match(ui, /tierTicketLimit/, 'membership tier selection limit remains enforced');
+  assert.match(ui, /eventTicketRemaining/, 'tier event allowance is read from the server');
   assert.match(ui, /partyRequirementMet/, 'participant-count restrictions remain enforced');
   assert.match(ui, /reservedInSnapshot/, 'tickets reserved in snapshots remain ineligible');
   assert.equal(ui.includes('查看詳情'), false, 'booking must not render a details action');
@@ -204,7 +204,7 @@ test('booking event tickets are already issued, and server enforces configured s
   assert.match(common, /user\.booking\.event-ticket\.claim/); // retained only for old-client compatibility
   assert.match(common, /claimEventTicket/);
   assert.doesNotMatch(ui, /勾選並領取|claimEventTicket|claimRequired|領取中/);
-  assert.match(ui, /selectedEventCount\(\) >= eventTicketMaxPerDay/);
+  assert.match(ui, /eventLimit !== null && selectedEventCount\(\) >= eventLimit/);
   assert.match(api, /user\.booking\.event-ticket\.claim/); // legacy endpoint denies new claims
   assert.match(bookingApi, /validateBookingBenefitSelectionLimit/);
   assert.match(bookingApi, /EVENT_TICKET_SELECTION_LIMIT_EXCEEDED/);

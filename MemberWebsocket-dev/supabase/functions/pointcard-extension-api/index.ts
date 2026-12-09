@@ -111,7 +111,19 @@ async function memberSetting(origin: string | null, body: Json) {
   const supabase = db();
   const identity = await memberIdentity(supabase, body);
   await consumeRateLimit(supabase, identity.lineUserId, false, 1);
-  return json(origin, { ok: true, status: 200, data: await globalSetting(supabase) });
+  const [setting, member] = await Promise.all([
+    globalSetting(supabase),
+    supabase.from("members").select("id").eq("line_user_id", identity.lineUserId)
+      .eq("status", "active").eq("membership_status", "active").maybeSingle(),
+  ]);
+  if (member.error) throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
+  if (member.data) {
+    const caps = await supabase.rpc("member_ticket_category_caps", { p_member_id: member.data.id });
+    if (caps.error) throw new ApiError(500,"DATABASE_ERROR","無法讀取集點卡使用上限。");
+    const limit = Number((caps.data as Json)?.pointTicketsPerUse);
+    if (Number.isInteger(limit) && limit >= 0 && limit <= 50) setting.maxTicketsPerRedemption = limit;
+  }
+  return json(origin, { ok: true, status: 200, data: setting });
 }
 
 async function redeemTickets(origin: string | null, body: Json) {
@@ -148,7 +160,7 @@ async function redeemTickets(origin: string | null, body: Json) {
   return json(origin, { ok: true, status: 200, data: {
     requestId, alreadyApplied: Boolean((rpc.data as Json)?.alreadyApplied),
     ticketCount: Number((rpc.data as Json)?.ticketCount || ticketIds.length),
-    maxTicketsPerRedemption: setting.maxTicketsPerRedemption,
+    maxTicketsPerRedemption: (rpc.data as Json)?.globalMaxTicketsPerRedemption ?? setting.maxTicketsPerRedemption,
     pointsByCard: (rpc.data as Json)?.pointsByCard || {},
     tickets: (used.data || []).map((row: any) => ({
       ticketId: row.ticket_id, ticketType: row.ticket_type, ticketTitle: row.ticket_title,

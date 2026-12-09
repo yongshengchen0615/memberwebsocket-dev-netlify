@@ -136,6 +136,8 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_COMPLETION_REQUIRES_SETTLEMENT", 409, "BOOKING_COMPLETION_CANONICAL_REQUIRED", "完成預約必須使用結算流程。"],
     ["INVALID_BOOKING_BENEFITS", 400, "INVALID_BOOKING_BENEFITS", "選用優惠資料格式不正確。"],
     ["EVENT_TICKET_ALREADY_REGISTERED", 409, "EVENT_TICKET_ALREADY_REGISTERED", "這張活動票券已在一般預約或快照模式登記，不能重複登記。"],
+    ["EVENT_TICKET_DAILY_LIMIT_REACHED",409,"EVENT_TICKET_DAILY_LIMIT_REACHED","這個預約日期的票卷已達每日上限，請減少勾選或改選日期。"],
+    ["POINT_TICKET_SELECTION_LIMIT_EXCEEDED",409,"POINT_TICKET_SELECTION_LIMIT_EXCEEDED","已達集點卡單次票券上限，請減少勾選。"],
     ["BOOKING_BENEFIT_NOT_AVAILABLE", 409, "BOOKING_BENEFIT_NOT_AVAILABLE", "其中一項優惠目前已不可使用，請重新整理後再選擇。"],
     ["BOOKING_BENEFIT_LOCATION_REQUIRED", 409, "BOOKING_BENEFIT_LOCATION_REQUIRED", "其中一張票券需要定位核銷，無法綁定至預約自動核銷。"],
     ["BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED",409,"BOOKING_REDEEMED_BENEFIT_SERVICE_REQUIRED","已核銷票券所需的服務項目不能移除。"],
@@ -401,7 +403,7 @@ function normalizeBookingBenefits(value: unknown): Json[] {
   });
 }
 
-async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, value: unknown, tierTicketLimit = 0): Promise<Json[]> {
+async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, value: unknown): Promise<Json[]> {
   const benefits = normalizeBookingBenefits(value);
   const eventCount = benefits.filter((item) => item.kind === "event").length;
   const pointCount = benefits.filter((item) => item.kind === "points").length;
@@ -429,10 +431,7 @@ async function validateBookingBenefitSelectionLimit(supabase: SupabaseClient, va
   const rawPointLimit = Number(pointSetting.data?.max_tickets_per_redemption ?? 1);
   const maxPointTicketsPerRedemption = Number.isInteger(rawPointLimit) && rawPointLimit >= 0 && rawPointLimit <= 50 ? rawPointLimit : 1;
 
-  if (tierTicketLimit > 0 && eventCount + pointCount > tierTicketLimit) {
-    throw new ApiError(409, "TIER_TICKET_SELECTION_LIMIT_EXCEEDED", `您的會員階級每筆預約最多可使用 ${tierTicketLimit} 張票券。`);
-  }
-  // Tier limits are additional; merchant category rules remain binding.
+  // The write transaction also checks the member-specific category caps.
   if (maxTicketsPerDay > 0 && eventCount > maxTicketsPerDay) {
     throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${maxTicketsPerDay} 張。`);
   }
@@ -998,8 +997,7 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
     serverNow: new Date().toISOString(),
     today: settings.technician_hours_enabled === true ? taipeiDate()
       : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
-    settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
-      usableTicketsPerBooking: Number(privileges.usableTicketsPerBooking || 0) },
+    settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes },
     services: services.map(serviceClient),
     ...activeHistoryCancellationMode(body),
     ...(historyByDate ? { historyMode: "by-date", bookings: [] } : {
@@ -1022,7 +1020,7 @@ async function userCreate(supabase: SupabaseClient, identity: Identity, member: 
   const items = await normalizeRequestedItems(supabase, body);
   assertLegacyMemberGender(member);
   const rpcItems = items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity }));
-  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
+  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits);
   const reminder = normalizeMemberReminder(body);
 
   const useRoster = settings.technician_hours_enabled === true;
@@ -1082,7 +1080,7 @@ async function userUpdate(supabase: SupabaseClient, identity: Identity, member: 
   }
   const items = await normalizeRequestedItems(supabase, body);
   assertLegacyMemberGender(member);
-  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits, Number(privileges.usableTicketsPerBooking || 0));
+  const benefits = await validateBookingBenefitSelectionLimit(supabase, body.benefits);
   const reminder = normalizeMemberReminder(body);
   const useRoster = settings.technician_hours_enabled === true;
   const result = await supabase.rpc(useRoster ? "update_group_booking_with_benefits_reminder_v2" : "update_booking_bundle_with_benefits_reminder", {

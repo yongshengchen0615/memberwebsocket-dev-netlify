@@ -386,3 +386,73 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+test('AC-TYPED-TICKET-LIMITS: point and daily event allowances are separate and show remaining space', async ({ page }) => {
+  await setup(page, 320);
+  await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+  await page.evaluate(() => {
+    window.MemberUI = { ...window.MemberUI, pointCardStyleKey: () => 'citrus' };
+    window.BookingSystem.bookingBenefits = async () => ({
+      pointTicketMaxPerRedemption:2, eventTicketMaxPerDay:3, eventTicketRemaining:1,
+      items: [
+        ...['A','B','C'].map(id=>({kind:'points', id, selectionId:'P-'+id, title:'集點券 '+id,
+          cardId:'CARD', selectable:true, pointCost:1, pointBalance:20})),
+        ...['A','B'].map(id=>({kind:'event', id, selectionId:'E-'+id, title:'活動票卷 '+id, selectable:true})),
+      ],
+    });
+  });
+  await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
+  await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
+  const dialog = page.getByRole('dialog', { name:'選擇優惠', exact:true });
+  const hint = dialog.locator('#bookingBenefitLimits');
+  await expect(hint).toContainText('集點卡單次最多 2 張');
+  await expect(hint).toContainText('活動票卷每日最多 3 張');
+  await expect(hint).toContainText('當日還可選 1 張活動票卷');
+  await dialog.getByRole('checkbox', { name:'本次預約使用集點券 A' }).check();
+  await dialog.getByRole('checkbox', { name:'本次預約使用集點券 B' }).check();
+  await expect(dialog.getByRole('checkbox', { name:'本次預約使用集點券 C' })).toHaveCount(0);
+  await dialog.getByRole('checkbox', { name:'本次預約使用活動票卷 A' }).check();
+  await expect(dialog.getByRole('checkbox', { name:'本次預約使用活動票卷 B' })).toHaveCount(0);
+  await expect(hint).toContainText('當日還可選 0 張活動票卷');
+  expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([
+    {kind:'points',id:'P-A'}, {kind:'points',id:'P-B'}, {kind:'event',id:'E-A'},
+  ]);
+});
+
+test('AC-DATED-TICKET-LIMITS: switching the booking date discards an earlier daily allowance response', async ({ page }) => {
+  await setup(page, 320);
+  await page.evaluate(() => {
+    window.__benefitReads = [];
+    window.__benefitResolvers = [];
+    window.BookingSystem.bookingBenefits = (_config, _token, bookingId, date) => new Promise(resolve => {
+      window.__benefitReads.push({bookingId,date});
+      window.__benefitResolvers.push(resolve);
+    });
+  });
+  await page.addScriptTag({path:path.join(root,'booking/booking-benefits.js')});
+  await page.evaluate(()=>{
+    window.BookingBenefits.start({},'fixture',{defer:true});
+    window.BookingBenefits.setSelection([{kind:'event',id:'OLD-TICKET'}]);
+  });
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__benefitReads.map(r=>r.date))).toEqual(['2026-12-12']);
+  await expect(page.locator('#useBookingBenefitsButton')).toBeDisabled();
+  await page.locator('#backToBookingReviewButton').click();
+  await page.locator('#bookingDate').fill('2026-12-13');
+  await page.getByRole('button',{name:'下一步：選擇優惠'}).click();
+  await page.evaluate(()=>window.__benefitResolvers[0]({
+    eventTicketMaxPerDay:1,eventTicketRemaining:1,items:[
+      {kind:'event',id:'OLD',selectionId:'OLD-TICKET',title:'舊日期票卷',selectable:true},
+    ],
+  }));
+  await expect.poll(()=>page.evaluate(()=>window.__benefitReads.map(r=>r.date))).toEqual(['2026-12-12','2026-12-13']);
+  await expect(page.getByText('舊日期票卷')).toHaveCount(0);
+  await page.evaluate(()=>window.__benefitResolvers[1]({
+    eventTicketMaxPerDay:1,eventTicketRemaining:0,items:[
+      {kind:'event',id:'NEW',selectionId:'NEW-TICKET',title:'現行日期票卷',selectable:true},
+    ],
+  }));
+  const modal=page.locator('#bookingBenefitModal');
+  await expect(modal.locator('#bookingBenefitLimits')).toContainText('當日還可選 0 張活動票卷');
+  await expect(modal.getByRole('checkbox')).toHaveCount(0);
+});

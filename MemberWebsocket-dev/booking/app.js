@@ -1049,7 +1049,8 @@
     if (els.bookingBenefitSelectionStatus) {
       els.bookingBenefitSelectionStatus.textContent = hasSelectedBenefits ? `已選 ${selectedCount} 張優惠票券` : '';
     }
-    els.useBookingBenefitsButton.disabled = state.submitting || !hasSelectedBenefits;
+    const dayReady = window.BookingBenefits?.isBookingDateReady?.() !== false;
+    els.useBookingBenefitsButton.disabled = state.submitting || !dayReady || !hasSelectedBenefits;
     els.skipBookingBenefitsButton.disabled = state.submitting;
   }
 
@@ -1077,6 +1078,7 @@
     clearConfirmMessage();
     els.bookingConfirmModal.classList.add('hidden');
     els.bookingBenefitModal.classList.remove('hidden');
+    window.BookingBenefits?.setBookingDate?.(els.bookingDate.value);
     window.BookingBenefits?.syncNow?.(false);
     updateBenefitSubmitButtons();
     els.closeBookingBenefitButton.focus();
@@ -1133,6 +1135,8 @@
     if (state.submitting || modal.classList.contains('hidden')) return;
     if ((direct && !skipsBenefitReview()) || (useBenefits && skipsBenefitReview()))
       return showConfirmMessage('預約內容已變更，請返回重新確認優惠資格。', 'error');
+    if (useBenefits && window.BookingBenefits?.isBookingDateReady?.() === false)
+      return showConfirmMessage('尚未確認此預約日期的票卷張數，請稍候。', 'error');
     const benefits = useBenefits ? (window.BookingBenefits?.selectionPayload?.() || []) : [];
     if (useBenefits && !benefits.length) {
       showConfirmMessage('請先勾選本次要使用的優惠，或選擇不使用優惠送出。', 'error');

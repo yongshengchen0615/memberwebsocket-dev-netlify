@@ -40,7 +40,7 @@ test('AC-003: member single and group booking consume persisted order with safe 
   const group = source('booking/group-booking.js');
   const api = source('supabase/functions/booking-api/index.ts');
   assert.match(api, /serviceTypes,\s*bookingResult,\s*noShowResult/);
-  assert.match(api, /serviceTypeRewards,\s*serviceTypes,\s*usableTicketsPerBooking/);
+  assert.match(api, /settings: \{ \.\.\.settingsClient\(memberSettings\), serviceTypeRewards, serviceTypes \}/);
   assert.match(app, /state\.data\?\.settings\?\.serviceTypes/);
   assert.match(group, /state\.serviceTypeOrder\s*=\s*Array\.isArray\(base\.settings\?\.serviceTypes\)/);
   for (const s of [app, group]) {

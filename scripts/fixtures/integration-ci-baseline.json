@@ -107,6 +107,11 @@
   [
     "node",
     "--test",
+    "MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs"
+  ],
+  [
+    "node",
+    "--test",
     "MemberWebsocket-dev/tests/integration/e2e_runtime_recycle_sql.cjs"
   ],
   [

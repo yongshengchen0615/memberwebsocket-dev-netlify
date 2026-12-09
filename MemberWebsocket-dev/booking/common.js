@@ -432,12 +432,13 @@
     return data;
   }
 
-  async function bookingBenefits(config, idToken, bookingId = '') {
+  async function bookingBenefits(config, idToken, bookingId = '', bookingDate = '') {
     const body = {
       action: 'user.booking.benefits',
       clientType: 'booking',
       idToken,
       ...(bookingId ? { bookingId: String(bookingId) } : {}),
+      ...(bookingDate ? { bookingDate: String(bookingDate) } : {}),
     };
     return postJson(String(config.supabaseFunctionUrl || '').trim(), config,
       window.TestModeClient?.payload ? window.TestModeClient.payload(body) : body, '可用活動與票券');

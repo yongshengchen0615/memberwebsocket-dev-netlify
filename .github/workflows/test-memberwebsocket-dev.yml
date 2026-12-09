@@ -198,6 +198,7 @@ jobs:
           node --max-old-space-size=1024 --test MemberWebsocket-dev/tests/integration/admin_human_journeys.cjs
           node --test MemberWebsocket-dev/tests/integration/ongoing_release_20261014.cjs MemberWebsocket-dev/tests/integration/ongoing_release_ui.cjs
           node --test MemberWebsocket-dev/tests/integration/booking_member_reminder.cjs
+          node --test MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs
           node --test MemberWebsocket-dev/tests/integration/e2e_runtime_recycle_sql.cjs
           node --test MemberWebsocket-dev/tests/integration/business_provisioning_contract.cjs
           node --test MemberWebsocket-dev/tests/integration/business-runtime.cjs MemberWebsocket-dev/tests/integration/admin_access_lifecycle.cjs
@@ -398,6 +399,7 @@ jobs:
           MemberWebsocket-dev/tests/integration/postgres/sandbox-fixture-lifecycle.cjs
           MemberWebsocket-dev/tests/integration/postgres/deployment-release.cjs
           MemberWebsocket-dev/tests/integration/postgres/tier-privileges.cjs
+          MemberWebsocket-dev/tests/integration/tier_ticket_category_settings.cjs
           MemberWebsocket-dev/tests/integration/postgres/platform-entitlements.cjs
           MemberWebsocket-dev/tests/integration/postgres/merchant-tier-privilege-toggle.cjs
       - name: Save PostgreSQL acceptance results

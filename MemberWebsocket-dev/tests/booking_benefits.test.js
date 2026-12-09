@@ -63,6 +63,7 @@ function database(overrides = {}, fail = '') {
   }, async rpc(name, args) {
     if (name === 'member_service_minute_totals') return { data: args.p_member_ids.map(member_id => ({ member_id, total_minutes: 0 })), error: null };
     calls.push({ rpc: name, args });
+    if (name === 'booking_event_ticket_daily_usage') return { error: fail === name ? new Error('fixture failure') : null, data:overrides.eventDailyUsage ?? 0 };
     assert.ok(['event_ticket_claim_counts','event_ticket_used_counts'].includes(name), 'recommendation reads inventory only, never issues or consumes tickets');
     return { error: fail === name ? new Error('fixture failure') : null, data: args.p_event_ids.map(id => (
       name === 'event_ticket_used_counts'
@@ -251,7 +252,7 @@ test('reads are member-scoped, batched and strict on backend failure', async () 
   assert.equal(db.calls.filter(call => call.read).length, 16, 'one tier-scoped privilege read and one shared tier palette read, batched with existing reads');
   assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.select === 'tier_key,style_key'));
   assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.key === 'tier_key' && call.value === 'silver'));
-  assert.equal((await loadBookingBenefits(database({ membership_tier_settings: [{ tier_key: 'silver', usable_tickets_per_booking: 3 }] }), member, 'silver', today)).tierTicketLimit, 3);
+  assert.ok(db.calls.some(call => call.table === 'membership_tier_settings' && call.select === 'point_tickets_per_use,event_tickets_per_day'));
   assert.ok(db.calls.some(call => call.table === 'event_ticket_transfers' && call.key === 'receiver_member_id' && call.value === member.id));
   for (const fail of ['point_tickets', 'point_balances', 'booking_benefit_selections', 'booking_receipts', 'event_ticket_claim_counts', 'event_ticket_used_counts', 'calendar_items', 'event_ticket_settings', 'point_card_settings', 'event_ticket_transfers', 'membership_tier_settings']) await assert.rejects(loadBookingBenefits(database({}, fail), member, 'silver', today));
 });
@@ -471,4 +472,25 @@ test('AC-TIER-BOOKING: activity and event cards inherit the lowest permitted tie
     membership_tier_settings: [{ tier_key: 'silver', style_key: 'javascript:invalid' }],
   }), member, 'silver', today);
   assert.equal(invalid.items.find(item => item.kind === 'event').tierStyleKey, '');
+});
+
+test('booking catalog applies independent tier caps and uses the chosen day, excluding the edited booking', async () => {
+ const {loadBookingBenefits}=await modulePromise;
+ const date='2026-12-23', bookingId='existing-booking';
+ const overrides={membership_tier_settings:[{tier_key:'silver',point_tickets_per_use:1,event_tickets_per_day:3}],
+  event_ticket_settings:[{id:1,max_tickets_per_day:4}],point_card_settings:[{id:1,max_tickets_per_redemption:2}],eventDailyUsage:2};
+ const db=database(overrides);
+ const result=await loadBookingBenefits(db,member,'silver',today,bookingId,date);
+ assert.equal(result.pointTicketMaxPerRedemption,1);
+ assert.equal(result.eventTicketMaxPerDay,3);
+ assert.equal(result.eventTicketRemaining,1);
+ assert.equal(Object.hasOwn(result,'tierTicketLimit'),false);
+ assert.deepEqual(db.calls.find(x=>x.rpc==='booking_event_ticket_daily_usage').args,{
+  p_member_id:member.id,p_booking_date:date,p_exclude_booking_id:bookingId,
+ });
+ const off=database(overrides);off.businessEntitlements={membershipTierEnabled:false};
+ const merchant=await loadBookingBenefits(off,member,'silver',today,'',date);
+ assert.equal(merchant.pointTicketMaxPerRedemption,2);
+ assert.equal(merchant.eventTicketRemaining,2);
+ await assert.rejects(loadBookingBenefits(database(overrides,'booking_event_ticket_daily_usage'),member,'silver',today,'',date));
 });

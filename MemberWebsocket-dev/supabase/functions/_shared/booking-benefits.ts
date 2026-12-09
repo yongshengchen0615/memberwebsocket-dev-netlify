@@ -3,6 +3,7 @@ import type { SupabaseClient } from './business-runtime.ts';
 import { loadLatestPointOffers, loadLatestEventOffers } from './latest-available-offers.ts';
 import { isEligibleTierActivity } from './activity-eligibility.ts';
 import { chooseBookingPointOffers } from './booking-point-offer-choice.ts';
+import { effectiveTicketCap, remainingTicketCount } from './tier-ticket-category-limits.mjs';
 
 // Legacy calendar records can link to an event ticket without a populated
 // source_event_ticket_id. They are ticket cards, not independent calendar activities.
@@ -18,12 +19,12 @@ function isTicketBackedCalendarActivity(item: any): boolean {
   }
 }
 
-export async function loadBookingBenefits(db: SupabaseClient, member: any, tier: string, today: string, currentBookingId = '') {
+export async function loadBookingBenefits(db: SupabaseClient, member: any, tier: string, today: string, currentBookingId = '', bookingDate = '') {
   const features=(db as any).businessFeatures;
   const tierEnabled=(db as any).businessEntitlements?.membershipTierEnabled !== false;
   const allowed=(feature:string)=>!features||features[feature]===true;
   if (!['points','events','calendar'].some(allowed)) {
-    return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,tierTicketLimit:0};
+    return {asOf:new Date().toISOString(),items:[],eventTicketMaxPerDay:1,pointTicketMaxPerRedemption:1,eventTicketRemaining:null};
   }
   const empty={data:[],error:null};
   // Member and tier are resolved by the authenticated handler, never the body.
@@ -56,7 +57,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     allowed('events')?db.from('event_ticket_transfers')
       .select('claim_id').eq('receiver_member_id', String(member.id)):Promise.resolve(empty),
     db.from('membership_tier_settings')
-      .select('usable_tickets_per_booking')
+      .select('point_tickets_per_use,event_tickets_per_day')
       .eq('tier_key', tier)
       .maybeSingle(),
     db.from('membership_tier_settings')
@@ -89,19 +90,23 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     const style = tierRows.find((row: any) => row.tier_key === lowest)?.style_key;
     return tierStyles.has(String(style || '')) ? String(style) : '';
   };
-  const rawTierTicketLimit = Number(tierSettings.data?.usable_tickets_per_booking || 0);
-  const tierTicketLimit = Number.isInteger(rawTierTicketLimit) && rawTierTicketLimit >= 1 && rawTierTicketLimit <= 50 ? rawTierTicketLimit : 0;
-  const rawEventLimit = Number(eventSettings.data?.max_tickets_per_day ?? 1);
-  const eventTicketMaxPerDay = Number.isInteger(rawEventLimit) && rawEventLimit >= 0 && rawEventLimit <= 50 ? rawEventLimit : 1;
-  const rawPointLimit = Number(pointSettings.data?.max_tickets_per_redemption ?? 1);
-  const pointTicketMaxPerRedemption = Number.isInteger(rawPointLimit) && rawPointLimit >= 0 && rawPointLimit <= 50 ? rawPointLimit : 1;
+  const eventTicketMaxPerDay = effectiveTicketCap(eventSettings.data?.max_tickets_per_day,
+    tierEnabled ? tierSettings.data?.event_tickets_per_day : 0);
+  const pointTicketMaxPerRedemption = effectiveTicketCap(pointSettings.data?.max_tickets_per_redemption,
+    tierEnabled ? tierSettings.data?.point_tickets_per_use : 0);
+  const dailyUsage = allowed('events') && eventTicketMaxPerDay > 0 && bookingDate
+    ? db.rpc('booking_event_ticket_daily_usage', {
+        p_member_id: String(member.id), p_booking_date: bookingDate,
+        p_exclude_booking_id: currentBookingId || null,
+      })
+    : Promise.resolve(null);
   // Ticket-backed calendar activities are represented by the canonical event
   // offer above, so expired/full/used tickets cannot reappear as activities.
   const pointCardIds = [...new Set(points.map((offer) => String(offer.pointCardId || '')).filter(Boolean))];
   const pendingPointTicketIds = [...new Set(
     (pendingPointSelections.data || []).filter((row: any) => row.benefit_kind === 'points').map((row: any) => String(row.benefit_ref || '')).filter(Boolean)
   )];
-  const [pointBalancesResult, reservationTicketsResult] = await Promise.all([
+  const [pointBalancesResult, reservationTicketsResult, dayUsage] = await Promise.all([
     pointCardIds.length
       ? db.from('point_balances')
           .select('point_card_id,stamps')
@@ -114,7 +119,11 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           .eq('member_id', String(member.id))
           .in('ticket_id', pendingPointTicketIds)
       : Promise.resolve({ data: [], error: null }),
+    dailyUsage,
   ]);
+  if (dayUsage?.error) throw dayUsage.error;
+  if (dayUsage && (!Number.isInteger(dayUsage.data) || dayUsage.data < 0)) throw new Error('BOOKING_EVENT_DAILY_USAGE_INVALID');
+  const eventTicketRemaining = dayUsage ? remainingTicketCount(eventTicketMaxPerDay, dayUsage.data) : null;
   if (pointBalancesResult.error) throw pointBalancesResult.error;
   if (reservationTicketsResult.error) throw reservationTicketsResult.error;
   const pointBalanceByCard = new Map(
@@ -230,7 +239,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
     asOf: new Date().toISOString(),
     eventTicketMaxPerDay,
     pointTicketMaxPerRedemption,
-    tierTicketLimit,
+    eventTicketRemaining,
     items: [
       ...points.map((offer) => {
         const pointCardId = String(offer.pointCardId || '');

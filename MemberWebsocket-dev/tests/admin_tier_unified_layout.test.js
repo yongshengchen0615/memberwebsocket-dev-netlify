@@ -13,9 +13,9 @@ const tiers = [
   ['gold', 'Gold', '金級會員'],
   ['platinum', 'Platinum', '白金會員'],
 ];
-const perks = ['usableTicketsPerBooking', 'maxOnlineBookingDays', 'minOnlineBookingDays', 'activityBonusPercent', 'activityBonusPoints', 'showMonthlyPrivileges'];
+const perks = ['pointTicketsPerUse', 'eventTicketsPerDay', 'maxOnlineBookingDays', 'minOnlineBookingDays', 'activityBonusPercent', 'activityBonusPoints', 'showMonthlyPrivileges'];
 
-test('AC-001: each membership level contains its threshold, card style, and six privilege controls in ONE card', () => {
+test('AC-001: each membership level contains its threshold, card style, and seven privilege controls in ONE card', () => {
   const cards = [...html.matchAll(/<fieldset class="tier-combined-card" data-tier-group="([^"]+)"[^>]*>([\s\S]*?)<\/fieldset>/g)];
   assert.equal(cards.length, 4, 'expected one complete settings card per tier');
   assert.deepEqual(cards.map(match => match[1]), tiers.map(tier => tier[0]));
@@ -28,10 +28,13 @@ test('AC-001: each membership level contains its threshold, card style, and six 
     assert.match(markup, new RegExp('id="tier' + suffix + 'Style"'));
     assert.match(markup, /class="tier-combined-basics"/);
     assert.match(markup, /class="tier-combined-perks"/);
+    assert.match(markup, /集點卡單次最多使用票券數/);
+    assert.match(markup, /每日最多使用活動票券數/);
+    assert.doesNotMatch(markup, /每筆預約可用票券張數|usableTicketsPerBooking/);
     for (const perk of perks) {
       assert.match(markup, new RegExp('data-tier-key="' + key + '" data-tier-perk="' + perk + '"'));
     }
-    assert.equal((markup.match(/data-tier-perk=/g) || []).length, 6, 'no cross-tier privilege fields');
+    assert.equal((markup.match(/data-tier-perk=/g) || []).length, perks.length, 'no cross-tier privilege fields');
   }
 });
 

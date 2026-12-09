@@ -534,19 +534,22 @@ test('AC-PARTY-001: participant quantity controls eligibility and revokes obsole
   }finally{h.close();}
 });
 
-test('AC-TIER-002: tier-wide booking ticket cap hides unselected offers until deselection', async () => {
-  const h=fixture(async()=>({tierTicketLimit:1,eventTicketMaxPerDay:0,pointTicketMaxPerRedemption:0,items:[
+test('AC-TIER-002: a filled points cap never consumes the independent event allowance', async () => {
+  const h=fixture(async()=>({eventTicketMaxPerDay:3,eventTicketRemaining:1,pointTicketMaxPerRedemption:1,items:[
     {kind:'points',id:'POINT',selectionId:'PT',selectable:true,title:'集點券',cardId:'CARD',pointCost:3,pointBalance:8},
-    {kind:'event',id:'EVENT',selectionId:'EC',selectable:true,title:'活動券'}]}));
+    {kind:'points',id:'POINT2',selectionId:'PT2',selectable:true,title:'另一張集點券',cardId:'CARD',pointCost:3,pointBalance:8},
+    {kind:'event',id:'EVENT',selectionId:'EC',selectable:true,title:'已領票卷'}]}));
   try {
     h.start();await tick(10);
     const ids=()=>[...h.el('bookingBenefitsList').querySelectorAll('input[type="checkbox"]')].map(x=>x.dataset.bookingBenefitId).sort();
+    const pick=id=>h.el('bookingBenefitsList').querySelector(`input[data-booking-benefit-id="${id}"]`).click();
+    assert.deepEqual(ids(),['EC','PT','PT2']);
+    pick('PT');
     assert.deepEqual(ids(),['EC','PT']);
-    h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT"]').click();
-    assert.deepEqual(ids(),['PT'],'unselected offers must disappear at tier cap');
-    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())),[{kind:'points',id:'PT'}]);
-    h.el('bookingBenefitsList').querySelector('input[data-booking-benefit-id="PT"]').click();
-    assert.deepEqual(ids(),['EC','PT'],'releasing a selection restores remaining eligible offers');
+    pick('EC');
+    assert.deepEqual(JSON.parse(JSON.stringify(h.w.BookingBenefits.selectionPayload())),[{kind:'points',id:'PT'},{kind:'event',id:'EC'}]);
+    pick('PT');
+    assert.deepEqual(ids(),['EC','PT','PT2']);
   }finally{h.close();}
 });
 
