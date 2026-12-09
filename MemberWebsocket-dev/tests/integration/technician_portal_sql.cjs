@@ -638,8 +638,29 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await assert.rejects(h.db.query(`update ${t.runtime_schema}.booking_technicians set is_active=true where id=$1`,[tech.technicianId]),/TECHNICIAN_NOT_FOUND/);
   const sameName=await admin('roster.create',{...p,requestId:crypto.randomUUID(),applicantId:null});
   assert.notEqual(sameName.technician.technicianId,tech.technicianId,'name may be reused without rewriting historical rows');
-  const removedLinkRow=(await admin('get')).applications.find(x=>x.id===b.id);
-  await admin('review',{applicationId:b.id,expectedVersion:removedLinkRow.version,status:'suspended'});
+  const unassignedApproved=(await admin('get')).applications.find(x=>x.id===b.id);
+  const direct=(await admin('roster.create',{...p,name:'已核准直接移除',requestId:crypto.randomUUID(),
+    applicantId:b.id,expectedVersion:unassignedApproved.version})).technician;
+  assert.equal(direct.isActive,true);
+  const directMigration=fs.readFileSync(path.join(migrations,'20261205164545_require_suspended_technician_entrance.sql'),'utf8');
+  await h.db.exec(directMigration.split('-- Apply the same locked')[0]);
+  const directArgs={p_technician_id:direct.technicianId,p_expected_updated_at:direct.updatedAt,
+    p_expected_application_id:b.id,p_request_id:crypto.randomUUID()};
+  await lifecycle('roster.remove',{...directArgs,p_expected_application_id:null},'TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  await lifecycle('roster.remove',{...directArgs,p_expected_application_id:a.id},'PLATFORM_CONFLICT');
+  await lifecycle('roster.remove',directArgs,'TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  const finalApplicant=(await admin('get')).applications.find(x=>x.id===b.id);
+  await admin('review',{applicationId:b.id,expectedVersion:finalApplicant.version,status:'suspended'});
+  await lifecycle('roster.remove',{...directArgs,p_expected_application_id:null},'TECHNICIAN_MUST_BE_DISABLED');
+  const directRemoved=await lifecycle('roster.remove',directArgs);
+  assert.equal(directRemoved.removed,true);
+  assert.equal(directRemoved.unlinked,true);
+  const retained=(await h.db.query(`select is_active,removed_at from ${schema}.booking_technicians where id=$1`,[direct.technicianId])).rows[0];
+  assert.equal(retained.is_active,false);
+  assert.ok(retained.removed_at);
+  assert.deepEqual(await lifecycle('roster.remove',directArgs),directRemoved);
+  assert.equal((await admin('get')).applications.find(x=>x.id===b.id).technicianId,null);
+  assert.equal((await admin('get')).applications.find(x=>x.id===b.id).status,'suspended');
   const oldIssued=new Date().toISOString();
   await admin('settings.save',{expectedVersion:routeVersion,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
   assert.equal(await creds(routeVersion),null);

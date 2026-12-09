@@ -96,9 +96,13 @@
     document.addEventListener('technician-applications-updated', ({ detail }) => {
       const business = String(window.BusinessContext?.slug || state.config?.business || '');
       if (!bookingGranted() || !business || detail?.business !== business || !Array.isArray(detail.applicants)) return;
+      const currentBindings = rosterLineBindingSignature(business);
       state.applicantsScope = detail.unavailable === true ? '' : business;
       state.applicants = detail.applicants.filter(applicant => typeof applicant?.id === 'string' && applicant.id);
       renderLinkedTechnician();
+      if (!state.lifecycleBusy && currentBindings !== rosterLineBindingSignature(business)) {
+        renderTechnicians();
+      }
     });
     window.addEventListener('booking-admin:technician-provisioned',({detail})=>{
       const business=String(window.BusinessContext?.slug || state.config?.business || '');
@@ -771,6 +775,12 @@
     }
   }
 
+  function rosterLineBindingSignature(business) {
+    return business === state.applicantsScope
+      ? JSON.stringify(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a.id, a.entranceSuspended === true]).sort())
+      : '';
+  }
+
   function renderTechnicians(focusTechnicianId = null) {
     let focusButton = null;
     const list = document.getElementById(ids.technicianList);
@@ -787,6 +797,10 @@
     const disabledRows = allRows.filter((item) => !item.isActive);
     const rows = state.technicianTab === 'disabled' ? disabledRows : activeRows;
     const primaryId = String(state.data?.settings?.primaryTechnicianId || '');
+    const manager = lifecycleManager();
+    const bindings = manager?.business === state.applicantsScope
+      ? new Map(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a]))
+      : new Map();
 
     document.getElementById(ids.technicianActiveCount).textContent = String(activeRows.length);
     document.getElementById(ids.technicianDisabledCount).textContent = String(disabledRows.length);
@@ -859,8 +873,9 @@
       }
 
       row.append(statusAction);
-      if (!technician.isActive && lifecycleManager()?.request) {
-        row.append(rosterLifecycleControl('remove', technician));
+      const binding = bindings.get(technician.technicianId);
+      if (manager?.request && technician.technicianId !== primaryId && (binding?.entranceSuspended || (!binding && !technician.isActive))) {
+        row.append(rosterLifecycleControl('remove', technician, binding?.id || ''));
       }
       list.append(row);
     });
@@ -889,7 +904,9 @@
     prompt.hidden = true;
     const note = document.createElement('p');
     note.textContent = remove
-      ? '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
+      ? technician.isActive
+        ? '確定停用並移除這位技師？LINE 分配、上班時間與休假會一併解除，歷史預約會保留。'
+        : '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
       : '確定取消 LINE 技師分配？原本設定的上班時間與休假會移除，原申請仍維持已核准。';
     const feedback = document.createElement('p');
     feedback.className = 'form-message';
@@ -929,7 +946,7 @@
     const current = () => bookingGranted() && window.BusinessContext?.generation === session.generation &&
       String(window.BusinessContext?.slug || state.config?.business || '') === session.business;
     const action = 'platform.technician.roster.' + mode;
-    const payload = { technicianId, expectedUpdatedAt, ...(remove ? {} : {expectedApplicationId:applicationId}) };
+    const payload = { technicianId, expectedUpdatedAt, ...(applicationId ? {expectedApplicationId:applicationId} : {}) };
     const signature = JSON.stringify([session.business,action,payload]);
     if (state.lifecycleAttempt?.signature !== signature)
       state.lifecycleAttempt = {signature,requestId:crypto.randomUUID()};
@@ -957,7 +974,7 @@
       message(remove ? '技師已從名冊移除，歷史預約仍保留。' : '已取消分配並移除原上班時間與休假。','success');
       window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
-      if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
+      if (remove) document.getElementById(state.technicianTab === 'disabled' ? ids.technicianDisabledTab : ids.technicianActiveTab)?.focus();
       else document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
     } catch (error) {
       if (current()) {

@@ -4168,7 +4168,8 @@ test('native technician roster unlink and removal honor original locks, replay a
       " perform platform_private.require_operator_action(p_actor,p_tenant_id,p_issued_at,'booking.roster');\n perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));");
   await h.db.exec(original);
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164330_root_native_technician_roster_lifecycle.sql','20261205164544_technician_removal_unsettled_guard.sql']){
+    '20261205164330_root_native_technician_roster_lifecycle.sql','20261205164544_technician_removal_unsettled_guard.sql',
+    '20261205164545_require_suspended_technician_entrance.sql']){
     await h.db.exec(read(file));
   }
   const owner='U'+'2'.repeat(32),first=await h.approve(owner,'test-root-roster'),other=await h.approve(owner,'test-root-roster-second');
@@ -4263,6 +4264,16 @@ test('native technician roster unlink and removal honor original locks, replay a
   expect((await h.db.query(`select action,actor from platform_private.audit_events where tenant_id=$1
    and action in ('TECHNICIAN_ROSTER_UNLINKED','TECHNICIAN_ROSTER_REMOVED') order by action`,[first.id])).rows)
     .toEqual([{action:'TECHNICIAN_ROSTER_REMOVED',actor:h.root},{action:'TECHNICIAN_ROSTER_UNLINKED',actor:h.root}]);
+  const linked=(await h.db.query(`insert into ${schema}.booking_technicians(name,created_by,is_active)
+    values('另位已核准技師','fixture',true) returning id,to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as version`)).rows[0];
+  await h.db.query('update platform_private.technician_applications set technician_id=$2 where id=$1',[app.id,linked.id]);
+  const linkedRemoval={requestId:crypto.randomUUID(),technicianId:linked.id,expectedApplicationId:app.id,expectedUpdatedAt:linked.version};
+  expect((await call('platform.technician.roster.remove',linkedRemoval)).body.error.code).toBe('TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  await h.db.query("update platform_private.technician_applications set status='suspended' where id=$1",[app.id]);
+  expect((await call('platform.technician.roster.remove',{...linkedRemoval,business:other.slug})).status).toBe(401);
+  const linkedRemoved=await call('platform.technician.roster.remove',linkedRemoval);
+  expect(linkedRemoved.body.data).toMatchObject({removed:true,unlinked:true,technicianId:linked.id});
+  expect(await call('platform.technician.roster.remove',linkedRemoval)).toEqual(linkedRemoved);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('platform.technician.roster.remove',removal)).status).toBe(403);
  }finally{await h.db.close();}

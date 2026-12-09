@@ -194,11 +194,12 @@
       }
       content.append(el('p','在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。'));
       const services=Array.isArray(reply.reviewServices) ? reply.reviewServices.filter(row=>typeof row?.id==='string'&&typeof row.name==='string') : [];
+      const reviewStatusById=new Map(reply.applications.map(a=>[a.id,a.status]));
       root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
         applicants:(Array.isArray(reply.rosterLineAccounts) ? reply.rosterLineAccounts :
           reply.applications.filter(a=>a?.technicianId))
           .filter(a=>typeof a?.id==='string')
-          .map(({id,displayName,technicianId,assignable})=>({id,displayName,technicianId:technicianId||null,assignable:assignable===true}))}}));
+          .map(({id,displayName,technicianId,assignable})=>({id,displayName,technicianId:technicianId||null,assignable:assignable===true,...(reviewStatusById.get(id)==='suspended'?{entranceSuspended:true}:{})}))}}));
       const editable=new Set(reply.applications.filter(row=>row&&!row.technicianId&&
         ['pending','approved','suspended'].includes(row.status)).map(row=>row.id));
       for(const id of reviewDrafts.keys())if(!editable.has(id))reviewDrafts.delete(id);

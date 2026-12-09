@@ -47,6 +47,7 @@ const errors = [
   ['TECHNICIAN_CHANNEL_CONFLICT',409,'此技師 LINE 通道已綁定其他商家。'],
   ['TECHNICIAN_ALREADY_LINKED',409,'這位技師已分配資料，請重新整理。'],
   ['TECHNICIAN_UNAVAILABLE',403,'此商家的技師入口尚未開放或已停用。'],
+  ['TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED',409,'請先到「申請審核」選擇「停用技師入口」，再移除這位技師。'],
   ['TECHNICIAN_MUST_BE_DISABLED',409,'請先停用技師，再從已停用名冊移除。'],
   ['TECHNICIAN_NOT_FOUND',404,'找不到這筆技師資料或無權查看。'],
   ['PLATFORM_IMMUTABLE_IDENTITY',409,'已有技師申請，不能直接更換其 LINE 登入 Channel。'],
