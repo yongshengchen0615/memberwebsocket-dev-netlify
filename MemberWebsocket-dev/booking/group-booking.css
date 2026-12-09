@@ -86,10 +86,19 @@ html[data-theme="dark"] #bookingView .participant-card .service-add-button {
 /* Inline status leaves keyboard focus and the selected controls in place. */
 .booking-required-scroll-notice {
   margin: .35rem 0 .4rem;
-  padding: .55rem .7rem;
-  border-inline-start: .25rem solid currentColor;
-  color: var(--theme-text, #273c34);
-  background-color: var(--theme-surface-raised, #f1f5ee);
-  font-weight: 700;
+  padding: .75rem .85rem;
+  border: 2px solid #9a500b;
+  border-inline-start-width: .4rem;
+  border-radius: .65rem;
+  color: #542800;
+  background-color: #fff1ce;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  font-weight: 800;
   overflow-wrap: anywhere;
+}
+:root[data-theme="dark"] .booking-required-scroll-notice {
+  color: #ffecb8;
+  background-color: #382509;
+  border-color: #ffbc62;
 }

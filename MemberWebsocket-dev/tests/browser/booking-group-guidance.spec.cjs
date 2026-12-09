@@ -493,6 +493,7 @@ test('native touch scroll returns to an unfinished service, including resize/foc
     const touch=async(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:220,y,id:1}]:[]});
     await touch('touchStart',285);
     for(const y of [255,215,166,109,45])await touch('touchMove',y);
+    await expect(note).toHaveText('請選擇服務項目'); // The finger is still on the screen.
     await touch('touchEnd');
     await expect(note).toHaveText('請選擇服務項目');
     await expect(note).toBeInViewport();
@@ -509,7 +510,7 @@ test('required-field return follows the actual booking stylesheet after a deskto
         </div><div class="booking-selection-modal-footer">下一步</div>
       </div>
     </section>`);
-  for(const file of ['calendar-flow.css','booking-mobile.css'])await page.addStyleTag({content:read('booking/'+file)});
+  for(const file of ['calendar-flow.css','booking-mobile.css','group-booking.css'])await page.addStyleTag({content:read('booking/'+file)});
   await page.addScriptTag({content:read('booking/required-scroll.js')});
   await page.evaluate(()=>{
     window.guard=BookingRequiredScroll.installBookingDialog(document.querySelector('.booking-selection-modal-body'),
@@ -532,9 +533,14 @@ test('required-field return follows the actual booking stylesheet after a deskto
   await page.mouse.wheel(0,440);
   await expect(notice).toHaveText('請選擇性別');
   await expect(notice).toBeInViewport();
+  await expect(notice).toHaveAttribute('aria-atomic','true');
+  await expect(notice).toHaveCSS('font-weight','800');
+  await expect(notice).toHaveCSS('border-inline-start-style','solid');
+  await page.evaluate(()=>{document.documentElement.dataset.theme='dark';});
+  await expect(notice).toHaveCSS('background-color','rgb(56, 37, 9)');
 });
 
-test('touch intent survives a late momentum crossing but expires after scrolling settles', async ({browser})=>{
+test('touch returns during late momentum before it settles and rejects unrelated scrolling', async ({browser})=>{
   const context=await browser.newContext({viewport:{width:390,height:720},hasTouch:true,isMobile:true,deviceScaleFactor:1});
   const page=await context.newPage();
   try {
@@ -560,21 +566,35 @@ test('touch intent survives a late momentum crossing but expires after scrolling
     await send('touchMove',225);
     await send('touchMove',203);
     await send('touchEnd');
-    const crossingAge=await page.evaluate(()=>new Promise(resolve=>{
+    const duringFling=await page.evaluate(()=>new Promise(resolve=>{
       const scroller=document.querySelector('#scroller');
       const initial=scroller.scrollTop;
       const start=performance.now();
+      const frames=[];
+      const noteSelector='.booking-required-scroll-notice';
+      let crossingTime=null;
+      const noticeObserver=new MutationObserver(() => {
+        if(document.querySelector(noteSelector)&&crossingTime===null)crossingTime=performance.now();
+      });
+      noticeObserver.observe(scroller,{childList:true,subtree:true});
       function next(now) {
-        const progress=Math.min(1,(now-start)/580);
-        scroller.scrollTop=initial+(515-initial)*progress;
+        const progress=Math.min(1,(now-start)/720);
+        const target=initial+(560-initial)*progress;
+        scroller.scrollTop=target;
+        if (target>=520 && progress<1)frames.push(crossingTime!==null);
         if(progress<1)requestAnimationFrame(next);
-        else resolve(performance.now()-window.lastTouchMove);
+        else {
+          noticeObserver.disconnect();
+          resolve({seenWhileScrolling:frames.some(Boolean),age:now-window.lastTouchMove});
+        }
       }
       requestAnimationFrame(next);
     }));
-    expect(crossingAge).toBeGreaterThan(350);
+    expect(duringFling.age).toBeGreaterThan(350);
+    expect(duringFling.seenWhileScrolling).toBe(true);
     const notice=page.locator('.booking-required-scroll-notice');
     await expect(notice).toHaveText('請選擇服務項目');
+    await expect(notice).toBeInViewport();
     await page.evaluate(()=>{guard.clear();document.querySelector('#scroller').scrollTop=0;});
     await send('touchStart',245);
     await send('touchMove',222);
