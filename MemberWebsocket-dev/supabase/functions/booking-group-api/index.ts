@@ -1,3 +1,4 @@
+import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
 import { technicianSetupInput } from '../_shared/technician-handler.mjs';
@@ -78,8 +79,8 @@ function mapDbError(error: any): ApiError {
     ["BOOKING_CONFLICT",409,"BOOKING_CONFLICT","預約已被更新，請重新整理後再操作。"],
     ["BOOKING_CANCELLATION_PENDING",409,"BOOKING_CANCELLATION_PENDING","這筆預約已有待確認的取消申請，請先完成取消審核後再修改。"],
     ["BOOKING_NOT_EDITABLE",409,"BOOKING_NOT_EDITABLE","這筆預約目前無法修改。"],
-    ["INVALID_BOOKING_REMINDER",400,"INVALID_BOOKING_REMINDER","請選擇正確的前一天提醒時間。"],
-    ["REMINDER_TIME_PASSED",409,"REMINDER_TIME_PASSED","所選前一天提醒時間已過，請關閉提醒或修改時間。"],
+    ["INVALID_BOOKING_REMINDER",400,"INVALID_BOOKING_REMINDER","請選擇預約前 1–24 小時提醒。"],
+    ["REMINDER_TIME_PASSED",409,"REMINDER_TIME_PASSED","這個提醒時間已過，請調整提醒時間或關閉提醒。"],
     ["BOOKING_REMINDER_OWNER_MISMATCH",403,"BOOKING_REMINDER_OWNER_MISMATCH","無法修改不屬於你的預約。"],
     ["BOOKING_TOO_EARLY",409,"BOOKING_TOO_EARLY","尚未符合提前預約天數。"],
     ["BOOKING_TOO_FAR",409,"BOOKING_TOO_FAR","此日期超過可預約範圍。"],
@@ -261,7 +262,7 @@ async function fullBooking(s: SupabaseClient, id: string) {
   if (ir.error) throw mapDbError(ir.error);
   if (benefitResult.error) throw mapDbError(benefitResult.error);
   const items=(ir.data||[]).map(itemClient), benefits=(benefitResult.data||[]).filter((x:any)=>["points","event"].includes(String(x.benefit_kind||""))).map((x:any)=>({kind:x.benefit_kind,id:x.benefit_ref,title:x.title_snapshot||"可用權益",status:x.status||"pending",cancellationReason:x.result?.cancellationReason||"",redeemedAt:x.redeemed_at||null})), g=(await groupData(s,[id])).get(id)||{}, r=br.data;
-  return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
+  return { bookingId:r.id, requestId:r.request_id, serviceId:r.service_id, serviceTitle:items.map((x:any)=>x.serviceTitle).join(" + ")||"預約項目", items, benefits, totalDurationMinutes:Number(r.total_duration_minutes||30), totalAmount:items.reduce((sum:number,x:any)=>sum+Number(x.subtotalAmount||0),0), memberId:r.member_id, memberDisplayName:r.members?.display_name||"", memberCode:r.members?.member_code||"", bookingDate:r.booking_date, startTime:String(r.start_time||"").slice(0,5), endTime:String(r.end_time||"").slice(0,5), startAt:localTimestamp(r.start_at), endAt:localTimestamp(r.end_at), status:r.status, memberNote:r.member_note||"", reminderEnabled:r.reminder_enabled===true, reminderLeadHours:r.reminder_lead_hours??null, reminderTime:String(r.reminder_time||"18:00:00").slice(0,5), adminNote:r.admin_note||"", completedAt:r.completed_at||null, confirmedAt:r.confirmed_at, rejectedAt:r.rejected_at, cancelledAt:r.cancelled_at, createdAt:r.created_at, updatedAt:r.updated_at, contactSource:r.contact_source||"member", contactSurname:r.contact_surname||"", contactSalutation:r.contact_salutation||"", contactPhone:r.service_recipient_member_id ? "" : formatBookingPhone(r.contact_phone||""), ...g };
 }
 
 async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSalutation = "", memberRead = false) {
@@ -473,13 +474,9 @@ async function validateBookingBenefitSelectionLimit(s: SupabaseClient, value: un
   return benefits;
 }
 function reminderInput(body: Json) {
-  const enabled = body.reminderEnabled === undefined ? false : body.reminderEnabled;
-  const time = body.reminderTime === undefined ? "18:00" : body.reminderTime;
-  if (typeof enabled !== "boolean" || typeof time !== "string"
-      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-    throw new ApiError(400,"INVALID_BOOKING_REMINDER","請選擇正確的前一天提醒時間。");
-  }
-  return {p_reminder_enabled:enabled,p_reminder_time:`${time}:00`};
+  const reminder = normalizeBookingReminder(body);
+  if (!reminder) throw new ApiError(400,"INVALID_BOOKING_REMINDER","請選擇預約前 1–24 小時提醒。");
+  return reminder;
 }
 async function createBooking(s: SupabaseClient, i: Identity, m: any, body: Json) {
   assertSelfBookingRequest(body);
@@ -642,8 +639,7 @@ async function recoverCommittedMemberOnsiteWrite(s: SupabaseClient, m: any, body
       || ("isDelegatedBooking" in booking && booking.isDelegatedBooking)) return null;
   const reminder=reminderInput(body);
   if (booking.bookingDate!==dateValue(body.bookingDate) || booking.startTime!==timeValue(body.startTime)
-      || booking.reminderEnabled!==reminder.p_reminder_enabled
-      || String(booking.reminderTime).slice(0,5)!==reminder.p_reminder_time.slice(0,5)) {
+      || !bookingReminderMatches(booking,reminder)) {
     throw new ApiError(409,"REQUEST_ID_CONFLICT","操作識別碼已用於其他內容，請重新整理。");
   }
   return {booking};

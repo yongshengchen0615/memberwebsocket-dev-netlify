@@ -107,22 +107,26 @@ test('inactive booking link does not show a record, active link and snapshot mod
   await expect(page.locator('#bookingAccessibleToggle')).toHaveAttribute('aria-pressed','false');
 });
 
-test('member booking allows per-appointment LINE reminder consent and previous-day time', async ({page}) => {
+test('member booking allows per-appointment LINE reminders from 1 to 24 hours', async ({page}) => {
   await page.goto(base + '/booking/');
   await expect(page.locator('#calendarGrid')).toBeVisible();
   await page.locator('[data-date="2026-10-31"]').click();
   await page.locator('#startDayBookingButton').click();
   await expect(page.locator('#appointmentPanel')).toBeVisible();
   const consent = page.locator('#bookingReminderEnabled');
-  const time = page.locator('#bookingReminderTime');
+  const hours = page.getByLabel('預約前幾小時提醒', { exact: true });
   await expect(consent).not.toBeChecked();
-  await expect(time).toBeDisabled();
+  await expect(hours).toBeDisabled();
   await consent.check();
-  await expect(time).toBeEnabled();
-  await time.fill('19:30');
-  await expect(time).toHaveValue('19:30');
+  await expect(hours).toBeEnabled();
+  expect(await hours.locator('option').evaluateAll(nodes=>nodes.map(option=>option.value)))
+    .toEqual(Array.from({length:24},(_,index)=>String(index+1)));
+  await hours.selectOption('1');
+  await expect(hours).toHaveValue('1');
+  await hours.selectOption('24');
+  await expect(hours).toHaveValue('24');
   await consent.uncheck();
-  await expect(time).toBeDisabled();
+  await expect(hours).toBeDisabled();
 });
 
 for (const width of [390, 1280]) test('phone-only date displays reference items, not an online form, at '+width+'px', async ({ page }) => {

@@ -6,10 +6,8 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const files = [
-  ['booking/app.js', 'reminderTime'],
-  ['supabase/functions/booking-api/index.ts', 'time'],
-  ['supabase/functions/booking-group-api/index.ts', 'time'],
-  ['supabase/functions/booking-contact-api/index.ts', 'reminderTime'],
+  ['booking/app.js', 'time'],
+  ['supabase/functions/_shared/booking-reminder-preference.mjs', 'time'],
 ];
 
 function validator(file, variable) {

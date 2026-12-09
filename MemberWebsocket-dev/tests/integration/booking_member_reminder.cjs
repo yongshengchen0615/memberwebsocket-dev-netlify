@@ -15,14 +15,14 @@ test('AC-002: existing and future tenant reminder messages preserve text, bounds
 });
 
 test('booking reminder SQL migration: atomic preferences, idempotency, opt-out and dispatch gate', async t => {
-  const db = new PGlite();
+  const pg = process.env.CI === 'true' && process.env.POSTGRES_TEST_PORT
+    ? await require('./postgres/database.cjs')() : null;
+  const db = pg?.db ?? new PGlite();
   const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
   const one = async (sql, params = []) => (await rows(sql, params))[0];
   try {
     await db.exec(`
-create role anon;
-create role authenticated;
-create role service_role;
+${pg?.rolesCreated ? '' : 'create role anon; create role authenticated; create role service_role;'}
 create schema booking_notifications;
 create table public.members(id uuid primary key, line_user_id text, is_test_account boolean not null default false);
 create table public.booking_settings(id integer primary key, reminder_enabled boolean not null default false, reminder_time time not null default '18:00');
@@ -111,6 +111,105 @@ end $stub$;
       await rows('update public.bookings set reminder_enabled=false where id=$1', [active.id]);
       assert.equal((await one('select public.skip_invalid_booking_reminder($1,1) suppressed', [queued.id])).suppressed, true);
       assert.equal((await one('select status from booking_notifications.outbox where id=$1', [queued.id])).status, 'skipped');
+    });
+
+    await t.test('AC-LEAD: integer hours persist transactionally and idempotent retries cannot change them', async () => {
+      await db.exec(`create schema platform_private;
+        create table platform_private.tenants(id uuid primary key,runtime_schema text not null);`);
+      const rollout = fs.readFileSync(path.resolve(__dirname,
+        '../../supabase/migrations/20261031095500_business_booking_reminder_rollout.sql'),'utf8');
+      await db.exec(rollout.split('-- Upgrade existing tenants.')[0]);
+      // The fixture's earlier provisioner creates isolated tenant tables and
+      // executes the actual existing reminder installer (no LINE transport).
+      await db.exec(`create function public.platform_provision_business(p_id uuid)
+      returns void language plpgsql as $fixture$
+      declare scope text; source text;
+      begin
+        select runtime_schema into strict scope from platform_private.tenants where id=p_id;
+        execute format('create schema %I',scope);
+        execute format('create table %I.members(like public.members including all)',scope);
+        execute format('create table %I.bookings(like public.bookings including all)',scope);
+        execute format('alter table %I.bookings drop column if exists reminder_lead_hours',scope);
+        execute format('create table %I.booking_settings(like public.booking_settings including all)',scope);
+        execute format('create table %I.notice_outbox(like booking_notifications.outbox including all)',scope);
+        execute format('create table %I.notice_config(like booking_notifications.config including all)',scope);
+        execute format('insert into %I.notice_config values(true,true)',scope);
+        select pg_get_functiondef('public.create_booking_bundle_with_benefits_request(text,uuid,date,time,jsonb,text,jsonb)'::regprocedure) into source;
+        execute replace(source,'public.',format('%I.',scope));
+        perform platform_private.install_booking_reminder(scope);
+      end $fixture$;`);
+      await db.exec(`insert into platform_private.tenants values
+        ('40000000-0000-4000-8000-000000000001','business_${'a'.repeat(32)}'),
+        ('40000000-0000-4000-8000-000000000002','business_${'b'.repeat(32)}');
+        select public.platform_provision_business('40000000-0000-4000-8000-000000000001');`);
+      await db.exec(fs.readFileSync(path.resolve(__dirname,
+        '../../supabase/migrations/20261205164553_booking_reminder_lead_hours.sql'),'utf8'));
+      const callLead = (requestId, hours, day = future, start = '10:00') => db.query(
+        'select (public.create_booking_bundle_with_benefits_reminder($1,$2,$3,$4,$5,$6,$7,true,$8,$9)).*',
+        [requestId,memberId,day,start,'[]','','[]','18:00',hours]);
+      const oneHour=(await callLead('BOOK-lead-01',1)).rows[0];
+      assert.equal(oneHour.reminder_lead_hours,1);
+      assert.equal((await callLead('BOOK-lead-01',1)).rows[0].id,oneHour.id);
+      await assert.rejects(callLead('BOOK-lead-01',2),/REQUEST_ID_CONFLICT/);
+      assert.equal((await callLead('BOOK-lead-24',24)).rows[0].reminder_lead_hours,24);
+      await assert.rejects(callLead('BOOK-lead-bad',25),/INVALID_BOOKING_REMINDER/);
+      await assert.rejects(callLead('BOOK-lead-zero',0),/INVALID_BOOKING_REMINDER/);
+      await assert.rejects(callLead('BOOK-lead-late',24,(await one("select (now() at time zone 'Asia/Taipei')::date::text as d")).d),/REMINDER_TIME_PASSED/);
+      assert.equal((await one("select count(*)::int n from public.bookings where request_id in ('BOOK-lead-bad','BOOK-lead-zero','BOOK-lead-late')")).n,0);
+      assert.equal((await one("select reminder_lead_hours from public.bookings where request_id='BOOK-before-migration'")).reminder_lead_hours,null);
+      assert.equal((await call('BOOK-legacy-still-works',true,'07:30')).rows[0].reminder_lead_hours,null);
+      const signature='public.create_booking_bundle_with_benefits_reminder(text,uuid,date,time,jsonb,text,jsonb,boolean,time,integer)';
+      assert.equal((await one("select has_function_privilege('authenticated',$1,'execute') as allowed",[signature])).allowed,false);
+    });
+
+    await t.test('AC-LEAD: same key in old and future merchant schemas does not share preferences or outbox', async () => {
+      const a='business_'+'a'.repeat(32), b='business_'+'b'.repeat(32);
+      await rows("select public.platform_provision_business('40000000-0000-4000-8000-000000000002')");
+      for(const [scope,hours,line] of [[a,1,memberLine],[b,24,'U'+'b'.repeat(32)]]) {
+        await rows(`insert into ${scope}.members(id,line_user_id) values($1,$2)`,[memberId,line]);
+        const booking=await one(`select (${scope}.create_booking_bundle_with_benefits_reminder(
+          $1,$2,$3,$4,$5,$6,$7,true,$8,$9)).*`,['BOOK-same-tenant-key',memberId,future,'10:00','[]','','[]','18:00',hours]);
+        assert.equal(booking.reminder_lead_hours,hours);
+        await rows(`update ${scope}.bookings set start_at=(now() at time zone 'Asia/Taipei')+interval '8 hours' where id=$1`,[booking.id]);
+        if(scope===b) {
+          await rows(`update ${scope}.notice_config set enabled=false`);
+          await rows(`select ${scope}.notice_sync_day_before_reminders()`);
+          assert.deepEqual(await rows(`select booking_id from ${scope}.notice_outbox`),[]);
+          await rows(`update ${scope}.notice_config set enabled=true`);
+        }
+        await rows(`select ${scope}.notice_sync_day_before_reminders()`);
+        assert.deepEqual(await rows(`select booking_id,recipient from ${scope}.notice_outbox`),[{booking_id:booking.id,recipient:line}]);
+        await assert.rejects(rows(`select platform_private.install_booking_reminder_lead_hours($1)`,['pg_catalog']),/BUSINESS_SCHEMA_INVALID/);
+      }
+    });
+
+    await t.test('AC-LEAD: reschedule shares one outbox row, worker rechecks due time, and cancellation suppresses it', async () => {
+      const result=await one(`update public.bookings set start_at=(now() at time zone 'Asia/Taipei')+interval '40 minutes'
+        where request_id='BOOK-lead-01' returning id`);
+      await db.query('select booking_notifications.sync_day_before_reminders()');
+      const first=await one(`select q.id,q.status,q.next_attempt_at=b.start_at at time zone 'Asia/Taipei'-interval '1 hour' as correct
+        from booking_notifications.outbox q join public.bookings b on b.id=q.booking_id where b.id=$1`,[result.id]);
+      assert.equal(first.status,'pending');
+      assert.equal(first.correct,true);
+      await rows(`update public.bookings set start_at=(now() at time zone 'Asia/Taipei')+interval '2 hours' where id=$1`,[result.id]);
+      await db.query('select booking_notifications.sync_day_before_reminders()');
+      assert.deepEqual(await rows('select id from booking_notifications.outbox where booking_id=$1',[result.id]),[{id:first.id}]);
+      await rows("update booking_notifications.outbox set status='sending',attempt_count=1 where id=$1",[first.id]);
+      assert.equal((await one('select public.skip_invalid_booking_reminder($1,1) as suppress',[first.id])).suppress,true);
+      await rows("update booking_notifications.outbox set status='pending',attempt_count=0 where id=$1",[first.id]);
+      await rows(`update public.bookings set start_at=(now() at time zone 'Asia/Taipei')+interval '40 minutes' where id=$1`,[result.id]);
+      await db.query('select booking_notifications.sync_day_before_reminders()');
+      await rows("update booking_notifications.outbox set status='sending',attempt_count=1 where id=$1",[first.id]);
+      assert.equal((await one('select public.skip_invalid_booking_reminder($1,1) as suppress',[first.id])).suppress,false);
+      await rows("update public.bookings set cancellation_requested_at=now() where id=$1",[result.id]);
+      assert.equal((await one('select public.skip_invalid_booking_reminder($1,1) as suppress',[first.id])).suppress,true);
+      assert.equal((await one('select status from booking_notifications.outbox where id=$1',[first.id])).status,'skipped');
+      // Even a later edit/retry must not re-send an already accepted booking reminder.
+      await rows("update booking_notifications.outbox set status='accepted' where id=$1",[first.id]);
+      await rows("update public.bookings set cancellation_requested_at=null where id=$1",[result.id]);
+      await db.query('select booking_notifications.sync_day_before_reminders()');
+      assert.deepEqual(await rows('select id,status from booking_notifications.outbox where booking_id=$1',[result.id]),
+        [{id:first.id,status:'accepted'}]);
     });
   } finally {
     await db.close();

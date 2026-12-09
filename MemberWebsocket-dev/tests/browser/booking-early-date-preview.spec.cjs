@@ -147,7 +147,7 @@ test('booking shows authenticated date choices before service/history bootstrap 
   await expect(page.locator('#appointmentPanel')).toBeVisible();
   await expect(page.locator('#bookingOptionsLoading')).toBeVisible();
   await page.locator('#bookingReminderEnabled').check();
-  await expect(page.locator('#bookingReminderTime')).toBeEnabled();
+  await expect(page.locator('#bookingReminderLeadHours')).toBeEnabled();
   expect(h.calls).not.toContain('user.booking.slots');
   expect(h.calls.indexOf('user.booking.session.claim')).toBeLessThan(h.calls.indexOf('user.booking.calendar'));
   h.hold.release();
