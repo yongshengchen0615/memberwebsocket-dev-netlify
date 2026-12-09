@@ -27,19 +27,23 @@ export function bookingTechnicianViolation(participant, technician, services) {
       return { code: 'BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED', message: '所選技師無法提供其中一項服務，請更換技師或預約項目。' };
     }
   }
-  // An unassigned technician is an onsite female-service request. A specifically
-  // selected technician must still be female (checked again by the DB guard).
+  // A named technician for a restricted female participant must be female
+  // (checked again by the DB guard). Onsite permission is checked separately.
   if (gender === 'female' && hasGenderRule && technician && technician.gender !== 'female') {
     return { code: 'BOOKING_FEMALE_TECHNICIAN_REQUIRED', message: '此項目的女性預約人只能選擇女性技師，請指定可服務的女性技師。' };
   }
   return null;
 }
 
-// A missing flag is a legacy response before the merchant schema rollout.
-export function memberOnsiteViolation(participant, services, allowance) {
-  if (participant?.technicianId || allowance === undefined) return null;
-  if (allowance === true && participant?.gender === 'female' &&
-      services.some(requiresFemaleTechnicianForFemaleClient)) return null;
+// Both missing flags indicate a legacy response before schema rollout.
+/** @param {boolean | undefined} [allowGeneral] */
+export function memberOnsiteViolation(participant, services, allowFemale, allowGeneral = undefined) {
+  if (participant?.technicianId || (allowFemale === undefined && allowGeneral === undefined)) return null;
+  const femaleRule = services.some(requiresFemaleTechnicianForFemaleClient);
+  const gender = participant?.gender;
+  const restricted = femaleRule && gender === 'female';
+  if ((!femaleRule || gender === 'female' || gender === 'male') &&
+      (restricted ? allowFemale : allowGeneral) === true) return null;
   return {
     code: 'BOOKING_ONSITE_UNAVAILABLE',
     message: '此預約無法使用現場安排，請選擇可服務的技師；若沒有可選技師，這次無法預約。',

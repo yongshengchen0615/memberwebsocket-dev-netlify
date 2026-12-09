@@ -40,6 +40,7 @@
     primaryTechnician: 'bookingAdminPrimaryTechnician',
     requirePrimaryTechnician: 'bookingAdminRequirePrimaryTechnician',
     allowMemberOnsiteFemale: 'bookingAdminAllowMemberOnsiteFemale',
+    allowMemberOnsiteGeneral: 'bookingAdminAllowMemberOnsiteGeneral',
     settingsSave: 'bookingAdminSavePartySizeButton',
     technicianForm: 'bookingAdminTechnicianForm',
     technicianId: 'bookingAdminTechnicianId',
@@ -144,6 +145,10 @@
           <label class="booking-admin-resource-toggle booking-admin-policy-toggle">
             <input id="${ids.requirePrimaryTechnician}" type="checkbox" aria-describedby="bookingAdminPrimaryRequirementHint" checked>
             <span><strong>必須預約主要技師才能成立預約</strong><small id="bookingAdminPrimaryRequirementHint">每筆預約至少一位服務對象須選擇主要技師。</small></span>
+          </label>
+          <label class="booking-admin-resource-toggle booking-admin-policy-toggle">
+            <input id="${ids.allowMemberOnsiteGeneral}" type="checkbox" aria-describedby="bookingAdminMemberOnsiteGeneralHint" disabled>
+            <span><strong>允許現場安排</strong><small id="bookingAdminMemberOnsiteGeneralHint">適用於不需指定女性技師的服務。可與下方設定同時開啟。</small></span>
           </label>
           <label class="booking-admin-resource-toggle booking-admin-policy-toggle">
             <input id="${ids.allowMemberOnsiteFemale}" type="checkbox" aria-describedby="bookingAdminMemberOnsiteHint" checked disabled>
@@ -545,6 +550,9 @@
       const onsite=document.getElementById(ids.allowMemberOnsiteFemale);
       onsite.checked=state.data.settings.allowMemberOnsiteFemale!==false;
       onsite.disabled=typeof state.data.settings.allowMemberOnsiteFemale!=='boolean';
+      const generalOnsite=document.getElementById(ids.allowMemberOnsiteGeneral);
+      generalOnsite.checked=state.data.settings.allowMemberOnsiteGeneral===true;
+      generalOnsite.disabled=typeof state.data.settings.allowMemberOnsiteGeneral!=='boolean';
       renderRequirementHint();
       renderPrimaryOptions();
       renderTechnicians();
@@ -599,6 +607,8 @@
     const requirePrimaryTechnician = document.getElementById(ids.requirePrimaryTechnician).checked;
     const onsite=document.getElementById(ids.allowMemberOnsiteFemale);
     const allowMemberOnsiteFemale=onsite.disabled?undefined:onsite.checked;
+    const generalOnsite=document.getElementById(ids.allowMemberOnsiteGeneral);
+    const allowMemberOnsiteGeneral=generalOnsite.disabled?undefined:generalOnsite.checked;
     if (!Number.isInteger(value) || value < 1 || value > 10) return showMessage('預約人數上限必須是 1–10 的整數。', 'error');
     if (requirePrimaryTechnician && !primaryTechnicianId) return showMessage('請選擇主要技師。', 'error');
 
@@ -614,6 +624,7 @@
         primaryTechnicianId,
         requirePrimaryTechnician,
         ...(allowMemberOnsiteFemale===undefined?{}:{allowMemberOnsiteFemale}),
+        ...(allowMemberOnsiteGeneral===undefined?{}:{allowMemberOnsiteGeneral}),
         expectedUpdatedAt: state.data?.settings?.updatedAt || undefined,
       }, true);
       state.data = state.data || { settings: {}, technicians: [] };

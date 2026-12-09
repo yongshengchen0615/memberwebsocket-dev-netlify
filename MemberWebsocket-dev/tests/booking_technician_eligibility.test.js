@@ -121,3 +121,22 @@ test('member onsite assignment requires a female guest, a restricted service, an
  for(const [gender,items,allow] of [['female',restricted,false],['male',restricted,true],['female',general,true],['',restricted,true]])
   assert.equal(v(gender,items,allow).code,'BOOKING_ONSITE_UNAVAILABLE');
 });
+
+test('member onsite uses only the applicable merchant switch for each participant', async()=>{
+ const {memberOnsiteViolation}=await import('../supabase/functions/_shared/booking-technician-eligibility.mjs');
+ const restricted={female_requires_female_technician:true};
+ const general={female_requires_female_technician:false};
+ const blocked=(gender,items,femaleOn,generalOn,technicianId=null)=>
+  memberOnsiteViolation({gender,technicianId},items,femaleOn,generalOn)?.code??null;
+ const denied='BOOKING_ONSITE_UNAVAILABLE';
+ for(const femaleOn of [false,true])for(const generalOn of [false,true]){
+  assert.equal(blocked('female',[general],femaleOn,generalOn),generalOn?null:denied);
+  assert.equal(blocked('male',[general],femaleOn,generalOn),generalOn?null:denied);
+  assert.equal(blocked('female',[general,restricted],femaleOn,generalOn),femaleOn?null:denied);
+  assert.equal(blocked('male',[restricted],femaleOn,generalOn),generalOn?null:denied);
+  assert.equal(blocked('female',[restricted],femaleOn,generalOn,'named'),null);
+ }
+ assert.equal(blocked('',[restricted],true,true),denied,'cannot use missing gender to bypass an item rule');
+ assert.equal(blocked('female',[general],true,undefined),denied,'female-only responses keep their current behavior');
+ assert.equal(blocked('female',[general],undefined,undefined),null,'legacy absence remains backwards compatible');
+});

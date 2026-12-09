@@ -17,6 +17,7 @@
     primaryTechnicianId: '',
     requirePrimaryTechnician: true,
     allowMemberOnsiteFemale: undefined,
+    allowMemberOnsiteGeneral: undefined,
     participantOnsite: [],
     technicians: [],
     catalogReady: false,
@@ -72,6 +73,7 @@
       state.primaryTechnicianId = String(group.settings?.primaryTechnicianId || '');
       state.requirePrimaryTechnician = group.settings?.requirePrimaryTechnician !== false;
       state.allowMemberOnsiteFemale = group.settings?.allowMemberOnsiteFemale;
+      state.allowMemberOnsiteGeneral = group.settings?.allowMemberOnsiteGeneral;
       state.technicians = Array.isArray(group.technicians) ? group.technicians.filter((item) => item.isActive) : [];
       state.serviceTypeRules = new Map((Array.isArray(group.serviceTypeRules) ? group.serviceTypeRules : []).map((type) => [serviceTypeKey(type.serviceType), type.femaleRequiresFemaleTechnician === true]));
       const storeService = Array.isArray(base.services)
@@ -99,6 +101,7 @@
         primaryTechnicianId: state.primaryTechnicianId,
         requirePrimaryTechnician: state.requirePrimaryTechnician,
         allowMemberOnsiteFemale: state.allowMemberOnsiteFemale,
+        allowMemberOnsiteGeneral: state.allowMemberOnsiteGeneral,
       };
       base.technicians = state.technicians;
       base.bookings = (base.bookings || []).map((booking) => normalizeBookingForMember(booking, state.bookingGroups.get(booking.bookingId)));
@@ -536,9 +539,14 @@
     return state.participantGenders[index] === 'female' && hasFemaleGenderRule(index);
   }
 
-  const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean';
-  const onsiteOptionAllowed = index => !hasOnsitePolicy() ||
-    (state.allowMemberOnsiteFemale === true && onsiteFemaleForParticipant(index));
+  const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean' ||
+    typeof state.allowMemberOnsiteGeneral === 'boolean';
+  const onsiteMode = index => onsiteFemaleForParticipant(index) ? 'female' : 'general';
+  function onsiteOptionAllowed(index) {
+    if (!hasOnsitePolicy()) return true;
+    if (!participantServices(index).length || !state.participantGenders[index]) return false;
+    return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
+  }
   const otherAssignments = index => new Set(state.participantTechnicians.filter((id,i) => id && i !== index));
   function hasSelectableTechnician(index) {
     const taken = otherAssignments(index);
@@ -547,7 +555,10 @@
   function reconcileOnsiteChoices() {
     if (!hasOnsitePolicy()) return;
     for (let index=0;index<state.partySize;index++) {
-      if (!onsiteOptionAllowed(index) || state.participantTechnicians[index]) state.participantOnsite[index]=false;
+      if (!onsiteOptionAllowed(index) || state.participantTechnicians[index] ||
+          (state.participantOnsite[index] && state.participantOnsite[index] !== onsiteMode(index))) {
+        state.participantOnsite[index]=false;
+      }
     }
   }
   function missingTechnicianHint() {
@@ -641,7 +652,7 @@
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
-      state.participantOnsite[index]=select.value==='onsite' && canOnsite;
+      state.participantOnsite[index]=select.value==='onsite' && canOnsite ? onsiteMode(index) : false;
       state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
       state.openCardIndex = index;
       renderParticipantCards();
@@ -1072,15 +1083,17 @@
     state.partySize = clamp(Number(group.partySize || 1), 1, state.maxPartySize);
     const participants = Array.isArray(group.participants) ? group.participants : [];
     state.participantTechnicians = participants.map((participant) => String(participant.technicianId || ''));
-    state.participantOnsite = participants.map(participant => !participant.technicianId);
     state.participantGenders = participants.map((participant) => String(participant.gender || ''));
     state.participantNotes = participants.map((participant) => String(participant.memberNote || ''));
     state.primaryItems = Array.isArray(participants[0]?.items)
       ? participants[0].items.map((item) => ({ serviceId: item.serviceId, quantity: Number(item.quantity || 1) }))
       : [];
     state.extras = participants.slice(1).map((participant) => participantSelections(participant));
+    state.participantOnsite = participants.map(() => false);
     ensureParticipantCount(false);
     syncSelfParticipantGender();
+    state.participantOnsite = participants.map((participant,index) =>
+      participant.technicianId ? false : onsiteMode(index));
     state.openCardIndex = 0;
     renderGroupControls();
   }

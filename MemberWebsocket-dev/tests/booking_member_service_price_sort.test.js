@@ -138,7 +138,7 @@ test('AC-005: shared sorter loads before both booking renderers with cache-buste
   const requiredScrollIndex = html.indexOf('required-scroll.js?v=20261207-2');
   assert.ok(requiredScrollIndex > sorterIndex && requiredScrollIndex < groupIndex);
   assert.match(html,/group-booking\.js\?v=[^"]+&required-scroll=20261207-2&/);
-  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&participant-gender-required=20261205-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&item-gender=20261204-1&day-envelope=20261205-2&onsite-female-policy=20261207-1"/);
+  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&participant-gender-required=20261205-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&item-gender=20261204-1&day-envelope=20261205-2&onsite-female-policy=20261207-1&amp;onsite-dual=20261209-1"/);
   assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&delegated-booking-disabled=20261205-1&day-envelope=20261205-2&skip-disabled-benefits=20261207-1&pending-limit-ui=20261207-3&onsite-female-policy=20261207-1"/);
 });
 

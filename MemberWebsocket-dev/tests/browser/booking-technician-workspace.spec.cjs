@@ -477,25 +477,34 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  expect(data.policy.quotas).toHaveLength(1);
 });
 
-test('merchant can close member onsite female assignment without changing other booking rules',async({page},info)=>{
+test('merchant can set both member onsite policies independently without changing other booking rules',async({page},info)=>{
  const run=String(info.testId),scenario=fixture();
  scenario.settings.allowMemberOnsiteFemale=true;
+ scenario.settings.allowMemberOnsiteGeneral=false;
  host.sessions.set(run,scenario);
  await page.route('https://**',route=>route.abort());
  await page.goto(host.base+'/admin/?run='+run);
  await expect(page.locator('#adminView')).toBeVisible();
  await page.locator('#technicianTab').click();
  const checkbox=page.locator('#bookingAdminAllowMemberOnsiteFemale');
+ const general=page.locator('#bookingAdminAllowMemberOnsiteGeneral');
  await expect(checkbox).toBeChecked();
  await expect(checkbox).toBeEnabled();
- await checkbox.uncheck();
+ await expect(general).toBeEnabled();
+ await expect(general).not.toBeChecked();
+ await general.check();
  await page.locator('#bookingAdminSavePartySizeButton').click();
  await expect.poll(()=>scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save').length).toBe(1);
  const [write]=scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save');
- expect(write.payload.allowMemberOnsiteFemale).toBe(false);
+ expect(write.payload).toMatchObject({allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true});
  await page.reload();
  await expect(page.locator('#adminView')).toBeVisible();
  await page.locator('#technicianTab').click();
  await expect(checkbox).toBeEnabled();
- await expect(checkbox).not.toBeChecked();
+ await expect(checkbox).toBeChecked();
+ await expect(general).toBeChecked();
+ await checkbox.uncheck();
+ await page.locator('#bookingAdminSavePartySizeButton').click();
+ await expect.poll(()=>scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save').length).toBe(2);
+ expect(scenario.settings).toMatchObject({allowMemberOnsiteFemale:false,allowMemberOnsiteGeneral:true});
 });
