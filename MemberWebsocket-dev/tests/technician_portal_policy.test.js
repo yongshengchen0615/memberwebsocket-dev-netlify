@@ -314,6 +314,17 @@ test('我的預約 is the last technician workspace section after working hours 
   require('node:assert/strict').deepEqual(panels.slice(-3), ['workHoursPanel', 'vacationsPanel', 'bookingWorkspace']);
 });
 
+test('technician roster booking rejection keeps its specific 409 reason',async()=>{
+  const {technicianDatabaseError}=await imports();
+  const removal=technicianDatabaseError({message:'TECHNICIAN_PAIRING_BOOKING_CONFLICT'});
+  assert.equal(removal.code,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
+  assert.equal(removal.status,409);
+  assert.match(removal.message,/已有未完成的預約/);
+  const stale=technicianDatabaseError({message:'BOOKING_CONFLICT'});
+  assert.equal(stale.code,'BOOKING_CONFLICT');
+  assert.match(stale.message,/預約已更新/);
+});
+
 test('admin technician setup validates explicit leave, distinct clocks, civil dates, and edit version',async()=>{
   const {technicianSetupInput}=await imports();
   const overnight={workStartTime:'18:00',workEndTime:'02:00',vacationDates:[]};
@@ -326,4 +337,9 @@ test('admin technician setup validates explicit leave, distinct clocks, civil da
     {...overnight,vacationDates:['2028-02-29','2028-02-29']},{...overnight,expectedVersion:'stale'},
     {...overnight,tenantId},{...overnight,vacationDates:Array(63).fill('2028-03-01')}])
     assert.equal(technicianSetupInput(invalid),null);
+  const added='2028-03-01',removed='2028-03-02';
+  const mixed={...overnight,expectedVersion:'f'.repeat(64),vacationDates:[added],removeVacationDates:[removed]};
+  assert.deepEqual(technicianSetupInput(mixed,true),mixed);
+  assert.equal(technicianSetupInput({...mixed,removeVacationDates:[added]}),null);
+  assert.equal(technicianSetupInput({...mixed,expectedVersion:undefined}),null);
 });

@@ -3007,8 +3007,8 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(read('20261205164521_root_preconfigure_unpublished_technician_hours.sql'));
   await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
   // This fixture installs the root surface, not the regular operator RPCs.
-  await h.db.exec(read('20261205164542_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
-  await h.db.exec(read('20261205164543_root_admin_technician_initial_availability.sql'));
+  await h.db.exec(read('20261205164547_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
+  await h.db.exec(read('20261205164548_root_admin_technician_initial_availability.sql'));
   await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
       ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
     CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
@@ -3083,10 +3083,25 @@ test('native booking settings retain the real settings transactions without read
   const newTechnician=(await check('admin.booking.resources.technician.save',complete)).technician;
   expect(await profiles()).toEqual([{id:newTechnician.technicianId}]);
   expect((await check('admin.booking.resources.technician.save',complete)).technician.technicianId).toBe(newTechnician.technicianId);
-  expect(await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId})).toMatchObject({
+  const createdAvailability=await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId});
+  expect(createdAvailability).toMatchObject({
     schedule:{workStartTime:'18:00',workEndTime:'02:00'},vacations:[expect.objectContaining({startDate:day,source:'admin'})],
     profileSetup:{hoursConfigured:true,leaveConfigured:true},
   });
+  const differentDay=new Date(new Date(day+'T00:00:00Z').getTime()+86400000).toISOString().slice(0,10);
+  const technicianEdit={...technicianDraft,technicianId:newTechnician.technicianId,expectedUpdatedAt:newTechnician.updatedAt,
+    name:'同次修改班表與休假',requestId:crypto.randomUUID(),
+    availability:{workStartTime:'19:00',workEndTime:'03:00',vacationDates:[differentDay],removeVacationDates:[day],expectedVersion:createdAvailability.version}};
+  expect((await call('admin.booking.resources.technician.save',{...technicianEdit,
+    availability:{...technicianEdit.availability,expectedVersion:'0'.repeat(64)}})).status).toBe(409);
+  expect(await profiles()).toEqual([{id:newTechnician.technicianId}]);
+  const combined=await check('admin.booking.resources.technician.save',technicianEdit);
+  expect(combined.technician.name).toBe(technicianEdit.name);
+  expect(await check('admin.booking.resources.technician.save',technicianEdit)).toEqual(combined);
+  const editedAvailability=await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId});
+  expect(editedAvailability.schedule).toEqual({workStartTime:'19:00',workEndTime:'03:00'});
+  expect(editedAvailability.vacations.map(v=>v.startDate)).toEqual([differentDay]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
   const priceResult=await check('admin.booking.price.publish',{mode:'immediate',serviceId:service.serviceId,
     expectedPriceVersion:service.priceVersion,priceAmount:450,requestId:crypto.randomUUID()});
   expect(priceResult.publication.publicationId).toMatch(/^[a-f0-9-]+$/);
@@ -4115,7 +4130,7 @@ test('native technician review lists the current shop and approved route without
   for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
     '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql',
     '20261205164320_root_native_technician_review_read.sql','20261205164535_admin_technician_line_assignment.sql',
-    '20261205164536_root_native_technician_line_assignment.sql']){
+    '20261205164536_root_native_technician_line_assignment.sql','20261205164546_project_suspended_technician_roster_entrances.sql']){
     await h.db.exec(read(file));
   }
   const first=await h.approve('U'+'2'.repeat(32),'test-native-tech-review');
@@ -4161,6 +4176,14 @@ test('native technician review lists the current shop and approved route without
   const json=JSON.stringify(result);
   for(const excluded of [applicant,bot,'外店申請人','舊登入來源','保留歷史已移除','不可選舊項目','envelope','proofRevision'])
     expect(json).not.toContain(excluded);
+  const oldLink=(await h.db.query(`update platform_private.technician_applications
+    set technician_id=(select id from ${schema}.booking_technicians where name='原名冊技師'),status='suspended'
+    where tenant_id=$1 and login_channel_id='2010791619' returning id,technician_id`,[first.id])).rows[0];
+  const afterRouteChange=(await h.call(prior)).body.data;
+  expect(afterRouteChange.applications.map(row=>row.id)).not.toContain(oldLink.id);
+  expect(afterRouteChange.rosterLineAccounts.find(row=>row.id===oldLink.id)).toEqual({
+    id:oldLink.id,displayName:'舊登入來源',technicianId:oldLink.technician_id,assignable:false,entranceSuspended:true
+  });
   expect((await h.call({...prior,surface:'frontdesk'})).status).toBe(403);
   expect((await h.call({...prior,business:second.slug})).status).toBe(401);
   expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_technician_review_read(text,text)','EXECUTE') as direct")).rows)
@@ -4188,7 +4211,8 @@ test('native technician roster unlink and removal honor original locks, replay a
       " perform platform_private.require_operator_action(p_actor,p_tenant_id,p_issued_at,'booking.roster');\n perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));");
   await h.db.exec(original);
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164330_root_native_technician_roster_lifecycle.sql']){
+    '20261205164330_root_native_technician_roster_lifecycle.sql','20261205164544_technician_removal_unsettled_guard.sql',
+    '20261205164545_require_suspended_technician_entrance.sql']){
     await h.db.exec(read(file));
   }
   const owner='U'+'2'.repeat(32),first=await h.approve(owner,'test-root-roster'),other=await h.approve(owner,'test-root-roster-second');
@@ -4240,6 +4264,41 @@ test('native technician roster unlink and removal honor original locks, replay a
   expect((await call('platform.technician.roster.remove',keepActive)).body.error.code).toBe('TECHNICIAN_MUST_BE_DISABLED');
   const resetPrimary=await h.db.query(`update ${schema}.booking_settings set primary_technician_id=$2 where primary_technician_id=$1 returning primary_technician_id`,[row.id,alternative.id]);
   expect(resetPrimary.rows).toEqual([{primary_technician_id:alternative.id}]);
+  await h.db.query(`insert into ${schema}.booking_service_types(name) values('技師移除測試')`);
+  const past=await h.db.transaction(async tx=>{
+    // Import a historical confirmed fixture without changing normal creation rules.
+    await tx.exec(`alter table ${schema}.bookings disable trigger booking_enforce_advance_window; alter table ${schema}.bookings disable trigger bookings_zz_enforce_live_clock`);
+    const member=(await tx.query(`insert into ${schema}.members(line_user_id,display_name,member_code)
+      values($1,'帶技師的合成測試會員','TEST-STOP-01') returning id`,['U'+'9'.repeat(32)])).rows[0].id;
+    const service=(await tx.query(`insert into ${schema}.booking_services(title,duration_minutes,price_amount,created_by,service_type)
+      values('移除守門測試項目',30,200,'fixture','技師移除測試') returning id`)).rows[0].id;
+    const booking=(await tx.query(`insert into ${schema}.bookings(request_id,service_id,member_id,
+      booking_date,start_time,end_time,total_duration_minutes,status,technician_id,party_size)
+      values('root-remove-unsettled-fixture',$1,$2,current_date-3,'10:00','11:15',75,'confirmed',$3,2) returning id`,[service,member,alternative.id])).rows[0].id;
+    await tx.query(`insert into ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,service_type)
+      values($1,$2,'移除守門測試項目',30,'技師移除測試')`,[booking,service]);
+    await tx.query(`insert into ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,counts_toward_membership)
+      select $1,id,title,duration_minutes,false from ${schema}.booking_services where id='00000000-0000-4000-8000-000000000010'`,[booking]);
+    for(const [position,assigned] of [[1,row.id],[2,alternative.id]]){
+      const participant=(await tx.query(`insert into ${schema}.booking_participants(booking_id,position,technician_id)
+        values($1,$2,$3) returning id`,[booking,position,assigned])).rows[0].id;
+      await tx.query(`insert into ${schema}.booking_participant_reservations
+       (participant_id,booking_id,technician_id,booking_date,start_time,end_time)
+       values($1,$2,$3,current_date-3,'10:00','10:30')`,[participant,booking,assigned]);
+      await tx.query(`insert into ${schema}.booking_participant_items
+       (participant_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+       values($1,$2,'移除守門測試項目',30,200,1)`,[participant,service]);
+    }
+    await tx.exec(`set constraints all immediate; alter table ${schema}.bookings enable trigger booking_enforce_advance_window; alter table ${schema}.bookings enable trigger bookings_zz_enforce_live_clock`);
+    return booking;
+  });
+  const blocked=await call('platform.technician.roster.remove',removal);
+  expect(blocked.status).toBe(409);
+  expect(blocked.body.error.code).toBe('TECHNICIAN_PAIRING_BOOKING_CONFLICT');
+  expect((await h.db.query(`select removed_at from ${schema}.booking_technicians where id=$1`,[row.id])).rows).toEqual([{removed_at:null}]);
+  await h.db.query(`insert into ${schema}.admins(line_user_id,display_name,role,status) values($1,'測試管理員','admin','active')
+    on conflict(line_user_id) do update set role='admin',status='active'`,[owner]);
+  await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now() where id=$1`,[past,owner]);
   const removed=await call('platform.technician.roster.remove',removal);
   expect(removed.status,JSON.stringify(removed.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
   expect(removed.body.data).toMatchObject({removed:true,technicianId:row.id});
@@ -4248,6 +4307,16 @@ test('native technician roster unlink and removal honor original locks, replay a
   expect((await h.db.query(`select action,actor from platform_private.audit_events where tenant_id=$1
    and action in ('TECHNICIAN_ROSTER_UNLINKED','TECHNICIAN_ROSTER_REMOVED') order by action`,[first.id])).rows)
     .toEqual([{action:'TECHNICIAN_ROSTER_REMOVED',actor:h.root},{action:'TECHNICIAN_ROSTER_UNLINKED',actor:h.root}]);
+  const linked=(await h.db.query(`insert into ${schema}.booking_technicians(name,created_by,is_active)
+    values('另位已核准技師','fixture',true) returning id,to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as version`)).rows[0];
+  await h.db.query('update platform_private.technician_applications set technician_id=$2 where id=$1',[app.id,linked.id]);
+  const linkedRemoval={requestId:crypto.randomUUID(),technicianId:linked.id,expectedApplicationId:app.id,expectedUpdatedAt:linked.version};
+  expect((await call('platform.technician.roster.remove',linkedRemoval)).body.error.code).toBe('TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED');
+  await h.db.query("update platform_private.technician_applications set status='suspended' where id=$1",[app.id]);
+  expect((await call('platform.technician.roster.remove',{...linkedRemoval,business:other.slug})).status).toBe(401);
+  const linkedRemoved=await call('platform.technician.roster.remove',linkedRemoval);
+  expect(linkedRemoved.body.data).toMatchObject({removed:true,unlinked:true,technicianId:linked.id});
+  expect(await call('platform.technician.roster.remove',linkedRemoval)).toEqual(linkedRemoved);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('platform.technician.roster.remove',removal)).status).toBe(403);
  }finally{await h.db.close();}

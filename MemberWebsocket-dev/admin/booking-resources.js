@@ -22,6 +22,7 @@
     lifecycleBusy: false,
     stopAvailability: null,
     profileSetupPending: false,
+    stagedAvailability: null,
     stopTechnicianEditorPage: null,
     technicianOpener: null,
     draftRosterContext: null,
@@ -97,9 +98,13 @@
     document.addEventListener('technician-applications-updated', ({ detail }) => {
       const business = String(window.BusinessContext?.slug || state.config?.business || '');
       if (!bookingGranted() || !business || detail?.business !== business || !Array.isArray(detail.applicants)) return;
+      const currentBindings = rosterLineBindingSignature(business);
       state.applicantsScope = detail.unavailable === true ? '' : business;
       state.applicants = detail.applicants.filter(applicant => typeof applicant?.id === 'string' && applicant.id);
       renderLinkedTechnician();
+      if (!state.lifecycleBusy && currentBindings !== rosterLineBindingSignature(business)) {
+        renderTechnicians();
+      }
     });
     window.addEventListener('booking-admin:technician-provisioned',({detail})=>{
       const business=String(window.BusinessContext?.slug || state.config?.business || '');
@@ -288,7 +293,7 @@
               </div>
               <div id="${ids.technicianServices}" class="booking-admin-technician-service-list"></div>
             </fieldset>
-            <fieldset id="bookingAdminInitialAvailability" class="booking-admin-technician-section" hidden>
+            <fieldset id="bookingAdminInitialAvailability" class="booking-admin-technician-section hidden" hidden>
               <legend>上班時間與休假</legend>
               <div class="booking-admin-form-grid">
                 <label>上班開始<input name="initialWorkStart" type="time"></label>
@@ -325,7 +330,7 @@
             <div id="${ids.technicianModalMessage}" class="form-message hidden" role="status" aria-live="polite"></div>
             <div class="booking-admin-modal-actions booking-admin-technician-modal-actions">
               <button id="${ids.technicianModalCancel}" class="button button-outline" type="button">取消</button>
-              <button id="${ids.technicianSave}" class="button button-dark" type="submit" form="${ids.technicianForm}">儲存技師</button>
+              <button id="${ids.technicianSave}" class="button button-dark" type="submit" form="${ids.technicianForm}">儲存修改</button>
             </div>
           </div>
         </div>`;
@@ -671,7 +676,9 @@
 
   function syncInitialLeave() {
     const box = document.getElementById('bookingAdminInitialAvailability');
-    box.querySelector('[data-initial-leave-fields]').hidden = box.querySelector('[name="initialLeaveMode"]').value !== 'dates';
+    const fields=box.querySelector('[data-initial-leave-fields]');
+    fields.hidden=box.querySelector('[name="initialLeaveMode"]').value !== 'dates';
+    fields.classList.toggle('hidden',fields.hidden);
   }
 
   function addInitialLeave() {
@@ -711,6 +718,7 @@
   function initialAvailability(draftVisible) {
     const section = document.getElementById('bookingAdminInitialAvailability');
     section.hidden = !draftVisible;
+    section.classList.toggle('hidden',section.hidden);
     delete section.dataset.expectedVersion;
     section.querySelector('[value="retain"]').hidden = true;
     section.querySelector('[data-initial-leave-list]').replaceChildren();
@@ -766,6 +774,17 @@
       return;
     }
     let availability;
+    if (!selected && state.stagedAvailability) {
+      const staged=state.stagedAvailability();
+      if (staged.error) {
+        showTechnicianModalMessage(staged.error,'error');
+        staged.field?.focus();
+        return;
+      }
+      availability=staged.input;
+    } else if (selected && state.stagedAvailability?.({validate:false}).changed) {
+      return showTechnicianModalMessage('更換 LINE 帳號會清除舊班表與休假。請先儲存班表變更，或放棄這次變更再更換。','error');
+    }
     if (!initial.hidden) {
       const start = initial.querySelector('[name="initialWorkStart"]');
       const end = initial.querySelector('[name="initialWorkEnd"]');
@@ -868,8 +887,14 @@
     } finally {
       state.savingTechnician = false;
       finishPending?.();
-      setButtonBusy(button,false,draftRoster?'預存技師設定':document.getElementById(ids.technicianId)?.value?'儲存修改':'儲存技師');
+      setButtonBusy(button,false,draftRoster?'預存技師設定':'儲存修改');
     }
+  }
+
+  function rosterLineBindingSignature(business) {
+    return business === state.applicantsScope
+      ? JSON.stringify(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a.id, a.entranceSuspended === true]).sort())
+      : '';
   }
 
   function renderTechnicians(focusTechnicianId = null) {
@@ -888,6 +913,10 @@
     const disabledRows = allRows.filter((item) => !item.isActive);
     const rows = state.technicianTab === 'disabled' ? disabledRows : activeRows;
     const primaryId = String(state.data?.settings?.primaryTechnicianId || '');
+    const manager = lifecycleManager();
+    const bindings = manager?.business === state.applicantsScope
+      ? new Map(state.applicants.filter(a => a.technicianId).map(a => [a.technicianId, a]))
+      : new Map();
 
     document.getElementById(ids.technicianActiveCount).textContent = String(activeRows.length);
     document.getElementById(ids.technicianDisabledCount).textContent = String(disabledRows.length);
@@ -960,8 +989,9 @@
       }
 
       row.append(statusAction);
-      if (!technician.isActive && lifecycleManager()?.request) {
-        row.append(rosterLifecycleControl('remove', technician));
+      const binding = bindings.get(technician.technicianId);
+      if (manager?.request && technician.technicianId !== primaryId && (binding?.entranceSuspended || (!binding && !technician.isActive))) {
+        row.append(rosterLifecycleControl('remove', technician, binding?.id || ''));
       }
       list.append(row);
     });
@@ -990,24 +1020,36 @@
     prompt.hidden = true;
     const note = document.createElement('p');
     note.textContent = remove
-      ? '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
+      ? technician.isActive
+        ? '確定停用並移除這位技師？LINE 分配、上班時間與休假會一併解除，歷史預約會保留。'
+        : '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
       : '確定取消 LINE 技師分配？原本設定的上班時間與休假會移除，原申請仍維持已核准。';
+    const feedback = document.createElement('p');
+    feedback.className = 'form-message';
+    feedback.setAttribute('role','alert');
+    feedback.tabIndex = -1;
+    const clearFeedback = () => { feedback.textContent = ''; feedback.hidden = true; };
+    clearFeedback();
     const back = button('返回', 'button button-outline');
     const confirm = button(remove ? '確定移除' : '確定取消分配', 'button button-dark');
     const setOpen = open => {
+      clearFeedback();
       start.setAttribute('aria-expanded',String(open));
       prompt.hidden = !open;
       (open ? confirm : start).focus();
     };
     start.addEventListener('click',()=>setOpen(true));
     back.addEventListener('click',()=>setOpen(false));
-    confirm.addEventListener('click',()=>void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start));
-    prompt.append(note,back,confirm);
+    confirm.addEventListener('click',()=>{
+      clearFeedback();
+      void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start,feedback);
+    });
+    prompt.append(note,feedback,back,confirm);
     root.append(start,prompt);
     return root;
   }
 
-  async function applyRosterLifecycle(mode, row, applicationId, button, back, start) {
+  async function applyRosterLifecycle(mode, row, applicationId, button, back, start, feedback) {
     const session = lifecycleManager();
     const remove = mode === 'remove';
     const technicianId = String(row?.technicianId || '');
@@ -1020,7 +1062,7 @@
     const current = () => bookingGranted() && window.BusinessContext?.generation === session.generation &&
       String(window.BusinessContext?.slug || state.config?.business || '') === session.business;
     const action = 'platform.technician.roster.' + mode;
-    const payload = { technicianId, expectedUpdatedAt, ...(remove ? {} : {expectedApplicationId:applicationId}) };
+    const payload = { technicianId, expectedUpdatedAt, ...(applicationId ? {expectedApplicationId:applicationId} : {}) };
     const signature = JSON.stringify([session.business,action,payload]);
     if (state.lifecycleAttempt?.signature !== signature)
       state.lifecycleAttempt = {signature,requestId:crypto.randomUUID()};
@@ -1044,14 +1086,24 @@
         if (updated) updated.updatedAt = result.updatedAt;
         document.getElementById(ids.technicianExpectedUpdatedAt).value = result.updatedAt;
         renderLinkedTechnician();
+        configureAvailability(technicianId);
       }
       message(remove ? '技師已從名冊移除，歷史預約仍保留。' : '已取消分配並移除原上班時間與休假。','success');
       window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
       window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
-      if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
+      if (remove) document.getElementById(state.technicianTab === 'disabled' ? ids.technicianDisabledTab : ids.technicianActiveTab)?.focus();
       else document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
     } catch (error) {
-      if (current()) message(error?.message || '目前無法確認操作結果，請再試。','error');
+      if (current()) {
+        const fallback = error?.message || '目前無法確認操作結果，請再試。';
+        if (remove && feedback.isConnected) {
+          feedback.textContent = error?.code === 'TECHNICIAN_PAIRING_BOOKING_CONFLICT'
+            ? '這位技師仍有未完成或未結算的預約，暫時無法移除。請先到「預約處理」處理這些預約，再返回移除。'
+            : fallback;
+          feedback.hidden = false;
+          feedback.focus();
+        } else message(fallback,'error');
+      }
       if (current() && error?.code === 'PLATFORM_CONFLICT') {
         state.lifecycleAttempt = null;
         window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
@@ -1198,7 +1250,7 @@
     document.getElementById(ids.technicianGender).value = '';
     renderTechnicianServiceChoices([]);
     document.getElementById(ids.technicianTitle).textContent = merchantBooking()?'手動新增未綁 LINE 技師':'新增技師';
-    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存技師';
+    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存修改';
     showTechnicianModal(opener);
   }
 
@@ -1471,7 +1523,7 @@
     const request=window.TechnicianPortalAdmin.managerRequest(business);
     if (!draftContext) state.profileSetupPending = true;
     panel.hidden=false;panel.classList.remove('hidden');
-    let current=true,busy=false,version='',month='',vacations=[];
+    let current=true,busy=false,version='',month='',vacations=[],originalSchedule=null,profileSetup=null;
     const selectedDates=new Map();
     const maxVacationDates=62;
     const isoDate=date=>date.toISOString().slice(0,10);
@@ -1492,11 +1544,12 @@
           <label>上班結束<input name="workEnd" type="time" required></label>
         </div>
         <p>結束時間早於開始時間時，會跨到隔天。</p>
-        <button class="button button-dark" type="submit">儲存上班時段</button>
+        ${draftContext?'<button class="button button-dark" type="submit">儲存上班時段</button>':''}
       </form>
       <form data-leave class="booking-admin-form hidden" hidden>
         <h4>選擇休假日期</h4>
         <p>點選日期新增休假，或點已儲存的休假日期取消。可跨月份調整後一次儲存。</p>
+        ${draftContext?'':'<label data-no-leave hidden><input type="checkbox" data-confirm-no-leave>沒有休假日</label>'}
         <div class="booking-admin-technician-vacation-toolbar">
           <button class="button button-outline" type="button" data-prev aria-label="上一個月">‹</button>
           <strong data-month aria-live="polite"></strong>
@@ -1507,7 +1560,7 @@
         <p data-selection aria-live="polite"></p>
         <div class="booking-admin-technician-vacation-toolbar">
           <button class="button button-outline" type="button" data-clear-dates>清除選擇</button>
-          <button class="button button-dark" type="submit" data-save-dates>${draftContext?'預存技師休假':'儲存技師休假'}</button>
+          ${draftContext?'<button class="button button-dark" type="submit" data-save-dates>預存技師休假</button>':''}
           <details data-discard-vacations hidden>
             <summary>撤回所有預存休假</summary>
             <p>正式休假與預存班表不會變更。</p>
@@ -1529,7 +1582,14 @@
       const canSelect=Boolean(version && !busy && month);
       prev.disabled=!canSelect||month.slice(0,7)<=today.slice(0,7);
       next.disabled=!canSelect||month.slice(0,7)>=last.slice(0,7);
-      clearDates.disabled=saveDates.disabled=!canSelect||!selectedDates.size;
+      clearDates.disabled=!canSelect||!selectedDates.size;
+      if (saveDates) saveDates.disabled=clearDates.disabled;
+      const noLeave=find('[data-confirm-no-leave]');
+      if (noLeave) {
+        const adding=[...selectedDates.values()].some(Boolean);
+        if (adding) noLeave.checked=false;
+        noLeave.disabled=adding||!canSelect;
+      }
       acceptDiscard.disabled=!version||busy;
       const adding=[...selectedDates.values()].filter(Boolean).length;
       find('[data-selection]').textContent=selectedDates.size
@@ -1576,26 +1636,14 @@
         (draftContext&&reply.pendingActivation!==true))throw Error('無法確認班表資料，請重新載入。');
       version=reply.version;
       if (!draftContext) {
-        state.profileSetupPending = false;
-        const setup = reply.profileSetup;
-        const initial = document.getElementById('bookingAdminInitialAvailability');
-        if (setup && (!setup.hoursConfigured || !setup.leaveConfigured)) {
-          if (initial.hidden) {
-            initialAvailability(true);
-            if (setup.hoursConfigured) {
-              initial.querySelector('[name="initialWorkStart"]').value = reply.schedule?.workStartTime || '';
-              initial.querySelector('[name="initialWorkEnd"]').value = reply.schedule?.workEndTime || '';
-            }
-            if (setup.leaveConfigured) {
-              const mode = initial.querySelector('[name="initialLeaveMode"]');
-              const existing = mode.querySelector('[value="retain"]');
-              existing.hidden = false;
-              mode.value = existing.value;
-            }
-            syncInitialLeave();
-          }
-          initial.dataset.expectedVersion = reply.version;
-        } else if (setup && !initial.hidden) initialAvailability(false);
+        state.profileSetupPending=false;
+        originalSchedule=reply.schedule;
+        profileSetup=reply.profileSetup||{hoursConfigured:Boolean(reply.schedule),leaveConfigured:true};
+        const noLeave=find('[data-confirm-no-leave]');
+        noLeave.checked=false;
+        const noLeaveLabel=find('[data-no-leave]');
+        noLeaveLabel.hidden=profileSetup.leaveConfigured;
+        noLeaveLabel.classList.toggle('hidden',noLeaveLabel.hidden);
       }
       schedule.elements.workStart.value=reply.schedule?.workStartTime||'';
       schedule.elements.workEnd.value=reply.schedule?.workEndTime||'';
@@ -1648,7 +1696,8 @@
     reload.onclick=()=>void change('get');
     schedule.onsubmit=event=>{
       event.preventDefault();
-      void change('schedule.save',{workStartTime:schedule.elements.workStart.value,workEndTime:schedule.elements.workEnd.value},'已儲存上班時段。');
+      if (draftContext) void change('schedule.save',{workStartTime:schedule.elements.workStart.value,workEndTime:schedule.elements.workEnd.value},'已儲存上班時段。');
+      else document.getElementById(ids.technicianForm)?.requestSubmit();
     };
     prev.onclick=()=>{if(!prev.disabled&&scoped()){month=nextMonth(-1);drawCalendar();}};
     next.onclick=()=>{if(!next.disabled&&scoped()){month=nextMonth(1);drawCalendar();}};
@@ -1668,14 +1717,38 @@
     };
     leave.onsubmit=event=>{
       event.preventDefault();
+      if (!draftContext) { document.getElementById(ids.technicianForm)?.requestSubmit(); return; }
       if(saveDates.disabled)return;
       const changes=[...selectedDates].sort(([a],[b])=>a.localeCompare(b));
       const addDates=changes.filter(([,desired])=>desired).map(([day])=>day);
       const removeDates=changes.filter(([,desired])=>!desired).map(([day])=>day);
       void change('vacation.save',{addDates,removeDates},'已儲存 '+changes.length+' 天技師休假異動。');
     };
+    if (!draftContext) state.stagedAvailability=({validate=true}={})=>{
+      if (!version||busy||!profileSetup||!scoped()) return {error:'請先載入這位技師的上班時間與休假。',field:reload};
+      const start=schedule.elements.workStart,end=schedule.elements.workEnd,noLeave=find('[data-confirm-no-leave]');
+      const changedHours=start.value!==(originalSchedule?.workStartTime||'')||end.value!==(originalSchedule?.workEndTime||'');
+      const changed=Boolean(changedHours||selectedDates.size||noLeave.checked);
+      if (!validate || (!changed && profileSetup.hoursConfigured && profileSetup.leaveConfigured)) return {changed};
+      const dates=[...selectedDates].sort(([a],[b])=>a.localeCompare(b));
+      const vacationDates=dates.filter(([,add])=>add).map(([day])=>day);
+      const removeVacationDates=dates.filter(([,add])=>!add).map(([day])=>day);
+      if(!start.value||!end.value||start.value===end.value){
+        panel.open=true;
+        return {error:'請設定上班時間，開始與結束必須不同。',field:start.value?end:start};
+      }
+      if(!profileSetup.leaveConfigured&&!vacationDates.length&&!noLeave.checked){
+        panel.open=true;
+        return {error:'請設定休假日，或選擇「沒有休假日」。',field:noLeave};
+      }
+      return {changed,input:{workStartTime:start.value,workEndTime:end.value,vacationDates,
+        ...(removeVacationDates.length?{removeVacationDates}:{}),expectedVersion:version}};
+    };
     state.stopAvailability=()=>{
-      if (!draftContext) state.profileSetupPending = false;
+      if (!draftContext) {
+        state.profileSetupPending=false;
+        state.stagedAvailability=null;
+      }
       current=false;panel.ontoggle=null;panel.open=false;panel.hidden=true;panel.classList.add('hidden');
       body.replaceChildren();state.stopAvailability=null;
     };

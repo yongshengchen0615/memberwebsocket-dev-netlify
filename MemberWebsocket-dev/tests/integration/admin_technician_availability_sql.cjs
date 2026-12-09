@@ -224,7 +224,7 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
 
   // New manager setup is part of the profile transaction, not a follow-up
   // client request. A rejected leave must also roll back written work hours.
-  await executeMigration(h.db,'20261205164542_admin_technician_initial_availability.sql');
+  await executeMigration(h.db,'20261205164547_admin_technician_initial_availability.sql');
   const createBody={
    requestId:'a0a00000-0000-4000-8000-000000000001',name:'一次設定測試',gender:'male',sortOrder:99,isActive:true,serviceIds:[service],requireSetup:true,
    availability:{workStartTime:'18:00',workEndTime:'02:00',vacationDates:['2026-02-30']},
@@ -260,8 +260,26 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.equal(success.data.technician.name,edit.name);
   const afterEdit=await run('get',{},owner,t.id,undefined,id);
   assert.deepEqual(afterEdit.schedule,setup.schedule,'editing the profile does not rewrite its schedule');
+  const stagedExisting=await run('vacation.add',{expectedVersion:afterEdit.version,startDate:late,endDate:late},owner,t.id,undefined,id);
+  const priorVersion=stagedExisting.version;
+  const combined={
+   ...edit,requestId:'a0a00000-0000-4000-8000-000000000003',
+   name:'一次更新資料班表與休假',expectedUpdatedAt:success.data.technician.updatedAt,
+   availability:{workStartTime:'19:00',workEndTime:'03:00',vacationDates:[following],removeVacationDates:[late],expectedVersion:priorVersion},
+  };
+  const stale=await update({...combined,availability:{...combined.availability,expectedVersion:'0'.repeat(64)}});
+  assert.match(stale.error?.message||'',/PLATFORM_CONFLICT/);
+  assert.deepEqual(await run('get',{},owner,t.id,undefined,id),stagedExisting,'failed save leaves schedule and vacation intact');
+  const savedTogether=await update(combined);
+  if(savedTogether.error) throw savedTogether.error;
+  assert.equal(savedTogether.data.technician.name,combined.name);
+  assert.deepEqual((await update(combined)).data,savedTogether.data,'replay does not repeat side effects');
+  const reopened=await run('get',{},owner,t.id,undefined,id);
+  assert.deepEqual(reopened.schedule,{workStartTime:'19:00',workEndTime:'03:00'});
+  assert.ok(reopened.vacations.some(v=>v.startDate===following));
+  assert.ok(!reopened.vacations.some(v=>v.startDate===late));
   const localAudit=await h.db.query(`select action from ${t.runtime_schema}.booking_audit_events where target_id=$1 order by created_at`,[id]);
-  assert.deepEqual(localAudit.rows.map(row=>row.action),['BOOKING_TECHNICIAN_CREATED','BOOKING_TECHNICIAN_UPDATED']);
+  assert.deepEqual(localAudit.rows.map(row=>row.action),['BOOKING_TECHNICIAN_CREATED','BOOKING_TECHNICIAN_UPDATED','BOOKING_TECHNICIAN_UPDATED']);
 
  }finally{await h.db.close();}
 });

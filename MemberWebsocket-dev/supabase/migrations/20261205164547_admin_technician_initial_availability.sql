@@ -1,18 +1,20 @@
--- Initial roster setup must not leave a profile without its work hours or
--- leave decision if availability validation fails. Existing leave is untouched
--- by an explicit empty list; it is not a request to clear stored leave.
+-- Keep roster, work hours and vacation edits in one transaction. Only explicit
+-- removal dates cancel existing leave; an empty list leaves it untouched.
 ALTER TABLE platform_private.technician_schedules ADD COLUMN admin_setup_completed boolean NOT NULL DEFAULT false;
 
 CREATE FUNCTION platform_private.apply_admin_technician_setup(
  t platform_private.tenants, tech uuid, setup jsonb
 ) RETURNS void LANGUAGE plpgsql SET search_path='' AS $fn$
-DECLARE snapshot jsonb;
+DECLARE snapshot jsonb; removals jsonb;
 BEGIN
+ removals:=coalesce(setup->'removeVacationDates','[]'::jsonb);
  IF jsonb_typeof(setup) IS DISTINCT FROM 'object'
-  OR setup-ARRAY['workStartTime','workEndTime','vacationDates','expectedVersion']<>'{}'::jsonb
+  OR setup-ARRAY['workStartTime','workEndTime','vacationDates','removeVacationDates','expectedVersion']<>'{}'::jsonb
   OR jsonb_typeof(setup->'vacationDates') IS DISTINCT FROM 'array'
+  OR jsonb_typeof(removals) IS DISTINCT FROM 'array'
  THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
- IF jsonb_array_length(setup->'vacationDates')>62 THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
+ IF jsonb_array_length(setup->'vacationDates')+jsonb_array_length(removals)>62
+   OR (jsonb_array_length(removals)>0 AND NOT setup ? 'expectedVersion') THEN RAISE EXCEPTION 'PLATFORM_INVALID_INPUT'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('technician:availability:'||t.id::text||':'||tech::text,0));
  IF setup ? 'expectedVersion' THEN
   snapshot:=platform_private.technician_availability_state(t,tech,false);
@@ -20,11 +22,11 @@ BEGIN
   THEN RAISE EXCEPTION 'PLATFORM_CONFLICT'; END IF;
  END IF;
  PERFORM platform_private.technician_availability_write_by_authority(t,tech,'schedule.save',setup,true);
- IF jsonb_array_length(setup->'vacationDates')>0 THEN
+ IF jsonb_array_length(setup->'vacationDates')+jsonb_array_length(removals)>0 THEN
   snapshot:=platform_private.technician_availability_state(t,tech,false);
   PERFORM platform_private.technician_availability_edit_dates(t,tech,jsonb_build_object(
    'expectedVersion',encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),
-   'addDates',setup->'vacationDates','removeDates','[]'::jsonb),true);
+   'addDates',setup->'vacationDates','removeDates',removals),true);
  END IF;
  UPDATE platform_private.technician_schedules SET admin_setup_completed=true
   WHERE tenant_id=t.id AND technician_id=tech AND archived_at IS NULL AND NOT admin_setup_completed;

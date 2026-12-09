@@ -14,14 +14,16 @@ const date = value => {
 };
 export function technicianSetupInput(raw, requireVersion=false) {
   if (!raw || typeof raw!=='object' || Array.isArray(raw) ||
-      Object.keys(raw).some(key=>!['workStartTime','workEndTime','vacationDates','expectedVersion'].includes(key))) return null;
-  const {workStartTime,workEndTime,vacationDates,expectedVersion}=raw;
+      Object.keys(raw).some(key=>!['workStartTime','workEndTime','vacationDates','removeVacationDates','expectedVersion'].includes(key))) return null;
+  const {workStartTime,workEndTime,vacationDates,removeVacationDates=[],expectedVersion}=raw;
   if (typeof workStartTime!=='string' || !time.test(workStartTime) ||
       typeof workEndTime!=='string' || !time.test(workEndTime) || workStartTime===workEndTime ||
       !Array.isArray(vacationDates) || vacationDates.length>62 || !vacationDates.every(date) ||
-      new Set(vacationDates).size!==vacationDates.length ||
-      ((requireVersion||expectedVersion!==undefined) && (typeof expectedVersion!=='string'|| !/^[a-f0-9]{64}$/.test(expectedVersion)))) return null;
-  return {workStartTime,workEndTime,vacationDates:[...vacationDates].sort(),...(expectedVersion?{expectedVersion}:{})};
+      !Array.isArray(removeVacationDates) || vacationDates.length+removeVacationDates.length>62 ||
+      !removeVacationDates.every(date) ||
+      new Set([...vacationDates,...removeVacationDates]).size!==vacationDates.length+removeVacationDates.length ||
+      ((requireVersion||removeVacationDates.length||expectedVersion!==undefined) && (typeof expectedVersion!=='string'|| !/^[a-f0-9]{64}$/.test(expectedVersion)))) return null;
+  return {workStartTime,workEndTime,vacationDates:[...vacationDates].sort(),...(removeVacationDates.length?{removeVacationDates:[...removeVacationDates].sort()}:{}),...(expectedVersion?{expectedVersion}:{})};
 }
 const errors = [
   ['FEATURE_DISABLED',403,'總管理員尚未核准這筆預約所需的功能，請聯絡管理員。'],
@@ -30,12 +32,13 @@ const errors = [
   ['BOOKING_NOT_FINISHED_YET',409,'預約時段尚未結束，無法確認完成。'],
   ['BOOKING_NO_SHOW_TOO_EARLY',409,'服務結束與商家設定的寬限時間過後，才能標記無故未到。'],
   ['BOOKING_NO_SHOW_NOT_ALLOWED',409,'這筆預約不能標記無故未到，請重新整理。'],
+  // Specific roster failures must not be swallowed by the generic suffix.
+  ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'],
   ['BOOKING_CONFLICT',409,'預約已更新，請重新開啟預約清單。'],
   ['TECHNICIAN_REAUTH_REQUIRED',401,'技師 LINE 登入已失效，請重新登入。'],
   ['TECHNICIAN_LINK_REQUIRED',403,'管理員尚未分配技師資料。'],
   ['TECHNICIAN_REVIEW_REQUIRED',403,'你的技師申請尚未核准或已停用。'],
   ['TECHNICIAN_OA_REQUIRED',409,'請先加入此商家的技師官方帳號好友，再送出申請。'],
-  ['TECHNICIAN_PAIRING_BOOKING_CONFLICT',409,'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'],
   ['TECHNICIAN_SERVICE_REQUIRED',400,'請至少選擇一項可服務項目。'],
   ['TECHNICIAN_SETUP_REQUIRED',400,'請設定上班時間與休假日，或選擇沒有休假日。'],
   ['INVALID_TECHNICIAN_GENDER',400,'請選擇技師性別。'],
@@ -58,6 +61,7 @@ const errors = [
   ['TECHNICIAN_CHANNEL_CONFLICT',409,'此技師 LINE 通道已綁定其他商家。'],
   ['TECHNICIAN_ALREADY_LINKED',409,'這位技師已分配資料，請重新整理。'],
   ['TECHNICIAN_UNAVAILABLE',403,'此商家的技師入口尚未開放或已停用。'],
+  ['TECHNICIAN_ENTRANCE_MUST_BE_SUSPENDED',409,'請先到「申請審核」選擇「停用技師入口」，再移除這位技師。'],
   ['TECHNICIAN_MUST_BE_DISABLED',409,'請先停用技師，再從已停用名冊移除。'],
   ['TECHNICIAN_NOT_FOUND',404,'找不到這筆技師資料或無權查看。'],
   ['PLATFORM_IMMUTABLE_IDENTITY',409,'已有技師申請，不能直接更換其 LINE 登入 Channel。'],

@@ -156,12 +156,12 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     const {technicianId,expectedUpdatedAt,expectedApplicationId,requestId}=body;
     if (!id(technicianId) || !id(requestId) || typeof expectedUpdatedAt!=='string' ||
         !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
-        (action==='roster.unlink' && !id(expectedApplicationId)))
+        ((action==='roster.unlink' || expectedApplicationId!=null) && !id(expectedApplicationId)))
       throw invalid('請確認目前的技師及 LINE 分配，重新開啟後再操作。');
     return technicianRpc(db,'platform_technician_roster_lifecycle',{
       p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,
       p_technician_id:technicianId,p_expected_updated_at:expectedUpdatedAt,
-      p_expected_application_id:action==='roster.unlink'?expectedApplicationId:null,p_request_id:requestId,
+      p_expected_application_id:expectedApplicationId??null,p_request_id:requestId,
     });
   }
   const result=await request(rpcAction,input,rpcName);
