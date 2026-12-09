@@ -371,7 +371,15 @@ async function loadTechnicianLeave(supabase: SupabaseClient, month: string): Pro
       return safeNames.length ? [[date, safeNames]] : [];
     }),
   );
-  return { month, technicianLeave: [], bookableTechniciansByDate };
+  const selectable = result.data.selectable;
+  const selectableTechnicianIdsByDate = selectable && typeof selectable === "object" && !Array.isArray(selectable)
+    ? Object.fromEntries(Object.entries(selectable).flatMap(([date, ids]) => {
+      if (!safeLeaveDate(date) || date < startDate || date > endDate || !Array.isArray(ids)) return [];
+      const safeIds = [...new Set(ids.filter((id): id is string => typeof id === "string" &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))];
+      return [[date,safeIds]];
+    })) : undefined;
+  return { month, technicianLeave: [], bookableTechniciansByDate, selectableTechnicianIdsByDate };
 }
 
 serveBusiness('booking-calendar-api',async (request) => {

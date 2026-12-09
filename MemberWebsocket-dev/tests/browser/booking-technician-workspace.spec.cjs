@@ -28,6 +28,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
     if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:assignments,
       rosterLineAccounts:assignments.filter(a=>a.technicianId||a.status==='approved').map(a=>({...a,assignable:!a.technicianId})),reviewServices:[{id:'service-1',name:'QA service'}]}}});
     if(action.startsWith('platform.technician.availability.')){
+      const manual=host.sessions.get(run)?.technicians.find(x=>x.name==='手動技師');
+      if(action.endsWith('.get')&&manual?.technicianId===payload.technicianId)
+        return route.fulfill({json:{ok:true,data:{version:'b'.repeat(64),schedule:null,vacations:[]}}});
       expect(payload.technicianId).toBe('tech-1');
       if(!action.endsWith('.get')){
         expect(payload.expectedVersion).toBe(avail.version);
@@ -296,11 +299,15 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(newManual).toBeVisible();
   await expect(page.getByText(/儲存班表。不用綁 LINE，即可開放會員預約。/)).toBeVisible();
   await expect(page.getByRole('button',{name:'手動新增未綁 LINE 技師'})).toBeFocused();
-  await manualEdit.click();
+  await page.getByRole('button',{name:'設定這位技師的班表'}).click();
   await expect(availabilityToggle).toBeVisible();
+  await expect(page.locator('#bookingAdminTechnicianAvailability')).toHaveJSProperty('open',true);
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+  await manualEdit.click();
   await name.fill('手動技師已改名');
   await save.click();
-  await expect(editor).toBeHidden();
+  await expect(editor).toBeHidden({timeout:10000});
   await expect(page.getByRole('button',{name:'編輯技師 手動技師已改名',exact:true})).toBeFocused();
   await page.locator('#bookingTab').click();
   await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
