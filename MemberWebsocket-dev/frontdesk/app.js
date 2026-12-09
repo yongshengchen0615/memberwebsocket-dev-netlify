@@ -413,6 +413,8 @@
    if(String(booking.adminNote||'').trim()){
     const adminNote=node('p','管理端說明：'+String(booking.adminNote).trim());adminNote.className='frontdesk-note';card.append(adminNote);
    }
+   const comparison=window.FrontdeskMemberEditComparison?.render(booking.memberEditComparison);
+   if(comparison)card.append(comparison);
    if(booking.status==='pending'&&!booking.cancellationPending){
     const actions=node('div');actions.className='frontdesk-actions';
     for(const [next,label]of (bookingReviewKind(booking)==='modification'

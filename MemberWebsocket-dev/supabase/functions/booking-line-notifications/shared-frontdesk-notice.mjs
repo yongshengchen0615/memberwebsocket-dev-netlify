@@ -1,3 +1,13 @@
+export function isMemberBookingEditEvent(key, bookingId) {
+  const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):modified:[0-9]{1,18}$/.exec(String(key || ''));
+  return Boolean(match && (bookingId == null || match[1] === bookingId));
+}
+
+export function hasMemberBookingEditSections(message) {
+  return /^【修改預約】$/m.test(message || '') &&
+    /^【原預約】$/m.test(message || '') && /^【修改後預約】$/m.test(message || '');
+}
+
 // The OA's administrators can see outbound activity. A shared OA is a signal
 // only, not a second place to disclose customer or booking data.
 export function sharedFrontdeskDeliveryJob(job, entry) {
@@ -41,6 +51,8 @@ export function sharedFrontdeskOperationsNotice(job, entry) {
   return {
     id: job.id, recipient, channel: 'frontdesk', attempt_count: job.attempt_count,
     ...(isReviewer && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') ? { event_key: job.event_key } : {}),
+    ...(isReviewer && isMemberBookingEditEvent(job.event_key,job.booking_id) && hasMemberBookingEditSections(entry.reviewMessage)
+      ? { event_key:job.event_key, memberBookingEditComparison:true } : {}),
     message_text: isReviewer ? withLabel(entry.reviewMessage)
       : /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key||'')
       ? withLabel('【櫃檯修改預約】\n請開啟所屬商家的櫃檯查看。')

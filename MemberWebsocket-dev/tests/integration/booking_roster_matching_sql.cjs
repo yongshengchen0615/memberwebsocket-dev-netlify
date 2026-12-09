@@ -352,12 +352,24 @@ test('private group clock variants use the living tenant contract without changi
   assert.ok(await atomic('BOOK-atomic-after-move','20:00'));
   await h.db.exec(`alter table ${s}.bookings add column reminder_enabled boolean not null default false,
     add column reminder_time time not null default '18:00'`);
-  for(const name of ['create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2','create_friend_booking_with_reminder']){
+  for(const name of ['create_group_booking_with_benefits_reminder_v2','update_group_booking_with_benefits_reminder_v2','update_booking_bundle_with_benefits_reminder','create_friend_booking_with_reminder']){
    const sql=migration('20261031090000_member_booking_reminder_choice.sql').match(
     new RegExp('create or replace function public[.]'+name+'[(][\\s\\S]+?end [$]reminder_wrapper[$];'))[0];
    await h.db.exec(sql.replaceAll('public.',s+'.'));
+   if(name.startsWith('update_'))await h.db.exec(sql);
   }
   await query('select platform_private.install_booking_roster_benefit_bridge($1,$2)',[t.id,s]);
+  await h.db.exec(migration('20261205164540_member_booking_edit_comparison.sql').split('do $rollout$')[0]);
+  await query('select platform_private.install_member_booking_edit_comparison($1)',[s]);
+  await query('select platform_private.install_member_booking_edit_comparison($1)',[s]); // rollout replay
+  await query("select platform_private.install_member_booking_edit_comparison('public')");
+  const clonedScope=(await one(`select replace(pg_get_functiondef(
+    'public.update_group_booking_with_benefits_reminder_v2(uuid,timestamptz,text,text,uuid,date,time,jsonb,text,text,text,text,text,jsonb,boolean,time)'::regprocedure
+   ),'public.',$1||'.') def`,[s])).def;
+  assert.ok(clonedScope.includes("member_booking_edit_previous(split_part('"+s+".bookings'"));
+  assert.ok(clonedScope.includes("member_booking_edit_store(split_part('"+s+".bookings'"));
+
+
   const memberBooking=(key,slot,benefits='[]',reminder=true)=>one(`select b.id,b.start_at::text,b.reminder_enabled,b.updated_at
     from ${s}.create_group_booking_with_benefits_reminder_v2($1,$2,$3,$4,$5,'','member',null,null,null,$6,$7,'18:00') b`,
     [key,mid,next,slot,parts,benefits,reminder]);
@@ -372,6 +384,127 @@ test('private group clock variants use the living tenant contract without changi
     $1,$2,$3,'BOOK-roster-move-benefit',$4,$5,'22:30',$6,'','member',null,null,null,'[]',false,'18:00') b`,
     [wrapped.id,wrapped.updated_at,user,mid,next,unspecified]);
   assert.deepEqual(wrappedMove,{id:wrapped.id,start_at:moved.start_at.replace('21:30','22:30'),reminder_enabled:false});
+  const editedAudit=await one(`select id,metadata->'memberEditComparisonV1' as comparison
+    from ${s}.booking_audit_events where target_type='booking' and target_id=$1::text
+     and action='BOOKING_UPDATED' and actor_role='member' and result='success'
+    order by id desc limit 1`,[wrapped.id]);
+  assert.ok(editedAudit?.id,'the real member edit has a completed audit');
+  assert.ok(editedAudit.comparison,'the confirmed member edit audit must freeze both sides');
+  assert.match(editedAudit.comparison.before.startAt,/19:00/);
+  assert.match(editedAudit.comparison.after.startAt,/22:30/);
+  assert.equal(editedAudit.comparison.before.participants.length,1);
+  assert.equal(editedAudit.comparison.after.participants.length,1);
+  assert.doesNotMatch(JSON.stringify(editedAudit.comparison),/lineUserId|memberId|phone/i);
+  const editKey=`${wrapped.id}:modified:${editedAudit.id}`;
+  const notice=await one('select platform_private.member_booking_edit_line($1,$2,$3) message',[s,wrapped.id,editKey]);
+  assert.match(notice.message,/【原預約】[\s\S]*19:00[\s\S]*【修改後預約】[\s\S]*22:30/);
+  const projected=await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,wrapped.id]);
+  assert.equal(projected.value.available,true);
+  assert.deepEqual(projected.value.before,editedAudit.comparison.before);
+  assert.deepEqual(projected.value.after,editedAudit.comparison.after);
+  assert.equal((await one('select platform_private.member_booking_edit_line($1,$2,$3) message',[s,held.id,editKey])).message,null);
+  const editAgain=(req,stamp,actor=user)=>one(`select b.id,b.updated_at from ${s}.update_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,$4,$5,$6,'22:30',$7,'改單備註','member',null,null,null,'[]',false,'18:00') b`,
+    [wrapped.id,stamp,actor,req,mid,next,unspecified]);
+  const moveVersion=(await one(`select updated_at from ${s}.bookings where id=$1`,[wrapped.id])).updated_at;
+  const changed=await editAgain('BOOK-roster-move-note',moveVersion);
+  assert.equal((await editAgain('BOOK-roster-move-note',moveVersion)).id,changed.id);
+  const latest=(await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,wrapped.id])).value;
+  assert.equal(latest.after.note,'改單備註');
+  assert.deepEqual(latest.before,editedAudit.comparison.after);
+  assert.equal((await one('select platform_private.member_booking_edit_line($1,$2,$3) message',[s,wrapped.id,editKey])).message,notice.message);
+  await assert.rejects(editAgain('BOOK-roster-conflicting-note',wrapped.updated_at),/BOOKING_CONFLICT/);
+  assert.deepEqual((await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,wrapped.id])).value,latest);
+  const futureBeforeRollback=(await one(`select start_at::text,updated_at from ${s}.bookings where id=$1`,[wrapped.id]));
+  const tomorrow=(await one("select ((now() at time zone 'Asia/Taipei')::date+1)::text as day")).day;
+  await assert.rejects(query(`select b.id from ${s}.update_group_booking_with_benefits_reminder_v2(
+    $1,$2,$3,'BOOK-roster-rollback-frozen',$4,$5,'20:00',$6,'不應保存','member',null,null,null,'[]',true,'00:00') b`,
+    [wrapped.id,futureBeforeRollback.updated_at,user,mid,tomorrow,unspecified]),/REMINDER_TIME_PASSED/);
+  assert.deepEqual(await one(`select start_at::text,updated_at from ${s}.bookings where id=$1`,[wrapped.id]),futureBeforeRollback);
+  assert.deepEqual((await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,wrapped.id])).value,latest);
+
+  const legacyDay=(await one('select $1::date+2 as day',[next])).day;
+  await query(`update ${s}.booking_settings set technician_hours_enabled=false`);
+  const legacyItems=JSON.stringify([{serviceId:service,quantity:1},{serviceId:"00000000-0000-4000-8000-000000000010",quantity:1}]);
+  const legacyEdit=await one(`select b.id,b.updated_at from ${s}.create_booking_bundle_request(
+    'BOOK-legacy-member-edit',$1,$2,'10:00',$3,'單人舊備註') b`,[mid,legacyDay,legacyItems]);
+  await query(`select b.id from ${s}.update_booking_bundle_with_benefits_reminder($1,$2,$3,
+    'BOOK-legacy-edited',$4,$5,'11:00',$6,'單人新備註','[]',false,'18:00') b`,
+    [legacyEdit.id,legacyEdit.updated_at,user,mid,legacyDay,legacyItems]);
+  const legacyComparison=(await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,legacyEdit.id])).value;
+  assert.match(legacyComparison.before.startAt,/10:00/);
+  assert.match(legacyComparison.after.startAt,/11:00/);
+  assert.equal(legacyComparison.before.participants[0].items[0].title,'項目');
+  assert.equal(legacyComparison.before.note,'單人舊備註');
+  assert.equal(legacyComparison.after.note,'單人新備註');
+  await query(`update ${s}.booking_settings set technician_hours_enabled=true`);
+  await query(`update ${s}.booking_settings set max_party_size=2`);
+  const partner=(await one(`insert into ${s}.booking_technicians(name) values('06') returning id`)).id;
+  await query("insert into platform_private.technician_schedules values($1,$2,'19:00','23:30',null)",[t.id,partner]);
+  const twoPeople=JSON.stringify([{gender:'male',technicianId:tech,items:[{serviceId:service,quantity:1}]},
+    {gender:'female',technicianId:partner,memberNote:'一起來',items:[{serviceId:service,quantity:1}]}]);
+  const multi=await one(`select b.id,b.updated_at from ${s}.create_group_booking_with_benefits_reminder_v2(
+    'BOOK-roster-compare-two',$1,$2,'19:00',$3,'','member',null,null,null,'[]',false,'18:00') b`,[mid,legacyDay,twoPeople]);
+  await query(`select b.id from ${s}.update_group_booking_with_benefits_reminder_v2($1,$2,$3,
+    'BOOK-roster-compare-one',$4,$5,'21:00',$6,'','member',null,null,null,'[]',false,'18:00') b`,
+    [multi.id,multi.updated_at,user,mid,legacyDay,parts]);
+  const multiComparison=(await one('select platform_private.member_booking_edit_comparison($1,$2,null) value',[s,multi.id])).value;
+  assert.deepEqual(multiComparison.before.participants.map(p=>p.technician),['技師','06']);
+  assert.equal(multiComparison.before.participants[1].note,'一起來');
+  assert.deepEqual(multiComparison.after.participants.map(p=>p.technician),['技師']);
+  await query(`delete from platform_private.technician_schedules where tenant_id=$1 and technician_id=$2`,[t.id,partner]);
+  await query(`update ${s}.booking_settings set max_party_size=1`);
+
+  // Use the real projection definitions with an isolated stand-in for an
+  // already verified delivery route. Reviewer, notify-only and foreign claims
+  // differ before the comparison layer is invoked and must remain distinct.
+  await h.db.exec(migration('20261120114500_frontdesk_line_booking_details.sql'));
+  const sharedDefinition=migration('20261205163150_frontdesk_edit_notice_comparison.sql').match(
+    /create or replace function platform_private\.shared_frontdesk_review_message[\s\S]+?\$fn\$;/)[0];
+  await h.db.exec(sharedDefinition);
+  const reviewer='U'+'4'.repeat(32),notifyOnly='U'+'5'.repeat(32),borrowed='U'+'6'.repeat(32);
+  await h.db.exec(`create function public.platform_frontdesk_notification_claim_route(uuid,text,uuid,integer) returns jsonb
+    language sql as $$select jsonb_build_object('allowed',$1='${t.id}'::uuid and $2 not like 'DENIED%',
+      'permissionMode',case when $2='${notifyOnly}' then 'notify_only' else 'review' end,
+      'mode',case when $2='${borrowed}' then 'borrowed' else 'custom' end)$$;`);
+  const wiring=migration('20261205164540_member_booking_edit_comparison.sql').split('do $projection$')[1];
+  await h.db.exec('do $projection$'+wiring);
+  await h.db.exec('do $projection$'+wiring);
+  const web=(id)=>one('select platform_private.frontdesk_booking_json($1,$2) value',[s,id]);
+  assert.deepEqual((await web(wrapped.id)).value.memberEditComparison,latest);
+  assert.deepEqual((await web(held.id)).value.memberEditComparison,{available:false},'legacy modification has no fabricated side');
+  const shared=(await one('select platform_private.shared_frontdesk_review_message($1,$2,$3) line',[s,wrapped.id,editKey])).line;
+  assert.equal(shared,notice.message,'shared reviewer sees the matching event, not the latest live booking');
+  const oldAudit=(await one(`select max(id) id from ${s}.booking_audit_events where target_id=$1::text and action='BOOKING_UPDATED'`,[held.id])).id;
+  assert.match((await one('select platform_private.shared_frontdesk_review_message($1,$2,$3) line',[s,held.id,`${held.id}:modified:${oldAudit}`])).line,/未保留原預約資料/);
+  await query(`alter table ${s}.notice_outbox drop constraint notice_outbox_channel_check`);
+
+  const enqueueClaim=(actor,key=editKey)=>one(`insert into ${s}.notice_outbox(booking_id,event_key,recipient,channel,message_text,status,attempt_count,next_attempt_at)
+    values($1,$2,$3,'frontdesk','原有管理端通知','sending',1,now()+interval '5 minutes') returning id`,[wrapped.id,key,actor]).then(row=>row.id);
+  const lease=await enqueueClaim(reviewer);
+  const claim=(tenant,actor,attempt,outboxId=lease)=>one('select public.platform_frontdesk_notification_claim_route($1,$2,$3,$4) value',
+    [tenant,actor,outboxId,attempt]).then(row=>row.value);
+  assert.equal((await claim(t.id,reviewer,1)).memberBookingEditMessage,notice.message);
+  assert.equal((await claim(t.id,reviewer,2)).memberBookingEditMessage,undefined);
+  assert.equal((await claim(crypto.randomUUID(),reviewer,1)).memberBookingEditMessage,undefined);
+  const notifyContext=await claim(t.id,notifyOnly,1,await enqueueClaim(notifyOnly));
+  assert.equal(notifyContext.memberBookingEditEvent,true);
+  assert.equal(notifyContext.memberBookingEditMessage,undefined);
+  const borrowedContext=await claim(t.id,borrowed,1,await enqueueClaim(borrowed));
+  assert.equal(borrowedContext.memberBookingEditEvent,undefined);
+  assert.equal(borrowedContext.memberBookingEditMessage,undefined);
+  assert.equal((await claim(t.id,'DENIED',1)).allowed,false);
+  const adminAudit=(await one(`insert into ${s}.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result)
+    values($2,'admin','BOOKING_ITEMS_UPDATED','booking',$1::text,'success') returning id`,[wrapped.id,reviewer])).id;
+  const adminKey=`${wrapped.id}:modified:${adminAudit}`;
+  const adminContext=await claim(t.id,reviewer,1,await enqueueClaim(reviewer,adminKey));
+  assert.equal(adminContext.memberBookingEditEvent,undefined);
+  assert.equal((await one('select platform_private.shared_frontdesk_review_message($1,$2,$3) line',[s,wrapped.id,adminKey])).line,'原有管理端通知');
+  assert.equal((await one("select has_function_privilege('authenticated','public.platform_frontdesk_notification_claim_route(uuid,text,uuid,integer)','execute') allowed")).allowed,false);
+
+
+
+
 
   const friendUser='U'+'7'.repeat(32);
   const friend=(await one(`insert into ${s}.members(line_user_id,member_code)

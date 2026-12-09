@@ -6,7 +6,7 @@ import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBooki
 import { completionSummary } from "./completion-summary.ts";
 import { createClient } from '../_shared/business-runtime.ts';
 import { buildBookingFlexMessage, deliver, secureEqual } from './delivery.ts';
-import { sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
+import { hasMemberBookingEditSections, isMemberBookingEditEvent, sharedFrontdeskDeliveryJob, sharedFrontdeskOperationsNotice } from './shared-frontdesk-notice.mjs';
 import { deliverTechnicianBookingNotice } from './technician-notice.mjs';
 import { loadBookingReminderMessage } from './reminder.ts';
 import {
@@ -326,6 +326,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           ...(memberPendingDetails ? { ...job, message_text: `${job.message_text}\n\n${memberPendingDetails}` } : job),
           frontdeskDirectCancellation: directFrontdeskCancellationEnabled(businessContext()),
         };
+        let skipLiveParticipantDetails = false;
         if(job.channel==='frontdesk'){
           const current=await db.rpc('platform_frontdesk_delivery',{p_actor:job.recipient,p_id:job.id,p_attempt:job.attempt_count});
           if(current.error){failed++;return;}
@@ -351,6 +352,17 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           }
           const params=new URLSearchParams({business:entry.business,bookingId:job.booking_id});
           deliveryJob={...job,frontdeskCanReview:entry.permissionMode==='review',frontdeskUri:`https://liff.line.me/${entry.liffId}?${params}`};
+          if (entry.memberBookingEditEvent === true && isMemberBookingEditEvent(job.event_key,job.booking_id)) {
+            skipLiveParticipantDetails = true;
+            if (entry.permissionMode !== 'review') {
+              deliveryJob=sharedFrontdeskDeliveryJob(job,entry);
+            } else if (hasMemberBookingEditSections(entry.memberBookingEditMessage)) {
+              deliveryJob={...deliveryJob,message_text:entry.memberBookingEditMessage,memberBookingEditComparison:true};
+            } else {
+              // Do not construct a historical side from a legacy job or live participants.
+              deliveryJob={...deliveryJob,message_text:'【修改預約】\n這筆改單未保留原預約資料，請到櫃檯查看。'};
+            }
+          }
         }
         if (job.channel === 'member' && String(job.event_key || '').includes(':completed:') && job.booking_id) {
           const settlement = await db.from('booking_completion_settlements')
@@ -403,7 +415,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         // live participant projection to replace historical labels or gender.
         const editComparison = /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '') &&
           /^【原預約】$/m.test(deliveryJob.message_text) && /^【修改後預約】$/m.test(deliveryJob.message_text);
-        if (job.booking_id && !editComparison) {
+        if (job.booking_id && !editComparison && !skipLiveParticipantDetails) {
           try {
             const bookingId = String(job.booking_id);
             if (!participantDisplayCache.has(bookingId)) {
