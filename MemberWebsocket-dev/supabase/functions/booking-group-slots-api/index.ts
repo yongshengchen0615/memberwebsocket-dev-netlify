@@ -137,7 +137,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   // Keep both projections literal so PostgREST infers the selected columns.
   const settingsQuery = supabase.from("booking_settings");
   const settingsRead = (supabase as any).businessFeatures
-    ? settingsQuery.select(`${settingsFields},allow_member_onsite_female` as const).eq("id", 1).single()
+    ? settingsQuery.select(`${settingsFields},allow_member_onsite_female,allow_member_onsite_general` as const).eq("id", 1).single()
     : settingsQuery.select(settingsFields).eq("id", 1).single();
   const [settingsResult, techResult] = await Promise.all([
     settingsRead,
@@ -148,6 +148,8 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   const settings = settingsResult.data;
   const allowMemberOnsiteFemale = "allow_member_onsite_female" in settings
     ? settings.allow_member_onsite_female : undefined;
+  const allowMemberOnsiteGeneral = "allow_member_onsite_general" in settings
+    ? settings.allow_member_onsite_general : undefined;
   const rawParticipants = Array.isArray(body.participants) ? body.participants : [];
   if (rawParticipants.length < 1 || rawParticipants.length > Number(settings.max_party_size || 1)) {
     throw new ApiError(400, "INVALID_PARTY_SIZE", "預約人數超出目前允許範圍。");
@@ -213,7 +215,7 @@ async function normalizeGroup(supabase: ReturnType<typeof db>, body: Json, salut
   for (const participant of normalized) {
     const services=participant.items.map((item:any)=>serviceMap.get(item.serviceId)).filter(Boolean);
     const violation=bookingTechnicianViolation(participant,participant.technicianId?technicianMap.get(participant.technicianId):null,services)
-      || memberOnsiteViolation(participant,services,allowMemberOnsiteFemale);
+      || memberOnsiteViolation(participant,services,allowMemberOnsiteFemale,allowMemberOnsiteGeneral);
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantServiceMinutes = 0;
     let hasAddOn = false;
