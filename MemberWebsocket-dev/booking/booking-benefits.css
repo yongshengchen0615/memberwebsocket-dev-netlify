@@ -161,7 +161,7 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   .booking-benefit-modal .booking-benefit-back { justify-self: stretch; }
 }
 
-/* Post-review modal: display only eligible ticket names and one touch-sized checkbox. */
+/* Post-review modal: show names and optional public copy beside one touch-sized checkbox. */
 #bookingBenefitModal .booking-benefits-list { gap: 9px; }
 #bookingBenefitModal .booking-benefit-group { gap: 5px; }
 #bookingBenefitModal .booking-benefit-group-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -173,6 +173,13 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   display: flex; align-items: center; justify-content: space-between;
   width: 100%; min-height: 48px; padding: 10px 12px; gap: 12px;
   border: 0; cursor: pointer;
+}
+#bookingBenefitModal .booking-benefit-compact .booking-benefit-copy {
+  display: grid; gap: 3px; min-width: 0; flex: 1;
+}
+#bookingBenefitModal .booking-benefit-compact .booking-benefit-description {
+  color: var(--theme-text); font-size: .85rem; font-weight: 400; line-height: 1.5;
+  white-space: pre-line; overflow-wrap: anywhere;
 }
 #bookingBenefitModal .booking-benefit-compact .booking-benefit-name {
   min-width: 0; flex: 1; color: var(--theme-text);
@@ -195,8 +202,17 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
   background: var(--ticket-card-background); color: #fdf7ed;
   border-color: var(--ticket-card-accent);
 }
-#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-name { color: #fdf7ed; }
+#bookingBenefitModal .booking-benefit-compact[data-tier-card-style] :is(.booking-benefit-name, .booking-benefit-description) { color: #fdf7ed; }
 #bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select { border: 0; }
 #bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select input {
   accent-color: var(--ticket-card-accent);
+}
+
+/* Point tickets use the same dark gradients in both page themes. Scope the
+   contrast layer to the selectable row, including the brighter palette stops. */
+html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-card-style] .booking-benefit-select {
+  color: #fffaf3; background: rgb(0 0 0 / .22);
+}
+html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-card-style] :is(.booking-benefit-name, .booking-benefit-description) {
+  color: inherit;
 }
