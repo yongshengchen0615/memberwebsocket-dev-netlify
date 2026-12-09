@@ -28,21 +28,31 @@
     function clearNotice() {
       releaseTouchIntent();
       notice?.remove();
+      noticeField?.classList.remove('booking-required-service-outline');
       notice = null; noticeField = null;
       invalidate();
     }
     function returnToField(missed) {
       if (!isActive() || !missed?.element.isConnected || !missed.element.getClientRects().length || document.hidden ||
-          panel?.classList.contains('hidden') || !missingFields().some(({element})=>element===missed.element)) return null;
+          panel?.classList.contains('hidden')) return null;
+      const latest = missingFields().find(({element})=>element===missed.element);
+      if (!latest) return null;
       clearNotice();
-      const field = missed.element;
+      const target = latest.reveal ? latest.reveal() : latest;
+      if (!target?.element?.getClientRects().length) return null;
+      const field = target.element;
       notice = document.createElement('p');
       notice.className = 'booking-required-scroll-notice';
       notice.setAttribute('role','status');
       notice.setAttribute('aria-atomic','true');
       noticeField = field;
       field.before(notice);
-      notice.textContent = missed.message;
+      notice.textContent = target.message;
+      if (target.serviceOutline) field.classList.add('booking-required-service-outline');
+      if (latest.reveal) {
+        notice.tabIndex=-1;
+        notice.focus({preventScroll:true});
+      }
       scroller.scrollTo({top:scroller.scrollTop + notice.getBoundingClientRect().top - edge().top - 8,behavior:'instant'});
       return scroller.scrollTop;
     }

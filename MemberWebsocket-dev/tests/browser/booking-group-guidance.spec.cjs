@@ -825,3 +825,92 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker.locator('option[value="manual-on"]')).toHaveCount(0);
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(1);
 });
+
+for (const [grouped,missing] of [[false,'service'],[true,'service'],[true,'gender'],[true,'technician']]) {
+ test(`missing required booking field opens only its guest and outlines service (${grouped?'two guests':'one guest'}, ${missing})`,async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:grouped?'no-preference':'reduce'});
+  await page.setContent(`<section id="appointmentPanel" class="booking-selection-modal">
+    <div class="booking-selection-modal-card"><div class="booking-selection-modal-body">
+    <fieldset class="service-picker-fieldset"><legend>可選預約項目</legend><div id="servicePicker"></div></fieldset>
+    <fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset>
+    <div id="selectionSummary"></div><div id="formMessage"></div>
+    <input id="bookingDate" value="2099-03-01"><div style="height:640px"></div></div></div></section>`);
+  await page.addStyleTag({content:read('booking/group-booking.css')});
+  await page.addStyleTag({content:`.booking-selection-modal-body{max-height:295px;overflow:auto;margin:18px}.service-picker-fieldset{min-height:100px}`});
+  await page.evaluate(()=>{
+    window.BookingServiceTypeColor={slot:()=>0};
+    window.BookingSystem={showNotice:()=>{},request:async(_cfg,_type,_token,action)=>action==='user.booking.group.bootstrap'?
+      {settings:{maxPartySize:2,requirePrimaryTechnician:false,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:false},
+       technicians:[{technicianId:'one',name:'一號',isActive:true},{technicianId:'two',name:'二號',isActive:true}],bookingGroups:{}}:
+      {settings:{},bookings:[],slots:[],services:[{serviceId:'sample',title:'測試服務',isActive:true,durationMinutes:30}]}};
+    if(!crypto.randomUUID)crypto.randomUUID=()=> '50000000-0000-4000-8000-000000000001';
+  });
+  for(const name of ['booking/required-scroll.js','booking/group-booking.js'])await page.addScriptTag({content:read(name)});
+  await page.evaluate(async()=>{
+    document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+    await BookingSystem.request({},'member','fixture','user.booking.bootstrap');
+  });
+  const cards=page.locator('#participantCardList .participant-card'),first=cards.nth(0),target=cards.nth(grouped?1:0);
+  await first.locator('.participant-gender-field select').selectOption('male');
+  await first.locator('.participant-technician-field select').selectOption('one');
+  if(grouped){
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}})));
+    await page.locator('.participant-add-button').click();
+    if(missing!=='gender')await target.locator('.participant-gender-field select').selectOption('male');
+    if(missing!=='technician')await target.locator('.participant-technician-field select').selectOption('two');
+    if(missing!=='service')await target.getByRole('button',{name:/增加 測試服務/}).click();
+    await first.locator('summary').evaluate(el=>el.click());
+    await expect(target).not.toHaveAttribute('open','');
+    // Wait for the manual card switch's smooth scroll. Otherwise under load
+    // its pending frame can move the anchor again before the wheel gesture.
+    await expect.poll(()=>first.locator('summary').evaluate(el=>{
+      const panel=el.closest('.booking-selection-modal-body');
+      const offset=el.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+      return offset>=-1 && offset<20;
+    })).toBe(true);
+  }
+  const anchor=target.locator(grouped?'summary':'.service-picker-fieldset');
+  const scroller=page.locator('.booking-selection-modal-body');
+  const notice=scroller.locator('.booking-required-scroll-notice');
+  await anchor.evaluate(el=>{
+    const scroller=el.closest('.booking-selection-modal-body');
+    scroller.scrollTo({top:scroller.scrollTop+el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45,behavior:'instant'});
+  });
+  await expect.poll(()=>anchor.evaluate(el=>{
+    const panel=el.closest('.booking-selection-modal-body');
+    const offset=el.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+    return offset>=40 && offset<=50;
+  })).toBe(true);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(notice).toHaveCount(0);
+  const rect=await scroller.boundingBox();
+  await page.mouse.move(rect.x+26,rect.y+140);
+  await page.mouse.wheel(0,410);
+  await expect(target).toHaveAttribute('open','');
+  const message={service:'請選擇服務項目',gender:'請選擇性別',technician:'請選擇技師'};
+  await expect(target.locator('.booking-required-scroll-notice')).toContainText(message[missing]);
+  if(grouped)await expect(first).not.toHaveAttribute('open','');
+  const field=target.locator('.service-picker-fieldset');
+  if(missing==='service'){
+    await expect(field).toHaveClass(/booking-required-service-outline/);
+    await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(1);
+    expect(await field.evaluate(el=>getComputedStyle(el).animationName)).toBe(grouped?'booking-required-service-pulse':'none');
+  }else await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(0);
+  await expect.poll(()=>notice.evaluate(el=>{
+    const rect=el.getBoundingClientRect(),scroller=el.closest('.booking-selection-modal-body').getBoundingClientRect();
+    return rect.top>=scroller.top&&rect.bottom<=scroller.bottom;
+  })).toBe(true);
+  if(missing==='gender'){
+    await target.locator('.participant-gender-field select').selectOption('male');
+  }else if(missing==='technician'){
+    await target.locator('.participant-technician-field select').selectOption('two');
+  }else if(grouped){
+    await target.getByRole('button',{name:/增加 測試服務/}).click();
+  }else{
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}})));
+  }
+  await expect(notice).toHaveCount(0);
+  await expect(scroller.locator('.booking-required-service-outline')).toHaveCount(0);
+ });
+}
