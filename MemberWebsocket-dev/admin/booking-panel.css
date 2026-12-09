@@ -763,3 +763,29 @@
 [data-theme="dark"] .booking-admin-modal .booking-phone-form [data-service-type-color]{
   background:color-mix(in srgb,var(--theme-surface-raised,#203631) 86%,var(--phone-type-accent))
 }
+
+/* Only apply this compact disclosure to the general booking queue. */
+#bookingAdminQueue .booking-general-compact-summary {
+  cursor: pointer;
+  padding: 6px 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#bookingAdminQueue .booking-general-compact-summary > :is(span,strong) {
+  display: inline-block;
+  margin-inline: 0 12px;
+}
+#bookingAdminQueue .booking-general-compact-summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+#bookingAdminQueue .booking-general-collapsible[open] > .booking-general-compact-summary {
+  margin-bottom: 10px;
+}
+@media (max-width: 680px) {
+  #bookingAdminQueue .booking-general-compact-summary > :is(span,strong) {
+    display: block;
+    margin-inline: 0;
+  }
+}

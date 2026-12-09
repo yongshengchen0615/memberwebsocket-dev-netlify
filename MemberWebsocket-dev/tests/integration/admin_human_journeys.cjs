@@ -11,7 +11,14 @@ const {createRequire}=require('node:module');
 const spec=path.resolve(__dirname,'../browser/admin-human.spec.cjs');
 const pause=()=>new Promise(r=>setTimeout(r,20));
 async function eventually(fn){let error;for(let n=0;n<150;n++){try{return await fn();}catch(e){error=e;await pause();}}throw error;}
-function visible(el){for(let n=el;n&&n.nodeType===1;n=n.parentElement){if(n.hidden||n.classList.contains('hidden')||n.style.display==='none')return false;}return !!el;}
+function visible(el){
+  for(let n=el;n&&n.nodeType===1;n=n.parentElement){
+    if(n.hidden||n.classList.contains('hidden')||n.style.display==='none')return false;
+    const parent=n.parentElement;
+    if(parent?.matches('details:not([open])')&&n!==[...parent.children].find(child=>child.localName==='summary'))return false;
+  }
+  return !!el;
+}
 function disabled(el){return Boolean(el?.matches(':disabled'));}
 class Locator {
   constructor(page,query){this.page=page;this.query=query;}

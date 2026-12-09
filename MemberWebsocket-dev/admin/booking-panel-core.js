@@ -1067,12 +1067,14 @@
     const bookingId = String(event?.detail?.bookingId || '');
     if (!bookingId) return;
     setSubtab('queue');
+    setQueueMode('standard');
     setFilter('all');
     window.requestAnimationFrame(() => {
       const card = Array.from(els.bookingAdminQueue.querySelectorAll('[data-booking-id]'))
         .find((item) => String(item.dataset.bookingId || '') === bookingId);
       if (!card) return;
       els.bookingAdminQueue.querySelectorAll('.is-calendar-target').forEach((item) => item.classList.remove('is-calendar-target'));
+      card.open = true;
       card.classList.add('is-calendar-target');
       card.tabIndex = -1;
       try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
@@ -1928,19 +1930,11 @@
     return titles.length ? titles.join(' + ') : booking.serviceTitle || '預約項目';
   }
 
-  function bookingCreatedTimestamp(booking) {
-    const createdAt = Date.parse(String(booking?.createdAt || ''));
-    if (Number.isFinite(createdAt)) return createdAt;
-    const updatedAt = Date.parse(String(booking?.updatedAt || ''));
-    if (Number.isFinite(updatedAt)) return updatedAt;
-    const fallback = Date.parse(booking?.startAt || `${String(booking?.bookingDate || '')}T${String(booking?.startTime || '00:00').slice(0, 5)}:00+08:00`);
-    return Number.isFinite(fallback) ? fallback : 0;
-  }
-
-  function compareBookingsNewestFirst(a, b) {
-    const timestampDiff = bookingCreatedTimestamp(b) - bookingCreatedTimestamp(a);
-    if (timestampDiff) return timestampDiff;
-    return String(b?.bookingId || '').localeCompare(String(a?.bookingId || ''));
+  function compareBookingSchedule(a, b) {
+    const date = (booking) => String(booking?.bookingDate || '9999-12-31');
+    const time = (booking) => String(booking?.startTime || '99:99').slice(0, 5);
+    return date(a).localeCompare(date(b)) || time(a).localeCompare(time(b)) ||
+      String(a?.bookingId || '').localeCompare(String(b?.bookingId || ''));
   }
 
   function openBookingItemsModal(booking) {
@@ -2534,11 +2528,30 @@
     showModal();
   }
 
+  function renderBookingQueueSummary(booking) {
+    const summary = document.createElement('summary');
+    summary.className = 'booking-general-compact-summary';
+    const replacement = isFrontdeskReplacement(booking);
+    const phone = replacement ? '' : String(booking.contactPhone || '');
+    const fields = [
+      ['span', '日期', booking.bookingDate || '—'],
+      ['span', '預約時間', String(booking.startTime || '—').slice(0, 5)],
+      ['strong', '預約人', replacement ? '櫃檯人員預約' : bookingContactName(booking)],
+      ['span', '電話', (window.BookingContactPhone?.format(phone) ?? phone) || '—'],
+    ];
+    for (const [tag, label, value] of fields) {
+      const field = document.createElement(tag);
+      field.textContent = `${label}：${value}`;
+      summary.append(field);
+    }
+    return summary;
+  }
+
   function renderBookings() {
     const bookings = (state.booking.bookings || [])
       .filter((booking) => state.filter === 'all' || booking.status === state.filter)
       .slice()
-      .sort(compareBookingsNewestFirst);
+      .sort(compareBookingSchedule);
     els.bookingAdminQueueEmpty.classList.toggle('hidden', bookings.length > 0);
     const existingCards = new Map(
       Array.from(els.bookingAdminQueue.querySelectorAll('[data-booking-id]'))
@@ -2562,10 +2575,13 @@
         return;
       }
 
-      const card = document.createElement('article');
-      card.className = 'booking-admin-booking booking-summary-normalized';
+      const card = document.createElement('details');
+      card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
-      if (new URLSearchParams(window.location.search).get('bookingId') === bookingId) {
+      const linked = new URLSearchParams(window.location.search).get('bookingId') === bookingId;
+      card.open = existingCard?.open ?? linked;
+      card.append(renderBookingQueueSummary(booking));
+      if (linked) {
         card.classList.add('booking-detail-target');
         const hint=document.createElement('p'); hint.textContent='已載入 LINE 通知對應預約，請核對最新狀態後操作。'; card.append(hint);
       }
