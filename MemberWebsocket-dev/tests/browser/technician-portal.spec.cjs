@@ -846,13 +846,17 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
   await expect(days.first()).toBeVisible();
   const date=await days.first().getAttribute('data-booking-date');
   const nextDate=await days.nth(1).getAttribute('data-booking-date');
-  const row={status:'confirmed',bookingName:'甲先生',
-    assignments:[{startAt:date+'T23:45:00',endAt:nextDate+'T00:15:00',items:['服務']}]};
+  const row={status:'confirmed',bookingName:'甲先生',partySize:1,
+    assignments:[{startAt:date+'T23:45:00',endAt:nextDate+'T00:15:00',position:1,gender:'male',technicianName:'06',items:['服務']}]};
   fixture.bookingDays={[date]:{date,complete:true,bookings:[row]},
     [nextDate]:{date:nextDate,complete:false,bookings:[row]}};
   await days.first().click();
   await page.locator('#bookingDayCopy').click();
-  await expect(page.locator('#bookingDayManualText')).toHaveValue(new RegExp(nextDate+' 00:15'));
+  await expect(page.locator('#bookingDayList li')).toContainText(date+' 23:45 至 '+nextDate+' 00:15');
+  await expect(page.locator('#bookingDayManualText')).toHaveValue([
+    '日期：'+date,'時間：23:45','預約人：甲先生','預約人數：1 位','',
+    '第一位預約','性別：男','預約項目：服務','預約技師：06',
+  ].join('\n'));
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toContainText('資料不完整');
   await expect(page.locator('#bookingDayCopy')).toBeHidden();
