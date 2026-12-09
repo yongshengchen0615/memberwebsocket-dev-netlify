@@ -658,16 +658,22 @@ test('BOOKING_SERVICE_BATCH — add/remove rows, persist batch, select, edit and
   const selected=p.locator('#bookingAdminServiceList .booking-admin-service-row').filter({hasText:'QA batch service'});for(let i=0;i<2;i++)await selected.nth(i).locator('input[type="checkbox"]').check();await click(p,'bookingAdminBatchEditButton');await p.locator('[data-batch-row] [data-field="priceAmount"]').first().fill('450');await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();for(let i=0;i<2;i++)await selected.nth(i).locator('input[type="checkbox"]').check();await click(p,'bookingAdminBatchDeleteButton');await expect.poll(()=>info.fixture.services.length).toBe(2);expect(calls(info.fixture,'admin.booking.services.batch')).toHaveLength(3);
 });
 test('BOOKING_TECHNICIAN — create, edit, disable, restore and primary protection',async({page:p},info)=>{
+  const realBrowser=typeof p.setViewportSize === 'function';
+  if (realBrowser) info.fixture.services.push(...Array.from({length:30},(_,i)=>({
+    ...info.fixture.services[0],serviceId:'long-service-'+i,title:'長清單服務 '+i,
+  })));
+  const total=realBrowser?32:2;
+  const services=p.locator('#bookingAdminTechnicianServices');
   await booking(p,'bookingAdminTechniciansSubtab');await expect(p.locator('.booking-admin-technician-row').filter({hasText:'QA primary'}).locator('[data-booking-admin-action="disable-technician"]')).toBeDisabled();await click(p,'bookingAdminNewTechnicianButton');
   await expect(p.locator('#bookingAdminTechnicianIdentityHeading')).toHaveText('基本資料');
-  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('共 2 項');
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText(`共 ${total} 項`);
   await p.locator('[data-technician-select="all"]').click();
-  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('已選 2 / 共 2 項');
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText(`已選 ${total} / 共 ${total} 項`);
   await p.locator('[data-technician-select="none"]').click();
-  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText('已選 0 / 共 2 項');
+  await expect(p.locator('#bookingAdminTechnicianServicesCount')).toContainText(`已選 0 / 共 ${total} 項`);
   // Only real Chromium offers viewport and pixel geometry; the shared DOM
   // integration journey still asserts every control and persistence result.
-  if (typeof p.setViewportSize === 'function') {
+  if (realBrowser) {
     for (const width of [390, 1280]) {
       await p.setViewportSize({width,height:850});
       const modal=await p.locator('#bookingAdminTechnicianModal .booking-admin-technician-modal-card').boundingBox();
@@ -675,10 +681,21 @@ test('BOOKING_TECHNICIAN — create, edit, disable, restore and primary protecti
       expect(modal.x + modal.width).toBeLessThanOrEqual(width+1);
       await expect(p.locator('#bookingAdminSaveTechnicianButton')).toBeVisible();
       await expect(p.locator('#bookingAdminTechnicianGender')).toBeVisible();
+      // Width 1280 uses the normal modal; 390 uses the existing native page.
+      // In either case the service area must show its full content without a second scrollbar.
+      await expect(services.locator('input[type=checkbox]')).toHaveCount(total);
+      expect(await services.evaluate(el=>({
+        growth:el.scrollHeight-el.clientHeight,overflow:getComputedStyle(el).overflowY,
+      }))).toEqual({growth:0,overflow:'visible'});
+      await services.locator('input[value="long-service-29"]').check();
+      await expect(services.locator('input[value="long-service-29"]')).toBeChecked();
+      await services.locator('input[value="long-service-29"]').uncheck();
     }
   }
   await fill(p,'bookingAdminTechnicianName','QA added technician');await fill(p,'bookingAdminTechnicianSortOrder','10');await p.locator('#bookingAdminTechnicianGender').selectOption('female');await p.locator('#bookingAdminTechnicianServices input[value="service-1"]').check();await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
-  expect(info.fixture.technicians.find(t=>t.name==='QA added technician')).toMatchObject({gender:'female',allowedServiceIds:['service-1']});const row=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA added technician'});await row.locator('[data-booking-admin-action="edit-technician"]').click();await fill(p,'bookingAdminTechnicianName','QA edited technician');await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
+  expect(info.fixture.technicians.find(t=>t.name==='QA added technician')).toMatchObject({gender:'female',allowedServiceIds:['service-1']});const row=p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA added technician'});await row.locator('[data-booking-admin-action="edit-technician"]').click();
+  if (realBrowser) expect(await services.evaluate(el=>el.scrollHeight>el.clientHeight && getComputedStyle(el).overflowY==='auto')).toBe(true);
+  await fill(p,'bookingAdminTechnicianName','QA edited technician');await click(p,'bookingAdminSaveTechnicianButton');await expect(p.locator('#bookingAdminTechnicianModal')).toBeHidden();
   await p.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA edited technician'}).getByRole('button',{name:'停用'}).click();await click(p,'bookingAdminTechnicianDisabledTab');await p.locator('#bookingAdminTechnicianList').getByRole('button',{name:'恢復公開'}).click();await click(p,'bookingAdminTechnicianActiveTab');await expect(p.locator('#bookingAdminTechnicianList')).toContainText('QA edited technician');expect(info.fixture.technicians.find(t=>t.name==='QA edited technician')?.isActive).toBe(true);
 });
 test('BOOKING_RESOURCE_SETTINGS — primary technician and party size save and reload',async({page:p},info)=>{

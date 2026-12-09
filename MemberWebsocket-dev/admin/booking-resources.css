@@ -523,6 +523,13 @@
   overscroll-behavior: contain;
   padding: 2px 4px 2px 0;
 }
+/* The new-profile form scrolls as a whole, even with a long service catalog. */
+[data-technician-editor-mode="create"] .booking-admin-technician-service-list {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+  padding-right: 0;
+}
 .booking-admin-technician-service-group { min-width: 0; }
 .booking-admin-technician-service-group-heading {
   display: flex;

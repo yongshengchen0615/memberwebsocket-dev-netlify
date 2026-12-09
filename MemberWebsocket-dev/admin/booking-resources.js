@@ -1256,6 +1256,7 @@
     state.draftRosterContext=draftRoster;
     if(draftRoster)state.stopAvailability?.();
     form.reset();
+    form.dataset.technicianEditorMode = 'edit';
     initialAvailability(false);
     document.getElementById(ids.technicianId).value = String(technician.technicianId || '');
     renderLinkedTechnician();
@@ -1278,6 +1279,7 @@
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
     form.reset();
+    form.dataset.technicianEditorMode = 'create';
     initialAvailability(!draftRoster && merchantBooking());
     document.getElementById(ids.technicianId).value = '';
     renderLinkedTechnician();
