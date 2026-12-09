@@ -9,6 +9,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const run=String(info.testId);
   const writes=[],availabilityWrites=[];
   let avail={version:'a'.repeat(64),schedule:{workStartTime:'09:00',workEndTime:'18:00'},vacations:[]};
+  let simulatePreviousLoginChannel=false;
   let assignments=[
     {id:'app-approved',displayName:'已核准一號',status:'approved',technicianId:null},
     {id:'app-replacement',displayName:'已核准二號',status:'approved',technicianId:null},
@@ -25,8 +26,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
     const {action,business,idToken,...payload}=route.request().postDataJSON();
     expect(business).toBe('shop-a');
     expect(idToken).toBe('local-fixture');
-    if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:assignments,
-      rosterLineAccounts:assignments.filter(a=>a.technicianId||a.status==='approved').map(a=>({...a,assignable:!a.technicianId})),reviewServices:[{id:'service-1',name:'QA service'}]}}});
+    if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{canReview:true,technicians:[],applications:assignments.filter(a=>!simulatePreviousLoginChannel||a.id!=='app-bound'),
+      rosterLineAccounts:assignments.filter(a=>a.technicianId||a.status==='approved').map(a=>({...a,assignable:!a.technicianId,...(a.status==='suspended'&&a.technicianId?{entranceSuspended:true}:{})})),reviewServices:[{id:'service-1',name:'QA service'}]}}});
     if(action.startsWith('platform.technician.availability.')){
       const manual=host.sessions.get(run)?.technicians.find(x=>x.name==='手動技師');
       if(action.endsWith('.get')&&manual?.technicianId===payload.technicianId)
@@ -50,6 +51,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
       if(writes.filter(w=>w.action===action).length===1)
         return route.fulfill({status:503,json:{ok:false,error:{message:'暫未確認，請重試。'}}});
       if(payload.status==='suspended'){
+        simulatePreviousLoginChannel=true;
         assignments=assignments.map(a=>a.id===payload.applicationId?{...a,status:'suspended',version:a.version+1}:a);
         return route.fulfill({json:{ok:true,data:{}}});
       }
@@ -335,7 +337,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(secondaryRemove).toHaveCount(0);
   page.once('dialog',dialog=>dialog.accept());
   await approvedEntrance.getByRole('button',{name:'停用技師入口',exact:true}).click();
-  await expect(approvedEntrance.getByText('審核狀態：已停用')).toBeVisible();
+  await expect(approvedEntrance).toHaveCount(0);
   await expect(secondaryRemove).toBeEnabled();
   await secondaryRemove.click();
   await expect(secondaryRow.getByText(/歷史預約會保留/)).toBeVisible();

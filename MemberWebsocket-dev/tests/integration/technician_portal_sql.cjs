@@ -32,6 +32,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204203000_technician_vacation_calendar_batch.sql');
   await executeMigration(h.db,'20261205091000_admin_technician_availability.sql');
   await executeMigration(h.db,'20261205164535_admin_technician_line_assignment.sql');
+  const entranceProjection=fs.readFileSync(path.join(migrations,'20261205164546_project_suspended_technician_roster_entrances.sql'),'utf8');
+  await h.db.exec(entranceProjection.split('-- Native root reads')[0]);
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -661,8 +663,17 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.deepEqual(await lifecycle('roster.remove',directArgs),directRemoved);
   assert.equal((await admin('get')).applications.find(x=>x.id===b.id).technicianId,null);
   assert.equal((await admin('get')).applications.find(x=>x.id===b.id).status,'suspended');
+  const older=(await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,status,technician_id,proof_channel_id,proof_revision)
+    values($1,$2,$3,'舊通道仍配對技師','approved',$4,$5,$6) returning id`,
+    [t.id,'2010777888',user('f'),sameName.technician.technicianId,route.messagingChannelId,routeVersion])).rows[0];
   const oldIssued=new Date().toISOString();
   await admin('settings.save',{expectedVersion:routeVersion,settings:{...route,liffId:'2010999999-new',messagingChannelId:'2010777777'},envelope,botUserId:user('a')});
+  const changedView=await admin('get');
+  assert.ok(!changedView.applications.some(row=>row.id===older.id));
+  assert.deepEqual(changedView.rosterLineAccounts.find(row=>row.id===older.id),{
+    id:older.id,displayName:'舊通道仍配對技師',technicianId:sameName.technician.technicianId,assignable:false,entranceSuspended:true
+  });
   assert.equal(await creds(routeVersion),null);
   await self('bootstrap',{},worker,'TECHNICIAN_REAUTH_REQUIRED',t.id,oldIssued);
   assert.equal((await self('bootstrap')).application.canReapply,true);

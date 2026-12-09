@@ -199,7 +199,7 @@
         applicants:(Array.isArray(reply.rosterLineAccounts) ? reply.rosterLineAccounts :
           reply.applications.filter(a=>a?.technicianId))
           .filter(a=>typeof a?.id==='string')
-          .map(({id,displayName,technicianId,assignable})=>({id,displayName,technicianId:technicianId||null,assignable:assignable===true,...(reviewStatusById.get(id)==='suspended'?{entranceSuspended:true}:{})}))}}));
+          .map(({id,displayName,technicianId,assignable,entranceSuspended})=>({id,displayName,technicianId:technicianId||null,assignable:assignable===true,...((entranceSuspended===true||reviewStatusById.get(id)==='suspended')?{entranceSuspended:true}:{})}))}}));
       const editable=new Set(reply.applications.filter(row=>row&&!row.technicianId&&
         ['pending','approved','suspended'].includes(row.status)).map(row=>row.id));
       for(const id of reviewDrafts.keys())if(!editable.has(id))reviewDrafts.delete(id);

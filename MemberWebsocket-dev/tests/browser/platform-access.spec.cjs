@@ -4095,7 +4095,7 @@ test('native technician review lists the current shop and approved route without
   for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
     '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql',
     '20261205164320_root_native_technician_review_read.sql','20261205164535_admin_technician_line_assignment.sql',
-    '20261205164536_root_native_technician_line_assignment.sql']){
+    '20261205164536_root_native_technician_line_assignment.sql','20261205164546_project_suspended_technician_roster_entrances.sql']){
     await h.db.exec(read(file));
   }
   const first=await h.approve('U'+'2'.repeat(32),'test-native-tech-review');
@@ -4141,6 +4141,14 @@ test('native technician review lists the current shop and approved route without
   const json=JSON.stringify(result);
   for(const excluded of [applicant,bot,'外店申請人','舊登入來源','保留歷史已移除','不可選舊項目','envelope','proofRevision'])
     expect(json).not.toContain(excluded);
+  const oldLink=(await h.db.query(`update platform_private.technician_applications
+    set technician_id=(select id from ${schema}.booking_technicians where name='原名冊技師'),status='suspended'
+    where tenant_id=$1 and login_channel_id='2010791619' returning id,technician_id`,[first.id])).rows[0];
+  const afterRouteChange=(await h.call(prior)).body.data;
+  expect(afterRouteChange.applications.map(row=>row.id)).not.toContain(oldLink.id);
+  expect(afterRouteChange.rosterLineAccounts.find(row=>row.id===oldLink.id)).toEqual({
+    id:oldLink.id,displayName:'舊登入來源',technicianId:oldLink.technician_id,assignable:false,entranceSuspended:true
+  });
   expect((await h.call({...prior,surface:'frontdesk'})).status).toBe(403);
   expect((await h.call({...prior,business:second.slug})).status).toBe(401);
   expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_technician_review_read(text,text)','EXECUTE') as direct")).rows)
