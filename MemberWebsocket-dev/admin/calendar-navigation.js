@@ -362,8 +362,6 @@
   };
   function formatDayCopy(bookings) {
     const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
-    const genderLabel = value => value === 'male' ? '男' : value === 'female' ? '女' : '未填';
-    const ordinals = ['一','二','三','四','五','六','七','八','九','十'];
     const times = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
     return bookings.map(row => {
       if (!row || !times.test(row.startAt) || !times.test(row.endAt) ||
@@ -377,24 +375,24 @@
             positions.has(person.position) || !Array.isArray(person.services)) throw new Error('BOOKING_DAY_COPY_INCOMPLETE');
         positions.set(person.position, person);
       }
-      const lines = [
-        '日期：' + row.startAt.slice(0,10),
-        '時間：' + row.startAt.slice(11),
-        '預約人：' + (clean(row.name) || '會員'),
-        '電話：' + (clean(row.phone) || '未填'),
-        '預約人性別：' + genderLabel(row.gender),
-        '預約人數：' + count + ' 位',
-      ];
-      for (let index = 1; index <= count; index++) {
-        const person = positions.get(index);
+      const participants = Array.from({length:count}, (_, index) => {
+        const position = index + 1;
+        const person = positions.get(position);
         const legacySolo = count === 1 && !person;
-        const items = person?.services ?? (legacySolo ? row.services : []);
-        lines.push('第' + ordinals[index-1] + '位預約',
-          '性別：' + genderLabel(person?.gender ?? (legacySolo ? row.gender : '')),
-          '預約項目：' + (items.map(clean).filter(Boolean).join('、') || '未記錄'),
-          '預約技師：' + (clean(person?.technicianName) || (legacySolo ? row.technicianNames.map(clean).filter(Boolean).join('、') : '') || '未指定'));
-      }
-      return lines.join('\n');
+        return {
+          position,
+          gender: person?.gender ?? (legacySolo ? row.gender : ''),
+          items: (person?.services ?? (legacySolo ? row.services : []))
+            .map(clean).filter(Boolean).map(serviceTitle => ({serviceTitle})),
+          missingItemsLabel:'未記錄',
+          technicianName: clean(person?.technicianName)
+            || (legacySolo ? row.technicianNames.map(clean).filter(Boolean).join('、') : '') || '未指定',
+        };
+      });
+      return root.BookingCopyText.formatClipboard({
+        bookingDate:row.startAt.slice(0,10),startTime:row.startAt.slice(11),
+        name:clean(row.name) || '會員',phone:clean(row.phone) || '未填',partySize:count,participants,
+      });
     }).join('\n\n');
   }
 

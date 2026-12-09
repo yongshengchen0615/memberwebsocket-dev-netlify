@@ -401,11 +401,11 @@ test('AC-DAY-COPY-001: original booking calendar copies the complete authorized 
    dates.push(body.date);
    const bookings=body.date==='2026-12-07'?[{
      startAt:'2026-12-06 23:30',endAt:'2026-12-07 01:00',name:'測試先生',status:'confirmed',services:['身體'],
-     technicianNames:['10'],partySize:1,phone:'0900000000',gender:'male',
+     technicianNames:['10'],partySize:1,phone:'+886 900 000 000',gender:'male',
      participants:[{position:1,gender:'male',services:['腳底60分'],technicianName:'10'}],
    },...[1,2,3,4,5].map(n=>({startAt:'2026-12-07 '+(8+n)+':00',endAt:'2026-12-07 '+(8+n)+':40',
      name:'測試會員 '+n,status:n===1?'pending':'confirmed',services:['腳底'], technicianNames:['技師 B'],partySize:2,
-     participants:n===1?[{position:2,gender:'female',services:['肩頸40分'],technicianName:'12'},
+     participants:n===1?[{position:2,gender:'female',services:['肩頸40分'],technicianName:'06'},
        {position:1,gender:'male',services:['腳底30分'],technicianName:'11'}]:undefined}))]:[];
    for(const record of bookings){record.startAt=record.startAt.replace(/ (\d):/,' 0$1:');record.endAt=record.endAt.replace(/ (\d):/,' 0$1:');}
    await route.fulfill({json:{ok:true,data:{date:body.date,bookings}}});
@@ -419,16 +419,17 @@ test('AC-DAY-COPY-001: original booking calendar copies the complete authorized 
  await expect(copy).toBeEnabled();
  await copy.click();
  const text=await page.evaluate(()=>window.fixtureCopiedDay);
- expect(text.split('\n\n')).toHaveLength(6);
- expect(text.split('\n\n')[0]).toBe([
-   '日期：2026-12-06','時間：23:30','預約人：測試先生','電話：0900000000','預約人性別：男','預約人數：1 位',
+ const records=text.split(/\n\n(?=日期：)/);
+ expect(records).toHaveLength(6);
+ expect(records[0]).toBe([
+   '日期：2026-12-06','時間：23:30','預約人：測試先生','電話：0900000000','預約人數：1 位','',
    '第一位預約','性別：男','預約項目：腳底60分','預約技師：10',
  ].join('\n'));
  expect(text).toContain('測試會員 5');
  expect(text).toContain('腳底');
- expect(text.split('\n\n')[1]).toContain([
-   '第一位預約','性別：男','預約項目：腳底30分','預約技師：11',
-   '第二位預約','性別：女','預約項目：肩頸40分','預約技師：12',
+ expect(records[1]).toContain([
+   '第一位預約','性別：男','預約項目：腳底30分','預約技師：11','',
+   '第二位預約','性別：女','預約項目：肩頸40分','預約技師：06',
  ].join('\n'));
  expect(dates).toEqual(['2026-12-07']);
  await workspace.locator('[data-calendar-next-day]').click();

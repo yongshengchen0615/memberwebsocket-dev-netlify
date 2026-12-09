@@ -21,7 +21,7 @@ const group = { partySize: 2, participants: [
   { gender:'female', technicianName: '甲（主要技師）', memberNote:'第一位偏好安靜', items: [{ serviceTitle: '腳底40', quantity: 1 }] },
   { technicianName: '乙', memberNote:'第二位請減輕力道', items: [{ serviceTitle: '肩頸', quantity: 2 }] },
 ] };
-const expected = '日期：2026-09-17\n時間：09:00\n預約人：王先生\n電話：0912345678\n預約人性別：男\n預約人數：2 位\n第一位預約\n性別：女\n預約項目：腳底40\n預約技師：甲\n個別備註：第一位偏好安靜\n\n第二位預約\n性別：未填\n預約項目：肩頸 × 2\n預約技師：乙\n個別備註：第二位請減輕力道\n\n管理端說明：已確認加強服務';
+const expected = '日期：2026-09-17\n時間：09:00\n預約人：王先生\n電話：0912345678\n預約人數：2 位\n\n第一位預約\n性別：女\n預約項目：腳底40\n預約技師：甲\n個別備註：第一位偏好安靜\n\n第二位預約\n性別：未填\n預約項目：肩頸 × 2\n預約技師：乙\n個別備註：第二位請減輕力道\n\n管理端說明：已確認加強服務';
 
 for (const entry of ['admin']) {
   test(`${entry}: real copy button uses participant format exactly once`, async () => {
