@@ -783,16 +783,20 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
 
   const off=(feature:string)=>nativeFeatures && nativeFeatures[feature]!==true;
   const empty=()=>Promise.resolve({data:[],error:null});
-  const [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
+  const [pointEntriesRes,pointTicketsRes,eventClaimsRes,calendarTicketLinksRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
     off("points") ? empty() : supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     off("points") ? empty() : supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     off("events") ? empty() : supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    // Calendar history may be enabled independently; when tickets are disabled, read only its member-scoped join keys.
+    off("events") && !off("calendar")
+      ? supabase.from("event_ticket_claims").select("event_ticket_id").eq("member_id",member.id)
+      : empty(),
     off("booking") ? empty() : supabase.from("bookings").select("id,request_id,service_id,technician_id,booking_date,start_time,end_time,start_at,end_at,status,member_note,total_duration_minutes,party_size,confirmed_at,rejected_at,cancelled_at,completed_at,cancellation_requested_at,cancellation_reviewed_at,cancellation_decision,created_at,updated_at").eq("member_id",member.id).order("booking_date",{ ascending:false }).order("start_time",{ ascending:false }),
     off("booking") ? empty() : supabase.from("booking_completion_settlements").select("booking_id,service_minutes,reward_details,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     supabase.from("audit_logs").select("id,audit_id,action,detail,created_at").eq("target_type","member").eq("target_id",member.line_user_id).in("action",[...PRESENCE_ACTIONS]).order("created_at",{ ascending:false }),
     nativeFeatures ? empty() : supabase.from("automation_test_cases").select("id,run_id,case_order,case_key,name,domain,status,failure_code,failure_message,started_at,completed_at,duration_ms,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }).limit(100),
   ]);
-  for (const result of [pointEntriesRes,pointTicketsRes,eventClaimsRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes]) {
+  for (const result of [pointEntriesRes,pointTicketsRes,eventClaimsRes,calendarTicketLinksRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes]) {
     if (result.error) throw mapDatabaseError(result.error);
   }
 
@@ -807,7 +811,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
   const automationRunIds = [...new Set(automationCases.map((row:any) => row.run_id).filter(Boolean))];
 
   const pointCardIds = [...new Set([...pointEntries,...pointTickets].map((row:any) => row.point_card_id).filter(Boolean))];
-  const eventTicketIds = [...new Set(eventClaims.map((row:any) => row.event_ticket_id).filter(Boolean))];
+  const eventTicketIds = [...new Set([...eventClaims,...(calendarTicketLinksRes.data || [])].map((row:any) => row.event_ticket_id).filter(Boolean))];
   const bookingIds = bookings.map((row:any) => row.id).filter(Boolean);
   const serviceIds = [...new Set(bookings.map((row:any) => row.service_id).filter(Boolean))];
 

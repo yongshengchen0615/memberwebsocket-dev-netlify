@@ -30,6 +30,7 @@
   let adminRefreshPromise = null;
   let adminRefreshQueued = false;
   let adminRefreshBusy = false;
+  let adminRefreshMemberRoster = false;
 
   window.addEventListener('DOMContentLoaded', () => {
     if (window.MerchantNotificationEntry?.mountIfRequested()) return;
@@ -720,6 +721,7 @@
     adminRefreshQueued = true;
     if (showBusy) {
       adminRefreshBusy = true;
+      adminRefreshMemberRoster = true;
       els.refreshButton.disabled = true;
       els.syncStatus.textContent = '完整同步中…';
     }
@@ -733,6 +735,11 @@
           const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.bootstrap', {});
           assertCompleteAdminBootstrap(result);
           const deferredPoints=applyAdminBootstrap(result, requestStartedAt);
+          if (adminRefreshMemberRoster) {
+            adminRefreshMemberRoster = false;
+            if (result.authorization==='platform-root' && result.features?.membership===true && state.nativeMemberRosterLoaded)
+              await loadMembersPage(state.memberPage.page, state.memberPage.query);
+          }
           if(deferredPoints&&state.activePanel==='cards')await ensureAdminPanelData('cards');
           if(window.BusinessWorkspace?.closedEventDefinitions?.()===true&&state.activePanel==='events')await ensureAdminPanelData('events');
           if(window.BusinessWorkspace?.closedActivityDefinitions?.()===true&&state.activePanel==='calendar')await ensureAdminPanelData('calendar');
@@ -743,6 +750,7 @@
         } while (adminRefreshQueued && state.idToken);
       } finally {
         adminRefreshPromise = null;
+        adminRefreshMemberRoster = false;
         if (adminRefreshBusy) {
           adminRefreshBusy = false;
           els.refreshButton.disabled = false;
@@ -782,7 +790,13 @@
     if(result.entitlements && Array.isArray(result.entitlements.membershipTiers)) state.entitlements=result.entitlements;
     syncMerchantTierFeature();
     applyAdminEntitlementControls();
-    if(result.authorization==='platform-root' && result.features?.membership!==true) clearNativeMemberReads();
+    if(result.authorization==='platform-root') {
+      if(!state.writeConfirmationRequired) {
+        els.refreshButton.classList.toggle('hidden',result.features?.membership!==true);
+        els.refreshButton.textContent='重新整理';
+      }
+      if(result.features?.membership!==true) clearNativeMemberReads();
+    }
     if (state.memberKind === 'real' && (result.authorization!=='platform-root'||!state.nativeMemberRosterLoaded)) {
       state.members = mergeNewerPresenceObservations(result.members, requestStartedAt);
       memberPresencePageVersion++;

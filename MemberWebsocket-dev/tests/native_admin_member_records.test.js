@@ -59,14 +59,16 @@ test('native member read uses the actual records projection without fetching clo
  const queries=[];
  let testAccount=false;
  const scopedDb={from(table){
-  queries.push({table,filters:[]});
+  queries.push({table,filters:[],projection:'',memberships:[]});
   const log=queries.at(-1);
   const q={
-   select(){return q;},eq(key,value){log.filters.push([key,value]);return q;},in(){return q;},
+   select(columns){log.projection=columns;return q;},eq(key,value){log.filters.push([key,value]);return q;},in(key,values){log.memberships.push([key,Array.from(values)]);return q;},
    order(){return q;},
    maybeSingle(){return Promise.resolve({data:testAccount && log.filters.some(([k,v])=>k==='is_test_account'&&v===false)?null:member,error:null});},
    then(resolve,reject){
-    const data=table==='audit_logs'?[{id:'record-fixture',action:'user.member.presence.online',detail:{surface:'member',sessionId:'not-for-native-display'},created_at:'2026-12-01T00:00:00Z'}]:[];
+    const data=table==='event_ticket_claims'?[{event_ticket_id:'ticket-fixture',ticket_title:'不可見票券資料'}]:
+     table==='calendar_items'?[{calendar_item_id:'calendar-fixture',source_event_ticket_id:'ticket-fixture',title:'可查看的日曆紀錄'}]:
+     table==='audit_logs'?[{id:'record-fixture',action:'user.member.presence.online',detail:{surface:'member',sessionId:'not-for-native-display'},created_at:'2026-12-01T00:00:00Z'}]:[];
     return Promise.resolve({data,error:null}).then(resolve,reject);
    },
   };
@@ -79,6 +81,17 @@ test('native member read uses the actual records projection without fetching clo
  assert.equal(result.counts.presence,1);
  assert.equal(Object.hasOwn(result.records.presence[0],'sessionId'),false);
  assert.equal(JSON.stringify(result).includes('not-for-native-display'),false);
+ queries.length=0;
+ const calendarOnly=await read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true,calendar:true,events:false});
+ assert.equal(calendarOnly.counts.calendar,1);
+ assert.equal(calendarOnly.records.calendar[0].title,'可查看的日曆紀錄');
+ assert.equal(calendarOnly.counts.eventTickets,0);
+ assert.equal(calendarOnly.records.calendar[0].relatedTicketTitle,'');
+ assert.equal(JSON.stringify(calendarOnly).includes('不可見票券資料'),false);
+ const association=queries.find(q=>q.table==='event_ticket_claims');
+ assert.equal(association.projection,'event_ticket_id');
+ assert.deepEqual(association.filters,[['member_id',member.id]]);
+ assert.deepEqual(queries.find(q=>q.table==='calendar_items').memberships,[['source_event_ticket_id',['ticket-fixture']]]);
  testAccount=true;
  await assert.rejects(read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true}),
   e=>e.status===404&&e.code==='MEMBER_NOT_FOUND');

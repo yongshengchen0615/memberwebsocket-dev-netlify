@@ -1930,6 +1930,7 @@ test('native admin uses actual scoped tier and terms transactions without export
 
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
  const calls=[];let term,pointCard,revoked=false,membership=true,benefitModules=true;
+ const rosterRequests=[];let rosterName="名冊測試會員";
  const demoTicket={ticketTemplateId:'TEMPLATE-DEMO',title:'原生兌換優惠券',ticketType:'coupon',status:'active'};
  const shop='original-admin-fixture';
  const nativeMember={lineUserId:'U'+'9'.repeat(32),displayName:'名冊測試會員',memberCode:'MEM-FIXTURE-READ',
@@ -1970,7 +1971,10 @@ test('native admin mounts the original workbench and saves terms with no merchan
    features:{membership,points:benefitModules,events:benefitModules,calendar:benefitModules&&calendarModule},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
    memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:tierRows,cards:pointCard?[pointCard]:[],tickets:[demoTicket],eventTickets:readMock('eventTickets'),calendarItems:readMock('calendarItems'),messagePresets:[],
   });
-  if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage:{page:1,pageSize:100,total:1,totalPages:1}});
+  if(b.action==='admin.members.list'){
+   rosterRequests.push([b.memberPage,b.memberQuery]);
+   return ok({members:[{...nativeMember,displayName:rosterName}],memberPage:{page:b.memberPage,pageSize:100,total:101,totalPages:2,query:b.memberQuery}});
+  }
   if(b.action==='admin.member-records.list'){
    expect(b.lineUserId).toBe(nativeMember.lineUserId);
    return ok({member:nativeMember,records:{pointCards:[{recordId:'point-fixture',recordType:'point_entry',title:'既有集點紀錄',occurredAt:'2026-12-01T00:00:00Z'}]},counts:{pointCards:1}});
@@ -2040,6 +2044,17 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await page.locator('#memberDirectoryTab').click();
  await expect(page.locator('#memberTableBody')).toContainText('名冊測試會員');
  await expect(page.getByRole('button',{name:'強制下線'})).toHaveCount(0);
+ await page.locator('#memberSearch').fill('名冊');
+ await expect.poll(()=>rosterRequests.at(-1)).toEqual([1,'名冊']);
+ await page.locator('#memberNextPageButton').click();
+ await expect.poll(()=>rosterRequests.at(-1)).toEqual([2,'名冊']);
+ await expect(page.locator('#memberPageStatus')).toContainText('2 / 2');
+ const beforeManualRefresh=rosterRequests.length;
+ rosterName='已更新名冊會員';
+ await expect(page.getByRole('button',{name:'重新整理',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'重新整理',exact:true}).click();
+ await expect(page.locator('#memberTableBody')).toContainText('已更新名冊會員');
+ expect(rosterRequests.slice(beforeManualRefresh)).toEqual([[2,'名冊']]);
  await page.locator('#memberUsageTab').click();
  await page.locator('#memberUsageSelect').selectOption(nativeMember.lineUserId);
  await expect(page.locator('#memberUsagePanel')).toContainText('既有集點紀錄');
