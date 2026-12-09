@@ -207,3 +207,12 @@ html[data-theme="dark"] #bookingBenefitModal .booking-benefit.event-ticket[data-
 #bookingBenefitModal .booking-benefit-compact[data-tier-card-style] .booking-benefit-select input {
   accent-color: var(--ticket-card-accent);
 }
+
+/* Point tickets use the same dark gradients in both page themes. Scope the
+   contrast layer to the selectable row, including the brighter palette stops. */
+html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-card-style] .booking-benefit-select {
+  color: #fffaf3; background: rgb(0 0 0 / .22);
+}
+html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-card-style] :is(.booking-benefit-name, .booking-benefit-description) {
+  color: inherit;
+}

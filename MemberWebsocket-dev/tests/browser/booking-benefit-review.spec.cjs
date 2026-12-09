@@ -342,3 +342,47 @@ test('AC-PUBLIC-OFFER-DESCRIPTIONS: compact mobile offers show public copy with 
   expect(await page.evaluate(() => window.BookingBenefits.selectionPayload())).toEqual([{ kind:'event', id:'CLM' }]);
   expect(await dialog.locator('#bookingBenefitsList').evaluate(list => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+for (const theme of ['light', 'dark']) {
+  test(`AC-DESCRIPTION-CONTRAST: styled point ticket copy remains readable in ${theme}`, async ({ page }) => {
+    await setup(page, 320);
+    await page.addStyleTag({ path: path.join(root, 'theme.css') });
+    await page.addStyleTag({ path: path.join(root, 'experience.css') });
+    await page.getByRole('button', { name: '下一步：選擇優惠' }).click();
+    const styles = ['citrus','coral','lagoon','skyline','violet','berry','cocoa','lime','denim','peach'];
+    await page.evaluate(({ theme, styles }) => {
+      document.documentElement.dataset.theme = theme;
+      window.MemberUI = { ...window.MemberUI, pointCardStyleKey: key => key };
+      window.BookingSystem.bookingBenefits = async () => ({ items: styles.map(style => ({
+        kind:'points', id:`reward-${style}`, selectionId:`ticket-${style}`, title:`集點券 ${style}`,
+        description:'可在本次預約使用。', selectable:true, cardId:style, cardStyleKey:style,
+        pointCost:5, pointBalance:10,
+      })) });
+    }, { theme, styles });
+    await page.addScriptTag({ path: path.join(root, 'booking/booking-benefits.js') });
+    await page.evaluate(() => window.BookingBenefits.start({}, 'fixture'));
+    const cards = page.locator('#bookingBenefitsList .ui-ticket[data-card-style]');
+    await expect(cards).toHaveCount(styles.length);
+    const readings = await cards.evaluateAll(cards => {
+      const rgb = text => text.match(/[.\d]+/g).map(Number);
+      const luminance = color => color.slice(0,3).map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4)
+        .reduce((sum, n, i) => sum + n * [.2126,.7152,.0722][i], 0);
+      const contrast = (a,b) => (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+      return cards.map(card => {
+        const art = getComputedStyle(card).backgroundImage;
+        const stops = [...art.matchAll(/rgba?\([^)]*\)/g)].map(x => rgb(x[0]));
+        const label = getComputedStyle(card.querySelector('.booking-benefit-select'));
+        const foreground = luminance(rgb(getComputedStyle(card.querySelector('.booking-benefit-description')).color));
+        const overlay = rgb(label.backgroundColor);
+        const ratio = Math.min(...stops.map(stop => contrast(foreground,luminance(
+          stop.slice(0,3).map((c,i) => overlay[i]*(overlay[3]??1) + c*(1-(overlay[3]??1)))
+        ))));
+        return { style:card.dataset.cardStyle, stops:stops.length, ratio };
+      });
+    });
+    for (const reading of readings) {
+      expect(reading.stops, reading.style).toBeGreaterThan(1);
+      expect(reading.ratio, reading.style).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
