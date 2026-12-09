@@ -4168,7 +4168,7 @@ test('native technician roster unlink and removal honor original locks, replay a
       " perform platform_private.require_operator_action(p_actor,p_tenant_id,p_issued_at,'booking.roster');\n perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,0));");
   await h.db.exec(original);
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
-    '20261205164330_root_native_technician_roster_lifecycle.sql']){
+    '20261205164330_root_native_technician_roster_lifecycle.sql','20261205164544_technician_removal_unsettled_guard.sql']){
     await h.db.exec(read(file));
   }
   const owner='U'+'2'.repeat(32),first=await h.approve(owner,'test-root-roster'),other=await h.approve(owner,'test-root-roster-second');
@@ -4220,6 +4220,41 @@ test('native technician roster unlink and removal honor original locks, replay a
   expect((await call('platform.technician.roster.remove',keepActive)).body.error.code).toBe('TECHNICIAN_MUST_BE_DISABLED');
   const resetPrimary=await h.db.query(`update ${schema}.booking_settings set primary_technician_id=$2 where primary_technician_id=$1 returning primary_technician_id`,[row.id,alternative.id]);
   expect(resetPrimary.rows).toEqual([{primary_technician_id:alternative.id}]);
+  await h.db.query(`insert into ${schema}.booking_service_types(name) values('技師移除測試')`);
+  const past=await h.db.transaction(async tx=>{
+    // Import a historical confirmed fixture without changing normal creation rules.
+    await tx.exec(`alter table ${schema}.bookings disable trigger booking_enforce_advance_window; alter table ${schema}.bookings disable trigger bookings_zz_enforce_live_clock`);
+    const member=(await tx.query(`insert into ${schema}.members(line_user_id,display_name,member_code)
+      values($1,'帶技師的合成測試會員','TEST-STOP-01') returning id`,['U'+'9'.repeat(32)])).rows[0].id;
+    const service=(await tx.query(`insert into ${schema}.booking_services(title,duration_minutes,price_amount,created_by,service_type)
+      values('移除守門測試項目',30,200,'fixture','技師移除測試') returning id`)).rows[0].id;
+    const booking=(await tx.query(`insert into ${schema}.bookings(request_id,service_id,member_id,
+      booking_date,start_time,end_time,total_duration_minutes,status,technician_id,party_size)
+      values('root-remove-unsettled-fixture',$1,$2,current_date-3,'10:00','11:15',75,'confirmed',$3,2) returning id`,[service,member,alternative.id])).rows[0].id;
+    await tx.query(`insert into ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,service_type)
+      values($1,$2,'移除守門測試項目',30,'技師移除測試')`,[booking,service]);
+    await tx.query(`insert into ${schema}.booking_items(booking_id,service_id,service_title,unit_duration_minutes,counts_toward_membership)
+      select $1,id,title,duration_minutes,false from ${schema}.booking_services where id='00000000-0000-4000-8000-000000000010'`,[booking]);
+    for(const [position,assigned] of [[1,row.id],[2,alternative.id]]){
+      const participant=(await tx.query(`insert into ${schema}.booking_participants(booking_id,position,technician_id)
+        values($1,$2,$3) returning id`,[booking,position,assigned])).rows[0].id;
+      await tx.query(`insert into ${schema}.booking_participant_reservations
+       (participant_id,booking_id,technician_id,booking_date,start_time,end_time)
+       values($1,$2,$3,current_date-3,'10:00','10:30')`,[participant,booking,assigned]);
+      await tx.query(`insert into ${schema}.booking_participant_items
+       (participant_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+       values($1,$2,'移除守門測試項目',30,200,1)`,[participant,service]);
+    }
+    await tx.exec(`set constraints all immediate; alter table ${schema}.bookings enable trigger booking_enforce_advance_window; alter table ${schema}.bookings enable trigger bookings_zz_enforce_live_clock`);
+    return booking;
+  });
+  const blocked=await call('platform.technician.roster.remove',removal);
+  expect(blocked.status).toBe(409);
+  expect(blocked.body.error.code).toBe('TECHNICIAN_PAIRING_BOOKING_CONFLICT');
+  expect((await h.db.query(`select removed_at from ${schema}.booking_technicians where id=$1`,[row.id])).rows).toEqual([{removed_at:null}]);
+  await h.db.query(`insert into ${schema}.admins(line_user_id,display_name,role,status) values($1,'測試管理員','admin','active')
+    on conflict(line_user_id) do update set role='admin',status='active'`,[owner]);
+  await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now() where id=$1`,[past,owner]);
   const removed=await call('platform.technician.roster.remove',removal);
   expect(removed.status,JSON.stringify(removed.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
   expect(removed.body.data).toMatchObject({removed:true,technicianId:row.id});
