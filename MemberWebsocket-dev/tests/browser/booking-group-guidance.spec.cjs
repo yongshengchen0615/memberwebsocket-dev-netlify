@@ -700,6 +700,82 @@ test('member onsite option requires the right service, guest and merchant settin
  await expect(secondTech.locator('option[value="onsite"]')).toHaveCount(0);
 });
 
+test('required primary leaves applicable onsite choices for other guests and explains how to unlock them',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.setContent('<main id="appointmentPanel"><div class="booking-selection-modal-body"><fieldset class="service-picker-fieldset"><div id="servicePicker"></div></fieldset><fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset><div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01"></div></main>');
+ await page.evaluate(()=>{
+  if(!crypto.randomUUID) crypto.randomUUID=()=> '50000000-0000-4000-8000-000000000001';
+  window.BookingServiceTypeColor={slot:()=>0};
+  window.groupCalls=[];
+  window.BookingSystem={showNotice:()=>{},request:async(_c,_r,_t,action,payload)=>{
+   if(action==='user.booking.group.bootstrap')return {settings:{
+    maxPartySize:3,requirePrimaryTechnician:true,primaryTechnicianId:'primary',
+    allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true,
+   },technicians:[{technicianId:'primary',name:'指定技師',gender:'male',isActive:true}],bookingGroups:{}};
+   if(action==='user.booking.bootstrap')return {settings:{},bookings:[],services:[
+    {serviceId:'ordinary',title:'一般項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:false},
+    {serviceId:'restricted',title:'限定項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:true},
+   ]};
+   window.groupCalls.push({action,payload});
+   return {slots:[]};
+  }};
+ });
+ await page.addScriptTag({content:read('booking/group-booking.js')});
+ await page.evaluate(async()=>{
+  document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+  await BookingSystem.request({},'member','fixture','user.booking.bootstrap');
+  window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'ordinary',quantity:1}]}}));
+ });
+ const guest=i=>page.locator(`.participant-card[data-participant-index="${i}"]`);
+ const tech=i=>guest(i).locator('.participant-technician-field select');
+ const gender=i=>guest(i).locator('.participant-gender-field select');
+ await gender(0).selectOption('male');
+ await expect(tech(0)).toHaveValue('primary');
+ await page.locator('.participant-add-button').click();
+ await gender(1).selectOption('female');
+ await expect(tech(1).locator('option:checked')).toHaveText('請先選擇預約項目');
+ await expect(tech(1).locator('option[value="primary"]')).toHaveJSProperty('disabled',true);
+ await guest(1).getByRole('button',{name:'第二位預約增加 一般項目'}).click();
+ await expect(tech(1).locator('option[value="onsite"]')).toHaveText('現場安排');
+ await tech(1).selectOption('onsite');
+ await page.locator('.participant-add-button').click();
+ await gender(2).selectOption('female');
+ await guest(2).getByRole('button',{name:'第三位預約增加 限定項目'}).click();
+ await expect(tech(2).locator('option[value="onsite"]')).toHaveText('現場安排女技師');
+ await tech(2).selectOption('onsite');
+ await expect(tech(0)).toHaveValue('primary');
+ await expect(tech(1)).toHaveValue('onsite');
+ await page.evaluate(()=>BookingSystem.request({},'member','fixture','user.booking.slots',{
+  items:[{serviceId:'ordinary',quantity:1}],bookingDate:'2099-03-01',
+ }));
+ const expected=[
+  {technicianId:'primary',gender:'male',items:[{serviceId:'ordinary'}]},
+  {technicianId:null,gender:'female',items:[{serviceId:'ordinary'}]},
+  {technicianId:null,gender:'female',items:[{serviceId:'restricted'}]},
+ ];
+ expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
+  action:'user.booking.group.slots',payload:{participants:expected},
+ });
+ await page.evaluate(()=>BookingSystem.request({},'member','fixture','user.booking.create',{
+  items:[{serviceId:'ordinary',quantity:1}],bookingDate:'2099-03-01',startTime:'13:30',
+ }));
+ expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
+  action:'user.booking.group.create',payload:{participants:expected},
+ });
+ await guest(0).locator('summary').click();
+ await tech(0).selectOption('onsite');
+ const invalid=await page.evaluate(async()=>{
+  const before=window.groupCalls.length;
+  try{
+   await BookingSystem.request({},'member','fixture','user.booking.create',{
+    items:[{serviceId:'ordinary',quantity:1}],bookingDate:'2099-03-01',startTime:'13:30',
+   });
+  }catch(e){return {code:e.code,calls:window.groupCalls.length-before};}
+  return null;
+ });
+ expect(invalid).toEqual({code:'BOOKING_PRIMARY_TECHNICIAN_REQUIRED',calls:0});
+});
+
 test('dated member technician roster hides those on leave and replaces a stale choice with the same name',async({page})=>{
  await page.setContent('<main id="appointmentPanel"><div class="booking-selection-modal-body"><fieldset class="service-picker-fieldset"><div id="servicePicker"></div></fieldset><fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset><div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01"></div></main>');
  await page.evaluate(()=>{

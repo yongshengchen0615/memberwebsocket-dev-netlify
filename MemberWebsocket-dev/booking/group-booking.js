@@ -327,7 +327,7 @@
       return;
     }
     rule.className = 'group-booking-rule';
-    rule.textContent = `預約成立條件：不論預約幾位，至少一位必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師。`;
+    rule.textContent = `預約成立條件：不論預約幾位，至少一位必須預約主要技師「${primary.name}」才能成立預約；其他服務對象可選其他技師，或依店家設定選擇現場安排。`;
   }
 
   function changePartySize(nextSize) {
@@ -560,6 +560,20 @@
     if (!participantServices(index).length || !state.participantGenders[index]) return false;
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
+  function pendingOnsiteSelectionPrompt(index) {
+    const gender = state.participantGenders[index];
+    const selectedServices = participantServices(index);
+    const services = selectedServices.length ? selectedServices : state.services;
+    const femaleEligible = state.allowMemberOnsiteFemale === true && gender !== 'male' &&
+      services.some(requiresFemaleTechnician);
+    const generalEligible = state.allowMemberOnsiteGeneral === true &&
+      (gender !== 'female' ? services.length > 0 :
+        (selectedServices.length ? !selectedServices.some(requiresFemaleTechnician)
+          : services.some(service => !requiresFemaleTechnician(service))));
+    if (!femaleEligible && !generalEligible) return '';
+    if (gender !== 'male' && gender !== 'female') return '請先選擇性別';
+    return selectedServices.length ? '' : '請先選擇預約項目';
+  }
   const otherAssignments = index => new Set(state.participantTechnicians.filter((id,i) => id && i !== index));
   function hasSelectableTechnician(index) {
     const taken = otherAssignments(index);
@@ -646,7 +660,8 @@
       const placeholder=document.createElement('option');
       placeholder.value='';placeholder.disabled=true;
       placeholder.textContent=currentDatedRoster()?.ids===null ? '正在確認當天技師名單' :
-        canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約';
+        pendingOnsiteSelectionPrompt(index) ||
+        (canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約');
       select.append(placeholder);
     }
     if (canOnsite) {
