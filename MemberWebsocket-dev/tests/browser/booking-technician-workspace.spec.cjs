@@ -558,6 +558,11 @@ test('merchant can set both member onsite policies independently without changin
  await page.locator('#technicianTab').click();
  const checkbox=page.locator('#bookingAdminAllowMemberOnsiteFemale');
  const general=page.locator('#bookingAdminAllowMemberOnsiteGeneral');
+ const primary=page.locator('#bookingAdminPrimaryTechnician');
+ await expect(page.locator('#bookingAdminRequirePrimaryTechnician')).toHaveCount(0);
+ await expect(primary.locator('option[value=""]')).toHaveText('不指定主要技師');
+ await primary.selectOption('tech-2');
+ await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('至少一位');
  await expect(checkbox).toBeChecked();
  await expect(checkbox).toBeEnabled();
  await expect(general).toBeEnabled();
@@ -566,17 +571,19 @@ test('merchant can set both member onsite policies independently without changin
  await page.locator('#bookingAdminSavePartySizeButton').click();
  await expect.poll(()=>scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save').length).toBe(1);
  const [write]=scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save');
- expect(write.payload).toMatchObject({allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true});
+ expect(write.payload).toMatchObject({primaryTechnicianId:'tech-2',requirePrimaryTechnician:true,allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:true});
  await page.reload();
  await expect(page.locator('#adminView')).toBeVisible();
  await page.locator('#technicianTab').click();
  await expect(checkbox).toBeEnabled();
  await expect(checkbox).toBeChecked();
  await expect(general).toBeChecked();
+ await primary.selectOption('');
+ await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('不必');
  await checkbox.uncheck();
  await page.locator('#bookingAdminSavePartySizeButton').click();
  await expect.poll(()=>scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save').length).toBe(2);
- expect(scenario.settings).toMatchObject({allowMemberOnsiteFemale:false,allowMemberOnsiteGeneral:true});
+ expect(scenario.settings).toMatchObject({primaryTechnicianId:'',requirePrimaryTechnician:false,allowMemberOnsiteFemale:false,allowMemberOnsiteGeneral:true});
 });
 
 test('application review removes a stopped entry in place without changing open entries',async({page},info)=>{

@@ -170,3 +170,37 @@ test('compatibility single create and edit also recover only owned single-member
  const unrelated='40000000-0000-4000-8000-000000000002';
  await assert.rejects(route(db(original),{},'member','user.booking.update',{...body,bookingId:unrelated}),{code:'BOOKING_ONSITE_UNAVAILABLE'});
 });
+
+test('saving booking resources derives primary requirement from explicit choice, not a stale checkbox',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../supabase/functions/booking-group-api/index.ts'),'utf8');
+ const code=stripTypeScriptTypes(source.replace(/^import .*;\r?\n/gm,''));
+ const save=vm.runInNewContext(code+`
+   settings=async client=>client.resource;
+   audit=async()=>{};
+   saveSettings`,{Deno:{env:{get:()=>''},serve(){}},TextEncoder,AbortSignal});
+ const client={
+  resource:{primary_technician_id:other,require_primary_technician:true,updated_at:'2026-12-09T00:00:00.000Z'},
+  from(table){
+   let patch;
+   const q={select(){return q;},eq(){return q;},update(payload){patch=payload;return q;},
+    async maybeSingle(){
+     if(table==='booking_technicians')return {data:{id:primary,is_active:true},error:null};
+     assert.equal(table,'booking_settings');
+     assert.ok(patch);
+     client.resource={...client.resource,...patch};
+     return {data:client.resource,error:null};
+    }};
+   return q;
+  },
+ };
+ const actor={lineUserId:'test-operator'};
+ const choice=await save(client,actor,{maxPartySize:3,primaryTechnicianId:primary,requirePrimaryTechnician:false});
+ assert.equal(choice.settings.requirePrimaryTechnician,true);
+ assert.equal(choice.settings.primaryTechnicianId,primary);
+ const maxOnly=await save(client,actor,{maxPartySize:4});
+ assert.equal(maxOnly.settings.primaryTechnicianId,primary,'absent field does not clear an existing selection');
+ assert.equal(maxOnly.settings.requirePrimaryTechnician,true);
+ const clear=await save(client,actor,{maxPartySize:4,primaryTechnicianId:'',requirePrimaryTechnician:true});
+ assert.equal(clear.settings.primaryTechnicianId,'');
+ assert.equal(clear.settings.requirePrimaryTechnician,false);
+});

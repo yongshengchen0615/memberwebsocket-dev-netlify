@@ -355,9 +355,7 @@
     while (state.participantGenders.length < state.partySize) state.participantGenders.push('');
     if (state.participantGenders.length > state.partySize) state.participantGenders.length = state.partySize;
 
-    if (initial || !previous.length) {
-      state.participantTechnicians[0] = state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : '';
-    }
+    if (initial || !previous.length) state.participantTechnicians[0] = initialTechnicianId();
   }
 
   function renderParticipantCards() {
@@ -555,8 +553,18 @@
   const hasOnsitePolicy = () => typeof state.allowMemberOnsiteFemale === 'boolean' ||
     typeof state.allowMemberOnsiteGeneral === 'boolean';
   const onsiteMode = index => onsiteFemaleForParticipant(index) ? 'female' : 'general';
+  // Cached legacy transports without onsite policy retain their existing default.
+  const initialTechnicianId = () => !hasOnsitePolicy() && state.requirePrimaryTechnician &&
+    technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : '';
+  const hasChosenPrimary = () => {
+    const primary = technicianById(state.primaryTechnicianId);
+    return Boolean(primary) && state.participantTechnicians.slice(0,state.partySize).some((id,index)=>
+      id===primary.technicianId && (currentDatedRoster()?.ids===null || technicianEligibleForParticipant(index,primary)));
+  };
+  const needsPrimaryBeforeOnsite = () => state.requirePrimaryTechnician && !hasChosenPrimary();
   function onsiteOptionAllowed(index) {
     if (!hasOnsitePolicy()) return true;
+    if (needsPrimaryBeforeOnsite() || (state.requirePrimaryTechnician && state.participantTechnicians[index]===state.primaryTechnicianId)) return false;
     if (!participantServices(index).length || !state.participantGenders[index]) return false;
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
@@ -658,10 +666,10 @@
     const canOnsite=onsiteOptionAllowed(index);
     if (hasOnsitePolicy()) {
       const placeholder=document.createElement('option');
-      placeholder.value='';placeholder.disabled=true;
+      placeholder.value='';placeholder.disabled=!state.participantTechnicians[index] && !state.participantOnsite[index];
       placeholder.textContent=currentDatedRoster()?.ids===null ? '正在確認當天技師名單' :
         pendingOnsiteSelectionPrompt(index) ||
-        (canOnsite||hasSelectableTechnician(index)?'請選擇技師':'無法預約');
+        (canOnsite||hasSelectableTechnician(index)?'請選擇技師':needsPrimaryBeforeOnsite()?'請先選擇主要技師':'無法預約');
       select.append(placeholder);
     }
     if (canOnsite) {
@@ -1140,7 +1148,7 @@
     state.partySize = 1;
     state.primaryItems = [];
     state.extras = [];
-    state.participantTechnicians = [state.requirePrimaryTechnician && state.primaryTechnicianId && technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : ''];
+    state.participantTechnicians = [initialTechnicianId()];
     state.participantOnsite = [false];
     state.participantNotes = [''];
     state.participantGenders = [''];

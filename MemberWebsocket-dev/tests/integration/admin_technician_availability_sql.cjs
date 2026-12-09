@@ -311,3 +311,39 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
 
  }finally{await h.db.close();}
 });
+
+test('primary technician selection immediately derives the booking rule for existing and new merchants',async()=>{
+ const h=await fixture();
+ try {
+  const chosen=await h.approve(owner,'primary-selector-existing');
+  const unassigned=await h.approve(user('3'),'primary-selector-unassigned');
+  const {id}=(await h.db.query(`insert into ${chosen.runtime_schema}.booking_technicians(name) values('既有選擇') returning id`)).rows[0];
+  const read=async t=>(await h.db.query(`select primary_technician_id as tech,require_primary_technician as required
+    from ${t.runtime_schema}.booking_settings where id=1`)).rows[0];
+  await h.db.query(`update ${chosen.runtime_schema}.booking_settings set primary_technician_id=$1,require_primary_technician=false where id=1`,[id]);
+  await h.db.exec(`update ${unassigned.runtime_schema}.booking_settings set primary_technician_id=null,require_primary_technician=false;
+    update ${unassigned.runtime_schema}.booking_settings set require_primary_technician=true`);
+  assert.deepEqual(await read(chosen),{tech:id,required:false});
+  assert.deepEqual(await read(unassigned),{tech:null,required:true});
+  const migration='20261205164550_booking_primary_selection_policy.sql';
+  await executeMigration(h.db,migration);
+  assert.deepEqual(await read(chosen),{tech:id,required:true},'no merchant re-save required');
+  assert.deepEqual(await read(unassigned),{tech:null,required:false},'no primary means no requirement');
+  const otherTech=(await h.db.query(`insert into ${chosen.runtime_schema}.booking_technicians(name) values('非主要技師') returning id`)).rows[0].id;
+  const validate=(...participants)=>h.db.query(`select ${chosen.runtime_schema}.validate_group_booking_technicians($1::jsonb) as tech`,
+   [JSON.stringify(participants.map(technicianId=>({technicianId})))]);
+  await assert.rejects(validate(otherTech),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED/,'server disallows a new booking without the selected person');
+  assert.equal((await validate(otherTech,id)).rows[0].tech,id,'the second guest can choose the primary');
+  assert.equal((await validate(null,id)).rows[0].tech,id,'the first can be unassigned only when another explicitly selects the primary');
+  await h.db.exec(`update ${chosen.runtime_schema}.booking_settings set require_primary_technician=false`);
+  assert.deepEqual(await read(chosen),{tech:id,required:true},'older writes cannot override the selected technician');
+  await h.db.exec(`update ${chosen.runtime_schema}.booking_settings set primary_technician_id=null,require_primary_technician=true`);
+  assert.deepEqual(await read(chosen),{tech:null,required:false},'old protection must not silently restore a cleared technician');
+  assert.equal((await validate(otherTech)).rows[0].tech,otherTech,'clearing selection restores optional booking');
+  const newer=await h.approve(user('4'),'primary-selector-new');
+  const {id:newerId}=(await h.db.query(`insert into ${newer.runtime_schema}.booking_technicians(name) values('新商家選擇') returning id`)).rows[0];
+  await h.db.query(`update ${newer.runtime_schema}.booking_settings set primary_technician_id=$1,require_primary_technician=false`,[newerId]);
+  assert.deepEqual(await read(newer),{tech:newerId,required:true});
+  assert.deepEqual(await read(unassigned),{tech:null,required:false},'no cross-merchant configuration');
+ }finally{await h.db.close();}
+});

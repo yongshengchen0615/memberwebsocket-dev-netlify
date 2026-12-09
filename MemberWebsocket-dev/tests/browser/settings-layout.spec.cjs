@@ -192,9 +192,10 @@ for(const variant of [
   const fields=await Promise.all(['bookingAdminPrimaryTechnician','bookingAdminMaxPartySize'].map(id=>page.locator('#'+id).boundingBox()));
   if(variant.width>640)expect(Math.abs(fields[0].y-fields[1].y)).toBeLessThanOrEqual(1);
   else expect(fields[1].y).toBeGreaterThan(fields[0].y+fields[0].height);
-  await page.locator('#bookingAdminRequirePrimaryTechnician').uncheck();
+  await expect(page.locator('#bookingAdminRequirePrimaryTechnician')).toHaveCount(0);
+  await page.locator('#bookingAdminPrimaryTechnician').selectOption('');
   await expect(page.locator('#bookingAdminPrimaryRequirementHint')).toContainText('不必預約主要技師');
-  const checkbox=await page.locator('#bookingAdminRequirePrimaryTechnician').boundingBox();expect(checkbox.height).toBeLessThanOrEqual(24);
+  expect(fields[0].height).toBeGreaterThanOrEqual(44);
   const save=await page.locator('#bookingAdminSavePartySizeButton').boundingBox();expect(save.height).toBeGreaterThanOrEqual(44);
   const policyImage=info.outputPath('primary-technician-settings.png');
   if(variant.width<=640) {

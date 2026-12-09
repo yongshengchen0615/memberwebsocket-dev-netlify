@@ -1067,17 +1067,20 @@ test('root catalog, snapshot policy and technician scheduling remain merchant sc
   await expect(status).toHaveText('已載入預約人數與主要技師。');
   const resourceForm=page.locator('#rootMerchantBookingResourcesForm');
   await resourceForm.getByLabel('每筆預約最多人數').fill('3');
-  await resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'}).check();
+  await expect(resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'})).toHaveCount(0);
   await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption('');
   await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
-  await expect(status).toHaveText('請先選擇主要技師，或取消必須預約主要技師。');
+  await expect(status).toHaveText('已儲存此商家的設定。');
+  const resourceRead=()=>h.call({action:'platform.root.merchant-entry.booking-resources.get',business:first.slug});
+  expect((await resourceRead()).body.data).toMatchObject({maxPartySize:3,primaryTechnicianId:null,requirePrimaryTechnician:false});
   await resourceForm.getByRole('combobox',{name:'主要技師',exact:true}).selectOption(tech);
-  await resourceForm.getByRole('checkbox',{name:'必須預約主要技師才能成立預約'}).uncheck();
   await resourceForm.getByRole('button',{name:'儲存預約人數與主要技師'}).click();
   await expect(status).toHaveText('已儲存此商家的設定。');
-  const resources=(await h.call({action:'platform.root.merchant-entry.booking-resources.get',business:first.slug})).body.data;
-  expect(resources).toMatchObject({maxPartySize:3,primaryTechnicianId:tech,requirePrimaryTechnician:false});
-  const resourceSave=requests.find(r=>r.action.endsWith('booking-resources.save'));
+  const resources=(await resourceRead()).body.data;
+  expect(resources).toMatchObject({maxPartySize:3,primaryTechnicianId:tech,requirePrimaryTechnician:true});
+  const resourceSave=requests.find(r=>r.action.endsWith('booking-resources.save')&&r.primaryTechnicianId===tech);
+  const missingSelection={...resourceSave};delete missingSelection.primaryTechnicianId;
+  expect((await h.call(missingSelection)).status).toBe(400);
   expect((await h.call(resourceSave)).status).toBe(409);
   expect((await h.call({...resourceSave,business:second.slug})).status).toBe(409);
   await rosterForm.getByLabel('啟用技師').uncheck();
@@ -2922,7 +2925,7 @@ test('native booking settings retain the real settings transactions without read
   expect(resource.technicians).toEqual(expect.arrayContaining([expect.objectContaining({technicianId:technician})]));
   expect(resource.settings).toMatchObject({allowMemberOnsiteFemale:true,allowMemberOnsiteGeneral:false});
   const editResources={expectedUpdatedAt:resource.settings.updatedAt,
-    requirePrimaryTechnician:true,primaryTechnicianId:technician,maxPartySize:3};
+    requirePrimaryTechnician:false,primaryTechnicianId:technician,maxPartySize:3};
   expect((await call('admin.booking.resources.settings.save',{...editResources,allowMemberOnsiteFemale:'false'})).status).toBe(400);
   expect((await call('admin.booking.resources.settings.save',{...editResources,business:other.slug,allowMemberOnsiteFemale:false})).status).toBe(401);
   const resources=await check('admin.booking.resources.settings.save',{...editResources,allowMemberOnsiteFemale:false});

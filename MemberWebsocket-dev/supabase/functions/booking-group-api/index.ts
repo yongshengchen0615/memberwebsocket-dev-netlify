@@ -520,14 +520,15 @@ async function adminBootstrap(s: SupabaseClient) {
 }
 async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   const max=Number(body.maxPartySize); if (!Number.isInteger(max)||max<1||max>10) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數上限必須介於 1–10 人。");
-  const expected=asText(body.expectedUpdatedAt,80), primary=optionalUuid(body.primaryTechnicianId,"主要技師");
-  const current = await settings(s);
-  const required = body.requirePrimaryTechnician === undefined ? current.require_primary_technician !== false : body.requirePrimaryTechnician;
-  if (typeof required !== "boolean") throw new ApiError(400,"INVALID_INPUT","主要技師必填設定必須是布林值。");
+  const expected=asText(body.expectedUpdatedAt,80);
+  const primary=Object.hasOwn(body,"primaryTechnicianId") ? optionalUuid(body.primaryTechnicianId,"主要技師")
+    : String((await settings(s)).primary_technician_id||"");
+  const required = Boolean(primary);
+  if (body.requirePrimaryTechnician !== undefined && typeof body.requirePrimaryTechnician !== "boolean")
+    throw new ApiError(400,"INVALID_INPUT","主要技師必填設定必須是布林值。");
   const allowOnsite=body.allowMemberOnsiteFemale,allowGeneral=body.allowMemberOnsiteGeneral;
   if ([allowOnsite,allowGeneral].some(flag=>flag!==undefined && typeof flag!=="boolean"))
     throw new ApiError(400,"INVALID_INPUT","現場安排設定必須是布林值。");
-  if (required && !primary) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_MISSING","請選擇主要技師。");
   if (primary) {
     const tr=await s.from("booking_technicians").select("id,is_active").eq("id",primary).maybeSingle(); if (tr.error) throw mapDbError(tr.error);
     if (!tr.data) throw new ApiError(404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的主要技師。");
