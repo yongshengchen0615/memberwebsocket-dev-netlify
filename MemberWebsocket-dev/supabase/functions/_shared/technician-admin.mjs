@@ -13,6 +13,7 @@ const actions = new Map(Object.entries({
   'platform.technician.roster.update':'roster.update',
   'platform.technician.roster.unlink':'roster.unlink',
   'platform.technician.roster.remove':'roster.remove',
+  'platform.technician.roster.remove-review':'roster.remove-review',
   'platform.technician.availability.get':'availability.get',
   'platform.technician.availability.schedule.save':'availability.schedule.save',
   'platform.technician.availability.vacation.add':'availability.vacation.add',
@@ -83,7 +84,7 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
   if (action==='review') {
     const {applicationId,expectedVersion,status}=body;
     if (!id(applicationId) || !Number.isSafeInteger(expectedVersion) || expectedVersion<0 ||
-        !['approved','rejected','suspended'].includes(status))
+        !['approved','rejected','suspended','archived'].includes(status))
       throw invalid('請選擇要審核的技師申請及審核結果。');
     input={applicationId,expectedVersion,status,...(id(body.requestId)?{requestId:body.requestId}:{})};
     if (body.roster!=null) {
@@ -152,11 +153,11 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
       p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_technician_id:technicianId,p_action:target,p_body:form,
     });
   }
-  if (action==='roster.unlink' || action==='roster.remove') {
+  if (action==='roster.unlink' || action==='roster.remove' || action==='roster.remove-review') {
     const {technicianId,expectedUpdatedAt,expectedApplicationId,requestId}=body;
     if (!id(technicianId) || !id(requestId) || typeof expectedUpdatedAt!=='string' ||
         !Number.isFinite(Date.parse(expectedUpdatedAt)) ||
-        ((action==='roster.unlink' || expectedApplicationId!=null) && !id(expectedApplicationId)))
+        ((action==='roster.unlink' || action==='roster.remove-review' || expectedApplicationId!=null) && !id(expectedApplicationId)))
       throw invalid('請確認目前的技師及 LINE 分配，重新開啟後再操作。');
     return technicianRpc(db,'platform_technician_roster_lifecycle',{
       p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,

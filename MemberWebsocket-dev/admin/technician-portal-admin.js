@@ -278,6 +278,36 @@
           suspend.onclick=()=>{if(window.confirm('確定停用這位技師的入口？此操作不會刪除既有預約或技師資料。'))run('suspended');};
           form.append(suspend);
         }
+        if(row.status==='suspended'&&(!row.technicianId||typeof bound?.updatedAt==='string')){
+          const remove=button('移除');
+          remove.classList.add('technician-review-remove');
+          remove.setAttribute('aria-describedby','technician-review-remove-'+row.id);
+          const feedback=el('p','','technician-review-remove-feedback');
+          feedback.id='technician-review-remove-'+row.id;
+          feedback.hidden=true;feedback.tabIndex=-1;feedback.setAttribute('role','alert');
+          remove.onclick=()=>{
+            if(busy||!Number.isInteger(row.version))return;
+            const question=bound
+              ? '確定移除這位已停用的技師？歷史預約會保留。'
+              : '確定從申請審核移除這筆已停用的申請？LINE 入口仍維持停用。';
+            if(!window.confirm(question))return;
+            feedback.hidden=true;feedback.textContent='';
+            if(!bound){
+              void mutate('platform.technician.review',{applicationId:row.id,expectedVersion:row.version,status:'archived'},
+                '已移除這筆申請。',feedback);
+              return;
+            }
+            const payload={technicianId:row.technicianId,expectedUpdatedAt:bound.updatedAt,expectedApplicationId:row.id};
+            const signature=JSON.stringify(payload);
+            let attempt=reviewAttempts.get(row.id);
+            if(attempt?.signature!==signature){
+              attempt={signature,requestId:crypto.randomUUID()};reviewAttempts.set(row.id,attempt);
+            }
+            void mutate('platform.technician.roster.remove-review',{...payload,requestId:attempt.requestId},
+              '已移除技師，歷史預約已保留。',feedback);
+          };
+          article.append(remove,feedback);
+        }
         article.append(form);list.append(article);
       }
     }
@@ -297,7 +327,7 @@
         if(active(stamp)){if(accessErrors.has(error?.code))clear({revoke:true});notify(localError(error));}
       }finally{if(active(stamp))block(false);}
     }
-    async function mutate(action,data,message) {
+    async function mutate(action,data,message,feedback=null) {
       if(disposed||busy)return;
       const stamp=++epoch;
       block(true);notify('正在儲存…');
@@ -305,7 +335,10 @@
         const result=await request(action,data);
         if(!active(stamp))return;
         if(data.roster && !result?.createdTechnicianId)throw Error('無法確認技師建立結果，請以相同資料再試。');
-        if(result?.createdTechnicianId)window.dispatchEvent(new CustomEvent('booking-admin:technician-provisioned',{detail:{business}}));
+        if(data.status==='archived'&&result?.archived!==true)throw Error('無法確認申請移除結果，請再試一次。');
+        const removedFromReview=action==='platform.technician.roster.remove-review';
+        if(removedFromReview&&result?.removed!==true)throw Error('無法確認技師移除結果，請再試一次。');
+        if(result?.createdTechnicianId||removedFromReview)window.dispatchEvent(new CustomEvent('booking-admin:technician-provisioned',{detail:{business}}));
         if(action==='platform.technician.settings.save'&&result?.pendingActivation===true)message='已預存技師 LINE 設定，開通後才生效。';
         const delivery=result?.notificationStatus;
         if(action==='platform.technician.review'&&delivery==='accepted')message+='LINE 已接受審核通知。';
@@ -320,7 +353,12 @@
       }catch(error){
         if(active(stamp)){
           if(accessErrors.has(error?.code))clear({revoke:true});
-          notify(localError(error));
+          const errorMessage=error?.code==='TECHNICIAN_PAIRING_BOOKING_CONFLICT'&&feedback
+            ? '這位技師有未完成或未結算的預約，請先到「預約處理」處理後再移除。'
+            : localError(error);
+          if(feedback?.isConnected){
+            notify('');feedback.textContent=errorMessage;feedback.hidden=false;feedback.focus();
+          }else notify(errorMessage);
         }
       }finally{if(active(stamp))block(false);}
     }

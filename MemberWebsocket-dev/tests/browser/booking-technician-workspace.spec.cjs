@@ -578,3 +578,66 @@ test('merchant can set both member onsite policies independently without changin
  await expect.poll(()=>scenario.calls.filter(x=>x.action==='admin.booking.resources.settings.save').length).toBe(2);
  expect(scenario.settings).toMatchObject({allowMemberOnsiteFemale:false,allowMemberOnsiteGeneral:true});
 });
+
+test('application review removes a stopped entry in place without changing open entries',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  const run=String(info.testId), writes=[];
+  const boundVersion='2026-12-08T10:00:00.123456+00:00';
+  let applications=[
+    {id:'stopped-entry',displayName:'停用且未分配',status:'suspended',technicianId:null,version:4},
+    {id:'stopped-bound',displayName:'停用且已分配',status:'suspended',technicianId:'tech-2',version:5},
+    {id:'active-bound',displayName:'尚未停用',status:'approved',technicianId:'tech-1',version:3},
+  ];
+  await page.route('https://**',route=>route.abort());
+  await page.route(host.base+'/fixture.js',async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace("const config={supabaseUrl:", "const config={business:'shop-a',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabaseUrl:");
+    await route.fulfill({response,body});
+  });
+  await page.route(host.base+'/functions/v1/platform-api',async route=>{
+    const {action,business,idToken,...payload}=route.request().postDataJSON();
+    expect(business).toBe('shop-a'); expect(idToken).toBe('local-fixture');
+    if(action==='platform.technician.get')return route.fulfill({json:{ok:true,data:{applications,
+      technicians:[{id:'tech-2',name:'QA secondary',active:true,updatedAt:boundVersion}],reviewServices:[]}}});
+    writes.push({action,...payload});
+    if(action==='platform.technician.review'){
+      expect(payload).toMatchObject({applicationId:'stopped-entry',expectedVersion:4,status:'archived'});
+      applications=applications.filter(a=>a.id!==payload.applicationId);
+      return route.fulfill({json:{ok:true,data:{applicationId:payload.applicationId,archived:true}}});
+    }
+    expect(action).toBe('platform.technician.roster.remove-review');
+    expect(payload).toMatchObject({technicianId:'tech-2',expectedUpdatedAt:boundVersion,expectedApplicationId:'stopped-bound'});
+    if(writes.filter(w=>w.action===action).length===1)
+      return route.fulfill({status:409,json:{ok:false,error:{code:'TECHNICIAN_PAIRING_BOOKING_CONFLICT',
+        message:'這位技師有未完成的預約，請先到預約處理。'}}});
+    applications=applications.filter(a=>a.id!==payload.expectedApplicationId);
+    return route.fulfill({json:{ok:true,data:{technicianId:'tech-2',removed:true,unlinked:true}}});
+  });
+  await page.goto(host.base+'/admin/?run='+run);
+  await expect(page.locator('#adminView')).toBeVisible();
+  await page.evaluate(()=>window.BusinessWorkspace.apply({business:{slug:'shop-a',name:'QA 商家'},
+    features:{membership:true,points:true,events:true,calendar:true,booking:true}}));
+  await page.locator('#technicianTab').click();
+  const unbound=page.locator('[data-technician-application="stopped-entry"]');
+  const bound=page.locator('[data-technician-application="stopped-bound"]');
+  const live=page.locator('[data-technician-application="active-bound"]');
+  await expect(unbound).toContainText('審核狀態：已停用');
+  await expect(live.getByRole('button',{name:'移除',exact:true})).toHaveCount(0);
+  const removeHere=unbound.locator(':scope > button').getByText('移除',{exact:true});
+  await expect(removeHere).toBeVisible();
+  expect(await removeHere.evaluate(node=>node.offsetHeight)).toBeGreaterThanOrEqual(44);
+  page.once('dialog',dialog=>dialog.dismiss());
+  await unbound.getByRole('button',{name:'移除',exact:true}).click();
+  expect(writes).toHaveLength(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await unbound.getByRole('button',{name:'移除',exact:true}).click();
+  await expect(unbound).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await bound.getByRole('button',{name:'移除',exact:true}).click();
+  await expect(bound.getByRole('alert')).toContainText('未完成或未結算的預約');
+  await expect(bound.getByRole('alert')).toBeFocused();
+  page.once('dialog',dialog=>dialog.accept());
+  await bound.getByRole('button',{name:'移除',exact:true}).click();
+  await expect(bound).toHaveCount(0);
+  await expect(live).toBeVisible();
+});

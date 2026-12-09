@@ -657,12 +657,46 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   const directRemoved=await lifecycle('roster.remove',directArgs);
   assert.equal(directRemoved.removed,true);
   assert.equal(directRemoved.unlinked,true);
+  const archiveFromReview=fs.readFileSync(path.join(migrations,'20261205164549_technician_review_archive.sql'),'utf8');
+  await h.db.exec(archiveFromReview.split('-- Native review surfaces.')[0]);
+  // Previously removed techs may leave a stopped, unlinked card.
+  const stopped=(await admin('get')).applications.find(x=>x.id===b.id);
+  const archive={applicationId:b.id,expectedVersion:stopped.version,status:'archived'};
+  await admin('review',archive,stranger,t.id,'BUSINESS_FORBIDDEN');
+  await admin('review',{...archive,expectedVersion:stopped.version-1},owner,t.id,'PLATFORM_CONFLICT');
+  // Keep the legacy route fixture's later invalid-proof scenario independent.
+  const staleProofApplicant=(await h.db.query(`insert into platform_private.technician_applications
+   (tenant_id,login_channel_id,line_user_id,display_name,status,proof_channel_id,proof_revision)
+   values($1,$2,$3,'尚未封存的停用申請','suspended',$4,$5) returning id`,
+   [t.id,route.loginChannelId,'U'+'12345678'.repeat(4),route.messagingChannelId,routeVersion])).rows[0].id;
+  assert.deepEqual(await admin('review',archive),{applicationId:b.id,archived:true});
+  assert.deepEqual(await admin('review',archive),{applicationId:b.id,archived:true});
+  assert.ok(!(await admin('get')).applications.some(x=>x.id===b.id));
+  await admin('review',{...archive,expectedVersion:stopped.version+1,status:'approved'},owner,t.id,'TECHNICIAN_NOT_FOUND');
   const retained=(await h.db.query(`select is_active,removed_at from ${schema}.booking_technicians where id=$1`,[direct.technicianId])).rows[0];
   assert.equal(retained.is_active,false);
   assert.ok(retained.removed_at);
   assert.deepEqual(await lifecycle('roster.remove',directArgs),directRemoved);
-  assert.equal((await admin('get')).applications.find(x=>x.id===b.id).technicianId,null);
-  assert.equal((await admin('get')).applications.find(x=>x.id===b.id).status,'suspended');
+  assert.deepEqual((await h.db.query('select technician_id,status,reapply_allowed from platform_private.technician_applications where id=$1',[b.id])).rows,
+    [{technician_id:null,status:'suspended',reapply_allowed:false}]);
+  const linkedRow=(await h.db.query(`insert into ${schema}.booking_technicians(name)
+    values('審核卡連動移除技師') returning id,updated_at::text as version`)).rows[0];
+  const linkedEntry=(await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,status,technician_id,proof_channel_id,proof_revision)
+    values($1,$2,$3,'需從審核卡移除','suspended',$4,$5,$6) returning id,version`,
+    [t.id,route.loginChannelId,'U'+'abcdef12'.repeat(4),linkedRow.id,route.messagingChannelId,routeVersion])).rows[0];
+  const fromReview={p_technician_id:linkedRow.id,p_expected_updated_at:linkedRow.version,p_expected_application_id:linkedEntry.id,p_request_id:crypto.randomUUID()};
+  await lifecycle('roster.remove-review',{...fromReview,p_expected_application_id:null},'PLATFORM_INVALID_INPUT');
+  await admin('review',{applicationId:linkedEntry.id,expectedVersion:linkedEntry.version,status:'archived'},owner,t.id,'PLATFORM_CONFLICT');
+  const directReview=await lifecycle('roster.remove-review',fromReview);
+  assert.equal(directReview.removed,true);
+  assert.equal(directReview.unlinked,true);
+  assert.deepEqual(await lifecycle('roster.remove-review',fromReview),directReview);
+  await lifecycle('roster.remove',fromReview,'PLATFORM_CONFLICT');
+  assert.ok(!(await admin('get')).applications.some(x=>x.id===linkedEntry.id));
+  assert.deepEqual((await h.db.query(`select technician_id,status,review_archived_at is not null as archived
+    from platform_private.technician_applications where id=$1`,[linkedEntry.id])).rows,
+    [{technician_id:null,status:'suspended',archived:true}]);
   const older=(await h.db.query(`insert into platform_private.technician_applications
     (tenant_id,login_channel_id,line_user_id,display_name,status,technician_id,proof_channel_id,proof_revision)
     values($1,$2,$3,'舊通道仍配對技師','approved',$4,$5,$6) returning id`,
@@ -678,8 +712,8 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await self('bootstrap',{},worker,'TECHNICIAN_REAUTH_REQUIRED',t.id,oldIssued);
   assert.equal((await self('bootstrap')).application.canReapply,true);
   assert.equal((await self('bootstrap',{},replacement)).application.canReapply,false);
-  const invalidProof=(await admin('get')).applications.find(x=>x.id===b.id);
-  await admin('review',{applicationId:b.id,expectedVersion:invalidProof.version,status:'approved'},
+  const invalidProof=(await admin('get')).applications.find(x=>x.id===staleProofApplicant);
+  await admin('review',{applicationId:staleProofApplicant,expectedVersion:invalidProof.version,status:'approved'},
    owner,t.id,'TECHNICIAN_OA_REQUIRED');
   const renewed={displayName:'技師甲',oaVerified:true,verifiedMessagingChannelId:'2010777777',verifiedConfigRevision:routeVersion+1};
   const reopened=await Promise.all([self('apply',renewed),self('apply',renewed)]);

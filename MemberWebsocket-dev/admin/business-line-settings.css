@@ -174,3 +174,11 @@ html[data-workspace="merchant"]:not([data-theme]){
 @media (max-width: 659px) {
   .technician-review-service-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Put removal beside the stopped status, before the longer provisioning form. */
+#technicianReviewRoot .button.technician-review-remove{min-height:44px;margin-block:0 12px}
+.technician-review-remove-feedback{
+  margin-block:0 16px;padding:10px 12px;border-inline-start:3px solid var(--theme-danger,#a94635);
+  border-radius:8px;background:var(--theme-danger-soft,#f8e8e3);color:var(--theme-danger-text,#9c3d31);
+  font-weight:650;overflow-wrap:anywhere
+}
