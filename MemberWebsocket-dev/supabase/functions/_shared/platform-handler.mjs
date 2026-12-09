@@ -1716,14 +1716,15 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(['platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.booking-resources.save'].includes(body.action)){
           const params={...base};
           if(body.action.endsWith('.save')){
-            const max=body.maxPartySize,required=body.requirePrimaryTechnician,primary=body.primaryTechnicianId;
-            if(!Number.isInteger(max)||max<1||max>10||typeof required!=='boolean'
-              ||(primary!=null&&!uuid.test(primary))||(required&&primary==null)
+            const max=body.maxPartySize,primary=body.primaryTechnicianId;
+            if(!Number.isInteger(max)||max<1||max>10||!Object.hasOwn(body,'primaryTechnicianId')
+              ||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')
+              ||(primary!=null&&!uuid.test(primary))
               ||typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>40
               ||!/^\d{4}-\d{2}-\d{2}T/.test(body.expectedUpdatedAt)||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認每筆預約的人數上限及主要技師。');
             Object.assign(params,{p_expected_updated_at:body.expectedUpdatedAt,p_max_party:max,
-              p_primary:primary??null,p_require_primary:required});
+              p_primary:primary??null,p_require_primary:Boolean(primary)});
           }
           const result=await db.rpc('platform_root_merchant_booking_resources',params);
           if(result.error)throw databaseError(result.error);

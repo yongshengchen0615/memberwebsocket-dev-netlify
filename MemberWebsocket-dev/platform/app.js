@@ -1077,10 +1077,7 @@
     const payload={business:rootMerchantSlug};
     if(write){
       if(form.hidden||!snap.resources||document.hidden)return;
-      const primaryTechnicianId=f.primaryTechnicianId.value||null,requirePrimaryTechnician=f.requirePrimaryTechnician.checked;
-      if(requirePrimaryTechnician&&!primaryTechnicianId){
-        status.textContent='請先選擇主要技師，或取消必須預約主要技師。';f.primaryTechnicianId.focus();return;
-      }
+      const primaryTechnicianId=f.primaryTechnicianId.value||null,requirePrimaryTechnician=Boolean(primaryTechnicianId);
       Object.assign(payload,{expectedUpdatedAt:snap.resources.updatedAt,maxPartySize:f.maxPartySize.valueAsNumber,
         primaryTechnicianId,requirePrimaryTechnician});
     }
@@ -1095,7 +1092,6 @@
         snap.resources=data;f.maxPartySize.value=data.maxPartySize;
         f.primaryTechnicianId.replaceChildren(rootEditorOption('','不指定'),...data.technicians.map(t=>rootEditorOption(t.id,t.name)));
         if(data.technicians.some(t=>t.id===data.primaryTechnicianId))f.primaryTechnicianId.value=data.primaryTechnicianId;
-        f.requirePrimaryTechnician.checked=data.requirePrimaryTechnician===true;
         form.hidden=false;
       }
       status.textContent=write?'已儲存此商家的設定。':'已載入預約人數與主要技師。';

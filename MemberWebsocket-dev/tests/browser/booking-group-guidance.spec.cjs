@@ -711,7 +711,7 @@ test('required primary leaves applicable onsite choices for other guests and exp
    if(action==='user.booking.group.bootstrap')return {settings:{
     maxPartySize:3,requirePrimaryTechnician:true,primaryTechnicianId:'primary',
     allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true,
-   },technicians:[{technicianId:'primary',name:'指定技師',gender:'male',isActive:true}],bookingGroups:{}};
+   },technicians:[{technicianId:'primary',name:'指定技師',gender:'male',isActive:true},{technicianId:'other',name:'其他技師',gender:'male',isActive:true}],bookingGroups:{}};
    if(action==='user.booking.bootstrap')return {settings:{},bookings:[],services:[
     {serviceId:'ordinary',title:'一般項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:false},
     {serviceId:'restricted',title:'限定項目',durationMinutes:30,isActive:true,femaleRequiresFemaleTechnician:true},
@@ -730,27 +730,30 @@ test('required primary leaves applicable onsite choices for other guests and exp
  const tech=i=>guest(i).locator('.participant-technician-field select');
  const gender=i=>guest(i).locator('.participant-gender-field select');
  await gender(0).selectOption('male');
- await expect(tech(0)).toHaveValue('primary');
+ await expect(tech(0)).toHaveValue('');
+ await expect(tech(0).locator('option[value="onsite"]')).toHaveCount(0);
  await page.locator('.participant-add-button').click();
- await gender(1).selectOption('female');
- await expect(tech(1).locator('option:checked')).toHaveText('請先選擇預約項目');
- await expect(tech(1).locator('option[value="primary"]')).toHaveJSProperty('disabled',true);
+ await gender(1).selectOption('male');
  await guest(1).getByRole('button',{name:'第二位預約增加 一般項目'}).click();
- await expect(tech(1).locator('option[value="onsite"]')).toHaveText('現場安排');
- await tech(1).selectOption('onsite');
+ await expect(tech(1).locator('option[value="onsite"]')).toHaveCount(0);
+ await tech(1).selectOption('primary');
+ await guest(0).locator('summary').click();
+ await expect(tech(0).locator('option[value="primary"]')).toHaveJSProperty('disabled',true);
+ await expect(tech(0).locator('option[value="onsite"]')).toHaveText('現場安排');
+ await tech(0).selectOption('onsite');
  await page.locator('.participant-add-button').click();
  await gender(2).selectOption('female');
  await guest(2).getByRole('button',{name:'第三位預約增加 限定項目'}).click();
  await expect(tech(2).locator('option[value="onsite"]')).toHaveText('現場安排女技師');
  await tech(2).selectOption('onsite');
- await expect(tech(0)).toHaveValue('primary');
- await expect(tech(1)).toHaveValue('onsite');
+ await expect(tech(1)).toHaveValue('primary');
+ await expect(tech(0)).toHaveValue('onsite');
  await page.evaluate(()=>BookingSystem.request({},'member','fixture','user.booking.slots',{
   items:[{serviceId:'ordinary',quantity:1}],bookingDate:'2099-03-01',
  }));
  const expected=[
+  {technicianId:null,gender:'male',items:[{serviceId:'ordinary'}]},
   {technicianId:'primary',gender:'male',items:[{serviceId:'ordinary'}]},
-  {technicianId:null,gender:'female',items:[{serviceId:'ordinary'}]},
   {technicianId:null,gender:'female',items:[{serviceId:'restricted'}]},
  ];
  expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
@@ -762,8 +765,12 @@ test('required primary leaves applicable onsite choices for other guests and exp
  expect(await page.evaluate(()=>window.groupCalls.at(-1))).toMatchObject({
   action:'user.booking.group.create',payload:{participants:expected},
  });
- await guest(0).locator('summary').click();
- await tech(0).selectOption('onsite');
+ await guest(1).locator('summary').click();
+ await tech(1).selectOption('other');
+ await expect(tech(0)).toHaveValue('');
+ await expect(tech(2)).toHaveValue('');
+ await expect(tech(0).locator('option[value="onsite"]')).toHaveCount(0);
+ await expect(tech(2).locator('option[value="onsite"]')).toHaveCount(0);
  const invalid=await page.evaluate(async()=>{
   const before=window.groupCalls.length;
   try{

@@ -67,12 +67,13 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
     return {expectedUpdatedAt,requestId:body.requestId,messages};
   }
   if(action==='admin.booking.resources.settings.save'){
-    if(!integer(body.maxPartySize,1,10)||typeof body.requirePrimaryTechnician!=='boolean'||
-     !text(body.primaryTechnicianId)||body.primaryTechnicianId!==''&&!uuid.test(body.primaryTechnicianId)||
-      body.requirePrimaryTechnician&&body.primaryTechnicianId==='')throw invalid('請確認預約人數與主要技師。');
+    if(!integer(body.maxPartySize,1,10)||(body.requirePrimaryTechnician!==undefined&&typeof body.requirePrimaryTechnician!=='boolean')||
+     !text(body.primaryTechnicianId)||body.primaryTechnicianId!==''&&!uuid.test(body.primaryTechnicianId))
+      throw invalid('請確認預約人數與主要技師。');
     if([body.allowMemberOnsiteFemale,body.allowMemberOnsiteGeneral].some(flag=>flag!==undefined&&typeof flag!=='boolean'))
       throw invalid('請確認現場安排設定。');
-    return fields(body,['expectedUpdatedAt','maxPartySize','requirePrimaryTechnician','primaryTechnicianId','allowMemberOnsiteFemale','allowMemberOnsiteGeneral']);
+    return {...fields(body,['expectedUpdatedAt','maxPartySize','primaryTechnicianId','allowMemberOnsiteFemale','allowMemberOnsiteGeneral']),
+      requirePrimaryTechnician:Boolean(body.primaryTechnicianId)};
   }
   if(!integer(body.slotIntervalMinutes,5,120)||body.slotIntervalMinutes%5!==0||
      !integer(body.minAdvanceDays,0,365)||!integer(body.maxAdvanceDays,0,365)||
