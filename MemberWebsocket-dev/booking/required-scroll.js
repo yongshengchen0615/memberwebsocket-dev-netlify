@@ -6,7 +6,7 @@
     const panel = scroller.closest('#appointmentPanel');
     const viewport = window.visualViewport;
     let pending = null, touch = null, gesture = null, frame = 0, notice = null, noticeField = null;
-    let deferredTouchField = null, quietTimer = 0;
+    let heldTouchTop = null, quietTimer = 0;
     let observedScrollTop = scroller.scrollTop;
     const tolerance = 4;
     const edge = () => {
@@ -20,45 +20,43 @@
       };
     };
     const invalidate = () => { pending = null; };
-    function cancelDeferredTouch() {
-      deferredTouchField = null;
+    function releaseTouchIntent() {
+      heldTouchTop = null;
       clearTimeout(quietTimer);
       quietTimer = 0;
     }
     function clearNotice() {
-      cancelDeferredTouch();
+      releaseTouchIntent();
       notice?.remove();
       notice = null; noticeField = null;
       invalidate();
     }
     function returnToField(missed) {
       if (!isActive() || !missed?.element.isConnected || !missed.element.getClientRects().length || document.hidden ||
-          panel?.classList.contains('hidden') || !missingFields().some(({element})=>element===missed.element)) return;
+          panel?.classList.contains('hidden') || !missingFields().some(({element})=>element===missed.element)) return null;
       clearNotice();
       const field = missed.element;
       notice = document.createElement('p');
       notice.className = 'booking-required-scroll-notice';
       notice.setAttribute('role','status');
+      notice.setAttribute('aria-atomic','true');
       noticeField = field;
       field.before(notice);
       notice.textContent = missed.message;
       scroller.scrollTo({top:scroller.scrollTop + notice.getBoundingClientRect().top - edge().top - 8,behavior:'instant'});
+      return scroller.scrollTop;
     }
-    function finishTouchReturn() {
+    function finishTouchIntent() {
       if (touch) return;
-      const missed=deferredTouchField;
       if (pending?.gesture.type === 'touch') invalidate();
-      cancelDeferredTouch();
-      returnToField(missed);
+      releaseTouchIntent();
     }
-    function queueTouchReturn() {
-      if (touch || (!deferredTouchField && pending?.gesture.type !== 'touch')) return;
+    function queueTouchExpiry() {
+      if (touch || (heldTouchTop === null && pending?.gesture.type !== 'touch')) return;
       clearTimeout(quietTimer);
-      // Mobile inertia must finish before the one return, or it can carry the
-      // field back out of view. This is the one-shot fallback for older LINE
-      // webviews without scrollend; scroll, cancel and pagehide reset it.
-      // timer-policy: debounce; reason=end touch intent and return once after native inertia; cleanup=scrollend, new input, viewport changes or pagehide; test=MemberWebsocket-dev/tests/browser/booking-group-guidance.spec.cjs
-      quietTimer = window.setTimeout(finishTouchReturn, 140);
+      // Expire touch intent after a quiet period. Detection and return never wait for this timer.
+      // timer-policy: debounce; reason=release the touch guard after momentum stops on webviews without scrollend; cleanup=scrollend, new input, viewport changes or pagehide; test=MemberWebsocket-dev/tests/browser/booking-group-guidance.spec.cjs
+      quietTimer = window.setTimeout(finishTouchIntent, 140);
     }
     const isEditable = el => el?.closest?.('input, select, textarea, [contenteditable]:not([contenteditable="false"])');
     const obstructed = el => {
@@ -87,12 +85,12 @@
         }).filter(item => item.bottom > visible.top+1 && item.top < visible.bottom)};
     }
     scroller.addEventListener('wheel', event => {
-      if (pending?.gesture.type === 'touch' || deferredTouchField) cancelIntent();
+      if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
       if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { invalidate(); return; }
       track(event, 'wheel', event.deltaY);
     }, {passive:true});
     scroller.addEventListener('touchstart', event => {
-      invalidate(); cancelDeferredTouch(); gesture = null;
+      invalidate(); releaseTouchIntent(); gesture = null;
       touch = isActive() && event.isTrusted && event.touches.length === 1 ? event.touches[0] : null;
     }, {passive:true});
     scroller.addEventListener('touchmove', event => {
@@ -101,16 +99,20 @@
       const dy = touch.clientY - next.clientY, dx = touch.clientX - next.clientX;
       touch = next;
       if (Math.abs(dy) > Math.abs(dx)) {
-        if(dy<0)cancelDeferredTouch();
+        if(dy<0)releaseTouchIntent();
         track(event, 'touch', dy);
       }
       else if (dx !== 0) cancelIntent();
     }, {passive:true});
-    scroller.addEventListener('touchend', () => { touch = null; queueTouchReturn(); }, {passive:true});
+    scroller.addEventListener('touchend', () => { touch = null; queueTouchExpiry(); }, {passive:true});
     scroller.addEventListener('touchcancel', () => { touch = null; cancelIntent(); }, {passive:true});
-    scroller.addEventListener('scrollend',finishTouchReturn,{passive:true});
+    scroller.addEventListener('scrollend',() => {
+      // An instant correction can emit its own scrollend while stale native
+      // momentum is still arriving. Keep this one gesture clamped until quiet.
+      if (heldTouchTop === null) finishTouchIntent();
+    },{passive:true});
     scroller.addEventListener('keydown', event => {
-      if (pending?.gesture.type === 'touch' || deferredTouchField) cancelIntent();
+      if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
       if (!event.repeat) gesture = null;
       if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowDown','PageDown','End',' '].includes(event.key))
         track(event, 'key', 1);
@@ -119,7 +121,14 @@
     scroller.addEventListener('scroll', () => {
       observedScrollTop = scroller.scrollTop;
       if (!isActive()) { cancelIntent(); return; }
-      queueTouchReturn();
+      if (heldTouchTop !== null) {
+        if (observedScrollTop > heldTouchTop + 1) {
+          scroller.scrollTo({top:heldTouchTop,behavior:'instant'});
+          queueTouchExpiry();
+        }
+        return;
+      }
+      queueTouchExpiry();
       if (!pending || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -140,15 +149,14 @@
         });
         if (!missed) return;
         sample.gesture.used = true;
-        if (sample.gesture.type==='touch') {
-          deferredTouchField=missed;
-          queueTouchReturn();
-        } else {
-          returnToField(missed);
+        const correctedTop = returnToField(missed);
+        if (sample.gesture.type === 'touch' && correctedTop !== null) {
+          heldTouchTop = correctedTop;
+          queueTouchExpiry();
         }
       });
     }, {passive:true});
-    const cancelIntent=()=>{invalidate();cancelDeferredTouch();};
+    const cancelIntent=()=>{invalidate();releaseTouchIntent();};
     for (const event of ['focusin','pointerdown','click','change','input']) scroller.addEventListener(event,cancelIntent,true);
     function cancelLayoutIntent() {
       if (isActive()) cancelIntent();
