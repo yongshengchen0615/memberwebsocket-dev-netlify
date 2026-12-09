@@ -417,8 +417,11 @@ function frontdeskSummaryLines(parsed: ParsedBookingMessage, memberEdit = false)
   // the source has no full start date (legacy notices with a time-only range).
   const start = frontdeskValue(parsed, '時段', '預約時間', '時間');
   const startDate = frontdeskDate(start);
-  const date = startDate !== '—' ? startDate
-    : frontdeskDate(frontdeskValue(parsed, '預約日期', '日期', '營業日'));
+  const explicitDate = frontdeskDate(frontdeskValue(parsed, '預約日期', '日期', '營業日'));
+  // A frozen member-edit range may include only its end date after midnight.
+  // Its explicit 日期 field is always the recorded start date.
+  const date = memberEdit && explicitDate !== '—' ? explicitDate
+    : startDate !== '—' ? startDate : explicitDate;
   const time = frontdeskStartTime(start);
   const shop = frontdeskValue(parsed, '商家');
   return [
@@ -835,7 +838,7 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   return {
     type: 'flex',
     altText: comparedAfter
-      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter).slice(0, 2),
+      ? truncate([displayTitle, ...frontdeskSummaryLines(comparedAfter, parsed.title==='修改預約').slice(0, 2),
         ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.gender
           ? ['性別：' + comparedAfter.participants[0].gender] : []),
         ...(job.channel === 'frontdesk' && comparedAfter.participants[0]?.technician === '現場安排女技師'

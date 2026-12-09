@@ -1155,3 +1155,25 @@ Deno.test('member edits preserve both audited sides for local and approved share
  const legacy=sharedFrontdeskOperationsNotice(job,{...shared,reviewMessage:'【修改預約】\n這筆改單未保留原預約資料，請到櫃檯查看。'});
  assert(legacy&&!legacy.memberBookingEditComparison,'legacy records cannot produce fabricated comparisons');
 });
+
+Deno.test('member edit comparison starts on the recorded date even when both sides end after midnight',()=>{
+ const booking_id='22222222-2222-4222-8222-222222222222',recipient='U'+'8'.repeat(32);
+ const message_text=[
+  '【修改預約】','【原預約】','日期：2099-01-02','時段：23:30–2099-01-03 00:30','預約人數：1 位',
+  '第一位預約','預約項目：原服務','預約技師：06',
+  '【修改後預約】','日期：2099-02-07','時段：23:15–2099-02-08 00:45','預約人數：1 位',
+  '第一位預約','預約項目：新服務','預約技師：10',
+ ].join('\n');
+ const job={id:'11111111-1111-4111-8111-111111111111',booking_id,recipient,attempt_count:1,
+   channel:'frontdesk',event_key:booking_id+':modified:42',message_text};
+ const shared=sharedFrontdeskOperationsNotice(job,{recipientId:recipient,business:'shop-a',
+   liffId:'2010999999-frontdesk',reviewMessage:message_text});
+ assert(shared,'shared review job is authorized in this fixture');
+ for(const routed of [{...job,memberBookingEditComparison:true},shared!]){
+  const card=buildBookingFlexMessage(routed);
+  const body=JSON.stringify(card.contents.body);
+  for(const start of ['2099-01-02','2099-02-07'])assert(body.includes('預約日期：'+start),'Card must show snapshot start date '+start);
+  for(const end of ['2099-01-03','2099-02-08'])assert(!body.includes('預約日期：'+end),'End date must not override the start date '+end);
+  assert(card.altText.includes('預約日期：2099-02-07'),'Push preview must show the new start date');
+ }
+});
