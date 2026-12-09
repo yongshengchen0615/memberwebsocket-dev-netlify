@@ -599,7 +599,7 @@
     if (!participantServices(index).length || !state.participantGenders[index]) return false;
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
-  function pendingOnsiteSelectionPrompt(index) {
+  function onsiteChoicePending(index) {
     const gender = state.participantGenders[index];
     const selectedServices = participantServices(index);
     const services = selectedServices.length ? selectedServices : state.services;
@@ -609,9 +609,8 @@
       (gender !== 'female' ? services.length > 0 :
         (selectedServices.length ? !selectedServices.some(requiresFemaleTechnician)
           : services.some(service => !requiresFemaleTechnician(service))));
-    if (!femaleEligible && !generalEligible) return '';
-    if (gender !== 'male' && gender !== 'female') return '請先選擇性別';
-    return selectedServices.length ? '' : '請先選擇預約項目';
+    return (femaleEligible || generalEligible) &&
+      ((gender !== 'male' && gender !== 'female') || !selectedServices.length);
   }
   const otherAssignments = index => new Set(state.participantTechnicians.filter((id,i) => id && i !== index));
   function hasSelectableTechnician(index) {
@@ -698,9 +697,13 @@
     if (hasOnsitePolicy()) {
       const placeholder=document.createElement('option');
       placeholder.value='';placeholder.disabled=!state.participantTechnicians[index] && !state.participantOnsite[index];
-      placeholder.textContent=currentDatedRoster()?.ids===null ? '正在確認當天技師名單' :
-        pendingOnsiteSelectionPrompt(index) ||
-        (canOnsite||hasSelectableTechnician(index)?'請選擇技師':needsPrimaryBeforeOnsite()?'請先選擇主要技師':'無法預約');
+      // Missing service or gender only affects the onsite option, not
+      // whether a currently eligible named technician can be picked.
+      if (currentDatedRoster()?.ids === null) placeholder.textContent = '正在確認當天技師名單';
+      else if (canOnsite || hasSelectableTechnician(index)) placeholder.textContent = '請選擇技師';
+      else if (needsPrimaryBeforeOnsite()) placeholder.textContent = '請先選擇主要技師';
+      else if (onsiteChoicePending(index)) placeholder.textContent = '現場安排選項待確認';
+      else placeholder.textContent = '無法預約';
       select.append(placeholder);
     }
     if (canOnsite) {
