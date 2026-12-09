@@ -1,5 +1,5 @@
 {
-  "generalBookingDisclosureReview": "2026-12-10：一般預約依畫面日期及開始時間排序；預設收合只顯示四欄，既有管理操作須展開，日曆與指定預約連結仍可直接定位。快照、取消審核、資料權限與寫入流程不變。",
+  "generalBookingDisclosureReview": "2026-12-10：一般預約依畫面日期及開始時間排序；預設收合只顯示四欄，既有管理操作須展開，日曆與指定預約連結仍可直接定位。櫃檯人員占位預約沒有客戶電話，不顯示虛設電話欄；快照、取消審核、資料權限與寫入流程不變。",
   "initialTechnicianLeaveCalendarReview": "2026-12-09：新增技師直接點月曆選休假，和編輯技師共用日期顯示，跨月增減與沒有休假仍只按一次儲存修改。保留既有名冊、營業時段、LINE 與預存權限。",
   "primaryTechnicianSelectorReview": "2026-12-09：一般與總管理端移除主要技師的獨立勾選，改由下拉選單與清楚提示決定。保留人數、獨立現場安排、舊有預約操作、權限與回歸旅程。只有至少一位選主要技師後，其他符合條件的人才可現場安排；合成 SQL、真實瀏覽器與正式測試站必須分別查驗。",
   "technicianReviewCardArchiveReview": "2026-12-09：已停用的技師在申請卡直接移除。驗證無分配封存、有分配沿用未完成預約與主要技師保護、一般及總管理原生入口、取消不寫入與失敗留在原卡。保留既有名冊移除與全部管理旅程；真實 LINE 驗收另外確認。",
@@ -131,7 +131,7 @@
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
     "admin/booking-panel.js": "f11745705f361c6d0b56e373d8b49656c20ec1b34f6b30ff1bf5b93cd6835841",
-    "admin/booking-panel-core.js": "102d5b75ceb75a47741745f6f01929291f9695541accca6008a0775c8f7d3cb7",
+    "admin/booking-panel-core.js": "09683822d5bca691911459216ed2a42ae58327f41c9863e89d824b63014875f5",
     "admin/booking-resources.js": "10a6c9163acaa409f68a30a762df2b317cf8e2d29dc3ce0326f91e2e35cfbc29",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "12f2eed8b775db6995960970f241ef4cdd6019940d8f35680e50501fef9381c7",

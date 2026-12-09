@@ -2532,13 +2532,16 @@
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
     const replacement = isFrontdeskReplacement(booking);
-    const phone = replacement ? '' : String(booking.contactPhone || '');
     const fields = [
       ['span', '日期', booking.bookingDate || '—'],
       ['span', '預約時間', String(booking.startTime || '—').slice(0, 5)],
       ['strong', '預約人', replacement ? '櫃檯人員預約' : bookingContactName(booking)],
-      ['span', '電話', (window.BookingContactPhone?.format(phone) ?? phone) || '—'],
     ];
+    // Frontdesk replacements reserve capacity but have no customer contact.
+    if (!replacement) {
+      const phone = String(booking.contactPhone || '');
+      fields.push(['span', '電話', (window.BookingContactPhone?.format(phone) ?? phone) || '—']);
+    }
     for (const [tag, label, value] of fields) {
       const field = document.createElement(tag);
       field.textContent = `${label}：${value}`;
