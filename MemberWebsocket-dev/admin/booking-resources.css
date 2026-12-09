@@ -722,3 +722,22 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
   #bookingAdminTechnicianModal .booking-admin-technician-section,
   #bookingAdminTechnicianModal .booking-admin-technician-services { padding-inline: 12px; }
 }
+
+.booking-admin-technician-line-name {
+  margin-block-start: 6px;
+  color: var(--theme-text-muted, #68776d);
+  overflow-wrap: anywhere;
+}
+.booking-admin-technician-assignment:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.booking-admin-technician-assignment select { width: 100%; min-width: 0; }
+.booking-admin-technician-assignment #bookingAdminTechnicianReplacement:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.booking-admin-technician-assignment #bookingAdminTechnicianReplacement[hidden] { display: none; }

@@ -123,7 +123,7 @@
       for(const control of content.querySelectorAll('input,select,button'))control.disabled=value;
     }
     function clear({revoke=false}={}) {
-      if(revoke&&mode==='review')root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,applicants:[]}}));
+      if(revoke&&mode==='review')root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,applicants:[],unavailable:true}}));
       for(const secret of content.querySelectorAll('input[type="password"]'))secret.value='';
       if(revoke){reviewDrafts.clear();reviewAttempts.clear();}
       content.replaceChildren();version=null;loaded=false;dirty=mode==='review'&&reviewDrafts.size>0;
@@ -195,8 +195,10 @@
       content.append(el('p','在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。'));
       const services=Array.isArray(reply.reviewServices) ? reply.reviewServices.filter(row=>typeof row?.id==='string'&&typeof row.name==='string') : [];
       root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
-        applicants:reply.applications.filter(a=>typeof a.id==='string'&&(a.status==='approved'||a.technicianId))
-          .map(({id,displayName,status,technicianId})=>({id,displayName,status,technicianId:technicianId||null}))}}));
+        applicants:(Array.isArray(reply.rosterLineAccounts) ? reply.rosterLineAccounts :
+          reply.applications.filter(a=>a?.technicianId))
+          .filter(a=>typeof a?.id==='string')
+          .map(({id,displayName,technicianId,assignable})=>({id,displayName,technicianId:technicianId||null,assignable:assignable===true}))}}));
       const editable=new Set(reply.applications.filter(row=>row&&!row.technicianId&&
         ['pending','approved','suspended'].includes(row.status)).map(row=>row.id));
       for(const id of reviewDrafts.keys())if(!editable.has(id))reviewDrafts.delete(id);

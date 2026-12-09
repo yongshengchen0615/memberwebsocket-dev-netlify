@@ -3433,6 +3433,8 @@ test('native booking settings retain the real settings transactions without read
   const draftRosterEditor=page.locator('#bookingAdminTechnicianModal');
   await expect(draftRosterEditor).toBeVisible();
   await expect(draftRosterEditor).not.toHaveAttribute('inert','');
+  await expect(draftRosterEditor.locator('#bookingAdminTechnicianLineName')).toBeHidden();
+  await expect(draftRosterEditor.getByLabel('分配已核准的 LINE 帳號')).toBeHidden();
   await draftRosterEditor.getByLabel('技師名稱').fill('預存班表技師名稱');
   await draftRosterEditor.getByLabel('技師性別').selectOption('female');
   await draftRosterEditor.locator('input[value="'+oldService.serviceId+'"]').check();
@@ -4026,9 +4028,13 @@ test('native technician review lists the current shop and approved route without
     tech.indexOf('create table platform_private.technician_schedules')));
   const original=tech.indexOf('create function public.platform_technician_admin(');
   await h.db.exec(tech.slice(original,tech.indexOf('$fn$;',original)+5));
+  const standard=read('20261204201000_merchant_technician_feature_grant.sql');
+  const active=standard.indexOf('create or replace function public.platform_technician_admin(');
+  await h.db.exec(standard.slice(active,standard.indexOf('$fn$;',active)+5));
   for(const file of ['20261205164030_root_merchant_technician_line.sql','20261205164210_root_native_workbench_authority.sql',
     '20261205164220_root_native_workbench_handoff.sql','20261205164310_root_native_technician_line.sql',
-    '20261205164320_root_native_technician_review_read.sql']){
+    '20261205164320_root_native_technician_review_read.sql','20261205164535_admin_technician_line_assignment.sql',
+    '20261205164536_root_native_technician_line_assignment.sql']){
     await h.db.exec(read(file));
   }
   const first=await h.approve('U'+'2'.repeat(32),'test-native-tech-review');
@@ -4044,11 +4050,17 @@ test('native technician review lists the current shop and approved route without
       values('可核准項目',60,900,true,true,'fixture','測試技師項目'),('不可選舊項目',60,900,true,false,'fixture','測試技師項目');`);
   const applicant='U'+'5'.repeat(32),bot='U'+'6'.repeat(32);
   await h.db.query(`insert into platform_private.technician_routes(tenant_id,messaging_channel_id,envelope,bot_user_id,config)
-    values($1,'2010123456','{}',$2,'{"enabled":true,"revision":5,"loginChannelId":"2010787602"}')`,[first.id,bot]);
+    values($1,'2010123456','{}',$2,'{"enabled":true,"revision":5,"loginChannelId":"2010787602","messagingChannelId":"2010123456","identityRevision":5}')`,[first.id,bot]);
   await h.db.query(`insert into platform_private.technician_applications(tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision)
     values($1,'2010787602',$3,'同店申請人','2010123456',5),
           ($2,'2010787602',$3,'外店申請人','2010123456',5),
           ($1,'2010791619',$3,'舊登入來源','2010123456',2)`,[first.id,second.id,applicant]);
+  const [ready,stale,foreign]=(await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision,status)
+    values($1,'2010787602',$3,'可分配測試帳號','2010123456',5,'approved'),
+          ($1,'2010787602',$4,'過期證明帳號','2010123456',4,'approved'),
+          ($2,'2010787602',$5,'外店核准帳號','2010123456',5,'approved')
+    returning id`,[first.id,second.id,'U'+'7'.repeat(32),'U'+'8'.repeat(32),'U'+'9'.repeat(32)])).rows;
   const business=first.slug,surface='admin';
   const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
   expect(opened.status).toBe(200);
@@ -4059,7 +4071,10 @@ test('native technician review lists the current shop and approved route without
   expect(result.status,JSON.stringify(result.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);
   const plan=result.body.data;
   expect(plan.version).toBe(5);
-  expect(plan.applications).toEqual([expect.objectContaining({displayName:'同店申請人',status:'pending',version:1})]);
+  expect(plan.applications).toEqual(expect.arrayContaining([expect.objectContaining({displayName:'同店申請人',status:'pending',version:1})]));
+  expect(plan.rosterLineAccounts).toEqual([{id:ready.id,displayName:'可分配測試帳號',technicianId:null,assignable:true}]);
+  expect(plan.rosterLineAccounts.map(row=>row.id)).not.toContain(stale.id);
+  expect(plan.rosterLineAccounts.map(row=>row.id)).not.toContain(foreign.id);
   expect(plan.technicians).toEqual([expect.objectContaining({name:'原名冊技師'})]);
   expect(plan.reviewServices).toEqual([expect.objectContaining({name:'可核准項目'})]);
   const json=JSON.stringify(result);

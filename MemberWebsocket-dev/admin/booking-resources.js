@@ -16,6 +16,7 @@
     initialized: false,
     applicants: [],
     applicantsScope: '',
+    assignmentAttempt: null,
     refreshAfterProvision: false,
     lifecycleAttempt: null,
     lifecycleBusy: false,
@@ -94,8 +95,8 @@
     document.addEventListener('technician-applications-updated', ({ detail }) => {
       const business = String(window.BusinessContext?.slug || state.config?.business || '');
       if (!bookingGranted() || !business || detail?.business !== business || !Array.isArray(detail.applicants)) return;
-      state.applicantsScope = business;
-      state.applicants = detail.applicants.filter(applicant => typeof applicant?.id === 'string' && applicant.id && typeof applicant.displayName === 'string');
+      state.applicantsScope = detail.unavailable === true ? '' : business;
+      state.applicants = detail.applicants.filter(applicant => typeof applicant?.id === 'string' && applicant.id);
       renderLinkedTechnician();
     });
     window.addEventListener('booking-admin:technician-provisioned',({detail})=>{
@@ -226,7 +227,7 @@
       modal.innerHTML = `
         <div class="booking-admin-modal-card booking-admin-technician-modal-card">
           <div class="booking-admin-modal-heading">
-            <div class="booking-admin-technician-heading-copy"><p class="kicker">Technician editor</p><h2 id="${ids.technicianTitle}">新增技師</h2><p>設定基本資料、可服務項目與公開狀態。</p></div>
+            <div class="booking-admin-technician-heading-copy"><p class="kicker">Technician editor</p><h2 id="${ids.technicianTitle}">新增技師</h2><p>設定基本資料、可服務項目與公開狀態。</p><div id="bookingAdminTechnicianLineName" class="booking-admin-technician-line-name" role="status" hidden></div></div>
             <button id="${ids.technicianModalClose}" class="booking-admin-modal-close" type="button" aria-label="關閉">×</button>
           </div>
 
@@ -249,6 +250,17 @@
                 </label>
               </div>
               <div id="bookingAdminTechnicianUnlink" hidden></div>
+              <div id="bookingAdminTechnicianAssignment" class="booking-admin-technician-assignment" hidden>
+                <label for="bookingAdminTechnicianApplicant">分配已核准的 LINE 帳號</label>
+                <select id="bookingAdminTechnicianApplicant" aria-describedby="bookingAdminTechnicianAssignmentHint">
+                  <option value="">不變更 LINE 分配</option>
+                </select>
+                <small id="bookingAdminTechnicianAssignmentHint"></small>
+                <label id="bookingAdminTechnicianReplacement" hidden>
+                  <input type="checkbox" id="bookingAdminTechnicianConfirmReplacement">
+                  <span>我確認要更換 LINE 帳號，並移除原上班時間與休假。</span>
+                </label>
+              </div>
               <label class="booking-admin-technician-gender-field">技師性別
                 <select id="${ids.technicianGender}" required>
                   <option value="" disabled>請選擇性別</option>
@@ -307,6 +319,10 @@
       updateTechnicianServiceCount();
     });
     document.getElementById(ids.technicianNew)?.addEventListener('click', event => openNewTechnicianModal(event.currentTarget));
+    document.getElementById('bookingAdminTechnicianApplicant')?.addEventListener('change', () => {
+      document.getElementById('bookingAdminTechnicianConfirmReplacement').checked = false;
+      renderLinkedTechnician();
+    });
     document.getElementById(ids.technicianModalClose)?.addEventListener('click', () => closeTechnicianModal());
     document.getElementById(ids.technicianModalCancel)?.addEventListener('click', () => closeTechnicianModal());
     document.getElementById(ids.technicianActiveTab)?.addEventListener('click', () => setTechnicianTab('active'));
@@ -636,9 +652,20 @@
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
+    const draftRoster=state.draftRosterContext;
+    const selected = draftRoster ? '' : document.getElementById('bookingAdminTechnicianApplicant')?.value;
+    const session = lifecycleManager();
+    if (selected) {
+      if (!technicianId || !expectedUpdatedAt || !session?.request || session.business !== state.applicantsScope ||
+          !state.applicants.some(a => a.id === selected && a.assignable === true && !a.technicianId)) {
+        return showTechnicianModalMessage('這個 LINE 帳號已無法分配，請重新載入技師資料。', 'error');
+      }
+      if (state.applicants.some(a => a.technicianId === technicianId) &&
+          !document.getElementById('bookingAdminTechnicianConfirmReplacement').checked)
+        return showTechnicianModalMessage('請先確認更換 LINE 帳號會移除原上班時間與休假。', 'error');
+    }
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
-    const draftRoster=state.draftRosterContext;
     const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():bookingGranted()) &&
       scopeGeneration === window.BusinessContext?.generation &&
       business === String(window.BusinessContext?.slug || state.config?.business || '');
@@ -651,18 +678,34 @@
       editingField.matches('input:not([type="checkbox"]),textarea'))editingField.blur();
     try {
       const fields = { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
-      const payload={technicianId,expectedUpdatedAt,...fields};
-      const result=draftRoster?
-        await window.NativeAdminWorkbench.request('admin.booking.resources.technician.save',payload):
-        await request('admin.booking.resources.technician.save',payload,true);
+      const payload = { technicianId, expectedUpdatedAt, ...fields };
+      let result;
+      if (draftRoster) {
+        result = await window.NativeAdminWorkbench.request('admin.booking.resources.technician.save',payload);
+      } else if (selected) {
+        payload.applicantId = selected;
+        const signature = JSON.stringify([business, payload]);
+        if (state.assignmentAttempt?.signature !== signature)
+          state.assignmentAttempt = { signature, requestId: crypto.randomUUID() };
+        result = await session.request('platform.technician.roster.update', { ...payload, requestId: state.assignmentAttempt.requestId });
+      } else {
+        result = await request('admin.booking.resources.technician.save', payload, true);
+      }
       if (!stillCurrent()) return;
       const saved = result.technician;
       if (!saved?.technicianId) throw clientError('API_RESPONSE_ERROR', '無法確認技師儲存結果。');
-      if(draftRoster){
+      if (draftRoster) {
         if(saved.pendingActivation!==true)throw clientError('API_RESPONSE_ERROR','無法確認預存技師設定。');
         closeTechnicianModal(true);
         draftRoster.saved(saved);
         return;
+      }
+      if (selected) {
+        state.assignmentAttempt = null;
+        state.applicants = state.applicants.map(a => a.id === selected ? { ...a, technicianId, assignable: false }
+          : a.technicianId === technicianId ? { ...a, technicianId: null } : a);
+        window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
+        window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
       }
       state.data = state.data || { settings: {}, technicians: [] };
       const rows = Array.isArray(state.data.technicians) ? state.data.technicians : [];
@@ -684,12 +727,14 @@
       const needsPrimary = state.data.settings?.requirePrimaryTechnician !== false && !state.data.settings?.primaryTechnicianId && rows.some((item) => item.isActive);
       const scheduleHint = !technicianId && saved.isActive && merchantBooking() && window.TechnicianPortalAdmin?.managerRequest
         ? '請到該技師的「修改」→「上班時段與休假」儲存班表。不用綁 LINE，即可開放會員預約。' : '';
-      const savedMessage = needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : '技師設定已儲存。';
+      const savedMessage = needsPrimary ? '技師已儲存。請在「主要技師」選擇一位並儲存預約設定。' : selected ? '技師設定與 LINE 分配已儲存。' : '技師設定已儲存。';
       showMessage(savedMessage + scheduleHint, needsPrimary ? 'error' : 'success');
     } catch (error) {
       if (!stillCurrent()) return;
-      showTechnicianModalMessage(error?.code === 'CONFLICT' ? '技師資料已被其他管理者更新，請重新開啟技師資料。' : error?.message || '技師設定儲存失敗。', 'error');
-      if (error?.code === 'CONFLICT') {
+      showTechnicianModalMessage(['CONFLICT','PLATFORM_CONFLICT'].includes(error?.code) ? '技師資料已被其他管理者更新，請重新開啟技師資料。' : error?.message || '技師設定儲存失敗。', 'error');
+      if (selected && ['PLATFORM_CONFLICT','TECHNICIAN_ALREADY_LINKED','TECHNICIAN_NOT_FOUND','TECHNICIAN_UNAVAILABLE'].includes(error?.code))
+        window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));
+      if (['CONFLICT','PLATFORM_CONFLICT'].includes(error?.code)) {
         if(draftRoster)await draftRoster.reload();else await refresh(false);
       }
     } finally {
@@ -1030,8 +1075,37 @@
   function renderLinkedTechnician() {
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const technicianId = document.getElementById(ids.technicianId)?.value || '';
-    const current = business && business===state.applicantsScope && technicianId &&
-      state.applicants.find(row=>row.technicianId===technicianId);
+    const known = Boolean(!state.draftRosterContext && business && business === state.applicantsScope);
+    const current = known && technicianId && state.applicants.find(row => row.technicianId === technicianId);
+    const caption = document.getElementById('bookingAdminTechnicianLineName');
+    caption.hidden = Boolean(state.draftRosterContext || !business || !technicianId);
+    caption.textContent = caption.hidden ? '' : !known ? '尚未取得 LINE 分配資料' :
+      current ? 'LINE：' + lineDisplayName(current) : '尚未綁定 LINE';
+
+    const assignment = document.getElementById('bookingAdminTechnicianAssignment');
+    const select = document.getElementById('bookingAdminTechnicianApplicant');
+    const confirmation = document.getElementById('bookingAdminTechnicianConfirmReplacement');
+    const hint = document.getElementById('bookingAdminTechnicianAssignmentHint');
+    const candidates = known && technicianId ? state.applicants.filter(row => row.assignable === true && !row.technicianId) : [];
+    const assignable = Boolean(known && technicianId && lifecycleManager()?.request && candidates.length);
+    const key = JSON.stringify([business, technicianId, current?.id || '', candidates.map(row => [row.id, lineDisplayName(row)])]);
+    if (key !== select.dataset.rosterKey) {
+      const selected = select.value;
+      const identity = JSON.stringify([business, technicianId, current?.id || '']);
+      const hadSameIdentity = identity === select.dataset.rosterIdentity;
+      select.dataset.rosterKey = key;
+      select.dataset.rosterIdentity = identity;
+      select.replaceChildren(new Option('不變更 LINE 分配', ''),
+        ...candidates.map(row => new Option(lineDisplayName(row), row.id)));
+      select.value = hadSameIdentity && candidates.some(row => row.id === selected) ? selected : '';
+      if (!select.value) confirmation.checked = false;
+    }
+    assignment.hidden = !assignable;
+    select.disabled = !assignable;
+    document.getElementById('bookingAdminTechnicianReplacement').hidden = !current || !select.value;
+    hint.textContent = current ? '可更換為尚未分配的已核准帳號；有尚未結束的預約時不能更換。'
+      : '只列出此商家尚未分配、已核准且可使用目前 LINE 入口的帳號。';
+
     const unlink = document.getElementById('bookingAdminTechnicianUnlink');
     if (!unlink) return;
     const row = state.data?.technicians?.find(row => row.technicianId === technicianId);
@@ -1041,6 +1115,11 @@
       unlink.replaceChildren(...(controlKey ? [rosterLifecycleControl('unlink',row,current.id)] : []));
     }
     unlink.hidden = !controlKey;
+  }
+
+  function lineDisplayName(account) {
+    const name = typeof account?.displayName === 'string' ? account.displayName.trim() : '';
+    return name && !/^U[0-9a-f]{32}$/i.test(name) ? name : '未提供 LINE 名稱';
   }
 
   function updateTechnicianServiceCatalog(services) {
@@ -1498,6 +1577,7 @@
     state.data = null;
     state.applicants = [];
     state.applicantsScope = '';
+    state.assignmentAttempt = null;
     state.refreshAfterProvision = false;
     state.serviceCatalogRevision += 1;
     state.serviceCatalog = [];
@@ -1514,7 +1594,7 @@
   });
 
   function closeTechnicianModal(force = false) {
-    if (!force && state.savingTechnician) return;
+    if (!force && (state.savingTechnician || state.lifecycleBusy)) return;
     const modal = document.getElementById(ids.technicianModal);
     const restoreFocus = !force && modal?.contains(document.activeElement);
     const opener = state.technicianOpener;
