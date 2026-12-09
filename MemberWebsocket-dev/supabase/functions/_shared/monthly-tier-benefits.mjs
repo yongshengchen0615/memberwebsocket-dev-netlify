@@ -97,7 +97,8 @@ export function buildMonthlyTierOverview({
       styleKey: VALID_CARD_STYLES.has(style) ? style : 'forest',
       // Presentation is per merchant/tier. Never change booking or reward enforcement.
       privileges: setting?.show_monthly_privileges === false ? null : {
-        usableTicketsPerBooking: privilegeNumber(setting?.usable_tickets_per_booking, 50),
+        pointTicketsPerUse: privilegeNumber(setting?.point_tickets_per_use, 50),
+        eventTicketsPerDay: privilegeNumber(setting?.event_tickets_per_day, 50),
         maxOnlineBookingDays: privilegeNumber(setting?.max_online_booking_days, 365),
         minOnlineBookingDays: setting?.min_online_booking_days == null ? null : privilegeNumber(setting.min_online_booking_days, 365),
         activityBonusPercent: privilegeNumber(setting?.activity_bonus_percent, 100),

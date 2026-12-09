@@ -50,7 +50,7 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     const result = await ctx.result;
     assert.equal(result.today, '2026-12-03');
     assert.equal(result.settings.maxAdvanceDays, 7);
-    assert.equal(result.settings.usableTicketsPerBooking, 2);
+    assert.equal(Object.hasOwn(result.settings,'usableTicketsPerBooking'),false);
     assert.equal(result.bookingRestriction.restricted, true);
     assert.equal(result.bookings[0].adminNote, '');
     assert.equal(result.services[0].id, 'service');

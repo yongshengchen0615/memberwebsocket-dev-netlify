@@ -657,7 +657,8 @@
   }
   const rootTierFields=[
     ['requiredServiceMinutes','升級所需服務分鐘',10000000],
-    ['usableTicketsPerBooking','每次預約可用票券數',50],
+    ['pointTicketsPerUse','集點卡單次最多使用票券數',50],
+    ['eventTicketsPerDay','每日最多使用活動票券數',50],
     ['minOnlineBookingDays','至少提前預約天數（留空則沿用）',365],
     ['maxOnlineBookingDays','最多提前預約天數',365],
     ['activityBonusPercent','會員活動加成百分比',100],['activityBonusPoints','會員活動額外點數',50],

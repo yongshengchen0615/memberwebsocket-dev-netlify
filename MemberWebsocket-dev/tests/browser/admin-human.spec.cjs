@@ -135,13 +135,14 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
     await expect(card).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Minutes')).toHaveCount(1);
     await expect(card.locator('#tier'+suffix+'Style')).toHaveCount(1);
-    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(6);
+    await expect(card.locator('[data-tier-key="'+tierKey+'"][data-tier-perk]')).toHaveCount(7);
   }
   await fill(p,'tierSilverMinutes','120');
   await select(p,'tierSilverStyle','ocean');
   await expect(p.locator('[data-tier-style-preview="silver"]')).toHaveAttribute('data-style','ocean');
   const privileged = {
-    usableTicketsPerBooking:'4',
+    pointTicketsPerUse:'4',
+    eventTicketsPerDay:'3',
     maxOnlineBookingDays:'75',
     minOnlineBookingDays:'2',
     activityBonusPercent:'25',
@@ -163,6 +164,8 @@ test('MEMBER_TIERS — edit threshold, style and tier privileges, save and reloa
   await p.reload();await click(p,'memberTierSettingsTab');
   await expect(p.locator('#tierSilverMinutes')).toHaveValue('120');
   await expect(p.locator('#tierSilverStyle')).toHaveValue('ocean');
+  await expect(p.locator('[data-tier-key="silver"][data-tier-perk="pointTicketsPerUse"]')).toHaveValue('4');
+  await expect(p.locator('[data-tier-key="silver"][data-tier-perk="eventTicketsPerDay"]')).toHaveValue('3');
   await expect(p.locator('[data-tier-key="silver"][data-tier-perk="showMonthlyPrivileges"]')).not.toBeChecked();
   await expect(p.locator('[data-tier-key="gold"][data-tier-perk="showMonthlyPrivileges"]')).toBeChecked();
   for(const [key,value] of Object.entries(privileged))

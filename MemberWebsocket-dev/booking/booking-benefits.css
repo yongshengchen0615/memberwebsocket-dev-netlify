@@ -216,3 +216,5 @@ html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-ca
 html[data-theme] #bookingBenefitModal .booking-benefit-compact.ui-ticket[data-card-style] :is(.booking-benefit-name, .booking-benefit-description) {
   color: inherit;
 }
+
+.booking-benefit-limit-hint { margin: 0; font-size: .85rem; line-height: 1.5; color: var(--theme-text); overflow-wrap: anywhere; }

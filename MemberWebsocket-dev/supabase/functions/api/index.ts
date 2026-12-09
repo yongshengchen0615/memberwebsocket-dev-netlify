@@ -575,7 +575,8 @@ function tierSettingsClient(rows: any[]): any[] {
     label: row.tier_label,
     requiredServiceMinutes: Number(row.required_service_minutes || 0),
     styleKey: row.style_key || "forest",
-    usableTicketsPerBooking: Number(row.usable_tickets_per_booking || 0),
+    pointTicketsPerUse: Number(row.point_tickets_per_use || 0),
+    eventTicketsPerDay: Number(row.event_tickets_per_day || 0),
     maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
     minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
@@ -2552,12 +2553,21 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     const member = await requireJoinedMember(supabase, identity);
     const profile = await profileFor(supabase, member);
     let currentBookingId = asText(body.bookingId, 60);
+    let bookingDate = '';
+    if (body.bookingDate != null && body.bookingDate !== '') {
+      const candidate = typeof body.bookingDate === 'string' ? body.bookingDate : '';
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? new Date(candidate + 'T00:00:00Z') : null;
+      if (!parsed || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== candidate) {
+        throw new ApiError(400, "INVALID_BOOKING_DATE", "請選擇正確的預約日期。");
+      }
+      bookingDate = candidate;
+    }
     if (currentBookingId) {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(currentBookingId)) {
         throw new ApiError(400, "INVALID_BOOKING_ID", "預約識別格式不正確。");
       }
       const booking = await supabase.from("bookings")
-        .select("id,status")
+        .select("id,status,booking_date")
         .eq("id", currentBookingId)
         .eq("member_id", member.id)
         .maybeSingle();
@@ -2567,6 +2577,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
         throw new ApiError(409, "BOOKING_NOT_EDITABLE", "這筆預約目前無法修改票券。");
       }
       currentBookingId = String(booking.data.id);
+      bookingDate ||= String(booking.data.booking_date || "");
     }
     return await loadBookingBenefits(
       supabase,
@@ -2574,6 +2585,7 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
       String(profile.tierKey || "general"),
       taipeiDate(),
       currentBookingId,
+      bookingDate,
     );
   }
 

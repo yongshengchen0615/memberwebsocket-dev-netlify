@@ -14,12 +14,13 @@ const sql = read('supabase/migrations/20261129102000_tier_privileges.sql');
 
 test('AC-001: every membership tier has all four independently editable privileges', () => {
   for (const tier of ['general','silver','gold','platinum']) {
-    for (const perk of ['usableTicketsPerBooking','maxOnlineBookingDays','activityBonusPercent','activityBonusPoints']) {
+    for (const perk of ['pointTicketsPerUse','eventTicketsPerDay','maxOnlineBookingDays','activityBonusPercent','activityBonusPoints']) {
       assert.match(html, new RegExp('data-tier-key="'+tier+'" data-tier-perk="'+perk+'"'));
     }
   }
   assert.match(ui, /collectTierSettings\(\)/);
-  assert.match(ui, /usableTicketsPerBooking: perk\('usableTicketsPerBooking'\)/);
+  assert.match(ui, /pointTicketsPerUse: perk\('pointTicketsPerUse'\)/);
+  assert.match(ui, /eventTicketsPerDay: perk\('eventTicketsPerDay'\)/);
   assert.match(ui, /maxOnlineBookingDays: perk\('maxOnlineBookingDays'\)/);
   assert.match(ui, /activityBonusPercent: perk\('activityBonusPercent'\)/);
   assert.match(ui, /activityBonusPoints: perk\('activityBonusPoints'\)/);
@@ -44,8 +45,8 @@ test('AC-003: booking horizon is server-side and cannot be overridden in the req
 });
 
 test('AC-004: number of tickets is checked for member reservations and merchant caps remain', () => {
-  assert.match(booking, /eventCount \+ pointCount > tierTicketLimit/);
-  assert.match(booking, /TIER_TICKET_SELECTION_LIMIT_EXCEEDED/);
+  assert.doesNotMatch(booking, /eventCount \+ pointCount|tierTicketLimit/);
+  assert.match(booking, /EVENT_TICKET_DAILY_LIMIT_REACHED/);
   assert.match(booking, /eventCount > maxTicketsPerDay/);
   assert.match(booking, /pointCount > maxPointTicketsPerRedemption/);
 });
@@ -71,12 +72,12 @@ test('AC-006: the minute calculation is an integer and does not lengthen a booki
   assert.doesNotMatch(sql, /UPDATE %1\$I\.bookings\s+SET (start_at|end_at|total_duration_minutes)/);
 });
 
-test('AC-004: ticket picker obtains the signed-in tier cap from backend and blocks aggregate selection', () => {
-  assert.match(benefitCatalog, /membership_tier_settings/);
-  assert.match(benefitCatalog, /tierTicketLimit/);
-  assert.match(picker, /selectedEventCount\(\) \+ selectedPointCount\(\) >= tierTicketLimit/);
-  assert.match(picker, /!isSelected && hasLimit\(tierTicketLimit\)/, 'tier cap excludes unselected offers');
-  assert.match(picker, /nextTierLimit !== tierTicketLimit/);
+test('AC-004: ticket picker reads distinct category caps and the authoritative remaining daily count', () => {
+  assert.match(benefitCatalog, /select\('point_tickets_per_use,event_tickets_per_day'\)/);
+  assert.match(benefitCatalog, /booking_event_ticket_daily_usage/);
+  assert.match(picker, /eventLimit !== null && selectedEventCount\(\) >= eventLimit/);
+  assert.match(picker, /selectedPointCount\(\) >= pointTicketMaxPerRedemption/);
+  assert.match(picker, /nextEventRemaining !== eventTicketRemaining/);
 });
 
 test('AC-009: tier date ceiling must not contradict merchant minimum in either update direction', () => {

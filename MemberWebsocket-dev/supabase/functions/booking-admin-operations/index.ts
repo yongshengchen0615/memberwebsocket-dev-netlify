@@ -331,7 +331,7 @@ async function updateParticipantTechnicians(supabase: SupabaseClient, identity: 
 
 async function editableBenefitContext(supabase: SupabaseClient, bookingId: string): Promise<{ booking: Json; member: any; catalog: any }> {
   const guard = await supabase.from("bookings")
-    .select("id,member_id,status,cancellation_requested_at,cancellation_reviewed_at")
+    .select("id,member_id,status,booking_date,cancellation_requested_at,cancellation_reviewed_at")
     .eq("id", bookingId).maybeSingle();
   if (guard.error) throw mapDatabaseError(guard.error);
   if (!guard.data) throw new ApiError(404, "BOOKING_NOT_FOUND", "找不到這筆預約。");
@@ -356,6 +356,7 @@ async function editableBenefitContext(supabase: SupabaseClient, bookingId: strin
     String(tierResult.data || "general"),
     taipeiDateText(),
     bookingId,
+    String(guard.data.booking_date || ''),
   );
   const items = (Array.isArray(catalog?.items) ? catalog.items : [])
     .filter((item: any) => ["points","event"].includes(String(item?.kind || "")))
@@ -373,6 +374,7 @@ async function editableBenefitContext(supabase: SupabaseClient, bookingId: strin
     catalog: {
       asOf: catalog?.asOf || new Date().toISOString(),
       eventTicketMaxPerDay: selectionLimit(catalog?.eventTicketMaxPerDay),
+      eventTicketRemaining: catalog?.eventTicketRemaining ?? null,
       pointTicketMaxPerRedemption: selectionLimit(catalog?.pointTicketMaxPerRedemption),
       items,
     },
@@ -421,6 +423,10 @@ async function updateBenefits(supabase: SupabaseClient, identity: Identity, body
   const pointCount = requested.filter((item) => item.kind === "points").length;
   const eventLimit = selectionLimit(context.catalog?.eventTicketMaxPerDay);
   const pointLimit = selectionLimit(context.catalog?.pointTicketMaxPerRedemption);
+  const dayRemaining = context.catalog?.eventTicketRemaining;
+  if (Number.isInteger(dayRemaining) && eventCount > dayRemaining) {
+    throw new ApiError(409,"EVENT_TICKET_DAILY_LIMIT_REACHED","此預約日期的活動票券張數已達上限，請減少勾選。");
+  }
   if (eventLimit > 0 && eventCount > eventLimit) {
     throw new ApiError(409, "EVENT_TICKET_SELECTION_LIMIT_EXCEEDED", `活動票券每筆預約最多可選 ${eventLimit} 張。`);
   }

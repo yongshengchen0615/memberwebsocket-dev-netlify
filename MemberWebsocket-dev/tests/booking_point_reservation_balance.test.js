@@ -47,7 +47,7 @@ test('booking benefits calculate spendable points after other booking reservatio
   assert.match(shared, /reservedForOtherBooking/);
   assert.match(api, /eq\("member_id", member\.id\)/);
   assert.match(api, /currentBookingId/);
-  assert.match(common, /bookingBenefits\(config, idToken, bookingId = ''\)/);
+  assert.match(common, /bookingBenefits\(config, idToken, bookingId = '', bookingDate = ''\)/);
   assert.match(benefits, /currentBookingId/);
   assert.match(benefits, /setBookingContext/);
   assert.match(app, /setBookingContext\?\.\(booking\.bookingId\)/);

@@ -11,9 +11,11 @@
   let inventoryReady = false;
   let inventoryRequested = false;
   let eventTicketMaxPerDay = 1;
+  let eventTicketRemaining = null;
+  let categoryLimitsReady = false;
   let pointTicketMaxPerRedemption = 1;
-  let tierTicketLimit = 0;
   let currentBookingId = '';
+  let currentBookingDate = '';
   let currentServiceIds = new Set();
   let currentServiceAmounts = new Map();
   let currentPartySize = 1;
@@ -69,6 +71,24 @@
 
   function selectedPointCount() {
     return selectedCount('points');
+  }
+
+  function eventSelectionLimit() {
+    if (eventTicketRemaining == null) return eventTicketMaxPerDay > 0 ? eventTicketMaxPerDay : null;
+    return eventTicketMaxPerDay > 0 ? Math.min(eventTicketRemaining, eventTicketMaxPerDay) : eventTicketRemaining;
+  }
+
+  function updateCategoryLimitHint() {
+    const hint = el('bookingBenefitLimits');
+    if (!hint) return;
+    const parts = [];
+    if (categoryLimitsReady && allowed({kind:'points'}) && pointTicketMaxPerRedemption > 0)
+      parts.push(`集點卡單次最多 ${pointTicketMaxPerRedemption} 張`);
+    if (categoryLimitsReady && allowed({kind:'event'}) && eventTicketMaxPerDay > 0)
+      parts.push(`活動票卷每日最多 ${eventTicketMaxPerDay} 張，當日還可選 ${Math.max(0, (eventSelectionLimit() ?? 0) - selectedEventCount())} 張活動票卷`);
+    hint.hidden = !parts.length;
+    const copy = parts.join('；');
+    if (hint.textContent !== copy) hint.textContent = copy;
   }
 
   function normalizeLimit(value) {
@@ -193,7 +213,7 @@
     list?.setAttribute('aria-busy', 'true');
   }
 
-  function reconcileSelectedItems(items) {
+  function reconcileSelectedItems(items, eventLimit = null) {
     const byKey = new Map();
     for (const item of Array.isArray(items) ? items : []) {
       const kind = String(item?.kind || '');
@@ -202,6 +222,7 @@
     }
 
     const pointSpendByCard = new Map();
+    let selectedEvents = 0;
     let changed = false;
     for (const [key, selection] of [...selected.entries()]) {
       const item = byKey.get(key);
@@ -210,6 +231,15 @@
           || (item.reservedForBooking && !item.reservedForCurrentBooking)))) {
         selected.delete(key);
         changed = true;
+        continue;
+      }
+      if (selection.kind === 'event') {
+        if (eventLimit !== null && selectedEvents >= eventLimit) {
+          selected.delete(key);
+          changed = true;
+        } else {
+          selectedEvents += 1;
+        }
         continue;
       }
       if (selection.kind !== 'points') continue;
@@ -248,21 +278,16 @@
       return;
     }
 
-    if (hasLimit(tierTicketLimit) && selectedEventCount() + selectedPointCount() >= tierTicketLimit) {
+    const eventLimit = eventSelectionLimit();
+    if (item.kind === 'event' && eventLimit !== null && selectedEventCount() >= eventLimit) {
       input.checked = false;
-      state('ready', `您的會員階級每筆預約最多可使用 ${tierTicketLimit} 張票券。`);
-      render(renderedItems);
-      return;
-    }
-    if (item.kind === 'event' && hasLimit(eventTicketMaxPerDay) && selectedEventCount() >= eventTicketMaxPerDay) {
-      input.checked = false;
-      state('ready', `票卷每日最多可選 ${eventTicketMaxPerDay} 張。`);
+      state('ready', '此預約日的活動票卷已達可選上限。');
       render(renderedItems);
       return;
     }
     if (item.kind === 'points' && hasLimit(pointTicketMaxPerRedemption) && selectedPointCount() >= pointTicketMaxPerRedemption) {
       input.checked = false;
-      state('ready', `集點卡票券每筆預約最多可選 ${pointTicketMaxPerRedemption} 張。`);
+      state('ready', `集點卡單次最多使用 ${pointTicketMaxPerRedemption} 張票券。`);
       render(renderedItems);
       return;
     }
@@ -307,8 +332,10 @@
         : '請切換至一般預約模式，選擇日期、服務與時段，確認預約內容後於優惠視窗勾選已發放且符合使用條件的票卷。若未顯示票券，請檢查會員資格、活動期限與使用名額。';
     }
     window.dispatchEvent(new CustomEvent('booking:benefits-loaded', { detail: { items: renderedItems } }));
+    updateCategoryLimitHint();
     const list = el('bookingBenefitsList');
     if (!list) return;
+    const eventLimit = eventSelectionLimit();
     list.replaceChildren();
     let cardCount = 0;
 
@@ -321,8 +348,7 @@
         if (!selectionId || !ticketRequirementMet(item)) return false;
         if (kind === 'event' && (item.reservedInSnapshot || (item.reservedForBooking && !item.reservedForCurrentBooking))) return false;
         const isSelected = selected.has(keyFor(kind, selectionId));
-        if (!isSelected && hasLimit(tierTicketLimit) && selectedPointCount() + selectedEventCount() >= tierTicketLimit) return false;
-        if (kind === 'event') return isSelected || !hasLimit(eventTicketMaxPerDay) || selectedEventCount() < eventTicketMaxPerDay;
+        if (kind === 'event') return isSelected || eventLimit === null || selectedEventCount() < eventLimit;
         const balance = Number(item.pointBalance);
         const cost = Number(item.pointCost);
         if (!Number.isFinite(balance) || !Number.isFinite(cost) || cost <= 0 || balance < cost || !String(item.cardId || '')) return false;
@@ -464,11 +490,24 @@
     if (nextBookingId === currentBookingId) return;
     currentBookingId = nextBookingId;
     inventoryReady = false;
+    categoryLimitsReady = false;
+    eventTicketRemaining = null;
     const hadSelection = selected.size > 0;
     selected.clear();
     render([]);
     if (hadSelection) emitSelectionChange();
     if (config && !disposed) syncNow(true);
+  }
+
+  function setBookingDate(date = '') {
+    const next = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '';
+    if (next === currentBookingDate) return;
+    currentBookingDate = next;
+    inventoryReady = false;
+    categoryLimitsReady = false;
+    eventTicketRemaining = null;
+    if (inFlight) { sequence += 1; queued = true; }
+    render([]);
   }
 
   async function load() {
@@ -478,24 +517,33 @@
     inFlight = true;
     setRefreshing(renderedItems.length ? '正在背景同步可用權益…' : '正在確認你的可用權益…');
     try {
-      const result = await window.BookingSystem.bookingBenefits(config, idToken, currentBookingId);
+      const result = await window.BookingSystem.bookingBenefits(config, idToken, currentBookingId, currentBookingDate);
       if (current !== sequence || disposed) return;
       const nextEventLimit = normalizeLimit(result?.eventTicketMaxPerDay);
       const nextPointLimit = normalizeLimit(result?.pointTicketMaxPerRedemption);
-      const nextTierLimit = result?.tierTicketLimit == null ? 0 : Math.max(0, Number(result.tierTicketLimit) || 0);
+      const nextCategoryLimitsReady = Object.hasOwn(result ?? {}, 'eventTicketRemaining');
+      const rawEventRemaining = result?.eventTicketRemaining;
+      const nextEventRemaining = Number.isInteger(rawEventRemaining) && rawEventRemaining >= 0 && rawEventRemaining <= 50
+        ? rawEventRemaining : null;
       const nextItems = (Array.isArray(result?.items) ? result.items : []).filter(allowed);
+      const becameReady = currentBookingDate !== '' && !inventoryReady;
       inventoryReady = true;
-      const selectionChanged = reconcileSelectedItems(nextItems);
       const changed = nextEventLimit !== eventTicketMaxPerDay
-        || nextTierLimit !== tierTicketLimit
+        || nextCategoryLimitsReady !== categoryLimitsReady
+        || nextEventRemaining !== eventTicketRemaining
         || nextPointLimit !== pointTicketMaxPerRedemption
         || JSON.stringify(nextItems) !== JSON.stringify(renderedItems);
       eventTicketMaxPerDay = nextEventLimit;
+      eventTicketRemaining = nextEventRemaining;
+      categoryLimitsReady = nextCategoryLimitsReady;
       pointTicketMaxPerRedemption = nextPointLimit;
-      tierTicketLimit = nextTierLimit;
+      const previousEventCount = selectedEventCount();
+      const selectionChanged = reconcileSelectedItems(nextItems, nextCategoryLimitsReady ? eventSelectionLimit() : null);
       if (changed || selectionChanged) render(nextItems);
       else updateReadyMessage(el('bookingBenefitsList')?.querySelectorAll('.booking-benefit').length || 0);
-      if (selectionChanged) emitSelectionChange();
+      if (selectedEventCount() < previousEventCount)
+        state('ready', '部分已選活動票卷不符合目前日期的可用張數或使用條件，已取消勾選。');
+      if (selectionChanged || becameReady) emitSelectionChange();
     } catch (_) {
       if (current !== sequence || disposed) return;
       if (renderedItems.length) state('ready', '可用權益同步失敗，已保留目前資料；可稍後重試。');
@@ -582,11 +630,13 @@
   window.BookingBenefits = Object.freeze({
     start,
     getItems: () => renderedItems.map(item => ({ ...item })),
+    isBookingDateReady: () => !currentBookingDate || inventoryReady,
     invalidate,
     syncNow,
     selectionPayload,
     selectionSummary,
     setBookingContext,
+    setBookingDate,
     setServiceContext,
     setSelection,
     clearSelection,
