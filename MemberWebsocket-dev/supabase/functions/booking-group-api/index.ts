@@ -312,7 +312,7 @@ async function normalizeGroup(s: SupabaseClient, m: any, body: Json, recipientSa
   for (const p of normalized) {
     const services=p.items.map((x:any)=>sm.get(x.serviceId)).filter(Boolean);
     const violation = bookingTechnicianViolation(p,p.technicianId ? techMap.get(p.technicianId) : null,services)
-      || memberOnsiteViolation(p,services,cfg.allow_member_onsite_female);
+      || memberOnsiteViolation(p,services,cfg.allow_member_onsite_female,cfg.allow_member_onsite_general);
     if (violation) throw new ApiError(409,violation.code,violation.message);
     let participantDuration=0, hasAddOn=false, hasRegular=false;
     for (const x of p.items) {
@@ -373,7 +373,7 @@ async function memberBootstrap(s: SupabaseClient, m: any, body:Json = {}) {
   ]);
   if (br?.error) throw mapDbError(br.error);
   const ids=(br?.data||[]).map((x:any)=>x.id), groups=await groupData(s,ids);
-  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", allowMemberOnsiteFemale:cfg.allow_member_onsite_female, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
+  return { settings:{ maxPartySize:Number(cfg.max_party_size||1), requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"", allowMemberOnsiteFemale:cfg.allow_member_onsite_female,allowMemberOnsiteGeneral:cfg.allow_member_onsite_general, updatedAt:cfg.updated_at }, technicians:techs.map(techClient), bookingGroups:Object.fromEntries([...groups.entries()]), ...(settingsOnly ? {historyMode:"settings-only"} : {}) };
 }
 
 async function slots(s: SupabaseClient, m: any, body: Json) {
@@ -514,7 +514,7 @@ async function updateBooking(s: SupabaseClient, i: Identity, m: any, body: Json)
 async function adminBootstrap(s: SupabaseClient) {
   const [cfg,tr,svc] = await Promise.all([settings(s),s.from("booking_technicians").select("*").order("sort_order",{ascending:true}).order("created_at",{ascending:true}),s.from("booking_services").select("id,title,service_type").eq("is_active",true).is("deleted_at",null).neq("id",STORE_SERVICE_ID)]);
   if (tr.error) throw mapDbError(tr.error); if (svc.error) throw mapDbError(svc.error);
-  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"",allowMemberOnsiteFemale:cfg.allow_member_onsite_female,updatedAt:cfg.updated_at}, technicians:(tr.data||[]).filter((row:any)=>!row.removed_at).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
+  return { settings:{maxPartySize:Number(cfg.max_party_size||1),requirePrimaryTechnician:cfg.require_primary_technician !== false,primaryTechnicianId:cfg.primary_technician_id||"",allowMemberOnsiteFemale:cfg.allow_member_onsite_female,allowMemberOnsiteGeneral:cfg.allow_member_onsite_general,updatedAt:cfg.updated_at}, technicians:(tr.data||[]).filter((row:any)=>!row.removed_at).map(techClient), services:(svc.data||[]).map((row:any)=>({serviceId:row.id,title:row.title,serviceType:row.service_type||""})) };
 }
 async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   const max=Number(body.maxPartySize); if (!Number.isInteger(max)||max<1||max>10) throw new ApiError(400,"INVALID_PARTY_SIZE","預約人數上限必須介於 1–10 人。");
@@ -522,8 +522,8 @@ async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
   const current = await settings(s);
   const required = body.requirePrimaryTechnician === undefined ? current.require_primary_technician !== false : body.requirePrimaryTechnician;
   if (typeof required !== "boolean") throw new ApiError(400,"INVALID_INPUT","主要技師必填設定必須是布林值。");
-  const allowOnsite=body.allowMemberOnsiteFemale;
-  if (allowOnsite!==undefined && typeof allowOnsite!=="boolean")
+  const allowOnsite=body.allowMemberOnsiteFemale,allowGeneral=body.allowMemberOnsiteGeneral;
+  if ([allowOnsite,allowGeneral].some(flag=>flag!==undefined && typeof flag!=="boolean"))
     throw new ApiError(400,"INVALID_INPUT","現場安排設定必須是布林值。");
   if (required && !primary) throw new ApiError(400,"BOOKING_PRIMARY_TECHNICIAN_MISSING","請選擇主要技師。");
   if (primary) {
@@ -531,10 +531,10 @@ async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
     if (!tr.data) throw new ApiError(404,"BOOKING_TECHNICIAN_NOT_FOUND","找不到選擇的主要技師。");
     if (!tr.data.is_active) throw new ApiError(409,"BOOKING_TECHNICIAN_DISABLED","主要技師必須是開放狀態。");
   }
-  let q=s.from("booking_settings").update({max_party_size:max,primary_technician_id:primary||null,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite}),updated_by:i.lineUserId}).eq("id",1); if (expected) q=q.eq("updated_at",expected);
+  let q=s.from("booking_settings").update({max_party_size:max,primary_technician_id:primary||null,require_primary_technician:required,...(allowOnsite===undefined?{}:{allow_member_onsite_female:allowOnsite}),...(allowGeneral===undefined?{}:{allow_member_onsite_general:allowGeneral}),updated_by:i.lineUserId}).eq("id",1); if (expected) q=q.eq("updated_at",expected);
   const r=await q.select("*").maybeSingle(); if (r.error) throw mapDbError(r.error); if (!r.data) throw new ApiError(409,"CONFLICT","預約設定已被其他操作更新，請重新整理。");
-  await audit(s,i,"admin","BOOKING_RESOURCE_SETTINGS_UPDATED","booking_settings","1",{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||null,allowMemberOnsiteFemale:r.data.allow_member_onsite_female});
-  return {settings:{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||"",allowMemberOnsiteFemale:r.data.allow_member_onsite_female,updatedAt:r.data.updated_at}};
+  await audit(s,i,"admin","BOOKING_RESOURCE_SETTINGS_UPDATED","booking_settings","1",{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||null,allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general});
+  return {settings:{maxPartySize:max,requirePrimaryTechnician:required,primaryTechnicianId:primary||"",allowMemberOnsiteFemale:r.data.allow_member_onsite_female,allowMemberOnsiteGeneral:r.data.allow_member_onsite_general,updatedAt:r.data.updated_at}};
 }
 async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   const id=asText(body.technicianId,60), expected=asText(body.expectedUpdatedAt,80);

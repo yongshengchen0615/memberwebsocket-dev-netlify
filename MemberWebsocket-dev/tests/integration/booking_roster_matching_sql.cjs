@@ -488,6 +488,25 @@ test('private group clock variants use the living tenant contract without changi
   await query('select platform_private.install_booking_roster_atomic_writers($1,$2)',[t.id,s]);
   assert.equal((await one(`select allow_member_onsite_female from ${s}.booking_settings`)).allow_member_onsite_female,false);
   await assert.rejects(atomic('BOOK-reprovisioned-female-onsite',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);
+  await h.db.exec(migration('20261205164537_member_onsite_general_policy.sql'));
+  assert.deepEqual(await one(`select allow_member_onsite_female,allow_member_onsite_general from ${s}.booking_settings`),
+    {allow_member_onsite_female:false,allow_member_onsite_general:false});
+  await assert.rejects(atomic('BOOK-regular-onsite-off',at,mid,male),/BOOKING_ONSITE_UNAVAILABLE/);
+  await query(`update ${s}.booking_settings set allow_member_onsite_general=true`);
+  const generalOnly=await atomic('BOOK-regular-onsite-on',at,mid,male);
+  assert.equal(generalOnly.technician_id,null);
+  await assert.rejects(atomic('BOOK-general-not-female-bypass',at,mid,female),/BOOKING_ONSITE_UNAVAILABLE/);
+  await query(`update ${s}.booking_settings set allow_member_onsite_female=true`);
+  assert.equal((await atomic('BOOK-both-on-female',at,mid,female)).technician_id,null);
+  assert.equal((await atomic('BOOK-both-on-general',at,mid,male)).technician_id,null);
+  await query(`update ${s}.booking_settings set allow_member_onsite_general=false`);
+  assert.equal((await atomic('BOOK-female-on-general-off',at,mid,female)).technician_id,null);
+  await assert.rejects(atomic('BOOK-female-not-general-bypass',at,mid,male),/BOOKING_ONSITE_UNAVAILABLE/);
+  assert.equal((await atomic('BOOK-regular-onsite-on',at,mid,male)).id,generalOnly.id);
+  await query('select platform_private.install_booking_roster_atomic_writers($1,$2)',[t.id,s]);
+  assert.equal((await atomic('BOOK-dual-reprovisioned-female',at,mid,female)).technician_id,null);
+  await assert.rejects(atomic('BOOK-dual-reprovisioned-general',at,mid,male),/BOOKING_ONSITE_UNAVAILABLE/);
+
 
  } finally {await h.db.close();}
 });

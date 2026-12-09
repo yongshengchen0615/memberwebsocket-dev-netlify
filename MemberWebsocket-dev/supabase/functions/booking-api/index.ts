@@ -762,7 +762,7 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
   const salutation = String(member?.salutation || "").toLowerCase();
   const participant={technicianId,gender:salutation==="mr"?"male":salutation==="ms"?"female":"",
     items:visible.map(({serviceId,quantity})=>({serviceId,quantity}))};
-  const violation=memberOnsiteViolation(participant,visible.map(item=>item.service),settings.allow_member_onsite_female);
+  const violation=memberOnsiteViolation(participant,visible.map(item=>item.service),settings.allow_member_onsite_female,settings.allow_member_onsite_general);
   if (violation) throw new ApiError(409,violation.code,violation.message);
   return participant;
 }
