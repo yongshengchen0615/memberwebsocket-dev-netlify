@@ -313,3 +313,14 @@ test('我的預約 is the last technician workspace section after working hours 
   const panels = [...html.matchAll(/<section id="([^"]+)"/g)].map(match => match[1]);
   require('node:assert/strict').deepEqual(panels.slice(-3), ['workHoursPanel', 'vacationsPanel', 'bookingWorkspace']);
 });
+
+test('technician roster booking rejection keeps its specific 409 reason',async()=>{
+  const {technicianDatabaseError}=await imports();
+  const removal=technicianDatabaseError({message:'TECHNICIAN_PAIRING_BOOKING_CONFLICT'});
+  assert.equal(removal.code,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
+  assert.equal(removal.status,409);
+  assert.match(removal.message,/已有未完成的預約/);
+  const stale=technicianDatabaseError({message:'BOOKING_CONFLICT'});
+  assert.equal(stale.code,'BOOKING_CONFLICT');
+  assert.match(stale.message,/預約已更新/);
+});

@@ -891,22 +891,32 @@
     note.textContent = remove
       ? '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
       : '確定取消 LINE 技師分配？原本設定的上班時間與休假會移除，原申請仍維持已核准。';
+    const feedback = document.createElement('p');
+    feedback.className = 'form-message';
+    feedback.setAttribute('role','alert');
+    feedback.tabIndex = -1;
+    const clearFeedback = () => { feedback.textContent = ''; feedback.hidden = true; };
+    clearFeedback();
     const back = button('返回', 'button button-outline');
     const confirm = button(remove ? '確定移除' : '確定取消分配', 'button button-dark');
     const setOpen = open => {
+      clearFeedback();
       start.setAttribute('aria-expanded',String(open));
       prompt.hidden = !open;
       (open ? confirm : start).focus();
     };
     start.addEventListener('click',()=>setOpen(true));
     back.addEventListener('click',()=>setOpen(false));
-    confirm.addEventListener('click',()=>void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start));
-    prompt.append(note,back,confirm);
+    confirm.addEventListener('click',()=>{
+      clearFeedback();
+      void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start,feedback);
+    });
+    prompt.append(note,feedback,back,confirm);
     root.append(start,prompt);
     return root;
   }
 
-  async function applyRosterLifecycle(mode, row, applicationId, button, back, start) {
+  async function applyRosterLifecycle(mode, row, applicationId, button, back, start, feedback) {
     const session = lifecycleManager();
     const remove = mode === 'remove';
     const technicianId = String(row?.technicianId || '');
@@ -950,7 +960,16 @@
       if (remove) document.getElementById(ids.technicianDisabledTab)?.focus();
       else document.getElementById(ids.technicianModalClose)?.focus({preventScroll:true});
     } catch (error) {
-      if (current()) message(error?.message || '目前無法確認操作結果，請再試。','error');
+      if (current()) {
+        const fallback = error?.message || '目前無法確認操作結果，請再試。';
+        if (remove && feedback.isConnected) {
+          feedback.textContent = error?.code === 'TECHNICIAN_PAIRING_BOOKING_CONFLICT'
+            ? '這位技師仍有未完成或未結算的預約，暫時無法移除。請先到「預約處理」處理這些預約，再返回移除。'
+            : fallback;
+          feedback.hidden = false;
+          feedback.focus();
+        } else message(fallback,'error');
+      }
       if (current() && error?.code === 'PLATFORM_CONFLICT') {
         state.lifecycleAttempt = null;
         window.dispatchEvent(new CustomEvent('booking-admin:technicians-refresh-requested'));

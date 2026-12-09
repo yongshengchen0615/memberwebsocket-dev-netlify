@@ -58,6 +58,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
       return route.fulfill({json:{ok:true,data:{technicianId:id,unlinked:true,updatedAt:version}}});
     }
     if(action.endsWith('.remove')) {
+      if(writes.filter(w=>w.action===action).length===1)
+        return route.fulfill({status:409,json:{ok:false,error:{code:'TECHNICIAN_PAIRING_BOOKING_CONFLICT',message:'這位技師已有未完成的預約，請先處理，再取消分配、移除或更換配對。'}}});
       f.technicians=f.technicians.filter(row=>row.technicianId!==id);
       return route.fulfill({json:{ok:true,data:{technicianId:id,removed:true,unlinked:false}}});
     }
@@ -283,9 +285,22 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   expect(maintenanceCall.payload).not.toHaveProperty('gender');
   expect(maintenanceCall.payload).not.toHaveProperty('name');
   await expect(rosterRow.getByText('歷史預約會保留',{exact:false})).toBeVisible();
-  await rosterRow.getByRole('button',{name:'確定移除',exact:true}).click();
+  const confirmRemoval=rosterRow.getByRole('button',{name:'確定移除',exact:true});
+  await confirmRemoval.click();
+  const removalAlert=rosterRow.getByRole('alert');
+  await expect(removalAlert).toContainText('這位技師仍有未完成或未結算的預約，暫時無法移除。');
+  await expect(removalAlert).toContainText('請先到「預約處理」處理這些預約，再返回移除。');
+  await expect(removalAlert).toBeFocused();
+  await expect(rosterRow).toBeVisible();
+  expect(host.sessions.get(run).technicians.some(row=>row.technicianId==='new-line-tech')).toBe(true);
+  await rosterRow.getByRole('button',{name:'返回',exact:true}).click();
+  await expect(removalAlert).toBeHidden();
+  await rosterRow.getByRole('button',{name:'移除',exact:true}).click();
+  await expect(removalAlert).toBeHidden();
+  await confirmRemoval.click();
   await expect(rosterRow).toHaveCount(0);
   expect(writes[5]).toMatchObject({action:'platform.technician.roster.remove',technicianId:'new-line-tech'});
+  expect(writes[6]).toEqual(writes[5]);
   await page.locator('#bookingAdminTechnicianActiveTab').click();
   await page.getByRole('button',{name:'手動新增未綁 LINE 技師'}).click();
   await page.locator('#bookingAdminTechnicianName').fill('手動技師');

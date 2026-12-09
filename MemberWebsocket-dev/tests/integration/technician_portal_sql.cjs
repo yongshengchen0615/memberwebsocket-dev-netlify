@@ -560,6 +560,7 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    p_expected_application_id:a.id,p_request_id:crypto.randomUUID()},'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
   await admin('roster.update',edit,owner,t.id,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
   await h.db.query(`update ${t.runtime_schema}.bookings set status='rejected' where id=any($1::uuid[])`,[[groupId,bookingId]]);
+  const unsettled=await booking(historyDay,'20:30','21:00',{historical:'confirmed'});
   const updated=await admin('roster.update',edit);
   const paired=(await admin('get')).rosterLineAccounts;
   assert.equal(paired.find(x=>x.id===a.id).assignable,true);
@@ -621,7 +622,16 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await admin('get')).applications.find(x=>x.id===b.id).status,'approved');
   await lifecycle('roster.remove',{p_technician_id:groupTech.technicianId,
     p_expected_updated_at:groupTech.updatedAt,p_expected_application_id:null},'TECHNICIAN_MUST_BE_DISABLED');
-  const removed=await lifecycle('roster.remove',{p_expected_updated_at:unlinked.updatedAt,p_expected_application_id:null});
+  const guard=fs.readFileSync(path.join(migrations,'20261205164544_technician_removal_unsettled_guard.sql'),'utf8');
+  // The native-root fixture applies the entire same migration; this fixture has
+  // just the standard merchant API. Test its unmodified migration statement.
+  await h.db.exec(guard.split('-- Native root workbench')[0]);
+  const removeArgs={p_expected_updated_at:unlinked.updatedAt,p_expected_application_id:null,p_request_id:crypto.randomUUID()};
+  await lifecycle('roster.remove',removeArgs,'TECHNICIAN_PAIRING_BOOKING_CONFLICT');
+  assert.equal((await h.db.query(`select removed_at from ${schema}.booking_technicians where id=$1`,[tech.technicianId])).rows[0].removed_at,null);
+  assert.equal((await h.db.query(`select status from ${schema}.bookings where id=$1`,[unsettled])).rows[0].status,'confirmed');
+  await h.db.query(`update ${schema}.bookings set status='cancelled',cancelled_by=$2,cancelled_at=now() where id=$1`,[unsettled,owner]);
+  const removed=await lifecycle('roster.remove',removeArgs);
   assert.equal(removed.removed,true);
   assert.ok(!(await admin('get')).technicians.some(row=>row.technicianId===tech.technicianId));
   assert.equal((await h.db.query(`select technician_id from ${t.runtime_schema}.bookings where id=$1`,[bookingId])).rows[0].technician_id,tech.technicianId);
