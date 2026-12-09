@@ -24,6 +24,19 @@
   ]);
   let config = null, business = '', idToken = '', nativeSession = null, epoch = 0, checking = false;
   let reconcileTimer = null, settingsOnly = false;
+  const nativeContext=el('frontdeskNativeContext');
+  if(nativeTarget){
+    el('frontdeskGateTitle').textContent='請重新開啟總管理工作台';
+    gate.querySelector('p').textContent='請從總管理端重新選擇這間商家的「櫃檯設定」。';
+    loginButton.textContent='返回總管理端';
+  }
+  function clearNativeContext(){
+    if(!nativeContext)return;
+    nativeContext.hidden=true;
+    el('frontdeskNativeMerchant').textContent='';
+    el('frontdeskNativeMode').textContent='';
+    if(nativeTarget) el('frontdeskManageBusiness').hidden=true;
+  }
   function stopReconciliation() {
     if (reconcileTimer !== null) {
       window.clearInterval(reconcileTimer);
@@ -53,7 +66,7 @@
     sessionStorage.setItem(BUSINESS_KEY, JSON.stringify({ business, at: Date.now() }));
     const manage = el('frontdeskManageBusiness');
     manage.href = '/admin/?business=' + encodeURIComponent(business);
-    manage.hidden = false;
+    manage.hidden = Boolean(nativeTarget);
     return business;
   }
   function dismiss(message, allowLogin = true) {
@@ -64,6 +77,7 @@
     if(nativeTarget && allowLogin) window.NativeMerchantWorkbench.discard();
     window.FrontdeskSettings?.clear(root);
     window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
+    clearNativeContext();
     content.hidden = true;
     gate.hidden = !allowLogin;
     setStatus(message);
@@ -203,6 +217,7 @@
     stopReconciliation();
     const currentEpoch = ++epoch;
     window.FrontdeskSharedOpsMode?.clear(sharedOpsRoot);
+    clearNativeContext();
     content.hidden = true;
     gate.hidden = true;
     setStatus('正在確認 LINE 身分與商家授權…');
@@ -257,7 +272,15 @@
       setStatus(settingsOnly?'櫃檯尚未開通，可先儲存設定，不會開放櫃檯作業。':
         nativeTarget?'已確認總管理員身分及商家櫃檯權限。':'已確認管理員身分及櫃檯權限。');
       if(nativeTarget){
+        if(nativeContext){
+          el('frontdeskNativeMerchant').textContent=data.tenant.name;
+          el('frontdeskNativeMode').textContent=settingsOnly
+            ?'櫃檯未開通：可先儲存設定，不會開放櫃檯作業。'
+            :'只管理目前商家的櫃檯設定。';
+          nativeContext.hidden=false;
+        }
         const back=el('frontdeskBackToMerchants');
+        back.closest('nav').dataset.nativeWorkbenchNavigation='true';
         back.href='/platform/';back.textContent='返回總管理端';back.removeAttribute('data-business-switch');
         const manage=el('frontdeskManageBusiness');
         manage.href=window.NativeMerchantWorkbench.entry(business,'admin');

@@ -5,7 +5,7 @@
   const invalid = () => Object.assign(new Error('工作台登入已失效，請從總管理端重新開啟。'), {
     status: 401, code: 'WORKBENCH_SESSION_INVALID',
   });
-  const reads = new Set(['admin.bootstrap', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.price.catalog',
+  const reads = new Set(['admin.bootstrap', 'admin.members.list', 'admin.member-records.list', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.price.catalog',
     'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list',
     'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list']);
   let current = null;

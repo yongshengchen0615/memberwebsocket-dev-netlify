@@ -1,3 +1,4 @@
+import memberApi from '../api/index.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { createDeploymentLineVerifiers } from '../_shared/platform-auth.mjs';
 import { createPlatformHandler } from '../_shared/platform-handler.mjs';
@@ -26,6 +27,13 @@ export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
+  readNativeMemberWorkspace: (tenant,action,input) => {
+    // Platform handler only calls this after verifying the actual session.
+    // The schema profile derives solely from that verified tenant UUID.
+    const schema='business_'+tenant.tenantId.replaceAll('-','');
+    return memberApi.readNativeAdminMemberWorkspace(db.schema(schema) as unknown as Parameters<typeof memberApi.readNativeAdminMemberWorkspace>[0],
+      action,input,tenant.features);
+  },
   verifyIdentity:lineVerifiers.verifyIdentity,
   verifyApplicantIdentity:lineVerifiers.verifyApplicantIdentity,
   trustedAdminChannelId:lineVerifiers.adminChannelId,

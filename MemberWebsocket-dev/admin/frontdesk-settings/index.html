@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="../../theme.css?v=frontdesk-settings-standalone-20261119">
   <link rel="stylesheet" href="../../frontdesk/styles.css?v=frontdesk-sync-theme-20261119-1-notification-control-20261126">
   <link rel="stylesheet" href="./frontdesk-settings-page.css?v=frontdesk-staff-batch-tab-20261126-1-notification-ui-20261127-1-reason-categories-20261127-1&mobile-swipe=20261204-2&shared-ops=20261205-source-2">
+  <link rel="stylesheet" href="../native-workbench-context.css?v=20261209-1">
   <script src="../../theme.js?v=m3-ui-20260929-1" defer></script>
   <link rel="stylesheet" href="../../async-action-feedback.css?v=20261125-2">
   <script src="../../async-action-feedback.js?v=20261125-2" defer></script>
@@ -22,7 +23,7 @@
   <script src="../frontdesk-settings.js?v=frontdesk-line-edit-20261201-1-stats-swipe-20261204-1&frontdesk-default=20261204-1&frontdesk-share=20261205-4&conflict-cadence=20261206-2&amp;root-preconfigure-frontdesk=20261208-1&amp;root-preconfigure-frontdesk-line=20261208-4" defer></script>
   <script src="./shared-ops-mode.js?v=20261205-source-4-display-name-20261206-1&amp;source-own-label=20261207-1&amp;root-preconfigure-assigned-source=20261208-1" defer></script>
   <script src="../native-workbench-session.js?v=20261207-3" defer></script>
-  <script src="./frontdesk-settings-page.js?native-workbench=20261207-1&v=frontdesk-resume-20261120-1&loading=20261124-1&sync-stability=20261129-2&access=20261204-1&shared-ops=20261205-source-2&startup-recovery=20261206-2&native-workbench-entry=20261207-1&amp;root-preconfigure-frontdesk=20261208-2" defer></script>
+  <script src="./frontdesk-settings-page.js?native-workbench=20261207-1&v=frontdesk-resume-20261120-1&loading=20261124-1&sync-stability=20261129-2&access=20261204-1&shared-ops=20261205-source-2&startup-recovery=20261206-2&native-workbench-entry=20261207-1&amp;root-preconfigure-frontdesk=20261208-2&amp;native-workbench-context=20261209-1" defer></script>
 </head>
 <body>
   <main id="frontdeskSettingsPage" class="frontdesk-shell frontdesk-settings-standalone" aria-labelledby="frontdeskPageHeading">
@@ -34,6 +35,11 @@
       </div>
       <div class="platform-appearance account-menu" role="group" aria-label="外觀設定"></div>
     </header>
+    <section id="frontdeskNativeContext" class="native-workbench-context" hidden aria-label="目前商家工作台">
+      <small class="native-workbench-role">總管理員 · 櫃檯設定</small>
+      <strong id="frontdeskNativeMerchant"></strong>
+      <span id="frontdeskNativeMode" class="native-workbench-mode"></span>
+    </section>
     <nav class="frontdesk-page-links" aria-label="管理導覽">
       <a href="/admin/" id="frontdeskBackToMerchants" data-business-switch="true">返回我的商家</a>
       <a href="/admin/" id="frontdeskManageBusiness" hidden>管理商家</a>

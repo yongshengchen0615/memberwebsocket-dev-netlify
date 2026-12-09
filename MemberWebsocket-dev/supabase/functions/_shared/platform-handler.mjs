@@ -1,3 +1,4 @@
+import { businessResponse } from './business-policy.mjs';
 import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
 import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
 import { adminPointSettingsClient } from './admin-point-settings.mjs';
@@ -133,7 +134,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -282,13 +283,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           ['admin.ticket-visibility.save',['visibility','visibilityPolicy',true]],
         ]);
         const ticketRule=ticketRules.get(body.action);
+        const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
         const writeAdmin=body.surface==='admin'&&(writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
@@ -314,6 +316,40 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
         if(readAdmin||writeAdmin){
+          if(readMembership){
+            if(tenant.features?.membership!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            if(!readNativeMemberWorkspace||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','無法確認會員工作台資料。');
+            const directory=body.action==='admin.members.list';
+            const fields=directory?['memberPage','memberPageSize','memberQuery','memberKind']:['lineUserId'];
+            const allowed=new Set(['action','business','surface','workbenchSession',...fields]);
+            if(Object.keys(body).some(key=>!allowed.has(key)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員查詢條件不正確。');
+            const input=nativeFields(body,fields);
+            if(directory){
+              if(![input.memberPage??1,input.memberPageSize??100].every(n=>Number.isSafeInteger(n)&&n>0)||
+                (input.memberPage??1)>100000||(input.memberPageSize??100)>100||
+                (input.memberQuery!==undefined&&(typeof input.memberQuery!=='string'||input.memberQuery.length>100))||
+                (input.memberKind!==undefined&&input.memberKind!=='real'))
+                throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員名冊分頁或條件不正確。');
+            }else if(typeof input.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(input.lineUserId)){
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','會員識別不正確。');
+            }
+            const data=await readNativeMemberWorkspace(tenant,body.action,input);
+            // Before releasing private records, ensure a concurrent stop,
+            // revocation, or feature change has not invalidated this read.
+            const confirmation=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:body.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(confirmation.error)throw databaseError(confirmation.error);
+            const live=confirmation.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==body.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(live.features?.membership!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            return json({ok:true,data:businessResponse(data,live,body.action)});
+          }
           if(readGrantPresets||writeGrantPreset){
             let input={};
             if(writeGrantPreset){
