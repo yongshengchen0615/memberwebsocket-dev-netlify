@@ -3006,6 +3006,9 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(read('20261205164517_root_preconfigure_technician_roster.sql'));
   await h.db.exec(read('20261205164521_root_preconfigure_unpublished_technician_hours.sql'));
   await h.db.exec(read('20261205164522_root_discard_technician_profile_draft.sql'));
+  // This fixture installs the root surface, not the regular operator RPCs.
+  await h.db.exec(read('20261205164547_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
+  await h.db.exec(read('20261205164548_root_admin_technician_initial_availability.sql').split('-- Native review pairing transaction.')[0]);
   await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
       ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
     CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
@@ -3067,6 +3070,38 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('admin.booking.service.save',create)).toMatchObject({summary:{created:1}});
   const service=(await check('admin.booking.manage.bootstrap')).services.find(row=>row.title===draft.title);
   expect(service).toMatchObject({priceAmount:400,femaleRequiresFemaleTechnician:true});
+  const technicianDraft={name:'同次儲存技師',gender:'female',sortOrder:9,isActive:true,
+    allowedServiceIds:[service.serviceId],requestId:crypto.randomUUID()};
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  expect((await call('admin.booking.resources.technician.save',technicianDraft)).body.error.code).toBe('TECHNICIAN_SETUP_REQUIRED');
+  const setup={workStartTime:'18:00',workEndTime:'02:00',vacationDates:[day]};
+  async function profiles(){
+    return (await h.db.query(`select id from ${schema}.booking_technicians where name=$1`,[technicianDraft.name])).rows;
+  }
+  expect(await profiles()).toEqual([]);
+  const complete={...technicianDraft,availability:setup};
+  const newTechnician=(await check('admin.booking.resources.technician.save',complete)).technician;
+  expect(await profiles()).toEqual([{id:newTechnician.technicianId}]);
+  expect((await check('admin.booking.resources.technician.save',complete)).technician.technicianId).toBe(newTechnician.technicianId);
+  const createdAvailability=await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId});
+  expect(createdAvailability).toMatchObject({
+    schedule:{workStartTime:'18:00',workEndTime:'02:00'},vacations:[expect.objectContaining({startDate:day,source:'admin'})],
+    profileSetup:{hoursConfigured:true,leaveConfigured:true},
+  });
+  const differentDay=new Date(new Date(day+'T00:00:00Z').getTime()+86400000).toISOString().slice(0,10);
+  const technicianEdit={...technicianDraft,technicianId:newTechnician.technicianId,expectedUpdatedAt:newTechnician.updatedAt,
+    name:'同次修改班表與休假',requestId:crypto.randomUUID(),
+    availability:{workStartTime:'19:00',workEndTime:'03:00',vacationDates:[differentDay],removeVacationDates:[day],expectedVersion:createdAvailability.version}};
+  expect((await call('admin.booking.resources.technician.save',{...technicianEdit,
+    availability:{...technicianEdit.availability,expectedVersion:'0'.repeat(64)}})).status).toBe(409);
+  expect(await profiles()).toEqual([{id:newTechnician.technicianId}]);
+  const combined=await check('admin.booking.resources.technician.save',technicianEdit);
+  expect(combined.technician.name).toBe(technicianEdit.name);
+  expect(await check('admin.booking.resources.technician.save',technicianEdit)).toEqual(combined);
+  const editedAvailability=await check('platform.technician.availability.get',{technicianId:newTechnician.technicianId});
+  expect(editedAvailability.schedule).toEqual({workStartTime:'19:00',workEndTime:'03:00'});
+  expect(editedAvailability.vacations.map(v=>v.startDate)).toEqual([differentDay]);
+  await h.db.exec('TRUNCATE public.api_rate_limits');
   const priceResult=await check('admin.booking.price.publish',{mode:'immediate',serviceId:service.serviceId,
     expectedPriceVersion:service.priceVersion,priceAmount:450,requestId:crypto.randomUUID()});
   expect(priceResult.publication.publicationId).toMatch(/^[a-f0-9-]+$/);
@@ -4317,6 +4352,18 @@ test('native technician review saves proofs, creates and reassigns roster atomic
     '20261205164340_root_native_technician_review_write.sql','20261205164380_root_native_roster_profile.sql']){
     await h.db.exec(read(file));
   }
+  await h.db.exec("ALTER TABLE platform_private.technician_vacations ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'legacy'");
+  const shift=tech.indexOf('function platform_private.technician_shift_contains(');
+  await h.db.exec('create or replace '+tech.slice(shift,tech.indexOf('$fn$;',shift)+5));
+  const availSql=read('20261205145000_technician_admin_leave_lock.sql');
+  for(const name of ['technician_availability_state','technician_availability_write_by_authority','technician_availability_edit_dates']){
+    const at=availSql.indexOf('function platform_private.'+name+'(');
+    await h.db.exec('create or replace '+availSql.slice(at,availSql.indexOf('$fn$;',at)+5));
+  }
+  await h.db.exec(read('20261205164547_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
+  // This fixture installs the native review RPC, not the other native availability routes.
+  const nativePairing=read('20261205164548_root_admin_technician_initial_availability.sql').split('-- Native review pairing transaction.')[1];
+  await h.db.exec(nativePairing);
   const first=await h.approve('U'+'2'.repeat(32),'test-root-real-tech-review');
   const other=await h.approve('U'+'2'.repeat(32),'test-root-other-tech-review');
   const schema='business_'+first.id.replaceAll('-','');
@@ -4372,11 +4419,30 @@ test('native technician review saves proofs, creates and reassigns roster atomic
   expect(linked.status).toBe(200);
   expect(linked.body.data.notificationStatus).toBe('accepted');
   expect(sent.map(row=>row.payload.to)).toEqual(['U'+'6'.repeat(32),'U'+'7'.repeat(32)]);
+  await h.db.query(`insert into platform_private.technician_schedules(tenant_id,technician_id,work_start_time,work_end_time)
+    values($1,$2,'10:00','18:00')`,[first.id,technicianId]);
+  const pairState=async()=>(await h.db.query(`select encode(sha256(convert_to(platform_private.technician_availability_state(t,$2,false)::text,'UTF8')),'hex') as hash,
+    platform_private.technician_availability_state(t,$2,false) as snapshot from platform_private.tenants t where id=$1`,[first.id,technicianId])).rows[0];
+  const previous=await pairState();
+  const leave=(await h.db.query("select (timezone('Asia/Taipei',now())::date+7)::text as day")).rows[0].day;
   const update={technicianId,expectedUpdatedAt:original,applicantId:next,requestId:crypto.randomUUID(),
-    ...editor,name:'重新分配技師',isActive:true};
+    ...editor,name:'重新分配技師',isActive:true,
+    availability:{expectedVersion:previous.hash,workStartTime:'19:00',workEndTime:'02:00',vacationDates:[leave]}};
+  expect((await call('platform.technician.roster.update',{...update,
+    availability:{...update.availability,expectedVersion:'0'.repeat(64)}})).status).toBe(409);
+  expect(await pairState()).toEqual(previous);
+  expect((await call('platform.technician.roster.update',{...update,
+    availability:{...update.availability,vacationDates:['2026-02-30']}})).status).toBe(400);
+  expect(await pairState()).toEqual(previous);
   const updated=await call('platform.technician.roster.update',update);
   expect(updated.status,JSON.stringify(updated.body)+' '+(h.rpc.lastError?.where||'')).toBe(200);
   expect(updated.body.data.technician.name).toBe('重新分配技師');
+  expect((await pairState()).snapshot).toMatchObject({
+    schedule:{workStartTime:'19:00',workEndTime:'02:00'},
+    vacations:[{startDate:leave,endDate:leave,source:'admin'}],
+  });
+  expect((await h.db.query('select count(*)::int n from platform_private.technician_schedules where technician_id=$1 and archived_at is not null',
+    [technicianId])).rows[0].n).toBe(1);
   expect(await call('platform.technician.roster.update',update)).toEqual(updated);
   expect((await call('platform.technician.roster.update',{...update,requestId:crypto.randomUUID()})).status).toBe(409);
   expect((await call('platform.technician.roster.create',{...editor,applicantId:next,isActive:true,requestId:crypto.randomUUID()})).status).toBe(409);

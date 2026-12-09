@@ -12,7 +12,7 @@ import { payloadHash, sealCredentials, openCredentials } from './platform-crypto
 import { assertTenantIdentity, normalizeExpiry } from './tenant-access.mjs';
 import { validateNotificationRoute, verifyNotificationToken } from './notification-routes.mjs';
 import { isTechnicianAdminAction, technicianAdmin } from './technician-admin.mjs';
-import { technicianDatabaseError } from './technician-handler.mjs';
+import { technicianDatabaseError, technicianSetupInput } from './technician-handler.mjs';
 import { rootFrontdeskDefault } from './frontdesk-default.mjs';
 import { sharedFrontdeskRootAction, sharedFrontdeskMerchantAction, sharedFrontdeskRoot, sharedFrontdeskMerchant } from './shared-frontdesk-platform.mjs';
 import { frontdeskAdmin } from './frontdesk-admin.mjs';
@@ -392,7 +392,11 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
                  !Array.isArray(allowedServiceIds)||allowedServiceIds.length>200||allowedServiceIds.some(id=>!uuid.test(id||''))||
                  !uuid.test(requestId||''))
                 throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認技師名稱、性別、排序或服務項目。');
-              Object.assign(input,{requestId,profile:{name:name.trim(),gender,sortOrder,active:isActive,serviceIds:allowedServiceIds}});
+              const operating=tenant.features?.booking===true&&tenant.features?.technician!==false;
+              const availability=operating&&body.availability!==undefined?technicianSetupInput(body.availability,Boolean(technicianId)):undefined;
+              if (availability===null) throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請檢查上班時間與休假日期。');
+              Object.assign(input,{requestId,profile:{name:name.trim(),gender,sortOrder,active:isActive,serviceIds:allowedServiceIds,
+                ...(availability?{availability}:{})}});
               input.hash=await payloadHash(input);
             }
             const saved=await db.rpc('platform_root_native_roster_profile',{p_slug:tenant.business,p_session_hash:digest,p_input:input});

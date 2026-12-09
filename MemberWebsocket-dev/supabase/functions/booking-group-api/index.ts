@@ -1,4 +1,6 @@
+import { createClient as createControlClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
+import { technicianSetupInput } from '../_shared/technician-handler.mjs';
 import { buildTechnicianAvailability } from '../_shared/technician-availability.mjs';
 import { readBookingRosterSlots } from '../_shared/booking-roster-slots.ts';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
@@ -573,6 +575,40 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   if (!id && isActive && allowedServiceIds !== undefined && !allowedServiceIds.length) throw new ApiError(400,"TECHNICIAN_SERVICE_REQUIRED","公開新技師前，請至少設定一項可服務項目。");
   const capabilityPatch = { gender, ...(allowedServiceIds !== undefined ? {allowed_service_ids:allowedServiceIds} : {}) };
   if (id && !isActive) { const cfg=await settings(s); if (String(cfg.primary_technician_id||"")===id) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師不可停用，請先變更主要技師。"); }
+  const tenant=businessContext();
+  if (tenant) {
+    const authority=tenant.verifiedAdmin;
+    if (authority?.actor!==i.lineUserId || !authority.issuedAt) throw new ApiError(403,"ADMIN_FORBIDDEN","目前沒有權限儲存技師資料。");
+    const setup=body.availability===undefined?undefined:technicianSetupInput(body.availability,Boolean(id));
+    if (setup===null) throw new ApiError(400,"PLATFORM_INVALID_INPUT","請檢查上班時間與休假日期。");
+    if (!id && !setup) throw new ApiError(400,"TECHNICIAN_SETUP_REQUIRED","請設定上班時間與休假日，或選擇沒有休假日。");
+    const requestId=uuid(body.requestId,"操作識別碼");
+    // The control RPC derives no authority from the browser payload.
+    // It locks and rechecks the verified tenant's current roster grant.
+    const control=createControlClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{
+      auth:{persistSession:false,autoRefreshToken:false},
+    });
+    const result=await control.rpc("platform_technician_admin",{
+      p_tenant_id:tenant.id,p_actor:authority.actor,p_issued_at:authority.issuedAt,
+      p_action:id?"roster.update":"roster.create",
+      p_body:{requestId,name,sortOrder,gender,isActive,serviceIds:allowedServiceIds??[],requireSetup:true,
+        ...(setup!==undefined?{availability:setup}:{}),
+        ...(id?{technicianId:uuid(id,"技師"),expectedUpdatedAt:expected}:{})},
+    });
+    if (result.error) {
+      const code=result.error.message;
+      if (code==="TECHNICIAN_SETUP_REQUIRED") throw new ApiError(400,code,"請設定上班時間與休假日，或選擇沒有休假日。");
+      if (code==="PLATFORM_INVALID_INPUT") throw new ApiError(400,code,"請檢查上班時間與休假日期。");
+      if (code==="PLATFORM_CONFLICT") throw new ApiError(409,"CONFLICT","技師資料已被其他操作更新，請重新開啟技師資料。");
+      if (code==="BUSINESS_FORBIDDEN"||code==="TECHNICIAN_UNAVAILABLE") throw new ApiError(403,code,"目前沒有權限儲存這位技師的設定。");
+      if (code==="TECHNICIAN_SERVICE_REQUIRED"||code==="INVALID_TECHNICIAN_SERVICES") throw new ApiError(400,code,"請確認這位技師的可服務項目。");
+      if (code==="DUPLICATE_TECHNICIAN") throw new ApiError(409,code,"技師名稱不可重複。");
+      if (code==="TECHNICIAN_BOOKING_CONFLICT") throw new ApiError(409,code,"上班時間或休假與既有預約衝突。");
+      if (code==="TECHNICIAN_VACATION_OVERLAP") throw new ApiError(409,code,"休假日期與已設定的休假重疊。");
+      throw mapDbError(result.error);
+    }
+    return {technician:result.data?.technician};
+  }
   let saved:any;
   if (id) {
     uuid(id,"技師"); let q=s.from("booking_technicians").update({name,is_active:isActive,sort_order:sortOrder,...capabilityPatch,updated_at:new Date().toISOString()}).eq("id",id); if (expected) q=q.eq("updated_at",expected);
