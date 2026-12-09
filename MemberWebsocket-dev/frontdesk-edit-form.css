@@ -44,3 +44,11 @@ html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-8 { --s
 html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-9 { --service-type-dark-accent: #b597d5; }
 html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-10 { --service-type-dark-accent: #70c0b8; }
 html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-11 { --service-type-dark-accent: #d194a8; }
+
+.member-edit-comparison{margin-block:1rem;padding:1rem;border:1px solid currentColor;border-radius:.75rem;overflow-wrap:anywhere}
+.member-edit-comparison h4,.member-edit-comparison h5{margin:0 0 .55rem;color:inherit}
+.member-edit-comparison-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.65rem}
+.member-edit-comparison-grid>section{min-width:0;border:1px solid currentColor;border-radius:.6rem;padding:.75rem}
+.member-edit-comparison p{margin:.32rem 0;line-height:1.55}
+.member-edit-comparison ol{margin:.65rem 0 0;padding-inline-start:1.35rem}
+.member-edit-comparison li+li{margin-block-start:.65rem}

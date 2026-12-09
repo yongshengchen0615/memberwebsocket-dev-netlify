@@ -1,3 +1,4 @@
+import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
 import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
 import { bookingDetailUri } from "./booking-actions.ts";
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
@@ -22,6 +23,7 @@ export type Job = {
   benefits?: BookingBenefits;
   copyText?: string;
   bookingStatus?: string;
+  memberBookingEditComparison?: boolean;
   frontdeskCanReview?: boolean;
   sharedFrontdeskPortal?: boolean;
   frontdeskUri?: string;
@@ -409,7 +411,7 @@ function frontdeskStartTime(value: string): string {
   return match ? `${match[1]}:${match[2]}` : '—';
 }
 
-function frontdeskSummaryLines(parsed: ParsedBookingMessage): string[] {
+function frontdeskSummaryLines(parsed: ParsedBookingMessage, memberEdit = false): string[] {
   // Overnight shifts can have a business date one day before the appointment.
   // Prefer the actual start timestamp embedded in 時段; use 營業日 only when
   // the source has no full start date (legacy notices with a time-only range).
@@ -422,10 +424,13 @@ function frontdeskSummaryLines(parsed: ParsedBookingMessage): string[] {
   return [
     ...(shop ? [`商家：${shop}`] : []),
     `預約日期：${date}`,
-    `預約時間：${time}`,
-    `預約人：${frontdeskValue(parsed, '預約人', '聯絡人') || '—'}`,
-    `電話：${frontdeskValue(parsed, '電話') || '—'}`,
+    `預約時間：${memberEdit ? (start || time) : time}`,
+    ...(!memberEdit ? [
+      `預約人：${frontdeskValue(parsed, '預約人', '聯絡人') || '—'}`,
+      `電話：${frontdeskValue(parsed, '電話') || '—'}`,
+    ] : []),
     `預約人數：${frontdeskValue(parsed, '預約人數') || '—'}`,
+    ...(memberEdit && frontdeskValue(parsed,'會員備註') ? [`會員備註：${frontdeskValue(parsed,'會員備註')}`] : []),
   ];
 }
 
@@ -434,7 +439,7 @@ function frontdeskLine(text: string, emphasized = false): Record<string, unknown
     ...(emphasized ? { weight: 'bold' } : {}), wrap: true };
 }
 
-function frontdeskCards(parsed: ParsedBookingMessage): Array<Record<string, unknown>> {
+function frontdeskCards(parsed: ParsedBookingMessage, memberEdit = false): Array<Record<string, unknown>> {
   // A legacy notice may parse free-form text into a generic 說明 field.
   // Only synthesize the compact summary if at least one recognized booking fact exists.
   const known = new Set(['預約日期', '營業日', '日期', '預約時間', '時段', '時間',
@@ -446,7 +451,7 @@ function frontdeskCards(parsed: ParsedBookingMessage): Array<Record<string, unkn
   const summary: Record<string, unknown> = {
     type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px',
     backgroundColor: SURFACE_COLOR, cornerRadius: '12px',
-    contents: frontdeskSummaryLines(parsed).map((line) => frontdeskLine(line)),
+    contents: frontdeskSummaryLines(parsed, memberEdit).map((line) => frontdeskLine(line)),
   };
   const people = parsed.participants.length ? parsed.participants :
     parsed.services.length ? [{
@@ -697,6 +702,9 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
   const parsed = parseBookingMessage(visibleText);
   const comparison = parsed.title === '櫃檯修改預約' && /^frontdesk-edit:[0-9]{1,18}$/.test(job.event_key || '')
     ? visibleText.match(/^【櫃檯修改預約】\n([\s\S]*?)^【原預約】\n([\s\S]*?)^【修改後預約】\n([\s\S]+)$/m)
+    : job.channel === 'frontdesk' && job.memberBookingEditComparison === true && parsed.title === '修改預約'
+       && isMemberBookingEditEvent(job.event_key,job.booking_id)
+    ? visibleText.match(/^【修改預約】\n([\s\S]*?)^【原預約】\n([\s\S]*?)^【修改後預約】\n([\s\S]+)$/m)
     : null;
   const comparedAfter = comparison ? parseBookingMessage(comparison[3]) : null;
   // Presentation only: the trusted frontdesk mode never changes the stored event.
@@ -747,7 +755,7 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
     const [, contact, before, after] = comparison;
     for (const [label, section] of [['原預約', before], ['修改後預約', after]]) {
       bodyContents.push(frontdeskLine(label, true),
-        ...frontdeskCards(parseBookingMessage(`【櫃檯修改預約】\n${contact}${section}`)));
+        ...frontdeskCards(parseBookingMessage(`【${parsed.title}】\n${contact}${section}`), parsed.title==='修改預約'));
     }
   } else if (job.channel === 'frontdesk') {
     bodyContents.push(...frontdeskCards(parsed));

@@ -668,6 +668,8 @@
       badge.className = 'shared-badge'; badge.dataset.status = booking.status;
       head.append(node('strong', bookingTime(booking)), badge);
       card.append(head, bookingContent(booking));
+      const comparison=window.FrontdeskMemberEditComparison?.render(booking.memberEditComparison);
+      if(comparison)card.append(comparison);
       if (booking.cancellationPending) card.append(node('p', '取消申請請交由商家管理員處理。'));
       else if (typeof booking.updatedAt === 'string' && booking.updatedAt) {
         const actions = node('div'); actions.className = 'booking-actions';

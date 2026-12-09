@@ -28,6 +28,7 @@ test.beforeAll(async () => {
     '/frontdesk-browser-idle.js': ['frontdesk-browser-idle.js', 'application/javascript'],
     '/frontdesk-shared/styles.css': ['frontdesk-shared/styles.css', 'text/css'],
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
+    '/frontdesk-member-edit-comparison.js':['frontdesk-member-edit-comparison.js','application/javascript'],
     '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
     '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
@@ -174,6 +175,21 @@ test('AC-SHARED-STAFF-001: signup cannot open stores before approval, approved s
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
 });
 
+test('member edit comparison is scoped to the reviewed shared shop and old records never invent an original', async ({page})=>{
+ const fixture=await setup(page,{width:320});
+ fixture.bookings['shop-a'][0].memberEditComparison={available:true,
+   before:{startAt:'2099-11-20T09:00:00',endAt:'2099-11-20T10:00:00',participants:[{position:1,technician:'06',items:[{title:'原甲服務',quantity:1}]}]},
+   after:{startAt:'2099-11-20T10:00:00',endAt:'2099-11-20T11:00:00',participants:[{position:1,technician:'10',items:[{title:'新甲服務',quantity:1}]}]}};
+ fixture.bookings['shop-b'][0].memberEditComparison={available:false};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const comparison=page.locator('.member-edit-comparison');
+ await expect(comparison.locator('[data-comparison-side=before]')).toContainText('原甲服務');
+ await expect(comparison.locator('[data-comparison-side=after]')).toContainText('新甲服務');
+ await page.getByRole('combobox',{name:'商家',exact:true}).selectOption('shop-b');
+ await expect(comparison).toContainText('未保留原預約資料');
+ await expect(comparison.locator('[data-comparison-side]')).toHaveCount(0);
+ await expect(page.locator('#bookingList')).not.toContainText('原甲服務');
+});
 test('AC-SHARED-STAFF-002: merchant switch aborts stale reads, history and booking data are never merged', async ({ page }) => {
   const fixture = await setup(page);
   const hold = { action: 'shared-frontdesk.bookings', business: 'shop-a', started: Promise.withResolvers(), released: Promise.withResolvers() };
