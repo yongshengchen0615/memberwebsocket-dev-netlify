@@ -799,12 +799,20 @@
   let saved=null;
   try{saved=JSON.parse(sessionStorage.getItem(accountDisclosureKey));}catch{}
   details.open=saved?.scope!==scope||saved.open!==false;
-  const remember=()=>{
+  const remember=open=>{
    if(!details.isConnected)return;
-   try{sessionStorage.setItem(accountDisclosureKey,JSON.stringify({scope,open:details.open}));}catch{}
+   try{sessionStorage.setItem(accountDisclosureKey,JSON.stringify({scope,open}));}catch{}
   };
-  remember();
-  details.addEventListener('toggle',remember);
+  remember(details.open);
+  // Activation must save in the same task; a queued toggle can be lost on reload.
+  // Native summary activation also dispatches click for Enter and Space.
+  details.querySelector('summary').addEventListener('click',event=>{
+   if(event.defaultPrevented)return;
+   event.preventDefault();
+   details.open=!details.open;
+   remember(details.open);
+  });
+  details.addEventListener('toggle',()=>remember(details.open));
  }
  function renderNoticeVerificationHelp(){
   account.append(node('p','請加入目前的櫃檯通知官方帳號好友，再驗證通知。櫃檯 LINE Login 與官方帳號須位於同一個 LINE Provider。'));

@@ -1846,7 +1846,12 @@ test('FRONTDESK_ACCOUNT_COLLAPSE — keep the signed-in summary and notification
  await card.getByRole('button',{name:'儲存通知設定'}).click();
  await expect(summary).toContainText('已暫停');
  expect(writes).toEqual([false]);
- await summary.click();
+ // Read in the same browser task, before the deferred native toggle event.
+ const saved=await summary.evaluate(el=>{
+  el.click();
+  return JSON.parse(sessionStorage.getItem('frontdesk.account.disclosure')).open;
+ });
+ expect(saved).toBe(false);
  await expect(toggle).toBeHidden();
  await page.reload();
  await expect(summary).toBeVisible();
