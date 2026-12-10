@@ -11,7 +11,7 @@
   const loginStorage = 'shared_frontdesk_line_reauth';
   const portalStatus = byId('portalStatus'), refreshPortal = byId('refreshPortal'), applyButton = byId('applyButton');
   const storePicker = byId('storePicker'), bookingPanel = byId('bookingPanel'), bookingList = byId('bookingList');
-  const historyPanel = byId('historyPanel'), historyList = byId('historyList'), reviewDialog = byId('reviewDialog');
+  const reviewDialog = byId('reviewDialog');
   const notificationPanel = byId('notificationPanel'), notificationStatus = byId('notificationStatus');
   const verifyNotificationButton = byId('verifyNotification'), notificationOaLink = byId('notificationOaLink');
   const pagination = byId('bookingPagination'), previousBookings = byId('previousBookings'), nextBookings = byId('nextBookings');
@@ -245,13 +245,8 @@
     pagination.hidden = true;
     previousBookings.disabled = true;
     nextBookings.disabled = true;
-    historyPanel.open = false;
-    historyPanel.hidden = true;
-    historyList.replaceChildren();
     byId('bookingStatus').textContent = '';
-    byId('historyStatus').textContent = '';
     byId('refreshBookings').disabled = false;
-    byId('refreshHistory').disabled = false;
     byId('storePermissions').hidden = true;
     byId('storePermissions').textContent = '';
     notificationPanel.hidden = true;
@@ -402,7 +397,7 @@
     scopeNote.hidden = false;
     scopeNote.textContent = store.name + '：' + permissions.join('、') +
       (canRead(store) ? '。' : '，不開放查看或處理預約。');
-    const active = { store, controller: new AbortController(), readSeq: 0, historySeq: 0,
+    const active = { store, controller: new AbortController(), readSeq: 0,
       rejectionSettings: {}, conflictCadence: null, writes: new Set(), verifyingNotification: false,
       tech,bookingView:tech?window.FrontdeskTechnicianTabs.firstView(tech):'pending', page: { index: 0, cursors: [null], next: null, loading: false } };
     scope = active;
@@ -416,7 +411,6 @@
     byId('sharedLegacyView').hidden=technicianWorkspace;
     paintBookingStatus(active);
     byId('sharedBookingView').value = active.bookingView==='confirmed'?'confirmed':'pending';
-    historyPanel.hidden = !store.canReject;
     byId('bookingHeading').textContent = tech ? store.name+'｜'+tech.name : store.name+'｜待處理預約';
     void loadBookings(active);
   }
@@ -853,34 +847,6 @@
     }
   }
 
-  async function loadHistory(active) {
-    if (!current(active) || active.store.canReject !== true || !historyPanel.open) return;
-    const seq = ++active.historySeq;
-    const status = byId('historyStatus');
-    historyList.replaceChildren();
-    message(status, '正在載入 ' + active.store.name + ' 的處理紀錄…');
-    byId('refreshHistory').disabled = true;
-    try {
-      const data = await request('shared-frontdesk.history', { active });
-      if (!current(active) || !historyPanel.open || seq !== active.historySeq) return;
-      const records = Array.isArray(data?.items) ? data.items : [];
-      for (const record of records) {
-        if (!record?.booking && !record?.phoneBooking) continue;
-        const card = node('article');
-        card.className = 'shared-card';
-        if (record.booking) card.append(node('h3', '原預約：' + bookingTime(record.booking)), bookingContent(record.booking));
-        if (record.phoneBooking) card.append(node('h3', '電話／現場預約：' + bookingTime(record.phoneBooking)),
-          bookingContent(record.phoneBooking, { includeContact: false }));
-        historyList.append(card);
-      }
-      message(status, historyList.childElementCount ? '僅顯示目前商家的衝突處理紀錄。' : '目前沒有衝突處理紀錄。');
-    } catch (error) {
-      if (current(active) && seq === active.historySeq) handleScopeError(error, active, status);
-    } finally {
-      if (current(active) && seq === active.historySeq) byId('refreshHistory').disabled = false;
-    }
-  }
-
   function conflictStarts(booking, cadence) {
     const day = dayOf(booking.bookingDate || booking.startAt);
     const startDay = dayOf(booking.startAt) || day;
@@ -1053,7 +1019,6 @@
         pending.delete(key);
         if (!current(active)) return;
         closeReview();
-        if (historyPanel.open) void loadHistory(active);
         void loadBookings(active, reviewLabel(booking, status) + '已完成。');
       } catch (error) {
         if (!current(active)) return;
@@ -1097,11 +1062,6 @@
   previousBookings.addEventListener('click', () => changeBookingPage(-1));
   nextBookings.addEventListener('click', () => changeBookingPage(1));
   byId('refreshBookings').addEventListener('click', () => { if (scope){void loadBookings(scope);if(scope.tech)void loadTechnicianNav(scope.store.business);} });
-  byId('refreshHistory').addEventListener('click', () => { if (scope) void loadHistory(scope); });
-  historyPanel.addEventListener('toggle', () => {
-    if (scope && historyPanel.open) void loadHistory(scope);
-    else historyList.replaceChildren();
-  });
   reviewDialog.addEventListener('cancel', event => { event.preventDefault(); closeReview(); });
   document.addEventListener('click',touchFrontdeskIdle,true);
   document.addEventListener('change',touchFrontdeskIdle,true);

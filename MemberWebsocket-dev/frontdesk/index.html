@@ -21,7 +21,7 @@
  <script src="../frontdesk-edit-form.js?v=20261206-parity-1" defer></script>
   <script src="../frontdesk-conflict-cadence.js?v=20261206-1" defer></script>
  <script src="../frontdesk-browser-idle.js?v=20261208-2" defer></script>
- <script src="./app.js?v=20261122-frontdesk-reads1-loading-20261123-2-confirm-rejection-settings-20261124-1-vacation-technicians-20261124-2-applicant-chat-auto-v2-booked-only-vacation-simple-reasons-v1-member-datetime-v1-modification-review-20261124-1-notify-toggle-20261126-oa-reverify-20261201-1-live-line-name-20261204-1&frontdesk-default=20261204-1&frontdesk-share=20261204-1&pending-pages=20261204-1&booking-edit=20261205-1&mobile-flow=20261205-1&edit-form=20261205-4&technician-tabs=20261205-1&conflict-cadence=20261206-1&conflict-identity=20261206-1&amp;source-own-label=20261207-1&amp;status-tabs=20261207-2&amp;idle-login=20261208-2&amp;member-edit-comparison=20261209-1&amp;account-collapse=20261210-1&amp;account-collapse-save=20261210-2" defer></script>
+ <script src="./app.js?v=20261122-frontdesk-reads1-loading-20261123-2-confirm-rejection-settings-20261124-1-vacation-technicians-20261124-2-applicant-chat-auto-v2-booked-only-vacation-simple-reasons-v1-member-datetime-v1-modification-review-20261124-1-notify-toggle-20261126-oa-reverify-20261201-1-live-line-name-20261204-1&frontdesk-default=20261204-1&frontdesk-share=20261204-1&pending-pages=20261204-1&booking-edit=20261205-1&mobile-flow=20261205-1&edit-form=20261205-4&technician-tabs=20261205-1&conflict-cadence=20261206-1&conflict-identity=20261206-1&amp;source-own-label=20261207-1&amp;status-tabs=20261207-2&amp;idle-login=20261208-2&amp;member-edit-comparison=20261209-1&amp;account-collapse=20261210-1&amp;account-collapse-save=20261210-2&amp;onsite-history=20261210-1" defer></script>
 </head>
 <body class="frontdesk-page">
  <main class="frontdesk-shell">
@@ -62,10 +62,10 @@
   </nav>
   <section id="frontdeskConflictHistory" class="frontdesk-conflict-history" hidden aria-labelledby="frontdeskHistoryHeading">
    <div class="frontdesk-conflict-heading">
-    <div><p class="frontdesk-kicker">HISTORY · 衝突預約</p><h2 id="frontdeskHistoryHeading">現場預約處理紀錄</h2></div>
+    <div><p class="frontdesk-kicker">BOOKING · 單筆預約</p><h2 id="frontdeskHistoryHeading">本筆預約處理紀錄</h2></div>
     <button id="frontdeskHistoryRefresh" type="button">查看／更新紀錄</button>
    </div>
-   <p data-frontdesk-history-status role="status" aria-live="polite">可查看你拒絕原預約後新增的現場預約。重新整理頁面後仍可查詢。</p>
+   <p data-frontdesk-history-status role="status" aria-live="polite">僅顯示這筆預約的原預約資料及對應的現場預約資料。</p>
    <div data-frontdesk-history-items></div>
   </section>
   <p class="frontdesk-footer">預約資料僅供已獲授權的商家櫃檯人員作業使用。</p>

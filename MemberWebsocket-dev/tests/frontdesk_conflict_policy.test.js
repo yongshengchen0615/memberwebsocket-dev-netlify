@@ -53,9 +53,12 @@ test('AC-FD-LINE-001/002/004: LINE single-order history is scoped before paginat
  assert.match(history,/using t\.runtime_schema,p_actor,bid/);
  assert.match(sql,/s\.permission_mode<>'review'/);
  assert.match(edge,/\['frontdesk\.bookings','frontdesk\.history'\]\.includes\(body\.action\)/);
- assert.match(ui,/request\('frontdesk\.history',bookingId\?\{bookingId\}:\{\}\)/);
+ assert.match(ui,/request\('frontdesk\.history',\{bookingId\}\)/);
  assert.match(ui,/records\.filter\(record=>String\(record\?\.booking\?\.id/);
- assert.match(ui,/本筆預約處理紀錄/);
+ assert.match(read('frontdesk/index.html'),/本筆預約處理紀錄/);
+ assert.doesNotMatch(read('frontdesk/index.html'),/現場預約處理紀錄/);
+ assert.doesNotMatch(read('frontdesk-shared/index.html'),/衝突預約處理紀錄/);
+ assert.doesNotMatch(read('frontdesk-shared/app.js'),/shared-frontdesk\.history/);
  assert.doesNotMatch(sql,/grant execute on function public\.platform_frontdesk_request[^;]+to anon/i);
 });
 

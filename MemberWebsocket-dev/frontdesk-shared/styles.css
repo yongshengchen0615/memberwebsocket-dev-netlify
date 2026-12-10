@@ -62,8 +62,6 @@ a { color: var(--theme-link); }
 }
 .booking-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .booking-actions > button { flex: 0 1 auto; }
-#historyPanel summary { cursor: pointer; padding: 10px 0; font-weight: 750; }
-#historyPanel[open] > *:not(summary) { margin-top: 8px; }
 #reviewDialog {
   width: min(500px, calc(100% - 24px)); max-height: min(88dvh, 720px); overflow: auto;
   padding: 16px; border-radius: 14px; border: 1px solid var(--theme-border); background: var(--theme-surface);
