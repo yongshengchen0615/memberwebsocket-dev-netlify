@@ -596,7 +596,17 @@
   function onsiteOptionAllowed(index) {
     if (!hasOnsitePolicy()) return true;
     if (needsPrimaryBeforeOnsite() || (state.requirePrimaryTechnician && state.participantTechnicians[index]===state.primaryTechnicianId)) return false;
-    if (!participantServices(index).length || !state.participantGenders[index]) return false;
+    const gender = state.participantGenders[index];
+    if (gender !== 'male' && gender !== 'female') return false;
+    const selectedServices = participantServices(index);
+    if (!selectedServices.length) {
+      // When primary selection is not mandatory, let each guest choose the
+      // general option before their services, if a compatible item exists.
+      // buildParticipants still requires all items before any slot or write.
+      return !state.requirePrimaryTechnician && state.allowMemberOnsiteGeneral === true &&
+        state.services.some(service => service.isActive !== false &&
+          (gender !== 'female' || !requiresFemaleTechnician(service)));
+    }
     return (onsiteMode(index) === 'female' ? state.allowMemberOnsiteFemale : state.allowMemberOnsiteGeneral) === true;
   }
   function onsiteChoicePending(index) {
@@ -620,9 +630,17 @@
   function reconcileOnsiteChoices() {
     if (!hasOnsitePolicy()) return;
     for (let index=0;index<state.partySize;index++) {
-      if (!onsiteOptionAllowed(index) || state.participantTechnicians[index] ||
-          (state.participantOnsite[index] && state.participantOnsite[index] !== onsiteMode(index))) {
-        state.participantOnsite[index]=false;
+      const selected = state.participantOnsite[index];
+      if (!selected) continue;
+      const mode = onsiteMode(index);
+      if (!onsiteOptionAllowed(index) || state.participantTechnicians[index]) {
+        state.participantOnsite[index] = false;
+      } else if (selected === 'general' && mode === 'female') {
+        // An explicit general choice can narrow to female only. Do not
+        // broaden a female-only choice back to general without consent.
+        state.participantOnsite[index] = 'female';
+      } else if (selected !== mode) {
+        state.participantOnsite[index] = false;
       }
     }
   }
@@ -717,7 +735,7 @@
     state.technicians.filter((technician) => technicianEligibleForParticipant(index, technician)).forEach((technician) => {
       const option = document.createElement('option');
       option.value = technician.technicianId;
-      option.textContent = technician.technicianId === state.primaryTechnicianId ? `${technician.name}（主要技師）` : technician.name;
+      option.textContent = namedTechnicianLabel(technician);
       option.disabled = selectedElsewhere.has(technician.technicianId);
       select.appendChild(option);
     });
@@ -1544,7 +1562,13 @@
     }
     const tech = technicianById(id);
     if (!tech) return '現場安排';
-    return id === state.primaryTechnicianId ? `${tech.name}（主要技師）` : tech.name;
+    return namedTechnicianLabel(tech);
+  }
+
+  function namedTechnicianLabel(technician) {
+    const gender = technician.gender === 'male' ? '（男）' : technician.gender === 'female' ? '（女）' : '';
+    const primary = technician.technicianId === state.primaryTechnicianId ? '（主要技師）' : '';
+    return `${technician.name}${gender}${primary}`;
   }
 
   function technicianById(id) {
