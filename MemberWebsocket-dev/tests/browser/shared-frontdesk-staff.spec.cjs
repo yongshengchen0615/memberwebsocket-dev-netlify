@@ -500,6 +500,8 @@ test('merchant and technician tabs scope three reviewed states and preserve unas
  await expect(page.getByText('甲未指定')).toBeVisible();
  await expect(page.getByText('甲客戶')).toHaveCount(0);
  await merchants.getByRole('button',{name:/乙櫃檯/}).click();
+ await expect(merchants.getByRole('button',{name:/^乙櫃檯，/})).toHaveAttribute('aria-pressed','true');
+ await expect(nav.locator('.technician-tab-title')).toHaveText(['10號']);
  await expect(page.getByText('乙客戶')).toBeVisible();
  await expect(page.getByText('甲未指定')).toHaveCount(0);
  const views=page.getByRole('navigation',{name:'預約狀態'});

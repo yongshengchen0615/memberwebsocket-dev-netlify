@@ -1574,12 +1574,16 @@ test('adopted source booking link opens B pending queue, not A, and does not exp
  await page.goto(base+'/frontdesk/?business=shop-a');
  await expect(page.locator('#status')).toHaveText('共用櫃檯｜A 店共用櫃檯');
  await expect(page.locator('#businessName')).toHaveText('來源 A｜櫃檯');
+ const sourceMerchants=page.getByRole('navigation',{name:'依商家查看預約'});
+ const sourceTechs=page.getByRole('navigation',{name:'依技師查看預約'});
+ await expect(sourceMerchants.getByRole('button',{name:/^A 店共用櫃檯，/})).toHaveAttribute('aria-pressed','true');
+ await expect(sourceTechs.locator('.technician-tab-title')).toHaveText(['10號']);
  await page.goto(base+'/frontdesk/?business=shop-a&targetBusiness=shop-b');
  await expect(page.locator('#status')).toHaveText('共用櫃檯｜正在處理 商家 B 的預約。');
  await expect(page.getByText('預約人：B 待審核預約')).toBeVisible();
- await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/^商家 B｜10號，待確認 1 筆/})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('navigation',{name:'依技師查看預約'}).getByRole('button',{name:/^10號，待確認 1 筆/})).toHaveAttribute('aria-pressed','true');
  const tabs=page.getByRole('navigation',{name:'依技師查看預約'});
- const pending=tabs.getByRole('button',{name:/^商家 B｜10號，待確認 1 筆/}).locator('.technician-tab-pending');
+ const pending=tabs.getByRole('button',{name:/^10號，待確認 1 筆/}).locator('.technician-tab-pending');
  const empty=page.getByRole('navigation',{name:'依商家查看預約'}).getByRole('button',{name:/A 店共用櫃檯，待確認 0 筆/});
  await page.evaluate(()=>document.documentElement.dataset.theme='light');
  await expect(pending).toHaveText('1');
