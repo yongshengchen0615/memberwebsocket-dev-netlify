@@ -52,7 +52,7 @@
       'loadingView', 'errorView', 'errorTitle', 'errorMessage', 'joinMemberButton', 'retryButton', 'bookingView',
       'memberName', 'memberProfileName', 'memberCode', 'memberTier',
       'bookingForm', 'servicePicker', 'serviceEmpty', 'selectedServiceList', 'selectedServiceEmpty', 'selectionSummary',
-      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderEnabled', 'bookingReminderLeadHours', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
+      'bookingDate', 'slotHint', 'slotGrid', 'retryBookingSlotsButton', 'memberNote', 'bookingReminderLeadHours', 'bookingReminderConfirmSummary', 'formMessage', 'submitBookingButton',
       'bookingList', 'bookingEmpty', 'bookingManagementStatus', 'bookingHistoryState', 'bookingHistoryStatus', 'retryBookingHistoryButton', 'bookingConfirmModal', 'closeBookingConfirmButton', 'cancelBookingConfirmButton',
       'bookingConfirmSummary', 'bookingConfirmMessage', 'confirmBookingButton',
       'bookingBenefitModal', 'closeBookingBenefitButton', 'backToBookingReviewButton',
@@ -73,10 +73,6 @@
       option.textContent = `預約前 ${hours} 小時`;
       els.bookingReminderLeadHours.append(option);
     }
-    els.bookingReminderEnabled.addEventListener('change', () => {
-      els.bookingReminderLeadHours.disabled = !els.bookingReminderEnabled.checked;
-      state.pendingBookingWrite = null;
-    });
     els.bookingReminderLeadHours.addEventListener('change', () => { state.pendingBookingWrite = null; });
     document.getElementById('cancelEditBookingButton').addEventListener('click', endEditing);
     window.addEventListener('booking:date-selected', beginNewBookingFromDateSelection);
@@ -943,8 +939,8 @@
   }
 
   function reminderPreference() {
-    if (!els.bookingReminderEnabled.checked) return { reminderEnabled: false };
     const raw = els.bookingReminderLeadHours.value;
+    if (raw === 'none') return { reminderEnabled: false };
     return raw === 'legacy' && state.legacyReminderTime
       ? { reminderEnabled: true, reminderTime: state.legacyReminderTime }
       : { reminderEnabled: true, reminderLeadHours: Number(raw) };
@@ -953,29 +949,26 @@
   function resetReminderPreference() {
     state.legacyReminderTime = null;
     els.bookingReminderLeadHours.querySelector('[value="legacy"]')?.remove();
-    els.bookingReminderLeadHours.value = '1';
-    els.bookingReminderEnabled.checked = false;
-    els.bookingReminderLeadHours.disabled = true;
+    els.bookingReminderLeadHours.value = 'none';
   }
 
   function restoreReminderPreference(booking) {
     resetReminderPreference();
+    if (booking.reminderEnabled !== true) return;
     const hours = Number(booking.reminderLeadHours);
     if (validReminderHours(hours)) {
       els.bookingReminderLeadHours.value = String(hours);
-    } else if (booking.reminderEnabled === true) {
+    } else {
       const time = String(booking.reminderTime || '18:00').slice(0, 5);
       if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
         state.legacyReminderTime = time;
         const option = document.createElement('option');
         option.value = 'legacy';
         option.textContent = `保留原設定：前一天 ${time}`;
-        els.bookingReminderLeadHours.prepend(option);
+        els.bookingReminderLeadHours.querySelector('[value="none"]').after(option);
         els.bookingReminderLeadHours.value = 'legacy';
       }
     }
-    els.bookingReminderEnabled.checked = booking.reminderEnabled === true;
-    els.bookingReminderLeadHours.disabled = !els.bookingReminderEnabled.checked;
   }
 
   function reminderError() {
