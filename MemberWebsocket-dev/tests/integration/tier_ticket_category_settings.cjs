@@ -28,6 +28,8 @@ test('typed ticket settings save independently across native root, merchant tier
     const drafts = migration('20261205164529_root_preconfigure_membership_tiers.sql');
     await h.db.exec(drafts.slice(0,drafts.indexOf('DO $patch$')));
     await h.db.exec(migration('20261205164552_tier_ticket_category_limits.sql'));
+    await h.db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql'));
+    await h.db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
     const issuedAt = new Date().toISOString();
     const root = async (tenant,settings=null) => (await h.db.query(
       'select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) as r',
@@ -178,6 +180,8 @@ test('typed ticket settings save independently across native root, merchant tier
     assert.equal(activated[0].eventTicketsPerDay,3);
 
     const future = await h.approve('U'+'4'.repeat(32),'typed-tier-future-'+id);
+    assert.ok((await h.db.query('select to_regclass($1) v',
+      [future.runtime_schema+'.friend_booking_service_credits'])).rows[0].v);
     const columns=(await h.db.query(`select column_name from information_schema.columns
       where table_schema=$1 and table_name='membership_tier_settings'
         and column_name in ('point_tickets_per_use','event_tickets_per_day') order by column_name`,[future.runtime_schema])).rows;
@@ -209,4 +213,222 @@ test('typed ticket settings save independently across native root, merchant tier
     }
 
   } finally { await h.db.close(); }
+});
+
+test('AC-004: the friend booking service bonus rate is separate, validated and preserved across legacy writes',async()=>{
+  const usePostgres = process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+  try{
+    const active=await h.approve('U'+'2'.repeat(32),'friend-tier-active');
+    const closed=await h.approve('U'+'3'.repeat(32),'friend-tier-closed',{membership:false,booking:true,points:true,events:true,calendar:false,integrations:false,testing:false,usage:false});
+    for(const name of ['20261129102000_tier_privileges.sql','20261129130000_monthly_tier_privilege_visibility.sql','20261130062000_tier_min_online_booking_days.sql'])await h.db.exec(migration(name));
+    await h.db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+    const authority=migration('20261205164000_root_merchant_settings_authority.sql');
+    await h.db.exec(authority.slice(0,authority.indexOf("-- Use the established narrow root summary")));
+    await h.db.exec(migration('20261205164050_root_merchant_membership_tiers.sql'));
+    const drafts=migration('20261205164529_root_preconfigure_membership_tiers.sql');
+    await h.db.exec(drafts.slice(0,drafts.indexOf('DO $patch$')));
+    await h.db.exec(migration('20261205164552_tier_ticket_category_limits.sql'));
+    await h.db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql'));
+    const issuedAt=new Date().toISOString();
+    const root=async(tenant,settings=null)=>(await one('select public.platform_root_merchant_membership_tiers($1,$2,$3,$4) r',
+      [h.root,tenant.slug,issuedAt,settings&&JSON.stringify(settings)])).r.tiers;
+    const withRate=rows=>input(rows).map((row,i)=>({...row,friendBookingBonusPercent:[0,12,34,100][i]}));
+    assert.deepEqual((await root(active)).map(row=>row.friendBookingBonusPercent),[0,0,0,0]);
+    const saved=await root(active,withRate(await root(active)));
+    assert.deepEqual(saved.map(row=>row.friendBookingBonusPercent),[0,12,34,100]);
+    assert.deepEqual(saved.map(row=>row.activityBonusPercent),[5,5,5,5]);
+    for(const bad of [-1,101,1.2,'12',null]){
+      const invalid=withRate(await root(active));invalid[1].friendBookingBonusPercent=bad;
+      await assert.rejects(root(active,invalid),/INVALID_TIER_PRIVILEGES/);
+    }
+    const legacy=await root(active,input(await root(active)));
+    assert.deepEqual(legacy.map(row=>row.friendBookingBonusPercent),[0,12,34,100]);
+    const draft=async(settings=null)=>(await one(`select platform_private.root_closed_member_tiers(t,$2::jsonb,$3::jsonb) r
+      from platform_private.tenants t where id=$1`,[closed.id,JSON.stringify({actor:h.root,issuedAt,
+      sessionExpiresAt:'2099-01-01T00:00:00Z'}),settings&&JSON.stringify({draftOnly:true,tierSettings:settings})])).r;
+    const staged=await draft(withRate((await draft()).tierSettings));
+    assert.deepEqual(staged.tierSettings.map(row=>row.friendBookingBonusPercent),[0,12,34,100]);
+    assert.equal((await one(`select friend_booking_bonus_percent r from ${closed.runtime_schema}.membership_tier_settings where tier_key='silver'`)).r,0);
+    await one("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[closed.id]);
+    assert.equal((await root(closed))[1].friendBookingBonusPercent,12);
+    const fresh=await h.approve('U'+'4'.repeat(32),'friend-tier-future');
+    assert.deepEqual((await root(fresh)).map(row=>row.friendBookingBonusPercent),[0,0,0,0]);
+  }finally{await h.db.close();}
+});
+
+test('AC-005: a member-origin settlement credits the requesting friend using their own rate, with append-only corrections',async()=>{
+  const usePostgres=process.env.CI==='true' && Boolean(process.env.POSTGRES_TEST_PORT);
+  const h=await fixture(usePostgres ? await require('./postgres/database.cjs')() : {});
+  const one=(sql,args=[])=>h.db.query(sql,args).then(r=>r.rows[0]);
+  const owner='U'+'2'.repeat(32);
+  try{
+    const merchant=await h.approve(owner,'friend-time-active'),s=merchant.runtime_schema;
+    const outsider=await h.approve('U'+'3'.repeat(32),'friend-time-isolated');
+    await h.db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+    // Settings tests above cover the real save authority. Here seed just the
+    // dedicated field to isolate settlement and correction behavior.
+    for(const scope of [s,outsider.runtime_schema])
+      await h.db.exec(`alter table ${scope}.membership_tier_settings add column friend_booking_bonus_percent integer not null default 0`);
+    await h.db.exec(migration('20261205164555_friend_booking_service_time_bonus.sql').split('CREATE FUNCTION platform_private.install_friend_booking_bonus_settings')[0]);
+    await h.db.exec(migration('20261205164556_friend_booking_time_settlement.sql'));
+    const addMember=async (scope,code,letter)=>(await one(`insert into ${scope}.members
+      (line_user_id,member_code,status,membership_status,is_test_account)
+      values($1,$2,'active','active',true) returning id`,['U'+letter.repeat(32),code])).id;
+    const a=await addMember(s,'FRIEND-A','a'),b=await addMember(s,'FRIEND-B','b'),later=await addMember(s,'FRIEND-C','c');
+    const foreign=await addMember(outsider.runtime_schema,'FRIEND-A','a');
+    const sum=async(id,scope=s)=>(await one(`select coalesce(sum(minutes),0)::int n from ${scope}.service_time_entries where member_id=$1`,[id])).n;
+    await one(`insert into ${s}.service_time_entries(entry_id,member_id,minutes,note,created_by)
+      values('SE-FRIEND-SEED',$1,600,'Synthetic initial minutes',$2)`,[a,owner]);
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=case tier_key when 'silver' then 33 when 'general' then 10 else 0 end`);
+    assert.equal((await one(`select ${s}.current_tier_key($1) k`,[a])).k,'silver');
+    const friendship=async (from,to)=>one(`insert into ${s}.member_friendships(member_a,member_b,requested_by,status,updated_at)
+      values(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'accepted',clock_timestamp()-interval '2 days')`,[from,to]);
+    await friendship(a,b);
+    const type=(await one(`insert into ${s}.booking_service_types(name) values('Referral QA') returning id`)).id;
+    const card=(await one(`insert into ${s}.point_cards(card_id,title,status,expiry_mode,created_by,updated_by)
+      values('FRIEND-QA-CARD','QA','active','unlimited',$1,$1) returning id`,[owner])).id;
+    await one(`insert into ${s}.booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point)
+      values($1,$2,30)`,[type,card]);
+    const service=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,created_by)
+      values('Referral QA',60,100,'Referral QA',$1) returning id`,[owner])).id;
+    const tech=(await one(`insert into ${s}.booking_technicians(name,is_active) values('QA tech',true) returning id`)).id;
+    await one(`update ${s}.booking_settings set primary_technician_id=$1`,[tech]);
+    const create=async (key,time,booker=b,offering=service)=>(await one(`select (${s}.create_group_booking_request_v2(
+      $1,$2,(now() at time zone 'Asia/Taipei')::date+5,$4::time,$3,'')).id id`,
+      [key,booker,JSON.stringify([{technicianId:tech,items:[{serviceId:offering,quantity:1}]}]),time])).id;
+    const settle=async id=>(await one(`select ${s}.complete_booking_with_rewards_request($1,updated_at,$2,'') r
+      from ${s}.bookings where id=$1`,[id,owner])).r;
+    const confirm=async (id,patch='')=>{
+      await h.db.exec(`alter table ${s}.bookings disable trigger user`);
+      await one(`update ${s}.bookings set status='confirmed',booking_date=(now() at time zone 'Asia/Taipei')::date-1
+        ${patch} where id=$1`,[id]);
+      await h.db.exec(`alter table ${s}.bookings enable trigger user`);
+    };
+    const booking=await create('BOOK-friend-qa-first','10:00');
+    assert.equal(await sum(a),600,'no minutes at booking creation');
+    await friendship(later,b);
+    await one(`update ${s}.member_friendships set updated_at=clock_timestamp()+interval '1 second' where requested_by=$1`,[later]);
+    await confirm(booking);
+    assert.equal((await settle(booking)).serviceMinutes,60);
+    assert.equal(await sum(a),619,'A gets floor(60×33%), not B’s 10%');
+    assert.equal(await sum(b),60);
+    assert.equal(await sum(later),0,'acceptance after the booking is not eligible');
+    assert.equal(await sum(foreign,outsider.runtime_schema),0);
+    assert.equal((await one(`select count(*)::int n from ${s}.point_entries where member_id=$1`,[a])).n,0);
+    await assert.rejects(settle(booking),/INVALID_BOOKING_TRANSITION|BOOKING_COMPLETION_ALREADY_SETTLED/);
+    assert.equal(await sum(a),619);
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=99 where tier_key='silver'`);
+    const correction=async (key,minutes,apply=false,expected=null,target=booking)=>(await one(`
+      select ${s}.correct_completed_booking_request($1,updated_at,$2,$3,'QA correction',$4,$5,$6) r
+      from ${s}.bookings where id=$1`,[target,owner,key,JSON.stringify([{position:1,items:minutes?[{serviceId:service,quantity:1,minutes}]:[]}]),apply,expected])).r;
+    const down=await correction('QA-FRIEND-MINUS',30);
+    assert.equal(down.friendBookingBonusMinutesDelta,-10);
+    assert.equal(await sum(a),619,'preview makes no changes');
+    assert.ok(!JSON.stringify(down).includes(a),'only aggregate friend delta is shown in management');
+    await correction('QA-FRIEND-MINUS',30,true,down);
+    assert.equal((await correction('QA-FRIEND-MINUS',30,true,down)).alreadyApplied,true);
+    assert.equal(await sum(a),609,'correction keeps the initial 33%');
+    const up=await correction('QA-FRIEND-PLUS',60);
+    assert.equal(up.friendBookingBonusMinutesDelta,10);
+    await correction('QA-FRIEND-PLUS',60,true,up);
+    assert.equal(await sum(a),619);
+    const manual=await create('PHONE-friend-qa-manual','12:00');
+    await confirm(manual);
+    await settle(manual);
+    assert.equal(await sum(a),619,'front-desk booking is not a qualifying member booking');
+    const blocked=await create('BOOK-friend-qa-blocked','13:00');
+    await one(`update ${s}.member_friendships set status='blocked' where requested_by=$1`,[a]);
+    await confirm(blocked);
+    await settle(blocked);
+    assert.equal(await sum(a),619);
+    await one(`update ${s}.member_friendships set status='accepted',updated_at=clock_timestamp()-interval '1 day' where requested_by=$1`,[a]);
+    const noTiers=await create('BOOK-friend-qa-disabled-tiers','14:00');
+    await confirm(noTiers);
+    await one(`update platform_private.tenants set entitlements='{"membershipTierEnabled":false}' where id=$1`,[merchant.id]);
+    await settle(noTiers);
+    assert.equal(await sum(a),619);
+    await one("update platform_private.tenants set entitlements='{}' where id=$1",[merchant.id]);
+    const rollback=await create('BOOK-friend-qa-rollback','15:00');
+    await confirm(rollback);
+    await h.db.exec(`create function ${s}.qa_reject_friend_booking_finish() returns trigger language plpgsql as $$
+      begin if new.status='completed' then raise exception 'QA_FRIEND_FINISH_REJECTED'; end if; return new; end $$;
+      create trigger qa_reject_friend_booking_finish before update on ${s}.bookings
+        for each row execute function ${s}.qa_reject_friend_booking_finish();`);
+    await assert.rejects(settle(rollback),/QA_FRIEND_FINISH_REJECTED/);
+    assert.equal(await sum(a),619,'original appointment failure rolls back its new credit');
+    assert.equal((await one(`select count(*)::int n from ${s}.friend_booking_service_credits where booking_id=$1`,[rollback])).n,0);
+    await h.db.exec(`drop trigger qa_reject_friend_booking_finish on ${s}.bookings`);
+    await settle(rollback);
+    assert.equal(await sum(a),678,'successful retry posts one credit at the now-current 99% rate');
+    if(usePostgres){
+      // Reuse the proven morning slot: confirm() moved the earlier booking
+      // to yesterday, and the race should not depend on late-day availability.
+      const sameBooking=await create('BOOK-friend-qa-postgres-race','10:00');
+      await confirm(sameBooking);
+      const clients=await Promise.all([h.db.connect(),h.db.connect()]);
+      const results=await Promise.allSettled(clients.map(c=>c.query(`select ${s}.complete_booking_with_rewards_request(
+        id,updated_at,$2,'') from ${s}.bookings where id=$1`,[sameBooking,owner])));
+      assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+      assert.match(String(results.find(r=>r.status==='rejected').reason),/BOOKING_CONFLICT|INVALID_BOOKING_TRANSITION|BOOKING_COMPLETION_ALREADY_SETTLED/);
+      assert.equal(await sum(a),737,'both client attempts together post only one 59 minute credit');
+      assert.equal((await one(`select count(*)::int n from ${s}.friend_booking_service_credits where booking_id=$1`,[sameBooking])).n,1);
+
+      // Keep the second booking's owner out of the first booking's recommenders.
+      await one(`update ${s}.member_friendships set status='removed' where requested_by=$1`,[later]);
+      await friendship(a,later);
+      await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=case tier_key
+        when 'silver' then 33 when 'gold' then 80 else friend_booking_bonus_percent end,
+        required_service_minutes=case tier_key when 'gold' then 738 else required_service_minutes end`);
+      const first=await create('BOOK-friend-qa-tier-race-first','10:00');
+      // Use another eligible membership service with no point-card reward.
+      // Otherwise the existing point-card row lock serializes these two
+      // checkouts before the actual recommender row lock is exercised.
+      await one(`insert into ${s}.booking_service_types(name) values('Referral QA no card')`);
+      const independentService=(await one(`insert into ${s}.booking_services
+        (title,duration_minutes,price_amount,service_type,created_by)
+        values('Referral QA no card',60,100,'Referral QA no card',$1) returning id`,[owner])).id;
+      const second=await create('BOOK-friend-qa-tier-race-second','12:00',later,independentService);
+      await confirm(first);
+      await confirm(second);
+      const completeAt=(client,id)=>client.query(`select ${s}.complete_booking_with_rewards_request(
+        id,updated_at,$2,'') from ${s}.bookings where id=$1`,[id,owner]);
+      await clients[0].query('begin');
+      try{
+        await completeAt(clients[0],first);
+        await assert.rejects(completeAt(clients[1],second),/BOOKING_CONFLICT: FRIEND_BOOKING_BONUS_BUSY/);
+        assert.equal(await sum(a),737,'other sessions cannot see the uncommitted credit');
+        await clients[0].query('commit');
+      }finally{await clients[0].query('rollback');}
+      assert.equal((await one(`select ${s}.current_tier_key($1) k`,[a])).k,'gold');
+      await completeAt(clients[1],second);
+      for(const [book,rate,minutes] of [[first,33,19],[second,80,48]]) {
+        const credit=await one(`select bonus_percent,credited_minutes from ${s}.friend_booking_service_credits
+          where booking_id=$1 and recommender_id=$2`,[book,a]);
+        assert.deepEqual(credit,{bonus_percent:rate,credited_minutes:minutes});
+      }
+      assert.equal(await sum(a),804);
+    }
+    const tier=(await one(`select ${s}.current_tier_key($1) k`,[a])).k;
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=33 where tier_key=$1`,[tier]);
+    const nonQualifying=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,
+      created_by,counts_toward_membership) values('No service minutes',60,100,'Referral QA',$1,false) returning id`,[owner])).id;
+    const zero=await create('BOOK-friend-qa-zero-original','10:00',b,nonQualifying);
+    await confirm(zero);
+    const beforeZero=await sum(a);
+    assert.equal((await settle(zero)).serviceMinutes,0);
+    assert.equal(await sum(a),beforeZero,'zero minutes creates attribution but no award');
+    const credit=await one(`select bonus_percent,credited_minutes from ${s}.friend_booking_service_credits
+      where booking_id=$1 and recommender_id=$2`,[zero,a]);
+    assert.deepEqual(credit,{bonus_percent:33,credited_minutes:0});
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=99 where tier_key=$1`,[tier]);
+    const addMinutes=await correction('QA-FRIEND-ZERO-CORRECTION',60,false,null,zero);
+    assert.equal(addMinutes.friendBookingBonusMinutesDelta,19);
+    await correction('QA-FRIEND-ZERO-CORRECTION',60,true,addMinutes,zero);
+    assert.equal(await sum(a),beforeZero+19,'zero-minute settlement retains its original rate');
+    for(const role of ['anon','authenticated','service_role']){
+      assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.friend_booking_service_credits'])).v,false);
+    }
+  }finally{await h.db.close();}
 });

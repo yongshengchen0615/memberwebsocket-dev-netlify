@@ -181,6 +181,7 @@ function transport(s, action, p={}, slug='api',record=true) {
     const before=b.items.reduce((n,i)=>n+i.unitDurationMinutes*i.quantity,0);
     const after=p.participants.flatMap(person=>person.items).reduce((n,i)=>n+i.minutes*i.quantity,0);
     const adjustment={before:{serviceMinutes:before,friendRewardMinutes:0},after:{serviceMinutes:after,friendRewardMinutes:0},serviceMinutesDelta:after-before,pointDeltas:[{memberId:b.memberId,cardTitle:'QA card',delta:Math.floor(after/30)-Math.floor(before/30)}]};
+    if(b.qaFriendRate)adjustment.friendBookingBonusMinutesDelta=Math.floor(after*b.qaFriendRate/100)-Math.floor(before*b.qaFriendRate/100);
     if(action.endsWith('.correct')){b.items=p.participants[0].items.map(i=>({...i,unitDurationMinutes:i.minutes,serviceTitle:s.services.find(x=>x.serviceId===i.serviceId)?.title}));b.updatedAt=stamp();}
     return {adjustment,booking:b};
   }

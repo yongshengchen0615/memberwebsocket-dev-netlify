@@ -389,6 +389,7 @@ test('root merchant settings use dedicated LINE at both requested routes without
   const readTierMigration=name=>fs.readFileSync(path.resolve(root,'supabase/migrations',name),'utf8');
   await h.db.exec(readTierMigration('20261205164529_root_preconfigure_membership_tiers.sql').split('DO $patch$')[0]);
   await h.db.exec(readTierMigration('20261205164552_tier_ticket_category_limits.sql'));
+  await h.db.exec(readTierMigration('20261205164555_friend_booking_service_time_bonus.sql'));
 
   const schema='business_'+tenant.id.replaceAll('-','');
   expect(schema).toMatch(/^business_[0-9a-f]{32}$/);
@@ -486,11 +487,12 @@ test('root merchant settings use dedicated LINE at both requested routes without
   await gold.getByLabel('會員活動加成百分比').fill('8');
   await gold.getByLabel('集點卡單次最多使用票券數').fill('2');
   await gold.getByLabel('每日最多使用活動票券數').fill('4');
+  await gold.getByLabel('好友預約服務時數加成（%）').fill('33');
   await page.getByRole('button',{name:'儲存會員階級'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已儲存此商家的設定。');
   await expect(gold.getByLabel('卡面樣式')).toHaveValue('ocean');
   const tierGet={action:'platform.root.merchant-entry.membership-tiers.get',business:tenant.slug};
-  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4});
+  expect((await h.call(tierGet)).body.data.tiers.find(t=>t.tierKey==='gold')).toMatchObject({styleKey:'ocean',activityBonusPercent:8,pointTicketsPerUse:2,eventTicketsPerDay:4,friendBookingBonusPercent:33});
   expect((await h.call(tierGet,'manager')).status).toBe(403);
   await page.getByRole('button',{name:'載入會員條款'}).click();
   await expect(page.locator('#rootMerchantSettingsStatus')).toHaveText('已載入會員條款。');

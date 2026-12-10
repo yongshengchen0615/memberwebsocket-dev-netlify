@@ -44,3 +44,55 @@ test('current referral SQL rewards only the caller, replays once and rolls back 
   });
  }finally{await db.close();}
 });
+
+test('AC-002: accepting a tenant friendship evaluates the requester coupon once and does not require a campaign',async()=>{
+ const h=await require('./business-runtime-fixture.cjs')();
+ const db=h.db,one=async(sql,args=[]) => (await db.query(sql,args)).rows[0];
+ const migration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+ const owner='U'+'4'.repeat(32);
+ try{
+  const tenant=await h.approve(owner,'friend-coupon-existing'),s=tenant.runtime_schema;
+  // The runtime fixture uses the real provisioner and roster but predates the
+  // entitlement column; apply the actual policy function before this change.
+  await db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+  await db.exec(migration('20261205162100_event_ticket_type_issuance.sql').split('CREATE FUNCTION platform_private.guard_activity_ticket_definition()')[0]);
+  const ids={};
+  for(const [code,invite,letter]of [['AAAA','A000000001','a'],['BBBB','B000000001','b'],['CCCC','C000000001','c'],['DDDD','D000000001','d'],['EEEE','E000000001','e']]){
+    const line='U'+letter.repeat(32);
+    const created=await one(`insert into ${s}.members(line_user_id,member_code,invite_code,status,membership_status,is_test_account,display_name)
+      values($1,$2,$3,'active','active',true,$4)returning id`,[line,code,invite,code==='BBBB'?'陳測試':'測試會員']);
+    ids[code]={id:created.id,line};
+  }
+  await db.exec(migration('20261205164554_member_friend_accept_rewards.sql'));
+  const action=(actor,op,code)=>one(`select ${s}.member_friend_action($1,$2,$3) result`,[ids[actor].line,op,code]).then(r=>r.result);
+  const accept=(actor,code)=>one(`select ${s}.member_friend_accept($1,$2) result`,[ids[actor].line,code]).then(r=>r.result);
+  const claims=()=>one(`select count(*)::int n from ${s}.event_ticket_claims where ticket_type='referral'`).then(r=>r.n);
+  assert.equal((await action('AAAA','request','CCCC')).status,'pending');
+  assert.deepEqual(await accept('CCCC','AAAA'),{status:'accepted'});
+  assert.equal(await claims(),0);
+  await one(`insert into ${s}.event_tickets(event_ticket_id,title,ticket_type,status,quota,allowed_tier_keys,ends_on,created_by,updated_by)
+    values('QA-FRIEND-SOURCE','QA referral','referral','active',1,array(select tier_key from ${s}.membership_tier_settings),current_date+7,$1,$1)`,[owner]);
+  assert.equal((await action('AAAA','request','BBBB')).status,'pending');
+  assert.equal(await claims(),0,'a pending request cannot issue a coupon');
+  await assert.rejects(accept('AAAA','BBBB'),/FRIEND_ACCEPT_DENIED/);
+  assert.deepEqual(await accept('BBBB','AAAA'),{status:'accepted'},'recipient does not see requester private reward');
+  const reward=await one(`select inviter_member_id,invitee_member_id from ${s}.member_referrals`);
+  assert.deepEqual(reward,{inviter_member_id:ids.AAAA.id,invitee_member_id:ids.BBBB.id});
+  assert.equal((await one(`select member_id from ${s}.event_ticket_claims where ticket_type='referral'`)).member_id,ids.AAAA.id);
+  const sources=(id)=>one(`select ${s}.member_friend_referral_coupon_sources($1) result`,[id]).then(r=>r.result);
+  const claim=(await one(`select claim_id from ${s}.event_ticket_claims where ticket_type='referral'`)).claim_id;
+  assert.deepEqual(await sources(ids.AAAA.id),{[claim]:'陳○（BBBB）'});
+  assert.deepEqual(await sources(ids.BBBB.id),{});
+  await accept('BBBB','AAAA');
+  await action('AAAA','remove','BBBB');await action('AAAA','request','BBBB');await accept('BBBB','AAAA');
+  await action('AAAA','request','DDDD');await accept('DDDD','AAAA');
+  assert.equal(await claims(),1);
+  await one(`update platform_private.tenants set entitlements='{"disabledEventTicketTypes":["referral"]}' where id=$1`,[tenant.id]);
+  await one(`update ${s}.event_tickets set quota=3 where event_ticket_id='QA-FRIEND-SOURCE'`);
+  await action('AAAA','request','EEEE');await accept('EEEE','AAAA');
+  assert.equal(await claims(),1);
+  assert.equal((await one("select has_function_privilege('authenticated',$1,'execute') v",[s+'.member_friend_accept(text,text)'])).v,false);
+  const fresh=await h.approve('U'+'5'.repeat(32),'friend-coupon-future');
+  assert.ok((await one('select to_regprocedure($1) sig',[fresh.runtime_schema+'.member_friend_accept(text,text)'])).sig);
+ }finally{await db.close();}
+});

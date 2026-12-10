@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/api/index.ts'), 'utf8')
   .replace(/^import .*\n/gm, '').replace(/^export default .*;\s*$/gm, '');
-function api() {
+function api(scopedBusiness = null) {
   const requireActiveAdminContract = async ({ supabase, identity, createError }) => {
     const result = await supabase.from('admins').select('*').eq('line_user_id', identity.lineUserId).maybeSingle();
     if (result.error) throw createError(500, 'DATABASE_ERROR', 'admin lookup failed');
@@ -24,6 +24,7 @@ function api() {
     Date, Intl, Set, Map, console, crypto: require('node:crypto').webcrypto, TextEncoder,
     requireActiveAdminContract, verifyLineIdTokenContract,
     hasCurrentTermsConsent: async () => true,
+    ...(scopedBusiness ? { businessContext: () => scopedBusiness } : {}),
   });
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/tier-visibility.ts'),'utf8').replace(/^import .*\n/gm,'').replace(/^export /gm,'')),context);
   const usage=fs.readFileSync(path.join(__dirname,'../supabase/functions/_shared/booking-ticket-usage.ts'),'utf8').replace(/^export /gm,'');
@@ -77,6 +78,7 @@ function database({ rows = {}, errorTable, hold = () => false, calendarResultId 
     calls.push({ table: name, args });
     if (name === 'apply_calendar_batch') return Promise.resolve({ data: [{ calendarItemId: calendarResultId }], error: name === errorTable ? { message: 'fixture database failure' } : null });
     if (name === 'member_ticket_booking_options') return Promise.resolve({data: data.bookingOptions || {points:{},event:{}}, error:name===errorTable?{message:'fixture database failure'}:null});
+    if (name === 'member_friend_referral_coupon_sources') return Promise.resolve({data:data.friendCouponSources || {},error:name===errorTable?{message:'fixture database failure'}:null});
     if (name === 'member_service_minute_totals') {
       const totals = args.p_member_ids.map(member_id => ({ member_id, total_minutes: (data.service_time_entries || []).filter(row => row.member_id === member_id).reduce((sum, row) => sum + row.minutes, 0) }));
       const result = { data: totals, error: name === errorTable ? { message: 'fixture database failure' } : null };
@@ -370,4 +372,27 @@ for(const [action,refField,ref,kind]of [['user.pointcard.ticket.redeem','ticketI
   await context.handleAction(db,identity,action,{[refField]:ref,bookingId,requestId:'QA-USE-123456',lineUserId:'forged-owner',memberId:'forged-member'});
   const args=db.calls.find(c=>c.table==='redeem_member_tickets_for_booking_request').args;
   assert.equal(args.p_line_user_id,identity.lineUserId);assert.equal(args.p_booking_id,bookingId);assert.equal(args.p_kind,kind);assert.equal(args.p_request_id,'QA-USE-123456');assert.deepEqual(Array.from(args.p_refs),[ref]);
+});
+
+test('AC-003: only owned referral claims receive private friendship provenance in current or used tickets',async()=>{
+  const current={...event,id:'ref-now',event_ticket_id:'REF-NOW',ticket_type:'referral',referral_source_event_ticket_id:'campaign'};
+  const history={...current,id:'ref-used',event_ticket_id:'REF-USED'};
+  const rows={event_tickets:[current,history,event],friendCouponSources:{
+    'REF-CLAIM':'陳○（BBBB）','REF-USED-CLAIM':'林○（CCCC）','NON-REF':'不應顯示','OTHER-OWNER':'不應顯示',
+  },event_ticket_claims:[
+    {member_id:member.id,event_ticket_id:current.id,claim_id:'REF-CLAIM',status:'claimed',ticket_type:'referral'},
+    {member_id:member.id,event_ticket_id:history.id,claim_id:'REF-USED-CLAIM',status:'used',ticket_type:'referral',event_tickets:history},
+    {member_id:member.id,event_ticket_id:event.id,claim_id:'NON-REF',status:'claimed',ticket_type:'coupon'},
+    {member_id:'other',event_ticket_id:current.id,claim_id:'OTHER-OWNER',status:'claimed',ticket_type:'referral'},
+  ]};
+  const db=database({rows});
+  const result=await api({entitlements:{}}).eventBootstrap(db,member);
+  const sources=(offers)=>Object.fromEntries(offers.map(o=>[o.claim?.claimId,o.friendCouponSource]));
+  assert.deepEqual(sources(result.offers),{'REF-CLAIM':'陳○（BBBB）','NON-REF':undefined});
+  assert.deepEqual(sources(result.usedTickets),{'REF-USED-CLAIM':'林○（CCCC）'});
+  assert.deepEqual(db.calls.filter(c=>c.table==='member_friend_referral_coupon_sources').map(c=>c.args.p_member_id),[member.id]);
+  const unavailable=database({rows,errorTable:'member_friend_referral_coupon_sources'});
+  const fallback=await api({entitlements:{}}).eventBootstrap(unavailable,member);
+  assert.equal(fallback.offers.length,result.offers.length);
+  assert.equal(fallback.offers.find(o=>o.claim?.claimId==='REF-CLAIM').friendCouponSource,undefined);
 });

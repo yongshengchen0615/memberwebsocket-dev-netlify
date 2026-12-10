@@ -44,8 +44,9 @@ test('AC-003: member and point card show copyable member number instead of QR di
   assert.doesNotMatch(memberHtml, /friend-qr-decoder\.js|friend-qrcode\.js|friend-qr-scanner\.js/);
 });
 
-test('AC-004: member card retires friendship management without removing invitation benefits', () => {
-  assert.doesNotMatch(read('member/index.html'), /friends\.js|openMemberFriends/);
+test('AC-004: member card restores friendship management without removing invitation benefits', () => {
+  assert.match(read('member/index.html'), /member-friends\.js/);
+  assert.doesNotMatch(read('booking/index.html'), /member-friends\.js|openMemberFriends/);
   assert.match(read('member/member-growth.js'), /member\.referral\.bind/);
   assert.match(read('member/member-invitations.js'), /member\.invitation\.create/);
 });

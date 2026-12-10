@@ -38,11 +38,12 @@ const mock = [
   'window.__requests=[];window.__transferred=new URLSearchParams(location.search).get("transferred")==="1";',
   'window.__hasFriends=new URLSearchParams(location.search).get("friends")!=="0";',
   'window.__gifted=new URLSearchParams(location.search).get("gift")==="1";',
+  'window.__referralSource=new URLSearchParams(location.search).get("source")==="1";',
   'window.__canUse=new URLSearchParams(location.search).get("use")==="1";',
   'window.TicketBookingChoice={eventOptions:()=>({requiresBooking:false,bookings:[]}),mount(){},selected:()=>"BOOKING1",lock(){}};',
   'window.confirm=(message)=>{window.__confirmMessage=message;return true;};',
   'const ticket={eventTicketId:"EVENT-GIFT-1",title:"好友轉贈測試票券",description:"未使用活動券",',
-  'ticketType:"coupon",startsOn:"2026-11-01",endsOn:"2026-12-31",allowedTierKeys:window.__gifted?["gold"]:["general"]};',
+  'ticketType:window.__referralSource?"referral":"coupon",startsOn:"2026-11-01",endsOn:"2026-12-31",allowedTierKeys:window.__gifted?["gold"]:["general"]};',
   'window.MemberSystem={bindDialogKeyboard(){},loadConfig:async()=>({}),signIn:async()=>"token",',
   'subscribeRealtime(){},request:async(_cfg,client,token,action,payload={})=>{',
   'window.__requests.push({client,token,action,payload});',
@@ -60,6 +61,7 @@ const mock = [
   'offers:[...(window.__transferred?[]:[{ticket,claim:{claimId:"CLAIM-GIFT-1",status:"available",ticketType:"coupon"},',
   'availability:"active",tierEligible:true,canClaim:false,canUse:window.__canUse,history:false,receivedAsGift:window.__gifted,',
   'giftFromDisplayName:window.__gifted?"好友小華":"",giftTransferredAt:window.__gifted?"2026-11-25T10:45:00Z":"",',
+  'friendCouponSource:window.__referralSource?"陳○（MEMBERB1）":"",',
   'transferredOut:false}]),',
   '...(new URLSearchParams(location.search).get("multiple")==="1"?[{ticket,claim:{claimId:"CLAIM-GIFT-2",status:"available",ticketType:"coupon"},',
   'availability:"active",tierEligible:true,canClaim:false,canUse:false,history:false,receivedAsGift:true,',
@@ -356,4 +358,19 @@ test('AC-TICKET-VISUAL-002: dark mode has legible ticket, transfer and usage sur
   });
   expect(uiContrast(usageTheme.text, usageTheme.background)).toBeGreaterThanOrEqual(4.5);
   expect(uiContrast(usageTheme.background, 'rgb(255, 255, 255)')).toBeGreaterThan(5);
+});
+
+test('AC-003: the friendship source appears on the earned ticket alone, including its opened details', async ({page}) => {
+  await page.setViewportSize({width:320,height:700});
+  await page.goto(base+'/?source=1&multiple=1');
+  const cards=page.locator('#eventList .event-ticket');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator('[data-ticket-friend-source]')).toHaveText('因加入好友而獲得：陳○（MEMBERB1）');
+  await expect(cards.last().locator('[data-ticket-friend-source]')).toHaveCount(0);
+  await cards.first().locator('button').first().click();
+  const modal=page.locator('#ticketModal');
+  await expect(modal.locator('[data-ticket-friend-source]')).toContainText('陳○（MEMBERB1）');
+  await page.locator('#closeTicketModal').click();
+  await cards.last().locator('button').first().click();
+  await expect(modal.locator('[data-ticket-friend-source]')).toBeHidden();
 });

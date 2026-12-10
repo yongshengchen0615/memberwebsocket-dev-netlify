@@ -236,6 +236,12 @@
       hint.textContent = `${hint.textContent ? hint.textContent + ' · ' : ''}獲得後 ${ticket.validityDays} 天有效 · 到期 ${eventTicketTimestamp(offer.claim.expiresAt)}${offer.availability === 'expired' ? ' · 已到期' : ''}`;
     }
     action.append(hint);
+    if (offer.friendCouponSource) {
+      const source = document.createElement('small');
+      source.dataset.ticketFriendSource = '';
+      source.textContent = '因加入好友而獲得：' + offer.friendCouponSource;
+      action.append(source);
+    }
     if (buttons.childElementCount) action.append(buttons);
     item.append(action);
     const ref = String(offer?.claim?.claimId || '');
@@ -299,6 +305,7 @@
       if (offer.receivedAsGift && offer.giftTransferredAt) {
         meta.textContent += ` · 由${String(offer.giftFromDisplayName || '好友')}轉贈（${eventTicketTimestamp(offer.giftTransferredAt)}）`;
       }
+      if (offer.friendCouponSource) meta.textContent += ' · 因加入好友而獲得：' + offer.friendCouponSource;
     }
     const result = document.createElement('small');
     result.textContent = offer.transferredOut ? '已轉贈 · 點擊查看紀錄'
@@ -366,6 +373,15 @@
       ? `轉贈者：${String(offer.giftFromDisplayName || '好友')} · 轉贈時間：${eventTicketTimestamp(offer.giftTransferredAt)}`
       : '';
     giftInfo.classList.toggle('hidden', !hasGiftInfo);
+    let friendSource = els.ticketModal.querySelector('[data-ticket-friend-source]');
+    if (!friendSource) {
+      friendSource = document.createElement('p');
+      friendSource.dataset.ticketFriendSource = '';
+      friendSource.className = 'ticket-description';
+      giftInfo.after(friendSource);
+    }
+    friendSource.textContent = offer.friendCouponSource ? '因加入好友而獲得：' + offer.friendCouponSource : '';
+    friendSource.classList.toggle('hidden', !offer.friendCouponSource);
     els.ticketModal.querySelector('.instructions')?.classList.toggle('hidden', transferMode);
     const serviceRequirement = String(ticket.requiredServiceRequirementLabel || '').trim();
     els.ticketModalServiceRequirement.textContent = serviceRequirement ? `預約項目條件：${serviceRequirement}` : '';

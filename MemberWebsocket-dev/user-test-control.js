@@ -1116,7 +1116,7 @@
 
     const surfaceCases = {
       member: [
-        caseDef('會員邀請優惠保留，好友入口移除', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
+        caseDef('會員卡保留邀請優惠，恢復好友入口', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
         caseDef('電話：國碼、重複數字與後端拒絕', 'Validation', memberPhoneCountryValidationCase, 'MEMBER_PHONE_COUNTRY_VALIDATION'),
         caseDef('會員資料完整性', 'Member', memberProfileCase, 'MEMBER_PROFILE_DATA'),
         caseDef('會員條款：有效版本與拒絕邊界', 'Member / Legal', membershipTermsConsentCase, 'MEMBER_TERMS_CONSENT'),
@@ -3075,12 +3075,15 @@
 
   async function memberFriendControlsCase() {
     const reward = await waitFor(() => document.getElementById('openMemberReferral'), 4000);
-    const retired = ['openMemberFriends','memberFriendsModal','friendAddForm','friendLookupCode',
-      'refreshFriends','confirmFriendRequest'];
-    const actual = { invitationReward: Boolean(reward), friendControlsRemoved: retired.every(id => !document.getElementById(id)) };
+    const friend = document.getElementById('openMemberFriends');
+    const dialog = document.getElementById('memberFriendsModal');
+    const actual = { invitationReward: Boolean(reward), friendControlsReady: Boolean(friend && dialog
+      && friend.getAttribute('aria-controls') === dialog.id && document.getElementById('friendLookupCode')
+      && document.getElementById('confirmFriendRequest')), noWriteOnLoad: !dialog?.open };
+    const expected = {invitationReward:true,friendControlsReady:true,noWriteOnLoad:true};
     return Object.values(actual).every(Boolean)
-      ? pass('會員卡保留邀請優惠，且不再顯示好友中心或加好友入口。', {invitationReward:true,friendControlsRemoved:true}, actual)
-      : fail('已移除的好友入口仍存在，或邀請優惠入口遺失。', {invitationReward:true,friendControlsRemoved:true}, actual);
+      ? pass('會員卡有獨立好友中心，未自動展開，不影響邀請優惠。', expected, actual)
+      : fail('好友中心或原邀請優惠入口未依預期提供。', expected, actual);
   }
 
   async function historyTabsCase({rootId,attribute,keys,prefix,rowSelector}) {
@@ -3551,12 +3554,12 @@
     const modal = document.getElementById('memberReferralModal');
     const actual = {
       rewardInput: Boolean(modal && document.getElementById('memberReferralInviteCode') && document.getElementById('bindMemberReferral')),
-      retiredControlsRemoved: ['openMemberFriends','friendAddForm','scanFriendQr','friendQrFile','scanMemberReferralQr',
+      retiredControlsRemoved: ['scanFriendQr','friendQrFile','scanMemberReferralQr',
         'memberReferralQrFile','showMemberIdentityQr'].every(id => !document.getElementById(id))
     };
     document.getElementById('closeMemberReferral')?.click();
     return Object.values(actual).every(Boolean)
-      ? pass('邀請優惠使用會員編號，不顯示新增好友或 QR 輸入。', {rewardInput:true,retiredControlsRemoved:true},actual)
+      ? pass('邀請優惠使用會員編號，不顯示舊 QR 輸入。', {rewardInput:true,retiredControlsRemoved:true},actual)
       : fail('邀請優惠的會員編號入口或移除舊控制項結果不符合預期。', {rewardInput:true,retiredControlsRemoved:true},actual);
   }
 
@@ -3598,7 +3601,7 @@
     const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
     const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
 
-    const friendControlsRemoved = ['openMemberFriends','friendLookupCode','friendAddForm'].every(id => !document.getElementById(id));
+    const friendsSeparate = Boolean(document.getElementById('memberFriendsModal') && !modal?.contains(document.getElementById('friendAddForm')));
     const rewardInput = document.getElementById('memberReferralInviteCode');
     const rewardForm = document.getElementById('memberReferralForm');
     const rewardStatus = document.getElementById('memberReferralStatus');
@@ -3623,17 +3626,17 @@
       validMemberCode,
       friendScanRemoved: !friendScan,
       rewardScanRemoved: !rewardScan,
-      friendControlsRemoved,
+      friendsSeparate,
       rewardSelfRejected,
       closed
     };
     return Object.values(actual).every(Boolean)
-      ? pass('已移除好友入口；優惠自綁仍由前端拒絕，且不顯示 QR 掃描。', {
+      ? pass('好友中心與邀請優惠分開；拒絕自綁，且不顯示 QR 掃描。', {
           modal: true,
           validMemberCode: true,
           friendScanRemoved: true,
           rewardScanRemoved: true,
-          friendControlsRemoved: true,
+          friendsSeparate: true,
           rewardSelfRejected: true,
           closed: true
         }, actual)
@@ -3642,7 +3645,7 @@
           validMemberCode: true,
           friendScanRemoved: true,
           rewardScanRemoved: true,
-          friendControlsRemoved: true,
+          friendsSeparate: true,
           rewardSelfRejected: true,
           closed: true
         }, actual);

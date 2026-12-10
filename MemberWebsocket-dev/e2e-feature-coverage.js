@@ -15,7 +15,7 @@
     ['shared.realtime', '跨端即時更新', 'shared', 'user', 'contract', [], ['COMMON_REALTIME']],
     ['member.directory', '會員名冊、搜尋、分頁與紀錄', 'member', 'admin', 'interaction', ['ADMIN_TEST_MEMBER_ROSTER','ADMIN_MEMBER_DIRECTORY_CONTROLS','ADMIN_MEMBER_MODALS'], []],
     ['member.usage', '使用紀錄：測試會員選取、活動歷程與七類篩選', 'member', 'admin', 'interaction', ['ADMIN_MEMBER_USAGE_LOGS'], []],
-    ['member.friends', '會員邀請優惠保留，好友入口移除', 'member', 'user', 'interaction', [], ['MEMBER_FRIEND_CONTROLS'], '隔離 Chromium 驗證舊好友連結不再顯示好友中心'],
+    ['member.friends', '會員卡保留邀請優惠，恢復好友入口', 'member', 'user', 'interaction', [], ['MEMBER_FRIEND_CONTROLS'], '隔離 Chromium 驗證舊連結不自動開啟，會員自行開啟好友中心'],
     ['member.profile', '稱呼、生日、電話修改與還原', 'member', 'both', 'lifecycle', ['ADMIN_TEST_MEMBER_PROFILE_EDIT'], ['MEMBER_HUMAN_PROFILE_EDIT','MEMBER_INVALID_WRITE']],
     ['member.phone', '電話國碼與重複數字拒絕', 'member', 'user', 'boundary', [], ['MEMBER_PHONE_COUNTRY_VALIDATION']],
     ['member.terms', '條款版本、會員申請同意與拒絕', 'member', 'both', 'contract', ['ADMIN_MEMBERSHIP_TERMS','ADMIN_TERMS_EDITOR_JOURNEY'], ['MEMBER_TERMS_CONSENT','MEMBER_JOIN_TERMS_FLOW'], '加入會員完整成功送出另由隔離 Chromium 真人流程驗證', {}, {admin:'interaction',user:'lifecycle'}],
