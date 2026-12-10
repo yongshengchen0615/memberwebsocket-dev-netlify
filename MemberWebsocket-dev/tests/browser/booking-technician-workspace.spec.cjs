@@ -623,9 +623,28 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await expect(panel.getByLabel('最多可排幾個月')).toHaveValue('2');
  await expect(end).toHaveValue('2027-01-12T11:00');
  expect(calls).toHaveLength(1);
+ const reloadDraft=panel.getByRole('button',{name:'放棄未儲存修改並重新載入'});
+ await reloadDraft.click();
+ const discardPrompt=panel.getByRole('group',{name:/排休設定尚未儲存/});
+ await expect(discardPrompt).toBeVisible();
+ await expect(discardPrompt.getByRole('button',{name:'保留修改'})).toBeFocused();
+ await discardPrompt.getByRole('button',{name:'保留修改'}).press('Escape');
+ await expect(discardPrompt).toBeHidden();
+ await expect(reloadDraft).toBeFocused();
+ await expect(panel.getByLabel('最多可排幾個月')).toHaveValue('2');
+ expect(calls).toHaveLength(1);
  await panel.getByRole('button',{name:'儲存排休設定'}).click();
  await expect(panel.getByRole('status')).toContainText('已儲存排休設定');
  await expect(panel.locator('[data-leave-summary]')).toHaveText('已啟用');
+ const overview=panel.locator('[data-leave-overview]');
+ await panel.locator('summary').press('Enter');
+ await expect(overview).toBeVisible();
+ await expect(overview).toHaveText('開放時段 2 組・最多 2 個月・人數限制 1 筆');
+ for(const width of [320,390]){
+  await page.setViewportSize({width,height:844});
+  expect(await overview.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBe(true);
+ }
+ await panel.locator('summary').press('Enter');
  expect(calls).toHaveLength(2);
  expect(calls[1]).toMatchObject({version:0,policy:{enabled:true,restrictWindows:true,maxMonths:2,
   windows:['2027-01-03','2027-01-12'].map(day=>({opensAt:day+'T09:00',closesAt:day+'T11:00'})),
@@ -636,6 +655,14 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  expect(data.policy.enabled).toBe(false);
  expect(data.policy.windows).toHaveLength(2);
  expect(data.policy.quotas).toHaveLength(1);
+ await expect(overview).toBeHidden();
+ await panel.getByLabel('最多可排幾個月').fill('4');
+ await reloadDraft.click();
+ await discardPrompt.getByRole('button',{name:'放棄修改並載入',exact:true}).click();
+ await expect(discardPrompt).toBeHidden();
+ await expect(panel.getByLabel('最多可排幾個月')).toHaveValue('2');
+ expect(calls.map(call=>call.action.split('.').at(-1))).toEqual(['get','save','save','get']);
+
 });
 
 test('merchant can set both member onsite policies independently without changing other booking rules',async({page},info)=>{
