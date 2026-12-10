@@ -1,4 +1,5 @@
 {
+  "adminMemberRemovalScopeReview": "2026-12-10：移除會員的兩階段確認明示不撤銷管理員資格；保留取消、不符不寫、成功重整名冊與原管理操作。既有總管理端會員名冊仍唯讀。",
   "typedTierTicketLimitsReview": "2026-12-10：階級設定將共用預約總張數換成集點卡單次與活動票券每日上限；同一表單保留門檻、卡面、時間、加成與特權顯示，既有權限、樂觀版本、未開通時的總管理員預存都保留。",
   "generalBookingDisclosureReview": "2026-12-10：一般預約依畫面日期及開始時間排序；預設收合只顯示四欄，既有管理操作須展開，日曆與指定預約連結仍可直接定位。櫃檯人員占位預約沒有客戶電話，不顯示虛設電話欄；快照、取消審核、資料權限與寫入流程不變。",
   "initialTechnicianLeaveCalendarReview": "2026-12-09：新增技師直接點月曆選休假，和編輯技師共用日期顯示，跨月增減與沒有休假仍只按一次儲存修改。保留既有名冊、營業時段、LINE 與預存權限。",
@@ -123,8 +124,8 @@
     "frontdesk-shared/index.html": "e95dbbe211ef851e6d9ee1d43b81238b4474b9aa09b3c3ebbe781d91a329a853",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "88ca860208e49c126de177a9179226eccc612762c653fb53e38e92a3af0a9ffd",
-    "admin/app.js": "02de7a16f1c2cf7acb2bd64f5b698a7214d52cc6838477437b67d6a10d219a80",
+    "admin/index.html": "580fc66a9403f1b6ba4412159e7a5e8dfada775f7be04ea80789a8a1535d44cb",
+    "admin/app.js": "9645144107b07176e9862ad9195efaa2ae2d5b92ddfd066ad3de93e56ecc5f42",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
     "admin/grant-automation.js": "702c7c9dcf3685e4de2bb6ca452a725207e88f53c9f1f0b19493e5f35780ce92",
