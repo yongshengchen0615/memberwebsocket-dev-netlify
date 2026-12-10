@@ -1,3 +1,4 @@
+import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
 import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
 import { businessEnv, businessContext, businessFetch as fetch, businessHandler, deploymentAdminChannelId, memberSystemFooter } from '../_shared/business-runtime.ts';
@@ -66,8 +67,10 @@ const WRITE_ACTIONS = new Set([
   "admin.tickets.save",
   "admin.tickets.delete",
   "admin.event-tickets.save",
+  "admin.event-tickets.rules.save",
   "admin.event-tickets.delete",
   "admin.calendar-items.save",
+  "admin.calendar-items.rules.save",
   "admin.calendar-items.delete",
   "admin.calendar-items.batch",
   "admin.stamps.add",
@@ -3050,6 +3053,35 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
     return removed.data as Json;
   }
 
+  if (action==='admin.event-tickets.rules.save'||action==='admin.calendar-items.rules.save') {
+    const operatorOffer=operatorOfferFeature(action);
+    if(!operatorOffer)throw new ApiError(400,'INVALID_OFFER_RULE_FIELDS','無法識別此條件操作。');
+    const rules=body.rules;
+    if (rules && typeof rules==='object' && Object.hasOwn(rules,'allowedTierKeys')
+        && businessContext()?.entitlements?.membershipTierEnabled === false)
+      throw new ApiError(403,'MEMBERSHIP_TIER_DISABLED','商家未啟用會員階級功能，不能修改階級顯示規則。');
+    const event=operatorOffer==='events';
+    const id=requireText(event?body.eventTicketId:body.calendarItemId,'設定識別',120);
+    const version=requireText(body.expectedUpdatedAt,'資料版本',80);
+    try {
+      const {row,unchanged}=await saveOperatorOfferRules({db:supabase,feature:operatorOffer,id,version,
+        rules,actor:identity.lineUserId,helpers:{
+          serviceIds:(ids:unknown)=>normalizeRequiredServiceIds(supabase,ids),
+          serviceGroups:(groups:unknown)=>normalizeRequiredServiceGroups(supabase,groups),
+        }});
+      const tiers=await tierSettings(supabase);
+      if(!event)return {calendarItem:calendarClient(row,tiers),unchanged};
+      const counts=await supabase.from('event_ticket_claims').select('*',{count:'exact',head:true}).eq('event_ticket_id',row.id);
+      if(counts.error)throw mapDatabaseError(counts.error);
+      return {eventTicket:eventTicketClient(row,counts.count||0,true,0,tiers),unchanged};
+    } catch(error) {
+      const ruleError=error as {status?:number;code?:string;message?:string};
+      if (!(error instanceof ApiError) && (ruleError?.code==='INVALID_OFFER_RULE_FIELDS'||ruleError?.code==='CONFLICT'))
+        throw new ApiError(ruleError.status??400,ruleError.code,ruleError.message??'無法儲存條件。');
+      throw error;
+    }
+  }
+
   if (action === "admin.event-tickets.save") return await saveEventTicket(supabase,identity.lineUserId,body);
 
   if (action === "admin.event-tickets.delete") {
@@ -3293,7 +3325,8 @@ async function handleRequest(request: Request): Promise<Response> {
     }
     await consumeRateLimit(supabase,identity.lineUserId,action,body);
     const data = await handleAction(supabase,identity,action,body);
-    await emitRealtime(supabase,action);
+    if(data?.unchanged!==true||(action!=='admin.event-tickets.rules.save'&&action!=='admin.calendar-items.rules.save'))
+      await emitRealtime(supabase,action);
     return json(origin,{ ok:true,status:200,data:data || {} },200);
   } catch (error) {
     return errorResponse(origin,error);

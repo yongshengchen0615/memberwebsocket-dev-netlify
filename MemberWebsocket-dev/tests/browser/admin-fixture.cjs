@@ -34,7 +34,7 @@ function transport(s, action, p={}, slug='api',record=true) {
   const save=(table,key,value)=>{const row={...value,[key]:value[key]||'qa-'+(++s.seq),updatedAt:stamp()};const i=s[table].findIndex(x=>x[key]===row[key]);if(i<0)s[table].push(row);else s[table][i]=row;return structuredClone(row);};
   const del=(table,key,id)=>{s[table]=s[table].filter(x=>x[key]!==id);return {deleted:true};};
   const page=()=>{const members=s.members.filter(m=>!p.memberQuery||JSON.stringify(m).toLowerCase().includes(p.memberQuery.toLowerCase()));const n=p.memberPage||1;return {members:members.slice((n-1)*2,n*2),memberPage:{page:n,pageSize:2,total:members.length,totalPages:Math.max(1,Math.ceil(members.length/2)),query:p.memberQuery||''}};};
-  const bootstrap=()=>({...page(),profile:{displayName:'QA Admin'},role:'Admin',...(s.entitlements?{entitlements:s.entitlements}:{}),tierSettings:s.tierSettings,cards:s.cards,tickets:s.tickets,eventTickets:s.eventTickets,calendarItems:s.calendarItems,messagePresets:s.messagePresets,bookingServices:s.services,stats:{memberCount:s.members.length,activeMemberCount:s.members.length,activeCardCount:s.cards.length,todayEntryCount:0,activeEventTicketCount:s.eventTickets.length}});
+  const bootstrap=()=>({...page(),profile:{displayName:'QA Admin'},role:'Admin',...(s.features?{features:s.features,business:{slug:'fixture-merchant',name:'測試商家'}}:{}),...(s.operatorCapabilities?{operatorCapabilities:s.operatorCapabilities}:{}),...(s.entitlements?{entitlements:s.entitlements}:{}),tierSettings:s.tierSettings,cards:s.cards,tickets:s.tickets,eventTickets:s.eventTickets,calendarItems:s.calendarItems,messagePresets:s.messagePresets,bookingServices:s.services,stats:{memberCount:s.members.length,activeMemberCount:s.members.length,activeCardCount:s.cards.length,todayEntryCount:0,activeEventTicketCount:s.eventTickets.length}});
   if(action==='admin.ticket-visibility.get')return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};
   if(action==='admin.ticket-visibility.save'){if(p.expectedUpdatedAt!==s.visibilityVersion)throw Object.assign(new Error('設定已更新'),{code:'CONFLICT'});s.visibilityPolicy=p.visibilityPolicy;s.visibilityVersion=stamp();return {visibilityPolicy:s.visibilityPolicy,updatedAt:s.visibilityVersion};}
   if(action==='admin.settings.copy'){
@@ -93,6 +93,13 @@ function transport(s, action, p={}, slug='api',record=true) {
     return {deleted:true,ticketTemplateId:p.ticketTemplateId,preservedTicketCount:0};
   }
   if(action==='admin.event-tickets.list')return bootstrap();
+  if((action==='admin.event-tickets.rules.save'||action==='admin.calendar-items.rules.save')&&s.operatorCapabilities){
+    const event=action==='admin.event-tickets.rules.save';
+    const table=event?'eventTickets':'calendarItems', key=event?'eventTicketId':'calendarItemId';
+    const existing=s[table].find(row=>row[key]===p[key]&&row.updatedAt===p.expectedUpdatedAt);
+    if(!existing)throw Object.assign(new Error('条件已更新'),{code:'CONFLICT'});
+    return {[event?'eventTicket':'calendarItem']:save(table,key,{...existing,...p.rules})};
+  }
   if(action==='admin.event-tickets.save'){
     // Emulate an out-of-date preview API that accepts a write but drops group rules.
     const eventTicket=s.legacyTicketApiDropsGroups

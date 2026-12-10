@@ -172,6 +172,49 @@ async function run() {
   assert.equal(await fixedCalls(),7,'platinum upgrade runs fixed-cycle issuer exactly once');
   assert.equal(await count('SILVER',ids[0]),1,'platinum promotion does not duplicate lower-tier claim');
 
+  // Exercise the new scoped persistence helper against the actual issuance
+  // trigger and optimistic row predicates, not an in-memory assignment.
+  await db.exec(`alter table public.event_tickets add column updated_at timestamptz not null default now(),
+    add column validity_mode text not null default 'fixed',add column validity_days integer,
+    add column min_booking_party_size integer not null default 0,add column max_booking_party_size integer not null default 0`);
+  const {saveOperatorOfferRules}=await import('../../supabase/functions/_shared/operator-offer-rules.mjs');
+  const persistence={from(table){
+   assert.equal(table,'event_tickets');
+   const values=[],filters=[];let patch;
+   const identifier=x=>{assert.match(x,/^[a-z_]+$/);return '"'+x+'"';};
+   return {
+    select(){return this;},
+    eq(key,value){values.push(value);filters.push(identifier(key)+'=$'+values.length);return this;},
+    is(key,value){assert.equal(value,null);filters.push(identifier(key)+' is null');return this;},
+    update(input){patch=input;return this;},
+    async maybeSingle(){
+     let sql='select * from public.event_tickets where '+filters.join(' and ');
+     if(patch){
+      const sets=Object.entries(patch).map(([key,value])=>{values.push(value);return identifier(key)+'=$'+values.length;});
+      sql='update public.event_tickets set '+sets.join(',')+' where '+filters.join(' and ')+' returning *';
+     }
+     return {data:(await db.query(sql,values)).rows[0]||null,error:null};
+    },
+   };
+  }};
+  const prior=(await db.query("select * from public.event_tickets where event_ticket_id='SILVER'")).rows[0];
+  const beforeClaims=await count('SILVER');
+  const config={db:persistence,feature:'events',id:'SILVER',version:prior.updated_at.toISOString(),actor:'scoped-manager',
+    helpers:{},rules:{minBookingPartySize:2,maxBookingPartySize:2}};
+  const changed=await saveOperatorOfferRules(config);
+  assert.equal(changed.row.status,'active');
+  assert.equal(changed.row.title,prior.title);
+  assert.equal(changed.row.quota,prior.quota);
+  assert.deepEqual(changed.row.allowed_tier_keys,prior.allowed_tier_keys);
+  assert.equal(changed.row.min_booking_party_size,2);
+  assert.equal(await count('SILVER'),beforeClaims);
+  await assert.rejects(saveOperatorOfferRules(config),{code:'CONFLICT'});
+  const endChanged=await saveOperatorOfferRules({...config,version:changed.row.updated_at.toISOString(),
+    rules:{startsOn:'',endsOn:'2099-12-30',validityMode:'fixed',validityDays:null}});
+  assert.equal(endChanged.row.status,'active');
+  assert.equal(endChanged.row.min_booking_party_size,2);
+  assert.equal(await count('SILVER'),beforeClaims,'active expiry edit does not re-issue the same coupon');
+
   // Dynamic SQL rewriting in the migration must have reached the RPCs too.
   const gates=(await db.query(`select p.proname,p.prosrc from pg_proc p
     where p.pronamespace='public'::regnamespace and p.pronargs=0 and p.proname=any($1::text[])`,[families])).rows;

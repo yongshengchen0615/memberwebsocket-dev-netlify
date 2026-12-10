@@ -111,3 +111,68 @@ test('merchant can create and link a complete technician in one approval transac
       values('有性別的新技師','female',$1) returning gender`,[owner])).rows[0].gender,'female');
  }finally{await h.db.close();}
 });
+
+test('AC-OPERATOR-LISTED-006: delegated technician review is atomic and does not grant general roster or LINE management',async()=>{
+ const h=await fixture();
+ try{
+  const t=await h.approve(owner,'operator-tech-approval');
+  const other=await h.approve(user('3'),'operator-tech-other');
+  const reviewer=user('6'), clerk=user('7');
+  for(const tenant of [t,other])await h.db.exec(`alter table ${tenant.runtime_schema}.booking_technicians add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  for(const file of [sqlPath,'20261204200000_technician_roster_lifecycle.sql',
+    '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql',
+    '20261205154000_required_technician_gender.sql','20261205162700_merchant_operator_action_grants.sql'])
+   await executeMigration(h.db,file);
+  const scopeGuards=fs.readFileSync(path.join(migrations,'20261205162800_merchant_operator_action_platform_rpc.sql'),'utf8')
+    .split('\n').filter(line=>!line.includes("('public.platform_")||
+      line.includes("('public.platform_technician_admin(")||line.includes("('public.platform_technician_review_provisioning(")).join('\n');
+  await h.db.exec(scopeGuards);
+  await executeMigration(h.db,'20261210142116_individual_operator_listed_permissions.sql');
+  const features={membership:true,booking:true};
+  await h.db.query('update platform_private.tenants set features=features||$2::jsonb where id=$1',[t.id,features]);
+  for(const actor of [reviewer,clerk]) await h.db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
+    values($1,$2,'共同管理員測試','operator_admin','active',1,$3)`,[t.id,actor,features]);
+  const rpc=async(name,args,expected)=>{
+   const r=await h.rpc(name,args);
+   if(expected){assert.match(r.error?.message||'missing expected error',expected);return;}
+   if(r.error)throw r.error;
+   return r.data;
+  };
+  const grant=(actor,version,details) => rpc('platform_root_review_merchant_operator',{
+   p_actor:h.root,p_tenant_id:t.id,p_target:actor,p_expected_version:version,p_decision:'active',
+   p_features:{...features,_actionGrants:details}});
+  await grant(reviewer,1,['booking.technician-review','membership.records-scoped']);
+  await grant(clerk,1,['membership.records','membership.records-scoped']);
+  await grant(reviewer,2,['booking.technician-review']); // Old UI cannot accidentally turn records back on.
+  const authorization=(actor,tenant=t)=>rpc('platform_operator_authorization',{
+   p_actor:actor,p_tenant_id:tenant.id,p_issued_at:tokenTime()});
+  assert.deepEqual((await authorization(reviewer))._actionGrants,['booking.technician-review','membership.records-scoped']);
+  assert.deepEqual((await authorization(clerk))._actionGrants,['membership.records','membership.records-scoped']);
+  assert.equal(await authorization(reviewer,other),null);
+  const admin=(name,p_action,p_body={},p_actor=owner,p_tenant_id=t.id,expected)=>rpc(name,{
+   p_actor,p_tenant_id,p_issued_at:tokenTime(),p_action,p_body},expected);
+  await admin('platform_technician_admin','settings.save',{expectedVersion:1,settings:route,envelope,botUserId:botId});
+  await rpc('platform_technician_request',{p_tenant_id:t.id,p_actor:worker,p_channel_id:route.loginChannelId,p_issued_at:tokenTime(),
+   p_action:'apply',p_body:{displayName:'新申請技師',oaVerified:true,verifiedMessagingChannelId:route.messagingChannelId,verifiedConfigRevision:2}});
+  await h.db.exec(`insert into ${t.runtime_schema}.booking_service_types(name) values('預約項目類型')`);
+  const {id:serviceId}=(await h.db.query(`insert into ${t.runtime_schema}.booking_services(title,created_by,service_type)
+   values('預約服務',$1,'預約項目類型') returning id`,[owner])).rows[0];
+  const {applications}=await admin('platform_technician_review_provisioning','get',{},reviewer);
+  const [app]=applications;
+  const roster={name:'新技師',gender:'female',sortOrder:12,serviceIds:[serviceId]};
+  const payload={applicationId:app.id,expectedVersion:app.version,requestId:crypto.randomUUID(),status:'approved',roster};
+  await admin('platform_technician_review_provisioning','approve',payload,clerk,t.id,/BUSINESS_FORBIDDEN/);
+  await admin('platform_technician_review_provisioning','approve',payload,reviewer,other.id,/BUSINESS_FORBIDDEN/);
+  await admin('platform_technician_admin','settings.save',{},reviewer,t.id,/BUSINESS_FORBIDDEN/);
+  await admin('platform_technician_admin','roster.create',{...roster,applicantId:app.id,isActive:true,requestId:crypto.randomUUID()},reviewer,t.id,/BUSINESS_FORBIDDEN/);
+  const result=await admin('platform_technician_review_provisioning','approve',payload,reviewer);
+  assert.equal(result.notification.recipientId,worker);
+  assert.ok(result.createdTechnicianId);
+  assert.deepEqual(await admin('platform_technician_review_provisioning','approve',payload,reviewer),{createdTechnicianId:result.createdTechnicianId});
+  await grant(reviewer,3,[]);
+  await admin('platform_technician_review_provisioning','approve',payload,reviewer,t.id,/BUSINESS_FORBIDDEN/);
+  const a=(await h.db.query(`select has_function_privilege('anon','platform_private.operator_technician_admin_impl(text,uuid,timestamptz,text,jsonb,uuid)','execute') as allowed`)).rows[0];
+  assert.equal(a.allowed,false);
+ }finally{await h.db.close();}
+});

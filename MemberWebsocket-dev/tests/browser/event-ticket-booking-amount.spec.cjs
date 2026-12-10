@@ -1,5 +1,5 @@
 const { test, expect } = require('playwright/test');
-const { startFixture } = require('./admin-fixture.cjs');
+const { startFixture, fixture, version } = require('./admin-fixture.cjs');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -118,3 +118,37 @@ for(const width of [390,1280]) {
     expect(await page.evaluate(()=>window.BookingBenefits.selectionPayload())).toEqual([]);
   });
 }
+
+test('AC-OPERATOR-LISTED-007: mobile ticket rule editor sends only the permitted minimum amount',async({page},info)=>{
+  const data=fixture();
+  data.features={membership:true,events:true,calendar:true,booking:false};
+  data.operatorCapabilities={memberRecords:false,offerRules:{events:{full:false,groups:['amount']},calendar:{full:false,groups:[]}}};
+  data.eventTickets.push({eventTicketId:'rule-ticket-1',title:'授權票券',ticketType:'coupon',description:'條件說明',
+    usageMethod:'一般預約',usageInstructions:'使用說明',status:'active',updatedAt:version,allowedTierKeys:['general'],
+    visibilityPolicy:'eligible_only',requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any',
+    minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0,
+    validityMode:'fixed',validityDays:null,startsOn:'',endsOn:'',quota:100});
+  host.sessions.set(info.testId,data);
+  await page.route('https://**', route => route.abort());
+  await page.setViewportSize({width:390,height:850});
+  await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+  await expect(page.locator('#adminView')).toBeVisible();
+  await expect(page.locator('#memberUsageTab')).toBeHidden();
+  await expect(page.locator('#memberTableBody').getByRole('button',{name:'會員 360'})).toHaveCount(0);
+  await page.locator('#eventsTab').click();
+  await expect(page.locator('#newEventTicketButton')).toBeDisabled();
+  await page.locator('[data-event-ticket-id="rule-ticket-1"]').first().click();
+  await expect(page.locator('#eventTicketTitle')).toBeDisabled();
+  await expect(page.locator('#eventTicketStatus')).toBeDisabled();
+  await expect(page.locator('#eventTicketBookingPartyMode')).toBeDisabled();
+  await expect(page.locator('#deleteEventTicketButton')).toBeDisabled();
+  await page.locator('#eventTicketMinBookingAmountMode').selectOption('total');
+  await page.locator('#eventTicketMinBookingAmount').fill('600');
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('已儲存授權範圍內的條件');
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.rules.save').map(x=>x.payload)).toEqual([{
+    eventTicketId:'rule-ticket-1',expectedUpdatedAt:version,
+    rules:{minBookingAmountMode:'total',minBookingAmount:600,minBookingServiceIds:[]}}]);
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.save')).toHaveLength(0);
+  expect(data.eventTickets[0]).toMatchObject({title:'授權票券',status:'active',quota:100,minBookingAmount:600});
+});

@@ -1,4 +1,6 @@
 import { tenantExpired } from './tenant-access.mjs';
+import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
+import { memberRecordsAllowed } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
 // Unknown scoped actions fail closed. Bootstrap/session are workspace operations.
 export const businessFeatures=['membership','points','events','calendar','integrations','booking','testing','usage'];
@@ -51,6 +53,7 @@ export function actionFeatures(action,body={}) {
  const restrictions=[body.eventTicket,...(Array.isArray(body.card?.rewards)?body.card.rewards:[])];
  if(['admin.event-tickets.save','admin.pointcards.save'].includes(action)&&restrictions.some(item=>
   item?.requiredServiceIds?.length||item?.requiredServiceGroups?.length||item?.requiredServiceTypes?.length))features.push('booking');
+ if(operatorOfferFeature(action)&&body.rules&&['requiredServiceIds','minBookingAmountMode','minBookingPartySize'].some(key=>Object.hasOwn(body.rules,key)))features.push('booking');
  return [...new Set(features)];
 }
 export function assertBusinessAction(context,action,body={},now=Date.now()) {
@@ -62,7 +65,13 @@ export function assertBusinessAction(context,action,body={},now=Date.now()) {
  if(/^admin\.booking\.benefits\./.test(action)&&!['points','events'].some(key=>context.features?.[key]===true))throw disabled();
  const foundation=/^admin\.terms\.|^user\.member\.(bootstrap|profile\.save|phone\.send|terms\.accept)$/.test(action)
   && ['membership','points','events','calendar','booking'].some(key=>context.features?.[key]===true);
- if(!foundation&&features.some(feature=>context.features?.[feature]!==true))throw Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
+ const enabled=feature=>context.features?.[feature]===true||
+   (feature==='booking'&&operatorOfferFeature(action)&&context.operatorMerchantFeatures?.booking===true);
+ // An explicit per-person terms grant is only valid while that merchant's
+ // membership feature remains open; do not let unrelated features revive it.
+ if(/^admin\.terms\.(activate|draft\.save)$/.test(action)&&Array.isArray(context.operatorActionGrants)
+    &&context.operatorActionGrants.includes('membership.terms')&&!enabled('membership'))throw disabled();
+ if(!foundation&&features.some(feature=>!enabled(feature)))throw Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
 }
 const OVERVIEW_KPI_FEATURES = Object.freeze({
  memberCount: 'membership',
@@ -81,6 +90,20 @@ function visibleOverviewStats(rawStats, features) {
 }
 export function businessBootstrap(data,context){
  const f=context.features||{},out={...data,features:f,entitlements:context.entitlements||null,business:{slug:context.slug,name:context.name}};
+ const grants=context.operatorActionGrants;
+ const offerRules=Object.create(null);
+ for(const feature of ['events','calendar']){
+  const full=f[feature]===true&&(grants==null||(Array.isArray(grants)&&grants.includes(feature+'.manage')));
+  const groups=f[feature]===true&&Array.isArray(grants)
+   ? operatorOfferPermissionIds().filter(key=>key.startsWith(feature+'.')&&grants.includes(key))
+     .map(key=>key.split('.')[1]).filter(key=>f.booking===true||context.operatorMerchantFeatures?.booking===true||!['services','amount','party'].includes(key)) : [];
+  offerRules[feature]={full,groups};
+ }
+ const technicians=f.booking===true&&f.technician!==false;
+ const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
+ out.operatorCapabilities={memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
+   technicianReview:technicians&&(has('booking.technician-review')||has('booking.roster')),
+   technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
  if(!f.points){out.cards=[];out.tickets=[];}
  if(!f.events)out.eventTickets=[];
