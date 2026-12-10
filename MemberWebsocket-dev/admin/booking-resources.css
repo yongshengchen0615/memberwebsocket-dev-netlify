@@ -863,3 +863,34 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
 .booking-admin-leave-policy .booking-admin-leave-error {
   font-weight: 650;
 }
+
+
+.booking-admin-technician-manual-removal-row {
+  flex-wrap: wrap;
+}
+
+.booking-admin-technician-removal-hint,
+.booking-admin-technician-manual-removal {
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  width: 100%;
+  padding: 0 14px 12px;
+  overflow-wrap: anywhere;
+}
+
+.booking-admin-technician-removal-hint {
+  line-height: 1.5;
+}
+
+.booking-admin-technician-manual-removal > button {
+  min-height: 44px;
+}
+
+@media (max-width: 640px) {
+  .booking-admin-technician-manual-removal {
+    flex-basis: auto;
+  }
+  .booking-admin-technician-manual-removal > button {
+    width: 100%;
+  }
+}
