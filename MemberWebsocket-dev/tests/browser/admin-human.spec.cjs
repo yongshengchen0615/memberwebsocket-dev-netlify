@@ -1483,8 +1483,14 @@ test('MEMBER_REMOVE — cancelled or mismatched confirmation has no effects; con
   await p.getByRole('button',{name:'移除會員全部資料'}).click();expect(calls(info.fixture,'admin.member.remove')).toHaveLength(0);
   p.removeAllListeners('dialog');p.on('dialog',d=>d.type()==='prompt'?d.accept('wrong'):d.accept());
   await p.getByRole('button',{name:'移除會員全部資料'}).click();await expect(p.locator('#memberRecordsModalMessage')).toContainText('會員編號不符');expect(calls(info.fixture,'admin.member.remove')).toHaveLength(0);
-  p.removeAllListeners('dialog');p.on('dialog',d=>d.type()==='prompt'?d.accept('TEST1'):d.accept());
+  const dialogs=[];
+  p.removeAllListeners('dialog');p.on('dialog',d=>{
+    dialogs.push(d.message());
+    return d.type()==='prompt'?d.accept('TEST1'):d.accept();
+  });
   await p.getByRole('button',{name:'移除會員全部資料'}).click();await expect(p.locator('#memberRecordsModal')).toBeHidden();
+  expect(dialogs).toHaveLength(2);
+  for(const message of dialogs)expect(message).toContain('不會撤銷管理員資格');
   expect(calls(info.fixture,'admin.member.remove')).toHaveLength(1);expect(info.fixture.members).toHaveLength(2);
 });
 

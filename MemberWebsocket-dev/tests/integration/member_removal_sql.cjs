@@ -195,6 +195,68 @@ test('member removal blocks writes, retries cross-service failures, removes priv
     assert.equal((await one("select count(*)::int n from audit_logs where target_type='member' and target_id='qa-removal-admin' and action like 'user.%.presence.%'")).n,0,'new member must not see old presence timeline');
 
   });
+  await t.test('an authorized administrator can remove a peer member card without removing peer administrator authority',async()=>{
+    const migration='20261205164557_allow_admin_member_card_removal.sql';
+    await exec(migration);
+    const beginPeer=async(actor='qa-removal-admin',code='PEER')=>(await one(
+      "select begin_member_removal($1,'qa-removal-peer-admin',$2) result",[actor,code])).result;
+    const peerAdminBefore=await one("select * from admins where line_user_id='qa-removal-peer-admin'");
+    const ownerAdminBefore=await one("select * from admins where line_user_id='qa-removal-admin'");
+    const peerCard=await one("select id from members where line_user_id='qa-removal-peer-admin'");
+    const ownerCard=await one("select id from members where line_user_id='qa-removal-admin'");
+    await db.exec(`insert into audit_logs(audit_id,actor_line_user_id,actor_role,action,target_type,target_id,result,detail)
+      values(new_public_id('AUD'),'qa-removal-peer-admin','admin','ADMIN_SETTINGS_UPDATED','business','peer-business-settings','success','{}'::jsonb),
+            (new_public_id('AUD'),'qa-removal-peer-admin','member','user.member.presence.online','member','qa-removal-peer-admin','success','{}'::jsonb);
+      insert into admins(line_user_id,role,status) values('qa-disabled-removal-admin','admin','disabled');`);
+    await assert.rejects(beginPeer('qa-removal-outsider'),/ADMIN_REQUIRED/);
+    await assert.rejects(beginPeer('qa-disabled-removal-admin'),/ADMIN_REQUIRED/);
+    await assert.rejects(beginPeer(undefined,'WRONG'),/CONFIRMATION_MISMATCH/);
+    assert.equal((await one('select status from members where id=$1',[peerCard.id])).status,'active');
+    const peerJob=await beginPeer();
+    assert.equal(peerJob.state,'deleting');
+    assert.equal((await beginPeer()).jobId,peerJob.jobId);
+    assert.deepEqual(await one("select * from admins where line_user_id='qa-removal-peer-admin'"),peerAdminBefore);
+    assert.equal((await finish(peerJob.jobId)).state,'complete');
+    assert.equal((await finish(peerJob.jobId)).alreadyApplied,true);
+    assert.equal(await one('select id from members where id=$1',[peerCard.id]),undefined);
+    assert.deepEqual(await one('select id from members where id=$1',[ownerCard.id]),ownerCard);
+    assert.deepEqual(await one("select * from admins where line_user_id='qa-removal-peer-admin'"),peerAdminBefore);
+    assert.deepEqual(await one("select * from admins where line_user_id='qa-removal-admin'"),ownerAdminBefore);
+    assert.equal((await one("select count(*)::int n from audit_logs where actor_line_user_id='qa-removal-peer-admin' and actor_role='admin'")).n,1);
+    assert.equal((await one("select count(*)::int n from audit_logs where actor_line_user_id='qa-removal-peer-admin' and actor_role='member'")).n,0);
+  });
   for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(begin(),/permission denied/);await assert.rejects(db.query('select * from member_removal_jobs'),/permission denied/);await db.exec('reset role');}
  }finally{await db.close();}
+});
+
+test('peer member removal installs for existing and future merchant schemas without widening RPC access',async()=>{
+ const h=await require('./business-runtime-fixture.cjs')();
+ try{
+  const exec=name=>h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
+  const actor='U'+'6'.repeat(32),peer='U'+'7'.repeat(32),otherAdmin='U'+'8'.repeat(32);
+  const existing=await h.approve(actor,'existing-member-removal');
+  await exec('20261108020933_admin_self_member_card_removal.sql');
+  await exec('20261128223000_member_removal_admin_activity_reset.sql');
+  const name='20261205164557_allow_admin_member_card_removal.sql';
+  await exec(name);await exec(name);
+  const other=await h.approve(otherAdmin,'future-member-removal');
+  for(const [tenant,owner] of [[existing,actor],[other,otherAdmin]]){
+    const schema=tenant.runtime_schema;
+    assert.match(schema,/^business_[0-9a-f]{32}$/);
+    const sig=schema+'.begin_member_removal(text,text,text)';
+    const grants=(await h.db.query(`select has_function_privilege('anon',$1,'execute') as anon,
+        has_function_privilege('authenticated',$1,'execute') as authenticated,
+        has_function_privilege('service_role',$1,'execute') as service`,[sig])).rows[0];
+    assert.deepEqual(grants,{anon:false,authenticated:false,service:true});
+    await h.db.query(`insert into "${schema}".admins(line_user_id,role,status) values($1,'admin','active')`,[peer]);
+    await h.db.query(`insert into "${schema}".members(line_user_id,member_code,status,membership_status,display_name,is_test_account)
+      values($1,'PEER','active','active','Synthetic peer',true)`,[peer]);
+    const begin=(id)=>h.db.query(`select "${schema}".begin_member_removal($1,$2,'PEER') result`,[id,peer]);
+    await assert.rejects(begin(owner===actor?otherAdmin:actor),/ADMIN_REQUIRED/);
+    const job=(await begin(owner)).rows[0].result;
+    assert.equal(job.state,'deleting');
+    const untouched=(await h.db.query(`select role,status from "${schema}".admins where line_user_id=$1`,[peer])).rows[0];
+    assert.deepEqual(untouched,{role:'admin',status:'active'});
+  }
+ }finally{await h.db.close();}
 });
