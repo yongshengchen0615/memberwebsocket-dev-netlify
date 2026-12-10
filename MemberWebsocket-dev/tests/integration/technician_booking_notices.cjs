@@ -288,10 +288,13 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   await db.exec(`alter table platform_private.tenants add column access_revoked_before timestamptz;
     create function platform_private.require_merchant_access(a text,t uuid,issued timestamptz)
       returns platform_private.tenants language sql as $$select x from platform_private.tenants x where x.id=t and x.owner_line_user_id=a$$;
+    create table platform_private.fixture_confirmation_grants(tenant_id uuid,actor text,grants jsonb);
     create function public.platform_operator_authorization(a text,t uuid,issued timestamptz)
-      returns jsonb language sql as $$select null::jsonb$$;
+      returns jsonb language sql as $$select jsonb_build_object('booking',true,'_actionGrants',g.grants)
+        from platform_private.fixture_confirmation_grants g where g.actor=a and g.tenant_id=t$$;
     create function platform_private.require_operator_action(a text,t uuid,i timestamptz,p text)
-      returns void language plpgsql as $$begin raise exception 'BUSINESS_FORBIDDEN'; end$$;
+      returns void language plpgsql as $$begin if not coalesce(public.platform_operator_authorization(a,t,i)->'_actionGrants' ? p,false)
+        then raise exception 'BUSINESS_FORBIDDEN'; end if; end$$;
     update platform_private.technician_applications set status='approved' where id='${app}';
     create table ${schemaB}.admins(line_user_id text,status text,role text);
     create table ${alias}.admins(line_user_id text,status text,role text);
@@ -299,6 +302,8 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
     alter table ${alias}.bookings add column updated_at timestamptz default now(),
       add column confirmed_at timestamptz,add column cancellation_reviewed_at timestamptz,add column receipt_submission_id text;`);
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205164205_admin_confirmation_both_notices.sql'),'utf8'));
+  const delegatedMigration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261210142116_individual_operator_listed_permissions.sql'),'utf8');
+  await db.exec(delegatedMigration.match(/DO \$confirmation\$[\s\S]*?END \$confirmation\$;/)[0]);
   const newBooking='40000000-0000-4000-8000-000000000006';
   await insert(db,alias,newBooking,2,'pending',person);
   const req='BOOK-'+newBooking;
@@ -322,6 +327,26 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
     assert.equal(view.card.bookingName,'陳先生');
     assert.doesNotMatch(JSON.stringify(view),/0900000000|管理端內部備註/);
   }
+  const customerOperator='U'+'f'.repeat(32), riskOperator='U'+'e'.repeat(32);
+  await db.query(`insert into ${alias}.admins values($1,'active','admin'),($2,'active','admin')`,[customerOperator,riskOperator]);
+  await db.query(`insert into platform_private.fixture_confirmation_grants values
+    ($1,$2,'["booking.customer"]'),($1,$3,'["booking.risk"]')`,[tenantA,customerOperator,riskOperator]);
+  const delegated='40000000-0000-4000-8000-000000000008';
+  await insert(db,alias,delegated,1,'pending',person);
+  const [{updated_at:delegatedVersion}]=(await db.query(`update ${alias}.bookings set request_id='BOOK-'||id
+     where id=$1 returning updated_at`,[delegated])).rows;
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$3,$4)`,[delegated,tech,start,end]);
+  await assert.rejects(adminConfirm(delegated,delegatedVersion,riskOperator),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(adminConfirm(delegated,delegatedVersion,customerOperator,tenantB),/BUSINESS_FORBIDDEN|ADMIN_REQUIRED/);
+  assert.equal((await queue(db,alias)).filter(x=>x.booking_id===delegated).length,0);
+  assert.equal((await adminConfirm(delegated,delegatedVersion,customerOperator)).rows[0].id,delegated);
+  await assert.rejects(adminConfirm(delegated,delegatedVersion,customerOperator),/BOOKING_CONFLICT/);
+  const delegatedJobs=(await queue(db,alias)).filter(x=>x.booking_id===delegated);
+  assert.deepEqual(delegatedJobs.map(x=>x.recipient),[staffA]);
+  const delegatedAudit=(await db.query(`select actor_line_user_id,metadata->>'source' source
+    from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[delegated])).rows;
+  assert.deepEqual(delegatedAudit,[{actor_line_user_id:customerOperator,source:'management-confirmation'}]);
   const phoneOnly='40000000-0000-4000-8000-000000000007';
   await insert(db,alias,phoneOnly,1,'pending',person);
   const [{updated_at:phoneVersion}]=(await db.query(`update ${alias}.bookings set request_id='PHONE-'||id where id=$1 returning updated_at`,[phoneOnly])).rows;

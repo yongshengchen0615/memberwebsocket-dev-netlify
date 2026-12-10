@@ -2333,13 +2333,29 @@
     const featureLabels={membership:rootPermissionLabels.membership,points:rootPermissionLabels.points,events:rootPermissionLabels.events,
       calendar:rootPermissionLabels.calendar,booking:rootPermissionLabels.booking,frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
     const actionLabels={
-      'membership.manage':'管理會員資料、階級與條款',
+      'membership.manage':'會員卡：完整管理會員資料、階級與條款',
+      'membership.tiers':'會員卡：等級、卡面與特權',
+      'membership.records':'會員卡：查看使用紀錄',
+      'membership.terms':'會員卡：會員申請條款',
       'membership.grant':'補登會員服務時數',
       'points.manage':'管理集點卡及兌換券',
       'points.grant':'發放點數',
-      'events.manage':'管理活動票券及發放規則',
+      'events.manage':'活動票券：完整管理票券及發放規則',
+      'events.tiers':'活動票券：會員階級顯示規則',
+      'events.services':'活動票券：預約項目限制',
+      'events.amount':'活動票券：一般預約最低金額',
+      'events.party':'活動票券：一般預約人數條件',
+      'events.validity':'活動票券：票券使用期限',
       'events.grant':'手動發放票券',
-      'calendar.manage':'新增、修改與移除會員活動',
+      'calendar.manage':'會員活動：完整新增、修改與移除活動',
+      'calendar.tiers':'會員活動：會員階級顯示規則',
+      'calendar.services':'會員活動：使用條件',
+      'calendar.amount':'會員活動：最低預約金額條件',
+      'calendar.party':'會員活動：人數限制方式',
+      'booking.messages':'預約管理：訊息設定',
+      'booking.risk':'預約管理：爽約與線上限制',
+      'booking.customer':'預約管理：用戶預約',
+      'booking.technician-review':'技師：技師申請審核',
       'booking.review':'確認、拒絕預約與標記未到',
       'booking.edit':'新增、修改與取消預約',
       'booking.complete':'確認服務完成與處理收據',
@@ -2555,14 +2571,17 @@
         const toggleLabel=document.createElement('label');
         toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
         const detailHelp=document.createElement('p');detailHelp.className='hint';
-        detailHelp.textContent='開啟後，已核准功能仍可查看，只能執行下方勾選的操作。';
+        detailHelp.textContent='只能執行已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
         const detailChoices=document.createElement('div');detailChoices.className='features merchant-operator-settings-choices';
         const detailInputs=new Map();
         for(const [key,label] of Object.entries(actionLabels)){
-          if(item.tenantFeatures?.[key.split('.')[0]]!==true)continue;
+          if(item.tenantFeatures?.[key.split('.')[0]]!==true
+             ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
           const row=document.createElement('label'),input=document.createElement('input');
           input.type='checkbox';input.value=key;
-          input.checked=initialDetailMode&&item.actionGrants.includes(key);
+          input.checked=key==='membership.records'
+            ? !item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key)
+            : initialDetailMode&&item.actionGrants.includes(key);
           row.append(input,document.createTextNode(label));detailChoices.append(row);
           detailInputs.set(key,{input,row});
         }
@@ -2619,6 +2638,8 @@
             const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
             if(decision==='active'&&!Object.keys(selected).length){note.textContent='請勾選至少一項此商家已開放的功能。';return;}
             if(decision==='suspended'&&!window.confirm('確定停權此管理員？後台權限與通知綁定會立即失效。'))return;
+            const selectedActions=[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key);
+            if(selected.membership===true)selectedActions.push('membership.records-scoped');
             busy=true;for(const button of [approve,suspend,remove,reload,close])button.disabled=true;
             for(const input of features.querySelectorAll('input'))input.disabled=true;
             detailFields.disabled=true;
@@ -2627,7 +2648,7 @@
               await request('platform.root.merchant-operator.review',{
                 tenantId:item.tenantId,targetLineUserId:item.lineUserId,expectedVersion:item.version,
                 decision,...(decision==='active'?{features:selected,
-                  ...(detailToggle.checked?{actionGrants:[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key)}
+                  ...(detailToggle.checked?{actionGrants:selectedActions}
                     :initialDetailMode?{actionGrants:null}:{})
                 }:{})
               });

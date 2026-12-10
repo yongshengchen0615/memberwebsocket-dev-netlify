@@ -433,3 +433,59 @@ test('AC-DETAILS-003 — root saves fine actions for only one administrator and 
   await expect(fine.getByLabel('發放點數',{exact:true})).toBeChecked();
  }finally{await h.db.close();}
 });
+
+test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and technician options without affecting a second manager',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant:t}=await h.review(await h.submit(h.owner,'listed-detail-grants','指定細項商家'));
+  const otherManager='U'+'5'.repeat(32);
+  const features={membership:true,events:true,calendar:true,booking:true};
+  await h.db.query('update platform_private.tenants set features=features||$2::jsonb where id=$1',[t.id,features]);
+  const migration=file=>fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8');
+  await h.db.exec(migration('20261205162700_merchant_operator_action_grants.sql'));
+  // This browser fixture exercises only the real root authorization function.
+  // The full migration, including technician RPCs, runs in the SQL fixture.
+  const expanded=migration('20261210142116_individual_operator_listed_permissions.sql');
+  const rootOnly=expanded.indexOf(" SELECT pg_get_functiondef('platform_private.require_operator_action(");
+  expect(rootOnly).toBeGreaterThan(0);
+  await h.db.exec(expanded.slice(0,rootOnly)+'END $migration$;');
+  await h.db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,display_name,role,state,version,feature_grants,action_grants)
+    values($1,$2,'指定操作人員','operator_admin','active',3,$3,'[]'),
+          ($1,$4,'其他共同管理員','operator_admin','active',1,$3,null)`,[t.id,h.other,features,otherManager]);
+  const browser=await wire(page,h,'root');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/platform/');
+  await page.locator('#tenantList .tenant-card').filter({hasText:t.slug}).locator('[data-merchant-operator-open]').click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const person=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
+  await person.locator('summary').click();
+  const fine=person.getByRole('group',{name:'操作細項'});
+  const records=fine.getByLabel('會員卡：查看使用紀錄',{exact:true});
+  await expect(records).toBeChecked();
+  await records.uncheck();
+  await fine.getByLabel('會員卡：會員申請條款',{exact:true}).check();
+  await fine.getByLabel('活動票券：一般預約最低金額',{exact:true}).check();
+  await fine.getByLabel('會員活動：人數限制方式',{exact:true}).check();
+  await fine.getByLabel('技師：技師申請審核',{exact:true}).check();
+  await expect(fine.getByLabel('活動票券：完整管理票券及發放規則',{exact:true})).not.toBeChecked();
+  await person.getByRole('button',{name:'更新核准功能'}).click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
+  expect(browser.calls.find(call=>call.action==='platform.root.merchant-operator.review')).toMatchObject({
+   tenantId:t.id,targetLineUserId:h.other,features,actionGrants:expect.arrayContaining([
+    'membership.terms','events.amount','calendar.party','booking.technician-review','membership.records-scoped',
+   ]),
+  });
+  const stored=(await h.db.query('select login_line_user_id,action_grants from platform_private.merchant_admin_grants where tenant_id=$1',[t.id])).rows;
+  expect(stored).toEqual(expect.arrayContaining([
+    {login_line_user_id:h.other,action_grants:['booking.technician-review','calendar.party','events.amount','membership.records-scoped','membership.terms']},
+    {login_line_user_id:otherManager,action_grants:null},
+  ]));
+  await person.locator('summary').click();
+  await expect(records).not.toBeChecked();
+  await expect(fine.getByLabel('活動票券：一般預約最低金額',{exact:true})).toBeChecked();
+  expect(browser.errors).toEqual([]);
+ }finally{await h.db.close();}
+});

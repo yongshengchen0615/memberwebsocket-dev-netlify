@@ -243,3 +243,156 @@ test('AC-DETAILS-002: legacy, explicit empty and extension routing remain distin
  assert.throws(()=>assertOperatorAction(['booking.review'],'booking-cancellation-api','admin.booking.cancellation',{action:'admin.approve'}),{code:'OPERATOR_ACTION_FORBIDDEN'});
  assert.doesNotThrow(()=>assertOperatorAction(['booking.edit'],'booking-cancellation-api','admin.booking.cancellation',{action:'admin.approve'}));
 });
+
+test('AC-OPERATOR-LISTED-001: discrete membership and booking grants do not inherit other writes',async()=>{
+ const {assertOperatorAction,validOperatorActionGrants}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const permit=(grant,action,body={},endpoint='api')=>assert.doesNotThrow(()=>assertOperatorAction([grant],endpoint,action,body));
+ const deny=(grant,action,body={},endpoint='api')=>assert.throws(()=>assertOperatorAction([grant],endpoint,action,body),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ const features={membership:true,booking:true};
+ assert.equal(validOperatorActionGrants(['membership.tiers','membership.terms','booking.messages','booking.risk','booking.customer'],features),true);
+ assert.equal(validOperatorActionGrants(['booking.messages'],{membership:true}),false);
+ permit('membership.tiers','admin.member-tiers.save');
+ deny('membership.tiers','admin.terms.activate');
+ deny('membership.tiers','admin.member.update');
+ permit('membership.terms','admin.terms.draft.save');
+ permit('membership.terms','admin.terms.activate');
+ deny('membership.terms','admin.member-tiers.save');
+ permit('booking.messages','admin.booking.messages.save',{},'booking-admin-api');
+ deny('booking.messages','admin.booking.settings.save',{},'booking-admin-api');
+ deny('booking.messages','admin.booking.risk.save',{},'booking-api');
+ permit('booking.risk','admin.booking.risk.save',{},'booking-api');
+ permit('booking.risk','admin.booking.risk.release',{},'booking-api');
+ deny('booking.risk','admin.booking.messages.save',{},'booking-admin-api');
+ permit('booking.customer','admin.booking.status.update',{status:'confirmed'},'booking-admin-api');
+ permit('booking.customer','admin.booking.items.update',{},'booking-admin-api');
+ permit('booking.customer','admin.booking.cancellation',{action:'admin.approve'},'booking-cancellation-api');
+ deny('booking.customer','admin.booking.status.complete',{},'booking-api');
+ deny('booking.customer','admin.booking.settings.save',{},'booking-admin-api');
+ deny('booking.customer','admin.booking.risk.save',{},'booking-api');
+ // The existing umbrella grants retain—not transfer—the old scope.
+ permit('membership.manage','admin.member-tiers.save');
+ permit('membership.manage','admin.terms.activate');
+ permit('booking.settings','admin.booking.messages.save',{},'booking-admin-api');
+ permit('booking.settings','admin.booking.risk.save',{},'booking-api');
+ deny('booking.edit','admin.booking.status.update',{status:'confirmed'},'booking-admin-api');
+});
+
+test('AC-OPERATOR-LISTED-002: a narrow offer editor accepts only complete authorized field groups',async()=>{
+ const {selectOperatorOfferFields}=await import('../supabase/functions/_shared/operator-offer-rules.mjs');
+ const amount={minBookingAmountMode:'selected_services',minBookingAmount:500,minBookingServiceIds:['service-a']};
+ const party={minBookingPartySize:2,maxBookingPartySize:2};
+ const period={startsOn:'2026-12-20',endsOn:'',validityMode:'relative',validityDays:30};
+ const result=selectOperatorOfferFields('events',amount,['events.amount']);
+ assert.deepEqual(result.fields.sort(),Object.keys(amount).sort());
+ assert.deepEqual(result.permissions,['events.amount']);
+ assert.deepEqual(selectOperatorOfferFields('calendar',party,['calendar.party']).permissions,['calendar.party']);
+ assert.deepEqual(selectOperatorOfferFields('events',period,['events.validity']).permissions,['events.validity']);
+ assert.throws(()=>selectOperatorOfferFields('events',amount,['calendar.amount']),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>selectOperatorOfferFields('events',{...amount,...party},['events.amount']),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>selectOperatorOfferFields('calendar',period,['calendar.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('events',{...amount,status:'active'},['events.amount']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('events',{...party,quota:0},['events.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('calendar',{...party,itemType:'event'},['calendar.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('events',{minBookingAmount:50},['events.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('events',JSON.parse('{"__proto__":{"minBookingAmount":50}}'),['events.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.throws(()=>selectOperatorOfferFields('events',{},['events.manage']),{code:'INVALID_OFFER_RULE_FIELDS'});
+});
+
+test('AC-OPERATOR-LISTED-003: new offer actions stay in the correct feature and normalize only the submitted groups',async()=>{
+ const {assertOperatorAction,validOperatorActionGrants}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {assertBusinessAction}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const {normalizeOperatorOfferFields}=await import('../supabase/functions/_shared/operator-offer-rules.mjs');
+ const tenant={status:'active',runtime_schema:'business_'+'a'.repeat(32),features:{events:true,calendar:true}};
+ const event='admin.event-tickets.rules.save', calendar='admin.calendar-items.rules.save';
+ const tier={allowedTierKeys:['gold'],visibilityPolicy:'higher_preview'};
+ const amount={minBookingAmountMode:'selected_services',minBookingAmount:890,minBookingServiceIds:['service-a']};
+ const helpers={serviceIds:async values=>values.filter(id=>id==='service-a'),serviceGroups:async values=>values};
+ assert.equal(validOperatorActionGrants(['events.tiers','calendar.amount'],tenant.features),true);
+ assert.doesNotThrow(()=>assertOperatorAction(['events.tiers'],'api',event,{rules:tier}));
+ assert.doesNotThrow(()=>assertOperatorAction(['events.manage'],'api',event,{rules:tier}));
+ assert.throws(()=>assertOperatorAction(['events.tiers'],'api',calendar,{rules:tier}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>assertOperatorAction(['events.tiers'],'api','admin.event-tickets.save',{eventTicket:tier}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>assertOperatorAction(['calendar.tiers'],'api','admin.calendar-items.batch',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.throws(()=>assertBusinessAction(tenant,event,{rules:amount}),{code:'FEATURE_DISABLED'});
+ assert.doesNotThrow(()=>assertBusinessAction({...tenant,features:{...tenant.features,booking:true}},event,{rules:amount}));
+ const merchantBookingOnly={...tenant,operatorMerchantFeatures:{...tenant.features,booking:true}};
+ assert.doesNotThrow(()=>assertBusinessAction(merchantBookingOnly,event,{rules:amount}));
+ assert.throws(()=>assertBusinessAction(merchantBookingOnly,'admin.booking.list',{}),{code:'FEATURE_DISABLED'});
+ assert.deepEqual(await normalizeOperatorOfferFields('events',tier,helpers),{allowed_tier_keys:['gold'],visibility_policy:'higher_preview'});
+ assert.deepEqual(await normalizeOperatorOfferFields('calendar',amount,helpers),{min_booking_amount_mode:'selected_services',min_booking_amount:890,min_booking_service_ids:['service-a']});
+ await assert.rejects(normalizeOperatorOfferFields('calendar',{...amount,minBookingServiceIds:['unavailable']},helpers),{code:'INVALID_OFFER_RULE_FIELDS'});
+ await assert.rejects(normalizeOperatorOfferFields('events',{startsOn:'2026-02-29',endsOn:'',validityMode:'relative',validityDays:9},helpers),{code:'INVALID_OFFER_RULE_FIELDS'});
+ assert.deepEqual(await normalizeOperatorOfferFields('events',{startsOn:'2026-12-11',endsOn:'',validityMode:'relative',validityDays:5},helpers),{starts_on:'2026-12-11',ends_on:null,validity_mode:'relative',validity_days:5});
+});
+
+test('AC-OPERATOR-LISTED-004: scoped offer writes use target identity and version in both the lookup and the atomic update',async()=>{
+ const {saveOperatorOfferRules}=await import('../supabase/functions/_shared/operator-offer-rules.mjs');
+ const version='2026-12-10T00:00:00.000Z', calls=[];
+ let row={id:'internal',updated_at:version,min_booking_party_size:0,max_booking_party_size:0,title:'原名稱',status:'active'};
+ const db={from(table){
+  const call={table,where:[]};calls.push(call);
+  return {
+   select(fields){call.select=fields;return this;},
+   eq(field,value){call.where.push(['eq',field,value]);return this;},
+   is(field,value){call.where.push(['is',field,value]);return this;},
+   update(patch){call.patch=patch;return this;},
+   async maybeSingle(){return {data:call.patch?(row?{...row,...call.patch}:null):row,error:null};},
+  };
+ }};
+ const config={db,feature:'events',id:'EVT-A',version,rules:{minBookingPartySize:2,maxBookingPartySize:2},actor:'actor',
+  helpers:{serviceIds:async x=>x,serviceGroups:async x=>x},now:()=>Date.parse(version)};
+ const value=await saveOperatorOfferRules(config);
+ assert.equal(value.row.title,'原名稱');
+ assert.equal(value.row.status,'active');
+ assert.deepEqual(calls[1].patch,{min_booking_party_size:2,max_booking_party_size:2,updated_at:'2026-12-10T00:00:00.001Z',updated_by:'actor'});
+ assert.ok(calls.every(call=>call.table==='event_tickets'&&call.where.some(([op,key,val])=>op==='eq'&&key==='updated_at'&&val===version)));
+ assert.ok(calls[1].where.some(([op,key,val])=>op==='eq'&&key==='id'&&val==='internal'));
+ assert.ok(calls.every(call=>call.where.some(([op,key,val])=>op==='is'&&key==='deleted_at'&&val===null)));
+ calls.length=0;
+ assert.equal((await saveOperatorOfferRules({...config,rules:{minBookingPartySize:0,maxBookingPartySize:0}})).unchanged,true);
+ assert.equal(calls.length,1);
+ row=null;
+ await assert.rejects(saveOperatorOfferRules({...config,feature:'calendar'}),{code:'CONFLICT'});
+ assert.equal(calls.at(-1).table,'calendar_items');
+ assert.ok(calls.at(-1).where.some(([op,key,val])=>op==='eq'&&key==='item_type'&&val==='event'));
+ assert.ok(calls.at(-1).where.some(([op,key,val])=>op==='is'&&key==='source_event_ticket_id'&&val===null));
+});
+
+test('AC-OPERATOR-LISTED-005: explicitly scoped usage records can be withheld without removing legacy member access',async()=>{
+ const {assertOperatorAction,validOperatorActionGrants}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const {businessBootstrap,assertBusinessAction}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const noRecords=['membership.records-scoped','membership.manage'];
+ const records=['membership.records-scoped','membership.records'];
+ const features={membership:true};
+ assert.equal(validOperatorActionGrants(records,features),true);
+ assert.doesNotThrow(()=>assertOperatorAction([],'api','admin.member-records.list',{}));
+ assert.doesNotThrow(()=>assertOperatorAction(records,'api','admin.member-records.list',{}));
+ assert.throws(()=>assertOperatorAction(noRecords,'api','admin.member-records.list',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.doesNotThrow(()=>assertOperatorAction(noRecords,'api','admin.members.list',{}));
+ assert.throws(()=>assertOperatorAction(records,'api','admin.member.update',{}),{code:'OPERATOR_ACTION_FORBIDDEN'});
+ assert.equal(businessBootstrap({members:[{synthetic:true}]},{features,operatorActionGrants:noRecords}).operatorCapabilities.memberRecords,false);
+ assert.equal(businessBootstrap({},{features,operatorActionGrants:records}).operatorCapabilities.memberRecords,true);
+ assert.equal(businessBootstrap({},{features:{membership:false},operatorActionGrants:records}).operatorCapabilities.memberRecords,false);
+ const closed={status:'active',runtime_schema:'business_'+'a'.repeat(32),features:{membership:false,booking:true},operatorActionGrants:['membership.terms']};
+ assert.throws(()=>assertBusinessAction(closed,'admin.terms.activate',{}),{code:'FEATURE_DISABLED'});
+});
+
+test('AC-OPERATOR-LISTED-010: offer rules receive only the tenant service picker data they need',async()=>{
+ const {businessBootstrap,businessResponse}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const services=[{serviceId:'synthetic-service',title:'服務甲',isActive:true,serviceType:'type',testHidden:'not a picker field'}];
+ const features={calendar:true,events:true,booking:false};
+ const scope={features,operatorMerchantFeatures:{booking:true},operatorActionGrants:['calendar.services','calendar.amount']};
+ const data={bookingServices:services,bookingServiceTypes:['type']};
+ const result=businessBootstrap(data,scope);
+ assert.deepEqual(result.bookingServices,[{serviceId:'synthetic-service',title:'服務甲',isActive:true,serviceType:'type'}]);
+ assert.deepEqual(result.bookingServiceTypes,[]);
+ assert.equal(result.features.booking,false);
+ for(const noPicker of [
+   {...scope,operatorMerchantFeatures:{booking:false}},
+   {...scope,operatorActionGrants:['calendar.party']},
+   {...scope,operatorActionGrants:['calendar.tiers']},
+ ]) assert.deepEqual(businessBootstrap(data,noPicker).bookingServices,[]);
+ assert.deepEqual(businessBootstrap(data,{...scope,operatorActionGrants:['events.services']}).bookingServices,result.bookingServices);
+ assert.equal(Object.hasOwn(businessResponse(data,scope,'admin.event-tickets.list'),'bookingServices'),false,'an unrelated refresh does not replace the permitted catalogue');
+ assert.deepEqual(businessResponse(data,{...scope,operatorActionGrants:['events.manage']},'admin.event-tickets.list').bookingServices,services);
+});

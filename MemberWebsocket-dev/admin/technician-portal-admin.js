@@ -192,7 +192,9 @@
         clear({revoke:true});
         content.append(el('p','目前沒有此商家的技師審核權限。'));return;
       }
-      content.append(el('p','在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。'));
+      const editableReview=window.BusinessWorkspace?.canReviewTechnicians?.()!==false;
+      const editableRoster=window.BusinessWorkspace?.canManageTechnicianRoster?.()!==false;
+      content.append(el('p',editableReview?'在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。':'目前只可查看技師申請，不能審核。'));
       const services=Array.isArray(reply.reviewServices) ? reply.reviewServices.filter(row=>typeof row?.id==='string'&&typeof row.name==='string') : [];
       const reviewStatusById=new Map(reply.applications.map(a=>[a.id,a.status]));
       root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,
@@ -216,6 +218,7 @@
         const bound=reply.technicians.find(t=>t.id===row.technicianId);
         if(bound)article.append(el('p','綁定技師：'+bound.name));
         else if(row.status==='approved')article.append(el('p','這是舊有申請，尚未建檔。可直接在此補齊資料並建立技師。'));
+        if(!editableReview){list.append(article);continue;}
         const form=el('form');
         const run=(state,roster)=>{
           if(busy||!Number.isInteger(row.version))return;
@@ -278,7 +281,7 @@
           suspend.onclick=()=>{if(window.confirm('確定停用這位技師的入口？此操作不會刪除既有預約或技師資料。'))run('suspended');};
           form.append(suspend);
         }
-        if(row.status==='suspended'&&(!row.technicianId||typeof bound?.updatedAt==='string')){
+        if(row.status==='suspended'&&(!row.technicianId||(editableRoster&&typeof bound?.updatedAt==='string'))){
           const remove=button('移除');
           remove.classList.add('technician-review-remove');
           remove.setAttribute('aria-describedby','technician-review-remove-'+row.id);

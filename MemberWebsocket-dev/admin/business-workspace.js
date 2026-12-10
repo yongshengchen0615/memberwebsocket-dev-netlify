@@ -65,6 +65,8 @@
    || (['eventTicketCalendarControls','fixedTicketCalendarSummary'].includes(node.id)&&deferredOfferCalendar(latest))
    || (node.id==='settingsCopyModal'&&node.dataset.offerCopyDraft==='true'&&closedEventDefinitions(latest))
    || (node.classList.contains('fixed-ticket-calendar-controls')&&(closedEventDefinitions(latest)||deferredOfferCalendar(latest)))
+   || (required==='events booking'&&node.matches('fieldset.ticket-booking-service-rule')
+      && latest.features?.events===true&&latest.operatorCapabilities?.offerRules?.events?.groups?.includes('services'))
    || (node.id==='ticketVisibilitySettings'&&canUseNativeTicketVisibility(latest))
    || (node.id==='bookingAdminCrudModal'&&['type','service-create','service-draft'].includes(node.dataset.bookingSettingsForm)&&canConfigureNative('booking',latest))
    || required.split(' ').every(group=>group.split('|').some(feature=>latest.features?.[feature]===true)));
@@ -243,11 +245,16 @@
   const hasGrants=memberLineScope===data.business?.slug&&memberLineAllowed;
   if(lineTab){lineTab.hidden=!hasGrants;lineTab.disabled=!hasGrants;lineTab.dataset.businessAllowed=String(hasGrants);}
   if(!hasGrants && linePanel){linePanel.hidden=true;linePanel.classList.add('hidden');}
-  const memberRecordsEnabled=data.features?.membership===true;
+  const memberRecordsEnabled=data.features?.membership===true&&data.operatorCapabilities?.memberRecords!==false;
+  const memberDirectoryEnabled=data.features?.membership===true;
   const usage=document.getElementById('memberUsageTab');
-  if(usage){usage.hidden=!memberRecordsEnabled;usage.disabled=usage.hidden;usage.dataset.businessAllowed=String(!usage.hidden);}
+  if(usage){
+   const selected=usage.getAttribute('aria-selected')==='true';
+   usage.hidden=!memberRecordsEnabled;usage.disabled=usage.hidden;usage.dataset.businessAllowed=String(!usage.hidden);
+   if(selected&&!memberRecordsEnabled&&!native&&memberDirectoryEnabled)window.MemberWorkspaceTabs?.select('directory');
+  }
   const directory=document.getElementById('memberDirectoryTab');
-  if(native&&directory){directory.hidden=!memberRecordsEnabled;directory.disabled=directory.hidden;directory.dataset.businessAllowed=String(!directory.hidden);}
+  if(native&&directory){directory.hidden=!memberDirectoryEnabled;directory.disabled=directory.hidden;directory.dataset.businessAllowed=String(!directory.hidden);}
   if(native){
    const subtitle=document.querySelector('#memberDirectoryTab small');
    if(subtitle)subtitle.textContent='查詢會員名冊與會員 360';
@@ -362,5 +369,5 @@
   const tech=document.getElementById('bookingAdminTechnicianModal');
   if(latest&&tech)gate(tech,'booking');
  }
- window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,syncBookingDialogAccess,canConfigureGrantPresets:()=>nativeGrantPresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),canConfigure:feature=>!latest||latest.features?.[feature]===true||canConfigureNative(feature,latest),allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
+ window.BusinessWorkspace=Object.freeze({apply,setLineSettingsAccess,canReadMemberRecords:()=>latest?.operatorCapabilities?.memberRecords!==false,canReviewTechnicians:()=>latest?.operatorCapabilities?.technicianReview!==false,canManageTechnicianRoster:()=>latest?.operatorCapabilities?.technicianRoster!==false,offerRuleScope:feature=>latest?.operatorCapabilities?.offerRules?.[feature]||null,syncBookingDialogAccess,canConfigureGrantPresets:()=>nativeGrantPresets(latest),canUseNativeTicketVisibility:()=>canUseNativeTicketVisibility(latest),closedEventDefinitions:()=>closedEventDefinitions(latest),deferredOfferCalendar:()=>deferredOfferCalendar(latest),closedActivityDefinitions:()=>closedActivityDefinitions(latest),canConfigure:feature=>!latest||latest.features?.[feature]===true||canConfigureNative(feature,latest),allowsTechnicianCalendar:business=>Boolean(business&&technicianScope===business),allows:(...features)=>!latest||features.every(feature=>latest.features?.[feature]===true)});
 })();

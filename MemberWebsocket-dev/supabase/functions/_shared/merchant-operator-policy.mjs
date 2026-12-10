@@ -1,3 +1,4 @@
+import { operatorOfferFeature, operatorOfferPermissionIds, selectOperatorOfferFields } from './operator-offer-rules.mjs';
 // Root-reviewed merchant operators receive only the intersection of tenant
 // features and their own grant. Never infer rights from notification bindings.
 export function operatorFeatureScope(tenantFeatures,operatorGrants){
@@ -78,7 +79,31 @@ const operatorActionGroups={
  ],
 };
 const operatorActions=new Map(Object.entries(operatorActionGroups).flatMap(([permission,actions])=>actions.map(action=>[action,permission])));
-const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage']);
+// Additional permissions delegate a narrower slice of a long-standing group.
+const discreteGrants=new Map([
+ ['admin.member-tiers.save','membership.tiers'],
+ ['admin.terms.draft.save','membership.terms'],
+ ['admin.terms.activate','membership.terms'],
+ ['admin.booking.messages.save','booking.messages'],
+ ['admin.booking.pending-message.save','booking.messages'],
+ ['admin.booking.reminder-message.save','booking.messages'],
+ ['admin.booking.risk.save','booking.risk'],
+ ['admin.booking.risk.revoke','booking.risk'],
+ ['admin.booking.risk.release','booking.risk'],
+]);
+const customerBookingEditActions=new Set([
+ 'admin.booking.status.update','admin.booking.items.update','admin.booking.participants.items.update',
+ 'admin.booking.participants.technicians.update','admin.booking.benefits.update',
+]);
+const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage',...discreteGrants.values(),...operatorOfferPermissionIds(),'booking.customer','booking.technician-review','membership.records','membership.records-scoped']);
+
+function acceptsOperatorPermission(details,permission,endpoint,action){
+ if(details.includes(permission))return true;
+ const discrete=discreteGrants.get(action);
+ if(discrete&&details.includes(discrete))return true;
+ return details.includes('booking.customer')&&(permission==='booking.review'||
+  (permission==='booking.edit'&&(endpoint==='booking-cancellation-api'||customerBookingEditActions.has(action))));
+}
 export function validOperatorActionGrants(details,features){
  if(details===null)return true;
  return Array.isArray(details)&&details.length<=operatorPermissionIds.size
@@ -121,10 +146,22 @@ export function operatorActionRequirements(endpoint,action,body={}){
  const permission=operatorActions.get(action);
  return permission?[permission]:null;
 }
+// Legacy arrays granted membership reads. The explicit marker lets a new
+// per-person review withhold usage without silently reducing older grants.
+export const memberRecordsAllowed = details => details == null
+  || (Array.isArray(details) && (!details.includes('membership.records-scoped') || details.includes('membership.records')));
+
 export function assertOperatorAction(details,endpoint,action,body){
+ const offerFeature=operatorOfferFeature(action);
+ if(offerFeature&&endpoint==='api'){
+  selectOperatorOfferFields(offerFeature,body?.rules,details);
+  return;
+ }
  if(details==null)return;
+ if(action==='admin.member-records.list'&&!memberRecordsAllowed(details))
+  throw Object.assign(Error('你沒有查看會員使用紀錄的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
  const requirements=operatorActionRequirements(endpoint,action,body);
- if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>details.includes(permission))){
+ if(!Array.isArray(details)||requirements===null||!requirements.every(permission=>acceptsOperatorPermission(details,permission,endpoint,action))){
   throw Object.assign(Error('你沒有執行此操作的權限，請聯絡總管理員。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
  }
 }

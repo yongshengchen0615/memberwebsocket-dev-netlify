@@ -208,13 +208,14 @@
     }
     back.addEventListener('click', () => showMonth(ui));
     ui.add.addEventListener('click', () => {
+      if(ui.options.canCreate===false)return;
       ui.menu.hidden = !ui.menu.hidden;
       ui.add.setAttribute('aria-expanded', String(!ui.menu.hidden));
       if (!ui.menu.hidden) create.focus({preventScroll:true});
     });
     create.addEventListener('click', () => {
       closeMenu(ui);
-      ui.options.onCreate(ui.date, ui.add);
+      if(ui.options.canCreate!==false)ui.options.onCreate(ui.date, ui.add);
     });
     workspace.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !ui.menu.hidden) {
@@ -307,6 +308,9 @@
     ui.viewSelect.value = ui.view;
     grid.hidden = isDay;
     ui.day.hidden = !isDay;
+    ui.add.hidden=options.canCreate===false;
+    ui.add.disabled=ui.add.hidden;
+    if(ui.add.hidden)closeMenu(ui);
     workspace.querySelector('.admin-calendar-weekdays').hidden = isDay;
     ui.monthStrip.hidden = isDay;
     if (root.document.activeElement !== ui.monthPicker) ui.monthPicker.value = options.month.slice(0, 7);

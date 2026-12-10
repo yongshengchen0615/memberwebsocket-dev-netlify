@@ -281,6 +281,7 @@ async function assertBusinessAdmin(c:Context,body:any){
     code:'BUSINESS_ADMIN_REQUIRED',status:403,
    });
   // A scoped operator can never inherit features from the tenant owner.
+  c.operatorMerchantFeatures=c.features;
   c.features=operatorFeatures;
   c.operatorGrantVersion=access.data._grantVersion;
   c.operatorActionGrants=access.data._actionGrants;
