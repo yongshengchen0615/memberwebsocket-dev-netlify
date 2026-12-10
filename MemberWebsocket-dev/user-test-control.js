@@ -1116,7 +1116,7 @@
 
     const surfaceCases = {
       member: [
-        caseDef('會員卡保留邀請優惠，恢復好友入口', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
+        caseDef('會員卡保留好友入口，不須手動領取好友券', 'Human E2E', memberFriendControlsCase, 'MEMBER_FRIEND_CONTROLS'),
         caseDef('電話：國碼、重複數字與後端拒絕', 'Validation', memberPhoneCountryValidationCase, 'MEMBER_PHONE_COUNTRY_VALIDATION'),
         caseDef('會員資料完整性', 'Member', memberProfileCase, 'MEMBER_PROFILE_DATA'),
         caseDef('會員條款：有效版本與拒絕邊界', 'Member / Legal', membershipTermsConsentCase, 'MEMBER_TERMS_CONSENT'),
@@ -3074,16 +3074,16 @@
   }
 
   async function memberFriendControlsCase() {
-    const reward = await waitFor(() => document.getElementById('openMemberReferral'), 4000);
-    const friend = document.getElementById('openMemberFriends');
+    const friend = await waitFor(() => document.getElementById('openMemberFriends'), 4000);
+    const reward = document.getElementById('openMemberReferral');
     const dialog = document.getElementById('memberFriendsModal');
-    const actual = { invitationReward: Boolean(reward), friendControlsReady: Boolean(friend && dialog
+    const actual = { noManualRewardShortcut: !reward, friendControlsReady: Boolean(friend && dialog
       && friend.getAttribute('aria-controls') === dialog.id && document.getElementById('friendLookupCode')
       && document.getElementById('confirmFriendRequest')), noWriteOnLoad: !dialog?.open };
-    const expected = {invitationReward:true,friendControlsReady:true,noWriteOnLoad:true};
+    const expected = {noManualRewardShortcut:true,friendControlsReady:true,noWriteOnLoad:true};
     return Object.values(actual).every(Boolean)
-      ? pass('會員卡有獨立好友中心，未自動展開，不影響邀請優惠。', expected, actual)
-      : fail('好友中心或原邀請優惠入口未依預期提供。', expected, actual);
+      ? pass('會員卡有好友中心，未自動展開，不顯示手動領券捷徑。', expected, actual)
+      : fail('好友中心未就緒或仍顯示手動領券捷徑。', expected, actual);
   }
 
   async function historyTabsCase({rootId,attribute,keys,prefix,rowSelector}) {
@@ -3233,7 +3233,7 @@
     const buttons = Array.from(document.querySelectorAll('button')).filter((button) => !qaPanel?.contains(button) && button.id !== LAUNCHER_ID);
     const navigationIds = new Set(['retryButton','logoutButton','joinMemberButton','refreshProfileButton','refreshTicketButton']);
     const patterns = {
-      member: /^(copyMemberIdentityCode|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberReferral|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
+      member: /^(copyMemberIdentityCode|edit|close|cancel|save|profileBirthdayPicker|confirmProfileBirthdayPicker|openMemberFriends|closeMemberReferral|bindMemberReferral|renewTermsButton)/,
       points: /^(retryButton|joinMemberButton|logoutButton|pointTransferButton|pointTransferClose|pointTransferCopyOwnCode|pointTransferLookup|pointTransferSubmit|pointTransferChooseFriend|pointTransferUseFriend|pointTransferFriendCancel)$|qr-scan-dialog-close|card-tab|ticket-overview-use|ticket-batch-(cancel|confirm)|ticket-live-location-confirm/, 
       event: /^(retryButton|joinMemberButton|logoutButton|closeTicketModal|ticketModalAction|refreshTicketButton)$|ticket-button|event-history-button|ticketModalLocationButton/,
       calendar: /^(retryButton|joinMemberButton|logoutButton|previousMonthButton|todayButton|nextMonthButton|closeCalendarDetailButton)$|calendar-day/,
@@ -3549,8 +3549,6 @@
   }
 
   async function memberQrControlsCase() {
-    const trigger = document.getElementById('openMemberReferral');
-    trigger?.click();
     const modal = document.getElementById('memberReferralModal');
     const actual = {
       rewardInput: Boolean(modal && document.getElementById('memberReferralInviteCode') && document.getElementById('bindMemberReferral')),
@@ -3590,16 +3588,14 @@
 
   async function memberReferralBoundaryCase() {
     const profile = state.bootstrap?.profile || (await requestCore('user.member.bootstrap', {}))?.profile || {};
-    const trigger = await waitFor(() => document.getElementById('openMemberReferral'), 3000);
-    if (!trigger) return fail('會員卡沒有邀請優惠入口。', { trigger: true }, { trigger: false });
-    trigger.click();
+    const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
+    const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
+    if (profile.referralRewardsEnabled === false) return skip('本商家未開啟好友優惠。');
+    if (validMemberCode) window.MemberReferral?.openFromLink?.(ownMemberCode);
     const modal = await waitFor(() => {
       const node = document.getElementById('memberReferralModal');
       return node && !node.classList.contains('hidden') ? node : null;
     }, 2000);
-
-    const ownMemberCode = String(profile.memberCode || '').trim().toUpperCase();
-    const validMemberCode = /^[A-Z0-9_-]{4,40}$/.test(ownMemberCode);
 
     const friendsSeparate = Boolean(document.getElementById('memberFriendsModal') && !modal?.contains(document.getElementById('friendAddForm')));
     const rewardInput = document.getElementById('memberReferralInviteCode');
@@ -3607,7 +3603,6 @@
     const rewardStatus = document.getElementById('memberReferralStatus');
     let rewardSelfRejected = false;
     if (modal && rewardInput && rewardForm && validMemberCode) {
-      document.getElementById('openMemberReferral')?.click();
       rewardInput.value = ownMemberCode;
       rewardInput.dispatchEvent(new Event('input', { bubbles: true }));
       rewardForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

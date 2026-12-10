@@ -12,6 +12,7 @@
     previewCode: '',
     previewMemberCode: '',
   };
+  let openLegacyReferral = () => {};
   function requestId(prefix) {
     const value = window.crypto?.randomUUID?.() || String(Date.now()) + Math.random().toString(36).slice(2);
     return prefix + '-' + value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
@@ -118,20 +119,6 @@
     const pass = document.getElementById('memberPass');
     if (!pass) return null;
     const actions = document.getElementById('memberPassActions') || pass;
-
-    let trigger = document.getElementById('openMemberReferral');
-    if (!trigger) {
-      trigger = document.createElement('button');
-      trigger.id = 'openMemberReferral';
-      trigger.type = 'button';
-      trigger.className = 'member-referral-trigger';
-      trigger.setAttribute('aria-haspopup', 'dialog');
-      trigger.setAttribute('aria-controls', 'memberReferralModal');
-      trigger.textContent = '邀請優惠';
-      trigger.hidden = !state.profile || state.profile.referralRewardsEnabled === false;
-      trigger.classList.toggle('hidden', trigger.hidden);
-      actions.append(trigger);
-    }
 
     if (!document.getElementById('copyMemberIdentityCode')) {
       const copy = document.createElement('button');
@@ -240,27 +227,28 @@
     const shell = document.querySelector('.app-shell');
     let previousInert = null;
     const closeModal = () => {
+      if (modal.classList.contains('hidden')) return;
       if (shell && previousInert !== null) { shell.inert = previousInert; previousInert = null; }
       modal.classList.add('hidden');
       window.dispatchEvent(new Event('member-referral:closed'));
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.focus();
+      const friends = document.getElementById('openMemberFriends');
+      const target = friends && !friends.hidden ? friends : document.getElementById('copyMemberIdentityCode');
+      target?.focus({ preventScroll: true });
     };
-    const openModal = () => {
-      if (trigger.hidden || state.profile?.referralRewardsEnabled === false) return;
+    openLegacyReferral = () => {
+      if (!state.profileContext || state.profile?.referralRewardsEnabled === false || !modal.classList.contains('hidden')) return;
       if (shell && previousInert === null) { previousInert = shell.inert; shell.inert = true; }
       renderInviteCode(state.profile);
       showReferralStatus('');
       modal.classList.remove('hidden');
-      trigger.setAttribute('aria-expanded', 'true');
       window.requestAnimationFrame(() => {
+        if (modal.classList.contains('hidden')) return;
         modal.tabIndex = -1;
         modal.focus({ preventScroll: true });
+        window.dispatchEvent(new Event('member-referral:opened'));
       });
     };
 
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.addEventListener('click', openModal);
     close.addEventListener('click', closeModal);
     modal.addEventListener('click', (event) => {
       if (event.target === modal) closeModal();
@@ -358,11 +346,6 @@
   function renderInviteCode(profile) {
     ensureReferralUi();
     const code = String(profile?.memberCode || '').trim().toUpperCase();
-    const referral = document.getElementById('openMemberReferral');
-    if (referral) {
-      referral.hidden = !profile?.lineUserId || profile.referralRewardsEnabled === false;
-      referral.classList.toggle('hidden', referral.hidden);
-    }
     const copyButton = document.getElementById('copyMemberIdentityCode');
     if (copyButton) copyButton.disabled = !code;
     const feedback = document.getElementById('memberCodeCopyStatus');
@@ -484,15 +467,20 @@
       const reward = hash.get('reward');
       const legacyInvite = hash.get('invite') || search.get('invite');
       const incoming = reward || (legacyInvite ? '#invite=' + encodeURIComponent(legacyInvite) : '');
-      if (incoming) {
-        window.MemberReferral.prefill(incoming);
-        document.getElementById('openMemberReferral')?.click();
-      }
+      if (incoming) window.MemberReferral.openFromLink(incoming);
     }
     void sendJoinCompletionMessage();
   });
   window.MemberReferral = {
     ensureUi: ensureReferralUi,
+    // Compatibility for explicit links already shared; ordinary membership
+    // uses the friend center and does not show a manual reward shortcut.
+    openFromLink: (value) => {
+      if (!state.profileContext || state.profile?.referralRewardsEnabled === false || !String(value || '').trim()) return;
+      ensureReferralUi();
+      window.MemberReferral.prefill(value);
+      openLegacyReferral();
+    },
     close: () => document.getElementById('closeMemberReferral')?.click(),
     isBusy: () => state.binding,
     prefill: (value) => {
