@@ -55,6 +55,28 @@
   const mayWrite = (store, status) => status === 'confirmed' ? store?.canConfirm === true :
     status === 'rejected' && store?.canReject === true;
   const current = active => active != null && scope === active && !active.controller.signal.aborted;
+  const alertKey = store => JSON.stringify([store.business, store.canConfirm, store.canReject]);
+  const tabAlert = window.FrontdeskTabAlertConnection?.mount({
+    document, status: byId('frontdeskTabAlert'),
+    open(key, signal) {
+      const idle = idleSession?.payload({interactive:false});
+      if (!idToken || !idle || idle.operation !== 'check') throw asError(idleMessage, {status:401,
+        code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
+      const [business] = JSON.parse(key);
+      return fetch(endpoint, {method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
+        signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
+        headers:{'Content-Type':'application/json',apikey:String(config.supabasePublishableKey)},
+        body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,frontdeskIdle:idle,alertSnapshot:{listen:true}})});
+    },
+    onDenied(key, status, code) {
+      const expired=code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs());
+      const error = asError(expired?idleMessage:status===401?'櫃檯登入已失效，請重新登入。':'目前沒有此商家的預約權限。',
+        {status,...(expired?{code:'FRONTDESK_IDLE_EXPIRED'}:{})});
+      if (status===401) { accessDenialEpoch++; handlePortalError(error); }
+      else if (scope && alertKey(scope.store)===key) handleScopeError(error,scope,portalStatus);
+      else accessDenialEpoch++;
+    },
+  });
   const recordKey = (active, id) => active.store.business + ':' + id;
 
   async function loadConfig() {
@@ -235,7 +257,8 @@
     }
   }
 
-  function clearScope() {
+  function clearScope(keepAlert = false) {
+    if (!keepAlert) tabAlert?.clear();
     closeSharedBookingEditor(true);
     scope?.controller.abort();
     scope = null;
@@ -255,8 +278,8 @@
     setNotificationOa(null);
   }
 
-  function clearPortal() {
-    clearScope();
+  function clearPortal(keepAlert = false) {
+    clearScope(keepAlert);
     staff = null;
     stores = new Map();rosters=[];rosterEpoch++;
     clearWorkspaceTabs();
@@ -312,7 +335,10 @@
     }
     const [label, help] = portalStates[status];
     staff = data.staff;
-    if (status !== 'approved') byId('staffDisclosure').open = true;
+    if (status !== 'approved') {
+      tabAlert?.clear();
+      byId('staffDisclosure').open = true;
+    }
     byId('staffPanel').hidden = false;
     byId('staffBadge').textContent = label;
     byId('staffBadge').dataset.status = status;
@@ -345,8 +371,9 @@
     if (stores.has(selection)) {
       storePicker.value = selection;
       selectStore(selection);
-    } else if (selection) {
-      message(portalStatus, '這家商家目前沒有授權，請改選已開放的商家。', true);
+    } else {
+      tabAlert?.clear();
+      if (selection) message(portalStatus, '這家商家目前沒有授權，請改選已開放的商家。', true);
     }
   }
 
@@ -363,6 +390,7 @@
     const tech=list?.technicians?.find(x=>scope?.tech&&x.technicianId===scope.tech.technicianId&&scope.store.business===list.business)||
      window.FrontdeskTechnicianTabs.ordered(list)[0];
     if(tech&&!scope?.tech)selectStore(list.business,{...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)});
+    if(!scope?.tech)tabAlert?.clear();
     paintTechnicians();
   }
   function paintTechnicians(){
@@ -387,9 +415,11 @@
   }
 
   function selectStore(business,tech=null) {
-    clearScope();
     const store = stores.get(business);
-    if (!store || staff?.status !== 'approved') return;
+    const approved = !!store && staff?.status === 'approved';
+    const eligible = approved && canRead(store) && (!technicianWorkspace || !!tech);
+    clearScope(eligible);
+    if (!approved) return;
     const permissions = [
       store.canConfirm && '可確認預約', store.canReject && '可拒絕預約', store.canNotify && '接收預約通知',
     ].filter(Boolean);
@@ -405,7 +435,9 @@
       notificationPanel.hidden = false;
       setNotificationOa(store.oaId);
     }
-    if (!canRead(store)||(technicianWorkspace&&!tech)) return;
+    if (!eligible) return;
+    if (idleSession?.payload({interactive:false})?.operation==='check') tabAlert?.setScope(alertKey(store));
+    else tabAlert?.clear();
     bookingPanel.hidden = false;
     if(statusTabs)statusTabs.hidden=!technicianWorkspace;
     byId('sharedLegacyView').hidden=technicianWorkspace;
@@ -437,7 +469,7 @@
     let recheckAfterDenial = false;
     portalBusy = true;
     refreshPortal.disabled = true;
-    if (!draftScope) clearPortal();
+    if (!draftScope) clearPortal(true);
     if (!preserveStatus) message(portalStatus, '正在確認共用櫃檯資格及商家權限…');
     try {
       const data = await request('shared-frontdesk.bootstrap');
@@ -454,11 +486,12 @@
       // A selected shop can change before bootstrap returns. Apply the
       // refreshed grants to the latest selection, never restore the old one.
       const currentSelection = draftScope ? latestScope?.store.business || storePicker.value || '' : selection;
-      if (draftScope) clearPortal();
+      if (draftScope) clearPortal(true);
       renderPortal(data, currentSelection);
     } catch (error) {
       if (marker === portalEpoch) {
         if (draftScope) clearPortal();
+        else tabAlert?.clear();
         handlePortalError(error);
       }
     } finally {

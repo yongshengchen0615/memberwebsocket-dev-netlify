@@ -93,6 +93,10 @@ jobs:
           set -euo pipefail
           current=$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
           test "$current" = "$GITHUB_SHA"
+          mkdir -p evidence
+          node scripts/frontdesk-broadcast-proof.mjs --if-pending > evidence/platform-frontdesk-broadcast-proof.json
+          current=$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+          test "$current" = "$GITHUB_SHA"
           node scripts/supabase-release.mjs --deploy
           current=$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
           test "$current" = "$GITHUB_SHA"

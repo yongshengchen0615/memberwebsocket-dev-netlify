@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
+import { createFrontdeskBroadcastListener } from '../_shared/frontdesk-alert-broadcast.mjs';
 import { resolvePlatformEncryptionKey } from '../_shared/platform-key.mjs';
 import { frontdeskRouteCredentials } from '../_shared/frontdesk-default.mjs';
 import { createSharedFrontdeskHandler } from '../_shared/shared-frontdesk-handler.mjs';
@@ -17,7 +18,7 @@ type FrontdeskNotificationRoute = {
   credentialTenantId?: string;
 };
 
-Deno.serve(createSharedFrontdeskHandler({db,allowedOrigins,trackBackground:null,
+Deno.serve(createSharedFrontdeskHandler({db,allowedOrigins,listenAlert:createFrontdeskBroadcastListener(db),trackBackground:null,
  openNotificationCredentials:async (tenantId:string,route:FrontdeskNotificationRoute)=>frontdeskRouteCredentials(tenantId,route,
    await resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db})),
 }));

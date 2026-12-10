@@ -1,0 +1,125 @@
+const { test, expect } = require('playwright/test');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '../..');
+const project = 'https://frontdesktest.supabase.co';
+const config = { supabaseUrl: project, supabaseFunctionUrl: project+'/functions/v1/api', supabasePublishableKey: 'fixture-public' };
+const liffId = '2010111111-desk';
+const store = { business: 'shop-a', name: '測試商家', canConfirm: true, canReject: true };
+const first = { key: 'a'.repeat(64), kind: 'new' }, second = { key: 'b'.repeat(64), kind:'modification' };
+const snapshot = rows => ({type:'snapshot',alertSnapshot:{complete:true,rows}});
+const sent = [], streams = new Map();
+let rows = [], gateway, origin;
+function emit(frame) {
+ for (const sockets of streams.values())
+  for (const res of sockets) res.write(JSON.stringify(frame)+'\n');
+}
+test.beforeAll(async () => {
+ gateway = http.createServer(async (req,res) => {
+  const pathname = req.url.split('?')[0];
+  if (pathname === '/config/config.json') {
+   res.writeHead(200, { 'Content-Type': 'application/json' });
+   return res.end(JSON.stringify(config));
+  }
+  if (pathname === '/fixture-api' && req.method === 'POST') {
+   let raw = '';
+   for await (const bytes of req) raw += bytes;
+   const body = JSON.parse(raw);
+   sent.push(body);
+   const { action } = body;
+   if (body.alertSnapshot?.listen) {
+    if (!streams.has(action)) streams.set(action,new Set());
+    const sockets = streams.get(action);
+    sockets.add(res);
+    res.on('close', () => sockets.delete(res));
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    return res.write(JSON.stringify(snapshot(rows))+'\n');
+   }
+   const data = ({
+    'frontdesk.public': {name:store.name,frontdesk:{enabled:true,idlePolicyVersion:1,liffId}},
+    'frontdesk.bootstrap': {staff:{id:'fixture-person',displayName:'櫃檯',status:'approved',permissionMode:'review'}},
+    'frontdesk.bookings': {bookings:[]},
+    'frontdesk.sync.status': {revision:'1'},
+    'shared-frontdesk.public': {enabled:true,idlePolicyVersion:1,liffId},
+    'shared-frontdesk.bootstrap': {staff:{status:'approved',displayName:'共用櫃檯'},stores:[store]},
+    'shared-frontdesk.bookings.list': {bookings:[]},
+    'shared-frontdesk.bookings': {bookings:[]},
+   })[action];
+   res.writeHead(data?200:400, { 'Content-Type': 'application/json' });
+   return res.end(JSON.stringify(data?{ok:true,data}:{ok:false,error:{message:'Unhandled: '+action}}));
+  }
+  if (!/^\/[a-z0-9_./-]+$/.test(pathname) || pathname.includes('..')) { res.writeHead(404);return res.end(); }
+  const relative = pathname.slice(1)+(pathname.endsWith('/')?'index.html':'');
+  if (!/\.(?:html|js|css)$/.test(relative)) { res.writeHead(404);return res.end(); }
+  const type = relative.endsWith('.html')?'text/html; charset=utf-8':relative.endsWith('.css')?'text/css':'application/javascript';
+  try {
+   const body = fs.readFileSync(path.join(root,relative));
+   res.writeHead(200, { 'Content-Type': type });
+   res.end(body);
+  } catch { res.writeHead(404);res.end(); }
+ });
+ await new Promise(resolve => gateway.listen(0,'127.0.0.1',resolve));
+ origin = 'http://127.0.0.1:'+gateway.address().port;
+});
+test.afterAll(async () => {
+ gateway.closeAllConnections();
+ await new Promise(resolve => gateway.close(resolve));
+});
+
+test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view keeps pending alerts until resolved', async ({context}) => {
+ await context.route('https://static.line-scdn.net/**', route => route.fulfill({contentType:'application/javascript',body:''}));
+ await context.addInitScript(({project}) => {
+  const originalFetch = window.fetch;
+  window.fetch = (url,options) => originalFetch(String(url).startsWith(project+'/functions/v1/')?'/fixture-api':url,options);
+  window.liff = {init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'fixture-id-token'};
+  // Headless Chromium can consider both top-level tabs visible. Control the
+  // lifecycle notification deterministically while retaining real HTTP streams and DOM.
+  let hidden = false;
+  Object.defineProperties(document,{visibilityState:{get:()=>hidden?'hidden':'visible'},hidden:{get:()=>hidden}});
+  window.fixtureSetHidden = value => { hidden = value;document.dispatchEvent(new Event('visibilitychange')); };
+ }, {project});
+ const local = await context.newPage();
+ const shared = await context.newPage();
+ // Reduced motion permits exact background-title checks without timer flakiness.
+ await shared.emulateMedia({reducedMotion:'reduce'});
+ const localAlert = local.locator('#frontdeskTabAlert'), sharedAlert = shared.locator('#frontdeskTabAlert');
+ await local.goto(origin+'/frontdesk/?business=shop-a');
+ await shared.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect.poll(()=>sent.filter(x=>x.alertSnapshot?.listen).map(x=>x.action).sort())
+  .toEqual(['frontdesk.sync.status','shared-frontdesk.sync.status']);
+ expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.frontdeskIdle.operation==='check')).toBe(true);
+ const localOriginal = await local.title(), sharedOriginal = await shared.title();
+ await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
+
+ await local.evaluate(()=>fixtureSetHidden(true));await shared.evaluate(()=>fixtureSetHidden(true));
+ rows = [first, second];emit(snapshot(rows));
+ await expect(localAlert).toHaveText('有新預約和修改待處理');
+ await expect(local).toHaveTitle('有新預約和修改待處理');
+ await expect(local).toHaveTitle(localOriginal); // title alternates while hidden
+ await expect(shared).toHaveTitle('有新預約和修改待處理');
+
+ await shared.evaluate(()=>fixtureSetHidden(false));
+ await expect(shared).toHaveTitle(sharedOriginal);
+ await expect(sharedAlert).toHaveText('有新預約和修改待處理');
+ await expect.poll(()=>sent.filter(x=>x.action==='shared-frontdesk.bootstrap').length).toBe(2);
+ await shared.evaluate(()=>fixtureSetHidden(true));
+ await expect(shared).toHaveTitle('有新預約和修改待處理');
+ expect(sent.filter(x=>x.alertSnapshot?.listen)).toHaveLength(2);
+
+ rows = [second];emit(snapshot(rows));
+ await expect(localAlert).toHaveText('有新預約修改待處理');
+ await expect(shared).toHaveTitle('有新預約修改待處理');
+ rows = [];emit(snapshot(rows));
+ await expect(local).toHaveTitle(localOriginal);await expect(shared).toHaveTitle(sharedOriginal);
+ await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
+ // The alert can learn about idle expiry before a throttled alarm fires.
+ emit({type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toHaveText('重新登入');
+ await expect(shared.locator('#refreshPortal')).toHaveText('重新登入');
+ await expect(local.locator('#status')).toContainText('閒置 30 分鐘');
+ await expect(shared.locator('#portalStatus')).toContainText('閒置 30 分鐘');
+ await local.close();await shared.close();
+ await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
+});

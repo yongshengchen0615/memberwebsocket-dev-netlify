@@ -37,6 +37,27 @@
  let idleSession=null,idleAlarm=null,idleTouch=null,idleExpired=false;
  let closeRejectionDialog=null,verifiedStaffId=null,pendingAfterIdle=false;
  const idleMessage='櫃檯已閒置 30 分鐘，請重新登入。';
+ const tabAlert=window.FrontdeskTabAlertConnection?.mount({
+  document,status:document.getElementById('frontdeskTabAlert'),
+  open(_scope,signal){
+   const idle=idleSession?.payload({interactive:false});
+   if(!idToken||!idle||idle.operation!=='check')throw Object.assign(Error(idleMessage),{status:401,
+    code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
+   const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
+   return fetch(endpoint,{method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
+    headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
+    body:JSON.stringify({action:'frontdesk.sync.status',business,idToken,frontdeskIdle:idle,
+     ...(targetBusiness?{targetBusiness}:{}),alertSnapshot:{listen:true,...(bookingId?{bookingId}:{})}})});
+  },
+  onDenied(_scope,status,code){
+   if(code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs())){
+    failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));return;
+   }
+   failure(status===401?authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'):
+    authError('FRONTDESK_REVIEW_REQUIRED','目前沒有此商家的預約權限。'));
+  }
+ });
  const LOGIN_QUERY='frontdesk_line_reauth',LOGIN_KEY='frontdesk_line_reauth:'+business,LOGIN_AGE_MS=300000;
  const authError=(code,message)=>Object.assign(Error(message),{code,denied:true});
  function redirectToLineLogin(liffId){
@@ -498,6 +519,7 @@
  // ever read directly from a publicly subscribed Realtime channel.
  const canSync=()=>syncEnabled&&idToken&&document.visibilityState!=='hidden'&&navigator.onLine!==false;
  function stopSync(){
+  tabAlert?.clear();
   syncEnabled=false;syncGeneration++;syncSessionGeneration++;syncRevision=null;syncQueued=false;
   if(syncTimer!==null){clearTimeout(syncTimer);syncTimer=null;}
  }
@@ -1026,6 +1048,8 @@
    renderBookingPage(result);
    if(bookingId&&!historyLoaded){historyLoaded=true;void loadConflictHistory();}
     startSync();
+   if(staffId&&idleSession?.payload({interactive:false})?.operation==='check')
+    tabAlert?.setScope(JSON.stringify([staffId,business,targetBusiness,bookingId]));
    status.textContent=workspaceLabel.sourceName?'共用櫃檯｜'+workspaceLabel.sourceName
     : workspaceLabel.adoptedName?'共用櫃檯｜正在處理 '+workspaceLabel.adoptedName+' 的預約。'
     :'審核已通過，可處理目前商家的預約。';
