@@ -382,7 +382,14 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
         when 'silver' then 33 when 'gold' then 80 else friend_booking_bonus_percent end,
         required_service_minutes=case tier_key when 'gold' then 738 else required_service_minutes end`);
       const first=await create('BOOK-friend-qa-tier-race-first','10:00');
-      const second=await create('BOOK-friend-qa-tier-race-second','12:00',later);
+      // Use another eligible membership service with no point-card reward.
+      // Otherwise the existing point-card row lock serializes these two
+      // checkouts before the actual recommender row lock is exercised.
+      await one(`insert into ${s}.booking_service_types(name) values('Referral QA no card')`);
+      const independentService=(await one(`insert into ${s}.booking_services
+        (title,duration_minutes,price_amount,service_type,created_by)
+        values('Referral QA no card',60,100,'Referral QA no card',$1) returning id`,[owner])).id;
+      const second=await create('BOOK-friend-qa-tier-race-second','12:00',later,independentService);
       await confirm(first);
       await confirm(second);
       const completeAt=(client,id)=>client.query(`select ${s}.complete_booking_with_rewards_request(
