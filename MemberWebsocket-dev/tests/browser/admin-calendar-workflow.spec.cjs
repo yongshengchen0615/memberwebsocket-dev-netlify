@@ -205,3 +205,28 @@ test('AC-OPERATOR-LISTED-009: calendar party rules do not submit event-ticket or
  expect(data.calls.filter(x=>x.action==='admin.calendar-items.save'||x.action==='admin.event-tickets.rules.save')).toHaveLength(0);
  expect(data.calendarItems[0]).toMatchObject({title:'指定活動條件',status:'active',minBookingPartySize:2,maxBookingPartySize:2});
 });
+
+test('AC-OPERATOR-LISTED-012: activity editor uses the scoped service options for both rules',async({page},info)=>{
+ const data=host.sessions.get(info.testId);
+ data.features={membership:true,events:false,calendar:true,booking:false,points:false};
+ data.operatorCapabilities={memberRecords:true,offerRules:{events:{full:false,groups:[]},calendar:{full:false,groups:['services','amount']}}};
+ data.calendarItems.push({calendarItemId:'calendar-scope-services',itemType:'event',title:'授權活動項目',description:'活動說明',
+  status:'active',startsOn:today(),endsOn:today(),updatedAt:version,allowedTierKeys:['general'],visibilityPolicy:'eligible_only',
+  requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any',minBookingAmountMode:'none',
+  minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0});
+ await page.reload();
+ await expect(page.locator('#bookingTab')).toBeHidden();
+ await page.locator('#calendarTab').click();
+ await page.getByRole('button',{name:'編輯會員活動：授權活動項目',exact:true}).click();
+ await page.locator('#calendarItemRequiredServiceIds input[value="service-1"]').check();
+ await page.locator('#calendarItemMinBookingAmountMode').selectOption('selected_services');
+ await page.locator('#calendarItemMinBookingAmount').fill('500');
+ await page.locator('#calendarItemMinBookingServiceIds input[value="service-2"]').check();
+ await expect(page.locator('#calendarItemBookingPartyMode')).toBeDisabled();
+ await page.locator('#saveCalendarItemButton').click();
+ await expect(page.locator('#calendarItemFormMessage')).toContainText('已儲存授權範圍內的條件');
+ expect(data.calls.filter(x=>x.action==='admin.calendar-items.rules.save').map(x=>x.payload.rules)).toEqual([{
+   requiredServiceIds:['service-1'],requiredServiceGroups:[],requiredServiceMatchMode:'any',
+   minBookingAmountMode:'selected_services',minBookingAmount:500,minBookingServiceIds:['service-2'],
+ }]);
+});

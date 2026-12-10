@@ -83,4 +83,26 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
 $fn$;
 REVOKE ALL ON FUNCTION public.platform_technician_admin(text,uuid,timestamptz,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_technician_admin(text,uuid,timestamptz,text,jsonb) TO service_role;
+-- Limit the guest-management grant to this existing confirmation transaction.
+-- Do not turn it into a general booking.review grant in the shared guard.
+DO $confirmation$
+DECLARE
+ d text;
+ declaration constant text := 'b jsonb; authorized boolean;';
+ auth_read constant text := '   IF public.platform_operator_authorization(p_actor,t.id,p_issued_at)->';
+ auth_gate constant text := 'PERFORM platform_private.require_operator_action(p_actor,t.id,p_issued_at,''booking.review'');';
+BEGIN
+ SELECT pg_get_functiondef('public.platform_admin_confirm_booking(uuid,text,timestamptz,uuid,timestamptz,text)'::regprocedure) INTO STRICT d;
+ IF length(d)-length(replace(d,declaration,''))<>length(declaration)
+    OR length(d)-length(replace(d,auth_read,''))<>length(auth_read)
+    OR length(d)-length(replace(d,auth_gate,''))<>length(auth_gate)
+ THEN RAISE EXCEPTION 'OPERATOR_LISTED_CONFIRMATION_CONTRACT_CHANGED'; END IF;
+ d:=replace(d,declaration,declaration||' effective jsonb;');
+ d:=replace(d,auth_read,$read$   effective:=public.platform_operator_authorization(p_actor,t.id,p_issued_at);
+   IF effective->$read$);
+ d:=replace(d,auth_gate,$gate$PERFORM platform_private.require_operator_action(p_actor,t.id,p_issued_at,
+      case when effective->'_actionGrants' ? 'booking.customer' then 'booking.customer'
+           else 'booking.review' end);$gate$);
+ EXECUTE d;
+END $confirmation$;
 NOTIFY pgrst,'reload schema';

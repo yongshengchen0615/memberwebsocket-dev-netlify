@@ -127,6 +127,8 @@ test('AC-OPERATOR-LISTED-006: delegated technician review is atomic and does not
     .split('\n').filter(line=>!line.includes("('public.platform_")||
       line.includes("('public.platform_technician_admin(")||line.includes("('public.platform_technician_review_provisioning(")).join('\n');
   await h.db.exec(scopeGuards);
+  const confirmation=fs.readFileSync(path.join(migrations,'20261205164205_admin_confirmation_both_notices.sql'),'utf8');
+  await h.db.exec(confirmation.split('-- Retain existing event keys')[0]);
   await executeMigration(h.db,'20261210142116_individual_operator_listed_permissions.sql');
   const features={membership:true,booking:true};
   await h.db.query('update platform_private.tenants set features=features||$2::jsonb where id=$1',[t.id,features]);

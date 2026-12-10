@@ -65,6 +65,8 @@
    || (['eventTicketCalendarControls','fixedTicketCalendarSummary'].includes(node.id)&&deferredOfferCalendar(latest))
    || (node.id==='settingsCopyModal'&&node.dataset.offerCopyDraft==='true'&&closedEventDefinitions(latest))
    || (node.classList.contains('fixed-ticket-calendar-controls')&&(closedEventDefinitions(latest)||deferredOfferCalendar(latest)))
+   || (required==='events booking'&&node.matches('fieldset.ticket-booking-service-rule')
+      && latest.features?.events===true&&latest.operatorCapabilities?.offerRules?.events?.groups?.includes('services'))
    || (node.id==='ticketVisibilitySettings'&&canUseNativeTicketVisibility(latest))
    || (node.id==='bookingAdminCrudModal'&&['type','service-create','service-draft'].includes(node.dataset.bookingSettingsForm)&&canConfigureNative('booking',latest))
    || required.split(' ').every(group=>group.split('|').some(feature=>latest.features?.[feature]===true)));

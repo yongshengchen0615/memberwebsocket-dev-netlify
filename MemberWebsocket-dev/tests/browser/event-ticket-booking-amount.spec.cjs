@@ -152,3 +152,28 @@ test('AC-OPERATOR-LISTED-007: mobile ticket rule editor sends only the permitted
   expect(data.calls.filter(x=>x.action==='admin.event-tickets.save')).toHaveLength(0);
   expect(data.eventTickets[0]).toMatchObject({title:'授權票券',status:'active',quota:100,minBookingAmount:600});
 });
+
+test('AC-OPERATOR-LISTED-011: scoped ticket service picker works without opening booking',async({page},info)=>{
+  const data=fixture();
+  data.features={membership:true,events:true,calendar:true,booking:false,points:false};
+  data.operatorCapabilities={memberRecords:false,offerRules:{events:{full:false,groups:['services']},calendar:{full:false,groups:[]}}};
+  data.eventTickets.push({eventTicketId:'rule-service-1',title:'授權服務票券',ticketType:'coupon',description:'條件說明',
+    usageMethod:'一般預約',usageInstructions:'使用說明',status:'active',updatedAt:version,allowedTierKeys:['general'],
+    visibilityPolicy:'eligible_only',requiredServiceIds:[],requiredServiceGroups:[],requiredServiceMatchMode:'any',
+    minBookingAmountMode:'none',minBookingAmount:0,minBookingServiceIds:[],minBookingPartySize:0,maxBookingPartySize:0,
+    validityMode:'fixed',validityDays:null,startsOn:'',endsOn:'',quota:100});
+  host.sessions.set(info.testId,data);
+  await page.route('https://**',route=>route.abort());
+  await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+  await expect(page.locator('#bookingTab')).toBeHidden();
+  await page.locator('#eventsTab').click();
+  await page.locator('[data-event-ticket-id="rule-service-1"]').first().click();
+  await expect(page.locator('#eventTicketRequiredServiceIds').locator('xpath=ancestor::fieldset')).toHaveAttribute('data-business-allowed','true',{timeout:1200});
+  await page.locator('#eventTicketRequiredServiceIds input[value="service-2"]').check();
+  await expect(page.locator('#eventTicketMinBookingAmountMode')).toBeDisabled();
+  await page.locator('#saveEventTicketButton').click();
+  await expect(page.locator('#eventTicketFormMessage')).toContainText('已儲存授權範圍內的條件');
+  expect(data.calls.filter(x=>x.action==='admin.event-tickets.rules.save').map(x=>x.payload.rules)).toEqual([
+    {requiredServiceIds:['service-2'],requiredServiceGroups:[],requiredServiceMatchMode:'any'}
+  ]);
+});

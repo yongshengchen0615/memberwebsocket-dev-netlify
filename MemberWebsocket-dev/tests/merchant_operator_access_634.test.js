@@ -376,3 +376,23 @@ test('AC-OPERATOR-LISTED-005: explicitly scoped usage records can be withheld wi
  const closed={status:'active',runtime_schema:'business_'+'a'.repeat(32),features:{membership:false,booking:true},operatorActionGrants:['membership.terms']};
  assert.throws(()=>assertBusinessAction(closed,'admin.terms.activate',{}),{code:'FEATURE_DISABLED'});
 });
+
+test('AC-OPERATOR-LISTED-010: offer rules receive only the tenant service picker data they need',async()=>{
+ const {businessBootstrap,businessResponse}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const services=[{serviceId:'synthetic-service',title:'服務甲',isActive:true,serviceType:'type',testHidden:'not a picker field'}];
+ const features={calendar:true,events:true,booking:false};
+ const scope={features,operatorMerchantFeatures:{booking:true},operatorActionGrants:['calendar.services','calendar.amount']};
+ const data={bookingServices:services,bookingServiceTypes:['type']};
+ const result=businessBootstrap(data,scope);
+ assert.deepEqual(result.bookingServices,[{serviceId:'synthetic-service',title:'服務甲',isActive:true,serviceType:'type'}]);
+ assert.deepEqual(result.bookingServiceTypes,[]);
+ assert.equal(result.features.booking,false);
+ for(const noPicker of [
+   {...scope,operatorMerchantFeatures:{booking:false}},
+   {...scope,operatorActionGrants:['calendar.party']},
+   {...scope,operatorActionGrants:['calendar.tiers']},
+ ]) assert.deepEqual(businessBootstrap(data,noPicker).bookingServices,[]);
+ assert.deepEqual(businessBootstrap(data,{...scope,operatorActionGrants:['events.services']}).bookingServices,result.bookingServices);
+ assert.equal(Object.hasOwn(businessResponse(data,scope,'admin.event-tickets.list'),'bookingServices'),false,'an unrelated refresh does not replace the permitted catalogue');
+ assert.deepEqual(businessResponse(data,{...scope,operatorActionGrants:['events.manage']},'admin.event-tickets.list').bookingServices,services);
+});

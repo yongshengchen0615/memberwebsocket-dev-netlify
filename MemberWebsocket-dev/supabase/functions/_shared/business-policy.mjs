@@ -88,6 +88,13 @@ function visibleOverviewStats(rawStats, features) {
  }
  return visible;
 }
+const canPickOfferServices=(context,feature)=>context.features?.[feature]===true
+ && context.operatorMerchantFeatures?.booking===true
+ && Array.isArray(context.operatorActionGrants)
+ && ['services','amount'].some(group=>context.operatorActionGrants.includes(feature+'.'+group));
+const offerServiceOptions=services=>(Array.isArray(services)?services:[])
+ .map(({serviceId,title,serviceType,isActive})=>({serviceId,title,serviceType,isActive}));
+
 export function businessBootstrap(data,context){
  const f=context.features||{},out={...data,features:f,entitlements:context.entitlements||null,business:{slug:context.slug,name:context.name}};
  const grants=context.operatorActionGrants;
@@ -108,7 +115,11 @@ export function businessBootstrap(data,context){
  if(!f.points){out.cards=[];out.tickets=[];}
  if(!f.events)out.eventTickets=[];
  if(!f.calendar)out.calendarItems=[];
- if(!f.booking){out.bookingServices=[];out.bookingServiceTypes=[];}
+ if(!f.booking){
+  out.bookingServices=['events','calendar'].some(feature=>canPickOfferServices(context,feature))
+   ? offerServiceOptions(data.bookingServices):[];
+  out.bookingServiceTypes=[];
+ }
  out.stats=visibleOverviewStats(data.stats,f);
  return out;
 }
@@ -116,6 +127,13 @@ export function businessResponse(data,context,action){
  if(action==='admin.bootstrap')return businessBootstrap(data,context);
  const features=context.features||{},out={...data};
  if(Object.hasOwn(data,'stats'))out.stats=visibleOverviewStats(data.stats,features);
+ if(action==='admin.event-tickets.list'&&features.booking!==true&&Array.isArray(context.operatorActionGrants)
+    &&!context.operatorActionGrants.includes('events.manage')){
+  delete out.bookingServiceTypes;
+  if(canPickOfferServices(context,'events')&&Object.hasOwn(data,'bookingServices'))
+   out.bookingServices=offerServiceOptions(data.bookingServices);
+  else delete out.bookingServices;
+ }
  const benefitAllowed=item=>features[benefitFeature(item?.kind)]===true;
  if(/^(admin|user)\.booking\./.test(action)){
   const scrub=booking=>booking&&typeof booking==='object'?{...booking,...(Array.isArray(booking.benefits)?{benefits:booking.benefits.filter(benefitAllowed)}:{})}:booking;
