@@ -177,8 +177,11 @@
       </div>
 
       <details class="booking-admin-resource-box booking-admin-leave-policy" data-technician-leave-policy>
-        <summary><strong>技師排休限制</strong><span data-leave-summary>尚未載入</span></summary>
-        <p>只限制技師自行新增或取消休假。管理端仍可調整，既有休假與預約不會自動變更。</p>
+        <summary>
+          <strong>技師排休限制</strong><span data-leave-summary>尚未載入</span>
+          <small data-leave-overview hidden></small>
+        </summary>
+        <p class="booking-admin-leave-description">只限制技師自己新增或取消休假。管理端仍可調整，不影響既有休假與預約。</p>
         <p data-leave-activation hidden>可預存設定，開通預約與技師功能後才生效。</p>
         <form data-leave-form class="booking-admin-form" novalidate hidden>
           <fieldset data-leave-fields class="booking-admin-leave-fields" aria-label="技師排休規則">
@@ -212,6 +215,11 @@
         </form>
         <p data-leave-status role="status" aria-live="polite"></p>
         <button type="button" class="button button-outline" data-leave-reload>重新載入排休設定</button>
+        <div class="booking-admin-leave-discard" data-leave-discard role="group" aria-labelledby="bookingLeaveDiscardLabel" hidden>
+          <p id="bookingLeaveDiscardLabel">排休設定尚未儲存。要放棄修改並重新載入嗎？</p>
+          <button type="button" class="button button-outline" data-leave-keep>保留修改</button>
+          <button type="button" class="button button-outline" data-leave-confirm-reload>放棄修改並載入</button>
+        </div>
       </details>
       <div id="${ids.message}" class="form-message hidden" role="status" aria-live="polite"></div>
       <div class="booking-admin-resource-list-heading">
@@ -419,6 +427,14 @@
     const status=panel.querySelector('[data-leave-status]'),retry=panel.querySelector('[data-leave-reload]');
     const windows=panel.querySelector('[data-leave-windows]'),quotas=panel.querySelector('[data-leave-quotas]');
     const summary=panel.querySelector('[data-leave-summary]'),effective=panel.querySelector('[data-leave-effective]');
+    const overview=panel.querySelector('[data-leave-overview]');
+    const discard=panel.querySelector('[data-leave-discard]'),keep=panel.querySelector('[data-leave-keep]');
+    const confirmReload=panel.querySelector('[data-leave-confirm-reload]');
+    function closeDiscard(restoreFocus=false){
+      if(discard.hidden)return;
+      discard.hidden=true;
+      if(restoreFocus)retry.focus();
+    }
     const monthError=panel.querySelector('#bookingLeaveMonthsError');
     const enabledText=enabled=>enabled?'已啟用':'未啟用';
     const updateDraft=()=>{
@@ -434,6 +450,8 @@
       effective.textContent=form.elements.enabled.checked?'儲存後套用以下規則。':'停用後保留以下設定，但不限制技師自行排休。';
     };
     const dirty=()=>{
+      hasDraft=true;
+      closeDiscard();
       retry.textContent='放棄未儲存修改並重新載入';
       summary.textContent=`${enabledText(loaded?.enabled===true)} · 有未儲存修改`;
       updateDraft();
@@ -441,7 +459,7 @@
     const originalParent=panel.parentElement,originalNext=panel.nextElementSibling;
     const roster=panel.closest('#technicianRosterRoot');
     const note=panel.querySelector('[data-leave-activation]');
-    let loaded=null,busy=false,preconfiguring=false,rowId=0;
+    let loaded=null,busy=false,preconfiguring=false,hasDraft=false,rowId=0;
     const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation,preconfiguring});
     function syncLeavePolicyLocation(){
       const parked=Boolean(window.NativeAdminWorkbench&&roster?.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking'));
@@ -489,7 +507,8 @@
       return row;
     }
     function reset(){
-      loaded=null;form.hidden=true;fields.disabled=true;
+      loaded=null;hasDraft=false;closeDiscard();form.hidden=true;fields.disabled=true;
+      overview.textContent='';overview.hidden=true;
       windows.replaceChildren();quotas.replaceChildren();
       form.reset();setError(form.elements.maxMonths,monthError,'');summary.textContent='尚未載入';
       status.textContent='';retry.textContent='重新載入排休設定';
@@ -497,7 +516,15 @@
     function paint(result,value){
       const p=result.policy;
       loaded={...value,version:result.version,canSave:result.canSave===true,enabled:p.enabled===true};
+      hasDraft=false;closeDiscard();
       summary.textContent=enabledText(p.enabled===true);
+      const windowCount=p.windows?.length||0,quotaCount=p.quotas?.length||0;
+      overview.hidden=!loaded.enabled;
+      overview.textContent=!loaded.enabled?'':[
+        p.restrictWindows?(windowCount?`開放時段 ${windowCount} 組`:'未開放自行排休'):'不限制開放時段',
+        p.maxMonths==null?'不限制月份':`最多 ${p.maxMonths} 個月`,
+        quotaCount?`人數限制 ${quotaCount} 筆`:'不限制人數',
+      ].join('・');
       form.elements.enabled.checked=p.enabled===true;
       form.elements.restrictWindows.checked=p.restrictWindows===true;
       form.elements.maxMonths.value=p.maxMonths??'';
@@ -564,12 +591,27 @@
     }
     panel.addEventListener('toggle',()=>{
       if(loaded&&!active(loaded))reset();
-      if(panel.open&&!loaded)void perform();
+      if(!panel.open)closeDiscard();
+      else if(!loaded)void perform();
     });
     window.addEventListener('member-admin:features-updated',()=>{
       if((!bookingGranted()&&!preconfiguring)||(loaded&&!active(loaded)))reset();
     });
-    retry.addEventListener('click',()=>{void perform();});
+    retry.addEventListener('click',()=>{
+      if(busy)return;
+      if(!hasDraft){void perform();return;}
+      discard.hidden=false;
+      keep.focus();
+    });
+    keep.addEventListener('click',()=>closeDiscard(true));
+    discard.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();closeDiscard(true);}
+    });
+    confirmReload.addEventListener('click',()=>{
+      if(busy||discard.hidden||!hasDraft)return;
+      closeDiscard(true);
+      void perform();
+    });
     for(const kind of ['window','quota'])panel.querySelector('[data-leave-add-'+kind+']').addEventListener('click',()=>{
       if(!loaded?.canSave||busy||!active(loaded))return;
       const row=addRow(kind);if(row){row.querySelector('input')?.focus();dirty();}

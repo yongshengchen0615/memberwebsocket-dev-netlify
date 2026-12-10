@@ -768,6 +768,37 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
   font-size: 0.875em;
 }
 
+.booking-admin-leave-policy [data-leave-overview]:not([hidden]) {
+  display: block;
+  margin-block-start: 0.4rem;
+  color: var(--text, currentColor);
+  font-size: 0.8em;
+  line-height: 1.45;
+}
+
+.booking-admin-leave-policy .booking-admin-leave-description {
+  margin-block: 0.25rem 0.75rem;
+  font-size: 0.875em;
+  line-height: 1.45;
+}
+
+.booking-admin-leave-policy [data-leave-status] {
+  margin: 0;
+}
+
+.booking-admin-leave-policy [data-leave-status]:not(:empty) {
+  padding-block: 0.5rem;
+}
+
+.booking-admin-leave-policy [type="submit"],
+.booking-admin-leave-policy [data-leave-reload] {
+  min-block-size: 44px;
+}
+
+.booking-admin-leave-policy [data-leave-reload] {
+  margin-block-start: 0.35rem;
+}
+
 .booking-admin-leave-policy [data-leave-fields],
 .booking-admin-leave-policy .booking-admin-leave-row {
   min-inline-size: 0;
@@ -853,6 +884,35 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
   max-inline-size: 100%;
   white-space: normal;
   text-align: start;
+}
+
+.booking-admin-leave-discard:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.5rem;
+  margin-block-start: 0.65rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 0.65rem;
+}
+
+.booking-admin-leave-discard > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.booking-admin-leave-policy .booking-admin-leave-discard .button {
+  justify-self: stretch;
+  min-block-size: 44px;
+}
+
+@media (max-width: 480px) {
+  .booking-admin-leave-policy [type="submit"],
+  .booking-admin-leave-policy [data-leave-reload] {
+    justify-self: stretch;
+    inline-size: 100%;
+    text-align: center;
+  }
 }
 
 .booking-admin-leave-policy .booking-admin-leave-error,
