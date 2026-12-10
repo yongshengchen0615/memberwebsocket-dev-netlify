@@ -39,13 +39,20 @@ begin
    select b.id from %1$I.bookings b where b.status='pending'
     and (b.cancellation_requested_at is null or b.cancellation_reviewed_at is not null)
     and ($1::uuid is null or b.id=$1) limit 513
+  ), classified as materialized (
+   select id,platform_private.frontdesk_review_kind($2,id,'pending') kind from pending
   )
   select case when (select count(*) from pending)>512 then jsonb_build_object('complete',false,'rows','[]'::jsonb)
    else jsonb_build_object('complete',true,'rows',coalesce((
     select jsonb_agg(jsonb_build_object(
-     'key',encode(sha256(convert_to($2::text||':'||id::text,'UTF8')),'hex'),
-     'kind',platform_private.frontdesk_review_kind($2,id,'pending')) order by id)
-    from pending
+     'key',encode(sha256(convert_to($2::text||':'||p.id::text||coalesce(':'||edit.id::text,''),'UTF8')),'hex'),
+     'kind',p.kind) order by p.id)
+    from classified p left join lateral (
+     select e.id from %1$I.booking_audit_events e
+     where p.kind='modification' and e.actor_role='member' and e.action='BOOKING_UPDATED'
+       and e.target_type='booking' and e.target_id=p.id::text and e.result='success'
+     order by e.id desc limit 1
+    ) edit on true
    ),'[]'::jsonb)) end
  $snapshot$,t.runtime_schema) into payload using p_booking_id,t.runtime_schema;
  -- The Edge adapter consumes this server-only topic and strips it from JSON.

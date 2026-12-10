@@ -122,3 +122,16 @@ test('AC-FD-TAB-004: a late request, old scope and partial response cannot clear
  assert.equal(c.accept(afterRevocation, { complete: true, rows: [row('new-b')] }), false);
  assert.equal(f.status.hidden, true);
 });
+
+test('AC-FD-TAB-005: another revision of a baseline pending modification alerts once', () => {
+ const f=fixture({hidden:true});
+ f.snapshot([row('first-edit','modification')]);
+ assert.equal(f.status.hidden,true);
+ f.snapshot([row('second-edit','modification')]);
+ assert.equal(f.document.title,'有新預約修改待處理');
+ f.tick();
+ f.snapshot([row('second-edit','modification')]);
+ assert.equal(f.document.title,'櫃檯入口','redelivery of the same revision does not restart flashing');
+ f.snapshot([]);
+ assert.equal(f.status.hidden,true);
+});

@@ -62,6 +62,16 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   assert.ok(local.rows.every(x => /^[0-9a-f]{64}$/.test(x.key) && Object.keys(x).sort().join() === 'key,kind'));
   assert.doesNotMatch(JSON.stringify(local), /Customer|"09\d{8}"|10000000-0000/);
   assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows[0].kind, 'modification');
+  const oldEdit = local.rows.find(x=>x.kind==='modification');
+  assert.equal(oldEdit.key,(await call('local',a,null,'local-reviewer',id('13'))).rows[0].key);
+  await db.query(`insert into ${s(a)}.booking_audit_events(actor_role,action,target_type,target_id,result)
+    values ('member','BOOKING_UPDATED','booking',$1,'success')`,[id('13')]);
+  const repeatEdit = (await call('local',a,null,'local-reviewer',id('13'))).rows[0];
+  assert.equal(repeatEdit.kind,'modification');
+  assert.notEqual(repeatEdit.key,oldEdit.key,'another edit of a baseline modification is a distinct alert');
+  assert.equal(repeatEdit.key,(await call('local',a,null,'local-reviewer',id('13'))).rows[0].key);
+  assert.equal((await call('local',a,null,'local-reviewer',id('11'))).rows[0].key,local.rows.find(x=>x.kind==='new').key);
+
   assert.deepEqual(await call('local', a, null, 'local-reviewer', id('21')), { complete: true, rows: [] });
   assert.deepEqual(await call('source', a, 'shop-b', 'source-reviewer'), await call('shared', null, 'shop-b', 'shared-reviewer'));
   await assert.rejects(call('local', b, null, 'local-reviewer'), /FRONTDESK_REVIEW_REQUIRED/);

@@ -37,7 +37,8 @@ export function frontdeskAlertStream({ subscribe, snapshot, signal, baseline }) 
    if (controller.desiredSize <= 0) { finish(true); return; }
    controller.enqueue(encoder.encode(JSON.stringify({ type: 'snapshot', alertSnapshot: result }) + '\n'));
   } catch (error) {
-   finish(true, [401, 403].includes(error?.status) ? { type: 'revoked', status: error.status } : { type: 'retry' });
+   finish(true, [401, 403].includes(error?.status) ? { type: 'revoked', status: error.status,
+    ...(error.status===401 && error.code==='FRONTDESK_IDLE_EXPIRED' ? {code:error.code} : {}) } : { type: 'retry' });
   } finally {
    reading = false;
    if (queued && !closed) { queued = false; void read(); }

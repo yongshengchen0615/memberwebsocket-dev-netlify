@@ -97,3 +97,28 @@ test('AC-FD-PROOF-004: generated worker uses the existing server key only after 
  assert.equal((await stream.read()).done,true);
  assert.equal(listenerDrops,1);
 });
+
+test('AC-FD-PROOF-005: hosted deploy uses a parsed TOML project ID exactly matching TEST',async()=>{
+ const { runHostedFrontdeskProof }=await import('./frontdesk-broadcast-proof.mjs');
+ const { readFileSync }=await import('node:fs');
+ const { execFileSync }=await import('node:child_process');
+ let stream, compileCount=0;
+ const response=(value,status=200)=>Response.json(value,{status});
+ const status=await runHostedFrontdeskProof({branch,token:'fixture',deployImpl(command,args){
+  assert.equal(command,'supabase');
+  const workdir=args[args.indexOf('--workdir')+1];
+  const filename=workdir+'/supabase/config.toml';
+  assert.equal(readFileSync(filename,'utf8'),'project_id = "'+projectRef+'"\n');
+  const parsed=execFileSync('python3',['-c','import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["project_id"])',filename],{encoding:'utf8'}).trim();
+  assert.equal(parsed,projectRef);compileCount++;
+  return {status:0};
+ },async fetchImpl(url,options){
+  if(url.endsWith('/projects/'+projectRef))return response({id:projectRef,status:'ACTIVE_HEALTHY'});
+  if(url.endsWith('/functions'))return response([]);
+  if(url.includes('/functions/v1/'))return new Response(new ReadableStream({start(c){stream=c;c.enqueue(writer.encode('ready\n'));}}),{headers:{'Content-Type':'application/x-ndjson'}});
+  if(url.endsWith('/database/query')){stream.enqueue(writer.encode('seen\n'));stream.close();return response([]);}
+  return response({},404);
+ }});
+ assert.equal(compileCount,1);
+ assert.deepEqual(status,{status:'private-database-broadcast-verified'});
+});

@@ -60,15 +60,18 @@
     document, status: byId('frontdeskTabAlert'),
     open(key, signal) {
       const idle = idleSession?.payload({interactive:false});
-      if (!idToken || !idle || idle.operation !== 'check') throw asError(idleMessage, {status:401});
+      if (!idToken || !idle || idle.operation !== 'check') throw asError(idleMessage, {status:401,
+        code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
       const [business] = JSON.parse(key);
       return fetch(endpoint, {method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
         signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
         headers:{'Content-Type':'application/json',apikey:String(config.supabasePublishableKey)},
         body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,frontdeskIdle:idle,alertSnapshot:{listen:true}})});
     },
-    onDenied(key, status) {
-      const error = asError(status===401?'櫃檯登入已失效，請重新登入。':'目前沒有此商家的預約權限。',{status});
+    onDenied(key, status, code) {
+      const expired=code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs());
+      const error = asError(expired?idleMessage:status===401?'櫃檯登入已失效，請重新登入。':'目前沒有此商家的預約權限。',
+        {status,...(expired?{code:'FRONTDESK_IDLE_EXPIRED'}:{})});
       if (status===401) { accessDenialEpoch++; handlePortalError(error); }
       else if (scope && alertKey(scope.store)===key) handleScopeError(error,scope,portalStatus);
       else accessDenialEpoch++;

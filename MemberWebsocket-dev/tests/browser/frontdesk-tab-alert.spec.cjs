@@ -114,6 +114,12 @@ test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view kee
  rows = [];emit(snapshot(rows));
  await expect(local).toHaveTitle(localOriginal);await expect(shared).toHaveTitle(sharedOriginal);
  await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
+ // The alert can learn about idle expiry before a throttled alarm fires.
+ emit({type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
+ await expect(local.locator('#refresh')).toHaveText('重新登入');
+ await expect(shared.locator('#refreshPortal')).toHaveText('重新登入');
+ await expect(local.locator('#status')).toContainText('閒置 30 分鐘');
+ await expect(shared.locator('#portalStatus')).toContainText('閒置 30 分鐘');
  await local.close();await shared.close();
  await expect.poll(()=>[...streams.values()].reduce((n,sockets)=>n+sockets.size,0)).toBe(0);
 });

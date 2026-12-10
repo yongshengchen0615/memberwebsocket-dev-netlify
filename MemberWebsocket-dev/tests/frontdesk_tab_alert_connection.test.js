@@ -11,7 +11,7 @@ const encode = object => encoder.encode(JSON.stringify(object) + '\n');
 const row = (key, kind = 'new') => ({ key: key.repeat(64), kind });
 const frame = rows => ({ type: 'snapshot', alertSnapshot: { complete: true, rows } });
 
-function fixture() {
+function fixture(openOverride) {
  const window = {};
  const context = { window, AbortController, TextDecoder, JSON, Uint8Array };
  for (const name of ['tab-alert.js', 'tab-alert-connection.js'])
@@ -33,11 +33,12 @@ function fixture() {
    const attempt = { scope, signal, writer, cancels: () => cancels };
    attempt.frame = value => writer.enqueue(encode(value));
    attempts.push(attempt);
+   if (openOverride) return openOverride(attempt, body);
    return Promise.resolve(scope === 'denied'
     ? new Response(null, { status: 403 })
     : new Response(body, { headers: { 'Content-Type': streamType } }));
   },
-  onDenied: (scope, status) => denied.push([scope, status]),
+  onDenied: (scope, status, code) => denied.push(code ? [scope, status, code] : [scope, status]),
  });
  return { document, status, attempts, denied, connection, timers, retry() {
   const [id, { fn, delay }] = timers.entries().next().value;
@@ -131,4 +132,21 @@ test('AC-FD-WATCH-004: short-lived baseline-only streams cannot keep retrying in
  await settle();
  assert.equal(f.attempts.length, 7, 'foreground may explicitly recover when backend is available');
  f.connection.clear();
+});
+
+test('AC-FD-WATCH-005: preserve only idle expiry from local, HTTP or stream denials', async () => {
+ const code = 'FRONTDESK_IDLE_EXPIRED';
+ for (const open of [
+  () => {throw Object.assign(Error('local'),{status:401,code});},
+  () => Response.json({error:{code,message:'not forwarded'}},{status:401}),
+  (attempt, body) => {attempt.frame({type:'revoked',status:401,code});return new Response(body,{headers:{'Content-Type':streamType}});},
+ ]) {
+  const f=fixture(open);
+  f.connection.setScope('desk');
+  await settle();
+  assert.deepEqual(f.denied,[['desk',401,code]]);
+ }
+ const other=fixture(()=>Response.json({error:{code:'UNRELATED',message:'not forwarded'}},{status:401}));
+ other.connection.setScope('desk');await settle();
+ assert.deepEqual(other.denied,[['desk',401]]);
 });

@@ -119,7 +119,7 @@ Deno.serve(async (request) => {
 // This operational entry point is deliberately hard-coded to the protected
 // TEST branch and project. No API key is retrieved: only the temporary worker
 // can use the service client already provisioned by Supabase.
-export async function runHostedFrontdeskProof({branch, token, projectRef = TEST_PROJECT, fetchImpl = fetch, reviewedMigration}) {
+export async function runHostedFrontdeskProof({branch, token, projectRef = TEST_PROJECT, fetchImpl = fetch, deployImpl = spawnSync, reviewedMigration}) {
  if (projectRef !== TEST_PROJECT || branch !== TEST_BRANCH) fail('TEST_ONLY');
  if (!token) fail('MISSING_TEST_ACCESS');
  const management = async (method, suffix = '', payload) => {
@@ -166,9 +166,9 @@ export async function runHostedFrontdeskProof({branch, token, projectRef = TEST_
    try {
     const dir = path.join(workdir,'supabase','functions',slug);
     mkdirSync(dir,{recursive:true});
-    writeFileSync(path.join(workdir,'supabase','config.toml'),'project_id = +TEST_PROJECT+\n');
+    writeFileSync(path.join(workdir,'supabase','config.toml'),'project_id = ' + JSON.stringify(TEST_PROJECT) + '\n');
     writeFileSync(path.join(dir,'index.ts'),edgeSource({topic,secretHash,expires}),{mode:0o600});
-    const result = spawnSync('supabase',['functions','deploy',slug,'--project-ref',TEST_PROJECT,
+    const result = deployImpl('supabase',['functions','deploy',slug,'--project-ref',TEST_PROJECT,
      '--use-api','--no-verify-jwt','--yes','--workdir',workdir],
      {env:{...process.env,SUPABASE_ACCESS_TOKEN:token},stdio:'ignore',timeout:90000});
     if (result.status!==0 || result.error) fail('DEPLOY');

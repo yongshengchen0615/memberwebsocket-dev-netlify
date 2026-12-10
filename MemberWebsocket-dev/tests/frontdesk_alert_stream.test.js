@@ -140,3 +140,12 @@ test('AC-FD-STREAM-006: emit the authorized baseline before subscribing, so firs
 function frameFor(rows) {
  return { type: 'snapshot', alertSnapshot: { complete: true, rows } };
 }
+
+test('AC-FD-STREAM-007: an idle denial forwards only the expected recovery code', async () => {
+ const h=harness(),r=await open(h);
+ h.ready();await r.read();
+ h.readAs(async()=>{throw Object.assign(Error('private account details'),{status:401,code:'FRONTDESK_IDLE_EXPIRED'});});
+ h.change();
+ assert.deepEqual(decode(await r.read()),{type:'revoked',status:401,code:'FRONTDESK_IDLE_EXPIRED'});
+ assert.equal((await r.read()).done,true);
+});

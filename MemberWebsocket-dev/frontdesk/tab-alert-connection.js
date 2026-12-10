@@ -3,14 +3,42 @@
  const maxFrameBytes = 64 * 1024;
  const reconnectLimit = 6;
  const healthyConnectionMs = 30000;
+ const idleExpiredCode = 'FRONTDESK_IDLE_EXPIRED';
+ const authDenial = (status, code) => ({
+  status, code: status === 401 && code === idleExpiredCode ? idleExpiredCode : undefined,
+ });
+
+ async function httpDenial(response, signal) {
+  const status = response.status;
+  if (status!==401 || !response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')) {
+   try { await response.body?.cancel(); } catch {}
+   return authDenial(status);
+  }
+  const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort',cancel,{once:true});
+  try {
+   const decoder=new TextDecoder();
+   let bytes=0, text='';
+   while(!signal.aborted) {
+    const {done,value}=await reader.read();
+    if (done) return authDenial(status,JSON.parse(text+decoder.decode())?.error?.code);
+    if ((bytes+=value.length)>4096) break;
+    text+=decoder.decode(value,{stream:true});
+   }
+  } catch {}
+  finally {
+   signal.removeEventListener('abort',cancel);
+   cancel();
+   reader.releaseLock();
+  }
+  return authDenial(status);
+ }
 
  // A bounded, newline-framed UTF-8 stream. A partial frame at EOF is never
  // interpreted as a snapshot, and malformed data never clears a notice.
  async function consume(response, signal, onSnapshot) {
-  if (response.status === 401 || response.status === 403) {
-   try { await response.body?.cancel(); } catch {}
-   return response.status;
-  }
+  if (response.status === 401 || response.status === 403) return httpDenial(response,signal);
   if (!response.ok || !response.body ||
       response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/x-ndjson') {
    try { await response.body?.cancel(); } catch {}
@@ -36,7 +64,7 @@
      if (ending < 0) break;
      const frame = JSON.parse(text);
      length = 0; text = '';
-     if (frame?.type === 'revoked') return frame.status === 401 ? 401 : 403;
+     if (frame?.type === 'revoked') return authDenial(frame.status === 401 ? 401 : 403, frame.code);
      if (frame?.type !== 'snapshot') return 0;
      onSnapshot(frame.alertSnapshot);
      if (signal.aborted) return 0;
@@ -87,13 +115,13 @@
      }
     });
    } catch (error) {
-    if (error?.status === 401 || error?.status === 403) denied = error.status;
+    if (error?.status === 401 || error?.status === 403) denied = authDenial(error.status,error.code);
    } finally {
     if (operation === generation) {
      operation = null;
      if (denied) {
       clear();
-      onDenied(ownScope, denied);
+      onDenied(ownScope, denied.status, denied.code);
      } else {
       // A baseline immediately followed by a broken upstream is not a
       // healthy stream. Back off instead of repeatedly requesting snapshots.

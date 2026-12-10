@@ -41,7 +41,8 @@
   document,status:document.getElementById('frontdeskTabAlert'),
   open(_scope,signal){
    const idle=idleSession?.payload({interactive:false});
-   if(!idToken||!idle||idle.operation!=='check')throw Object.assign(Error(idleMessage),{status:401});
+   if(!idToken||!idle||idle.operation!=='check')throw Object.assign(Error(idleMessage),{status:401,
+    code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
    const endpoint=config.supabaseFunctionUrl.replace(/\/api\/?$/,'/frontdesk-api');
    return fetch(endpoint,{method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
     signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
@@ -49,8 +50,11 @@
     body:JSON.stringify({action:'frontdesk.sync.status',business,idToken,frontdeskIdle:idle,
      ...(targetBusiness?{targetBusiness}:{}),alertSnapshot:{listen:true,...(bookingId?{bookingId}:{})}})});
   },
-  onDenied(_scope,code){
-   failure(code===401?authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'):
+  onDenied(_scope,status,code){
+   if(code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs())){
+    failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));return;
+   }
+   failure(status===401?authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'):
     authError('FRONTDESK_REVIEW_REQUIRED','目前沒有此商家的預約權限。'));
   }
  });
