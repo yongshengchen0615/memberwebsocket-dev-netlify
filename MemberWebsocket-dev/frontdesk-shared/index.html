@@ -9,7 +9,7 @@
  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self' https://static.line-scdn.net; style-src 'self'; connect-src 'self' https://api.line.me https://access.line.me https://liff.line.me https://*.line-scdn.net https://*.supabase.co; img-src 'self' data:; frame-src https://liff-subwindow.line.me https://access.line.me; form-action https://access.line.me">
  <title>共用櫃檯｜商家預約工作台</title>
  <link rel="stylesheet" href="../theme.css">
- <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-technician-workspace-20261205-1&large-text=20261205-1">
+ <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-technician-workspace-20261205-1&large-text=20261205-1&amp;account-collapse=20261210-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
  <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261207-status-tabs-2">
@@ -20,7 +20,7 @@
  <script src="../frontdesk-edit-form.js?v=20261206-parity-1" defer></script>
   <script src="../frontdesk-conflict-cadence.js?v=20261206-1" defer></script>
  <script src="../frontdesk-browser-idle.js?v=20261208-2" defer></script>
- <script src="./app.js?v=shared-frontdesk-technician-workspace-20261205-1&conflict-cadence=20261206-1&draft-reconcile=20261207-2&status-tabs=20261207-2&amp;idle-login=20261208-1&amp;member-edit-comparison=20261209-1" defer></script>
+ <script src="./app.js?v=shared-frontdesk-technician-workspace-20261205-1&conflict-cadence=20261206-1&draft-reconcile=20261207-2&status-tabs=20261207-2&amp;idle-login=20261208-1&amp;member-edit-comparison=20261209-1&amp;account-collapse=20261210-1" defer></script>
 </head>
 <body>
  <main class="shared-shell">
@@ -33,9 +33,13 @@
    <button id="refreshPortal" class="secondary" type="button" hidden>重新整理權限</button>
   </div>
   <section id="staffPanel" class="shared-card" aria-labelledby="staffHeading" hidden>
-   <div class="shared-card-heading"><h2 id="staffHeading">共用櫃檯資格</h2><span id="staffBadge" class="shared-badge"></span></div>
-   <p id="staffName" hidden></p><p id="staffHelp" class="muted"></p>
-   <button id="applyButton" type="button" hidden>送出共用櫃檯申請</button>
+   <details id="staffDisclosure" class="shared-staff-disclosure" open>
+    <summary><span id="staffHeading">共用櫃檯資格</span> <span id="staffBadge" class="shared-badge"></span>
+     <span id="staffName" hidden></span>
+    </summary>
+    <p id="staffHelp" class="muted"></p>
+    <button id="applyButton" type="button" hidden>送出共用櫃檯申請</button>
+   </details>
   </section>
   <nav id="sharedMerchantTabs" class="frontdesk-technician-tabs" aria-label="依商家查看預約" hidden></nav>
   <nav id="sharedTechnicianTabs" data-controls="bookingList" class="frontdesk-technician-tabs" aria-label="依技師查看預約" hidden></nav>

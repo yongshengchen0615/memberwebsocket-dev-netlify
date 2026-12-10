@@ -317,6 +317,7 @@
     }
     const [label, help] = portalStates[status];
     staff = data.staff;
+    if (status !== 'approved') byId('staffDisclosure').open = true;
     byId('staffPanel').hidden = false;
     byId('staffBadge').textContent = label;
     byId('staffBadge').dataset.status = status;
@@ -510,6 +511,7 @@
   }
 
   async function start() {
+    byId('staffDisclosure').open = true;
     stopIdleAlarm();
     idleSession=null;
     idleExpired=false;

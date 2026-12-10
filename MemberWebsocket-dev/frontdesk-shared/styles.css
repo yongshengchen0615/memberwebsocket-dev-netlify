@@ -143,3 +143,7 @@ body { font-size: 1rem; }
 .shared-shell :is(h1,h2,h3,h4,button,.shared-badge,label,summary), .frontdesk-edit-dialog :is(h2,legend,button) {
  min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere;
 }
+
+.shared-staff-disclosure > summary { cursor:pointer; padding-block:8px; overflow-wrap:anywhere; }
+.shared-staff-disclosure #staffHeading { font-weight:700; }
+.shared-staff-disclosure #staffName { display:block; margin-block-start:4px; }
