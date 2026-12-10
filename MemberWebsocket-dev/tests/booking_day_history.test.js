@@ -45,9 +45,11 @@ function dbWithRows(rows) {
 }
 
 test('ordinary date-first bootstrap never reads or hydrates booking history, legacy and linked callers still do', async () => {
+  const {displayStoreServiceName}=await import('../supabase/functions/_shared/store-service-name.mjs');
   let hydrated = 0;
   const ctx = harness(bookingApi, 'async function memberBookingRows(', '\nasync function userCreate(', {
     hydrateBookings: (_db, rows) => { hydrated += 1; return rows; },
+    displayStoreServiceName, STORE_SERVICE_ID:'00000000-0000-4000-8000-000000000010',
     bookingSettings: () => ({}), activeServices: () => [{id:'service'}], serviceClient: s => s,
     bookingServiceTypeRewards: () => [], bookingServiceTypes: () => [],
     bookingTierPrivileges: () => ({maxOnlineBookingDays:7}), settingsClient: s => s,
@@ -60,6 +62,7 @@ test('ordinary date-first bootstrap never reads or hydrates booking history, leg
   assert.equal(initial.historyMode,'by-date');
   assert.equal(initial.services[0].id,'service');
   assert.equal(initial.settings.max_advance_days,7);
+  assert.equal(initial.settings.storeServiceName,'店內服務');
   assert.equal(initial.bookings.length,0);
   assert.equal(calls.length,0);
   assert.equal(hydrated,0);

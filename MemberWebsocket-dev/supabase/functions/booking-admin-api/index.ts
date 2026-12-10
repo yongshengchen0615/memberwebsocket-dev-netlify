@@ -4,6 +4,7 @@ import { readJsonObject } from "../_shared/request-body.ts";
 import { verifyLineIdTokenContract, requireActiveAdminContract } from "../_shared/auth-contract.ts";
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { workWindow, timeOnBusinessDate, clockTime } from "../_shared/booking-hours.ts";
+import { displayStoreServiceName, normalizeStoreServiceName } from "../_shared/store-service-name.mjs";
 
 type Json = Record<string, unknown>;
 type Identity = { lineUserId: string; displayName: string; issuedAtMs: number };
@@ -61,6 +62,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_ADVANCE_WINDOW", 400, "INVALID_ADVANCE_WINDOW", "最遠可預約天數不可小於需要提前的天數。"],
     ["INVALID_BOOKING_NOTICE", 400, "INVALID_BOOKING_NOTICE", "預約說明不可超過 2,000 字。"],
     ["INVALID_STORE_SERVICE_MINUTES", 400, "INVALID_STORE_SERVICE_MINUTES", "店內服務分鐘必須介於 1–720 分鐘。"],
+    ["INVALID_STORE_SERVICE_NAME", 400, "INVALID_STORE_SERVICE_NAME", "店內服務名稱須為不超過 60 字的單行文字。"],
     ["BOOKING_STORE_SERVICE_MISSING", 503, "BOOKING_STORE_SERVICE_MISSING", "店內服務系統設定不存在，請聯絡管理員。"],
     ["BOOKING_SERVICE_TYPE_ORDER_CONFLICT", 409, "BOOKING_SERVICE_TYPE_ORDER_CONFLICT", "項目類型排序已被其他操作變更，已重新載入最新資料，請再操作一次。"],
     ["INVALID_SERVICE_TYPE_ORDER", 400, "INVALID_SERVICE_TYPE_ORDER", "排序內容不完整或格式不正確，請重新整理。"],
@@ -153,6 +155,7 @@ function settingsClient(row: any, storeService?: any): Json {
     pendingBookingLimit: Number(row?.pending_booking_limit ?? 0),
     phoneBookingNumber: String(row?.phone_booking_number || ""),
     storeServiceMinutes: Number(storeService?.duration_minutes || 10),
+    storeServiceName: displayStoreServiceName(storeService?.title),
     bookingNotice: String(row?.booking_notice || ""),
     holidayNotice: String(row?.holiday_notice || ""),
     outOfRangeNotice: String(row?.out_of_range_notice || ""),
@@ -206,7 +209,7 @@ async function bootstrap(supabase: SupabaseClient): Promise<Json> {
     supabase.from("booking_settings").select("*").eq("id", 1).maybeSingle(),
     supabase.from("booking_service_types").select("*").order("sort_order", { ascending: true }).order("created_at", { ascending: true }),
     supabase.from("booking_services").select("*").is("deleted_at", null).neq("id", STORE_SERVICE_ID).order("created_at", { ascending: true }),
-    supabase.from("booking_services").select("id,duration_minutes,is_active,deleted_at").eq("id", STORE_SERVICE_ID).is("deleted_at", null).maybeSingle(),
+    supabase.from("booking_services").select("id,title,duration_minutes,is_active,deleted_at").eq("id", STORE_SERVICE_ID).is("deleted_at", null).maybeSingle(),
     supabase.from("booking_service_type_rewards").select("service_type_id,point_card_id,minutes_per_point"),
     supabase.from("point_cards").select("id,card_id,title,status,expiry_mode,expires_on,sort_order").order("sort_order", { ascending: true }).order("created_at", { ascending: true }),
   ]);
@@ -351,6 +354,8 @@ async function messagesSave(supabase: SupabaseClient, identity: Identity, body: 
 }
 
 async function settingsSave(supabase: SupabaseClient, identity: Identity, body: Json): Promise<Json> {
+  const storeServiceName = normalizeStoreServiceName(body.storeServiceName);
+  if (storeServiceName === null) throw new ApiError(400, "INVALID_STORE_SERVICE_NAME", "店內服務名稱須為不超過 60 字的單行文字。");
   const legacyReminder = await supabase.from("booking_settings")
     .select("*").eq("id",1).single();
   if (legacyReminder.error) throw mapDatabaseError(legacyReminder.error);
@@ -406,8 +411,9 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     || !Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100)) {
     throw new ApiError(400, "INVALID_PENDING_BOOKING_LIMIT", "每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。");
   }
-  const result = await supabase.rpc(pendingBookingLimit === undefined ? "save_booking_shared_settings_v11" : "save_booking_shared_settings_v12", {
-    ...(pendingBookingLimit === undefined ? {} : { p_pending_booking_limit: pendingBookingLimit }),
+  const result = await supabase.rpc("save_booking_shared_settings_v13", {
+    p_pending_booking_limit: pendingBookingLimit ?? null,
+    p_store_service_name: storeServiceName ?? null,
     p_max_end_overrun_minutes: usesRoster ? null : body.maxEndOverrunMinutes ?? null,
     p_slot_buffer_minutes: slotBufferMinutes,
     p_phone_booking_number: phoneBookingNumber,
@@ -427,7 +433,12 @@ async function settingsSave(supabase: SupabaseClient, identity: Identity, body: 
     p_actor: identity.lineUserId,
   });
   if (result.error) throw mapDatabaseError(result.error);
-  const settings = settingsClient(result.data, { duration_minutes: storeServiceMinutes });
+  if (!result.data?.settings || typeof result.data?.store_service_name !== "string") {
+    throw new ApiError(503, "BOOKING_SETTINGS_MISSING", "無法確認所儲存的預約共用設定。");
+  }
+  const settings = settingsClient(result.data.settings, {
+    duration_minutes: storeServiceMinutes, title: result.data.store_service_name,
+  });
   if (usesRoster) return {settings:{...settings,...await manageRosterHours(supabase,true)},preview:null};
   const previewDate = taipeiDateText();
   const window = workWindow(workStartTime, workEndTime);

@@ -902,7 +902,7 @@
         totalDuration > original.originalDurationMinutes && earlierEditOccupied
         ? '服務總時長會影響後面預約，請修改為不會影響後面預約的時間。'
         : availableCount
-          ? `預約共 ${totalDuration} 分鐘（已含店內服務 ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
+          ? `預約共 ${totalDuration} 分鐘（已含${state.data.settings?.storeServiceName || '店內服務'} ${storeServiceMinutes()} 分鐘），共有 ${availableCount} 個可開始時段。`
           : ((result.holidayBlocked!==true && window.BookingGroupUI?.unavailableFemaleHint?.()) ||
             (candidateCount ? '這一天目前沒有可容納完整服務時間的時段。' : '這一天沒有可預約時段。'));
     } catch (error) {
@@ -1057,7 +1057,7 @@
     const serviceLine = document.createElement('p');
     serviceLine.textContent = `預約項目：${items.map((item) => `${item.service.title}（${item.service.durationMinutes}分鐘）`).join('、')}`;
     const duration = document.createElement('p');
-    duration.textContent = `個別總時間：${totalDurationMinutes()} 分鐘（含店內服務 ${storeServiceMinutes()} 分鐘）`;
+    duration.textContent = `個別總時間：${totalDurationMinutes()} 分鐘（含${state.data.settings?.storeServiceName || '店內服務'} ${storeServiceMinutes()} 分鐘）`;
     const amount = document.createElement('p');
     amount.textContent = `個別金額：${formatMoney(totalAmount())}`;
     card.append(title, serviceLine, duration, amount);

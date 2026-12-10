@@ -11,6 +11,8 @@ function readFunction(name, next) {
 }
 
 test('authenticated booking bootstrap overlaps its independent reads while preserving the full response', async () => {
+  const {displayStoreServiceName}=await import('../supabase/functions/_shared/store-service-name.mjs');
+  const STORE_SERVICE_ID='00000000-0000-4000-8000-000000000010';
   let releaseSettings, releaseRestriction;
   const settings = new Promise(resolve => { releaseSettings = resolve; });
   const restriction = new Promise(resolve => { releaseRestriction = resolve; });
@@ -22,8 +24,8 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     return query;
   } };
   const ctx = {
-    db, bookingSettings: () => (calls.push('settings'), settings),
-    activeServices: async () => [{ id: 'service' }], bookingServiceTypeRewards: async () => [],
+    db, STORE_SERVICE_ID, displayStoreServiceName, bookingSettings: () => (calls.push('settings'), settings),
+    activeServices: async () => [{ id: 'service' },{id:STORE_SERVICE_ID,title:'到店暖身'}], bookingServiceTypeRewards: async () => [],
     bookingServiceTypes: async () => [], bookingTierPrivileges: async (_db, member) => {
       assert.equal(member.id, 'member-1');
       calls.push('tier');
@@ -50,6 +52,7 @@ test('authenticated booking bootstrap overlaps its independent reads while prese
     const result = await ctx.result;
     assert.equal(result.today, '2026-12-03');
     assert.equal(result.settings.maxAdvanceDays, 7);
+    assert.equal(result.settings.storeServiceName,'到店暖身');
     assert.equal(Object.hasOwn(result.settings,'usableTicketsPerBooking'),false);
     assert.equal(result.bookingRestriction.restricted, true);
     assert.equal(result.bookings[0].adminNote, '');

@@ -1,4 +1,5 @@
 import { PlatformError } from './platform-policy.mjs';
+import { MAX_STORE_SERVICE_NAME_LENGTH, normalizeStoreServiceName } from './store-service-name.mjs';
 export const nativeBookingReads = new Set([
   'admin.booking.manage.bootstrap','admin.booking.resources.bootstrap','admin.booking.risk.get',
   'admin.booking.technician-leave.calendar','admin.booking.legacy-closures.list',
@@ -87,8 +88,11 @@ export function nativeBookingInput(body,{record,nativeDate,uuid}) {
   if(body.ticketBookingRequired!==undefined&&typeof body.ticketBookingRequired!=='boolean')throw invalid();
   for(const key of ['workStartTime','workEndTime'])if(body[key]!==undefined&&
     (!text(body[key])||!/^([01][0-9]|2[0-3]):[0-5][05]$/.test(body[key])))throw invalid('請確認工作時段。');
+  const storeServiceName=normalizeStoreServiceName(body.storeServiceName);
+  if(storeServiceName===null)throw invalid(`店內服務名稱須為不超過 ${MAX_STORE_SERVICE_NAME_LENGTH} 字的單行文字。`);
   return {...fields(body,['expectedUpdatedAt','slotIntervalMinutes','minAdvanceDays','maxAdvanceDays','pendingBookingLimit',
     'storeServiceMinutes','workStartTime','workEndTime','snapshotLocationRequired','ticketBookingRequired']),
+    ...(storeServiceName===undefined?{}:{storeServiceName}),
     phoneBookingNumber:body.phoneBookingNumber.trim(),snapshotLocations:body.snapshotLocations.map(point=>({
       ...fields(point,['latitude','longitude','radiusMeters']),name:point.name.trim(),
     }))};

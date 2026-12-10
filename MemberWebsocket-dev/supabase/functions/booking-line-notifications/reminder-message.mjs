@@ -1,4 +1,5 @@
 // Booking reminder message renderer: pure data-to-text conversion used by LINE dispatch and Node tests.
+import { displayStoreServiceName } from '../_shared/store-service-name.mjs';
 export const DEFAULT_BOOKING_REMINDER_TEXT = '請準時到場；如需調整請至預約頁操作。';
 const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
 const ORDINALS = ['一','二','三','四','五','六','七','八','九','十'];
@@ -31,20 +32,22 @@ export function formatBookingReminderMessage({booking, member, participants = []
   if (tidy(booking.member_note)) lines.push('會員備註：' + tidy(booking.member_note).slice(0, 180));
   if (tidy(booking.admin_note)) lines.push('管理端說明：' + tidy(booking.admin_note).slice(0, 180));
   lines.push('');
-  const storeMinutes = bookingItems.filter(i => i.service_id === STORE_SERVICE_ID).reduce((sum, i) => sum + Number(i.unit_duration_minutes || 0) * qty(i), 0);
+  const storeItems = bookingItems.filter(i => i.service_id === STORE_SERVICE_ID);
+  const storeMinutes = storeItems.reduce((sum, i) => sum + Number(i.unit_duration_minutes || 0) * qty(i), 0);
   const ordered = [...participants].sort((a, b) => Number(a.position) - Number(b.position));
   const group = ordered.length ? ordered : [{id: null, position: 1, technician_id: booking.technician_id}];
   for (const person of group) {
     const order = Number(person.position) || 1;
     const own = person.id ? participantItems.filter(i => i.participant_id === person.id) : bookingItems.filter(i => i.service_id !== STORE_SERVICE_ID);
     const list = own.map(i => tidy(i.service_title) + (qty(i) > 1 ? ' × ' + qty(i) : '')).filter(Boolean).join('、') || '請至預約頁查看';
-    const hasStoreService = own.some(i => i.service_id === STORE_SERVICE_ID);
-    const duration = own.reduce((sum, i) => sum + Number(i.unit_duration_minutes || 0) * qty(i), 0) + (hasStoreService ? 0 : storeMinutes);
+    const personStoreItem = own.find(i => i.service_id === STORE_SERVICE_ID);
+    const storeName = displayStoreServiceName(personStoreItem?.service_title ?? storeItems[0]?.service_title);
+    const duration = own.reduce((sum, i) => sum + Number(i.unit_duration_minutes || 0) * qty(i), 0) + (personStoreItem ? 0 : storeMinutes);
     const amount = own.reduce((sum, i) => sum + Number(i.unit_price_amount || 0) * qty(i), 0);
     lines.push(
       (order <= 10 ? '第' + ORDINALS[order - 1] : '第 ' + order + ' ') + '位預約',
       '預約項目：' + list,
-      '個別時間：' + duration + ' 分鐘' + (storeMinutes ? '（含店內服務 ' + storeMinutes + ' 分鐘）' : ''),
+      '個別時間：' + duration + ' 分鐘' + (storeMinutes ? '（含' + storeName + ' ' + storeMinutes + ' 分鐘）' : ''),
       '個別金額：NT$' + money(amount),
       '預約技師：' + techName(person.technician_id, technicians),
       ''

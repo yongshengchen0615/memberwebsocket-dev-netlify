@@ -1139,3 +1139,30 @@ test('opening or using the technician select dismisses a stale service prompt wi
   await page.mouse.wheel(0,420);
   await expect(notice).toHaveText('請選擇服務項目');
 });
+
+test('AC-STORE-NAME-007: new booking preview uses the current name and history keeps the booked name',async({page})=>{
+ const storeId='00000000-0000-4000-8000-000000000010';
+ await page.setContent('<main id="appointmentPanel"><div id="servicePicker"></div><div id="selectedServiceList"></div><div id="selectionSummary"></div><div id="formMessage"></div><input id="bookingDate" value="2099-03-01"></main><div id="old-booking"></div>');
+ await page.evaluate(storeId=>{
+  window.BookingSystem={showNotice:()=>{},request:async(_c,_r,_t,action)=>action==='user.booking.group.bootstrap'?{
+   settings:{maxPartySize:2,requirePrimaryTechnician:false},
+   technicians:[],bookingGroups:{}
+  }:{settings:{storeServiceName:'到店暖身'},services:[
+   {serviceId:'regular',title:'一般服務',durationMinutes:40,priceAmount:850,isActive:true},
+   {serviceId:storeId,title:'到店暖身',durationMinutes:10,priceAmount:0,isActive:true},
+  ],bookings:[]}};
+ },storeId);
+ await page.addScriptTag({content:read('booking/group-booking.js')});
+ await page.evaluate(async storeId=>{
+  document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+  await BookingSystem.request({},'member','test','user.booking.bootstrap');
+  window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'regular',quantity:1}]}}));
+  const person={items:[{serviceId:'regular',serviceTitle:'一般服務',unitDurationMinutes:40,quantity:1,unitPriceAmount:850}]};
+  BookingGroupUI.renderBookingHistoryCard(document.getElementById('old-booking'),{
+   bookingId:'old', participants:[person], items:[{serviceId:storeId,serviceTitle:'過往服務',storeServiceName:'過往服務',unitDurationMinutes:10,quantity:1}],
+  });
+ },storeId);
+ await expect(page.locator('#selectionSummary')).toContainText('含到店暖身 10 分鐘',{timeout:3000});
+ await expect(page.locator('#old-booking')).toContainText('含過往服務 10 分鐘');
+ await expect(page.locator('#old-booking')).not.toContainText('到店暖身');
+});

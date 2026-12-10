@@ -47,7 +47,7 @@
   };
   const snapshotModeAllowed=()=>['points','events','calendar'].some(feature=>window.BusinessWorkspace?.allows?.(feature)!==false);
   const canConfigureSnapshot=()=>snapshotModeAllowed()||Boolean(window.NativeAdminWorkbench&&canConfigureBooking());
-  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
+  const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
 
@@ -173,6 +173,11 @@
                   <div><span class="booking-admin-settings-eyebrow">共同服務時間</span><h4 id="bookingAdminStoreServiceHeading">店內服務</h4></div>
                   <span class="booking-admin-settings-badge">每位預約套用</span>
                 </div>
+                <label class="booking-admin-settings-field">
+                  <span id="bookingAdminStoreServiceNameLabel">店內服務名稱</span>
+                  <input id="bookingAdminStoreServiceName" type="text" maxlength="120" placeholder="店內服務" aria-labelledby="bookingAdminStoreServiceNameLabel" aria-describedby="bookingAdminStoreServiceNameHint">
+                  <small id="bookingAdminStoreServiceNameHint">最多 60 字，留白使用「店內服務」。改名不影響時間或已成立預約的紀錄。</small>
+                </label>
                 <label class="booking-admin-settings-field">
                   <span>店內服務分鐘</span>
                   <div class="booking-admin-number-field"><input id="bookingAdminStoreServiceMinutes" type="number" min="1" max="720" step="1" value="10" required><span aria-hidden="true">分鐘</span></div>
@@ -458,7 +463,7 @@
 
   function cacheElements() {
     [
-      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
+      'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
@@ -1227,6 +1232,7 @@
     els.bookingAdminMaxAdvanceDays.value = String(Number(settings.maxAdvanceDays || 0));
     els.bookingAdminPendingBookingLimit.value = String(Number(settings.pendingBookingLimit ?? 0));
     els.bookingAdminPhoneNumber.value = String(settings.phoneBookingNumber || '');
+    els.bookingAdminStoreServiceName.value = String(settings.storeServiceName || '店內服務');
     els.bookingAdminStoreServiceMinutes.value = String(Number(settings.storeServiceMinutes || 10));
     const snapshotHint=document.getElementById('bookingAdminSnapshotPreactivation');
     if(snapshotHint) snapshotHint.hidden=settings.snapshotLocationPreactivation!==true;
@@ -1640,6 +1646,11 @@
     const minAdvanceDays = Number(els.bookingAdminAdvanceDays.value);
     const maxAdvanceDays = Number(els.bookingAdminMaxAdvanceDays.value);
     const pendingBookingLimit = els.bookingAdminPendingBookingLimit.valueAsNumber;
+    const storeServiceNameInput = String(els.bookingAdminStoreServiceName.value || '');
+    const trimmedStoreServiceName = storeServiceNameInput.trim();
+    const storeServiceName = ['', '到店準備', '店內服務（肩頸／龜苓膏／熱茶）'].includes(trimmedStoreServiceName)
+      ? '店內服務' : trimmedStoreServiceName;
+    const storeServiceNameChanged = storeServiceName !== String(state.booking.settings?.storeServiceName || '店內服務');
     const storeServiceMinutes = Number(els.bookingAdminStoreServiceMinutes.value);
     const slotIntervalMinutes = Number(els.bookingAdminSlotInterval.value);
     const workStartTime = els.bookingAdminStartTime.value;
@@ -1650,6 +1661,11 @@
     if (!Number.isInteger(pendingBookingLimit) || pendingBookingLimit < 0 || pendingBookingLimit > 100) return showMessage(els.bookingAdminSettingsMessage, '每位用戶待確認預約上限必須介於 0–100 筆；0 代表不限制。', 'error');
     if (maxAdvanceDays > 0 && maxAdvanceDays < minAdvanceDays) return showMessage(els.bookingAdminSettingsMessage, '最遠可預約天數不可小於需要提前的天數。', 'error');
     if (phoneBookingNumber && (phoneBookingNumber.length > 25 || !/^[+]?[0-9][0-9 ()-]{4,24}$/.test(phoneBookingNumber) || (phoneBookingNumber.match(/[0-9]/g) || []).length < 6 || (phoneBookingNumber.match(/[0-9]/g) || []).length > 15)) return showMessage(els.bookingAdminSettingsMessage, '店家電話格式錯誤，請使用 6–15 位數字，可搭配 +、空格、括號或連字號。', 'error');
+    if (Array.from(storeServiceName).length > 60 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(storeServiceNameInput)) {
+      showMessage(els.bookingAdminSettingsMessage, '店內服務名稱須為不超過 60 字的單行文字。', 'error');
+      els.bookingAdminStoreServiceName.focus();
+      return;
+    }
     if (!Number.isInteger(storeServiceMinutes) || storeServiceMinutes < 1 || storeServiceMinutes > 720) return showMessage(els.bookingAdminSettingsMessage, '店內服務分鐘必須介於 1–720 分鐘。', 'error');
     if (state.booking.settings?.technicianHoursEnabled !== true && (!/^\d{2}:\d{2}$/.test(workStartTime) || !/^\d{2}:\d{2}$/.test(workEndTime) || workStartTime === workEndTime || [workStartTime, workEndTime].some((time) => Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59 || Number(time.slice(3)) % 5 !== 0))) return showMessage(els.bookingAdminSettingsMessage, '工作時間格式錯誤或時段長度為零。', 'error');
     if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes < 5 || slotIntervalMinutes > 120 || slotIntervalMinutes % 5 !== 0) return showMessage(els.bookingAdminSettingsMessage, '切分間隔須為 5–120 分鐘的 5 分鐘倍數。', 'error');
@@ -1681,11 +1697,13 @@
         pendingBookingLimit,
         phoneBookingNumber,
         storeServiceMinutes,
+        ...(storeServiceNameChanged ? { storeServiceName } : {}),
         snapshotLocationRequired,
         snapshotLocations,
         expectedUpdatedAt: state.settingsDraftVersion,
       }, true);
-      if (!result.settings || !result.settings.updatedAt) throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本；請重新載入核對後再操作。');
+      if (!result.settings || !result.settings.updatedAt || (storeServiceNameChanged && result.settings.storeServiceName !== storeServiceName))
+        throw clientError('API_RESPONSE_UNCERTAIN', '儲存回應缺少可確認的版本或名稱；請重新載入核對後再操作。');
       state.booking.settings = result.settings;
       renderSettings(true);
       showMessage(els.bookingAdminSettingsMessage, '預約與票券共用設定已儲存。', 'success');
@@ -2301,12 +2319,13 @@
     const updateSubmit = () => { submit.disabled = !canSubmit(); };
     const showDuration = () => {
       const minutes = itemMinutes();
+      const storeName = String(state.booking.settings?.storeServiceName || '店內服務');
       if (Number.isInteger(totalMinutes) && Number.isInteger(storeMinutes)) {
         durationLabel.textContent = '總服務時間：' + totalMinutes + ' 分鐘（項目 ' + minutes +
-          ' 分鐘＋店內服務 ' + storeMinutes + ' 分鐘，依伺服器計算）';
+          ' 分鐘＋' + storeName + ' ' + storeMinutes + ' 分鐘，依伺服器計算）';
       } else {
         durationLabel.textContent = selected.size
-          ? '項目服務 ' + minutes + ' 分鐘；正在確認店內服務時間與總服務時間…'
+          ? '項目服務 ' + minutes + ' 分鐘；正在確認' + storeName + '時間與總服務時間…'
           : '請先選擇預約項目。';
       }
     };

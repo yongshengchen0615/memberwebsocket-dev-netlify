@@ -16,6 +16,8 @@ export const previewAssets = [
   ['/platform/app.js', 'platform/app.js'], ['/config.json', 'config.json'],
   ['/config/config.json', 'config/config.json'],
   ['/booking/calendar-flow.js', 'booking/calendar-flow.js'],
+  ['/booking/app.js', 'booking/app.js'], ['/booking/group-booking.js', 'booking/group-booking.js'],
+  ['/admin/booking-panel.js', 'admin/booking-panel.js'], ['/admin/booking-panel-core.js', 'admin/booking-panel-core.js'],
   ['/booking/member-ui.js', 'booking/member-ui.js'], ['/version-badge.css', 'version-badge.css'],
   ['/frontdesk/app.js', 'frontdesk/app.js'], ['/frontdesk-shared/app.js', 'frontdesk-shared/app.js'],
   ['/frontdesk/tab-alert.js', 'frontdesk/tab-alert.js'],

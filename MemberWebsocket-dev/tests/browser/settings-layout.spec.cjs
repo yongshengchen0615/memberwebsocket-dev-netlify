@@ -280,3 +280,33 @@ test('roster mode hides obsolete shop hours and retains slot settings',async({pa
   await expect(interval).toHaveValue('15');
   await expect(page.locator('#bookingAdminStartTime')).toBeHidden();
 });
+
+test('AC-STORE-NAME-005: shared settings renames the included service without changing minutes',async({page},info)=>{
+  const synthetic=fixture();
+  synthetic.settings.storeServiceMinutes=25;
+  host.sessions.set(info.testId,synthetic);
+  await page.setViewportSize({width:320,height:900});
+  await page.route('https://**',route=>route.abort());
+  const open=async()=>{
+    await page.locator('#bookingTab').click();
+    await page.locator('#bookingAdminSettingsSubtab').click();
+  };
+  await page.goto(host.base+'/admin/?run='+info.testId);
+  await expect(page.locator('#adminView')).toBeVisible();
+  await open();
+  const label=page.getByRole('textbox',{name:'店內服務名稱'});
+  await expect(label).toHaveValue('店內服務',{timeout:3000});
+  await fitsViewport(page,label);
+  await label.fill('到店暖身');
+  await expect(page.locator('#bookingAdminSaveSettingsButton')).toBeEnabled();
+  await page.locator('#bookingAdminSaveSettingsButton').click();
+  await expect(page.locator('#bookingAdminSettingsMessage')).toContainText('已儲存');
+  const writes=synthetic.calls.filter(entry=>entry.action==='admin.booking.settings.save');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload).toMatchObject({storeServiceName:'到店暖身',storeServiceMinutes:25});
+  expect(writes[0].payload.expectedUpdatedAt).toBeTruthy();
+  await page.reload();
+  await open();
+  await expect(label).toHaveValue('到店暖身');
+  await expect(page.locator('#bookingAdminStoreServiceMinutes')).toHaveValue('25');
+});

@@ -100,3 +100,23 @@ test('AC-RM-004: dispatch rechecks opt-in, reads tenant data and never trusts ou
   assert.match(delivery,/memberCustomNotice && details/);
   assert.match(delivery,/const memberCustomNotice = memberReminder \|\| memberPending/);
 });
+
+test('AC-STORE-NAME-004: LINE reminder uses the booked store-service name and keeps legacy generic wording', async () => {
+  const { formatBookingReminderMessage } = await import(pathToFileURL(path.join(root, 'supabase/functions/booking-line-notifications/reminder-message.mjs')).href);
+  const storeId = '00000000-0000-4000-8000-000000000010';
+  const bookingItems = [
+    {service_id:'regular',service_title:'肩頸放鬆',unit_duration_minutes:60,unit_price_amount:850,quantity:1},
+    {service_id:storeId,service_title:'到店暖身',unit_duration_minutes:10,unit_price_amount:0,quantity:1},
+  ];
+  const build = serviceTitle => formatBookingReminderMessage({
+    booking:{...booking,party_size:1},member,
+    bookingItems: [bookingItems[0],{...bookingItems[1],service_title:serviceTitle}],
+  });
+  const message = build('到店暖身');
+  assert.match(message,/預約項目：肩頸放鬆/);
+  assert.match(message,/個別時間：70 分鐘（含到店暖身 10 分鐘）/);
+  assert.match(message,/個別金額：NT\$850/);
+  for(const legacy of [undefined,'到店準備','店內服務（肩頸／龜苓膏／熱茶）','店內服務']) {
+    assert.match(build(legacy),/個別時間：70 分鐘（含店內服務 10 分鐘）/);
+  }
+});

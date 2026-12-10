@@ -1,3 +1,4 @@
+import { displayStoreServiceName } from "../_shared/store-service-name.mjs";
 import { normalizeBookingReminder, bookingReminderMatches } from "../_shared/booking-reminder-preference.mjs";
 import { formatBookingPhone } from "../_shared/booking-contact-phone.ts";
 import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
@@ -367,6 +368,7 @@ function itemClient(row: any): Json {
   return {
     serviceId: row.service_id,
     serviceTitle: row.service_title || "預約項目",
+    ...(row.service_id === STORE_SERVICE_ID ? {storeServiceName:displayStoreServiceName(row.service_title)} : {}),
     serviceType: String(row.service_type || ""),
     countsTowardMembership: Boolean(row.counts_toward_membership),
     unitDurationMinutes: Number(row.unit_duration_minutes || 0),
@@ -995,7 +997,8 @@ async function userBootstrap(supabase: SupabaseClient, member: any, body:Json={}
     serverNow: new Date().toISOString(),
     today: settings.technician_hours_enabled === true ? taipeiDate()
       : currentBusinessDate(taipeiDate(), taipeiMinutes(), settings.work_start_time, settings.work_end_time),
-    settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes },
+    settings: { ...settingsClient(memberSettings), serviceTypeRewards, serviceTypes,
+      storeServiceName:displayStoreServiceName(services.find(row=>row.id===STORE_SERVICE_ID)?.title) },
     services: services.map(serviceClient),
     ...activeHistoryCancellationMode(body),
     ...(historyByDate ? { historyMode: "by-date", bookings: [] } : {

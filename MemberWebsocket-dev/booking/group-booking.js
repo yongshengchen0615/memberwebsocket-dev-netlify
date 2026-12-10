@@ -35,6 +35,7 @@
     primaryItems: [],
     extras: [],
     storeServiceMinutes: DEFAULT_STORE_SERVICE_MINUTES,
+    storeServiceName: '店內服務',
     bookingGroups: new Map(),
     editingBookingId: '',
     historyMemberId: '',
@@ -80,6 +81,7 @@
       const storeService = Array.isArray(base.services)
         ? base.services.find((item) => item.serviceId === STORE_SERVICE_ID)
         : null;
+      state.storeServiceName = String(base.settings?.storeServiceName || '店內服務');
       const configuredStoreMinutes = Number(storeService?.durationMinutes ?? DEFAULT_STORE_SERVICE_MINUTES);
       state.storeServiceMinutes = Number.isInteger(configuredStoreMinutes) && configuredStoreMinutes >= 0
         ? configuredStoreMinutes
@@ -1263,7 +1265,7 @@
       services.textContent = `服務項目：${metric.labels.join('、') || '尚未選擇'}`;
       const duration = document.createElement('p');
       duration.textContent = metric.totalMinutes
-        ? `總時間：${metric.totalMinutes}分鐘（含店內服務 ${state.storeServiceMinutes} 分鐘）`
+        ? `總時間：${metric.totalMinutes}分鐘（含${state.storeServiceName} ${state.storeServiceMinutes} 分鐘）`
         : '總時間：尚未計算';
       const amount = document.createElement('p');
       amount.textContent = `金額：${formatMoney(metric.amount)}`;
@@ -1371,7 +1373,7 @@
       const gender = document.createElement('p');
       gender.textContent = `預約人性別：${state.participantGenders[index] === 'female' ? '女性' : state.participantGenders[index] === 'male' ? '男性' : '未設定'}`;
       const duration = document.createElement('p');
-      duration.textContent = `個別總時間：${metric.totalMinutes} 分鐘${state.storeServiceMinutes > 0 ? `（含店內服務 ${state.storeServiceMinutes} 分鐘）` : ''}`;
+      duration.textContent = `個別總時間：${metric.totalMinutes} 分鐘${state.storeServiceMinutes > 0 ? `（含${state.storeServiceName} ${state.storeServiceMinutes} 分鐘）` : ''}`;
       const amount = document.createElement('p');
       amount.textContent = `個別金額：${formatMoney(metric.amount)}`;
 
@@ -1406,6 +1408,7 @@
       : Array.isArray(group?.participants) ? group.participants : [];
     if (!participants.length) return;
     const storeItem = Array.isArray(booking.items) ? booking.items.find((item) => item?.serviceId === STORE_SERVICE_ID) : null;
+    const historicalStoreName = String(storeItem?.storeServiceName || '店內服務');
     const historicalStoreMinutes = storeItem
       ? Number(storeItem.unitDurationMinutes || DEFAULT_STORE_SERVICE_MINUTES) * Math.max(1, Number(storeItem.quantity || 1))
       : 0;
@@ -1436,7 +1439,7 @@
         sum + Number(item?.unitDurationMinutes || 0) * Math.max(1, Number(item?.quantity || 1))
       ), 0);
       const duration = document.createElement('p');
-      duration.textContent = `總時間：${serviceMinutes + historicalStoreMinutes} 分鐘${historicalStoreMinutes > 0 ? `（含店內服務 ${historicalStoreMinutes} 分鐘）` : ''}`;
+      duration.textContent = `總時間：${serviceMinutes + historicalStoreMinutes} 分鐘${historicalStoreMinutes > 0 ? `（含${historicalStoreName} ${historicalStoreMinutes} 分鐘）` : ''}`;
 
       const amount = document.createElement('p');
       amount.textContent = `金額：${formatMoney(storedParticipantAmount(participant))}`;

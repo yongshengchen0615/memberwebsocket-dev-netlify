@@ -15,6 +15,16 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   await h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261120114500_frontdesk_line_booking_details.sql'),'utf8'));
   await h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261120143000_frontdesk_sync_admin_confirmation.sql'),'utf8'));
   await h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261120170000_frontdesk_confirm_line_individual_totals.sql'),'utf8'));
+  const sourceDir=path.join(__dirname,'../../supabase/migrations');
+  const labelMigration=fs.readdirSync(sourceDir).find(name=>name.endsWith('_booking_store_service_notice_name.sql'));
+  if (labelMigration) {
+   const settingsSource=fs.readFileSync(path.join(sourceDir,'20261210222057_booking_store_service_name.sql'),'utf8');
+   const noticeSource=fs.readFileSync(path.join(sourceDir,labelMigration),'utf8');
+   await h.db.exec(settingsSource.slice(0,settingsSource.indexOf('CREATE FUNCTION public.save_booking_shared_settings_v13')));
+   await h.db.exec(noticeSource.slice(0,noticeSource.indexOf('-- Install the verified functions')));
+   await h.db.exec(`select platform_private.patch_store_service_notice('public.platform_frontdesk_request(uuid,text,text,timestamptz,text,jsonb)'::regprocedure);
+      select platform_private.patch_store_service_notice('${t.runtime_schema}.notice_enqueue()'::regprocedure);`);
+  }
   await assert.rejects(h.db.query('select public.platform_frontdesk_context($1)',['desk-shop']),/FRONTDESK_UNAVAILABLE/);
   await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[t.id]);
   const call=async(name,args)=>(await h.db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) result`,args)).rows[0].result;
@@ -39,7 +49,7 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   await q("update S.members set is_test_account=false,surname='王',salutation='ms',display_name='不是預約名' where id=$1",[m]);
   await q("insert into S.booking_service_types(name)values('FD')");
   const svc=(await q("insert into S.booking_services(title,duration_minutes,price_amount,service_type,created_by)values('FD service',30,100,'FD',$1)returning id",[owner]))[0].id;
-  const make=async()=>(await q('select (S.create_group_booking_request_v2($1,$2,current_date+3,\'10:00\',$3,\'\')).id id',['FD-'+crypto.randomUUID(),m,[{technicianId:null,items:[{serviceId:svc,quantity:1}]}]]))[0].id;
+  const make=async(time='10:00')=>(await q('select (S.create_group_booking_request_v2($1,$2,current_date+3,$4::time,$3,\'\')).id id',['FD-'+crypto.randomUUID(),m,[{technicianId:null,items:[{serviceId:svc,quantity:1}]}],time]))[0].id;
   const revision=Number((await req('sync.status')).revision);
   const b=await make(),rows=await q('select * from S.notice_outbox where booking_id=$1',[b]);
   const afterRevision=Number((await req('sync.status')).revision);
@@ -75,6 +85,20 @@ test('frontdesk: tenant-scoped applications, modes, revocation, outbox, transiti
   assert.match(confirmationNotices[0].message_text,/個別金額：NT\$100/);
   assert.doesNotMatch(confirmationNotices[0].message_text,/個別(?:時間|金額)：\s*-/,'known item snapshot must not render dash placeholders');
   assert.match(confirmationNotices[0].message_text,/個別備註：第一位測試備註/);
+  // New names are captured on booking; a later rename never rewrites its LINE details.
+  const storeId='00000000-0000-4000-8000-000000000010';
+  await q("update S.booking_services set title='到店暖身' where id=$1",[storeId]);
+  const renamed=await make('12:00');
+  assert.equal((await q('select service_title from S.booking_items where booking_id=$1 and service_id=$2',[renamed,storeId]))[0].service_title,'到店暖身');
+  const pendingName=(await q("select message_text from S.notice_outbox where booking_id=$1 and channel='admin'",[renamed]))[0].message_text;
+  assert.match(pendingName,/含到店暖身 10 分鐘/);
+  await q("update S.booking_services set title='下次使用的名字' where id=$1",[storeId]);
+  const picked=(await req('bookings')).bookings.find(row=>row.id===renamed);
+  const renameCheck={bookingId:renamed,expectedUpdatedAt:picked.updatedAt,status:'confirmed',requestId:crypto.randomUUID()};
+  await req('booking.update',renameCheck);
+  const savedName=(await q("select message_text from S.notice_outbox where booking_id=$1 and event_key=$2 and channel='admin'",[renamed,'frontdesk.confirmed:'+renameCheck.requestId]))[0].message_text;
+  assert.match(savedName,/含到店暖身 10 分鐘/);
+  assert.doesNotMatch(savedName,/下次使用的名字/);
   await assert.rejects(req('booking.update',{...body,status:'rejected'}),/FRONTDESK_REQUEST_CONFLICT/);
   await assert.rejects(req('booking.update',{...body,requestId:crypto.randomUUID(),expectedUpdatedAt:applied.booking.updatedAt,status:'rejected'}),/BOOKING_CONFLICT/);
   assert.equal((await q('select confirmed_by from S.bookings where id=$1',[b]))[0].confirmed_by,staff);
