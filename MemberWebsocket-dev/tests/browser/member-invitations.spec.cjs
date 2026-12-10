@@ -30,8 +30,8 @@ test.beforeAll(async()=>{
 test.afterAll(async()=>{await new Promise(r=>server.close(r));});
 for(const width of [390,1280])test(`new LINE invitation and truthful cancellation at ${width}px`,async({page},info)=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.route('https://**',r=>r.abort());
- await page.setViewportSize({width,height:900});await page.goto(base+'/member/?business=shop-a');
- await page.locator('#openMemberReferral').click();
+ await page.setViewportSize({width,height:900});await page.goto(base+'/member/?business=shop-a#reward=BBBB');
+ await expect(page.locator('#openMemberReferral')).toHaveCount(0);
  await expect(page.locator('#memberReferralForm')).toBeVisible();
  await expect(page.locator('#newMemberInvitationLinks')).toBeVisible();
  await page.locator('#newMemberInvitationLinks summary').click();

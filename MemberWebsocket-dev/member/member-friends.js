@@ -13,6 +13,7 @@
   const status = byId('friendStatus');
   const list = byId('memberFriendList');
   const listStatus = byId('memberFriendListStatus');
+  const rewardHint = byId('friendAutoRewardHint');
   const labels = Object.freeze({ accept:'接受', remove:'移除', block:'封鎖' });
   const trigger = document.createElement('button');
   trigger.id = 'openMemberFriends';
@@ -173,6 +174,8 @@
       ownCodes:[codeFor(profile.memberCode),codeFor(profile.inviteCode)]} : null;
     if (active?.person!==next?.person || active?.scope!==next?.scope) hide();
     active = next;
+    if (rewardHint) rewardHint.hidden = !ready || profile.referralRewardsEnabled === false ||
+      window.BusinessContext?.allows?.('events') === false;
     trigger.classList.toggle('hidden',!ready);
     trigger.hidden = !ready;
   });

@@ -176,7 +176,7 @@
       const title = document.createElement('summary'); title.textContent = '透過 LINE 邀請尚未入會的好友（選用）';
       primary.after(details); details.append(title, panel);
     } else if (!primary) description?.after(panel);
-    el('openMemberReferral')?.addEventListener('click', () => void loadSummary());
+    window.addEventListener('member-referral:opened', () => void loadSummary());
   }
   window.addEventListener('member-profile-ready', event => {
     const active = session(), profile = event.detail?.profile;

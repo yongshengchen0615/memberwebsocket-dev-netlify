@@ -31,6 +31,8 @@ test('AC-001: friend UI opens on demand and never auto-applies obsolete links',a
     assert.equal(open.hidden,true);
     emit();
     assert.equal(open.hidden,false);
+    assert.equal(d.getElementById('openMemberReferral'),null);
+    assert.equal(d.getElementById('friendAutoRewardHint').hidden,false);
     assert.equal(d.getElementById('memberFriendsModal').open,false);
     assert.equal(d.getElementById('friendLookupCode').value,'');
     assert.deepEqual(calls,[]);
@@ -56,6 +58,14 @@ test('AC-001: friend UI opens on demand and never auto-applies obsolete links',a
     assert.equal(calls.find(x=>x.action==='member.friend.request').payload.memberCode,'MEMBER-002');
     assert.match(d.getElementById('friendStatus').textContent,/等待對方接受/);
     assert.equal(d.getElementById('memberReferralModal').classList.contains('hidden'),true);
+    emit({referralRewardsEnabled:false});
+    assert.equal(d.getElementById('friendAutoRewardHint').hidden,true);
+    assert.equal(open.hidden,false,'existing friend actions do not require coupon eligibility');
+    w.BusinessContext={allows:key=>key!=='events'};
+    emit({referralRewardsEnabled:true});
+    assert.equal(d.getElementById('friendAutoRewardHint').hidden,true,'disabled merchant offers cannot advertise automatic rewards');
+    assert.equal(open.hidden,false);
+    assert.equal(calls.some(x=>x.action==='member.referral.bind'),false);
   }finally{close();}
   assert.doesNotMatch(read('booking/index.html'),/friends\.js|openMemberFriends/);
 });

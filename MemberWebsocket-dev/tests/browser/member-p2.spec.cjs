@@ -57,7 +57,7 @@ async function openMember(page,fragment=''){
  await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify({version:2,disabled:true,source:'explicit'})),key);
  await page.goto(base+'/member/'+fragment);
  await expect(page.locator('#memberView')).toBeVisible();
- await expect(page.locator('#openMemberReferral')).toBeVisible();
+ await expect(page.locator('#openMemberFriends')).toBeVisible();
 }
 
 test('old friend link is inert; explicit member dialog loads and accepts incoming consent',async({page})=>{
@@ -66,13 +66,11 @@ test('old friend link is inert; explicit member dialog loads and accepts incomin
  await expect(page.locator('#memberFriendsModal')).toBeHidden();
  await expect(page.locator('#memberReferralModal')).toBeHidden();
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
- await page.locator('#openMemberReferral').click();
- await expect(page.locator('#memberReferralForm')).toBeVisible();
- await expect(page.locator('#memberReferralInviteCode')).toHaveValue('');
- await page.keyboard.press('Escape');
+ await expect(page.getByRole('button',{name:'邀請優惠',exact:true})).toHaveCount(0);
  await page.locator('#openMemberFriends').click();
  await expect(page.locator('#memberFriendsModal')).toBeVisible();
  await expect(page.locator('#friendLookupCode')).toHaveValue('');
+ await expect(page.locator('#memberFriendsModal')).toContainText('好友關係成立後，符合資格的邀請人會自動收到好友券，不必另外領取。');
  await page.locator('[data-operation=accept]').click();
  await expect(page.locator('#memberFriendList')).toContainText('已加好友');
  await expect(page.locator('[data-operation=accept]')).toHaveCount(0);
@@ -110,8 +108,8 @@ test('reward link pre-fills and waits for explicit confirmation',async({page})=>
 });
 
 test('reward input rejects foreign URLs and self referral without a write',async({page})=>{
- await openMember(page);
- await page.locator('#openMemberReferral').click();
+ await openMember(page,'#reward=CCCC');
+ await expect(page.locator('#memberReferralModal')).toBeVisible();
  await page.locator('#memberReferralInviteCode').fill('https://foreign.test/member/#reward=CCCC');
  await page.locator('#bindMemberReferral').click();
  await expect(page.locator('#memberReferralStatus')).toContainText('不是本站連結');
@@ -123,14 +121,14 @@ test('reward input rejects foreign URLs and self referral without a write',async
 
 for(const [width,theme] of [[320,'light'],[390,'dark']])test('reward dialog fits '+width+' '+theme+' and retains keyboard focus',async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
- await openMember(page);await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralForm')).toBeVisible();
+ await openMember(page,'#reward=CCCC');await expect(page.locator('#memberReferralForm')).toBeVisible();
  const dialog=page.locator('#memberReferralModal .member-referral-dialog'), bounds=await dialog.boundingBox();
  expect(bounds.x).toBeGreaterThanOrEqual(0);expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+1);
  expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
  await info.attach('reward-mobile',{body:await page.screenshot(),contentType:'image/png'});
  await page.locator('#closeMemberReferral').focus();await page.keyboard.press('Shift+Tab');
  expect(await page.evaluate(()=>document.getElementById('memberReferralModal').contains(document.activeElement))).toBe(true);
- await page.keyboard.press('Escape');await expect(page.locator('#memberReferralModal')).toBeHidden();await expect(page.locator('#openMemberReferral')).toBeFocused();
+ await page.keyboard.press('Escape');await expect(page.locator('#memberReferralModal')).toBeHidden();await expect(page.locator('#openMemberFriends')).toBeFocused();
 });
 
 test('selected-scope member QA verifies separate friend controls and manual referral without writes',async({page})=>{
@@ -143,12 +141,12 @@ test('selected-scope member QA verifies separate friend controls and manual refe
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
 });
 
-for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']])test('member code and invitation shortcuts stay usable at '+width+' '+theme,async({page},info)=>{
+for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']])test('member code and friend shortcuts stay usable at '+width+' '+theme,async({page},info)=>{
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  await openMember(page);
  const group=page.locator('#memberPassActions'), buttons=group.locator('button.member-referral-trigger');
- await expect(buttons).toHaveCount(3);
- expect(await buttons.evaluateAll(nodes=>nodes.map(node=>node.id))).toEqual(['copyMemberIdentityCode','openMemberFriends','openMemberReferral']);
+ await expect(buttons).toHaveCount(2);
+ expect(await buttons.evaluateAll(nodes=>nodes.map(node=>node.id))).toEqual(['copyMemberIdentityCode','openMemberFriends']);
  expect(await group.evaluate(node=>{
    const area=node.closest('#memberPass').getBoundingClientRect();
    return Array.from(node.querySelectorAll('button')).every(button=>{
@@ -159,9 +157,10 @@ for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']])test('mem
  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedPassMember=text}}));
  await page.locator('#copyMemberIdentityCode').click();await expect(page.locator('#memberCodeCopyStatus')).toContainText('會員編號已複製');
  expect(await page.evaluate(()=>window.copiedPassMember)).toBe('AAAA');
- await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();
- await page.locator('#closeMemberReferral').click();
- expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
+ await page.locator('#openMemberFriends').click();await expect(page.locator('#memberFriendsModal')).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#memberFriendsModal')).toBeHidden();
+ expect(await page.evaluate(()=>p2Calls.map(c=>c.action))).toEqual(['member.friend.list']);
  await info.attach('member-pass-actions-'+width+'-'+theme,{body:await page.locator('#memberPass').screenshot(),contentType:'image/png'});
 });
 

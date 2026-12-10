@@ -29,8 +29,8 @@
   <script src="./membership-progress.js?v=member-tier-style-20260908" defer></script>
   <script src="./monthly-tier-benefits.js?v=20261129-current-tier-heading-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1" defer></script>
   <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1&first-render=20261203-1&member-startup=20261203-1&join-return=20261208-3" defer></script>
-  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1" defer></script>
-  <script src="./member-friends.js?v=20261210-2" defer></script>
+  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1" defer></script>
+  <script src="./member-friends.js?v=20261210-2&amp;friend-auto-reward=20261210-1" defer></script>
   <script src="../user-tour.js?v=participant-state-isolation-20261004-1-p2-20261006-1-tier-offers-tour-20261129-1" defer></script>
   <link rel="stylesheet" href="../responsive.css?v=20260914-line-form-1">
   <script src="../dialog-accessibility.js?v=20260913" defer></script>
@@ -448,6 +448,7 @@
       <h2 id="memberFriendsTitle">好友中心</h2>
       <form method="dialog"><button type="submit" class="member-referral-close" aria-label="關閉好友中心">×</button></form>
     </div>
+    <p id="friendAutoRewardHint" hidden>好友關係成立後，符合資格的邀請人會自動收到好友券，不必另外領取。</p>
     <form id="friendAddForm">
       <label for="friendLookupCode">好友的會員編號</label>
       <input id="friendLookupCode" name="memberCode" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required>

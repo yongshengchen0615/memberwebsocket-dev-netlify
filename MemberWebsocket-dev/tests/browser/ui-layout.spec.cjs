@@ -61,7 +61,7 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
    await fits(page.locator('#memberFriendsModal'));
    await page.keyboard.press('Escape');
    await expect(page.locator('#memberFriendsModal')).toBeHidden();
-   await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
+   await expect(page.locator('#openMemberReferral')).toHaveCount(0);await page.evaluate(()=>window.MemberReferral.openFromLink('QA-0002'));await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
    await expect(page.locator('#memberReferralShare')).toHaveCount(0);await expect(page.locator('#scanMemberReferralQr')).toHaveCount(0);await expect(page.locator('#memberReferralInviteCode')).toBeVisible();await capture(page.locator('#memberReferralModal .member-referral-dialog'),info,`referral-${width}-${theme}`);await page.keyboard.press('Escape');expect(await page.locator('.app-shell').evaluate(e=>e.inert)).toBe(false);
   }
   if(surface==='booking'){

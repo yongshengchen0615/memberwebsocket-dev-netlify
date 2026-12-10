@@ -22,7 +22,7 @@ test('member overview retains progress and direct member number copy without QR 
 
 test('quick actions are grouped inside the card without losing their handlers', () => {
   assert.match(growth, /getElementById\('memberPassActions'\) \|\| pass/);
-  assert.match(growth, /actions\.append\(trigger\)/);
+  assert.doesNotMatch(growth, /openMemberReferral/);
   assert.match(growth, /actions\.prepend\(copy\)/);
   assert.match(html, /member-friends\.js/);
   assert.match(read('member/member-friends.js'), /actions\.append\(trigger\)/);

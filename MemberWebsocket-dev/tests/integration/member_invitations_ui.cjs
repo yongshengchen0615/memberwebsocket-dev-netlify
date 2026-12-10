@@ -19,7 +19,7 @@ async function fixture({url='https://preview.test/member/?business=shop-a',pendi
 }
 test('new invitations use issued URLs and summary without consuming legacy reward action',async()=>{
  const {dom,w,calls}=await fixture();try{
-  w.document.getElementById('openMemberReferral').click();await tick();
+  w.MemberReferral.openFromLink('BBBB');await new Promise(done=>w.requestAnimationFrame(done));await tick();
   assert.ok(w.document.getElementById('memberInvitationPanel'));
   assert.match(w.document.getElementById('memberInvitationSummary').textContent,/2.*1.*1/);
   let copied='';Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>copied=value}});
@@ -76,18 +76,18 @@ test('disabled referral hides both invite routes and retains copy member ID on s
  const {dom,w,calls,profile}=await fixture({url:'https://preview.test/member/?business=shop-a&invitation='+'c'.repeat(64),pending:true});try{
   const active={...profile,membershipRequired:false,profileComplete:true};
   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:active}}));
-  const button=w.document.getElementById('openMemberReferral');
-  button.click();await tick();
+  assert.equal(w.document.getElementById('openMemberReferral'),null);
+  w.MemberReferral.openFromLink('BBBB');await new Promise(done=>w.requestAnimationFrame(done));await tick();
   assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),false);
   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:{...active,referralRewardsEnabled:false}}}));
-  assert.equal(button.hidden,true);
   assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),true);
   assert.equal(w.document.getElementById('copyMemberIdentityCode').disabled,false);
   const previous=calls.length;
-  button.click();w.document.getElementById('copyMemberInvitation').click();await tick();
+  w.MemberReferral.openFromLink('BBBB');w.document.getElementById('copyMemberInvitation').click();await tick();
   assert.equal(calls.length,previous);
   w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:active}}));
-  assert.equal(button.hidden,false);
+  w.MemberReferral.openFromLink('BBBB');
+  assert.equal(w.document.getElementById('memberReferralModal').classList.contains('hidden'),false);
  }finally{dom.window.close();}
 });
 
