@@ -35,9 +35,11 @@ test('AC-ADM-FD-002: admin history is single-booking only; staff-wide history st
  assert.match(migration,/b\.rejection_reason=''unrecorded_phone_booking''/);
  assert.match(migration,/''actorRole'',e\.actor_role/);
  assert.match(read('supabase/migrations/20261122133000_frontdesk_history_booking_scope.sql'),/and paired\.actor_line_user_id=e\.actor_line_user_id/);
- assert.match(frontend,/const visible=bookingId\?records\.filter/);
+ assert.match(frontend,/const visible=records\.filter/);
  assert.match(frontend,/if\(bookingId&&!historyLoaded\)\{historyLoaded=true;void loadConflictHistory\(\);\}/);
  assert.match(frontend,/historyLoaded=false;clearPrivateHistory\(\)/);
+ assert.match(frontend,/if\(!bookingId\|\|!panel\|\|panel\.hidden\|\|!idToken\)return;/);
+ assert.match(frontend,/request\('frontdesk\.history',\{bookingId\}\)/);
 });
 
 test('AC-ADM-FD-007: admin-paired notification uses trusted paired audit time, not transaction-stable booking creation clock',()=>{

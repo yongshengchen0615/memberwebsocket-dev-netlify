@@ -190,7 +190,7 @@ test('member edit comparison is scoped to the reviewed shared shop and old recor
  await expect(comparison.locator('[data-comparison-side]')).toHaveCount(0);
  await expect(page.locator('#bookingList')).not.toContainText('原甲服務');
 });
-test('AC-SHARED-STAFF-002: merchant switch aborts stale reads, history and booking data are never merged', async ({ page }) => {
+test('AC-SHARED-STAFF-002: merchant switch aborts stale reads and never exposes or queries legacy conflict history', async ({ page }) => {
   const fixture = await setup(page);
   const hold = { action: 'shared-frontdesk.bookings', business: 'shop-a', started: Promise.withResolvers(), released: Promise.withResolvers() };
   fixture.hold = hold;
@@ -203,13 +203,16 @@ test('AC-SHARED-STAFF-002: merchant switch aborts stale reads, history and booki
     await expect(page.locator('#bookingList')).toContainText('乙客戶');
     await expect(page.getByRole('button', { name: '拒絕預約', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '確認預約', exact: true })).toBeHidden();
-    await page.getByText('衝突預約處理紀錄', { exact: true }).click();
-    await expect(page.locator('#historyList')).toContainText('乙歷史客戶');
-    await expect(page.locator('#historyList')).not.toContainText('電話私人姓名');
-    expect(fixture.requests.find(x => x.action === 'shared-frontdesk.history').business).toBe('shop-b');
+    await expect(page.getByText('衝突預約處理紀錄', { exact: true })).toHaveCount(0);
+    await expect(page.locator('#historyPanel')).toHaveCount(0);
+    const initialReads = fixture.requests.filter(x => x.action === 'shared-frontdesk.bookings').length;
+    await page.getByRole('button', { name: '更新預約', exact: true }).click();
+    await expect.poll(() => fixture.requests.filter(x => x.action === 'shared-frontdesk.bookings').length).toBe(initialReads + 1);
+    await expect(page.locator('#bookingList')).toContainText('乙客戶');
+    expect(fixture.requests.filter(x => x.action === 'shared-frontdesk.history')).toHaveLength(0);
     await picker.selectOption('shop-c');
     await expect(page.locator('#bookingPanel')).toBeHidden();
-    await expect(page.locator('#historyList')).toBeEmpty();
+    await expect(page.locator('#historyList')).toHaveCount(0);
     await expect(page.locator('#bookingList')).toBeEmpty();
   } finally { hold.released.resolve(); }
   await expect(page.locator('#storePermissions')).toContainText('不開放查看或處理預約');
@@ -282,6 +285,7 @@ test('AC-SHARED-STAFF-004: tenant policy requires real booked vacation technicia
   await dialog.getByRole('checkbox',{name:'休假的乙技師'}).check();
   await submit.click();
   await expect(page.locator('#bookingStatus')).toContainText('拒絕修改預約已完成');
+  expect(fixture.requests.filter(x => x.action === 'shared-frontdesk.history')).toHaveLength(0);
   const request = fixture.requests.find(input => input.action === 'shared-frontdesk.booking.reject-phone');
   expect(request).toEqual({ action: 'shared-frontdesk.booking.reject-phone', idToken:token, business:'shop-b',
     bookingId:bookingB,status:'rejected',expectedUpdatedAt:'2026-12-04T09:00:00+08:00',requestId:expect.any(String),
