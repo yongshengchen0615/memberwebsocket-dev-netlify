@@ -260,3 +260,62 @@ test('technician review searches locally and submits checked services even when 
  expect(calls.map(x=>x.action)).toEqual(['platform.technician.get','platform.technician.review','platform.technician.get']);
  expect(calls[1].payload.roster).toMatchObject({gender:'female',allowedServiceIds:['care','foot']});
 });
+
+test('AC-TECH-BADGE-001 scoped pending count keeps the existing tab and hides zero or revoked counts',async({page})=>{
+ await page.setViewportSize({width:390,height:850});await prepare(page);
+ await page.evaluate(html=>{
+  const source=new DOMParser().parseFromString(html,'text/html');
+  const admin=document.importNode(source.querySelector('#adminView'),true);
+  admin.classList.remove("hidden");
+  document.body.replaceChildren(admin);
+  document.documentElement.style.fontSize='28px';
+  window.badgeSession={idToken:'synthetic',config:{business:'shop-a'}};
+  window.MemberAdminSession={get:()=>window.badgeSession};
+  window.applyReviewScope=(business,technicianReview,count,native=true)=>window.BusinessWorkspace.apply({
+    authorization:native?'platform-root':'merchant',features:{membership:true,booking:true,technician:true},business:{slug:business,name:business},
+    operatorCapabilities:{technicianReview},pendingTechnicianReviewCount:count
+  });
+ },read('admin/index.html'));
+ await page.addStyleTag({content:read('admin/styles.css')});
+ await page.addStyleTag({content:read('admin/booking-panel.css')});
+ await page.addScriptTag({content:read('admin/business-workspace.js')});
+ const tab=page.locator('#technicianTab');
+ const badge=tab.locator('.booking-nav-count');
+ await page.evaluate(()=>applyReviewScope('shop-a',true,128));
+ await expect(tab).toHaveAccessibleName('技師，128 筆技師申請待審核');
+ await expect(badge).toBeVisible();
+ await expect(badge).toHaveText('128');
+ expect(await badge.evaluate(el=>el.clientWidth>=el.scrollWidth)).toBe(true);
+ await page.evaluate(()=>applyReviewScope('shop-a',true,0));
+ await expect(badge).toBeHidden();
+ await expect(tab).toHaveAccessibleName('技師');
+ await page.evaluate(()=>applyReviewScope('shop-a',false,9));
+ await expect(badge).toBeHidden();
+ await page.evaluate(()=>applyReviewScope('shop-b',true,53));
+ await expect(badge).toBeHidden();
+ await page.evaluate(()=>{
+  const session=window.badgeSession;
+  window.badgeSession=null;
+  applyReviewScope('shop-a',true,4);
+  window.badgeSession=session;
+  window.dispatchEvent(new Event('member-admin-session-ready'));
+  window.dispatchEvent(new Event('member-admin-data-refreshed'));
+ });
+ await expect(badge).toHaveText('4');
+ await page.evaluate(()=>{
+  applyReviewScope('shop-a',true,null,false);
+  const now=Date.now();
+  const report=(business,count,observedAt)=>window.dispatchEvent(new CustomEvent('member-system:technician-review-count',{detail:{business,count,observedAt}}));
+  const reviewRoot=document.querySelector('#technicianReviewRoot');
+  report('shop-a',3,now);
+  reviewRoot.dispatchEvent(new CustomEvent('technician-review-count-updated',{bubbles:true,detail:{business:'shop-a',count:1,observedAt:now+1}}));
+  report('shop-a',9,now);
+  report('shop-b',7,now+2);
+ });
+ await expect(badge).toHaveText('1');
+ await page.evaluate(()=>{
+  window.badgeSession=null;
+  window.dispatchEvent(new Event('member-admin-session-cleared'));
+ });
+ await expect(badge).toBeHidden();
+});

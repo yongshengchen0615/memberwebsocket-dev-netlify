@@ -760,6 +760,10 @@
         pendingGeneration = generation;
         const stale = () => disposed || paused() || pendingGeneration !== generation;
         const started = Date.now();
+        const reportTechnicianCount = count => {
+          if (clientType==='admin' && active===sessions.get(clientType))
+            emitRealtimeEvent('member-system:technician-review-count',{business:config.business,count,observedAt:started});
+        };
         try {
           probes++;
           const action = clientType === 'admin' ? 'admin.sync.status' : 'user.' + clientType + '.sync.status';
@@ -783,13 +787,17 @@
             // complete consumer projection succeeds.
             consumeDataDeadline(active, observedDeadline);
           }
+          reportTechnicianCount(current.pendingTechnicianReviewCount);
           failures = 0; status('SUBSCRIBED');
           emitRealtimeEvent('member-system:sync-metrics', {clientType,transport:'authenticated-revision',durationMs:Date.now()-started,changed,probes,refreshes});
         } catch (error) {
           if (!stale() && error?.code === 'FEATURE_DISABLED' && clientType !== 'admin') {
             try { await window.BusinessContext?.refresh?.(active.config); } catch (_) {}
           }
-          if (!stale()) { failures++; status('CHANNEL_ERROR'); }
+          if (!stale()) {
+            if (error?.status===401||error?.status===403) reportTechnicianCount(null);
+            failures++; status('CHANNEL_ERROR');
+          }
         }
         finally {
           pending = false; refreshing = false;

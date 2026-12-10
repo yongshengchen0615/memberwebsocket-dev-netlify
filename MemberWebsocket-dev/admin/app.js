@@ -127,6 +127,7 @@
       else window.location.reload();
     });
     els.logoutButton.addEventListener('click', () => {
+      window.MemberAdminSession?.clear();
       if (!window.NativeAdminWorkbench) return window.MemberSystem.logout();
       window.NativeAdminWorkbench.clear();
       window.location.assign('/platform/');
@@ -786,7 +787,7 @@
     const deferredActivities=result.authorization==='platform-root'&&
       result.configurableFeatures?.activityDefinitions===true&&result.features?.calendar!==true;
     state.loadedPanels = { members: true, cards: !deferredPoints, events: !deferredEventDefinitions, calendar: !deferredActivities };
-    if(result.features){state.config.grantedFeatures=result.features;window.BusinessWorkspace?.apply(result);}
+    if(result.features){state.config.grantedFeatures=result.features;window.BusinessWorkspace?.apply(result, requestStartedAt);}
     if(result.operatorCapabilities?.memberRecords===false){
       state.memberUsage.requestVersion++;
       state.memberUsage.loaded=false;

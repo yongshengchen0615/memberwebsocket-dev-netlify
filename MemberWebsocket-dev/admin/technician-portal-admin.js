@@ -122,7 +122,11 @@
       reload.disabled=value;
       for(const control of content.querySelectorAll('input,select,button'))control.disabled=value;
     }
+    const emitReviewCount=(count,observedAt=Date.now())=>root.dispatchEvent(new CustomEvent('technician-review-count-updated',{
+      bubbles:true,detail:{business,count,observedAt}
+    }));
     function clear({revoke=false}={}) {
+      if(revoke&&mode==='review')emitReviewCount(null);
       if(revoke&&mode==='review')root.dispatchEvent(new CustomEvent('technician-applications-updated',{bubbles:true,detail:{business,applicants:[],unavailable:true}}));
       for(const secret of content.querySelectorAll('input[type="password"]'))secret.value='';
       if(revoke){reviewDrafts.clear();reviewAttempts.clear();}
@@ -187,12 +191,13 @@
       });
       content.append(form);if(!pendingActivation)content.append(links);
     }
-    function renderReviews(reply) {
+    function renderReviews(reply,observedAt) {
       if(reply?.canReview===false||!Array.isArray(reply?.applications)||!Array.isArray(reply.technicians)){
         clear({revoke:true});
         content.append(el('p','目前沒有此商家的技師審核權限。'));return;
       }
       const editableReview=window.BusinessWorkspace?.canReviewTechnicians?.()!==false;
+      if(editableReview)emitReviewCount(reply.applications.filter(row=>row?.status==='pending').length,observedAt);
       const editableRoster=window.BusinessWorkspace?.canManageTechnicianRoster?.()!==false;
       content.append(el('p',editableReview?'在申請審核填寫技師資料。核准時會直接建立技師並連結 LINE，不必另外新增或分配。':'目前只可查看技師申請，不能審核。'));
       const services=Array.isArray(reply.reviewServices) ? reply.reviewServices.filter(row=>typeof row?.id==='string'&&typeof row.name==='string') : [];
@@ -314,18 +319,18 @@
         article.append(form);list.append(article);
       }
     }
-    function render(reply) {
+    function render(reply,observedAt) {
       clear();version=Number.isInteger(reply?.version)?reply.version:null;
-      if(mode==='line')renderSettings(reply);else renderReviews(reply);
+      if(mode==='line')renderSettings(reply);else renderReviews(reply,observedAt);
       loaded=true;
     }
     async function load({force=false,message=''}={}) {
       if(disposed||busy||(!force&&loaded))return;
-      const stamp=++epoch;
+      const stamp=++epoch,observedAt=Date.now();
       block(true);notify('正在載入技師資料…');
       try {
         const result=await request('platform.technician.get',mode==='review'?{includeReviewServices:true}:{});
-        if(active(stamp)){render(result);notify(message);}
+        if(active(stamp)){render(result,observedAt);notify(message);}
       }catch(error){
         if(active(stamp)){if(accessErrors.has(error?.code))clear({revoke:true});notify(localError(error));}
       }finally{if(active(stamp))block(false);}
