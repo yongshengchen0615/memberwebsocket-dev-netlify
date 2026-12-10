@@ -295,9 +295,9 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       values('Referral QA',60,100,'Referral QA',$1) returning id`,[owner])).id;
     const tech=(await one(`insert into ${s}.booking_technicians(name,is_active) values('QA tech',true) returning id`)).id;
     await one(`update ${s}.booking_settings set primary_technician_id=$1`,[tech]);
-    const create=async (key,time)=>(await one(`select (${s}.create_group_booking_request_v2(
+    const create=async (key,time,booker=b,offering=service)=>(await one(`select (${s}.create_group_booking_request_v2(
       $1,$2,(now() at time zone 'Asia/Taipei')::date+5,$4::time,$3,'')).id id`,
-      [key,b,JSON.stringify([{technicianId:tech,items:[{serviceId:service,quantity:1}]}]),time])).id;
+      [key,booker,JSON.stringify([{technicianId:tech,items:[{serviceId:offering,quantity:1}]}]),time])).id;
     const settle=async id=>(await one(`select ${s}.complete_booking_with_rewards_request($1,updated_at,$2,'') r
       from ${s}.bookings where id=$1`,[id,owner])).r;
     const confirm=async (id,patch='')=>{
@@ -320,9 +320,9 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
     await assert.rejects(settle(booking),/INVALID_BOOKING_TRANSITION|BOOKING_COMPLETION_ALREADY_SETTLED/);
     assert.equal(await sum(a),619);
     await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=99 where tier_key='silver'`);
-    const correction=async (key,minutes,apply=false,expected=null)=>(await one(`
+    const correction=async (key,minutes,apply=false,expected=null,target=booking)=>(await one(`
       select ${s}.correct_completed_booking_request($1,updated_at,$2,$3,'QA correction',$4,$5,$6) r
-      from ${s}.bookings where id=$1`,[booking,owner,key,JSON.stringify([{position:1,items:minutes?[{serviceId:service,quantity:1,minutes}]:[]}]),apply,expected])).r;
+      from ${s}.bookings where id=$1`,[target,owner,key,JSON.stringify([{position:1,items:minutes?[{serviceId:service,quantity:1,minutes}]:[]}]),apply,expected])).r;
     const down=await correction('QA-FRIEND-MINUS',30);
     assert.equal(down.friendBookingBonusMinutesDelta,-10);
     assert.equal(await sum(a),619,'preview makes no changes');
@@ -374,7 +374,52 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
       assert.match(String(results.find(r=>r.status==='rejected').reason),/BOOKING_CONFLICT|INVALID_BOOKING_TRANSITION|BOOKING_COMPLETION_ALREADY_SETTLED/);
       assert.equal(await sum(a),737,'both client attempts together post only one 59 minute credit');
       assert.equal((await one(`select count(*)::int n from ${s}.friend_booking_service_credits where booking_id=$1`,[sameBooking])).n,1);
+
+      // Keep the second booking's owner out of the first booking's recommenders.
+      await one(`update ${s}.member_friendships set status='removed' where requested_by=$1`,[later]);
+      await friendship(a,later);
+      await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=case tier_key
+        when 'silver' then 33 when 'gold' then 80 else friend_booking_bonus_percent end,
+        required_service_minutes=case tier_key when 'gold' then 738 else required_service_minutes end`);
+      const first=await create('BOOK-friend-qa-tier-race-first','10:00');
+      const second=await create('BOOK-friend-qa-tier-race-second','12:00',later);
+      await confirm(first);
+      await confirm(second);
+      const completeAt=(client,id)=>client.query(`select ${s}.complete_booking_with_rewards_request(
+        id,updated_at,$2,'') from ${s}.bookings where id=$1`,[id,owner]);
+      await clients[0].query('begin');
+      try{
+        await completeAt(clients[0],first);
+        await assert.rejects(completeAt(clients[1],second),/BOOKING_CONFLICT: FRIEND_BOOKING_BONUS_BUSY/);
+        assert.equal(await sum(a),737,'other sessions cannot see the uncommitted credit');
+        await clients[0].query('commit');
+      }finally{await clients[0].query('rollback');}
+      assert.equal((await one(`select ${s}.current_tier_key($1) k`,[a])).k,'gold');
+      await completeAt(clients[1],second);
+      for(const [book,rate,minutes] of [[first,33,19],[second,80,48]]) {
+        const credit=await one(`select bonus_percent,credited_minutes from ${s}.friend_booking_service_credits
+          where booking_id=$1 and recommender_id=$2`,[book,a]);
+        assert.deepEqual(credit,{bonus_percent:rate,credited_minutes:minutes});
+      }
+      assert.equal(await sum(a),804);
     }
+    const tier=(await one(`select ${s}.current_tier_key($1) k`,[a])).k;
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=33 where tier_key=$1`,[tier]);
+    const nonQualifying=(await one(`insert into ${s}.booking_services(title,duration_minutes,price_amount,service_type,
+      created_by,counts_toward_membership) values('No service minutes',60,100,'Referral QA',$1,false) returning id`,[owner])).id;
+    const zero=await create('BOOK-friend-qa-zero-original','10:00',b,nonQualifying);
+    await confirm(zero);
+    const beforeZero=await sum(a);
+    assert.equal((await settle(zero)).serviceMinutes,0);
+    assert.equal(await sum(a),beforeZero,'zero minutes creates attribution but no award');
+    const credit=await one(`select bonus_percent,credited_minutes from ${s}.friend_booking_service_credits
+      where booking_id=$1 and recommender_id=$2`,[zero,a]);
+    assert.deepEqual(credit,{bonus_percent:33,credited_minutes:0});
+    await one(`update ${s}.membership_tier_settings set friend_booking_bonus_percent=99 where tier_key=$1`,[tier]);
+    const addMinutes=await correction('QA-FRIEND-ZERO-CORRECTION',60,false,null,zero);
+    assert.equal(addMinutes.friendBookingBonusMinutesDelta,19);
+    await correction('QA-FRIEND-ZERO-CORRECTION',60,true,addMinutes,zero);
+    assert.equal(await sum(a),beforeZero+19,'zero-minute settlement retains its original rate');
     for(const role of ['anon','authenticated','service_role']){
       assert.equal((await one("select has_table_privilege($1,$2,'update') v",[role,s+'.friend_booking_service_credits'])).v,false);
     }

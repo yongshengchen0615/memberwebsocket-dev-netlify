@@ -18,7 +18,7 @@ test.beforeAll(async()=>{
   if(['/member/','/points/','/event/','/calendar/','/booking/'].includes(url.pathname)){
    const surface=url.pathname.slice(1,-1);let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
    const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabaseFunctionUrl:location.origin+'/functions/v1/api',supabasePublishableKey:'fixture',business:'shop-fixture'};
-    async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';return {status:'pending'};}
+    async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';if(action.endsWith('block'))p2Friends[0].status='blocked';if(action.endsWith('remove'))p2Friends=[];return {status:'pending'};}
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};${surface==='booking'?'window.BookingSystem={getSession:()=>({config,idToken:"fixture"})};window.fetch=async(u,o)=>({ok:true,json:async()=>({ok:true,data:await request(null,null,null,JSON.parse(o.body).action,JSON.parse(o.body))})});':''}
     window.addEventListener('DOMContentLoaded',()=>setTimeout(async()=>{if('${surface}'==='booking')await BusinessContext.configure(config);document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
     const grid=document.getElementById('calendarGrid');if(grid)grid.innerHTML='<button type="button">預約日期</button>';
@@ -81,6 +81,21 @@ test('old friend link is inert; explicit member dialog loads and accepts incomin
  await page.keyboard.press('Escape');
  await expect(page.locator('#memberFriendsModal')).toBeHidden();
  await expect(page.locator('#openMemberFriends')).toBeFocused();
+});
+
+test('self-blocked friendship can be unblocked without adding it back',async({page})=>{
+ await openMember(page);
+ await page.locator('#openMemberFriends').click();
+ await page.getByRole('button',{name:'封鎖',exact:true}).click();
+ await expect(page.locator('#memberFriendList')).toContainText('已封鎖');
+ await expect(page.locator('#memberFriendList button')).toHaveCount(1);
+ await page.getByRole('button',{name:'解除封鎖',exact:true}).click();
+ await expect(page.locator('#memberFriendList li')).toHaveCount(0);
+ const mutations=await page.evaluate(()=>p2Calls.filter(c=>!c.action.endsWith('.list')));
+ expect(mutations).toEqual([
+   {action:'member.friend.block',payload:{memberCode:'BBBB'}},
+   {action:'member.friend.remove',payload:{memberCode:'BBBB'}},
+ ]);
 });
 
 test('reward link pre-fills and waits for explicit confirmation',async({page})=>{

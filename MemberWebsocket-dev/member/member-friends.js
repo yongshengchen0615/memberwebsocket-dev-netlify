@@ -75,20 +75,21 @@
         : row.incoming===true ? '收到好友邀請' : '等待對方接受';
       name.textContent = [row.displayName || '會員',code,state].join(' · ');
       item.append(name);
-      if (row.status !== 'blocked') {
-        const buttons = document.createElement('div');
-        buttons.className = 'member-friend-actions';
-        const ops = row.status==='pending' && row.incoming===true ? ['accept','remove','block'] : ['remove','block'];
-        for (const operation of ops) {
-          const button = document.createElement('button');
-          button.type = 'button'; button.className = 'member-referral-trigger';
-          button.dataset.operation = operation; button.dataset.memberCode = code;
-          button.textContent = row.status==='pending' && operation==='remove'
+      const buttons = document.createElement('div');
+      buttons.className = 'member-friend-actions';
+      // Blocked relationships are returned only to the member who blocked.
+      const ops = row.status==='blocked' ? ['remove']
+        : row.status==='pending' && row.incoming===true ? ['accept','remove','block'] : ['remove','block'];
+      for (const operation of ops) {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'member-referral-trigger';
+        button.dataset.operation = operation; button.dataset.memberCode = code;
+        button.textContent = operation==='remove' && row.status==='blocked' ? '解除封鎖'
+          : row.status==='pending' && operation==='remove'
             ? row.incoming===true ? '拒絕' : '取消邀請' : labels[operation];
-          buttons.append(button);
-        }
-        item.append(buttons);
+        buttons.append(button);
       }
+      item.append(buttons);
       items.push(item);
     }
     list.replaceChildren(...items);

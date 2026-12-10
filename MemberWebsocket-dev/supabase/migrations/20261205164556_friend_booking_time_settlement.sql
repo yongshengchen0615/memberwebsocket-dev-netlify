@@ -3,11 +3,11 @@
 -- rate so a later tier change cannot change the accounting for this booking.
 CREATE FUNCTION platform_private.post_friend_booking_time_credit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $credit$
-DECLARE r record; s text:=TG_TABLE_SCHEMA; marker text; delta bigint:=0;
+DECLARE r record; s text:=TG_TABLE_SCHEMA; marker text; rate integer; minutes integer; delta bigint:=0;
 BEGIN
  IF TG_OP<>'INSERT' OR s !~ '^business_[a-f0-9]{32}$' THEN RAISE EXCEPTION 'FRIEND_SCHEMA_INVALID'; END IF;
  IF TG_TABLE_NAME='booking_completion_settlements' THEN
-   IF NEW.service_minutes<=0 OR NOT EXISTS(SELECT 1 FROM platform_private.tenants t
+   IF NOT EXISTS(SELECT 1 FROM platform_private.tenants t
      WHERE t.runtime_schema=s AND t.status='active'
        AND (t.expires_at IS NULL OR t.expires_at>statement_timestamp())
        AND t.features->'membership'='true'::jsonb AND t.features->'booking'='true'::jsonb
@@ -16,13 +16,11 @@ BEGIN
    EXECUTE format('SELECT 1 FROM %I.membership_tier_settings WHERE friend_booking_bonus_percent>0 LIMIT 1',s) INTO marker;
    IF marker IS NULL THEN RETURN NULL; END IF;
    FOR r IN EXECUTE format($query$
-     SELECT a.id AS friend_id,t.friend_booking_bonus_percent AS rate,
-       (floor($3::numeric*t.friend_booking_bonus_percent/100))::integer AS minutes
+     SELECT a.id AS friend_id
      FROM %1$I.bookings o
      JOIN %1$I.members b ON b.id=o.member_id
      JOIN %1$I.member_friendships f ON b.id IN (f.member_a,f.member_b)
      JOIN %1$I.members a ON a.id=f.requested_by
-     JOIN %1$I.membership_tier_settings t ON t.tier_key=%1$I.current_tier_key(a.id)
      WHERE o.id=$1 AND o.member_id=$2 AND o.status IN ('confirmed','completed')
        AND o.request_id ~ '^BOOK-[A-Za-z0-9-]{8,95}$'
        AND o.service_recipient_member_id IS NULL
@@ -30,21 +28,31 @@ BEGIN
        AND a.is_test_account=b.is_test_account
        AND b.status='active' AND b.membership_status='active'
        AND a.status='active' AND a.membership_status='active'
-       AND t.friend_booking_bonus_percent>0
        AND %1$I.has_current_membership_terms_consent(a.id)
        AND %1$I.has_current_membership_terms_consent(b.id)
      ORDER BY a.id
-   $query$,s) USING NEW.booking_id,NEW.member_id,NEW.service_minutes
+     FOR NO KEY UPDATE OF a NOWAIT
+   $query$,s) USING NEW.booking_id,NEW.member_id
    LOOP
+     -- Existing settlement locks its booking member first. Never wait for a
+     -- recommender here (that member may be settling a reciprocal booking).
+     -- Resolve the tier in a separate query after acquiring the member lock.
+     EXECUTE format($tier$
+       SELECT friend_booking_bonus_percent FROM %1$I.membership_tier_settings
+        WHERE tier_key=%1$I.current_tier_key($1)
+     $tier$,s) INTO rate USING r.friend_id;
+     IF coalesce(rate,0)<=0 THEN CONTINUE; END IF;
+     minutes:=floor(greatest(NEW.service_minutes,0)::numeric*rate/100)::integer;
+     -- Preserve positive-rate attribution even when initially no minutes post.
      EXECUTE format($record$
        INSERT INTO %I.friend_booking_service_credits(booking_id,recommender_id,bonus_percent,credited_minutes)
         VALUES($1,$2,$3,$4) ON CONFLICT(booking_id,recommender_id) DO NOTHING RETURNING recommender_id::text
-     $record$,s) INTO marker USING NEW.booking_id,r.friend_id,r.rate,r.minutes;
-     IF marker IS NULL OR r.minutes=0 THEN CONTINUE; END IF;
+     $record$,s) INTO marker USING NEW.booking_id,r.friend_id,rate,minutes;
+     IF marker IS NULL OR minutes=0 THEN CONTINUE; END IF;
      EXECUTE format($post$
        INSERT INTO %1$I.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id)
        VALUES(%1$I.new_public_id('SE'),$1,$2,'好友完成預約服務時數加成',$3,$4)
-     $post$,s) USING r.friend_id,r.minutes,NEW.completed_by,
+     $post$,s) USING r.friend_id,minutes,NEW.completed_by,
        'friend-service:'||NEW.booking_id::text||':'||r.friend_id::text;
    END LOOP;
  ELSIF TG_TABLE_NAME='booking_completion_adjustments' THEN
@@ -56,6 +64,8 @@ BEGIN
    $query$,s) USING NEW.booking_id,(NEW.after_settlement->>'serviceMinutes')::integer
    LOOP
      IF r.next_minutes=r.credited_minutes THEN CONTINUE; END IF;
+     -- Corrections also change the recommender’s tier input.
+     EXECUTE format('SELECT 1 FROM %I.members WHERE id=$1 FOR NO KEY UPDATE NOWAIT',s) USING r.recommender_id;
      delta:=delta+r.next_minutes-r.credited_minutes;
      EXECUTE format($post$
        INSERT INTO %1$I.service_time_entries(entry_id,member_id,minutes,note,created_by,request_id,entry_kind)
@@ -72,6 +82,8 @@ BEGIN
    RAISE EXCEPTION 'FRIEND_CREDIT_TABLE_INVALID';
  END IF;
  RETURN NULL;
+EXCEPTION WHEN lock_not_available THEN
+ RAISE EXCEPTION 'BOOKING_CONFLICT: FRIEND_BOOKING_BONUS_BUSY';
 END $credit$;
 REVOKE ALL ON FUNCTION platform_private.post_friend_booking_time_credit() FROM PUBLIC,anon,authenticated,service_role;
 
