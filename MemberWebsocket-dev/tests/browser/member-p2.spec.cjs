@@ -17,7 +17,7 @@ test.beforeAll(async()=>{
   }
   if(['/member/','/points/','/event/','/calendar/','/booking/'].includes(url.pathname)){
    const surface=url.pathname.slice(1,-1);let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
-   const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabaseFunctionUrl:location.origin+'/functions/v1/api',supabasePublishableKey:'fixture'};
+   const fixture=`window.p2Calls=[];window.p2Friends=[{memberCode:'BBBB',displayName:'王○',status:'pending',incoming:true}];const config={supabaseUrl:location.origin,supabaseFunctionUrl:location.origin+'/functions/v1/api',supabasePublishableKey:'fixture',business:'shop-fixture'};
     async function request(c,t,k,action,payload={}){p2Calls.push({action,payload});if(action==='member.received-bookings.list')return {bookings:[{bookingDate:'2026-12-01',startTime:'09:30',statusLabel:'已完成'}]};if(action.endsWith('list'))return {friends:p2Friends};if(action.endsWith('lookup'))return {memberCode:'CCCC',displayName:'陳○'};if(action.endsWith('accept'))p2Friends[0].status='accepted';return {status:'pending'};}
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};${surface==='booking'?'window.BookingSystem={getSession:()=>({config,idToken:"fixture"})};window.fetch=async(u,o)=>({ok:true,json:async()=>({ok:true,data:await request(null,null,null,JSON.parse(o.body).action,JSON.parse(o.body))})});':''}
     window.addEventListener('DOMContentLoaded',()=>setTimeout(async()=>{if('${surface}'==='booking')await BusinessContext.configure(config);document.getElementById('loadingView')?.classList.add('hidden');document.getElementById('${surface+'View'}').classList.remove('hidden');document.getElementById('bookingNotice')?.classList.remove('hidden');
@@ -25,7 +25,7 @@ test.beforeAll(async()=>{
     const events=document.getElementById('eventList');if(events)events.innerHTML='<article class="event-ticket"><h3>QA 活動票券</h3><button type="button">查看並使用</button></article>';
     const profile={lineUserId:new URL(location.href).searchParams.get('account')||'QA-A',profileComplete:true,membershipRequired:false,memberCode:'AAAA',inviteCode:'AAAA000000'};
     window.dispatchEvent(new CustomEvent('${surface==='member'?'member-profile-ready':surface==='booking'?'booking:member-loaded':'p2-unused'}',{detail:{profile}}));window.dispatchEvent(new CustomEvent('user-tour:ready',{detail:{surface:'${surface}',profile}}));},0));`;
-   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
+   fixtures.set(surface,fixture);html=html.replace('</body>',`${surface==='booking'?'<script src="/business-context.js"></script>':''}<script src="/p2-fixture.js?surface=${surface}"></script>${surface==='booking'?'<script src="/booking/booking-accessible.js"></script>':''}<script src="/user-tour.js"></script>${surface==='event'?'':''+(surface==='member'?'<script src="/member/member-growth.js"></script><script src="/member/member-friends.js"></script>':'')+'<script src="/qr-scan-dialog.js"></script><script src="/dialog-accessibility.js"></script>'}</body>`);
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(url.pathname==='/p2-fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(fixtures.get(url.searchParams.get('surface')));return;}
@@ -60,14 +60,27 @@ async function openMember(page,fragment=''){
  await expect(page.locator('#openMemberReferral')).toBeVisible();
 }
 
-test('old friend link is inert and friendship controls are absent',async({page})=>{
+test('old friend link is inert; explicit member dialog loads and accepts incoming consent',async({page})=>{
  await openMember(page,'#friend=BBBB000000');
- await expect(page.locator('#openMemberFriends,#memberFriendsModal,#friendAddForm,#friendLookupCode,#confirmFriendRequest')).toHaveCount(0);
+ await expect(page.locator('#openMemberFriends')).toBeVisible();
+ await expect(page.locator('#memberFriendsModal')).toBeHidden();
  await expect(page.locator('#memberReferralModal')).toBeHidden();
  expect(await page.evaluate(()=>p2Calls)).toHaveLength(0);
  await page.locator('#openMemberReferral').click();
  await expect(page.locator('#memberReferralForm')).toBeVisible();
  await expect(page.locator('#memberReferralInviteCode')).toHaveValue('');
+ await page.keyboard.press('Escape');
+ await page.locator('#openMemberFriends').click();
+ await expect(page.locator('#memberFriendsModal')).toBeVisible();
+ await expect(page.locator('#friendLookupCode')).toHaveValue('');
+ await page.locator('[data-operation=accept]').click();
+ await expect(page.locator('#memberFriendList')).toContainText('已加好友');
+ await expect(page.locator('[data-operation=accept]')).toHaveCount(0);
+ const calls=await page.evaluate(()=>p2Calls.map(c=>c.action));
+ expect(calls).toEqual(['member.friend.list','member.friend.accept','member.friend.list']);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#memberFriendsModal')).toBeHidden();
+ await expect(page.locator('#openMemberFriends')).toBeFocused();
 });
 
 test('reward link pre-fills and waits for explicit confirmation',async({page})=>{
@@ -105,7 +118,7 @@ for(const [width,theme] of [[320,'light'],[390,'dark']])test('reward dialog fits
  await page.keyboard.press('Escape');await expect(page.locator('#memberReferralModal')).toBeHidden();await expect(page.locator('#openMemberReferral')).toBeFocused();
 });
 
-test('selected-scope member QA verifies retired friend controls and manual referral input without any write',async({page})=>{
+test('selected-scope member QA verifies separate friend controls and manual referral without writes',async({page})=>{
  await openMember(page);await page.evaluate(()=>history.replaceState(null,'','/MemberWebsocket-dev/member/'));
  await page.evaluate(fs.readFileSync(path.join(root,'user-test-control.js'),'utf8').replace('  window.MemberUserTestControl =','  window.qaNodes={memberQrControlsCase,memberFriendControlsCase};\n  window.MemberUserTestControl ='));
  for (const node of ['memberQrControlsCase','memberFriendControlsCase']) {
@@ -119,8 +132,8 @@ for(const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light']])test('mem
  await page.setViewportSize({width,height:844});await page.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme=theme),theme);
  await openMember(page);
  const group=page.locator('#memberPassActions'), buttons=group.locator('button.member-referral-trigger');
- await expect(buttons).toHaveCount(2);
- expect(await buttons.evaluateAll(nodes=>nodes.map(node=>node.id))).toEqual(['copyMemberIdentityCode','openMemberReferral']);
+ await expect(buttons).toHaveCount(3);
+ expect(await buttons.evaluateAll(nodes=>nodes.map(node=>node.id))).toEqual(['copyMemberIdentityCode','openMemberFriends','openMemberReferral']);
  expect(await group.evaluate(node=>{
    const area=node.closest('#memberPass').getBoundingClientRect();
    return Array.from(node.querySelectorAll('button')).every(button=>{

@@ -9,14 +9,14 @@ test.beforeAll(async()=>{
   const u=new URL(req.url,'http://localhost'),surface=u.pathname.split('/')[1];
   if(surfaces.includes(surface)&&u.pathname===`/${surface}/`){
    let html=fs.readFileSync(path.join(root,surface,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
-   const scripts=['ui-components.js','dialog-accessibility.js',...(surface==='member'?['qr-scan-dialog.js','member/member-growth.js']:surface==='booking'?['event-ticket-ui.js','booking/booking-benefits.js','booking/booking-accessible.js']:surface==='points'?['points/pointcard-ticket-overview.js']:[])];
+   const scripts=['ui-components.js','dialog-accessibility.js',...(surface==='member'?['qr-scan-dialog.js','member/member-growth.js','member/member-friends.js']:surface==='booking'?['event-ticket-ui.js','booking/booking-benefits.js','booking/booking-accessible.js']:surface==='points'?['points/pointcard-ticket-overview.js']:[])];
    html=html.replace('</body>',`<script src="/layout-fixture.js?surface=${surface}"></script>`+scripts.map(s=>`<script src="/${s}"></script>`).join('')+'</body>');
    res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;
   }
   if(u.pathname==='/layout-fixture.js'){
    const v=u.searchParams.get('surface');res.writeHead(200,{'Content-Type':'text/javascript'});res.end(`
     const profile={lineUserId:'QA-layout',memberCode:'MEMBER-00001',inviteCode:'AAAA000000',profileComplete:true};
-    const config={supabaseUrl:location.origin,supabasePublishableKey:'fixture'};window.layoutCalls=[];
+    const config={supabaseUrl:location.origin,supabasePublishableKey:'fixture',business:'shop-fixture'};window.layoutCalls=[];
     const request=async(_c,_t,_k,action,payload)=>{layoutCalls.push({action,payload});return action.endsWith('list')?{friends:[{memberCode:'FRIEND-00002',displayName:'陳○',status:'accepted'}]}:action.endsWith('lookup')?{memberCode:'FRIEND-00002',displayName:'陳○'}:{status:'pending'};};
     window.MemberSystem={getSession:()=>({config,idToken:'fixture'}),request};window.fetch=async(_u,o)=>({ok:true,json:async()=>({ok:true,data:o?await request(null,null,null,JSON.parse(o.body).action||'settings',{}):{}})});
     if('${v}'==='booking')window.BookingSystem={getSession:()=>({config,idToken:'fixture'}),bookingBenefits:async()=>({items:[${JSON.stringify(item)}]})};window.BookingReceipts={refresh:async()=>{},openAccessible(){}};
@@ -54,7 +54,13 @@ for(const width of [320,390,1280])for(const theme of ['light','dark'])test(`shar
   await expect(page.locator('[data-member-monthly-tier-widget]')).toBeVisible();
   await expect(page.locator('[data-member-monthly-tier-widget] summary')).toContainText('本月階級優惠');
   if(surface==='member'){
-   await expect(page.locator('#openMemberFriends, #memberFriendsModal, #friendAddForm')).toHaveCount(0);
+   await expect(page.locator('#openMemberFriends')).toBeVisible();
+   await expect(page.locator('#memberFriendsModal')).toBeHidden();
+   await page.locator('#openMemberFriends').click();
+   await expect(page.locator('#memberFriendsModal')).toBeVisible();
+   await fits(page.locator('#memberFriendsModal'));
+   await page.keyboard.press('Escape');
+   await expect(page.locator('#memberFriendsModal')).toBeHidden();
    await page.locator('#openMemberReferral').click();await expect(page.locator('#memberReferralModal')).toBeVisible();await expect(page.locator('#memberReferralOwnCode')).toHaveCount(0);await expect(page.locator('#memberReferralForm')).toBeVisible();
    await expect(page.locator('#memberReferralShare')).toHaveCount(0);await expect(page.locator('#scanMemberReferralQr')).toHaveCount(0);await expect(page.locator('#memberReferralInviteCode')).toBeVisible();await capture(page.locator('#memberReferralModal .member-referral-dialog'),info,`referral-${width}-${theme}`);await page.keyboard.press('Escape');expect(await page.locator('.app-shell').evaluate(e=>e.inert)).toBe(false);
   }

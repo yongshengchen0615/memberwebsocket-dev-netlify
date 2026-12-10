@@ -580,6 +580,7 @@ function tierSettingsClient(rows: any[]): any[] {
     maxOnlineBookingDays: Number(row.max_online_booking_days || 0),
     minOnlineBookingDays: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activityBonusPercent: Number(row.activity_bonus_percent || 0),
+    friendBookingBonusPercent: Number(row.friend_booking_bonus_percent || 0),
     activityBonusPoints: Number(row.activity_bonus_points || 0),
     showMonthlyPrivileges: row.show_monthly_privileges !== false,
     updatedAt: row.updated_at,
@@ -1389,7 +1390,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
   // Reconcile a late tier upgrade before loading claims; the RPC is member-scoped and idempotent.
   const issued = await supabase.rpc("issue_member_tier_event_tickets", { p_member_id: member.id });
   if (issued.error) throw mapDatabaseError(issued.error);
-  const [profile,{ data: eventRows, error },allHistoryRes,pendingSelectionsRes,bookingOptions,bookingSelections,snapshotReceipts,transferHistoryRes,receivedGiftRes] = await Promise.all([
+  const [profile,{ data: eventRows, error },allHistoryRes,pendingSelectionsRes,bookingOptions,bookingSelections,snapshotReceipts,transferHistoryRes,receivedGiftRes,friendCouponSourcesRes] = await Promise.all([
     profileFor(supabase,member),
     supabase.from("event_tickets").select("*").eq("status","active").is("deleted_at",null).order("created_at",{ ascending:false }),
     supabase.from("event_ticket_claims").select("*,event_tickets(*)").eq("member_id",member.id).eq("status","used").order("used_at",{ ascending:false }),
@@ -1407,10 +1408,22 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     supabase.from("event_ticket_transfers")
       .select("claim_id,created_at,sender:members!event_ticket_transfers_sender_member_id_fkey(display_name)")
       .eq("receiver_member_id",member.id),
+    // One parallel tenant-only lookup; a missing label cannot block ticket use.
+    typeof businessContext === "function" && businessContext()
+      ? supabase.rpc("member_friend_referral_coupon_sources",{p_member_id:member.id})
+      : Promise.resolve({data:null,error:null}),
   ]);
   if (snapshotReceipts.error) throw mapDatabaseError(snapshotReceipts.error);
   if (transferHistoryRes.error) throw mapDatabaseError(transferHistoryRes.error);
   if (receivedGiftRes.error) throw mapDatabaseError(receivedGiftRes.error);
+  const friendCouponSources = friendCouponSourcesRes.error ? {} : friendCouponSourcesRes.data || {};
+  if (friendCouponSourcesRes.error) console.warn(JSON.stringify({event:"friend_coupon_source_unavailable"}));
+  const friendCouponProvenance = (row: any): Json => {
+    if (row?.ticket_type !== "referral" || row?.member_id !== member.id
+      || !Object.hasOwn(friendCouponSources,String(row?.claim_id || ""))) return {};
+    const label = String(friendCouponSources[String(row.claim_id)] || "").trim();
+    return label ? {friendCouponSource:label} : {};
+  };
   // This private lookup only returns gifts received by the signed-in member.
   // Do not expose sender phone, LINE identifiers or other profile fields.
   const receivedGiftsByClaim = new Map((receivedGiftRes.data || []).map((row:any) => [
@@ -1511,6 +1524,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     return [{
       ticket,
       claim,
+      ...friendCouponProvenance(claimRow),
       availability,
       tierEligible,
       locked:receivedAsGift ? false : visibility.locked, lockReason:receivedAsGift ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
@@ -1553,6 +1567,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     };
     const gift = receivedGiftsByClaim.get(String(row.claim_id));
     return { ticket, claim: claimClient(row,eventRow.event_ticket_id || row.claim_id),
+      ...friendCouponProvenance(row),
       receivedAsGift:Boolean(gift),giftFromDisplayName:gift?.senderName || "",
       giftTransferredAt:gift?.transferredAt || "",
       availability:"used", tierEligible:true, canClaim:false, canUse:false, soldOut:false, history:true };

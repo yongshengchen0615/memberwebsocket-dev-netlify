@@ -1515,12 +1515,15 @@ test('MEMBER_SERVICE_GRANT_CATALOG_FAILURE — empty/error catalog blocks submit
 });
 
 test('BOOKING_COMPLETED_CORRECTION — preview, reason, confirmation and persisted item readback',async({page:p},info)=>{
- seedBooking(info.fixture,'completed');await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="completed"]').click();
+ seedBooking(info.fixture,'completed');info.fixture.bookings[0].qaFriendRate=20;
+ let confirmText='';p.removeAllListeners('dialog');p.on('dialog',d=>{confirmText=d.message();return d.accept();});
+ await booking(p,'bookingAdminQueueSubtab');await p.locator('[data-booking-filter="completed"]').click();
  await (await expandGeneralBooking(p)).getByRole('button',{name:'更正已完成訂單'}).click();
  await p.locator('[data-correction-service="service-1"]').check();await p.locator('[data-correction-minutes]').first().fill('90');await p.locator('[data-correction-reason]').fill('QA actual service minutes');
  await p.locator('#bookingAdminCrudModal button[type="submit"]').click();await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
  expect(calls(info.fixture,'admin.booking.completed.preview')).toHaveLength(1);expect(calls(info.fixture,'admin.booking.completed.correct')).toHaveLength(1);
  expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.reason).toBe('QA actual service minutes');expect(calls(info.fixture,'admin.booking.completed.correct')[0].payload.expectedPreview.serviceMinutesDelta).toBe(60);
+ expect(confirmText).toContain('好友預約服務時數加成：+12 分鐘');
  expect(info.fixture.bookings[0].items[0].unitDurationMinutes).toBe(90);expect(info.fixture.bookings[0].status).toBe('completed');
  if(typeof p.screenshot==='function')await info.attach('completed-correction',{body:await p.screenshot({fullPage:true}),contentType:'image/png'});
 });

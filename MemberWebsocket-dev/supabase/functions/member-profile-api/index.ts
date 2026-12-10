@@ -117,6 +117,7 @@ function tierPresentations(settings: any[]): Json[] {
     max_online_booking_days: Number(row.max_online_booking_days || 0),
     min_online_booking_days: row.min_online_booking_days == null ? null : Number(row.min_online_booking_days),
     activity_bonus_percent: Number(row.activity_bonus_percent || 0),
+    friend_booking_bonus_percent: Number(row.friend_booking_bonus_percent || 0),
     activity_bonus_points: Number(row.activity_bonus_points || 0),
   }));
 }

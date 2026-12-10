@@ -13,9 +13,9 @@ const tiers = [
   ['gold', 'Gold', '金級會員'],
   ['platinum', 'Platinum', '白金會員'],
 ];
-const perks = ['pointTicketsPerUse', 'eventTicketsPerDay', 'maxOnlineBookingDays', 'minOnlineBookingDays', 'activityBonusPercent', 'activityBonusPoints', 'showMonthlyPrivileges'];
+const perks = ['pointTicketsPerUse', 'eventTicketsPerDay', 'maxOnlineBookingDays', 'minOnlineBookingDays', 'activityBonusPercent', 'activityBonusPoints', 'friendBookingBonusPercent', 'showMonthlyPrivileges'];
 
-test('AC-001: each membership level contains its threshold, card style, and seven privilege controls in ONE card', () => {
+test('AC-001: each membership level contains its threshold, card style, and eight privilege controls in ONE card', () => {
   const cards = [...html.matchAll(/<fieldset class="tier-combined-card" data-tier-group="([^"]+)"[^>]*>([\s\S]*?)<\/fieldset>/g)];
   assert.equal(cards.length, 4, 'expected one complete settings card per tier');
   assert.deepEqual(cards.map(match => match[1]), tiers.map(tier => tier[0]));

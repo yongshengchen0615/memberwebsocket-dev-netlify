@@ -24,7 +24,8 @@ test('quick actions are grouped inside the card without losing their handlers', 
   assert.match(growth, /getElementById\('memberPassActions'\) \|\| pass/);
   assert.match(growth, /actions\.append\(trigger\)/);
   assert.match(growth, /actions\.prepend\(copy\)/);
-  assert.doesNotMatch(html, /friends\.js|openMemberFriends/);
+  assert.match(html, /member-friends\.js/);
+  assert.match(read('member/member-friends.js'), /actions\.append\(trigger\)/);
   assert.match(html, /<p class="pass-actions-heading">快捷操作<\/p>/);
   assert.match(growth, /copy\.addEventListener\('click'/);
 });

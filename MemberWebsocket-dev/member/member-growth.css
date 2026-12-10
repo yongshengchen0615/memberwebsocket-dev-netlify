@@ -189,3 +189,26 @@
     margin: 0 14px 14px;
   }
 }
+
+.member-friends-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(34rem, calc(100% - 1.75rem));
+  max-height: 88dvh;
+  overflow: auto;
+}
+.member-friends-dialog:not([open]) { display: none; }
+.member-friends-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.member-friends-dialog label { display: block; margin-block: .5rem; }
+.member-friends-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .5rem;
+  font: inherit;
+}
+.member-friend-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .6rem; }
+.member-friend-actions button { min-height: 2.75rem; }
+.member-friend-actions button[hidden] { display: none; }
+.member-friends-dialog ul { padding-inline-start: 1.25rem; }
+.member-friends-dialog li { margin-block: .65rem; overflow-wrap: anywhere; }

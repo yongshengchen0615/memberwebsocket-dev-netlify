@@ -4,28 +4,90 @@ const fs=require('node:fs'),path=require('node:path');
 const {JSDOM}=require('jsdom');
 const root=path.resolve(__dirname,'../..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
-function member(fragment='') {
+function member(fragment='', handlers={}) {
   const dom=new JSDOM(read('member/index.html'),{url:'https://member.test/member/'+fragment,runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,calls=[];
-  w.MemberSystem={getSession:()=>({config:{business:'shop-a'},idToken:'isolated'}),formatDate:s=>s,
-    request:async(_c,_t,_token,action,payload)=>{calls.push({action,payload});return {rewardExpiresOn:'2099-01-01'};}};
+  let session={config:{business:'shop-a'},idToken:'isolated'};
+  w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+  w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new w.Event('close'));};
+  w.MemberSystem={getSession:()=>session,formatDate:s=>s,
+    request:async(_c,_t,_token,action,payload)=>{calls.push({action,payload});return handlers[action] ? handlers[action](payload) : {rewardExpiresOn:'2099-01-01'};}};
   w.eval(read('member/member-growth.js'));
+  if(fs.existsSync(path.join(root,'member/member-friends.js')))w.eval(read('member/member-friends.js'));
   const emit=(extra={})=>w.dispatchEvent(new w.CustomEvent('member-profile-ready',{detail:{profile:{lineUserId:'QA',profileComplete:true,memberCode:'MEMBER-001',...extra}}}));
-  return {w,calls,emit,d:w.document,close:()=>w.close()};
+  return {w,calls,emit,d:w.document,setSession(value){session=value;},close:()=>w.close()};
 }
-test('member surface drops add-friend controls and ignores obsolete links without making a request',()=>{
-  for(const hash of ['#friend=MEMBER-002','#friends']){
-    const {d,emit,calls,close}=member(hash);
-    try {
-      emit();
-      assert.ok(d.getElementById('openMemberReferral'));
-      assert.equal(d.getElementById('memberReferralModal').classList.contains('hidden'),true);
-      for(const id of ['openMemberFriends','memberFriendsModal','friendAddForm','friendLookupCode','confirmFriendRequest']) assert.equal(d.getElementById(id),null);
-      assert.deepEqual(calls,[]);
-    } finally{close();}
-  }
-  for(const page of ['member/index.html','booking/index.html']) assert.doesNotMatch(read(page),/friends\.js/);
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('AC-001: friend UI opens on demand and never auto-applies obsolete links',async()=>{
+  const {d,w,emit,calls,close}=member('#friend=MEMBER-002',{
+    'member.friend.list':()=>({friends:[]}),
+    'member.friend.lookup':()=>({memberCode:'MEMBER-002',displayName:'陳○'}),
+    'member.friend.request':()=>({status:'pending'}),
+  });
+  try{
+    emit({profileComplete:false});
+    const open=d.getElementById('openMemberFriends');
+    assert.equal(open.hidden,true);
+    emit();
+    assert.equal(open.hidden,false);
+    assert.equal(d.getElementById('memberFriendsModal').open,false);
+    assert.equal(d.getElementById('friendLookupCode').value,'');
+    assert.deepEqual(calls,[]);
+    open.click();
+    await tick();
+    assert.equal(d.getElementById('memberFriendsModal').open,true);
+    assert.deepEqual(calls.map(x=>x.action),['member.friend.list']);
+    const input=d.getElementById('friendLookupCode'), form=d.getElementById('friendAddForm');
+    const enter=value=>{
+      input.value=value;input.dispatchEvent(new w.Event('input',{bubbles:true}));
+      form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    };
+    enter('MEMBER-001'); await tick();
+    assert.equal(calls.length,1,'own code cannot be submitted');
+    enter('member-002'); await tick();
+    assert.equal(calls.at(-1).action,'member.friend.lookup');
+    assert.equal(calls.some(x=>x.action==='member.friend.request'),false);
+    assert.match(d.getElementById('friendStatus').textContent,/陳○/);
+    d.getElementById('confirmFriendRequest').click();
+    d.getElementById('confirmFriendRequest').click();
+    await tick();
+    assert.equal(calls.filter(x=>x.action==='member.friend.request').length,1);
+    assert.equal(calls.find(x=>x.action==='member.friend.request').payload.memberCode,'MEMBER-002');
+    assert.match(d.getElementById('friendStatus').textContent,/等待對方接受/);
+    assert.equal(d.getElementById('memberReferralModal').classList.contains('hidden'),true);
+  }finally{close();}
+  assert.doesNotMatch(read('booking/index.html'),/friends\.js|openMemberFriends/);
 });
+
+test('AC-001: only incoming consent can be accepted, and reopening never retains another shop data',async()=>{
+  let resolve; const delayed=new Promise(done=>{resolve=done;});
+  let count=0;
+  const f=member('',{
+    'member.friend.list':()=>++count===1?{friends:[
+      {memberCode:'MEMBER-OLD01',displayName:'舊○',incoming:true,status:'pending'},
+      {memberCode:'MEMBER-OLD02',displayName:'待○',incoming:false,status:'pending'},
+    ]}:count===2?delayed:{friends:[]},
+    'member.friend.accept':()=>({status:'accepted'}),
+  });
+  try{
+    const {d,emit,calls,setSession}=f;
+    emit();d.getElementById('openMemberFriends').click();await tick();
+    const list=d.getElementById('memberFriendList');
+    assert.equal(list.querySelectorAll('[data-operation="accept"]').length,1);
+    list.querySelector('[data-operation="accept"]').click();
+    await tick();
+    assert.equal(calls.find(x=>x.action==='member.friend.accept')?.payload.memberCode,'MEMBER-OLD01');
+    setSession({config:{business:'shop-b'},idToken:'other'});emit({lineUserId:'QA-B'});
+    assert.equal(d.getElementById('memberFriendsModal').open,false);
+    d.getElementById('openMemberFriends').click();await tick();
+    resolve({friends:[{memberCode:'MEMBER-OLD03',displayName:'不應顯示',incoming:true,status:'accepted'}]});
+    await tick();
+    assert.doesNotMatch(list.textContent,/舊|不應顯示|MEMBER-OLD/);
+    assert.equal(list.querySelectorAll('li').length,0);
+  }finally{f.close();}
+});
+
 test('reward and legacy invite links prefill only after a complete member, without binding until submit',async()=>{
   for(const [url,prefill,expected] of [
     ['#reward=MEMBER-002','MEMBER-002',{memberCode:'MEMBER-002'}],
@@ -55,11 +117,12 @@ test('reward and legacy invite links prefill only after a complete member, witho
     }finally{close();}
   }
 });
-test('growth API allows invite actions, not friend writes; existing gift recipients can still be read',()=>{
+test('growth API limits friend writes to the merchant member entry; gifts only read',()=>{
   const api=read('supabase/functions/member-growth-api/index.ts');
-  assert.match(api,/member: new Set\(\["member.invitation.create","member.invitation.summary","member.invitation.retry","member.referral.bind","member.line.official-account","member.received-bookings.list"\]\)/);
-  assert.doesNotMatch(api,/member\.friend\.(lookup|request|accept|remove|block)/);
-  assert.match(api,/else if \(action === "member.friend.list"\)[\s\S]*?p_operation:"list",p_code:""/);
+  assert.match(api,/member: new Set\([\s\S]*?\.\.\.MEMBER_FRIEND_ACTIONS/);
+  assert.match(api,/MEMBER_FRIEND_ACTIONS[\s\S]*?["']accept["']/);
+  assert.match(api,/clientType === "member" && action.startsWith\("member.friend."\) && !businessContext\(\)/);
+  assert.match(api,/booking:\s*new Set\(\)/);
   assert.match(api,/event: new Set\(\["event.today-usable","member.friend.list"\]\)/);
   assert.match(api,/points: new Set\(\[[^\]]*?"member.friend.list"\]\)/);
 });

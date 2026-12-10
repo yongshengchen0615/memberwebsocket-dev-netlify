@@ -2207,8 +2207,11 @@
       try {
         const {adjustment}=await operationsRequest('admin.booking.completed.preview',payload);
         const preview=`服務對象的會員服務時間：${adjustment.before.serviceMinutes} → ${adjustment.after.serviceMinutes} 分鐘（差額 ${adjustment.serviceMinutesDelta>=0?'+':''}${adjustment.serviceMinutesDelta}）\n${Number(adjustment.before.friendRewardMinutes||0)!==Number(adjustment.after.friendRewardMinutes||0)?`代預約會員的獎勵時間：${adjustment.before.friendRewardMinutes} → ${adjustment.after.friendRewardMinutes} 分鐘\n`:''}`+(adjustment.pointDeltas||[]).map(item=>`${item.memberId===booking.memberId?'預約會員':'服務對象'} · ${item.cardTitle}：${item.delta>=0?'+':''}${item.delta} 點`).join('\n');
-        form.querySelector('[data-correction-preview]').textContent=preview;
-        if (!window.confirm(`${preview}\n\n原因：${reason}\n確認追加補正？`)) return;
+        const friendDelta = adjustment.friendBookingBonusMinutesDelta;
+        const confirmation = Number.isInteger(friendDelta) && friendDelta !== 0
+          ? preview.trimEnd() + `\n好友預約服務時數加成：${friendDelta>0?'+':''}${friendDelta} 分鐘` : preview;
+        form.querySelector('[data-correction-preview]').textContent=confirmation;
+        if (!window.confirm(`${confirmation}\n\n原因：${reason}\n確認追加補正？`)) return;
         await operationsRequest('admin.booking.completed.correct',{...payload,expectedPreview:adjustment},true);
         closeModal(true); await refreshAll(true);
       } catch(error) {showMessage(form.querySelector('[data-modal-message]'),error?.message||'無法補正，請重新整理後確認。','error');}
