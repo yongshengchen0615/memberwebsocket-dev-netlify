@@ -1,0 +1,83 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { PGlite } = require('@electric-sql/pglite');
+const migrations = path.join(__dirname, '../../supabase/migrations');
+
+test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and actionable', async () => {
+ const db = new PGlite();
+ try {
+  const a = '10000000-0000-4000-8000-000000000001', b = '10000000-0000-4000-8000-000000000002';
+  const s = a => 'business_' + a.replaceAll('-', '');
+  const id = suffix => '10000000-0000-4000-8000-0000000000' + suffix;
+  await db.exec(`
+   create role anon; create role authenticated; create role service_role;
+   create schema platform_private;
+   create table platform_private.tenants(id uuid primary key, slug text unique, runtime_schema text);
+   insert into platform_private.tenants values ('${a}','shop-a','${s(a)}'),('${b}','shop-b','${s(b)}');
+   create function public.platform_frontdesk_request(p_tenant_id uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_action text,p_body jsonb)
+    returns jsonb language plpgsql as $$begin
+     if p_actor<>'local-reviewer' or p_tenant_id<>'${a}' or p_action<>'sync.status' or p_body<>'{}'::jsonb then
+      raise exception 'FRONTDESK_REVIEW_REQUIRED'; end if; return '{"revision":"8"}'::jsonb; end$$;
+   create function platform_private.require_shared_frontdesk_store(p_actor text,p_channel_id text,p_issuer text,p_issued_at timestamptz,p_tenant_id uuid,p_scope text)
+    returns platform_private.tenants language plpgsql as $$declare t platform_private.tenants;begin
+     if p_actor<>'shared-reviewer' or p_tenant_id is distinct from '${b}'::uuid or p_scope<>'read' or p_issuer<>'https://access.line.me' then
+      raise exception 'SHARED_FRONTDESK_STORE_FORBIDDEN'; end if;
+     select * into strict t from platform_private.tenants where id=p_tenant_id; return t; end$$;
+   create function platform_private.require_source_frontdesk_store(p_source uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_target uuid,p_scope text)
+    returns platform_private.tenants language plpgsql as $$declare t platform_private.tenants;begin
+     if p_source is distinct from '${a}'::uuid or p_actor<>'source-reviewer' or p_target is distinct from '${b}'::uuid or p_scope<>'read' then
+      raise exception 'SHARED_FRONTDESK_STORE_FORBIDDEN'; end if;
+     select * into strict t from platform_private.tenants where id=p_target; return t; end$$;
+  `);
+  for (const tenant of [a, b]) await db.exec(`
+   create schema ${s(tenant)};
+   create table ${s(tenant)}.bookings(id uuid primary key,status text,cancellation_requested_at timestamptz,cancellation_reviewed_at timestamptz,name text,phone text);
+   create table ${s(tenant)}.booking_audit_events(id bigint generated always as identity,actor_role text,action text,target_type text,target_id text,result text,metadata jsonb);
+  `);
+  await db.exec(`
+   insert into ${s(a)}.bookings values ('${id('11')}','pending',null,null,'Customer A','0900000000'),
+    ('${id('12')}','pending',now(),null,'Customer B','0911000000'), ('${id('13')}','pending',null,null,'Customer C','0922000000'),
+    ('${id('14')}','confirmed',null,null,'Customer D','0933000000');
+   insert into ${s(a)}.booking_audit_events(actor_role,action,target_type,target_id,result)
+    values ('member','BOOKING_UPDATED','booking','${id('13')}','success');
+   insert into ${s(b)}.bookings values ('${id('21')}','pending',null,null,'Customer E','0944000000');
+  `);
+  const reviewSource = fs.readFileSync(path.join(migrations, '20261124233000_frontdesk_modification_review_and_rejection_reasons.sql'), 'utf8');
+  await db.exec(reviewSource.match(/create or replace function platform_private\.frontdesk_review_kind\([\s\S]*?\$kind\$;/)[0]);
+  const file = fs.readdirSync(migrations).find(x => x.endsWith('_frontdesk_alert_snapshot.sql'));
+  assert.ok(file, 'snapshot migration exists');
+  await db.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
+  const call = async (surface, origin, slug, actor, booking) => {
+   const { rows } = await db.query('select public.platform_frontdesk_alert_snapshot($1,$2,$3,$4,$5,now(),$6) as snapshot',
+    [surface, origin, slug, actor, '2010999999', booking ?? null]);
+   const {topic, ...snapshot} = rows[0].snapshot;
+   assert.match(topic, /^frontdesk-alert:[a-f0-9]{64}$/);
+   return snapshot;
+  };
+  const local = await call('local', a, null, 'local-reviewer');
+  assert.equal(local.complete, true);
+  assert.deepEqual(local.rows.map(x => x.kind).sort(), ['modification', 'new']);
+  assert.ok(local.rows.every(x => /^[0-9a-f]{64}$/.test(x.key) && Object.keys(x).sort().join() === 'key,kind'));
+  assert.doesNotMatch(JSON.stringify(local), /Customer|"09\d{8}"|10000000-0000/);
+  assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows[0].kind, 'modification');
+  assert.deepEqual(await call('local', a, null, 'local-reviewer', id('21')), { complete: true, rows: [] });
+  assert.deepEqual(await call('source', a, 'shop-b', 'source-reviewer'), await call('shared', null, 'shop-b', 'shared-reviewer'));
+  await assert.rejects(call('local', b, null, 'local-reviewer'), /FRONTDESK_REVIEW_REQUIRED/);
+  await assert.rejects(call('shared', null, 'shop-a', 'shared-reviewer'), /SHARED_FRONTDESK_STORE_FORBIDDEN/);
+  await assert.rejects(call('source', b, 'shop-b', 'source-reviewer'), /SHARED_FRONTDESK_STORE_FORBIDDEN/);
+  await assert.rejects(call('local', a, 'shop-b', 'local-reviewer'), /PLATFORM_INVALID_INPUT/);
+
+  await db.exec(`insert into ${s(a)}.bookings select gen_random_uuid(),'pending',null,null,null,null from generate_series(1,512)`);
+  assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [] });
+  assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows.length, 1);
+  const acl = (await db.query(`select
+   has_function_privilege('anon','public.platform_frontdesk_alert_snapshot(text,uuid,text,text,text,timestamptz,uuid)','execute') anon,
+   has_function_privilege('authenticated','public.platform_frontdesk_alert_snapshot(text,uuid,text,text,text,timestamptz,uuid)','execute') authenticated,
+   has_function_privilege('service_role','public.platform_frontdesk_alert_snapshot(text,uuid,text,text,text,timestamptz,uuid)','execute') service`)).rows[0];
+  assert.deepEqual(acl, { anon: false, authenticated: false, service: true });
+ } finally {
+  await db.close();
+ }
+});

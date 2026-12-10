@@ -5,6 +5,8 @@ import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { frontdeskTechnicianActions,frontdeskTechnicianWorkspaceInput } from './frontdesk-technician-workspace-input.mjs';
 import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
+import { frontdeskAlertInput } from './frontdesk-alert-snapshot.mjs';
+import { frontdeskAlertResponse } from './frontdesk-alert-stream.mjs';
 
 const issuer = 'https://access.line.me';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,7 +77,7 @@ function fieldsFor(action,body) {
   }
   return input;
 }
-export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,openNotificationCredentials,fetchImpl=fetch,
+export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,openNotificationCredentials,listenAlert,fetchImpl=fetch,
   verifyIdentity=(idToken,channel)=>verifyFrontdeskIdToken({idToken,fetchImpl},channel)}) {
   const rpc=async(name,args={})=>{
     const result=await db.rpc(name,args);
@@ -105,6 +107,7 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       const needsStore=!['public','bootstrap','apply','idle'].includes(action);
       if (needsStore?(typeof body.business!=='string'||body.business.length<3||body.business.length>40||!businessSlug.test(body.business))
         :body.business!==undefined) throw invalid();
+      const alertInput=frontdeskAlertInput(action,body);
       const input=fieldsFor(action,body);
       await rate('shared-frontdesk:ingress:'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false);
       const portal=await rpc('platform_shared_frontdesk_public');
@@ -117,10 +120,16 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
         throw new PlatformError(401,'SHARED_FRONTDESK_AUTH_INVALID','共用櫃檯登入已失效，請重新登入。');
       await rate('shared-frontdesk:actor:'+identity.lineUserId,action==='apply'||action==='notifications.verify'||['booking.update','booking.reject_phone','booking.edit.save'].includes(action));
       if(action==='idle'&&body.frontdeskIdle===undefined)throw invalid();
-      await checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action,identity,channel:portal.loginChannelId,bootstrap:action==='bootstrap'});
+      const recheckIdle=()=>checkFrontdeskBrowserIdle({rpc,input:body.frontdeskIdle,action,identity,channel:portal.loginChannelId,bootstrap:action==='bootstrap'});
+      await recheckIdle();
       if (action==='idle') return json({ok:true,data:{active:true}});
       const identityArgs={p_actor:identity.lineUserId,p_channel_id:portal.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
+      if (alertInput) {
+        const read=()=>rpc('platform_frontdesk_alert_snapshot',{...identityArgs,p_surface:'shared',
+          p_source:null,p_slug:body.business,p_booking_id:alertInput.bookingId});
+        return await frontdeskAlertResponse({request,headers,json,mode:alertInput,listenAlert,read,recheckIdle,expiresAtMs:identity.expiresAtMs});
+      }
       if (action==='bootstrap') {
         const result=await rpc('platform_shared_frontdesk_bootstrap',{...identityArgs,p_issuer:issuer});
         return json({ok:true,data:{...result,...(result?.staff?.status==='approved'?{technicianWorkspace:true}:{})}});

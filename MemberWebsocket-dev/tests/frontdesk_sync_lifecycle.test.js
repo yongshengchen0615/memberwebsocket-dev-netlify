@@ -8,6 +8,7 @@ for (const suspended of ['hidden', 'offline']) {
     else { h.navigator.onLine = false; h.emit('offline'); }
     h.probes[0].reject({ code: 'FRONTDESK_AUTH_INVALID', denied: true }); await h.tick();
     assert.equal(h.failures.length, 1);
+    assert.equal(h.alertClears.length, 1, 'background denial must also clear alerts');
     h.document.visibilityState = 'visible'; h.navigator.onLine = true;
     h.emit('visibilitychange', true); h.emit('online'); await h.tick(60000);
     assert.equal(h.probes.length, 1); assert.equal(h.timers.size, 0);
@@ -54,7 +55,7 @@ test('AC-004 frontdesk: events during a slow full refresh retain one immediate t
 test('AC-004 frontdesk: stop clears recovery; a delayed response cannot restart synchronization', async () => {
   const h = harness(); h.start(); await h.tick();
   h.navigator.onLine = false; h.emit('offline'); h.navigator.onLine = true; h.emit('online');
-  h.stop(); h.probes[0].resolve({ revision: '1' }); await h.tick(60000);
+  h.stop(); assert.equal(h.alertClears.length, 1); h.probes[0].resolve({ revision: '1' }); await h.tick(60000);
   assert.equal(h.loads.length, 0); assert.equal(h.probes.length, 1); assert.equal(h.timers.size, 0);
 });
 
