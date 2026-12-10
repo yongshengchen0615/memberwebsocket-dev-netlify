@@ -363,7 +363,9 @@ test('AC-005: a member-origin settlement credits the requesting friend using the
     await settle(rollback);
     assert.equal(await sum(a),678,'successful retry posts one credit at the now-current 99% rate');
     if(usePostgres){
-      const sameBooking=await create('BOOK-friend-qa-postgres-race','16:00');
+      // Reuse the proven morning slot: confirm() moved the earlier booking
+      // to yesterday, and the race should not depend on late-day availability.
+      const sameBooking=await create('BOOK-friend-qa-postgres-race','10:00');
       await confirm(sameBooking);
       const clients=await Promise.all([h.db.connect(),h.db.connect()]);
       const results=await Promise.allSettled(clients.map(c=>c.query(`select ${s}.complete_booking_with_rewards_request(

@@ -193,7 +193,7 @@ for(const group of [false,true])test('review: open '+(group?'group':'single')+' 
   w.eval(source);
   const t=w.__confirmationTest,service={serviceId:'S',title:'service',durationMinutes:30,priceAmount:100,isActive:true};
   t.state.config=h.config;t.state.data={services:[service],settings:{}};t.state.selections=[{serviceId:'S',quantity:1}];t.state.selectedSlot={startTime:'10:00',endTime:'10:40'};
-  for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderEnabled','bookingReminderLeadHours'])t.els[id]=h.d.getElementById(id);
+  for(const id of ['bookingDate','bookingConfirmModal','bookingConfirmSummary','memberNote','bookingReminderLeadHours'])t.els[id]=h.d.getElementById(id);
   if(group){
    const script=fs.readFileSync(path.join(root,'booking/group-booking.js'),'utf8').replace('  window.BookingGroupUI =','  window.__groupState=state;\n  window.BookingGroupUI =');w.eval(script);
    Object.assign(w.__groupState,{config:h.config,services:[service],primaryItems:[{serviceId:'S',quantity:1}],partySize:1});

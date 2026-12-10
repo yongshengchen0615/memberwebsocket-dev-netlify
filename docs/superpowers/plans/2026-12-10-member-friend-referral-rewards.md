@@ -6,7 +6,7 @@
 **Architecture:** Reuse the existing tenant-local friendship state machine and invitation coupon issuer; add a separately named friend booking percentage and an idempotent service-time ledger event at eligible settlement. Keep booking UI and proxy RPC routes unchanged.
 **Tech Stack:** static member/admin/event JavaScript, scoped Supabase Edge functions, PostgreSQL.
 **Spec:** Confirmed messages 12/8 12:02 and 12:04 Taipei. Approved testing target only, baseline a63b4a26d55adeb6b449fc07439870480ef096b7.
- 
+
 ## Global Constraints
 - No proxy booking, no new points reward, no existing bonus rate substitution or historic backfill, no true LINE sends or production writes.
 - Member identity, active status, same merchant and test/live parity at every mutation. Keep masked friend names, no phone or booking detail disclosures. Gift lookup stays read-only on event and points routes.
