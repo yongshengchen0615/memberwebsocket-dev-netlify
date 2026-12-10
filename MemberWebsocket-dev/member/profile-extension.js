@@ -334,7 +334,7 @@
     const honorificDisplay = document.getElementById('memberHonorificName');
     const phoneDisplay = document.getElementById('memberPhone');
     if (honorificDisplay) honorificDisplay.textContent = honorificName || '未填寫';
-    if (phoneDisplay) phoneDisplay.textContent = phone || '未填寫';
+    if (phoneDisplay) phoneDisplay.textContent = (window.BookingContactPhone?.format(phone) ?? phone) || '未填寫';
   }
 
   function setModalSaving(type, saving) {

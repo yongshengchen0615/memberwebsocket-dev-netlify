@@ -2805,7 +2805,7 @@
 
       const phone = document.createElement('p');
       phone.className = 'booking-received-phone';
-      phone.textContent = `電話：${String(booking.contactPhone || '—')}`;
+      phone.textContent = `電話：${(window.BookingContactPhone?.format(booking.contactPhone) ?? booking.contactPhone) || '—'}`;
       summary.appendChild(phone);
 
       const gender = document.createElement('p');
@@ -3193,7 +3193,7 @@
             <div><dt>預約日期</dt><dd>${escapeHtml(booking.bookingDate || '—')}</dd></div>
             <div><dt>預約時段</dt><dd>${escapeHtml(booking.startTime || '—')}–${escapeHtml(booking.endTime || '—')}</dd></div>
             <div><dt>聯絡人</dt><dd>${escapeHtml(bookingContactName(booking))}</dd></div>
-            <div><dt>聯絡電話</dt><dd>${escapeHtml(booking.contactPhone || '未提供電話')}</dd></div>
+            <div><dt>聯絡電話</dt><dd>${escapeHtml((window.BookingContactPhone?.format(booking.contactPhone) ?? booking.contactPhone) || '未提供電話')}</dd></div>
             <div><dt>預約人數</dt><dd>${preview.people.length || '資料未取得'} 位</dd></div>
           </dl>
           ${booking.memberNote ? `<div class="booking-completion-preview-note"><strong>會員備註</strong><p>${escapeHtml(booking.memberNote)}</p></div>` : ''}

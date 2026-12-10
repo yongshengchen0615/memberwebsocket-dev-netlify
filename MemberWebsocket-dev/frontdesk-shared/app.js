@@ -607,10 +607,11 @@
     if (includeContact) {
       details.append(node('h3', '預約人：' + (booking.name || '未提供')));
       const contact = node('div'); contact.className = 'booking-contact';
-      const phone = String(booking.phone || '').trim();
-      const dial = phone.replace(/[^\d+]/g, '');
+      const rawPhone = String(booking.phone || '').trim();
+      const phone = window.BookingContactPhone?.format(rawPhone) ?? rawPhone;
+      const dial = window.BookingContactPhone?.dial?.(rawPhone);
       const phoneField = node('p', '電話：');
-      if (/^\+?\d{6,15}$/.test(dial)) {
+      if (dial) {
         const link = node('a', phone);
         link.href = 'tel:' + dial;
         phoneField.append(link);

@@ -44,8 +44,11 @@ test('AC-001: admin booking details display the full canonical booking ID for me
       };
     },
   };
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking/contact-phone.js'),'utf8'),{window});
   const context = {
     document,
+    window,
     isPhoneBooking: (booking) => booking.contactSource === 'phone',
     isFrontdeskReplacement: () => false,
     bookingContactName: (booking) => booking.contactName || '測試預約人',
@@ -61,9 +64,11 @@ test('AC-001: admin booking details display the full canonical booking ID for me
   for (const contactSource of ['member', 'phone']) {
     const booking = {
       bookingId, contactSource, bookingDate: '2026-11-25', startTime: '10:00', endTime: '11:00',
-      memberDisplayName: '會員甲', memberCode: 'M001', contactName: '王先生', contactPhone: '0912345678',
+      memberDisplayName: '會員甲', memberCode: 'M001', contactName: '王先生', contactPhone: '+886912345678',
     };
     const summary = context.renderBookingSummary(booking, {}, false);
+    assert.ok(descendants(summary).some(node=>node.textContent==='電話：0912345678'));
+    assert.equal(booking.contactPhone,'+886912345678');
     const idField = descendants(summary).find((node) => node.className.split(' ').includes('booking-id-meta'));
     assert.ok(idField, `missing booking number for ${contactSource}`);
     assert.equal(descendants(idField).find((node) => node.tagName === 'STRONG')?.textContent, bookingId);

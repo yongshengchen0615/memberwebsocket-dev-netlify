@@ -384,10 +384,12 @@
    heading.append(times,kind,badge);card.append(heading);
    card.append(node('h3','預約人：'+(booking.name||'未提供預約姓名')));
    const details=node('div');details.className='frontdesk-card-details';
-   const phoneField=node('p'),phoneLabel=node('span','聯絡電話'),phone=String(booking.phone||'').trim();
+   const phoneField=node('p'),phoneLabel=node('span','聯絡電話');
+   const rawPhone=String(booking.phone||'').trim();
+   const phone=window.BookingContactPhone?.format(rawPhone)??rawPhone;
    phoneLabel.className='frontdesk-field-label';phoneLabel.textContent='電話';phoneField.append(phoneLabel);
-   const dial=phone.replace(/[^\d+]/g,'');
-   if(/^\+?\d{6,15}$/.test(dial)){
+   const dial=window.BookingContactPhone?.dial?.(rawPhone);
+   if(dial){
     const link=node('a',phone);link.href='tel:'+dial;link.setAttribute('aria-label','撥打 '+phone);phoneField.append(link);
    }else phoneField.append(node('span',phone||'未提供'));
    const peopleField=node('p'),peopleLabel=node('span','預約人數');peopleLabel.className='frontdesk-field-label';
@@ -464,7 +466,7 @@
     group.append(node('p','狀態：'+({pending:'待確認',confirmed:'已確認',rejected:'已拒絕',cancelled:'已取消'}[booking.status]||booking.status||'—')));
     if(isReplacement){group.append(node('p','預約人：櫃檯人員預約'),node('p',isAdminReview?'預約來源：管理端（現場／電話預約）':'預約來源：櫃檯人員（現場／電話預約）'));}
     else{
-     group.append(node('p','預約人：'+(booking.name||'—')),node('p','電話：'+(booking.phone||'—')),node('p','預約人數：'+(booking.partySize||1)+' 位'));
+     group.append(node('p','預約人：'+(booking.name||'—')),node('p','電話：'+((window.BookingContactPhone?.format(booking.phone) ?? booking.phone) || '—')),node('p','預約人數：'+(booking.partySize||1)+' 位'));
      for(const person of (Array.isArray(booking.participants)?booking.participants:[])){
       const services=(person.services||[]).map(i=>i.title+(Number(i.quantity)>1?' × '+i.quantity:'')).join('、');
       group.append(node('p','第 '+(Number(person.position)||1)+' 位：'+(services||'無服務項目')+'／'+(person.technician||'現場安排')));

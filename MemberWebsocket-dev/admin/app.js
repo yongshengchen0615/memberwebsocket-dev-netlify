@@ -1523,7 +1523,8 @@
 
   function memberProfileContactFields(member) {
     const source = member && typeof member === 'object' ? member : {};
-    const phone = String(source.phone || '').trim();
+    const rawPhone = String(source.phone || '').trim();
+    const phone = window.BookingContactPhone?.format(rawPhone) ?? rawPhone;
     const birthday = String(source.birthday || '').trim();
     return [
       ['聯絡電話', phone || '未填寫'],

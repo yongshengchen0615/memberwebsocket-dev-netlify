@@ -59,7 +59,7 @@ test('AC-004 phone respects merchant horizon and holidays, not online-only lead 
   assert.match(html,/id="bookingPhoneDial" class="button button-dark button-wide"/);
   assert.doesNotMatch(html,/id="bookingPhoneFallbackTitle"|id="bookingPhoneFallbackNumber"/);
   assert.doesNotMatch(html,/此日期在商家設定的可預約範圍內|不會自動建立線上預約紀錄/);
-  assert.match(calendar,/const dialLabel = `撥打店家電話：\$\{phone\}`/);
+  assert.match(calendar,/const dialLabel = `撥打店家電話：\$\{window\.BookingContactPhone\?\.format\(phone\) \?\? phone\}`/);
   assert.match(calendar,/els\.bookingPhoneDial\.textContent = dialLabel/);
   assert.match(calendar,/els\.bookingPhoneDial\.textContent = '撥打店家電話'/);
   assert.match(admin,/只有在商家可預約日期範圍內且非休假日/);

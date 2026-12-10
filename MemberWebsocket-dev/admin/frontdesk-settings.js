@@ -132,7 +132,7 @@
         ['預約日期：', date],
         ['預約時間：', start + ' – ' + end],
         ['預約人：', booking.name || '—'],
-        ['電話：', booking.phone || '—'],
+        ['電話：', (window.BookingContactPhone?.format(booking.phone) ?? booking.phone) || '—'],
         ['預約人數：', Number.isFinite(Number(booking.partySize)) ? booking.partySize + ' 位' : '—']
       ];
       for (const [label, value] of lines) parent.append(node('p', label + value));
