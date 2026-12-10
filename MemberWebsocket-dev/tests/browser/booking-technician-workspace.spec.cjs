@@ -527,7 +527,7 @@ test('snapshot settings and review appear only if there is a booking benefit gra
 });
 
 test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month horizon, and a shift quota',async({page},info)=>{
- await page.setViewportSize({width:390,height:844});
+ await page.setViewportSize({width:320,height:844});
  const run=String(info.testId),calls=[];
  let data={version:0,canSave:true,policy:{enabled:false,restrictWindows:false,windows:[],maxMonths:null,quotas:[]}};
  await page.route('https://**',r=>r.abort());
@@ -554,6 +554,15 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  expect(calls).toHaveLength(0); // closed panel adds no initial requests
  await panel.locator('summary').click();
  await expect(panel.getByLabel('啟用技師排休限制')).toBeVisible();
+ await expect(panel.locator('[data-leave-summary]')).toHaveText('未啟用');
+ await expect(panel.getByRole('heading',{name:'1. 什麼時候可以自行排休'})).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'2. 最多能排到多久以後'})).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'3. 某天某時段最多幾位休假'})).toBeVisible();
+ await panel.evaluate(el=>{el.style.fontSize='175%';});
+ const overflow=await panel.evaluate(el=>[...el.querySelectorAll('*')]
+  .filter(node=>node.getClientRects().length&&node.scrollWidth>node.clientWidth+2&&node.clientWidth>0)
+  .map(node=>[node.tagName,node.className,node.scrollWidth,node.clientWidth]));
+ expect(overflow).toEqual([]);
  await panel.getByLabel('啟用技師排休限制').check();
  await panel.getByLabel('只在下列開放時段可排休').check();
  for(const day of ['2027-01-03','2027-01-12']){
@@ -567,8 +576,32 @@ test('AC-LEAVE-POLICY-003: merchant can save multiple Taiwan windows, a month ho
  await panel.getByLabel('上班時段開始').fill('09:00');
  await panel.getByLabel('上班時段結束').fill('12:00');
  await panel.getByLabel('最多可休假人數').fill('3');
+ expect(await panel.evaluate(el=>{
+  const right=el.getBoundingClientRect().right;
+  return [...el.querySelectorAll('input, button, fieldset')].filter(node=>node.getClientRects().length)
+   .every(node=>node.getBoundingClientRect().right<=right+2);
+ })).toBe(true);
+ const end=panel.getByLabel('開放截止',{exact:true}).last();
+ await end.fill('2027-01-12T08:00');
+ await panel.getByRole('button',{name:'儲存排休設定'}).click();
+ await expect(end).toBeFocused();
+ await expect(end).toHaveAttribute('aria-invalid','true');
+ await expect(panel.getByText('截止時間必須晚於開始時間。')).toBeVisible();
+ expect(calls).toHaveLength(1);
+ await end.fill('2027-01-12T11:00');
+ await expect(end).not.toHaveAttribute('aria-invalid');
+ await panel.getByRole('button',{name:'新增時段人數限制'}).click();
+ await panel.getByRole('button',{name:'移除這個人數限制：人數限制 2'}).press('Enter');
+ await expect(panel.getByRole('button',{name:'新增時段人數限制'})).toBeFocused();
+ await panel.locator('summary').press('Enter');
+ await expect(panel.getByLabel('最多可排幾個月')).toBeHidden();
+ await panel.locator('summary').press('Enter');
+ await expect(panel.getByLabel('最多可排幾個月')).toHaveValue('2');
+ await expect(end).toHaveValue('2027-01-12T11:00');
+ expect(calls).toHaveLength(1);
  await panel.getByRole('button',{name:'儲存排休設定'}).click();
  await expect(panel.getByRole('status')).toContainText('已儲存排休設定');
+ await expect(panel.locator('[data-leave-summary]')).toHaveText('已啟用');
  expect(calls).toHaveLength(2);
  expect(calls[1]).toMatchObject({version:0,policy:{enabled:true,restrictWindows:true,maxMonths:2,
   windows:['2027-01-03','2027-01-12'].map(day=>({opensAt:day+'T09:00',closesAt:day+'T11:00'})),

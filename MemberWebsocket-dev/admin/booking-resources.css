@@ -748,3 +748,118 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
   overflow-wrap: anywhere;
 }
 .booking-admin-technician-assignment #bookingAdminTechnicianReplacement[hidden] { display: none; }
+
+.booking-admin-leave-policy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.booking-admin-leave-policy > summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+}
+
+.booking-admin-leave-policy [data-leave-summary] {
+  display: inline-block;
+  margin-inline-start: 0.5em;
+  padding: 0.15em 0.6em;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 0.75em;
+  font-size: 0.875em;
+}
+
+.booking-admin-leave-policy [data-leave-fields],
+.booking-admin-leave-policy .booking-admin-leave-row {
+  min-inline-size: 0;
+}
+
+.booking-admin-leave-policy [data-leave-fields],
+.booking-admin-leave-card {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.booking-admin-leave-policy [data-leave-fields] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.booking-admin-leave-card {
+  padding: 0.85rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 0.85rem;
+}
+
+.booking-admin-leave-card h4,
+.booking-admin-leave-card p,
+.booking-admin-leave-fields > p {
+  margin: 0;
+}
+
+.booking-admin-leave-policy .booking-admin-leave-toggle {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: 0.5em;
+}
+
+.booking-admin-leave-toggle > span {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.booking-admin-leave-toggle > input[type="checkbox"] {
+  flex: none;
+  inline-size: 1em;
+}
+
+.booking-admin-leave-card > div {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.booking-admin-leave-card > div:empty {
+  display: none;
+}
+
+.booking-admin-leave-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 0.6rem;
+}
+
+.booking-admin-leave-row legend {
+  padding-inline: 0.35rem;
+  font-weight: 600;
+}
+
+.booking-admin-leave-row input,
+.booking-admin-leave-policy input[name="maxMonths"] {
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.booking-admin-leave-policy .button {
+  justify-self: start;
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.booking-admin-leave-policy .booking-admin-leave-error,
+.booking-admin-leave-row > button {
+  grid-column: 1 / -1;
+}
+
+.booking-admin-leave-policy .booking-admin-leave-error {
+  font-weight: 650;
+}
