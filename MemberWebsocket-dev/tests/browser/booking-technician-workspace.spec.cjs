@@ -301,7 +301,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(modal).toBeHidden();
   await rosterRow.getByRole('button',{name:'停用',exact:true}).click();
   await page.locator('#bookingAdminTechnicianDisabledTab').click();
-  await rosterRow.getByRole('button',{name:'移除',exact:true}).click();
+  await rosterRow.locator('[data-booking-admin-action="remove-technician"]').click();
   const maintenanceCall=host.sessions.get(run).calls.find(c=>c.action==='admin.booking.resources.technician.save'&&c.payload.lifecycleOnly);
   expect(maintenanceCall.payload).toMatchObject({lifecycleOnly:true,isActive:false});
   expect(maintenanceCall.payload).not.toHaveProperty('gender');
@@ -317,7 +317,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   expect(host.sessions.get(run).technicians.some(row=>row.technicianId==='new-line-tech')).toBe(true);
   await rosterRow.getByRole('button',{name:'返回',exact:true}).click();
   await expect(removalAlert).toBeHidden();
-  await rosterRow.getByRole('button',{name:'移除',exact:true}).click();
+  await rosterRow.locator('[data-booking-admin-action="remove-technician"]').click();
   await expect(removalAlert).toBeHidden();
   await confirmRemoval.click();
   await expect(rosterRow).toHaveCount(0);
@@ -374,6 +374,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   const newManual=page.locator('.booking-admin-technician-row').filter({hasText:'手動技師'});
   const manualEdit=newManual.locator('[data-booking-admin-action="edit-technician"]');
   await expect(newManual).toBeVisible();
+  await expect(newManual.getByText('要移除這位技師，請先停用，再到「停用」清單。')).toBeVisible();
   const manualWrites=host.sessions.get(run).calls.filter(c=>c.action==='admin.booking.resources.technician.save');
   expect(manualWrites).toHaveLength(manualWritesBefore+1);
   expect(manualWrites.at(-1).payload.availability).toEqual({workStartTime:'18:00',workEndTime:'02:00',vacationDates:[firstDay,secondDay]});
@@ -406,6 +407,29 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await secondaryRow.getByRole('button',{name:'確定移除',exact:true}).click();
   await expect(secondaryRow).toHaveCount(0);
   expect(writes.at(-1)).toMatchObject({action:'platform.technician.roster.remove',technicianId:'tech-2',expectedApplicationId:'app-bound'});
+  const manualId=host.sessions.get(run).technicians.find(row=>row.name==='手動技師已改名').technicianId;
+  await newManual.getByRole('button',{name:'停用',exact:true}).click();
+  await page.locator('#bookingAdminTechnicianDisabledTab').click();
+  const manualRemove=newManual.getByRole('button',{name:'移除技師',exact:true});
+  await expect(manualRemove).toBeVisible();
+  const manualDisabledVersion=host.sessions.get(run).technicians.find(row=>row.technicianId===manualId).updatedAt;
+  expect(manualDisabledVersion).toBeTruthy();
+  await manualRemove.click();
+  const manualConfirm=newManual.getByRole('button',{name:'確定移除',exact:true});
+  await expect(newManual.getByText('移除「手動技師已改名」？')).toBeVisible();
+  await expect(newManual.getByText('會移除技師資料、上班時間與休假。歷史預約會保留。')).toBeVisible();
+  const countBeforeConfirm=writes.length;
+  const cancel=newManual.getByRole('button',{name:'返回',exact:true});
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(manualRemove).toBeFocused();
+  expect(writes).toHaveLength(countBeforeConfirm);
+  await manualRemove.click();
+  await manualConfirm.click();
+  await expect(newManual).toHaveCount(0);
+  expect(writes.at(-1)).toMatchObject({action:'platform.technician.roster.remove',technicianId:manualId,expectedUpdatedAt:manualDisabledVersion});
+  expect(writes.at(-1)).not.toHaveProperty('expectedApplicationId');
+
   await page.locator('#bookingTab').click();
   await expect(page.locator('#bookingAdminQueuePanel')).toBeVisible();
   await expect(page.locator('#technicianPanel')).toBeHidden();

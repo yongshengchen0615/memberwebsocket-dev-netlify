@@ -1111,7 +1111,16 @@
       row.append(statusAction);
       const binding = bindings.get(technician.technicianId);
       if (manager?.request && technician.technicianId !== primaryId && (binding?.entranceSuspended || (!binding && !technician.isActive))) {
+        if (!binding) row.classList.add('booking-admin-technician-manual-removal-row');
         row.append(rosterLifecycleControl('remove', technician, binding?.id || ''));
+      } else if (manager?.request && manager.business === state.applicantsScope && !binding && technician.isActive) {
+        const hint = document.createElement('small');
+        hint.className = 'booking-admin-technician-removal-hint';
+        row.classList.add('booking-admin-technician-manual-removal-row');
+        hint.textContent = technician.technicianId === primaryId
+          ? '要移除這位技師，請先變更主要技師設定。'
+          : '要移除這位技師，請先停用，再到「停用」清單。';
+        row.append(hint);
       }
       list.append(row);
     });
@@ -1132,14 +1141,24 @@
       el.type = 'button'; el.className = classes; el.textContent = label;
       return el;
     };
-    const start = button(remove ? '移除' : '取消分配', 'button button-outline');
+    const manualRemoval = remove && !applicationId;
+    if (manualRemoval) root.classList.add('booking-admin-technician-manual-removal');
+    const start = button(remove ? (manualRemoval ? '移除技師' : '移除') : '取消分配', 'button button-outline');
     start.dataset.bookingAdminAction = remove ? 'remove-technician' : 'unlink-technician';
     start.disabled = state.lifecycleBusy || !technician?.updatedAt;
     start.setAttribute('aria-expanded','false');
     const prompt = document.createElement('div');
     prompt.hidden = true;
+    const title = document.createElement('p');
+    if (manualRemoval) {
+      const heading = document.createElement('strong');
+      heading.textContent = `移除「${technician.name || '未命名技師'}」？`;
+      title.append(heading);
+    }
     const note = document.createElement('p');
-    note.textContent = remove
+    note.textContent = manualRemoval
+      ? '會移除技師資料、上班時間與休假。歷史預約會保留。'
+      : remove
       ? technician.isActive
         ? '確定停用並移除這位技師？LINE 分配、上班時間與休假會一併解除，歷史預約會保留。'
         : '確定移除這位已停用技師？若仍有 LINE 分配，也會解除並移除原本的上班時間與休假。歷史預約會保留。'
@@ -1156,7 +1175,7 @@
       clearFeedback();
       start.setAttribute('aria-expanded',String(open));
       prompt.hidden = !open;
-      (open ? confirm : start).focus();
+      (open ? (manualRemoval ? back : confirm) : start).focus();
     };
     start.addEventListener('click',()=>setOpen(true));
     back.addEventListener('click',()=>setOpen(false));
@@ -1164,6 +1183,7 @@
       clearFeedback();
       void applyRosterLifecycle(mode,technician,applicationId,confirm,back,start,feedback);
     });
+    if (manualRemoval) prompt.append(title);
     prompt.append(note,feedback,back,confirm);
     root.append(start,prompt);
     return root;
