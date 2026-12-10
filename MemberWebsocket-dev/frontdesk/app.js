@@ -792,6 +792,20 @@
    return 'sent';
   }catch{return 'failed';}
  }
+ const accountDisclosureKey='frontdesk.account.disclosure';
+ function bindAccountDisclosure(details,staffId){
+  if(!staffId)return;
+  const scope=JSON.stringify([business,staffId]);
+  let saved=null;
+  try{saved=JSON.parse(sessionStorage.getItem(accountDisclosureKey));}catch{}
+  details.open=saved?.scope!==scope||saved.open!==false;
+  const remember=()=>{
+   if(!details.isConnected)return;
+   try{sessionStorage.setItem(accountDisclosureKey,JSON.stringify({scope,open:details.open}));}catch{}
+  };
+  remember();
+  details.addEventListener('toggle',remember);
+ }
  function renderNoticeVerificationHelp(){
   account.append(node('p','請加入目前的櫃檯通知官方帳號好友，再驗證通知。櫃檯 LINE Login 與官方帳號須位於同一個 LINE Provider。'));
   if(frontdeskPolicy?.notificationReady!==false&&/^@[A-Za-z0-9._-]{3,40}$/.test(String(frontdeskPolicy?.oaId||''))){
@@ -878,6 +892,9 @@
    pending.clear();pendingAfterIdle=false;
   }
   verifiedStaffId=staffId;
+  if(person?.status!=='approved'||!staffId){
+   try{sessionStorage.removeItem(accountDisclosureKey);}catch{}
+  }
   // Authorized booking sync is not a logout: keep already loaded history visible.
   // Permission downgrade is a privacy boundary and always purges history.
   if(!person||person.status!=='approved'||person.permissionMode!=='review'){
@@ -943,9 +960,8 @@
   }
   showProgress(3);
   const noticeEnabled = person.receiveNotifications !== false;
-  const noticeStatus = node('p', noticeEnabled ? 'LINE 預約通知：接收中' : 'LINE 預約通知：已暫停（不影響櫃檯預約操作）');
+  const noticeStatus = node('span', noticeEnabled ? 'LINE 預約通知：接收中' : 'LINE 預約通知：已暫停（不影響櫃檯預約操作）');
   noticeStatus.className = 'frontdesk-notification-state';
-  account.append(noticeStatus);
   if(person.notificationVerified===false){
    noticeStatus.textContent='LINE 預約通知：尚未驗證新的官方帳號（不影響櫃檯預約操作）';
    renderNoticeVerificationHelp();renderVerifyNoticeButton();
@@ -969,6 +985,20 @@
   }else{
    account.append(node('p','通知接收設定由商家管理員管理。'));
   }
+  if(person.permissionMode!=='review')
+   account.append(node('p','管理員已核准「僅接收預約訊息」，不會顯示會員資料與預約操作。'));
+  const details=node('details'),summary=node('summary'),body=node('div');
+  details.className='frontdesk-account-disclosure';
+  details.open=true;
+  const title=node('span','櫃檯身分');title.className='frontdesk-account-summary-title';
+  const name=node('span',person.displayName||'櫃檯人員');name.className='frontdesk-account-summary-name';
+  const badge=identity.querySelector('.frontdesk-permission');
+  summary.append(title,name,badge,noticeStatus);
+  identity.remove();
+  body.append(...account.childNodes);
+  details.append(summary,body);
+  account.append(details);
+  bindAccountDisclosure(details,staffId);
   if(person.permissionMode==='review'){
    technicianWorkspace=data.technicianWorkspace===true;
    const workspaceLabel=await loadTechnicianWorkspace(stale,data.sharedStores);if(stale())return false;
@@ -990,7 +1020,6 @@
     : workspaceLabel.adoptedName?'共用櫃檯｜正在處理 '+workspaceLabel.adoptedName+' 的預約。'
     :'審核已通過，可處理目前商家的預約。';
   }else{
-   account.append(node('p','管理員已核准「僅接收預約訊息」，不會顯示會員資料與預約操作。'));
    status.textContent=noticeEnabled?'審核已通過，已開通 LINE 預約通知權限。':'已核准櫃檯資格，目前暫停 LINE 預約通知。';
   }
   return person.permissionMode==='review';

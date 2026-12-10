@@ -720,3 +720,23 @@ test('AC-FD-IDLE-SHARED-UI: preserves verification across scoped stores and remo
  await expect(page.locator('#bookingList')).toBeEmpty();
  await expect(page.locator('#portalStatus')).toContainText('請重新登入');
 });
+
+test('SHARED_FRONTDESK_ACCOUNT_COLLAPSE — keep identity while shop controls remain available',async({page})=>{
+ const fixture=await setup(page,{width:320});
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const summary=page.locator('#staffPanel details > summary');
+ await expect(summary).toContainText('共用櫃檯資格');
+ await expect(summary).toContainText('測試人員');
+ await expect(summary).toContainText('已核准');
+ await expect(page.locator('#staffHelp')).toBeVisible();
+ const operations=fixture.requests.filter(x=>x.action==='shared-frontdesk.notifications.verify').length;
+ await summary.press('Enter');
+ await expect(page.locator('#staffHelp')).toBeHidden();
+ await expect(page.locator('#staffName')).toBeVisible();
+ await expect(page.locator('#staffBadge')).toBeVisible();
+ await expect(page.locator('#verifyNotification')).toBeVisible();
+ await expect(page.locator('#storePicker')).toBeVisible();
+ await summary.press('Space');
+ await expect(page.locator('#staffHelp')).toBeVisible();
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.notifications.verify')).toHaveLength(operations);
+});

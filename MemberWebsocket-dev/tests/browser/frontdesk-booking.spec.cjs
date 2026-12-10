@@ -1814,3 +1814,46 @@ for (const scenario of ['hide open rejection', 'reauthenticate after an uncertai
   }
  });
 }
+
+test('FRONTDESK_ACCOUNT_COLLAPSE — keep the signed-in summary and notification draft',async({page})=>{
+ await page.setViewportSize({width:320,height:844});
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff"};'}));
+ let staffId='opaque-fixture-staff-a', enabled=true;
+ const writes=[];
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const input=route.request().postDataJSON();
+  const data=input.action==='frontdesk.public'?{name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk'}}
+   :input.action==='frontdesk.bootstrap'?{staff:{id:staffId,displayName:'測試櫃檯',status:'approved',permissionMode:'notify_only',receiveNotifications:enabled,allowNotificationToggle:true}}
+   :input.action==='frontdesk.notifications.set'?(writes.push(input.enabled),enabled=input.enabled,{enabled}):null;
+  if(!data)throw Error('Unexpected action '+input.action);
+  await route.fulfill({contentType:'application/json',json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ const card=page.locator('#account'),summary=card.locator('details > summary');
+ const toggle=card.getByRole('checkbox',{name:'接收 LINE 預約通知'});
+ await expect(summary).toContainText('櫃檯身分');
+ await expect(toggle).toBeChecked();
+ await toggle.uncheck();
+ await summary.press('Enter');
+ await expect(toggle).toBeHidden();
+ await expect(summary).toContainText('測試櫃檯');
+ await expect(summary).toContainText('已核准');
+ await expect(summary).toContainText('接收中');
+ expect(writes).toEqual([]);
+ await summary.press('Space');
+ await expect(toggle).toBeVisible();
+ await expect(toggle).not.toBeChecked();
+ await card.getByRole('button',{name:'儲存通知設定'}).click();
+ await expect(summary).toContainText('已暫停');
+ expect(writes).toEqual([false]);
+ await summary.click();
+ await expect(toggle).toBeHidden();
+ await page.reload();
+ await expect(summary).toBeVisible();
+ await expect(toggle).toBeHidden();
+ staffId='opaque-fixture-staff-b';
+ await page.getByRole('button',{name:'重新整理',exact:true}).click();
+ await expect(toggle).toBeVisible();
+ expect(writes).toEqual([false]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

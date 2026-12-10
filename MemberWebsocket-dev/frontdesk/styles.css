@@ -480,3 +480,9 @@ html[data-theme="dark"] .frontdesk-page .frontdesk-modal-backdrop{
 .frontdesk-edit-review-people p { margin: .25rem 0 0; }
 
 .frontdesk-edit-add-person { border: 0; min-width: 0; margin: 0; padding: 0; }
+
+.frontdesk-account-disclosure > summary { cursor:pointer; padding-block:8px; overflow-wrap:anywhere; }
+.frontdesk-account-summary-title { font-weight:700; margin-inline-end:8px; }
+.frontdesk-account-summary-name { margin-inline-end:8px; }
+.frontdesk-account-disclosure .frontdesk-notification-state { display:block; margin-block-start:4px; }
+.frontdesk-account-disclosure[open] > summary { margin-block-end:8px; }
