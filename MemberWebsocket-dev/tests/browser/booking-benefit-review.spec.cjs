@@ -31,8 +31,7 @@ async function setup(page, width = 390) {
   await page.setContent(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <input id="bookingDate" type="date" value="2026-12-12">
-    <input id="bookingReminderEnabled" type="checkbox">
-    <select id="bookingReminderLeadHours"><option value="1">預約前 1 小時</option><option value="24">預約前 24 小時</option></select>
+    <select id="bookingReminderLeadHours"><option value="none" selected>不提醒</option><option value="1">預約前 1 小時</option><option value="24">預約前 24 小時</option></select>
     <textarea id="memberNote"></textarea>
     <button id="submitBookingButton">確認預約內容</button>
     <div id="bookingConfirmModal" class="booking-modal" role="dialog">
@@ -52,7 +51,7 @@ async function setup(page, width = 390) {
   await page.evaluate(() => {
     const { state, els } = window.__bookingBenefitFlowTest;
     for (const id of ['bookingConfirmModal', 'bookingBenefitModal', 'bookingDate',
-      'bookingReminderEnabled', 'bookingReminderLeadHours', 'memberNote', 'submitBookingButton',
+      'bookingReminderLeadHours', 'memberNote', 'submitBookingButton',
       'confirmBookingButton', 'closeBookingBenefitButton', 'backToBookingReviewButton', 'skipBookingBenefitsButton',
       'useBookingBenefitsButton', 'bookingConfirmMessage', 'bookingBenefitSubmitMessage', 'bookingBenefitSelectionStatus']) {
       els[id] = document.getElementById(id);
@@ -474,12 +473,15 @@ test('AC-LEAD-TIMING: after-midnight slot uses the actual start and restores leg
     const elapsed=reminderError();
     restoreReminderPreference({reminderEnabled:true,reminderTime:'23:00'});
     const legacy=[reminderError(),reminderPreference()];
-    restoreReminderPreference({reminderEnabled:false});
+    document.getElementById('bookingReminderLeadHours').value='none';
+    const selectedOff=[reminderError(),reminderPreference()];
+    restoreReminderPreference({reminderEnabled:false,reminderLeadHours:24});
     const off=[reminderError(),reminderPreference(),document.querySelectorAll('#bookingReminderLeadHours [value=legacy]').length];
-    return {onTime,elapsed,legacy,off};
+    return {onTime,elapsed,legacy,selectedOff,off};
   });
   expect(actual.onTime).toEqual(['',{reminderEnabled:true,reminderLeadHours:1}]);
   expect(actual.elapsed).toContain('提醒時間已過');
   expect(actual.legacy).toEqual(['',{reminderEnabled:true,reminderTime:'23:00'}]);
+  expect(actual.selectedOff).toEqual(['',{reminderEnabled:false}]);
   expect(actual.off).toEqual(['',{reminderEnabled:false},0]);
 });

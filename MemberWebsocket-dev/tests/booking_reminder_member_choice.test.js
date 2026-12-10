@@ -8,14 +8,14 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 test('AC-001/002: member booking offers an optional LINE reminder from 1 to 24 hours and preserves the previous-day time on old records', () => {
   const html = read('booking/index.html');
   const app = read('booking/app.js');
-  assert.match(html, /id="bookingReminderEnabled" type="checkbox"/);
-  assert.match(html, /id="bookingReminderLeadHours" disabled/);
+  assert.doesNotMatch(html, /bookingReminderEnabled|booking-reminder-toggle/);
+  assert.match(html, /<select id="bookingReminderLeadHours">\s*<option value="none" selected>不提醒<\/option>/);
   assert.match(html, /bookingReminderConfirmSummary/);
-  assert.match(app, /bookingReminderLeadHours\.disabled = !els\.bookingReminderEnabled\.checked/);
+  assert.match(app, /raw === 'none'\) return \{ reminderEnabled: false \}/);
   assert.match(app, /function reminderError\(\)/);
   assert.match(app, /currentServerTimeMs\(\)/);
   assert.match(app, /\.\.\.reminderPreference\(\)/);
-  assert.match(app, /bookingReminderEnabled\.checked = booking\.reminderEnabled === true/);
+  assert.match(app, /if \(booking.reminderEnabled !== true\) return/);
   assert.match(app, /reminderTime \|\| '18:00'/);
   assert.match(app, /start - reminderLeadHours \* 3600000/);
   assert.match(app, /function restoreReminderPreference/);
