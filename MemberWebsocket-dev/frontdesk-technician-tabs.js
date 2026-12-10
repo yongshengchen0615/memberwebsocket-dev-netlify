@@ -45,7 +45,7 @@
  }
  window.FrontdeskTechnicianTabs={
   key,ordered,firstView,emptyLabel,
-  render(host,stores,{merchantHost,home,activeBusiness,selected,onSelect,onStore}){
+  render(host,stores,{merchantHost,activeBusiness,selected,onSelect,onStore}){
    const valid=stores.filter(x=>x?.business&&Array.isArray(x.technicians));
    reconcile(merchantHost,valid.map(store=>{
     const techs=ordered(store).filter(x=>x.technicianId);
@@ -55,9 +55,8 @@
    const store=valid.find(x=>x.business===activeBusiness);
    reconcile(host,ordered(store).map(tech=>{
     const id=key(store.business,tech.technicianId);
-    const prefix=store.business===home?store.sourceStoreDisplayName:(home?storeTitle(store):'');
-    const title=(prefix?prefix+'｜':'')+tech.name;
-    return {id,title,row:tech,value:{...tech,key:id,business:store.business,storeName:store.storeName}};
+    // The merchant is already identified in its own row.
+    return {id,title:tech.name,row:tech,value:{...tech,key:id,business:store.business,storeName:store.storeName}};
    }),'data-technician-key',selected,onSelect);
   },
   clear(...hosts){for(const host of hosts)if(host){host.replaceChildren();host.hidden=true;}},
