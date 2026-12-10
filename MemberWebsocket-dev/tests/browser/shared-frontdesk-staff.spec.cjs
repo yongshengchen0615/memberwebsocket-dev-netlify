@@ -30,6 +30,7 @@ test.beforeAll(async () => {
     '/frontdesk-edit-form.js':['frontdesk-edit-form.js','application/javascript'],
     '/frontdesk-member-edit-comparison.js':['frontdesk-member-edit-comparison.js','application/javascript'],
     '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
+    '/booking/contact-phone.js':['booking/contact-phone.js','application/javascript'],
     '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
@@ -743,4 +744,20 @@ test('SHARED_FRONTDESK_ACCOUNT_COLLAPSE — keep identity while shop controls re
  await summary.press('Space');
  await expect(page.locator('#staffHelp')).toBeVisible();
  expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.notifications.verify')).toHaveLength(operations);
+});
+
+
+test('AC-TW-PHONE-004: shared desk shows 09, keeps the dial target and does not change other number formats', async ({page})=>{
+  const f=await setup(page);
+  f.bookings['shop-a']=[
+    booking(bookingA,'台灣手機',{phone:'+886912345678'}),
+    booking(bookingB,'原格式市話',{phone:'02-12345678'}),
+    booking('10000000-0000-4000-8000-000000000005','遮罩電話',{phone:'0912-***-678'}),
+  ];
+  await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+  await expect(page.locator('a[href="tel:+886912345678"]')).toHaveText('0912345678');
+  await expect(page.locator('a[href="tel:0212345678"]')).toHaveText('02-12345678');
+  const masked=page.getByText('0912-***-678',{exact:true});
+  await expect(masked).toBeVisible();
+  await expect(masked.locator('xpath=ancestor-or-self::a')).toHaveCount(0);
 });

@@ -12,7 +12,7 @@ if(action==='user.booking.bootstrap')return {serverNow:'2026-10-30T00:00:00Z',to
 {bookingId:'on-card-done',bookingDate:'2026-11-02',status:'completed',startTime:'11:00',endTime:'12:00',items:[]}]};
 if(action==='user.booking.receipt.list')return {bookings:[],submissions:[{receiptId:'today',createdAt:'2026-10-29T16:00:00Z',status:'bound'},{receiptId:'yesterday',createdAt:'2026-10-29T15:59:00Z',status:'bound'}]};return originalTransport(c,t,k,action,payload);}});`;
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');
-if(u.pathname==='/booking/'){let html=fs.readFileSync(path.join(root,'booking/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');res.setHeader('Content-Type','text/html');res.end(html.replace('</body>','<script src="./common.js"></script><script src="/fixture.js"></script>'+['onsite-edit-policy.js','member-ui.js','app.js','booking-accessible.js','booking-receipt.js','calendar-flow.js','../dialog-accessibility.js'].map(f=>'<script src="'+f+'"></script>').join('')+'</body>'));return;}
+if(u.pathname==='/booking/'){let html=fs.readFileSync(path.join(root,'booking/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');res.setHeader('Content-Type','text/html');res.end(html.replace('</body>','<script src="./common.js"></script><script src="/fixture.js"></script>'+['onsite-edit-policy.js','contact-phone.js','member-ui.js','app.js','booking-accessible.js','booking-receipt.js','calendar-flow.js','../dialog-accessibility.js'].map(f=>'<script src="'+f+'"></script>').join('')+'</body>'));return;}
 if(u.pathname==='/booking/calendar-flow.js'){
   res.setHeader('Content-Type','application/javascript');
   // Exercise the same day dialog as a notification deep link after applying blocked-date policies.
@@ -149,6 +149,12 @@ for (const width of [390, 1280]) test('phone-only date displays reference items,
   await expect(page.locator('#bookingPhoneServiceList button')).toHaveCount(0);
   await expect(page.locator('#startDayBookingButton')).toBeHidden();
   await expect(page.locator('#bookingPhoneDial')).toHaveAttribute('href', 'tel:061234567');
+  await expect(page.locator('#bookingPhoneDial')).toHaveText('撥打店家電話：06-1234567');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('booking:settings-updated', {
+    detail: { settings: { phoneBookingNumber: '+886912345678' } },
+  })));
+  await expect(page.locator('#bookingPhoneDial')).toHaveAttribute('href', 'tel:+886912345678');
+  await expect(page.locator('#bookingPhoneDial')).toHaveAccessibleName('撥打店家電話：0912345678');
   await expect(page.locator('#appointmentPanel')).toBeHidden();
 });
 

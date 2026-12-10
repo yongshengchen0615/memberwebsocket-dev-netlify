@@ -50,8 +50,10 @@ test('member 360 contact fields preserve phone and birthday, including empty val
   const start = app.indexOf('  function memberProfileContactFields(member) {');
   const end = app.indexOf('\n  function renderMemberRecordsOverview()', start);
   assert.ok(start >= 0 && end > start, 'contact mapping must remain independently testable');
-  const fields = new Function(app.slice(start, end) + '\nreturn memberProfileContactFields;')();
-  assert.deepEqual(fields({ phone: '0912345678', birthday: '1994-06-15' }), [
+  const window = {};
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(root,'booking/contact-phone.js'),'utf8'),{window});
+  const fields = new Function('window',app.slice(start, end) + '\nreturn memberProfileContactFields;')(window);
+  assert.deepEqual(fields({ phone: '+886912345678', birthday: '1994-06-15' }), [
     ['聯絡電話', '0912345678'],
     ['生日', '1994/06/15'],
   ]);

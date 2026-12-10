@@ -663,7 +663,7 @@
     }
     if (els.bookingPhoneFallback) els.bookingPhoneFallback.hidden = Boolean(isHoliday || !phoneAllowed);
     if (phoneAllowed) {
-      const dialLabel = `撥打店家電話：${phone}`;
+      const dialLabel = `撥打店家電話：${window.BookingContactPhone?.format(phone) ?? phone}`;
       els.bookingPhoneDial.textContent = dialLabel;
       els.bookingPhoneDial.href = `tel:${phone.replace(/[ ()-]/g, '')}`;
       els.bookingPhoneDial.setAttribute('aria-label', dialLabel);

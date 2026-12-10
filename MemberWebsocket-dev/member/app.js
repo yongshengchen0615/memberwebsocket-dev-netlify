@@ -323,7 +323,7 @@
     const honorificDisplay = document.getElementById('memberHonorificName');
     if (honorificDisplay) honorificDisplay.textContent = honorificName || '未填寫';
     els.memberBirthday.textContent = String(profile.birthday || '未填寫');
-    els.memberPhone.textContent = String(profile.phone || '未填寫');
+    els.memberPhone.textContent = (window.BookingContactPhone?.format(profile.phone) ?? String(profile.phone || '').trim()) || '未填寫';
     window.MembershipProgress.render(els.membershipProgress, profile);
     els.membershipProgress.hidden=!tierEnabled;
     window.MemberMonthlyTierBenefits?.bind(document.querySelector('[data-member-monthly-tier-widget]'), state.config, state.idToken, profile, 'member');

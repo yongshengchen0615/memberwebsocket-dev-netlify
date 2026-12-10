@@ -450,7 +450,7 @@
 
     const phone = document.createElement('p');
     phone.className = 'booking-received-phone';
-    phone.textContent = `電話：${String(row.contactPhone || '—')}`;
+    phone.textContent = `電話：${(window.BookingContactPhone?.format(row.contactPhone) ?? row.contactPhone) || '—'}`;
     summary.appendChild(phone);
 
     const gender = document.createElement('p');

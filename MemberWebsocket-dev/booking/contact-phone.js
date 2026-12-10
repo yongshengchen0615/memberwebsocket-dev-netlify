@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // Booking contacts use local mobile digits; member profile identity remains E.164.
+  // Display Taiwan mobiles locally; leave stored numbers and SMS verification untouched.
   function format(value) {
     const phone = String(value ?? '').trim();
     const compact = phone.replace(/[()\s.\-]/g, '');
@@ -9,5 +9,10 @@
     return match ? `09${match[1]}` : phone;
   }
 
-  window.BookingContactPhone = Object.freeze({ format });
+  function dial(value) {
+    const number = String(value ?? '').replace(/[()\s.\-]/g, '');
+    return /^\+?\d{6,15}$/.test(number) ? number : '';
+  }
+
+  window.BookingContactPhone = Object.freeze({ format, dial });
 })();

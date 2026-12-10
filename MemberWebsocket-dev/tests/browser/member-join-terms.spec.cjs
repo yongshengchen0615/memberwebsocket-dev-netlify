@@ -3,7 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');let server,base;
 const terms={id:'terms-join-1',version:'7',title:'會員申請條款',summary:'QA 會員申請測試條款',body:'完整條款內容：會員申請前必須閱讀並同意目前有效版本。',required:true};
 const incomplete={memberId:'member-join-qa',memberCode:'',displayName:'QA Join Member',surname:'',salutation:'',birthday:'',phone:'',tier:'一般會員',status:'active',profileComplete:false,membershipRequired:true};
-function html(){return fs.readFileSync(path.join(root,'member/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/href="\.\.\//g,'href="/').replace(/href="\.\//g,'href="/member/').replace('</body>','<script src="/fixture.js"></script><script src="/member/member-phone.js"></script><script src="/member/profile-extension.js"></script><script src="/member/profile-unified-edit.js"></script><script src="/member/app.js"></script><script src="/vendor/friend-qrcode.js"></script><script src="/qr-scan-dialog.js"></script><script src="/member/member-growth.js"></script></body>');}
+function html(){return fs.readFileSync(path.join(root,'member/index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/href="\.\.\//g,'href="/').replace(/href="\.\//g,'href="/member/').replace('</body>','<script src="/fixture.js"></script><script src="/booking/contact-phone.js"></script><script src="/member/member-phone.js"></script><script src="/member/profile-extension.js"></script><script src="/member/profile-unified-edit.js"></script><script src="/member/app.js"></script><script src="/vendor/friend-qrcode.js"></script><script src="/qr-scan-dialog.js"></script><script src="/member/member-growth.js"></script></body>');}
 test.beforeAll(async()=>{server=http.createServer((req,res)=>{try{const u=new URL(req.url,'http://localhost');if(u.pathname==='/member-join'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html());return;}if(u.pathname==='/fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end(`
 const terms=${JSON.stringify(terms)},incomplete=${JSON.stringify(incomplete)};
 const active={...incomplete,memberCode:'QA-VERIFIED-1',surname:'林',salutation:'ms',birthday:'1991-01-01',phone:'+886912345678',phoneVerified:true,membershipRequired:false,profileComplete:true,joinedAt:'2026-10-05T00:00:00Z'};
@@ -87,7 +87,7 @@ test('member phone OTP appears beneath number input and must be entered before j
 test('verified phone uses the unified 14-day editor; changed phone requires OTP and preserves old value on error', async ({page}) => {
   await page.goto(base + '/member-join?active=1&otp=1');
   await expect(page.locator('#memberView')).toBeVisible();
-  await expect(page.locator('#memberPhone')).toContainText('+886912345678');
+  await expect(page.locator('#memberPhone')).toHaveText('0912345678');
   const editButton = page.locator('#editAllProfileButton');
   await expect(editButton).toBeEnabled();
   await editButton.click();
@@ -111,14 +111,16 @@ test('verified phone uses the unified 14-day editor; changed phone requires OTP 
   await page.locator('#allProfileOtpCode').fill('987654');
   await page.locator('#saveAllProfileEditButton').click();
   await expect(page.locator('#allProfileEditMessage')).toContainText('驗證碼不正確');
-  await expect(page.locator('#memberPhone')).toContainText('+886912345678');
+  await expect(page.locator('#memberPhone')).toHaveText('0912345678');
 
   await page.locator('#allProfileOtpCode').fill('123456');
   await page.locator('#saveAllProfileEditButton').click();
   await expect(page.locator('#allProfileEditModal')).toBeHidden();
-  await expect(page.locator('#memberPhone')).toContainText('+886923456789');
+  await expect(page.locator('#memberPhone')).toHaveText('0923456789');
   const calls = await page.evaluate(() => qaJoinCalls.filter(x => x.action === 'user.member.phone.send' || x.action === 'user.member.profile.save'));
-  expect(calls.filter(x => x.action === 'user.member.phone.send')).toHaveLength(1);
+  const sent = calls.filter(x => x.action === 'user.member.phone.send');
+  expect(sent).toHaveLength(1);
+  expect(sent[0].payload.phone).toBe('+886923456789');
   expect(calls.filter(x => x.action === 'user.member.profile.save' && x.payload.otpCode === '123456' && x.payload.reason)).toHaveLength(1);
 });
 

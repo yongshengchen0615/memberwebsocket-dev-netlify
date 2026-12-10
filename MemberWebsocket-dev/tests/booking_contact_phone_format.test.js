@@ -52,3 +52,15 @@ test('AC-004 booking APIs normalize Taiwan mobile on write and on read without c
   assert.match(group, /phone:formatBookingPhone\(asText\(body\.contactPhone/);
   assert.match(group, /contactPhone:r\.service_recipient_member_id \? "" : formatBookingPhone\(r\.contact_phone/);
 });
+
+
+test('AC-TW-PHONE-005 shared dial formatter retains legitimate targets and rejects masked or malformed ones',()=>{
+  const window={};
+  vm.runInNewContext(read('booking/contact-phone.js'),{window});
+  const {format,dial}=window.BookingContactPhone;
+  assert.equal(format('+886912345678'),'0912345678');
+  assert.equal(dial('+886912345678'),'+886912345678');
+  assert.equal(dial('02-12345678'),'0212345678');
+  assert.equal(format('0912-***-678'),'0912-***-678');
+  for(const value of ['0912-***-678','09••••••12','X0912345678','javascript:0912345678','＋886912345678','']) assert.equal(dial(value),'',value);
+});

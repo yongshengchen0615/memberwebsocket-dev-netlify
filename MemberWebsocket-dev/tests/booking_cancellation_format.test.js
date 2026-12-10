@@ -27,7 +27,7 @@ test('admin cancellation request card uses the normalized booking format', () =>
   assert.match(ui, /summaryMetaItem\('總服務時間'/);
   assert.match(ui, /summaryMetaItem\('總金額'/);
   assert.match(ui, /bookingContactName\(row\)/);
-  assert.match(ui, /電話：\$\{String\(row\.contactPhone/);
+  assert.match(ui, /電話：\$\{\(window\.BookingContactPhone\?\.format\(row\.contactPhone\) \?\? row\.contactPhone\)/);
   assert.match(ui, /appendParticipants\(summary, row\.participants/);
   assert.match(ui, /預約項目：\$\{participantItemsLabel/);
   assert.match(ui, /預約技師：/);

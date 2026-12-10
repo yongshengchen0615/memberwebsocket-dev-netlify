@@ -23,13 +23,14 @@ test('AC-LPH-001: all booking LINE phone rows display local 09 format for Taiwan
     '【櫃檯確認修改】', '電話：+886 (0)912-345-678',
     '【櫃檯拒絕預約】', '【原預約資料】', '電話：0912-345-678',
     '【櫃檯新增的預約資料】', '電話：+886-912-345-678',
-    '【預約提醒】', '聯絡電話：+886912345678', '手機：+886912345678', '聯絡手機：+886912345678',
+    '【預約提醒】', '聯絡電話：+886912345678', '手機：+886912345678', '聯絡手機：+886912345678', '手機號碼：+886912345678',
   ].join('\n');
   const output = display(notice, formatBookingPhone);
   assert.equal((output.match(/^電話：0912345678$/gm) || []).length, 5);
   assert.match(output, /^聯絡電話：0912345678$/m);
   assert.match(output, /^手機：0912345678$/m);
   assert.match(output, /^聯絡手機：0912345678$/m);
+  assert.match(output, /^手機號碼：0912345678$/m);
   assert.doesNotMatch(output, /電話：\+?886/);
   assert.match(output, /【櫃檯新增的預約資料】/);
 });
