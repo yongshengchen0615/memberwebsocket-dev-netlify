@@ -616,6 +616,59 @@ test('touch returns during late momentum before it settles and rejects unrelated
   }finally{await context.close();}
 });
 
+test('a touch fling expands an initially offscreen collapsed guest before scrolling settles', async ({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:720},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  const page=await context.newPage();
+  try {
+    await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <div id="scroller" style="height:300px;overflow:auto;overflow-anchor:none">
+        <div style="height:395px"></div>
+        <details id="guest"><summary>第三位預約人</summary><label id="gender">性別</label></details>
+        <div style="height:1200px"></div>
+      </div>`);
+    await page.addScriptTag({content:read('booking/required-scroll.js')});
+    await page.evaluate(()=>{
+      const scroller=document.querySelector('#scroller'),guest=document.querySelector('#guest');
+      const add=scroller.addEventListener.bind(scroller);
+      scroller.addEventListener=(type,...args)=>{if(type!=='scrollend')add(type,...args);};
+      const field={element:document.querySelector('#gender'),message:'第三位預約人：請選擇性別'};
+      const collapsed={element:guest.querySelector('summary'),reveal:()=>{
+        guest.open=true;
+        return field;
+      }};
+      BookingRequiredScroll.install(scroller,()=>[guest.open?field:collapsed]);
+    });
+    const cdp=await context.newCDPSession(page);
+    const send=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:175,y,id:1}]:[]});
+    await send('touchStart',240);
+    await send('touchMove',220);
+    await send('touchMove',198);
+    const aboveFold=await page.locator('#guest summary').evaluate(summary=>
+      summary.getBoundingClientRect().top>document.querySelector('#scroller').getBoundingClientRect().bottom);
+    expect(aboveFold).toBe(true);
+    await send('touchEnd');
+    // Drive sampled momentum offsets while keeping the actual touch intent.
+    // Never reach the scroll limit and do not send a second gesture.
+    const outcome=await page.evaluate(()=>new Promise(resolve=>{
+      const scroller=document.querySelector('#scroller'),guest=document.querySelector('#guest');
+      const initial=scroller.scrollTop,start=performance.now();
+      function advance(now){
+        const progress=Math.min(1,(now-start)/700);
+        if(guest.open||progress===1){
+          resolve({opened:guest.open,beforeEnd:progress<1,inView:scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight-100});
+          return;
+        }
+        scroller.scrollTop=initial+(570-initial)*progress;
+        requestAnimationFrame(advance);
+      }
+      requestAnimationFrame(advance);
+    }));
+    expect(outcome).toEqual({opened:true,beforeEnd:true,inView:true});
+    await expect(page.locator('.booking-required-scroll-notice')).toHaveText('第三位預約人：請選擇性別');
+    await expect(page.locator('.booking-required-scroll-notice')).toBeInViewport();
+  }finally{await context.close();}
+});
+
 test('member onsite option requires the right service, guest and merchant setting',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.setContent(`<main id="appointmentPanel"><div class="booking-selection-modal-body">
@@ -887,8 +940,13 @@ test('dated member technician roster hides those on leave and replaces a stale c
  await expect(picker.locator('option[value="manual-off"]')).toHaveCount(1);
 });
 
-for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service'],[true,'gender'],[true,'technician']]) {
- test(`missing required booking field opens only its guest and outlines the required field (${grouped?'two guests':'one guest'}, ${missing})`,async({page})=>{
+for (const [grouped,missing,jumpToGuest] of [
+ [false,'service'],[false,'time'],[true,'service'],[true,'gender'],[true,'technician'],
+ [true,'gender',2],[true,'technician',3],
+]) {
+ test(jumpToGuest
+  ? `one fast downward scroll catches offscreen collapsed guest ${jumpToGuest} above the bottom`
+  : `missing required booking field opens only its guest and outlines the required field (${grouped?'two guests':'one guest'}, ${missing})`,async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:grouped?'no-preference':'reduce'});
   await page.setContent(`<section id="appointmentPanel" class="booking-selection-modal">
@@ -897,13 +955,13 @@ for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service
     <fieldset class="selected-service-fieldset"><div id="selectedServiceList"></div></fieldset>
     <div id="selectionSummary"></div><div id="formMessage"></div>
     <fieldset class="slot-fieldset" style="min-height:100px"><legend>可預約時間</legend><div id="slotGrid"></div></fieldset>
-    <input id="bookingDate" value="2099-03-01"><div style="height:640px"></div></div></div></section>`);
+    <input id="bookingDate" value="2099-03-01"><div style="height:950px"></div></div></div></section>`);
   await page.addStyleTag({content:read('booking/group-booking.css')});
   await page.addStyleTag({content:`.booking-selection-modal-body{max-height:295px;overflow:auto;margin:18px}.service-picker-fieldset{min-height:100px}`});
   await page.evaluate(()=>{
     window.BookingServiceTypeColor={slot:()=>0};
     window.BookingSystem={showNotice:()=>{},request:async(_cfg,_type,_token,action)=>action==='user.booking.group.bootstrap'?
-      {settings:{maxPartySize:2,requirePrimaryTechnician:false,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:false},
+      {settings:{maxPartySize:3,requirePrimaryTechnician:false,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:false},
        technicians:[{technicianId:'one',name:'一號',isActive:true},{technicianId:'two',name:'二號',isActive:true}],bookingGroups:{}}:
       {settings:{},bookings:[],slots:[],services:[{serviceId:'sample',title:'測試服務',isActive:true,durationMinutes:30}]}};
     if(!crypto.randomUUID)crypto.randomUUID=()=> '50000000-0000-4000-8000-000000000001';
@@ -913,7 +971,7 @@ for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service
     document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
     await BookingSystem.request({},'member','fixture','user.booking.bootstrap');
   });
-  const cards=page.locator('#participantCardList .participant-card'),first=cards.nth(0),target=cards.nth(grouped?1:0);
+  const cards=page.locator('#participantCardList .participant-card'),first=cards.nth(0),target=cards.nth(jumpToGuest?jumpToGuest-1:grouped?1:0);
   await first.locator('.participant-gender-field select').selectOption('male');
   await first.locator('.participant-technician-field select').selectOption('one');
   if(missing==='time')await page.evaluate(()=>{
@@ -932,6 +990,13 @@ for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service
   if(grouped){
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('booking:selection-changed',{detail:{items:[{serviceId:'sample',quantity:1}]}})));
     await page.locator('.participant-add-button').click();
+    if(jumpToGuest===3){
+      const second=cards.nth(1);
+      await second.locator('.participant-gender-field select').selectOption('female');
+      await second.locator('.participant-technician-field select').selectOption('two');
+      await second.getByRole('button',{name:/增加 測試服務/}).click();
+      await page.locator('.participant-add-button').click();
+    }
     if(missing!=='gender')await target.locator('.participant-gender-field select').selectOption('male');
     if(missing!=='technician')await target.locator('.participant-technician-field select').selectOption('two');
     if(missing!=='service')await target.getByRole('button',{name:/增加 測試服務/}).click();
@@ -948,24 +1013,39 @@ for (const [grouped,missing] of [[false,'service'],[false,'time'],[true,'service
   const anchor=missing==='time'?page.locator('.slot-fieldset'):target.locator(grouped?'summary':'.service-picker-fieldset');
   const scroller=page.locator('.booking-selection-modal-body');
   const notice=scroller.locator('.booking-required-scroll-notice');
-  await anchor.evaluate(el=>{
+  await anchor.evaluate((el,jump)=>{
     const scroller=el.closest('.booking-selection-modal-body');
-    scroller.scrollTo({top:scroller.scrollTop+el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-45,behavior:'instant'});
-  });
-  await expect.poll(()=>anchor.evaluate(el=>{
+    scroller.scrollTo({top:scroller.scrollTop+el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-(jump?scroller.clientHeight+40:45),behavior:'instant'});
+  },Boolean(jumpToGuest));
+  await expect.poll(()=>anchor.evaluate((el,jump)=>{
     const panel=el.closest('.booking-selection-modal-body');
     const offset=el.getBoundingClientRect().top-panel.getBoundingClientRect().top;
-    return offset>=40 && offset<=50;
-  })).toBe(true);
+    const expected=jump?panel.clientHeight+40:45;
+    return Math.abs(offset-expected)<5;
+  },Boolean(jumpToGuest))).toBe(true);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await expect(notice).toHaveCount(0);
   const rect=await scroller.boundingBox();
   await page.mouse.move(rect.x+26,rect.y+140);
-  await page.mouse.wheel(0,410);
+  if(jumpToGuest)await scroller.evaluate(panel=>{
+    window.bookingCrossingOffsets=[];
+    panel.addEventListener('scroll',()=>window.bookingCrossingOffsets.push({top:panel.scrollTop,max:panel.scrollHeight-panel.clientHeight}),{passive:true});
+  });
+  await page.mouse.wheel(0,jumpToGuest?560:410);
+  if(jumpToGuest){
+    await expect.poll(()=>page.evaluate(()=>window.bookingCrossingOffsets.length)).toBeGreaterThan(0);
+    expect(await page.evaluate(()=>window.bookingCrossingOffsets.every(({top,max})=>top<max-100))).toBe(true);
+  }
   await expect(target).toHaveAttribute('open','');
   const message={time:'請選擇預約時間',service:'請選擇服務項目',gender:'請選擇性別',technician:'請選擇技師'};
   await expect((missing==='time'?scroller:target).locator('.booking-required-scroll-notice')).toContainText(message[missing]);
   if(grouped)await expect(first).not.toHaveAttribute('open','');
+  if(jumpToGuest===3){
+    const second=cards.nth(1);
+    await expect(second).not.toHaveAttribute('open','');
+    await expect(second.locator('.participant-gender-field select')).toHaveValue('female');
+    await expect(second.locator('.participant-technician-field select')).toHaveValue('two');
+  }
   const field=missing==='time'?anchor:target.locator({service:'.service-picker-fieldset',gender:'.participant-gender-field',technician:'.participant-technician-field'}[missing]);
   await expect(field).toHaveClass(/booking-required-field-outline/);
   await expect(scroller.locator('.booking-required-field-outline')).toHaveCount(1);

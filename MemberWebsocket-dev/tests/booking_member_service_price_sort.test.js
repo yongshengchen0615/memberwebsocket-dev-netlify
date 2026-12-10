@@ -135,7 +135,7 @@ test('AC-005: shared sorter loads before both booking renderers with cache-buste
   const groupIndex = html.indexOf('group-booking.js?v=');
   const appIndex = html.indexOf('app.js?v=');
   assert.ok(sorterIndex >= 0 && sorterIndex < groupIndex && sorterIndex < appIndex);
-  const requiredScrollIndex = html.indexOf('required-scroll.js?v=20261210-1');
+  const requiredScrollIndex = html.indexOf('required-scroll.js?v=20261210-2');
   assert.match(html,/group-booking\.css\?v=[^"]+&amp;collapsed-required=20261209-1&amp;required-order=20261210-1"/);
   assert.ok(requiredScrollIndex > sorterIndex && requiredScrollIndex < groupIndex);
   assert.match(html,/group-booking\.js\?v=[^"]+&required-scroll=20261209-1&/);

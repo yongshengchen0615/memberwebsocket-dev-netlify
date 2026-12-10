@@ -95,11 +95,14 @@
       const scrollTop = Math.min(observedScrollTop,currentScrollTop);
       const travelled = currentScrollTop - scrollTop;
       const atEnd = currentScrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+      // A collapsed guest's summary can start below the viewport and cross
+      // it entirely in one gesture. Keep that reveal target in the sample;
+      // queueCheck still requires a real crossing and unchanged layout.
       pending = {gesture, visible, scrollTop, time:now, atEnd,
         fields:missingFields().filter(({element}) => element.getClientRects().length).map(item => {
           const bounds = item.element.getBoundingClientRect();
           return {...item,bottom:bounds.bottom+travelled,top:bounds.top+travelled,position:bounds.bottom+currentScrollTop};
-        }).filter(item => item.top < visible.bottom)};
+        }).filter(item => item.reveal || item.top < visible.bottom)};
       // A later click or layout change can leave an unfinished field above
       // the viewport. At the scroll limit a new gesture may emit no scroll.
       if (atEnd && pending.fields.some(item => item.bottom <= visible.top+1)) queueCheck();
