@@ -1,0 +1,33 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const input = import('../supabase/functions/_shared/native-booking-settings.mjs');
+
+const options = {
+ record: value => value !== null && typeof value === 'object' && !Array.isArray(value),
+ nativeDate: value => typeof value === 'string' && Number.isFinite(Date.parse(value)),
+ uuid: /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,
+};
+const settings = {
+ action: 'admin.booking.settings.save', expectedUpdatedAt: '2026-12-10T00:00:00Z',
+ slotIntervalMinutes: 30, minAdvanceDays: 0, maxAdvanceDays: 30, pendingBookingLimit: 2,
+ storeServiceMinutes: 10, phoneBookingNumber: '', snapshotLocationRequired: false, snapshotLocations: [],
+};
+const read = async extra => (await input).nativeBookingInput({...settings,...extra}, options);
+
+test('AC-STORE-NAME-001: existing shared settings accepts one trimmed label without changing times', async () => {
+ const out = await read({storeServiceName: '  到店暖身 ♨  '});
+ assert.equal(out.storeServiceName,'到店暖身 ♨');
+ assert.equal(out.storeServiceMinutes,10);
+ assert.equal(out.pendingBookingLimit,2);
+});
+test('AC-STORE-NAME-002: explicit empty label resets to the default; an old client omits the change', async () => {
+ assert.equal((await read({storeServiceName:'  '})).storeServiceName,'店內服務');
+ assert.equal(Object.hasOwn(await read({}),'storeServiceName'),false);
+});
+test('AC-STORE-NAME-003: the label contract rejects control characters, long values and non-string payloads', async () => {
+ for (const storeServiceName of ['\n到店', '到店\n暖身', '到店\t暖身', '到店\u2028暖身', 'a'.repeat(61), 1, null, ['到店']]) {
+  await assert.rejects(read({storeServiceName}), error => error?.code==='PLATFORM_INVALID_INPUT');
+ }
+ assert.equal((await read({storeServiceName:'😀'.repeat(60)})).storeServiceName,'😀'.repeat(60));
+});

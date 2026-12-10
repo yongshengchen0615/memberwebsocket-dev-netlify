@@ -26,7 +26,9 @@ test('AC-002 admin phone is part of draft detection, validation, save, readback'
   assert.match(admin,/INVALID_PHONE_BOOKING_NUMBER|店家電話格式錯誤/);
   assert.match(adminApi,/phoneBookingNumber: String\(row\?\.phone_booking_number \|\| ""\)/);
   // v11 delegates to v10, v9 and v8; phone validation and CAS remain in the original chain.
-  assert.match(adminApi,/save_booking_shared_settings_v11/);
+  assert.match(adminApi, /save_booking_shared_settings_v13/);
+  assert.match(require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../supabase/migrations/20261210222057_booking_store_service_name.sql'), 'utf8'), /FROM public\.save_booking_shared_settings_v11\(/);
   assert.match(read('supabase/migrations/20261130023350_booking_slot_buffer_minutes_20261130.sql'),/save_booking_shared_settings_v10\(/);
   assert.match(read('supabase/migrations/20261108210000_booking_end_overrun_minutes.sql'),/save_booking_shared_settings_v9\(/);
   assert.match(read('supabase/migrations/20261108173000_booking_allow_end_overrun.sql'),/save_booking_shared_settings_v8\(/);

@@ -73,6 +73,11 @@ test('shared switched store: validated consent, own pending queue, independently
    await h.db.exec(`create or replace function ${tenant.runtime_schema}.booking_price_context_time() returns void language sql as $$select null::void$$`);
   }
   await install(h);
+  const nameSettings=sql('20261210222057_booking_store_service_name.sql');
+  const nameNotices=sql('20261210222547_booking_store_service_notice_name.sql');
+  await h.db.exec(nameSettings.slice(0,nameSettings.indexOf('CREATE FUNCTION public.save_booking_shared_settings_v13')));
+  await h.db.exec(nameNotices.slice(0,nameNotices.indexOf('-- Install the verified functions')));
+  await h.db.exec("select platform_private.patch_store_service_notice('platform_private.execute_shared_frontdesk_booking(uuid,text,text,timestamptz,text,jsonb)'::regprocedure);");
   await h.db.query('update platform_private.tenants set features=features||\'{"frontdesk":true}\'::jsonb where id=any($1::uuid[])',[[a.id,b.id]]);
   const rpc=async(name,args,error)=>{
    const r=await h.rpc(name,args);
@@ -133,7 +138,9 @@ test('shared switched store: validated consent, own pending queue, independently
     select $1,id,title,duration_minutes,price_amount,1 from SHOP.booking_services where id=$2`,[row.id,storeService]);
    return {id:row.id,version:row.version};
   });
+  await toTenant(a,"update SHOP.booking_services set title='商家 A 暖身' where id=$1",[storeService]);
   const x=await booking(a,day,'13:00','13:30'),y=await booking(a,day,'14:00','14:30');
+  await toTenant(a,"update SHOP.booking_services set title='商家 A 之後改名' where id=$1",[storeService]);
   const z=await booking(a,another,'13:00','13:30'),foreign=await booking(b,day,'13:00','13:30');
   const queue=await call(a,'bookings',{date:day});
   assert.deepEqual(queue.bookings.map(x=>x.id),[x.id,y.id]);assert.equal(queue.rejectionSettings,undefined);
@@ -162,6 +169,9 @@ test('shared switched store: validated consent, own pending queue, independently
   assert.equal(confirmation.length,1);assert.equal(confirmation[0].metadata.authority,'shared');
   const sent=(await toTenant(a,"select channel,count(*)::int n from SHOP.notice_outbox where booking_id=$1 and event_key like 'frontdesk.confirmed:%' and recipient=$2 group by channel",[x.id,merchantAdmin])).rows;
   assert.ok(sent.some(row=>row.channel==='admin'&&row.n===1),JSON.stringify(sent));
+  const sentText=(await toTenant(a,"select message_text from SHOP.notice_outbox where booking_id=$1 and event_key like 'frontdesk.confirmed:%' and channel='admin' and recipient=$2",[x.id,merchantAdmin])).rows[0].message_text;
+  assert.match(sentText,/含商家 A 暖身 10 分鐘/);
+  assert.doesNotMatch(sentText,/商家 A 之後改名/);
 
   // Exercise the adopted-source wrapper against the same real pending data and
   // reviewed transaction. Only the separate edit engine and the already-tested
@@ -325,13 +335,26 @@ test('shared switched store: validated consent, own pending queue, independently
   assert.deepEqual((await adopted('bookings',{date:day})).bookings.map(x=>x.id),[foreign.id]);
   assert.deepEqual((await adopted('bookings',{bookingId:x.id})).bookings,[]);
   assert.equal((await adopted('booking.edit.options',{bookingId:foreign.id})).changed,false);
+  await h.db.exec("select platform_private.patch_store_service_notice('platform_private.execute_source_frontdesk_booking(uuid,uuid,text,text,timestamptz,text,jsonb)'::regprocedure);");
+  await toTenant(b,'update SHOP.members set is_test_account=false where id=$1',[service.get(b.id).member]);
+  await toTenant(b,"update SHOP.booking_services set title='商家 B 暖身' where id=$1",[storeService]);
   const confirmedFromSource=await booking(b,plus(10),'13:00','13:30');
+  await toTenant(b,"update SHOP.booking_services set title='商家 B 之後改名' where id=$1",[storeService]);
   const sourceDone=await adopted('booking.update',body(confirmedFromSource,'confirmed'));
   assert.equal(sourceDone.booking.status,'confirmed');
   assert.equal(sourceDone.dispatchTenantId,b.id);
+  const sourceNotice=(await toTenant(b,"select message_text from SHOP.notice_outbox where booking_id=$1 and event_key like 'frontdesk.confirmed:%' and channel='admin' and recipient=$2",[confirmedFromSource.id,merchantAdmin])).rows[0].message_text;
+  assert.match(sourceNotice,/含商家 B 暖身 10 分鐘/);
+  assert.doesNotMatch(sourceNotice,/商家 A|商家 B 之後改名/);
   const refusedFromSource=await booking(b,plus(11),'14:00','14:30');
   const sourceRejected=await adopted('booking.update',{...body(refusedFromSource,'rejected'),rejectionReason:'technician_leave'});
   assert.equal(sourceRejected.booking.status,'rejected');
+  const rejection=(await h.db.query('select platform_private.frontdesk_rejection_store_filtered_json($1,$2) as details',
+   [b.runtime_schema,refusedFromSource.id])).rows[0].details;
+  assert.equal(rejection.status,'rejected');
+  assert.deepEqual(rejection.services,[{title:'測試',quantity:1}]);
+  assert.doesNotMatch(JSON.stringify(rejection),/商家 B 之後改名/);
+  await toTenant(b,'update SHOP.members set is_test_account=true where id=$1',[service.get(b.id).member]);
   await h.db.query("update platform_private.frontdesk_staff set permission_mode='notify_only' where tenant_id=$1 and line_user_id=$2",[a.id,sourceStaff]);
   await adopted('bookings',{},'FRONTDESK_REVIEW_REQUIRED');
   await h.db.query("update platform_private.frontdesk_staff set permission_mode='review' where tenant_id=$1 and line_user_id=$2",[a.id,sourceStaff]);

@@ -52,7 +52,9 @@ test('AC-MIN-004/005: solo technician overrun setting keeps legacy defaults read
   assert.match(sql,/p_start<w\.nominal_close/);
   assert.match(edge,/maxEndOverrunMinutes: Number\(row\?\.max_end_overrun_minutes \?\? 0\)/);
   assert.match(edge,/INVALID_BOOKING_END_OVERRUN_MINUTES/);
-  assert.match(edge,/save_booking_shared_settings_v11/);
+  assert.match(edge, /save_booking_shared_settings_v13/);
+  assert.match(require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../supabase/migrations/20261210222057_booking_store_service_name.sql'), 'utf8'), /FROM public\.save_booking_shared_settings_v11\(/);
   assert.match(edge,/p_max_end_overrun_minutes: usesRoster \? null : body\.maxEndOverrunMinutes \?\? null/);
 });
 

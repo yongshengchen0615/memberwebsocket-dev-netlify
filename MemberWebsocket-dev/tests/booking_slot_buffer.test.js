@@ -53,7 +53,9 @@ test('AC-005: the technician setting owns the booking gap; former store settings
   assert.match(roster, /bookingBufferMinutes/);
   assert.match(api, /const slotBufferMinutes = usesRoster \? null : body\.slotBufferMinutes/);
   assert.match(api, /slotBufferMinutes: Number\(row\?\.slot_buffer_minutes \?\? 0\)/);
-  assert.match(api, /save_booking_shared_settings_v11/);
+  assert.match(api, /save_booking_shared_settings_v13/);
+  assert.match(require('node:fs').readFileSync(require('node:path').resolve(__dirname,
+    '../supabase/migrations/20261210222057_booking_store_service_name.sql'), 'utf8'), /FROM public\.save_booking_shared_settings_v11\(/);
   assert.match(api, /p_slot_buffer_minutes: slotBufferMinutes/);
   assert.match(api, /INVALID_BOOKING_SLOT_BUFFER/);
   assert.match(member, /slotBufferMinutes: Number\(row\?\.slot_buffer_minutes \?\? 0\)/);

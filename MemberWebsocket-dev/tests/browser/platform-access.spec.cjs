@@ -2873,6 +2873,7 @@ test('native booking settings retain the real settings transactions without read
   await h.db.exec(rosterInstaller.slice(0,rosterInstaller.indexOf('create function platform_private.install_booking_roster_internal_base_writers')));
   await h.db.exec(read('20261205164533_root_native_member_onsite_settings.sql'));
   await h.db.exec(read('20261205164538_root_native_member_onsite_general_settings.sql'));
+  await h.db.exec(read('20261210222057_booking_store_service_name.sql'));
   const typeSql=read('20260919084927_booking_service_type_completion_rewards.sql')
     .match(/create or replace function public\.save_booking_service_type\([\s\S]+?\$function\$;/)[0];
   const typeRemove=read('20260910233000_booking_admin_crud_batch.sql')
@@ -2915,14 +2916,16 @@ test('native booking settings retain the real settings transactions without read
   const catalog=await check('admin.booking.manage.bootstrap');
   expect(catalog.settings).toMatchObject({pendingBookingLimit:0,storeServiceMinutes:10,slotBufferMinutes:10});
   expect(catalog).not.toHaveProperty('bookings');
-  const config={expectedUpdatedAt:catalog.settings.updatedAt,pendingBookingLimit:2,storeServiceMinutes:45,
+  const config={expectedUpdatedAt:catalog.settings.updatedAt,pendingBookingLimit:2,storeServiceMinutes:45,storeServiceName:'  到店暖身  ',
     workStartTime:'08:00',workEndTime:'23:00',minAdvanceDays:1,maxAdvanceDays:21,slotIntervalMinutes:15,
     snapshotLocationRequired:true,snapshotLocations:[{name:'測試門市',latitude:25,longitude:121,radiusMeters:100}],
     phoneBookingNumber:'0912345678'};
   const saved=(await check('admin.booking.settings.save',config)).settings;
-  expect(saved).toMatchObject({pendingBookingLimit:2,storeServiceMinutes:45,slotBufferMinutes:10,
+  expect(saved).toMatchObject({pendingBookingLimit:2,storeServiceMinutes:45,slotBufferMinutes:10,storeServiceName:'到店暖身',
     reminderEnabled:true,minAdvanceDays:1,workStartTime:'08:00',snapshotLocations:config.snapshotLocations});
   expect((await call('admin.booking.settings.save',config)).body.error.code).toBe('BOOKING_SETTINGS_CONFLICT');
+  expect((await check('admin.booking.manage.bootstrap')).settings.storeServiceName).toBe('到店暖身');
+  expect((await call('admin.booking.settings.save',{...config,expectedUpdatedAt:saved.updatedAt,storeServiceName:'兩\n行'})).status).toBe(400);
   expect((await call('admin.booking.manage.bootstrap',{business:other.slug})).status).toBe(401);
   const messages={expectedUpdatedAt:saved.updatedAt,requestId:crypto.randomUUID(),bookingNotice:'原表單預約規則',
    pendingMessage:'請候確認',reminderMessage:'請準時',onsiteEditMessage:'請至現場詢問',holidayNotice:'',outOfRangeNotice:''};
