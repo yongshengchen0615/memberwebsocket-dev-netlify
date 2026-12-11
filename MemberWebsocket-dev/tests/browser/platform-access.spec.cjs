@@ -3025,6 +3025,11 @@ test('native booking settings retain the real settings transactions without read
   // This fixture installs the root surface, not the regular operator RPCs.
   await h.db.exec(read('20261205164547_admin_technician_initial_availability.sql').split('DO $patch$')[0]);
   await h.db.exec(read('20261205164548_root_admin_technician_initial_availability.sql').split('-- Native review pairing transaction.')[0]);
+  await h.db.exec(read('20261211191734_booking_month_technician_leave_ready.sql').split('-- The existing, service-only calendar')[0]);
+  const monthlySql=read('20261211191837_admin_confirm_no_leave_month.sql');
+  await h.db.exec(monthlySql.split('-- The ordinary merchant route')[0]);
+  await h.db.exec('-- The native root route'+monthlySql.split('-- The native root route')[1]);
+
   await h.db.exec(`ALTER TABLE ${schema}.bookings ADD COLUMN IF NOT EXISTS party_size int DEFAULT 1,
       ADD COLUMN IF NOT EXISTS start_at timestamp, ADD COLUMN IF NOT EXISTS end_at timestamp;
     CREATE TABLE IF NOT EXISTS ${schema}.booking_participant_reservations
@@ -3058,6 +3063,19 @@ test('native booking settings retain the real settings transactions without read
   const leave=await check('platform.technician.availability.vacation.save',
     {technicianId:technician,expectedVersion:schedule.version,addDates:[day],removeDates:[]});
   expect(leave.vacations).toContainEqual(expect.objectContaining({startDate:day,source:'admin'}));
+  const nextLeaveMonth=(await h.db.query("select to_char(date_trunc('month',now() at time zone 'Asia/Taipei')+interval '3 month','YYYY-MM') v")).rows[0].v;
+  const monthlyAction='platform.technician.availability.vacation.month-confirm';
+  const monthly={technicianId:technician,expectedVersion:leave.version,month:nextLeaveMonth,confirmed:true};
+  expect((await call(monthlyAction,{...monthly,business:other.slug})).status).toBe(401);
+  expect((await call(monthlyAction,{...monthly,surface:'frontdesk'})).status).toBe(403);
+  const monthlyReply=await check(monthlyAction,monthly);
+  expect(monthlyReply.noLeaveMonths).toEqual([nextLeaveMonth]);
+  expect((await call(monthlyAction,{...monthly,confirmed:false})).status).toBe(409);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','false'::jsonb) WHERE id=$1",[first.id]);
+  expect((await call(monthlyAction,{...monthly,confirmed:false,expectedVersion:monthlyReply.version})).status).toBe(403);
+  await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{technician}','true'::jsonb) WHERE id=$1",[first.id]);
+  expect((await check(monthlyAction,{...monthly,confirmed:false,expectedVersion:monthlyReply.version})).noLeaveMonths).toEqual([]);
+
   expect((await h.db.query('SELECT actor FROM platform_private.audit_events WHERE tenant_id=$1 AND action=$2',
     [first.id,'TECHNICIAN_SELF_LEAVE_POLICY_UPDATED'])).rows).toEqual([{actor:h.root}]);
   expect((await call('platform.technician.availability.get',{technicianId:crypto.randomUUID()})).status).toBe(404);

@@ -308,6 +308,29 @@ test('TECH-AVAIL delegation schedules an unlinked roster record and retains conc
   assert.equal((await h.db.query('select count(*)::int n from platform_private.technician_schedules where technician_id=$1 and archived_at is not null',[pairing])).rows[0].n,1);
   const localAudit=await h.db.query(`select action from ${t.runtime_schema}.booking_audit_events where target_id=$1 order by created_at`,[id]);
   assert.deepEqual(localAudit.rows.map(row=>row.action),['BOOKING_TECHNICIAN_CREATED','BOOKING_TECHNICIAN_UPDATED','BOOKING_TECHNICIAN_UPDATED']);
+  const migrationsNow=fs.readdirSync(migrations);
+  const datedRead=migrationsNow.find(f=>f.endsWith('_booking_month_technician_leave_ready.sql'));
+  await h.db.exec(fs.readFileSync(path.join(migrations,datedRead),'utf8').split('-- The existing, service-only calendar')[0]);
+  const datedWrite=migrationsNow.find(f=>f.endsWith('_admin_confirm_no_leave_month.sql'));
+  if(datedWrite)await h.db.exec(fs.readFileSync(path.join(migrations,datedWrite),'utf8').split('-- The native root route')[0]);
+  const month=(await h.db.query("select to_char(date_trunc('month',now() at time zone 'Asia/Taipei')+interval '3 month','YYYY-MM') v")).rows[0].v;
+  const monthDay=month+'-01';
+  const initial=await run('get',{},owner,t.id,undefined,id);
+  assert.deepEqual(initial.noLeaveMonths,[],'past initial setup is not a monthly confirmation');
+  const request={month,confirmed:true,expectedVersion:initial.version};
+  await run('vacation.month-confirm',request,stranger,t.id,/BUSINESS_FORBIDDEN/,id);
+  await run('vacation.month-confirm',request,user('3'),second.id,/TECHNICIAN_NOT_FOUND/,id);
+  const result=await run('vacation.month-confirm',request,owner,t.id,undefined,id);
+  assert.deepEqual(result.noLeaveMonths,[month]);
+  assert.deepEqual(result.vacations,initial.vacations,'confirmation does not insert a vacation or change dates');
+  await run('vacation.month-confirm',{...request,confirmed:false},owner,t.id,/PLATFORM_CONFLICT/,id);
+  const reset=await run('vacation.month-confirm',{...request,confirmed:false,expectedVersion:result.version},owner,t.id,undefined,id);
+  assert.deepEqual(reset.noLeaveMonths,[]);
+  const confirmed=await run('vacation.month-confirm',{...request,expectedVersion:reset.version},owner,t.id,undefined,id);
+  const realLeave=await run('vacation.add',{expectedVersion:confirmed.version,startDate:monthDay,endDate:monthDay},owner,t.id,undefined,id);
+  assert.deepEqual(realLeave.noLeaveMonths,[],'a real vacation consumes the no-leave declaration');
+  await run('vacation.month-confirm',{...request,expectedVersion:realLeave.version},owner,t.id,/TECHNICIAN_VACATION_OVERLAP/,id);
+
 
  }finally{await h.db.close();}
 });

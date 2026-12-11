@@ -274,7 +274,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const discardTechnicianVacation=body.action==='platform.technician.availability.vacation.discard-draft';
         const writeTechnician=discardTechnicianVacation||writeTechnicianLine||writeTechnicianLifecycle||writeTechnicianReview||['platform.technician.leave-policy.save','platform.technician.availability.schedule.save',
           'platform.technician.availability.vacation.add','platform.technician.availability.vacation.save',
-          'platform.technician.availability.vacation.remove'].includes(body.action);
+          'platform.technician.availability.vacation.remove','platform.technician.availability.vacation.month-confirm'].includes(body.action);
         const ticketRules=new Map([
           ['admin.pointcard.settings.get',['pointcard-limit','maxTicketsPerRedemption',false]],
           ['admin.pointcard.settings.save',['pointcard-limit','maxTicketsPerRedemption',true]],
@@ -534,7 +534,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
           }
           if(readTechnician||writeTechnician){
             const technicianOps={
-              'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove'],
+              'platform_admin_technician_availability':['get','schedule.save','vacation.add','vacation.save','vacation.remove','vacation.month-confirm'],
             };
             let reviewNotice;
             const bridge={rpc:async(name,args)=>{

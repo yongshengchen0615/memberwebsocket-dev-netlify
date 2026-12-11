@@ -31,6 +31,7 @@
     monthRequests: new Map(),
     confirmedMonths: new Set(),
     monthErrors: new Set(),
+    monthsWaitingForTechnicianLeave: new Set(),
     technicianLeaveMonth: '',
     technicianLeaveUnsupportedMonth: '',
     bookableTechniciansByDate: new Map(),
@@ -501,6 +502,7 @@
     const dayCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const confirmed = state.confirmedMonths.has(state.month);
     const failed = state.monthErrors.has(state.month);
+    const waitingForLeave = state.monthsWaitingForTechnicianLeave.has(state.month);
     const cards = [];
     const active = document.activeElement;
     const focusedDate = active && els.calendarGrid.contains(active) ? active.dataset.date : '';
@@ -508,7 +510,7 @@
     els.calendarMonthLabel.textContent = `${year} 年 ${month} 月`;
     if (els.previousMonthButton) els.previousMonthButton.hidden = !state.confirmedMonths.size || state.month <= state.minimumDate.slice(0, 7);
     if (els.nextMonthButton) els.nextMonthButton.hidden = !state.confirmedMonths.size || Boolean(state.maximumDate && state.month >= state.maximumDate.slice(0, 7));
-    if (confirmed) {
+    if (confirmed && !waitingForLeave) {
       for (let day = 1; day <= dayCount; day += 1) {
         const date = `${state.month}-${String(day).padStart(2,'0')}`;
         if (!bookingBlockReason(date) || isRosterOnlyDate(date)) cards.push(dateCard(date));
@@ -524,6 +526,7 @@
     if (els.bookingDateListStatus) {
       els.bookingDateListStatus.textContent = failed ? '目前無法取得可預約日期，請再試一次。'
         : !confirmed ? '正在載入可預約日期…'
+        : waitingForLeave ? '本月技師休假尚未確認，暫未開放線上預約。'
         : openCards ? '選好服務後，才會確認實際時段是否有空位。'
         : cards.length ? '有技師上班的日期會顯示，但目前沒有可線上預約的時段。' : '這個月沒有開放線上預約的日期。';
     }
@@ -586,6 +589,7 @@
   function bookingBlockReason(date) {
     if (!date) return '請先選擇日期';
     if (date < state.today) return '日期已過，無法預約';
+    if (state.monthsWaitingForTechnicianLeave.has(date.slice(0, 7))) return '本月技師休假尚未確認，暫未開放線上預約。';
     const holidays = state.holidaysByDate.get(date) || [];
     if (holidays.length) return `休假日，無法預約：${holidays.map(item => item.title || '休假日').join('、')}`;
     if (state.primaryTechnicianLeaveDates.has(date)) return '主要技師休假，無法線上預約。';
@@ -774,6 +778,7 @@
     state.monthRequests.clear();
     state.confirmedMonths.clear();
     state.monthErrors.clear();
+    state.monthsWaitingForTechnicianLeave.clear();
     state.primaryTechnicianLeaveDates.clear();
     state.allTechnicianLeaveDates.clear();
     state.technicianLeaveMonth = '';
@@ -876,6 +881,8 @@
         state.maximumDate = '';
       }
 
+      if (result.technicianLeaveMonthReady === false) state.monthsWaitingForTechnicianLeave.add(month);
+      else state.monthsWaitingForTechnicianLeave.delete(month);
       clearMonthEntries(month);
       for (const date of state.hoursByDate.keys()) if (date.startsWith(month + '-')) state.hoursByDate.delete(date);
       for (const [date, hours] of Object.entries(result.hoursByDate || {})) {
@@ -909,7 +916,7 @@
         addHolidayToMonth(month, raw);
       }
       if (state.selectedDate && (state.holidaysByDate.has(state.selectedDate) || state.primaryTechnicianLeaveDates.has(state.selectedDate) ||
-          state.allTechnicianLeaveDates.has(state.selectedDate))) {
+          state.allTechnicianLeaveDates.has(state.selectedDate) || state.monthsWaitingForTechnicianLeave.has(state.selectedDate.slice(0, 7)))) {
         clearSelectedDate();
         closeAppointmentModal(false);
       }
@@ -935,6 +942,7 @@
         && date >= state.today && date >= state.minimumDate && (!state.maximumDate || date <= state.maximumDate)
         && !state.holidaysByDate.has(date));
       if (result.technicianLeaveSupported === true && !state.pendingBookingGate?.blocked
+          && !state.monthsWaitingForTechnicianLeave.has(month)
           && (els.calendarGrid.childElementCount || couldShowWorkingStaff))
         void loadMonthTechnicianLeave(config, idToken, testSessionToken, month, requestSeq, assertScope);
     } catch (_) {

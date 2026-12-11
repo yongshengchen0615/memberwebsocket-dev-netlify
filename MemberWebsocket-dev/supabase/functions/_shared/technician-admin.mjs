@@ -19,6 +19,7 @@ const actions = new Map(Object.entries({
   'platform.technician.availability.vacation.add':'availability.vacation.add',
   'platform.technician.availability.vacation.save':'availability.vacation.save',
   'platform.technician.availability.vacation.remove':'availability.vacation.remove',
+  'platform.technician.availability.vacation.month-confirm':'availability.vacation.month-confirm',
 }));
 export const isTechnicianAdminAction = action => actions.has(action);
 const channel = /^[0-9]{5,30}$/;
@@ -145,6 +146,10 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
       if (!Array.isArray(dates)||dates.length<1||dates.length>62||new Set(dates).size!==dates.length||
         !dates.every(value=>match(value,day))) throw invalid('請在月曆選擇 1 到 62 個休假日。');
       form.dates=dates;
+    } else if (target==='vacation.month-confirm') {
+      if(!match(body.month,/^[0-9]{4}-(0[1-9]|1[0-2])$/)||typeof body.confirmed!=='boolean')
+        throw invalid('請指定要確認的月份。');
+      Object.assign(form,{month:body.month,confirmed:body.confirmed});
     } else if (target==='vacation.remove') {
       if(!id(vacationId))throw invalid('無法確認要移除的休假。');
       Object.assign(form,{vacationId});
