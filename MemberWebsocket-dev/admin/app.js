@@ -223,6 +223,10 @@
         resetLegacyClosures();
         state.operationalBookings = [];
       }
+      if(!canUseMemberAction('status'))closeMemberModal();
+      if(!canUseMemberAction('grantPresets'))closeMessagePresetModal();
+      if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)closeMemberRecordsModal();
+      else if(!els.memberRecordsModal.classList.contains('hidden'))renderMemberRecordsOverview();
       renderBookingOverviewCalendar();
       renderTechnicianLeaveCalendar();
     });
@@ -974,6 +978,10 @@
     }
   }
 
+  function canUseMemberAction(action) {
+    return window.BusinessWorkspace?.canUseMemberAction?.(action)!==false;
+  }
+
   function renderMembers() {
     const members = state.members;
     const page = state.memberPage;
@@ -990,7 +998,15 @@
       }
       const serviceTimeCell = document.createElement('td'); serviceTimeCell.textContent = formatServiceMinutes(member.serviceMinutesTotal);
       const dateCell = document.createElement('td'); dateCell.textContent = window.MemberSystem.formatDate(member.joinedAt);
-      const actionsCell = document.createElement('td'); actionsCell.className = 'align-right'; const actions = document.createElement('div'); actions.className = 'row-actions'; if(!window.NativeAdminWorkbench) actions.append(actionButton('強制下線', 'force-logout', member.lineUserId)); if(window.BusinessWorkspace?.canReadMemberRecords?.()!==false)actions.append(actionButton('會員 360', 'view-records', member.lineUserId)); actionsCell.append(actions);
+      const actionsCell = document.createElement('td'); actionsCell.className = 'align-right';
+      const actions = document.createElement('div'); actions.className = 'row-actions';
+      if(!window.NativeAdminWorkbench&&canUseMemberAction('forceLogout'))actions.append(actionButton('強制下線','force-logout',member.lineUserId));
+      if(window.BusinessWorkspace?.canReadMemberRecords?.()!==false)actions.append(actionButton('會員 360', 'view-records', member.lineUserId));
+      else if(!window.NativeAdminWorkbench){
+        if(window.BusinessWorkspace?.canUseRosterMemberAction?.('status'))actions.append(actionButton('修改狀態','member-status',member.lineUserId));
+        if(window.BusinessWorkspace?.canUseRosterMemberAction?.('remove'))actions.append(actionButton('移除會員全部資料','member-remove',member.lineUserId));
+      }
+      actionsCell.append(actions);
       row.append(memberCell, tierCell, statusCell, presenceCell, serviceTimeCell, dateCell, actionsCell); return row;
     }));
     els.memberEmptyState.classList.toggle('hidden', members.length !== 0);
@@ -1182,7 +1198,18 @@
     if (!button) return;
     const member = state.members.find((item) => item.lineUserId === button.dataset.value);
     if (!member) return;
+    if(button.dataset.action==='member-status'){
+      if(!canUseMemberAction('status'))return;
+      state.memberRecords.childOpener=button;
+      openMemberModal(member);
+      return;
+    }
+    if(button.dataset.action==='member-remove'){
+      await removeMemberFromAdmin(member,[button],(message,error)=>setSyncStatus(message,error),()=>{});
+      return;
+    }
     if (button.dataset.action === 'force-logout') {
+      if(!canUseMemberAction('forceLogout'))return;
       const confirmed = window.confirm(`確定要強制結束「${member.displayName || member.memberCode || '此會員'}」目前所有登入工作階段嗎？\n\n此操作不會停用或刪除會員，會員之後可重新登入。`);
       if (!confirmed) return;
       button.disabled = true;
@@ -1627,22 +1654,40 @@
 
     const removeAction = document.createElement('button');
     removeAction.type = 'button'; removeAction.className = 'button button-outline'; removeAction.textContent = '移除會員全部資料';
-    removeAction.addEventListener('click', async () => {
-      const confirmed = window.prompt(`此操作不可復原。將移除 ${member.displayName || '會員'} 的會員個人資料、會員連線、收據、點數、票券及好友關聯。這不會撤銷管理員資格；其他會員已取得的權益會保留。重新註冊不會復原舊資料。請輸入完整會員編號 ${member.memberCode} 確認：`);
-      if (confirmed !== member.memberCode) { if (confirmed !== null) showMessage(els.memberRecordsModalMessage, '會員編號不符，未開始移除。'); return; }
-      if (!window.confirm('確定永久移除此會員的資料？這不會撤銷管理員資格。已移除的會員資料無法復原。')) return;
-      removeAction.disabled = true; statusAction.disabled = true; grantAction.disabled = true;
-      showMessage(els.memberRecordsModalMessage, '正在撤銷會員連線並清除會員資料…');
-      try {
-        const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member.remove', { lineUserId: member.lineUserId, confirmMemberCode: confirmed });
-        if (result.state !== 'complete') throw new Error('清理尚未完成，請重試移除。');
-        closeMemberRecordsModal(); await loadMembersPage(state.memberPage.page, state.memberPage.query);
-      } catch (error) { showMessage(els.memberRecordsModalMessage, error.message || '移除尚未完成，請重試。'); }
-      finally { removeAction.disabled = false; statusAction.disabled = false; grantAction.disabled = false; }
-    });
-    actions.append(statusAction, grantAction, removeAction);
+    removeAction.addEventListener('click',()=>removeMemberFromAdmin(member,[removeAction,statusAction,grantAction],
+      message=>showMessage(els.memberRecordsModalMessage,message),closeMemberRecordsModal));
+    const mayChangeStatus=canUseMemberAction('status'),mayRemove=canUseMemberAction('remove');
+    if(mayChangeStatus&&mayRemove)actions.append(statusAction, grantAction, removeAction);
+    else{
+      if(mayChangeStatus)actions.append(statusAction);
+      actions.append(grantAction);
+      if(mayRemove)actions.append(removeAction);
+    }
 
     els.memberRecordsOverview.replaceChildren(hero, metricGrid, actions);
+  }
+
+  async function removeMemberFromAdmin(member,buttons,report,onRemoved) {
+    if(!canUseMemberAction('remove')||buttons[0].disabled)return;
+    const confirmed = window.prompt(`此操作不可復原。將移除 ${member.displayName || '會員'} 的會員個人資料、會員連線、收據、點數、票券及好友關聯。這不會撤銷管理員資格；其他會員已取得的權益會保留。重新註冊不會復原舊資料。請輸入完整會員編號 ${member.memberCode} 確認：`);
+    if (confirmed !== member.memberCode) {
+      if (confirmed !== null) report('會員編號不符，未開始移除。',true);
+      return;
+    }
+    if (!window.confirm('確定永久移除此會員的資料？這不會撤銷管理員資格。已移除的會員資料無法復原。')) return;
+    buttons.forEach(button=>{button.disabled=true;});
+    report('正在撤銷會員連線並清除會員資料…');
+    try {
+      const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member.remove', { lineUserId: member.lineUserId, confirmMemberCode: confirmed });
+      if (result.state !== 'complete') throw new Error('清理尚未完成，請重試移除。');
+      onRemoved();
+      setSyncStatus('已移除會員資料。');
+      await loadMembersPage(state.memberPage.page, state.memberPage.query);
+    } catch (error) {
+      report(error.message || '移除尚未完成，請重試。',true);
+    } finally {
+      buttons.forEach(button=>{button.disabled=false;});
+    }
   }
 
   function memberRecordsForFilter() {
@@ -3844,6 +3889,7 @@
   }
 
   function openMemberModal(member) {
+    if(!canUseMemberAction('status'))return;
     els.memberLineUserId.value = String(member.lineUserId);
     els.memberExpectedUpdatedAt.value = String(member.updatedAt || '');
     els.memberIdentity.textContent = `${member.displayName || 'LINE 使用者'} · ${member.memberCode || '尚未建立'}`;
@@ -3854,15 +3900,14 @@
     els.memberStatus.focus();
   }
   function closeMemberModal() {
-    if (state.memberSaving) return;
+    if (state.memberSaving||els.memberModal.classList.contains('hidden')) return;
     els.memberModal.classList.add('hidden');
-    if (!els.memberRecordsModal.classList.contains('hidden')) {
-      state.memberRecords.childOpener?.focus({ preventScroll: true });
-      state.memberRecords.childOpener = null;
-    }
+    state.memberRecords.childOpener?.focus({ preventScroll: true });
+    state.memberRecords.childOpener = null;
   }
   async function saveMember(event) {
     event.preventDefault();
+    if(!canUseMemberAction('status'))return;
     if (requireRefreshBeforeWrite(els.memberFormMessage)) return;
     if (state.memberSaving) return;
     state.memberSaving = true;
@@ -3927,6 +3972,7 @@
     if (preferred && state.messagePresets.some((preset) => String(preset.presetId || '') === preferred)) els.messagePresetList.value = preferred;
   }
   async function openMessagePresetModal() {
+    if(!canUseMemberAction('grantPresets'))return;
     if(window.NativeAdminWorkbench){
       if(els.manageGrantMessagesButton.disabled||!window.BusinessWorkspace?.canConfigureGrantPresets())return;
       els.manageGrantMessagesButton.disabled=true;
@@ -3969,6 +4015,7 @@
   }
   async function saveMessagePreset(event) {
     event.preventDefault();
+    if(!canUseMemberAction('grantPresets'))return;
     if (requireRefreshBeforeWrite(els.messagePresetFormMessage)) return;
     hideMessage(els.messagePresetFormMessage);
     const title = String(els.messagePresetTitle.value || '').trim();

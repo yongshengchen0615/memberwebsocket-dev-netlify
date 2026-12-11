@@ -1,6 +1,6 @@
 import { tenantExpired } from './tenant-access.mjs';
 import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
-import { memberRecordsAllowed } from './merchant-operator-policy.mjs';
+import { memberRecordsAllowed, membershipOperatorCapabilities } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
 // Unknown scoped actions fail closed. Bootstrap/session are workspace operations.
 export const businessFeatures=['membership','points','events','calendar','integrations','booking','testing','usage'];
@@ -115,6 +115,7 @@ export function businessBootstrap(data,context){
  const technicians=f.booking===true&&f.technician!==false;
  const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
  out.operatorCapabilities={memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
+   memberActions:membershipOperatorCapabilities(grants,f.membership),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
