@@ -4,7 +4,7 @@ import { formatBookingPhone } from "../_shared/booking-contact-phone.ts";
 import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
 import { readCompleteBookingDay } from "../_shared/admin-booking-day-page.mjs";
 import { pendingBookingCapError } from "../_shared/member-pending-booking-cap.ts";
-import { findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
+import { bookingTechnicianViolation, findCommittedMemberOnsiteWrite, memberOnsiteViolation } from '../_shared/booking-technician-eligibility.mjs';
 import { activeMemberBookingQuery } from "../_shared/member-active-bookings.mjs";
 import { readActiveBookingHoliday } from "../_shared/booking-holiday.mjs";
 import { bookingPriceOptions, withBookingPrices, bookingPriceError } from '../_shared/booking-price-publishing.mjs';
@@ -19,6 +19,7 @@ import { resolveTestSession, TestModeAuthError } from "../_shared/test-mode-auth
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
 import { workWindow, slotFitsClosingTime, clockTime, occupiedRange, localRange, slotHasPassed, timeOnBusinessDate, localTimestamp, currentBusinessDate, overlapsWithBookingBuffer, occupiedDatePaddingDays } from "../_shared/booking-hours.ts";
 
+import { normalizeAdminPhoneRosterPeople } from "../_shared/admin-phone-roster.mjs";
 import { readBookingRosterSlots } from "../_shared/booking-roster-slots.ts";
 
 type Json = Record<string, unknown>;
@@ -112,6 +113,12 @@ function mapDatabaseError(error: unknown): ApiError {
     ["BOOKING_NO_SHOW_TOO_EARLY",409,"BOOKING_NO_SHOW_TOO_EARLY","服務結束後才能標記無故未到。"],
     ["BOOKING_NO_SHOW_NOT_ALLOWED",409,"BOOKING_NO_SHOW_NOT_ALLOWED","只有待確認的一般預約可標記無故未到，請重新整理。"],
     ["TECHNICIAN_BOOKING_CONFLICT",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
+    ["BOOKING_ROSTER_REQUIRED",409,"BOOKING_ROSTER_REQUIRED","預約已改用技師班表，請重新整理再選擇技師。"],
+    ["BOOKING_PRIMARY_TECHNICIAN_REQUIRED",409,"BOOKING_PRIMARY_TECHNICIAN_REQUIRED","每筆預約至少要有一位選擇主要技師。"],
+    ["BOOKING_TECHNICIAN_REQUIRED",400,"BOOKING_TECHNICIAN_REQUIRED","請選擇技師或現場安排。"],
+    ["BOOKING_ROSTER_DISABLED",409,"BOOKING_ROSTER_DISABLED","技師預約規則已更新，請重新開啟登記表單。"],
+    ["INVALID_PARTY_SIZE",400,"INVALID_PARTY_SIZE","預約人數超出目前允許範圍。"],
+    ["BOOKING_PROFILE_GENDER_MISMATCH",400,"BOOKING_PROFILE_GENDER_MISMATCH","第一位預約人的性別需與客人稱謂一致。"],
     ["BOOKING_ONSITE_UNAVAILABLE",409,"BOOKING_ONSITE_UNAVAILABLE","現場安排條件已變更，請重新整理並選擇可服務的技師。"],
     ["BOOKING_TECHNICIAN_UNAVAILABLE",409,"BOOKING_TECHNICIAN_UNAVAILABLE","此時段不在技師可服務時間內，請重新選擇。"],
     ["BOOKING_NOT_FOUND",404,"BOOKING_NOT_FOUND","找不到這筆預約。"],
@@ -127,7 +134,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["ADMIN_VACATION_REQUEST_CONFLICT",409,"ADMIN_VACATION_REQUEST_CONFLICT","相同操作編號的休假技師選擇已變更，請重新開啟拒絕視窗。"],
     ["VACATION_TECHNICIANS_REQUIRED",400,"VACATION_TECHNICIANS_REQUIRED","請至少勾選一位休假技師。"],
     ["VACATION_TECHNICIANS_INVALID",409,"VACATION_TECHNICIANS_INVALID","休假技師名單已變更，請重新整理並重新選擇。"],
-    ["INVALID_BOOKING_CONTACT",400,"INVALID_BOOKING_CONTACT","請填寫客人姓氏與稱謂；若提供聯絡電話，請確認格式正確。"],
+    ["INVALID_BOOKING_CONTACT",400,"INVALID_BOOKING_CONTACT","客人姓氏為選填，最多 40 字；請選擇稱謂，並確認選填的聯絡電話格式。"],
     ["INVALID_BOOKING_NOTE",400,"INVALID_BOOKING_NOTE","預約說明不得超過 500 字。"],
     ["INVALID_REQUEST_ID",400,"INVALID_REQUEST_ID","操作識別碼不正確，請重新開啟登記預約表單。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
@@ -766,26 +773,16 @@ function legacyRosterParticipant(items: RequestedItem[], settings: any, member: 
   return participant;
 }
 
-async function generateSlots(supabase: SupabaseClient, body: Json, member: any, adminPhone = false): Promise<Json> {
+async function generateSlots(supabase: SupabaseClient, body: Json, member: any, adminPhone = false, knownSettings?: any): Promise<Json> {
   const date = requireDate(body.bookingDate);
   const items = await normalizeRequestedItems(supabase, body);
   if (adminPhone) {
-    const categories = new Set<string>();
-    for (const item of items) {
-      if (item.serviceId === STORE_SERVICE_ID) continue;
-      if (item.quantity !== 1) {
-        throw new ApiError(400, "PHONE_BOOKING_SINGLE_SERVICE_QUANTITY", "登記預約每個項目限選一份。");
-      }
-      const label = String(item.service.service_type ?? "").trim() || legacyServiceType(item.service.description) || "其他";
-      const category = label.toLocaleLowerCase("zh-Hant-TW");
-      if (categories.has(category)) {
-        throw new ApiError(400, "PHONE_BOOKING_DUPLICATE_SERVICE_TYPE", `已選擇相同類型「${label}」的服務，請先移除原項目。`);
-      }
-      categories.add(category);
+    if (items.some(item => item.serviceId !== STORE_SERVICE_ID && item.quantity !== 1)) {
+      throw new ApiError(400, "PHONE_BOOKING_SINGLE_SERVICE_QUANTITY", "登記預約每個項目限選一份。");
     }
   }
   assertLegacyMemberGender(member);
-  const { settings } = await memberBookingSettings(supabase, member);
+  const settings = knownSettings ?? (await memberBookingSettings(supabase, member)).settings;
   const useRoster = Boolean(member && settings.technician_hours_enabled === true);
   if (useRoster && !items.some(item => item.serviceId === STORE_SERVICE_ID)) {
     const store = await supabase.from("booking_services").select("*").eq("id", STORE_SERVICE_ID).maybeSingle();
@@ -900,7 +897,64 @@ async function generateSlots(supabase: SupabaseClient, body: Json, member: any, 
 // Admin phone reservations use the same service, business-hours, holiday and
 // occupied-range algorithm as member reservations. Never accept a member booking
 // exclusion ID from the admin: a phone reservation cannot override an existing one.
+function adminPhoneRosterPeople(body: Json, settings: any, salutation: string) {
+  if (!["mr", "ms"].includes(salutation)) {
+    throw new ApiError(400, "INVALID_BOOKING_CONTACT", "請選擇客人稱謂。");
+  }
+  const parsed = normalizeAdminPhoneRosterPeople(body.participants, {
+    primary: settings.primary_technician_id, required: settings.require_primary_technician === true,
+    max: settings.max_party_size, salutation,
+  });
+  if ("code" in parsed) throw new ApiError(400, parsed.code, parsed.message);
+  return parsed.participants;
+}
+
+async function adminPhoneRosterSlots(supabase: SupabaseClient, body: Json, settings: any): Promise<Json> {
+  const date = requireDate(body.bookingDate);
+  const participants = adminPhoneRosterPeople(body, settings, asText(body.contactSalutation, 10));
+  const serviceIds = [...new Set([STORE_SERVICE_ID, ...participants.flatMap(person => person.items.map(item => item.serviceId))])];
+  const [catalog, roster] = await Promise.all([
+    supabase.from("booking_services").select("*").is("deleted_at", null).eq("is_active", true).in("id", serviceIds),
+    supabase.rpc("platform_member_booking_active_technicians"),
+  ]);
+  if (catalog.error) throw mapDatabaseError(catalog.error);
+  if (roster.error) throw mapDatabaseError(roster.error);
+  const entries = new Map<string, any>((catalog.data || []).map((row: any) => [String(row.id), row]));
+  if (entries.size !== serviceIds.length) throw new ApiError(409, "BOOKING_SERVICE_DISABLED", "其中一個預約項目目前未開放。");
+  const activeTechnicians = Array.isArray(roster.data) ? roster.data : [];
+  const technicians = new Map<string, any>(activeTechnicians.map((row: any) => [String(row.id), row]));
+  const staffParticipants = participants.map(person => {
+    const services = person.items.map(item => entries.get(item.serviceId));
+    if (services.every(service => service.requires_companion_service === true)) {
+      throw new ApiError(400, "BOOKING_ADD_ON_REQUIRES_COMPANION", "加購項目不能單獨預約，請至少選擇一個一般項目。");
+    }
+    const violation = bookingTechnicianViolation(person, technicians.get(person.technicianId ?? ""), services)
+      || memberOnsiteViolation(person, services, settings.allow_member_onsite_female, settings.allow_member_onsite_general);
+    if (violation) throw new ApiError(409, violation.code, violation.message);
+    return { ...person, services, durationMinutes: services.reduce((sum, row) => sum + Number(row.duration_minutes), 0) };
+  });
+  const storeServiceMinutes = Number(entries.get(STORE_SERVICE_ID).duration_minutes);
+  const duration = Math.max(...staffParticipants.map(person => person.durationMinutes)) + storeServiceMinutes;
+  if (!Number.isInteger(duration) || duration < 1 || duration > 1439) {
+    throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約服務總時間不正確。");
+  }
+  const today = taipeiDate();
+  const earliestBookingDate = addDays(today, Number(settings.min_advance_days) || 0);
+  const latestBookingDate = Number(settings.max_advance_days) > 0 ? addDays(today, Number(settings.max_advance_days)) : null;
+  const quote = { serverNow: new Date().toISOString(), settings: settingsClient(settings), storeServiceMinutes,
+    totalDurationMinutes: duration, earliestBookingDate, latestBookingDate, slots: [] as Record<string, unknown>[] };
+  if (date < earliestBookingDate || (latestBookingDate && date > latestBookingDate)) return quote;
+  if (await isActiveBookingHoliday(supabase, date)) return { ...quote, holidayBlocked: true };
+  quote.slots = await readBookingRosterSlots(supabase, {
+    cfg: settings, staffParticipants, activeTechnicians, duration, primaryId: settings.primary_technician_id,
+  }, date, "", Number(settings.slot_buffer_minutes) || 0, SLOT_START_INTERVAL_MINUTES, ApiError, mapDatabaseError);
+  return quote;
+}
+
 async function adminPhoneSlots(supabase: SupabaseClient, body: Json): Promise<Json> {
+  const settings = await bookingSettings(supabase);
+  if (settings.technician_hours_enabled === true) return await adminPhoneRosterSlots(supabase, body, settings);
+  if (body.participants !== undefined) throw new ApiError(409, "BOOKING_ROSTER_DISABLED", "技師預約規則已更新，請重新開啟登記表單。");
   const raw = Array.isArray(body.items) ? body.items : [];
   if (!raw.length || raw.some((item: any) => String(item?.serviceId || "") === STORE_SERVICE_ID)) {
     throw new ApiError(400, "INVALID_BOOKING_ITEMS", "請先選擇預約項目，店內服務時間由系統自動加入。");
@@ -908,7 +962,7 @@ async function adminPhoneSlots(supabase: SupabaseClient, body: Json): Promise<Js
   const result = await generateSlots(supabase, {
     bookingDate: body.bookingDate,
     items: [...raw, { serviceId: STORE_SERVICE_ID, quantity: 1 }],
-  }, null, true);
+  }, null, true, settings);
   // Phone booking SQL caps occupied duration at 1439 minutes.
   if (Number(result.totalDurationMinutes) > 1439) {
     throw new ApiError(400, "INVALID_BOOKING_DURATION", "預約服務總時間過長。");
@@ -1269,12 +1323,27 @@ async function adminCreatePhoneBooking(supabase: SupabaseClient, identity: Ident
   const surname = asText(body.contactSurname, 41);
   const salutation = asText(body.contactSalutation, 10);
   const phone = asText(body.contactPhone, 35);
-  if (!surname || surname.length > 40 || !["mr", "ms"].includes(salutation) ||
+  if (surname.length > 40 || !["mr", "ms"].includes(salutation) ||
       (phone && !/^\+?[0-9() -]{8,25}$/.test(phone))) {
-    throw new ApiError(400, "INVALID_BOOKING_CONTACT", "請填寫客人姓氏與稱謂；若提供聯絡電話，請確認格式正確。");
+    throw new ApiError(400, "INVALID_BOOKING_CONTACT", "客人姓氏為選填，最多 40 字；請選擇稱謂，並確認選填的聯絡電話格式。");
   }
   const adminNote = asText(body.adminNote, 501);
   if (adminNote.length > 500) throw new ApiError(400, "INVALID_BOOKING_NOTE", "預約說明不得超過 500 字。");
+  const bookingDate = requireDate(body.bookingDate);
+  const startTime = normalizeTime(body.startTime);
+  const scope = { p_request_id: requestId, p_actor: identity.lineUserId, p_booking_date: bookingDate,
+    p_start_time: `${startTime}:00`, p_contact_surname: surname, p_contact_salutation: salutation,
+    p_contact_phone: phone || null, p_admin_note: adminNote };
+  // The payload chooses its contract, never its permissions. The matching
+  // transaction checks current roster mode under a lock for new writes,
+  // but preserves an identical retry even after the shop changes settings.
+  if (body.participants !== undefined) {
+    const participants = adminPhoneRosterPeople(body, { max_party_size: 10 }, salutation);
+    const result = await supabase.rpc("admin_create_roster_phone_booking", { ...scope, p_participants: participants });
+    if (result.error) throw mapDatabaseError(result.error);
+    if (!result.data?.id) throw new ApiError(500, "BOOKING_CREATE_FAILED", "登記預約尚未完成，請重新整理確認。");
+    return { bookingId: result.data.id, bookingSource: "phone", status: result.data.status };
+  }
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 20) {
     throw new ApiError(400, "INVALID_BOOKING_ITEMS", "請至少選擇一個預約項目。");
   }
@@ -1286,19 +1355,7 @@ async function adminCreatePhoneBooking(supabase: SupabaseClient, identity: Ident
       new Set(items.map((item) => item.serviceId)).size !== items.length) {
     throw new ApiError(400, "INVALID_BOOKING_ITEMS", "服務項目不得重複，每項數量限 1 或 2。");
   }
-  const bookingDate = requireDate(body.bookingDate);
-  const startTime = normalizeTime(body.startTime);
-  const result = await supabase.rpc("admin_create_phone_booking_request", {
-    p_request_id: requestId,
-    p_actor: identity.lineUserId,
-    p_booking_date: bookingDate,
-    p_start_time: `${startTime}:00`,
-    p_contact_surname: surname,
-    p_contact_salutation: salutation,
-    p_contact_phone: phone || null,
-    p_items: items,
-    p_admin_note: adminNote,
-  });
+  const result = await supabase.rpc("admin_create_phone_booking_request", { ...scope, p_items: items });
   if (result.error) throw mapDatabaseError(result.error);
   const row = Array.isArray(result.data) ? result.data[0] : result.data;
   if (!row?.id) throw new ApiError(500, "BOOKING_CREATE_FAILED", "登記預約尚未完成，請重新整理確認。");

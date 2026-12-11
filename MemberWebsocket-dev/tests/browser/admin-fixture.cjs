@@ -195,11 +195,22 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.booking.benefits.list')return {booking:s.bookings.find(b=>b.bookingId===p.bookingId),catalog:s.benefitCatalog};
   if(action==='admin.booking.benefits.update'){const b=s.bookings.find(b=>b.bookingId===p.bookingId);b.benefits=p.benefits.map(i=>({...i,status:'pending',title:'QA selected benefit'}));b.updatedAt=stamp();return {booking:b};}
   if(action==='admin.booking.participants.items.update'||action==='admin.booking.participants.technicians.update'){const group=s.groups[p.bookingId];group.participants=p.participants.map((v,i)=>({...group.participants[i],...v}));s.bookings.find(b=>b.bookingId===p.bookingId).updatedAt=stamp();return {group};}
+  const adminPhonePeople=()=> {
+    const raw=Array.isArray(p.participants)?p.participants:[{items:p.items||[]}];
+    const people=raw.map(person=>({...person,requested:(person.items||[]).map(item=>{
+      const service=s.services.find(x=>x.serviceId===item.serviceId);
+      return {service,quantity:Number(item.quantity||1)};
+    })}));
+    if(!people.length||people.some(person=>!person.requested.length||person.requested.some(item=>!item.service))) {
+      throw Object.assign(new Error('無效項目'),{code:'INVALID_BOOKING_ITEMS'});
+    }
+    return people;
+  };
+  const adminPhoneItemMinutes=people=>Math.max(...people.map(person=>person.requested.reduce(
+    (sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0)));
   if(action==='admin.booking.phone.slots'){
     const storeServiceMinutes=Number(s.settings.storeServiceMinutes??10);
-    const requested=(p.items||[]).map(item=>({service:s.services.find(x=>x.serviceId===item.serviceId),quantity:Number(item.quantity||1)}));
-    if(!requested.length||requested.some(item=>!item.service))throw Object.assign(new Error('無效項目'),{code:'INVALID_BOOKING_ITEMS'});
-    const serviceMinutes=requested.reduce((sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0);
+    const serviceMinutes=adminPhoneItemMinutes(adminPhonePeople());
     const totalDurationMinutes=serviceMinutes+storeServiceMinutes;
     const slots=[];
     const workStart=Number(s.settings.workStartTime.slice(0,2))*60+Number(s.settings.workStartTime.slice(3,5));
@@ -223,9 +234,9 @@ function transport(s, action, p={}, slug='api',record=true) {
     const old=s.bookings.find(b=>b.requestId===p.requestId);
     if(old)return {bookingId:old.bookingId,bookingSource:'phone',status:old.status};
     const requestedStart=Date.parse(p.bookingDate+'T'+p.startTime+':00Z');
-    const requested=p.items.map(item=>({service:s.services.find(x=>x.serviceId===item.serviceId),quantity:Number(item.quantity||1)}));
-    if(!requested.length||requested.some(item=>!item.service))throw Object.assign(new Error('無效項目'),{code:'INVALID_BOOKING_ITEMS'});
-    const itemMinutes=requested.reduce((sum,item)=>sum+Number(item.service.durationMinutes||0)*item.quantity,0);
+    const people=adminPhonePeople();
+    const requested=people.flatMap(person=>person.requested);
+    const itemMinutes=adminPhoneItemMinutes(people);
     const storeMinutes=Number(s.settings.storeServiceMinutes??10);
     const requestedEnd=requestedStart+(itemMinutes+storeMinutes)*60000;
     const occupied=s.bookings.some(b=>{
@@ -250,6 +261,12 @@ function transport(s, action, p={}, slug='api',record=true) {
         unitPriceAmount:item.service.priceAmount,quantity:item.quantity})),updatedAt:stamp(),
     };
     s.bookings.push(row);
+    if(Array.isArray(p.participants))s.groups[bookingId]={partySize:people.length,participants:people.map((person,i)=>({
+      position:i+1,gender:person.gender,technicianId:person.technicianId,
+      technicianName:s.technicians.find(tech=>tech.technicianId===person.technicianId)?.name||'現場安排',
+      items:person.requested.map(item=>({serviceId:item.service.serviceId,serviceTitle:item.service.title,
+        unitDurationMinutes:item.service.durationMinutes,unitPriceAmount:item.service.priceAmount,quantity:item.quantity}))
+    }))};
     return {bookingId,bookingSource:'phone',status:'confirmed'};
   }
   // Isolated browser fixture for the new single-transaction review route. The

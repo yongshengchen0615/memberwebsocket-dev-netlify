@@ -38,11 +38,22 @@ test('gated Edge preview uses civil-date starts and honors the shopwide phone fe
   {technicianId:'night',workStartTime:'19:00',workEndTime:'02:00'},
   {technicianId:'evening',workStartTime:'19:00',workEndTime:'22:00'},
  ];
- const phone=[{id:'p',start_at:date+'T20:00:00',end_at:date+'T21:00:00'}];
+ const phone=[
+  {id:'p',start_at:date+'T20:00:00',end_at:date+'T21:00:00',roster_civil_date:false},
+  {id:'roster-phone',start_at:date+'T19:00:00',end_at:date+'T20:00:00',roster_civil_date:true},
+ ];
  const client={
   rpc:async()=>({data:{schedules:shifts,vacations:[]}}),
-  from:()=>{const q={data:[]};for(const k of ['select','gte','lte','in','eq','limit'])q[k]=()=>q;
-    q.like=()=>{q.data=phone;return q;};return q;},
+  from:()=>{
+   const q={data:[]};let legacy=false;
+   for(const k of ['select','gte','lte','in','limit'])q[k]=()=>q;
+   q.like=()=>{q.data=legacy?phone.filter(row=>!row.roster_civil_date):phone;return q;};
+   q.eq=(key,value)=>{
+    if(key==='roster_civil_date'&&value===false){legacy=true;q.data=q.data.filter(row=>!row.roster_civil_date);}
+    return q;
+   };
+   return q;
+  },
  };
  const participant={durationMinutes:60,services:[{}]};
  const g={cfg:{require_primary_technician:false,slot_interval_minutes:30},duration:60,staffParticipants:[participant],

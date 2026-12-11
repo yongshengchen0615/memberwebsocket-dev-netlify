@@ -36,7 +36,7 @@ export async function readBookingRosterSlots(s:SupabaseClient,g:any,date:string,
     namedIds.length ? s.from("bookings").select("id,technician_id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
       .in("technician_id",namedIds).eq("party_size",1).in("status",["pending","confirmed"]).limit(1000) : empty,
     s.from("bookings").select("id,start_at,end_at").gte("booking_date",bounds.from).lte("booking_date",bounds.to)
-      .like("request_id","PHONE-%").in("status",["pending","confirmed"]).limit(1000),
+      .like("request_id","PHONE-%").eq("roster_civil_date",false).in("status",["pending","confirmed"]).limit(1000),
   ]);
   if (shiftResult.error) throw new ErrorType(503,"TECHNICIAN_AVAILABILITY_UNAVAILABLE","暫時無法確認技師上班及休假時間，請稍後重試。");
   if (individual.error) throw errorFromDb(individual.error);

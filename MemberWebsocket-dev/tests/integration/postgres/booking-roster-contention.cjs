@@ -260,3 +260,30 @@ test('PG17 individual suspension and member assignment serialize without blockin
   assert.deepEqual((await db.query(`select id from ${s}.bookings`)).rows.map(x=>x.id).sort(),[other,existing].sort());
  }finally{await db.close();}
 });
+
+test('PG17 admin roster registration serializes named occupancy and retries without creating partial bookings',async()=>{
+ const fixture=require('../fixtures/admin-roster-registration.cjs');
+ const h=await fixture(await database());
+ try {
+  const [first,second]=await Promise.all([h.db.connect(),h.db.connect()]);
+  const call=(client,nonce,people,at)=>client.query(
+   `select ${h.s}.admin_create_roster_phone_booking($1,$2,$3,$4,$5,$6,$7,$8,$9) v`,
+   [nonce,h.owner,h.day,at,'','mr',null,JSON.stringify(people),'']).then(result=>result.rows[0].v);
+  const people=h.people;
+  const [a,b]=await Promise.all([call(first,h.base,people,'18:00'),call(second,h.base,people,'18:00')]);
+  assert.equal(a.id,b.id,'parallel replay is one booking');
+  const same=await Promise.allSettled([call(first,h.nonce(),people,'20:00'),call(second,h.nonce(),people,'20:00')]);
+  assert.equal(same.filter(result=>result.status==='fulfilled').length,1);
+  assert.match(same.find(result=>result.status==='rejected').reason.message,/BOOKING_TECHNICIAN_UNAVAILABLE|BOOKING_SLOT_TAKEN/);
+  await h.q('update S.booking_settings set require_primary_technician=false where id=1');
+  const another=await call(first,h.nonce(),[h.part('male',h.b)],'20:00');
+  assert.equal(another.status,'confirmed','another named technician owns a separate capacity claim');
+  const [count]=await h.q(`select
+    (select count(*)::int from S.bookings where request_id like 'PHONE-%') as bookings,
+    (select count(*)::int from S.booking_participants) as people,
+    (select count(*)::int from S.booking_participant_reservations) as claims,
+    (select count(*)::int from S.booking_audit_events where action='BOOKING_PHONE_CREATED') as audits,
+    (select count(*)::int from S.notice_outbox) as notices`);
+  assert.deepEqual(count,{bookings:3,people:5,claims:3,audits:3,notices:0});
+ }finally{await h.db.close();}
+});

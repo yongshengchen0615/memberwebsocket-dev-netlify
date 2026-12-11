@@ -791,3 +791,15 @@
 }
 
 #technicianTab .booking-nav-count{min-inline-size:1.82em;min-block-size:1.82em;font-size:.75em;line-height:1.2;background:#a62620}
+
+.booking-admin-modal [data-phone-people]{display:grid;gap:10px;margin-bottom:10px}
+.booking-admin-modal .booking-phone-participant{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:center;
+  padding:10px;border:1px solid var(--theme-border,#d1d6d1);border-radius:12px
+}
+.booking-admin-modal .booking-phone-participant>span{display:grid;grid-column:1/-1;gap:4px}
+.booking-admin-modal .booking-phone-participant>select{grid-column:1/-1;min-width:0;width:100%;min-height:44px}
+.booking-admin-modal .booking-phone-participant button{
+  white-space:normal;min-height:44px;overflow-wrap:anywhere
+}
+.booking-admin-modal .booking-phone-participant button[aria-pressed="true"]{border-width:2px;font-weight:800}
