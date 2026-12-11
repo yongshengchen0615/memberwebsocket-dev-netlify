@@ -6,9 +6,13 @@
   both: '有新預約和修改待處理'
  });
 
+ const ALERT_DURATION_MS = 1200;
+ const NORMAL_DURATION_MS = 400;
+ const TIMER_SLACK_MS = 300;
+
  // A snapshot represents all actionable work in one authorized scope, never
  // just the visible technician or the first page of booking details.
- function create({ document, status, reducedMotion, schedule, cancel }) {
+ function create({ document, status, reducedMotion, schedule, cancel, now = () => window.performance?.now() ?? Date.now() }) {
   let previous = null, active = new Map();
   let message = '', originalTitle = '', managedTitle = null;
   let timer = null, phase = 0;
@@ -38,7 +42,19 @@
     return;
    }
    paintTitle(show ? message : '');
-   timer = schedule(() => flash(!show, epoch), 1500);
+   const duration = show ? ALERT_DURATION_MS : NORMAL_DURATION_MS;
+   const deadline = now() + duration + TIMER_SLACK_MS;
+   timer = schedule(() => {
+    if (epoch !== phase) return;
+    if (now() <= deadline || !message || document.visibilityState !== 'hidden' || reducedMotion()) {
+     flash(!show, epoch);
+     return;
+    }
+    // Background timers may be clamped. Keep the alert readable rather than
+    // leaving the normal title up for another clamped interval.
+    timer = null;
+    paintTitle(message);
+   }, duration);
   }
 
   function syncPresentation() {
