@@ -123,6 +123,30 @@ export function validOperatorActionGrants(details,features){
   &&details.every(permission=>operatorPermissionIds.has(permission)&&features?.[permission.split('.')[0]]===true);
 }
 
+// Owner restrictions are optional, but a configured row always has a
+// revision. A malformed configured result must never become a legacy owner.
+export function configuredOwnerAdminScope(tenantFeatures,record){
+ if(record==null)return null;
+ const invalid=()=>Object.assign(Error('目前無法確認商家原申請管理員的權限。'),{
+  status:503,code:'BUSINESS_ACCESS_UNAVAILABLE',
+ });
+ if(!record||typeof record!=='object'||Array.isArray(record)
+   ||!Number.isSafeInteger(record.version)||record.version<1)throw invalid();
+ const {version,featureGrants,actionGrants}=record;
+ if(featureGrants===null){
+  if(actionGrants!==null)throw invalid();
+  return {version,features:null,actionGrants:null};
+ }
+ if(!featureGrants||typeof featureGrants!=='object'||Array.isArray(featureGrants)
+    ||!Object.keys(featureGrants).length||Object.values(featureGrants).some(v=>v!==true)
+    ||!validOperatorActionGrants(actionGrants,featureGrants))throw invalid();
+ const features=operatorFeatureScope(tenantFeatures,featureGrants);
+ if(!features)throw Object.assign(Error('此管理員沒有此商家已開通的操作權限。'),{
+  status:403,code:'BUSINESS_ADMIN_REQUIRED',
+ });
+ return {version,features,actionGrants};
+}
+
 export function operatorActionRequirements(endpoint,action,body={}){
  if(endpoint==='pointcard-extension-api'||endpoint==='event-ticket-extension-api'){
   if(body.operation==='admin.settings.get')return [];

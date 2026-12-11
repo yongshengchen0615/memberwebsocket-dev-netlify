@@ -7,7 +7,8 @@ test('AC-634-001: approved tenant owner path remains independent of delegated op
  const runtime=fs.readFileSync(path.join(base,'supabase/functions/_shared/business-runtime.ts'),'utf8');
  assert.match(runtime,/const isOperator=identity\.lineUserId!==c\.owner_line_user_id/);
  assert.match(runtime,/if\(isOperator\)\{/);
- assert.match(runtime,/platform_my_merchant_context/);
+ assert.match(runtime,/else\{\s*const ownerAccess=configuredOwnerAdminScope/);
+ assert.match(runtime,/platform_recheck_owner_admin_revision/);
 });
 test('AC-634-002: an approved operator receives only explicitly permitted features',async()=>{
  const {operatorFeatureScope}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
@@ -209,7 +210,7 @@ test('AC-635-018: multiple managers in the same tenant keep separate feature-gra
  const root=fs.readFileSync(path.join(base,'platform/app.js'),'utf8');
  const db=fs.readFileSync(path.join(base,'supabase/migrations/20261203194500_root_operator_review_remove.sql'),'utf8');
  const original=fs.readFileSync(path.join(base,'supabase/migrations/20261203175500_merchant_operator_admin_access.sql'),'utf8');
- assert.match(root,/const mine=operators\.filter\(item=>item\.tenantId===selectedTenantId\)/,'root modal must filter by selected tenant before rendering users');
+ assert.match(root,/const mine=operators\.filter\(item=>item\.tenantId===selectedTenantId&&item\.lineUserId!==selectedOwnerId\)/,'root modal must filter to the selected tenant and omit the owner from ordinary-manager mutations');
  assert.match(root,/section\.dataset\.merchantOperatorTenant=selectedTenantId/,'visible manager list must carry only selected tenant identity');
  assert.match(root,/managerButton\.dataset\.merchantOperatorOpen=tenant\.id/,'each merchant card owns its review entry');
  assert.match(root,/dataset\.operatorLineUserId=item\.lineUserId/,'each manager row must preserve its LINE identity');

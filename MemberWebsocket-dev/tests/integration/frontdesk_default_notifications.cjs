@@ -809,6 +809,17 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   assert.equal(borrowed.data.notificationSource.mode,'borrowed');
   assert.equal(borrowed.data.notificationSource.borrowedSourceTenantId,a.id);
   assert.equal(checkedNoStaff(borrowed.data),true);
+  // The merchant owner can be limited while the verified platform root
+  // keeps authority over this same shop through the native workspace.
+  await apply(['20261211092000_merchant_owner_operation_grants.sql']);
+  await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
+  await apply(['20261211094600_merchant_owner_central_permissions.sql']);
+  const ownerLimit=await h.rpc('platform_root_save_merchant_owner_permissions',{
+    p_actor:h.root,p_tenant_id:b.id,p_target:ownerB,p_expected_version:0,
+    p_features:{booking:true},p_actions:[],
+  });
+  assert.equal(ownerLimit.error,null);
+  await desk('get',{},args(ownerB,b),/BUSINESS_FORBIDDEN/);
   const scoped={surface:'frontdesk'};
   const opened=await rootCall('platform.root.merchant-workbench.open',scoped);
   assert.equal(opened.status,200,JSON.stringify(opened)+' '+h.rpc.lastError?.message);

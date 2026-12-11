@@ -1,0 +1,200 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {setup,features}=require('./fixtures/merchant-applications.cjs');
+const migration='20261211092000_merchant_owner_operation_grants.sql';
+const get='platform_root_merchant_owner_permissions';
+const save='platform_root_save_merchant_owner_permissions';
+
+async function isolated(){
+ const h=await setup();
+ try{
+  await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',migration),'utf8'));
+  await h.qualify(h.owner||'U'+'2'.repeat(32));
+  const owner='U'+'2'.repeat(32),other='U'+'3'.repeat(32);
+  await h.qualify(other);
+  const open=features(['membership','points','booking']);
+  const a=(await h.review(await h.submit(owner,'owner-actions-a','Owner scope A'),'approved',open)).tenant;
+  const b=(await h.review(await h.submit(owner,'owner-actions-b','Owner scope B'),'approved',open)).tenant;
+  const root='U'+'1'.repeat(32);
+  return {...h,owner,other,root,a,b,open};
+ }catch(error){await h.db.close();throw error;}
+}
+
+test('Owner permissions are per merchant, versioned and leave the venue and owner identity unchanged',async()=>{
+ const h=await isolated();
+ try{
+  assert.deepEqual(await h.call(get,[h.root,h.a.id]),{
+   tenantId:h.a.id,ownerLineUserId:h.owner,version:0,featureGrants:null,actionGrants:null,
+   tenantFeatures:h.a.features,
+  });
+  const apply=(actor,tenant,target,version,modules,actions,role)=>
+   h.call(save,[actor,tenant,target,version,modules,actions],role);
+  await assert.rejects(h.call(get,[h.owner,h.a.id]),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(apply(h.owner,h.a.id,h.owner,0,{membership:true},[]),/PLATFORM_ADMIN_REQUIRED/);
+  await assert.rejects(apply(h.root,h.a.id,h.other,0,{membership:true},[]),/PLATFORM_CONFLICT/);
+  await assert.rejects(apply(h.root,h.a.id,h.owner,0,{membership:true},[],'authenticated'),/permission denied/);
+  await assert.rejects(h.call(get,[h.root,h.a.id],'anon'),/permission denied/);
+  const changed=await apply(h.root,h.a.id,h.owner,0,{membership:true},[
+   'membership.member-status','membership.records-scoped',
+  ]);
+  assert.deepEqual(changed.actionGrants,['membership.member-status','membership.records-scoped']);
+  assert.deepEqual(changed.featureGrants,{membership:true});
+  assert.equal(changed.version,1);
+  assert.equal(changed.ownerLineUserId,h.owner);
+  await assert.rejects(apply(h.root,h.a.id,h.owner,0,{membership:true},null),/PLATFORM_CONFLICT/);
+  assert.equal((await h.call(get,[h.root,h.b.id])).version,0);
+  assert.deepEqual((await h.db.query(`select features,owner_line_user_id,version from platform_private.tenants where id=$1`,[h.a.id])).rows[0],{
+    features:h.a.features,owner_line_user_id:h.owner,version:h.a.version,
+  });
+  const restored=await apply(h.root,h.a.id,h.owner,1,null,null);
+  assert.equal(restored.version,2);
+  assert.equal(restored.featureGrants,null);
+  assert.equal(restored.actionGrants,null);
+  const changes=(await h.db.query(`select count(*)::int as n from platform_private.audit_events
+   where tenant_id=$1 and actor=$2 and action='MERCHANT_OWNER_PERMISSIONS_UPDATED'`,[h.a.id,h.root])).rows[0].n;
+  assert.equal(changes,2);
+ }finally{await h.db.close();}
+});
+
+test('A root cannot grant modules or operations outside the approved shop and explicit feature scope',async()=>{
+ const h=await isolated();
+ try{
+  const set=(mods,ops)=>h.call(save,[h.root,h.a.id,h.owner,0,mods,ops]);
+  await assert.rejects(set({membership:true,events:true},[]),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set({membership:true,points:false},[]),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set({},[]),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set({membership:true},['points.grant']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set({membership:true},['membership.member-status','membership.member-status']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set({membership:true},['membership.platform-root']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(set(null,['membership.member-status']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  const saved=await set({membership:true},[]);
+  assert.deepEqual(saved.actionGrants,[]);
+  assert.equal(saved.version,1);
+  await h.db.query("update platform_private.tenants set features=features||'{\"membership\":false}'::jsonb where id=$1",[h.a.id]);
+  const latest=await h.call(get,[h.root,h.a.id]);
+  assert.equal(latest.tenantFeatures.membership,false);
+  assert.deepEqual(latest.featureGrants,{membership:true},'saved intent and merchant activation are separate');
+ }finally{await h.db.close();}
+});
+
+test('Root HTTP permission endpoints use the authenticated actor and explicitly version both grant modes',async()=>{
+ const merchantHttp=require('./fixtures/merchant-http.cjs');
+ const h=await merchantHttp.setup();
+ try{
+  await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',migration),'utf8'));
+  await h.qualify(h.owner);
+  const a=(await h.review(await h.submit(h.owner,'owner-actions-api','Owner scope API'),'approved',features(['membership','points']))).tenant;
+  const read={action:'platform.root.merchant-owner-permissions.get',tenantId:a.id};
+  const write={action:'platform.root.merchant-owner-permissions.save',tenantId:a.id,targetLineUserId:h.owner,
+   expectedVersion:0,featureGrants:{membership:true},actionGrants:['membership.member-status']};
+  assert.equal((await h.platformCall(read,'manager')).status,403);
+  assert.equal((await h.platformCall(write,'manager')).status,403);
+  assert.equal(h.rpcCalls.filter(x=>x.name===get||x.name===save).length,0);
+  const legacy=await h.platformCall(read,'root');
+  assert.equal(legacy.status,200,JSON.stringify(legacy.body));
+  assert.equal(legacy.body.data.grants.version,0);
+  assert.equal(legacy.body.data.grants.featureGrants,null);
+  assert.equal((await h.platformCall({...write,actionGrants:undefined},'root')).status,400);
+  assert.equal((await h.platformCall({...write,actionGrants:['points.grant']},'root')).status,400);
+  const changed=await h.platformCall({...write,actor:h.other},'root');
+  assert.equal(changed.status,200,JSON.stringify(changed.body));
+  assert.deepEqual(changed.body.data.grants.actionGrants,['membership.member-status']);
+  assert.equal(h.rpcCalls.find(x=>x.name===save).p.p_actor,h.root);
+  assert.equal((await h.platformCall(write,'root')).status,409);
+ }finally{await h.db.close();}
+});
+
+test('Configured owner revisions are only server context and fence existing tenant reads and writes',async()=>{
+ const h=await require('./fixtures/merchant-http.cjs').setup();
+ try{
+  const dir=path.resolve(__dirname,'../../supabase/migrations');
+  const install=name=>h.db.exec(fs.readFileSync(path.join(dir,name),'utf8'));
+  await install('20261128211251_business_routing_nonblocking_metadata.sql');
+  await install('20261205162700_merchant_operator_action_grants.sql');
+  await install(migration);
+  await install('20261211092100_merchant_owner_runtime_scope.sql');
+  await h.qualify(h.owner);
+  const t=(await h.review(await h.submit(h.owner,'owner-runtime-a','Owner runtime A'),'approved',features(['membership','points']))).tenant;
+  const context=()=>h.call('platform_business_context_v2',[h.owner,t.slug]);
+  const row=(await h.db.query('select runtime_schema from platform_private.tenants where id=$1',[t.id])).rows[0];
+  assert.equal((await context()).owner_admin_permissions,null);
+  const at=new Date().toISOString();
+  const headers={'x-platform-admin-actor':h.owner,'x-platform-admin-tenant':t.id,
+    'x-platform-admin-issued-at':at,'content-profile':row.runtime_schema};
+  const assertDbContext=async(extra={},readonly=false)=>{
+   await h.db.exec('set role service_role; begin '+(readonly?'read only':'read write'));
+   try{return await h.db.query('select platform_private.require_runtime_admin_request($1)',[{...headers,...extra}]);}
+   finally{await h.db.exec('rollback; reset role');}
+  };
+  await assert.doesNotReject(assertDbContext());
+  await assert.doesNotReject(assertDbContext({},true));
+  assert.equal(await h.call('platform_recheck_owner_admin_revision',[h.owner,t.id,at,null]),true);
+  await h.call(save,[h.root,t.id,h.owner,0,{membership:true},['membership.member-status']]);
+  assert.deepEqual((await context()).owner_admin_permissions,{
+   version:1,featureGrants:{membership:true},actionGrants:['membership.member-status'],
+  });
+  assert.equal((await context()).features.points,true);
+  for(const readonly of [false,true]){
+   await assert.rejects(assertDbContext({},readonly),/BUSINESS_ADMIN_REQUIRED/);
+   await assert.doesNotReject(assertDbContext({'x-platform-admin-grant-version':'1'},readonly));
+  }
+  assert.equal(await h.call('platform_recheck_owner_admin_revision',[h.owner,t.id,at,null]),false);
+  assert.equal(await h.call('platform_recheck_owner_admin_revision',[h.owner,t.id,at,1]),true);
+  await assert.rejects(h.call('platform_recheck_owner_admin_revision',[h.other,t.id,at,1]),/MERCHANT_QUALIFICATION_REQUIRED|PLATFORM_(TENANT_NOT_FOUND|QUALIFICATION_REQUIRED)/);
+  await assert.rejects(h.call('platform_business_context_v2',[null,t.slug],'authenticated'),/permission denied/);
+  const publicRead=await h.platformCall({action:'platform.business.public',business:t.slug},'manager');
+  assert.equal(publicRead.status,200,JSON.stringify(publicRead.body));
+  assert.equal(publicRead.body.data.features.points,true);
+  assert.doesNotMatch(JSON.stringify(publicRead.body),/owner_admin_permissions|member-status|featureGrants/);
+  await h.call(save,[h.root,t.id,h.owner,1,null,null]);
+  await assert.rejects(assertDbContext({'x-platform-admin-grant-version':'1'}),/BUSINESS_ADMIN_REQUIRED/);
+  await assert.doesNotReject(assertDbContext({'x-platform-admin-grant-version':'2'}));
+ }finally{await h.db.close();}
+});
+
+test('Owner central frontdesk and booking transactions honor personal permissions before their existing writes',async()=>{
+ const h=await require('./fixtures/merchant-http.cjs').setup();
+ try{
+  const dir=path.resolve(__dirname,'../../supabase/migrations');
+  const sql=name=>fs.readFileSync(path.join(dir,name),'utf8');
+  await h.db.exec(sql('20261205162700_merchant_operator_action_grants.sql'));
+  await h.db.exec(sql('20261204123000_frontdesk_operator_settings_access.sql').split('-- Preserve deployed frontdesk')[0]);
+  await h.db.exec(sql('20261205162800_merchant_operator_action_platform_rpc.sql').split('do $patch$')[0]);
+  await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
+  await h.db.exec(sql(migration));
+  await h.db.exec(sql('20261211094600_merchant_owner_central_permissions.sql'));
+  await h.qualify(h.owner);
+  const t=(await h.review(await h.submit(h.owner,'owner-central-a','Owner central A'),'approved',features(['membership','booking']))).tenant;
+  await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[t.id]);
+  const at=new Date().toISOString(), auth=()=>h.call('platform_frontdesk_settings_access',[h.owner,t.id,at]);
+  const permission=async key=>{
+   await h.db.exec('set role service_role');
+   try{return await h.db.query('select platform_private.require_operator_action($1,$2,$3,$4)',[h.owner,t.id,at,key]);}
+   finally{await h.db.exec('reset role');}
+  };
+  const set=(version,modules,actions)=>h.call(save,[h.root,t.id,h.owner,version,modules,actions]);
+  const confirm=()=>h.call('platform_admin_confirm_booking',[t.id,h.owner,at,crypto.randomUUID(),at,null]);
+  assert.equal(await auth(),true);
+  await assert.doesNotReject(permission('booking.roster'));
+  await set(0,{membership:true},['membership.member-status']);
+  await assert.rejects(auth(),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(permission('booking.roster'),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(confirm(),/BUSINESS_FORBIDDEN/);
+  await set(1,{booking:true,frontdesk:true},['booking.technician-review','booking.customer']);
+  assert.equal(await auth(),true);
+  await assert.rejects(permission('frontdesk.manage'),/BUSINESS_FORBIDDEN/);
+  await assert.doesNotReject(permission('booking.technician-review'));
+  await assert.rejects(permission('booking.roster'),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(permission('booking.review'),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(confirm(),/BOOKING_NOT_FOUND/,'the customer grant reaches only this confirmation transaction');
+  await set(2,{booking:true,frontdesk:true},['booking.roster','frontdesk.manage']);
+  await assert.doesNotReject(permission('booking.technician-review'));
+  await assert.doesNotReject(permission('frontdesk.manage'));
+  await assert.rejects(confirm(),/BUSINESS_FORBIDDEN/);
+  await set(3,null,null);
+  assert.equal(await auth(),true);
+  await assert.doesNotReject(permission('frontdesk.manage'));
+ }finally{await h.db.close();}
+});

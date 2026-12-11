@@ -687,3 +687,7 @@ test('AC-ROOT-WORKFLOW-001: correcting LIFF after staged success retries only th
   assert.equal(version,6,'staging + confirmation are the only two committed tenant revisions');
  }finally{h.close();}
 });
+
+// The owner editor's persisted grants and central guards run in the same
+// required merchant-workspace integration lane as the existing UX cases.
+require('./merchant_owner_operation_grants.cjs');

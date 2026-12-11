@@ -527,3 +527,56 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   expect(browser.errors).toEqual([]);
  }finally{await h.db.close();}
 });
+
+test('Root edits only the original owner personal modules and grouped operations, not tenant opening',async({page})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const {tenant:a}=await h.review(await h.submit(h.owner,'owner-scope-ui-a','原申請設定 A'));
+  const {tenant:b}=await h.review(await h.submit(h.owner,'owner-scope-ui-b','原申請設定 B'));
+  await h.db.query("update platform_private.tenants set features=features||'{\"membership\":true}'::jsonb where id=any($1::uuid[])",[[a.id,b.id]]);
+  for(const n of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',n),'utf8'));
+  const browser=await wire(page,h,'root');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/platform/');
+  const open=tenant=>page.locator('#tenantList .tenant-card').filter({hasText:tenant.slug}).locator('[data-merchant-operator-open]').click();
+  const modal=page.getByRole('dialog',{name:'一般管理員審核與權限'});
+  const card=modal.locator('[data-merchant-owner-line-user-id]');
+  const personal=card.getByRole('group',{name:'個人功能權限',exact:true});
+  await open(a);await card.locator('summary').click();
+  await expect(card.getByRole('button',{name:'調整已核准功能'})).toBeVisible();
+  expect(browser.calls.filter(x=>x.action==='platform.root.merchant-owner-permissions.get')).toHaveLength(0);
+  await card.getByRole('button',{name:'編輯個人功能權限'}).click({timeout:4000});
+  await expect(personal).toContainText('沿用整店開通功能');
+  await expect(personal.locator('input[value=membership]')).toBeChecked();
+  await personal.locator('input[value=points]').uncheck();
+  await personal.getByLabel('自訂操作權限').check();
+  await personal.getByLabel('會員卡：啟用或停用會員',{exact:true}).check();
+  await personal.getByLabel('會員卡：查看使用紀錄',{exact:true}).uncheck();
+  await personal.getByRole('button',{name:'儲存個人功能權限'}).click();
+  await expect(personal.getByRole('status')).toContainText('個人功能權限已儲存');
+  expect(browser.calls.find(x=>x.action==='platform.root.merchant-owner-permissions.save')).toMatchObject({
+   tenantId:a.id,targetLineUserId:h.owner,expectedVersion:0,featureGrants:{membership:true},
+   actionGrants:expect.arrayContaining(['membership.member-status','membership.records-scoped','membership.member-actions-scoped']),
+  });
+  expect(browser.calls.some(x=>x.action==='platform.tenant.features.save')).toBe(false);
+  const persisted=(await h.db.query('select tenant_id,feature_grants,action_grants from platform_private.merchant_owner_permissions')).rows;
+  expect(persisted).toEqual([{tenant_id:a.id,feature_grants:{membership:true},
+   action_grants:['membership.member-actions-scoped','membership.member-status','membership.records-scoped']}]);
+  expect((await h.db.query('select features from platform_private.tenants where id=$1',[a.id])).rows[0].features.points).toBe(true);
+  await expect.poll(()=>modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await personal.getByRole('button',{name:'改為沿用整店權限'}).click();
+  await expect(personal.getByRole('status')).toContainText('已改為沿用整店開通功能');
+  const reset=browser.calls.filter(x=>x.action==='platform.root.merchant-owner-permissions.save').at(-1);
+  expect(reset).toMatchObject({tenantId:a.id,expectedVersion:1,featureGrants:null,actionGrants:null});
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
+  await open(b);await card.locator('summary').click();
+  await card.getByRole('button',{name:'編輯個人功能權限'}).click();
+  await expect(personal).toContainText('沿用整店開通功能');
+  await expect(personal.locator('input[value=points]')).toBeChecked();
+  expect(browser.errors).toEqual([]);
+ }finally{await h.db.close();}
+});

@@ -108,7 +108,7 @@ Deno.test('AC-210: production request adapter enforces fresh grants, private sch
   const reply=(data:unknown)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(body.p_slug==='merchant-b'||body.p_actor===ownerB?b:latestA);
-  if(url.pathname.endsWith('/platform_my_merchant_context'))return reply({tenant:latestA});
+  if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(body.p_tenant_id===latestA.id&&body.p_grant_version===null);
   if(url.pathname==='/oauth2/v2.1/verify')return reply(verified(init));
   if(url.pathname.endsWith('/members')){await new Promise(r=>setTimeout(r,2));return reply([{id:headers.get('accept-profile')}]);}
   if(url.pathname.includes('/storage/v1/object/sign/'))return reply({signedURL:'/object/sign/'+url.pathname.split('/sign/')[1]+'?token=fixture'});
@@ -413,4 +413,66 @@ Deno.test('#124 shared foundation leaves requests without a LINE audience to the
   const response=await handler(new Request('https://api.test',{method:'POST',body:JSON.stringify({business:'merchant-a',action:'user.member.bootstrap',clientType:'member',testSessionToken:'synthetic-test-session-input'})}));
   assert(response.status===200,'the endpoint must receive its existing authentication input');assert((await response.json()).authenticationInput==='synthetic-test-session-input');
  });
+});
+
+Deno.test('Explicit owner permissions fence writes without changing public modules or another owner',async()=>{
+ const oldEnv=Deno.env.get,previous=globalThis.fetch,calls:any[]=[];
+ let grant:any={version:1,featureGrants:{membership:true},actionGrants:['membership.member-status','membership.records-scoped']};
+ let raced=false;
+ Deno.env.get=(key:string)=>({SUPABASE_URL:'https://runtime-fixture.supabase.co',SUPABASE_PUBLIC_URL:'https://bmwhojszsnxliekkhrka.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture'} as Record<string,string>)[key];
+ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+  const data=typeof init?.body==='string'?JSON.parse(init.body):{};
+  if(url.pathname.endsWith('/platform_default_admin_login_get'))
+   return Response.json({adminLiffId:'2010791619-TestAdmin',version:1});
+  if(url.href==='https://integrated-marketing-platform--memberwebsocket-dev-netlify.netlify.app/config/config.json')
+   return Response.json({supabaseUrl:'https://bmwhojszsnxliekkhrka.supabase.co',supabaseFunctionUrl:'https://bmwhojszsnxliekkhrka.supabase.co/functions/v1/api',adminLiffId:'2010791619-TestAdmin',platformLiffId:'2012065297-TestRoot'});
+  if(url.pathname.endsWith('/platform_business_context_v2'))return Response.json(
+   data.p_slug==='merchant-b'?b:{...a,owner_admin_permissions:grant});
+  if(url.pathname==='/oauth2/v2.1/verify')return Response.json(verified(init));
+  if(url.pathname.endsWith('/platform_recheck_owner_admin_revision')){
+   calls.push({kind:'auth',data});
+   return Response.json(!raced);
+  }
+  if(url.pathname.endsWith('/members')){
+   calls.push({kind:'members',headers:new Headers(init?.headers)});
+   return Response.json([]);
+  }
+  if(url.pathname.includes('/storage/v1/object/')){
+   calls.push({kind:'storage'});
+   return Response.json([]);
+  }
+  throw Error('unexpected fixture path '+url.pathname);
+ }) as typeof fetch;
+ try{
+  const handler=businessHandler('api',async req=>{
+   const body=await req.json();
+   const db=createClient('https://runtime-fixture.supabase.co','fixture');
+   await db.from('members').select('member_code');
+   if(body.exerciseStorage)try{await db.storage.from('booking-receipts').remove(['fixture/receipt.png']);}
+    catch(e){return Response.json({error:{code:(e as any).code}},{status:403});}
+   return Response.json({ok:true,data:{}});
+  });
+  const request=(action:string,slug='merchant-a',sub=ownerA,extra={})=>new Request('https://api.test',{
+   method:'POST',body:JSON.stringify({business:slug,action,idToken:token(sub),...extra})
+  });
+  assert((await handler(request('admin.member.update'))).ok);
+  assert(calls[0]?.headers.get('x-platform-admin-grant-version')==='1','owner write did not carry the verified grant revision');
+  assert(calls[0]?.headers.get('content-profile')===a.runtime_schema||calls[0]?.headers.get('accept-profile')===a.runtime_schema);
+  for(const denied of ['admin.member.remove','admin.member-records.list','admin.pointcards.save']){
+   const response=await handler(request(denied));
+   assert(response.status===403,denied+' did not fail closed');
+  }
+  assert(calls.filter(x=>x.kind==='members').length===1);
+  assert((await handler(request('admin.member.remove','merchant-b',ownerB))).ok);
+  assert(calls.at(-1)?.headers.get('x-platform-admin-grant-version')===null);
+  raced=true;
+  const refused=await handler(request('admin.member.update','merchant-a',ownerA,{exerciseStorage:true}));
+  assert(refused.status===403);
+  assert(calls.at(-1)?.kind==='auth'&&calls.at(-1)?.data.p_grant_version===1);
+  assert(!calls.some(x=>x.kind==='storage'));
+  grant={version:2,featureGrants:null,actionGrants:null};
+  assert((await handler(request('admin.member.remove'))).ok);
+  assert(calls.at(-1)?.headers.get('x-platform-admin-grant-version')==='2');
+ }finally{Deno.env.get=oldEnv;globalThis.fetch=previous;}
 });

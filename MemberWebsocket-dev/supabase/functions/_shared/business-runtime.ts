@@ -11,7 +11,7 @@ import { notificationToken } from './notification-routes.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { serverFailureTrace } from './server-errors.mjs';
 import { adminReadRateLimitParams } from './admin-rate-budget.mjs';
-import { assertOperatorAction, operatorFeatureScope } from './merchant-operator-policy.mjs';
+import { assertOperatorAction, configuredOwnerAdminScope, operatorFeatureScope } from './merchant-operator-policy.mjs';
 import { partitionRateLimitParams } from './api-rate-policy.mjs';
 export type { SupabaseClient } from 'npm:@supabase/supabase-js@2.57.0';
 type Context=Record<string,any>;
@@ -71,7 +71,8 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
     headers.set('x-platform-admin-actor',current.verifiedAdmin.actor);
     headers.set('x-platform-admin-tenant',current.id);
     headers.set('x-platform-admin-issued-at',current.verifiedAdmin.issuedAt);
-    if(current.operatorGrantVersion!=null)headers.set('x-platform-admin-grant-version',String(current.operatorGrantVersion));
+    const grantVersion=current.operatorGrantVersion??current.ownerAdminGrantVersion;
+    if(grantVersion!=null)headers.set('x-platform-admin-grant-version',String(grantVersion));
    }
    init={...init,headers};
    for(let attempt=0;;attempt++){
@@ -285,6 +286,16 @@ async function assertBusinessAdmin(c:Context,body:any){
   c.features=operatorFeatures;
   c.operatorGrantVersion=access.data._grantVersion;
   c.operatorActionGrants=access.data._actionGrants;
+ }else{
+  const ownerAccess=configuredOwnerAdminScope(c.features,c.owner_admin_permissions);
+  if(ownerAccess){
+   c.ownerAdminGrantVersion=ownerAccess.version;
+   if(ownerAccess.features){
+    c.operatorMerchantFeatures=c.features;
+    c.features=ownerAccess.features;
+   }
+   c.operatorActionGrants=ownerAccess.actionGrants;
+  }
  }
  assertTenantIdentity(c,identity);
  c.verifiedAdminChannelId=adminChannel;
@@ -301,10 +312,11 @@ async function assertBusinessAdmin(c:Context,body:any){
     throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
    return;
   }
-  const result=await control().rpc('platform_my_merchant_context',{
-   p_actor:c.verifiedAdmin.actor,p_slug:c.slug,p_issued_at:c.verifiedAdmin.issuedAt,
+  const result=await control().rpc('platform_recheck_owner_admin_revision',{
+   p_actor:c.verifiedAdmin.actor,p_tenant_id:c.id,p_issued_at:c.verifiedAdmin.issuedAt,
+   p_grant_version:c.ownerAdminGrantVersion??null,
   });
-  if(result.error||!result.data)throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
+  if(result.error||result.data!==true)throw Object.assign(Error('管理權限已變更，請重新確認。'),{status:403,code:'BUSINESS_ADMIN_REQUIRED'});
  };
 }
 async function credentials(c:Context,feature?:string,identityOnly=false){
@@ -481,6 +493,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
      // Revision observes grant changes, not application counts: a new
      // application must not reload the unrelated membership or booking panels.
      data.revision+=allowed?':t1':':t0';
+     if(c.ownerAdminGrantVersion!=null)data.revision+=':owner:'+c.ownerAdminGrantVersion;
      data.pendingTechnicianReviewCount=null;
      if(allowed){
       try{
