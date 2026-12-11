@@ -9,21 +9,23 @@ function fixture({ hidden = false, reduced = false } = {}) {
  const document = { title: '櫃檯入口', visibilityState: hidden ? 'hidden' : 'visible' };
  const status = { hidden: true, textContent: '' };
  const timers = new Map();
- let n = 0;
+ let n = 0, elapsed = 0;
  const window = {};
  const clock = {
-  schedule(fn) { timers.set(++n, fn); return n; },
+  now: () => elapsed,
+  schedule(fn, delay) { timers.set(++n, { fn, delay }); return n; },
   cancel(id) { timers.delete(id); }
  };
  vm.runInNewContext(source, { window });
  const controller = window.FrontdeskTabAlert.create({
   document, status, reducedMotion: () => reduced, ...clock
  });
- const tick = () => {
+ const tick = (late = 0) => {
   const next = timers.entries().next().value;
   assert.ok(next, 'one flash phase must be scheduled');
   timers.delete(next[0]);
-  next[1]();
+  elapsed += next[1].delay + late;
+  next[1].fn();
  };
  const visibility = value => {
   document.visibilityState = value;
@@ -31,7 +33,7 @@ function fixture({ hidden = false, reduced = false } = {}) {
  };
  controller.setScope('fixture-scope');
  const snapshot = rows => controller.accept(controller.beginRead(), { complete: true, rows });
- return { document, status, timers, tick, visibility, controller, snapshot };
+ return { document, status, timers, nextDelay: () => timers.values().next().value?.delay, tick, visibility, controller, snapshot };
 }
 const row = (key, kind = 'new') => ({ key, kind });
 
@@ -134,4 +136,41 @@ test('AC-FD-TAB-005: another revision of a baseline pending modification alerts 
  assert.equal(f.document.title,'櫃檯入口','redelivery of the same revision does not restart flashing');
  f.snapshot([]);
  assert.equal(f.status.hidden,true);
+});
+
+
+test('AC-FD-TAB-006: tab title keeps the warning visible longer than the short normal phase', () => {
+ const f = fixture({ hidden: true });
+ f.snapshot([]);
+ f.snapshot([row('arrives')]);
+ assert.equal(f.nextDelay(), 1200);
+ f.tick();
+ assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.nextDelay(), 400);
+ assert.equal(f.status.textContent, '有新預約待處理');
+ f.tick();
+ assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.nextDelay(), 1200);
+ assert.equal(f.timers.size, 1);
+});
+
+test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or resolution resets it', () => {
+ for (const normalPhase of [false, true]) {
+  const f = fixture({ hidden: true });
+  f.snapshot([]);
+  f.snapshot([row('arrives', 'modification')]);
+  if (normalPhase) f.tick();
+  f.tick(1000);
+  assert.equal(f.document.title, '有新預約修改待處理');
+  assert.equal(f.timers.size, 0);
+  f.snapshot([row('arrives', 'modification')]); // Redelivery must not restart an animation.
+  assert.equal(f.timers.size, 0);
+  f.visibility('visible');
+  assert.equal(f.document.title, '櫃檯入口');
+  f.visibility('hidden');
+  assert.equal(f.nextDelay(), 1200);
+  f.snapshot([]);
+  assert.equal(f.document.title, '櫃檯入口');
+  assert.equal(f.timers.size, 0);
+ }
 });

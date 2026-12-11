@@ -1,4 +1,5 @@
 {
+  "frontdeskTabAlertCadenceReview": "2026-12-12：一般與共用櫃檯共用提醒控制器。待審標題保留較久、正常標題快速交替；背景計時被限制時維持可讀提醒。頁內待處理提示、減少動態、檢視不清除、最後處理才清除、核准與同店授權路徑維持。AC-FD-TAB-006/007 使用可控制時鐘，AC-FD-BROWSER-001 保留雙入口 HTTP 串流回歸。",
   "frontdeskAutoApplyReview": "2026-12-12: 獨立櫃檯入口完成 LINE 身分與 OA 驗證後自動送審；待審才導向該店管理員設定的安全 HTTPS 網址。核准後同 LIFF 進櫃檯，既有審核與停權保留、不自動發個人 LINE。未開通 root 預存沿用原版本交易；舊回歸保留並增加送審、轉址、失敗重試及兩角色儲存測試。",
   "managerFunctionOperationsInlineReview": "2026-12-11: LINE 設定和網頁抬頭與原有功能選項同一列群組、同欄位，不另開區塊；兩種管理員同樣呈現。移除自訂勾選及個別儲存鈕、沿用版本檢查與原儲存；僅這兩項變更時不重審原功能，保留租戶與商家功能開通區隔。既有 62 項人工旅程不變，AC-SETTINGS-GRANT-003 使用原 API 和隔離資料，無真實 LINE。",
   "frontdeskTabAlertReview": "2026-12-11：兩櫃檯入口經原核准與閒置租約取最小提醒。AC-FD-BROWSER-001 用兩個 Chromium 頁面、模擬分頁可見性及分段 HTTP 串流，驗證新單、新修改、查看不消除、逐項處理、同店回前景不重置及減少動態。舊確認、拒絕、通知、權限及管理端旅程保留；真實背景傳輸另行驗證。",
@@ -133,7 +134,7 @@
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
     "frontdesk-edit-form.css": "ffc3f3e47593341be905d4926a0cbbe2c000cc77d1bf4eef753b4b63279de1f6",
     "frontdesk-edit-form.js": "df26a7803e046200fad59d6bbb294364cfe1cecedd6618e156a5138fec718792",
-    "frontdesk-shared/index.html": "e142a8b528299ea8a7a78ddac476c80c07a5b0ae98ee1234e82ba73473cde722",
+    "frontdesk-shared/index.html": "c9f5741f98ba515ffdb0c9e9f86191b88381b2ea3016e7cd8a6b1f528aba383b",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
     "admin/index.html": "ef391c864b01d0518a452a626e039a7c04ecb51e5b55f5032a60aa57f9b2fc4d",
@@ -169,7 +170,7 @@
     "admin/frontdesk-settings.js": "6aaa2549c23f961b5c9976ccd81687da94ed3f93c3f78b6ad375886e4d99bf1d",
     "frontdesk/app.js": "1513b21879f1d345e5a31931ceb33bdf86d3123d3c4e54c4e1839195622f3e17",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "58a60f8e7c8ab87e7600df85654961be545711044aa60fbd270a26417e4768fb",
+    "frontdesk/index.html": "b8728cc609e24f697caec8fe96522d39584e48cf0603619ce930ce5026085a44",
     "admin/frontdesk-settings/index.html": "f26ee88653124ac6d66028edf453d3bbf6950bfcac7c8217fc71df292d732a32",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "63b605956d2d5cdd6591f39845f4ca89a3624dc4a0f9130515343091213da6ea",
