@@ -463,13 +463,32 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   const person=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
   await person.locator('summary').click();
   const fine=person.getByRole('group',{name:'操作細項'});
+  // Compact categories start closed on narrow screens, but closing a
+  // category must never reset its current choices or change the payload.
+  await page.locator('html').evaluate(node=>node.style.fontSize='150%');
+  const group=(name)=>fine.getByRole('button',{name:new RegExp('^'+name)});
+  const memberGroup=group('會員與集點'),eventGroup=group('活動與票券');
+  await expect(memberGroup).toHaveAttribute('aria-expanded','false');
+  await expect(eventGroup).toHaveAttribute('aria-expanded','false');
+  await expect(group('預約與櫃檯')).toBeVisible();
+  await expect(group('技師')).toBeVisible();
+  await expect(group('測試')).toHaveCount(0);
+  await memberGroup.focus();
+  await page.keyboard.press('Enter');
+  await expect(memberGroup).toHaveAttribute('aria-expanded','true');
   const records=fine.getByLabel('會員卡：查看使用紀錄',{exact:true});
   await expect(records).toBeChecked();
   await records.uncheck();
   await fine.getByLabel('會員卡：會員申請條款',{exact:true}).check();
+  await memberGroup.click();
+  await expect(memberGroup).toHaveAttribute('aria-expanded','false');
+  await expect(fine.getByLabel('會員卡：會員申請條款',{exact:true})).not.toBeVisible();
+  await eventGroup.click();
   await fine.getByLabel('活動票券：一般預約最低金額',{exact:true}).check();
   await fine.getByLabel('會員活動：人數限制方式',{exact:true}).check();
+  await group('技師').click();
   await fine.getByLabel('技師：技師申請審核',{exact:true}).check();
+  await expect.poll(()=>modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await expect(fine.getByLabel('活動票券：完整管理票券及發放規則',{exact:true})).not.toBeChecked();
   await person.getByRole('button',{name:'更新核准功能'}).click();
   await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
@@ -484,6 +503,8 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
     {login_line_user_id:otherManager,action_grants:null},
   ]));
   await person.locator('summary').click();
+  await memberGroup.click();
+  await eventGroup.click();
   await expect(records).not.toBeChecked();
   await expect(fine.getByLabel('活動票券：一般預約最低金額',{exact:true})).toBeChecked();
   expect(browser.errors).toEqual([]);

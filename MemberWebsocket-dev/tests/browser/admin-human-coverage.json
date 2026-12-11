@@ -154,14 +154,14 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "cbcac2789dd2b6e5560ef810646af44c634bca607e1eee69beb509eb8355bed0",
-    "platform/app.js": "e820c40cbc629623fc2f31e2fce70401695f45f95e0e2d553cc230e1fb5eb6d0",
+    "platform/app.js": "623f877e2e8f722674cb33d273d85c463719a58117802226eae2e592834c532f",
     "admin/business-workspace.js": "dc6711029a9034ad91a86e66eb0e1f168c52f69f8ae11ca5e969b6aeb5a549b7",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "a3b53df0c7db324412e533c33fbff72d4b3e516541a382436a477388409d9f98",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
-    "platform/index.html": "a42091cbdb9e57a010b932f396c81c13c21746f53f6db7ac325b0bf9757c6bdc",
+    "platform/index.html": "af9df1a42d4e816721fe70c05c2a8617db1ad6944fc7b8b9196aa67cfab37c69",
     "admin/productized-workspace.js": "db904a66447c689207b62b341bbff3291f8176e8388f6f84d48528160c20eecb",
-    "platform/platform.css": "268dcaa2452b3c7ceefb05956301ff7f39901031747a66daa48ba67bb62ee6a3",
+    "platform/platform.css": "93e5f3a80d46459f13c16af4f7bd5f85254bd8c2b5000cdeb4aa5e692924e559",
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
     "booking/common.js": "f0c9f2ad88e8b0fff86fff1284e2ffae39b6bc33d791affa9b3d4806b8c12449",
     "admin/frontdesk-settings.js": "ecc02dcd602498c6287136ddbdbd7ad5668cf7fb3bda96c941b44eb13c00dc8b",
@@ -1006,5 +1006,6 @@
   "rootGlobalAdminLoginReview": "2026-12-03：已覆核一般管理端 /admin/ 的 productized-workspace 動態 script 與獨立 workspace.html 加載的 platform/app.js 資源版本，已追加快取版本避免使用舊 LIFF 引導；並已覆核既有管理端會員、集點、票券、日曆、預約與商家管理員共 62 組人工工作旅程。本次只在總管理端新增全域未指定商家 /admin/ LIFF，具備有效商家專屬 LIFF 的入口不查詢全域設定；商家未配置獨立 LIFF、使用「使用原管理員登入」以及未指定商家的入口，必須在 SDK 初始化前查詢相同的全域 LIFF，若後端設定失效或中斷則安全拒絕登入，不能回退已過時的內建 LIFF。總管理員設定表單，不改商家各自 LIFF、通知、平台總管理端平台 LIFF。新入口先公開讀取只含 LIFF ID 與版本的後端資料，然後按原 LINE SDK 初始化與權限流程；後端在 API 與 business-runtime 使用同一 private setting 驗證 LINE audience，不信任使用者提交的 Channel。設定由 root-only PostgreSQL RPC CAS/冪等更新並稽核；非 root、過期版本、相同 requestId 不同 payload、無效 LIFF 均拒絕。已再核對兩個 admin 入口都更新 business-context.js 資產版本；商家專用 LINE audience 由原 LINE Provider 驗證，不必先讀共用登入設定，依賴共用設定的入口仍在失敗時安全拒絕。原 62 個 admin-human 瀏覽器旅程及角色、租戶驗證不減少；新增 platform_fresh_entry、product_platform_auth、platform-default-admin-login PostgreSQL、platform-access Chromium 正負案例。新 Channel 在 LINE Developers 的 openid/Endpoint 實際設定與真人登入需測試站另行驗收。 2026-12-04 PR #643：已檢查原 62 組人工作業案例仍保留，追加 AC-GLOBAL-LIFF-009A～009F 覆蓋未指定商家、專用商家登入、共用 fallback、OAuth 回呼 recovery、後端設定逾時或無效時拒絕存取；同步校正既有 AC-MERCHANT-LIFF-001/002/007 舊靜態期待及測試 API fixture。已在本輪對修改後 business-context.js 執行 7/7 V8 行為冒煙檢查；完整 CI、PostgreSQL、真實 LINE Channel 與測試站部署不由本段文字代表通過。",
   "progressiveBookingReview": "2026-12-04：覆核既有管理員旅程。共用傳輸僅針對會員時段讀取新增可取消串流，其他預約、收據、行事曆與管理端權限或寫入不重送契約未改。會員預約測試覆蓋先選日期、分批時段、較晚回應與失敗。原管理員旅程不變。",
   "adminTechnicianLeaveCalendarReview": "2026-12-04: Reviewed booking calendar month/day, permission loss, inactive roster and return-to-tab refresh coverage. New display uses existing same-merchant booking permission; no new write control or workflow replacement. Existing booking and merchant holiday journeys preserved.",
-  "bookingRosterHoursReview": "2026-12-04：檢查既有 booking.34 舊設定分支保留工時與超時、切分與儲存。經真 Chromium 6/6，隔離 320px 試店開啟班表模式時三個舊欄位不顯示、不送至 API，切分仍可儲存且重整保留。這是本機隔離流程，非受保護測試站或真人 LINE 驗收。"
+  "bookingRosterHoursReview": "2026-12-04：檢查既有 booking.34 舊設定分支保留工時與超時、切分與儲存。經真 Chromium 6/6，隔離 320px 試店開啟班表模式時三個舊欄位不顯示、不送至 API，切分仍可儲存且重整保留。這是本機隔離流程，非受保護測試站或真人 LINE 驗收。",
+  "coAdminOperationGroupsReview": "2026-12-11：總管理端原「操作細項」授權流程按會員與集點、活動與票券、預約與櫃檯、技師等既有項目分組。AC-DETAILS-003 與 AC-OPERATOR-LISTED-008 核對單組預設開、窄版大字、鍵盤展開、收合保留選項、原儲存 payload、另一位管理員／其他商家不受影響。未新增、移除、改名權限鍵，未改核准、停權、撤權、獨立設定權限、Edge 或 SQL。完整同版 CI／TEST 待驗。"
 }
