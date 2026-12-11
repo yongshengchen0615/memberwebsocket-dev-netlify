@@ -8,6 +8,7 @@ import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { frontdeskAlertInput } from './frontdesk-alert-snapshot.mjs';
 import { frontdeskAlertResponse } from './frontdesk-alert-stream.mjs';
+import { normalizePendingRedirectUrl } from './frontdesk-pending-redirect.mjs';
 const actions=new Map([['frontdesk.public','public'],['frontdesk.idle','idle'],['frontdesk.booking.technicians','booking.technicians'],['frontdesk.booking.technician.list','booking.technician.list'],['frontdesk.source.stores','source.stores'],['frontdesk.apply','apply'],['frontdesk.bootstrap','bootstrap'],['frontdesk.bookings','bookings'],['frontdesk.history','history'],['frontdesk.sync.status','sync.status'],['frontdesk.booking.update','booking.update'],['frontdesk.booking.edit.list','list'],['frontdesk.booking.edit.options','options'],['frontdesk.booking.edit.slots','slots'],['frontdesk.booking.edit.save','save'],['frontdesk.booking.reject-phone','booking.reject_phone'],['frontdesk.phone.catalog','phone.catalog'],['frontdesk.phone.slots','phone.slots'],['frontdesk.phone.create','phone.create'],['frontdesk.notifications.set','notifications.set']]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const delegatedActions=new Set(['frontdesk.booking.technicians','frontdesk.booking.technician.list','frontdesk.bookings','frontdesk.history','frontdesk.sync.status','frontdesk.booking.update',
@@ -113,7 +114,10 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const hash=Array.from(new Uint8Array(principal),b=>b.toString(16).padStart(2,'0')).join('');
    if(!await rpc('consume_api_rate_limit',{p_principal_hash:hash,p_is_write:false,p_cost:1,p_read_limit:120,p_write_limit:15}))throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
    const context=await rpc('platform_frontdesk_context',{p_slug:body.business});
-   if(publicAction)return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...context.frontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion}}});
+   if(publicAction){
+    const {pendingRedirectUrl:_,...publicFrontdesk}=context.frontdesk??{};
+    return json({ok:true,data:{business:context.slug,name:context.name,frontdesk:{...publicFrontdesk,idlePolicyVersion:frontdeskIdlePolicyVersion}}});
+   }
    const identity=await verifyIdentity(body.idToken,context.frontdesk?.loginChannelId);
    const identityHash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('frontdesk:'+context.id+':'+identity.lineUserId));
    if(!await rpc('consume_api_rate_limit',{p_principal_hash:Array.from(new Uint8Array(identityHash),b=>b.toString(16).padStart(2,'0')).join(''),p_is_write:['frontdesk.apply','frontdesk.booking.update','frontdesk.booking.reject-phone','frontdesk.phone.create','frontdesk.notifications.set','frontdesk.booking.edit.save'].includes(body.action),p_cost:1,p_read_limit:90,p_write_limit:15}))throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
@@ -240,6 +244,11 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
       if(changed===true)data.staff.displayName=name;
      }
     }catch{console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');}
+   }
+   if(body.action==='frontdesk.bootstrap'&&data?.staff?.status==='pending'&&data.staff.oaVerified===true&&
+      (!trackedRoute||data.staff.notificationVerified===true)){
+    const redirect=normalizePendingRedirectUrl(context.frontdesk.pendingRedirectUrl,context.frontdesk.liffId);
+    if(redirect)data.pendingRedirectUrl=redirect;
    }
    if(['frontdesk.booking.update','frontdesk.booking.reject-phone','frontdesk.phone.create'].includes(body.action)||
      (body.action==='frontdesk.booking.edit.save'&&data?.changed===true)){

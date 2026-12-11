@@ -814,6 +814,7 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   await apply(['20261211092000_merchant_owner_operation_grants.sql']);
   await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
   await apply(['20261211094600_merchant_owner_central_permissions.sql']);
+  await apply(['20261205164518_root_preconfigure_frontdesk_preferences.sql','20261211165001_frontdesk_pending_redirect.sql']);
   const ownerLimit=await h.rpc('platform_root_save_merchant_owner_permissions',{
     p_actor:h.root,p_tenant_id:b.id,p_target:ownerB,p_expected_version:0,
     p_features:{booking:true},p_actions:[],
@@ -832,12 +833,21 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   assert.ok(Array.isArray(nativeSettings.data.staff));
   assert.doesNotMatch(JSON.stringify(nativeSettings),/envelope|channelAccessToken|lineUserId/);
   const prefs={requestId:crypto.randomUUID(),expectedVersion:nativeSettings.data.version,
-   preferences:{pageTitle:'原生櫃檯測試'}};
+   preferences:{pageTitle:'原生櫃檯測試',pendingRedirectUrl:'https://help.example.test/wait'}};
   assert.equal((await native('preferences.save',{...prefs,business:a.slug})).status,401);
   const nativeSaved=await native('preferences.save',prefs);
   assert.equal(nativeSaved.status,200,JSON.stringify(nativeSaved)+' '+h.rpc.lastError?.message);
   assert.equal(nativeSaved.data.frontdesk.pageTitle,prefs.preferences.pageTitle);
   assert.equal((await native('get')).data.frontdesk.pageTitle,prefs.preferences.pageTitle);
+  assert.equal(nativeSaved.data.frontdesk.pendingRedirectUrl,prefs.preferences.pendingRedirectUrl);
+  assert.equal((await native('get')).data.frontdesk.pendingRedirectUrl,prefs.preferences.pendingRedirectUrl);
+  assert.equal((await h.db.query("select module_line#>>'{booking,frontdesk,pendingRedirectUrl}' val from platform_private.tenants where id=$1",[a.id])).rows[0].val,null);
+  for(const url of ['http://help.example.test','https://user:pass@help.example.test/','https://127.0.0.1/','https://liff.line.me/'+loginB+'-desk','https://allowed.test/frontdesk/']){
+   const invalid=await native('preferences.save',{...prefs,expectedVersion:nativeSaved.data.version,requestId:crypto.randomUUID(),
+    preferences:{...prefs.preferences,pendingRedirectUrl:url}});
+   assert.equal(invalid.status,400,JSON.stringify(invalid));
+  }
+
   assert.equal((await native('preferences.save',{...prefs,requestId:crypto.randomUUID()})).status,409);
   const audit=(await h.db.query("select actor from platform_private.audit_events where tenant_id=$1 and action='FRONTDESK_PREFERENCES_SAVE' order by created_at desc limit 1",[b.id])).rows[0];
   assert.equal(audit?.actor,h.root);
@@ -860,6 +870,16 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   assert.equal((await native('get')).data.notificationSource.enabled,false);
   assert.equal((await native('staff.delete',{staffId:crypto.randomUUID(),expectedVersion:1,requestId:crypto.randomUUID()})).status,404);
   assert.equal((await native('history.list',{status:'confirmed'})).status,403);
+  const rootPrefs=await native('get');
+  const legacyPreference=await native('preferences.save',{expectedVersion:rootPrefs.data.version,requestId:crypto.randomUUID(),
+   preferences:{pageTitle:'保留原導向網址'}});
+  assert.equal(legacyPreference.status,200,JSON.stringify(legacyPreference)+' '+h.rpc.lastError?.message);
+  assert.equal(legacyPreference.data.frontdesk.pendingRedirectUrl,prefs.preferences.pendingRedirectUrl);
+  const cleared=await native('preferences.save',{expectedVersion:legacyPreference.data.version,requestId:crypto.randomUUID(),
+   preferences:{pageTitle:'清空導向網址',pendingRedirectUrl:''}});
+  assert.equal(cleared.status,200,JSON.stringify(cleared)+' '+h.rpc.lastError?.message);
+  assert.equal(cleared.data.frontdesk.pendingRedirectUrl,'');
+
   const techRead='platform.root.merchant-entry.technician-line.get',techWrite='platform.root.merchant-entry.technician-line.save';
   const techBefore=await rootCall(techRead);
   assert.equal(techBefore.status,200,JSON.stringify(techBefore)+' '+h.rpc.lastError?.message);

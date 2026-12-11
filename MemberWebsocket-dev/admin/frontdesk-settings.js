@@ -562,10 +562,15 @@
       const cadenceApi = window.FrontdeskConflictCadence;
       const currentCadence = cadenceApi.effective(cfg);
       const preferences = node('form', '', 'frontdesk-preferences-form frontdesk-setup-card');
-      const preferenceTitle = node('h3', '3. 櫃檯頁面抬頭與衝突預約');
+      const preferenceTitle = node('h3', '3. 櫃檯抬頭、導向網址與衝突預約');
       const pageTitle = field('pageTitle', '櫃檯頁面抬頭', '留空則顯示商家名稱＋「櫃檯」，不改動管理端抬頭。', cfg.pageTitle || '', false);
       pageTitle.input.maxLength = 60;
       pageTitle.input.placeholder = '例如：門市預約櫃檯';
+      const pendingRedirect = field('pendingRedirectUrl', '未核准時導向網址',
+        '填寫 HTTPS 網址。送審後尚未核准的人員會前往這個頁面；留空則停在待審畫面。', cfg.pendingRedirectUrl || '', false);
+      pendingRedirect.input.type = 'url';
+      pendingRedirect.input.maxLength = 2048;
+      pendingRedirect.input.placeholder = 'https://';
       const cadenceGroup = node('fieldset', '', 'frontdesk-setup-card');
       cadenceGroup.append(node('legend', '衝突預約時間'),
         node('p', '只影響拒絕原預約並登記衝突預約。開始時間仍須在原預約範圍內；原結束時間若落在刻度上也可選。'),
@@ -588,7 +593,7 @@
       }
       const savePreferences = node('button', '儲存櫃檯抬頭與衝突時間', 'button button-outline frontdesk-primary');
       savePreferences.type = 'submit';
-      preferences.append(preferenceTitle, pageTitle.wrap, cadenceGroup, savePreferences);
+      preferences.append(preferenceTitle, pageTitle.wrap, pendingRedirect.wrap, cadenceGroup, savePreferences);
       preferences.addEventListener('input', markDirty);
       preferences.addEventListener('submit', event => {
         event.preventDefault();
@@ -607,7 +612,9 @@
         const changed = Object.keys(conflictCadence).some(key => conflictCadence[key] !== currentCadence[key]);
         void save('platform.frontdesk.preferences.save', {
           expectedVersion: data.version,
-          preferences: { pageTitle: pageTitle.input.value.trim(), ...(changed ? { conflictCadence } : {}) }
+          preferences: { pageTitle: pageTitle.input.value.trim(),
+            ...(pendingRedirect.input.value.trim()!==(cfg.pendingRedirectUrl||'')?{pendingRedirectUrl:pendingRedirect.input.value.trim()}:{}),
+            ...(changed ? { conflictCadence } : {}) }
         }, savePreferences);
       });
       content.append(preferences);

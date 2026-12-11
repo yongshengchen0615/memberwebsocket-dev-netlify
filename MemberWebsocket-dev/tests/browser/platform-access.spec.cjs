@@ -1389,6 +1389,8 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
   await installRootSettingsFixture(h.db);
   for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164518_root_preconfigure_frontdesk_preferences.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const redirectPolicy=fs.readFileSync(path.join(root,'supabase/migrations','20261211165001_frontdesk_pending_redirect.sql'),'utf8');
+  await h.db.exec(redirectPolicy.split('-- active-writers')[0]+redirectPolicy.split('-- native-closed-drafts')[1]);
   const merchant='U'+'2'.repeat(32);
   const first=await h.approve(merchant,'native-desk-access-one');
   const second=await h.approve(merchant,'native-desk-access-two');
@@ -1423,7 +1425,7 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
   expect(before.status,JSON.stringify(before.body)).toBe(200);
   const live=async()=>(await h.db.query("SELECT module_line#>'{booking,frontdesk}' AS cfg FROM platform_private.tenants WHERE id=$1",[first.id])).rows[0].cfg;
   const prior=await live();
-  const preferences={pageTitle:'未開通先預存的櫃檯',conflictCadence:{startStep:2,durationMin:30,durationMax:90,durationStep:2}};
+  const preferences={pageTitle:'未開通先預存的櫃檯',pendingRedirectUrl:'https://help.example.test/pending',conflictCadence:{startStep:2,durationMin:30,durationMax:90,durationStep:2}};
   const payload={preferences,expectedVersion:before.body.data.version,requestId:crypto.randomUUID()};
   const saved=await closedCall('platform.frontdesk.preferences.save',payload);
   expect(saved.status,JSON.stringify(saved.body)+' '+(h.rpc.lastError?.message||'')).toBe(200);

@@ -22,8 +22,16 @@ test('frontdesk API + real SQL: owner-scoped configuration, encrypted bot, verif
   let result=await call(admin,first);assert.equal(result.status,200,JSON.stringify(result));const n=provider.length;assert.equal((await call(admin,first)).status,200);assert.equal(provider.length,n,'committed replay never recontacts LINE');
   assert.equal(JSON.stringify(result).includes(token),false);assert.equal(JSON.stringify(result).includes('envelope'),false);
   reachable=false;assert.equal((await call(desk,{action:'frontdesk.apply',actor:owner})).status,409);assert.equal((await h.db.query('select count(*)::int n from platform_private.frontdesk_staff')).rows[0].n,0);
-  reachable=true;result=await call(desk,{action:'frontdesk.apply',actor:owner,permissionMode:'review',status:'approved'});assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.data.staff.status,'pending');
+  reachable=true;
+  const applications=await Promise.all([
+   call(desk,{action:'frontdesk.apply',actor:owner,permissionMode:'review',status:'approved'}),
+   call(desk,{action:'frontdesk.apply'}),
+  ]);
+  for(const application of applications)assert.equal(application.status,200,JSON.stringify(application));
+  result=applications[0];assert.equal(result.body.data.staff.status,'pending');
   const person=result.body.data.staff;
+  assert.equal(applications[1].body.data.staff.id,person.id,'an overlapping join reuses the same application');
+  assert.equal((await h.db.query('select count(*)::int n from platform_private.frontdesk_staff where tenant_id=$1',[t.id])).rows[0].n,1);
   assert.equal(result.body.data.lineApplicationMessage,undefined,'the backend must not impersonate the applicant with OA Push');
   assert.equal(provider.filter(call=>call.url==='https://api.line.me/v2/bot/message/push').length,0,
    'staff applications never use OA-to-user Push; user chat messaging belongs to the LIFF client');
@@ -378,4 +386,34 @@ test('frontdesk edit transport validates the selection, binds the tenant and act
  assert.equal(calls.length,n);
  assert.equal((await send({...request,requestId:crypto.randomUUID(),participants:people})).status,200);
  assert.deepEqual(calls.slice(n).find(x=>x.name==='platform_frontdesk_booking_edit').args.p_body.participants,people);
+});
+
+test('AC-FD-AUTO-002: no anonymous redirect, only verified pending staff receive the saved destination',async()=>{
+ const {createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
+ const target='https://help.example.test/frontdesk-wait',tenant='10000000-0000-4000-8000-000000000007';
+ let staff=null,tracked=false,proof=false;
+ const desk=createFrontdeskHandler({allowedOrigins:new Set(['https://allowed.test']),encryptionKey:()=>assert.fail('no secrets'),
+  verifyIdentity:async token=>{assert.equal(token,'synthetic-staff');return {lineUserId:'U'+'4'.repeat(32),issuedAtMs:Date.now()};},
+  fetchImpl:()=>assert.fail('no provider call'), db:{rpc:async(name,args)=>{
+   if(name==='consume_api_rate_limit')return {data:true};
+   if(name==='platform_frontdesk_context')return {data:{id:tenant,slug:'shop-a',name:'合成商家',frontdesk:{
+    enabled:true,liffId:'2010999999-desk',loginChannelId:'2010999999',...(tracked?{notificationSource:'borrowed'}:{}),pendingRedirectUrl:target}}};
+   if(name==='platform_frontdesk_notification_route')return {data:{tracked:true,key:'borrowed-fixture',enabled:true}};
+   if(name==='platform_frontdesk_notification_binding')return {data:proof};
+   if(name==='platform_frontdesk_request'){assert.equal(args.p_tenant_id,tenant);return {data:{staff:staff&&{...staff}}};}
+   throw Error('unexpected '+name);
+  }}});
+ const run=async(action,extra={})=>(await desk(new Request('https://api.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+  body:JSON.stringify({action,business:'shop-a',idToken:'synthetic-staff',syncLineName:false,pendingRedirectUrl:'https://ignored.example.test',...extra})}))).json();
+ const get=async()=> (await run('frontdesk.bootstrap')).data;
+ assert.equal((await run('frontdesk.public')).data.frontdesk.pendingRedirectUrl,undefined);
+ assert.equal((await get()).pendingRedirectUrl,undefined);
+ for(const status of ['approved','rejected','suspended']){
+  staff={status,oaVerified:true};
+  assert.equal((await get()).pendingRedirectUrl,undefined);
+ }
+ staff={status:'pending',oaVerified:false};assert.equal((await get()).pendingRedirectUrl,undefined);
+ staff.oaVerified=true;assert.equal((await get()).pendingRedirectUrl,target);
+ tracked=true;assert.equal((await get()).pendingRedirectUrl,undefined);
+ proof=true;assert.equal((await get()).pendingRedirectUrl,target);
 });

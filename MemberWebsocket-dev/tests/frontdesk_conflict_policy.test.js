@@ -80,7 +80,7 @@ test('AC-WALKIN-WINDOW-001..006: both UIs use inclusive original window and SQL 
   assert.ok(!admin.includes('bound(\''+key),'admin cannot use configured '+key);
   assert.ok(!settings.includes("dropdown('"+key),'merchant settings cannot expose '+key);
  }
- assert.match(settings,/preferences: \{ pageTitle: pageTitle\.input\.value\.trim\(\), \.\.\.\(changed \? \{ conflictCadence \} : \{\}\) \}/);
+ assert.match(settings,/preferences: \{ pageTitle: pageTitle\.input\.value\.trim\(\),\s*\.\.\.\(pendingRedirect[^\n]+\),\s*\.\.\.\(changed \? \{ conflictCadence \} : \{\}\) \}/);
  assert.match(manager,/input\.preferences=\{pageTitle:title\.trim\(\)\}/);
  assert.match(edge,/FRONTDESK_NOT_OVERLAPPING/);
  assert.match(migration,/v_old_bounds/);
