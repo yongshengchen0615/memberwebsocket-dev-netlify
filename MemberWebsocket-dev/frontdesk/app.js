@@ -911,10 +911,38 @@
   if(heading)heading.textContent=bookingId?'本筆預約':activeTech.name+'｜預約';
   return label;
  }
- async function load({expectedSyncGeneration,syncLineName=false}={}){
+ function pendingRedirectUrl(value){
+  if(typeof value!=='string'||value.length>2048||!/^https:\/\//i.test(value)||/[\s\\]/u.test(value))return null;
+  try{
+   const url=new URL(value);
+   if(url.protocol!=='https:'||!url.hostname.includes('.')||url.username||url.password||
+      (url.origin===location.origin&&/^\/frontdesk(?:-shared)?(?:\/|$)/i.test(url.pathname))||
+      ((url.hostname==='liff.line.me'||url.hostname==='line.me')&&
+       url.pathname.split('/').includes(frontdeskPolicy?.liffId)))return null;
+   return url.href;
+  }catch{return null;}
+ }
+ async function load({expectedSyncGeneration,syncLineName=false,applyOnEntry=false}={}){
   const generation=++epoch;
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
-  const data=await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
+  let data=await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
+  let applicationError=null;
+  const isJoinEntry=!bookingId&&!targetBusiness;
+  if(applyOnEntry&&isJoinEntry&&!data.staff&&frontdeskPolicy?.notificationReady!==false){
+   status.textContent='正在送出櫃檯資格申請…';
+   try{
+    await request('frontdesk.apply',{},true);
+    if(stale())return false;
+    // Reread the confirmed state and redirect setting; the application commits separately.
+    data=await request('frontdesk.bootstrap',{syncLineName:false,includeSharedStores:true});
+    if(stale())return false;
+    if(!data.staff)applicationError=Error('尚未確認送審結果，請重新整理再試。');
+   }catch(error){
+    if(stale())return false;
+    if(error.denied)throw error;
+    applicationError=error;
+   }
+  }
   if(data.notificationRoute)frontdeskPolicy={...frontdeskPolicy,...data.notificationRoute};
   account.replaceChildren();list.replaceChildren();showBookingToolbar(false);
   const history=document.getElementById('frontdeskConflictHistory');
@@ -937,21 +965,13 @@
   if(!person){
    showProgress(1);
    account.append(node('h2','申請櫃檯人員資格'));
-   if(['default','borrowed'].includes(frontdeskPolicy?.notificationSource))renderNoticeVerificationHelp();
-   else account.append(node('p','請從商家的 LINE 官方帳號一對一聊天室開啟櫃檯入口，再提出申請。申請建立後會嘗試在目前聊天室自動發送訊息，不需再按 LINE 傳送。核准前無法查看或處理預約。'));
-   const b=node('button','送出櫃檯人員申請');b.type='button';b.className='frontdesk-primary';
-   if(frontdeskPolicy?.notificationReady===false)b.disabled=true;
-   b.onclick=async()=>{if(busy)return;lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在送出櫃檯資格申請…');try{
-     const result=await request('frontdesk.apply');
-     const delivery=await sendFrontdeskApplicationFromCurrentChat(result.staff);
-     await load();
-     status.textContent=delivery==='default-notification-only'?'申請已建立，請等待該商家管理員審核。':delivery==='sent'?'申請已建立，已在目前 LINE 聊天室以你的身分自動送出申請訊息；請等待管理員審核。':
-      delivery==='permission_required'?'申請已建立，但 LINE 尚未授權聊天訊息發送（chat_message.write）；無法自動傳送，請聯絡管理員確認 LIFF 權限。':
-      delivery==='failed'?'申請已建立，但 LINE 自動傳訊失敗；請從商家官方帳號聊天室重新進入並聯絡管理員確認申請。':
-      '申請已建立，但目前不是具備聊天發訊授權的 LINE 一對一 LIFF 聊天室，無法自動傳送；請從商家官方帳號聊天室進入。';
-    }catch(e){failure(e);}finally{finishFeedback?.();lock(false);}};
-   account.append(b);status.textContent=frontdeskPolicy?.notificationReady===false?'通知官方帳號目前不可用，請聯絡此商家管理員。':'尚未申請櫃檯資格。';
-   return;
+   if(isJoinEntry){
+    renderNoticeVerificationHelp();
+    account.append(node('p','完成 LINE 身分與官方帳號驗證後，系統會自動送審。核准前無法查看或處理預約。'));
+   }else account.append(node('p','請使用商家提供的櫃檯入口申請資格。'));
+   status.textContent=applicationError?.message||(frontdeskPolicy?.notificationReady===false
+    ?'通知官方帳號目前不可用，請聯絡此商家管理員。':'尚未確認櫃檯資格。');
+   return false;
   }
   const state={pending:'等待商家管理員審核',approved:person.permissionMode==='review'?'可確認／拒絕預約':'僅接收預約訊息',rejected:'申請未通過，請聯絡商家管理員',suspended:'櫃檯權限已停用，請聯絡商家管理員'}[person.status];
   const identity=node('div');identity.className='frontdesk-identity';
@@ -959,6 +979,13 @@
   if(person.status==='approved'){const chip=node('span','已核准');chip.className='frontdesk-permission';identity.append(chip);}
   account.append(identity,node('p','審核狀態：'+(state||'尚未取得使用資格')));
   if(person.status==='pending'){
+   const redirect=isJoinEntry&&person.notificationVerified!==false&&person.oaVerified!==false
+    ?pendingRedirectUrl(data.pendingRedirectUrl):null;
+   if(redirect){
+    status.textContent='申請待審核，正在開啟指定頁面…';
+    location.replace(redirect);
+    return false;
+   }
    showProgress(2);
    if(person.notificationVerified===false){renderNoticeVerificationHelp();renderVerifyNoticeButton();return;}
    if(person.oaVerified===false){
@@ -982,8 +1009,7 @@
     return;
    }
    account.append(node('p','申請已送出。請商家管理員前往「LINE 設定 → 預約 → 櫃檯官方帳號與人員權限」核准資格。核准前無法收通知或操作預約。'));
-   account.append(node('p','自動送訊僅支援從商家 LINE 官方帳號一對一聊天室開啟、且已授權 chat_message.write 的 LIFF；從其他聊天或瀏覽器開啟時，無法指定官方帳號為收件者。'));
-   status.textContent='資格審核中，可以按「重新整理」查看結果。';return;
+   status.textContent='資格審核中，可以按「重新整理」查看結果。';return false;
   }
   if(person.status!=='approved'){
    showProgress(2);
@@ -1082,7 +1108,7 @@
     idleSession=window.FrontdeskBrowserIdle.create({liffId:data.frontdesk.liffId});
    idToken=await authenticateLineOnOpen(data.frontdesk.liffId);
    if(!idToken)return;
-   await load({syncLineName:true});
+   await load({syncLineName:true,applyOnEntry:true});
   }catch(error){failure(error);}finally{finishFeedback?.();lock(false);window.dispatchEvent(new CustomEvent('frontdesk-ready'));}
  }
  refresh.onclick=async()=>{
@@ -1097,7 +1123,7 @@
   }
   if((pending.size&&!pendingAfterIdle)||editAttempt){status.textContent='請先完成目前操作或重試相同操作。';return;}
   lock(true);const finishFeedback=window.AsyncActionFeedback?.begin('正在更新櫃檯資格與預約清單…');
-  try{await load({syncLineName:true});status.textContent='已更新櫃檯人員資格與預約權限。';}
+  try{if(await load({syncLineName:true,applyOnEntry:true})!==false)status.textContent='已更新櫃檯人員資格與預約權限。';}
   catch(e){failure(e);}finally{finishFeedback?.();lock(false);}
  };
  document.addEventListener('click',touchFrontdeskIdle,true);

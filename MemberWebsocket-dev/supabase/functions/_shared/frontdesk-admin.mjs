@@ -3,6 +3,7 @@ import { sealCredentials } from './platform-crypto.mjs';
 import { verifyNotificationToken } from './notification-routes.mjs';
 import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { normalizeRejectionSettings } from './frontdesk-rejection-settings.mjs';
+import { normalizePendingRedirectUrl } from './frontdesk-pending-redirect.mjs';
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
 export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,allowClosedPreferences=false,allowClosedLine=false}){
  const action={'platform.frontdesk.get':'get','platform.frontdesk.notification-source.get':'notification-source.get','platform.frontdesk.notification-share.save':'notification-share.save','platform.frontdesk.history.list':'history.list','platform.frontdesk.settings.save':'settings.save','platform.frontdesk.preferences.save':'preferences.save','platform.frontdesk.rejection-settings.save':'rejection-settings.save','platform.frontdesk.staff.save':'staff.save','platform.frontdesk.staff.batch':'staff.batch','platform.frontdesk.staff.delete':'staff.delete'}[body.action];
@@ -88,6 +89,11 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
    if(typeof title!=='string'||title.length>60||/[\u0000-\u001f\u007f]/.test(title))
     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','櫃檯頁面抬頭不正確。');
    input.preferences={pageTitle:title.trim()};
+   if(Object.hasOwn(p,'pendingRedirectUrl')){
+    const redirect=normalizePendingRedirectUrl(p.pendingRedirectUrl,tenant.frontdesk?.liffId??tenant.moduleLine?.booking?.frontdesk?.liffId);
+    if(redirect===null)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','未核准導向網址請填寫有效的 HTTPS 網址，不能指回櫃檯加入入口。');
+    input.preferences.pendingRedirectUrl=redirect;
+   }
    // Title-only requests remain compatible and never clear a saved cadence.
    if(Object.hasOwn(p,'conflictCadence')){
     const cadence=p.conflictCadence;

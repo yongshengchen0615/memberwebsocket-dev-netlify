@@ -88,6 +88,47 @@ test('FRONTDESK_SETTINGS_RETRY — lost first settings response replays the froz
  const calls=await page.evaluate(()=>window.savedSettings);expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
 });
 
+test('AC-FRONTDESK-AUTO-001 — verified first open applies before a saved pending redirect without sending LINE chat',async({page})=>{
+ const actions=[];let applications=0,chatAttempts=0,redirectReferer,approved=false;
+ const target='https://frontdesk-wait.example.test/pending';
+ await page.exposeFunction('recordFrontdeskPersonalChat',()=>{chatAttempts++});
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:`
+  window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'verified-staff',
+  getContext:()=>({type:'utou',scope:['openid','chat_message.write']}),permission:{query:async()=>({state:'granted'})},
+  sendMessages:async()=>window.recordFrontdeskPersonalChat()};
+ `}));
+ await page.route(target,route=>{
+  redirectReferer=route.request().headers().referer;
+  return route.fulfill({contentType:'text/html',body:'<h1>申請待審核</h1>'});
+ });
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const body=route.request().postDataJSON();actions.push(body.action);
+  expect(body.business).toBe('shop-a');
+  const staff={id:'10000000-0000-4000-8000-000000000005',displayName:'新進櫃檯',status:approved?'approved':'pending',permissionMode:'notify_only',oaVerified:true};
+  let data;
+  if(body.action==='frontdesk.public')data={name:'商家測試',frontdesk:{enabled:true,liffId:'2010999999-desk',oaId:'@desk'}};
+  else if(body.action==='frontdesk.bootstrap'){
+   expect(body.idToken).toBe('verified-staff');
+   data=applications?{staff,...(approved?{}:{pendingRedirectUrl:target})}:{staff:null};
+  }else if(body.action==='frontdesk.apply'){
+   expect(body.idToken).toBe('verified-staff');applications++;data={staff};
+  }else throw Error('Unexpected action '+body.action);
+  await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a&next=https%3A%2F%2Fignored.test');
+ await expect.poll(()=>applications).toBe(1);
+ await expect(page).toHaveURL(target);
+ expect(actions).toEqual(['frontdesk.public','frontdesk.bootstrap','frontdesk.apply','frontdesk.bootstrap']);
+ expect(redirectReferer).toBeUndefined();
+ expect(chatAttempts).toBe(0);
+ // The same LIFF now opens the staff workspace and does not apply again.
+ approved=true;
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#account')).toContainText('已核准');
+ await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a$/);
+ expect(applications).toBe(1);
+});
+
 test('FRONTDESK_APPLICANT — LINE user submits application; bookings remain unavailable until merchant approval',async({page})=>{
  const calls=[];let staffStatus=null,mode='notify_only';
  await page.setViewportSize({width:390,height:844});
@@ -104,18 +145,14 @@ test('FRONTDESK_APPLICANT — LINE user submits application; bookings remain una
   await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
  });
  await page.goto(base+'/frontdesk/?business=shop-a');
- await expect(page.getByRole('button',{name:'送出櫃檯人員申請'})).toBeVisible();
- await expect(page.locator('#progress li[data-state=current]')).toContainText('申請櫃檯資格');
+ await expect(page.locator('#account')).toContainText('等待商家管理員審核');
+ await expect(page.getByRole('button',{name:'送出櫃檯人員申請'})).toHaveCount(0);
  await expect(page.locator('.frontdesk-toolbar h2')).toBeHidden();
  expect(calls).not.toContain('frontdesk.bookings');
- await page.getByRole('button',{name:'送出櫃檯人員申請'}).click();
+ expect(await page.evaluate(()=>window.sentApplications)).toEqual([]);
+ await page.reload();
  await expect(page.locator('#account')).toContainText('等待商家管理員審核');
- await expect(page.locator('#status')).toContainText('已在目前 LINE 聊天室以你的身分自動送出申請訊息');
- const messages=await page.evaluate(()=>window.sentApplications);
- expect(messages).toHaveLength(1);
- expect(messages[0]).toMatchObject({type:'text'});
- expect(messages[0].text).toContain('櫃檯人員權限申請');
- expect(messages[0].text).toContain('等待商家管理員審核');
+ expect(calls.filter(x=>x==='frontdesk.apply')).toHaveLength(1);
  await expect(page.locator('a[href*="oaMessage"]')).toHaveCount(0);
 
  await expect(page.locator('#progress li[data-state=current]')).toContainText('管理員審核');
@@ -157,18 +194,45 @@ for(const scenario of ['group','missing-scope','permission-denied','send-failed'
    return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
   });
   await page.goto(base+'/frontdesk/?business=shop-a');
-  await page.getByRole('button',{name:'送出櫃檯人員申請'}).click();
   await expect(page.locator('#account')).toContainText('等待商家管理員審核');
-  const expected=scenario==='permission-denied'?'尚未授權聊天訊息發送':
-   scenario==='send-failed'?'LINE 自動傳訊失敗':'無法自動傳送';
-  await expect(page.locator('#status')).toContainText(expected);
-  expect(await page.evaluate(()=>window.applicationSendAttempts)).toBe(scenario==='send-failed'?1:0);
+  await expect(page.locator('#status')).toContainText('資格審核中');
+  expect(await page.evaluate(()=>window.applicationSendAttempts)).toBe(0);
   expect(actions.filter(action=>action==='frontdesk.apply')).toHaveLength(1);
   expect(actions).not.toContain('frontdesk.bookings');
   await expect(page.locator('a[href*="oaMessage"]')).toHaveCount(0);
  });
 }
 
+test('AC-FRONTDESK-AUTO-003 — OA verification failure never redirects and a refresh retries once',async({page})=>{
+ const actions=[];let hasProof=false,pending=false;
+ const target='https://help.example.test/wait';
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:`
+  window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'verified-staff',
+  sendMessages:async()=>{throw Error('must not call personal chat')}};
+ `}));
+ await page.route(target,route=>route.fulfill({contentType:'text/html',body:'<h1>等待處理</h1>'}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const body=route.request().postDataJSON();actions.push(body.action);
+  let data;
+  if(body.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk',oaId:'@desk'}};
+  else if(body.action==='frontdesk.bootstrap')data={staff:pending?{status:'pending',oaVerified:true,displayName:'櫃檯 A'}:null,
+   ...(pending?{pendingRedirectUrl:target}:{})};
+  else if(body.action==='frontdesk.apply'){
+   if(!hasProof)return route.fulfill({status:409,json:{ok:false,error:{code:'FRONTDESK_OA_REQUIRED',message:'請先加入櫃檯官方帳號好友。'}}});
+   pending=true;data={staff:{status:'pending',oaVerified:true}};
+  }else throw Error('Unexpected action '+body.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#status')).toContainText('請先加入櫃檯官方帳號好友');
+ await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a$/);
+ await expect(page.getByRole('link',{name:'加入目前的通知官方帳號'})).toBeVisible();
+ expect(actions.filter(x=>x==='frontdesk.apply')).toHaveLength(1);
+ hasProof=true;
+ await page.getByRole('button',{name:'重新整理'}).click();
+ await expect(page).toHaveURL(target);
+ expect(actions.filter(x=>x==='frontdesk.apply')).toHaveLength(2);
+});
 test('FRONTDESK_CONFIG_GUIDE — LINE sources, notification-card parity and automatic LIFF channel extraction',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.goto(base+'/frontdesk/');
@@ -974,6 +1038,20 @@ test('FRONTDESK_POLICY_SETTINGS — title-only stays compatible and the two conf
  await expect(page.locator('[role=status]')).toContainText('已儲存');
  expect((await page.evaluate(()=>window.frontdeskPolicyWrites))[1].body.preferences).toEqual({
   pageTitle:'獨立櫃檯抬頭',conflictCadence:{startStep:7,durationMin:30,durationMax:90,durationStep:2}
+ });
+ const redirect=form.getByLabel('未核准時導向網址');
+ await expect(redirect).toHaveValue('');
+ await redirect.fill('https://help.example.test/pending');
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
+ await expect(page.locator('[role=status]')).toContainText('已儲存');
+ expect((await page.evaluate(()=>window.frontdeskPolicyWrites))[2].body.preferences).toEqual({
+  pageTitle:'獨立櫃檯抬頭',pendingRedirectUrl:'https://help.example.test/pending'
+ });
+ await redirect.clear();
+ await form.getByRole('button',{name:'儲存櫃檯抬頭與衝突時間',exact:true}).click();
+ await expect(page.locator('[role=status]')).toContainText('已儲存');
+ expect((await page.evaluate(()=>window.frontdeskPolicyWrites))[3].body.preferences).toEqual({
+  pageTitle:'獨立櫃檯抬頭',pendingRedirectUrl:''
  });
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
