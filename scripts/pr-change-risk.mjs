@@ -5,7 +5,7 @@ const CORE_MODULES = new Set(['admin', 'platform', 'booking', 'member', 'points'
 const EVIDENCE_HEADINGS = ['受影響模組', '測試與驗收', '回退方案'];
 const HIGH_EVIDENCE_HEADINGS = ['架構審查', '發布及資料庫相容性'];
 const QUALITY_EVIDENCE_HEADINGS = ['既有功能回歸', '程式碼品質與效能', '連線與非同步設計', '架構審查'];
-const READINESS_HEADINGS = ['需求與驗收條件', '基線與目標環境', '資安與資料邊界', '測試與驗收', '回退方案'];
+const READINESS_HEADINGS = ['需求與驗收條件', '基線與目標環境', '資安與資料邊界', '操作權限影響', '測試與驗收', '回退方案'];
 
 const normalize = (file) => {
   if (typeof file === 'string') return { filename: file };
