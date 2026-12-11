@@ -10,6 +10,8 @@ const fullBody = `## 變更風險評估
 來源整合分支基線 abcdef0123456789abcdef0123456789abcdef01，目標為開發 Preview。
 ### 資安與資料邊界
 後端驗證會員及商家歸屬，跨店讀寫拒絕且不產生資料副作用。
+### 操作權限影響
+有影響：共同管理員的同商家預約確認，由 API 驗證角色與功能權限；重測既有允許、未授權、撤權和跨商家拒絕。
 ### 受影響模組
 已盤點 booking 和 points 的前端路由，以及整合點。
 ### 測試與驗收
@@ -27,6 +29,21 @@ const fullBody = `## 變更風險評估
 ### 連線與非同步設計
 治理變更無連線執行路徑；保留請求截止、事件完成與回收檢查，使用工作流程行為測試驗證。`;
 
+test('AC-OPERATION-EVIDENCE-001: code, config and governance changes require an operation permission assessment', () => {
+ const without=fullBody.replace(/### 操作權限影響\n[^\n]+\n/,'');
+ for (const name of ['MemberWebsocket-dev/booking/index.html','MemberWebsocket-dev/supabase/functions/booking-api/index.ts','AGENTS.md','docs/sample.json']) {
+  const risk=classifyChangeSet(files(name));
+  assert.ok(evaluateEvidence(risk,without).missing.includes('操作權限影響'),name);
+  assert.ok(evaluateEvidence(risk,without+'\n### 操作權限影響\n待補').missing.includes('操作權限影響'),name);
+  assert.ok(evaluateEvidence(risk,without+'\n<!--\n### 操作權限影響\n此行只是隱藏範例不代表已評估。\n-->').missing.includes('操作權限影響'),name);
+  assert.equal(evaluateEvidence(risk,fullBody).passed,true,name);
+ }
+});
+test('AC-OPERATION-EVIDENCE-002: docs are exempt and presentation-only code can document unchanged permissions', () => {
+ assert.equal(evaluateEvidence(classifyChangeSet(files('docs/readme.md')),'').passed,true);
+ const visual=fullBody.replace(/(### 操作權限影響\n)[^\n]+/,'$1無影響：只調整既有載入提示顯示，不變更 API、角色或商家資料範圍；以未登入畫面和既有登入流程回歸驗證。');
+ assert.equal(evaluateEvidence(classifyChangeSet(files('MemberWebsocket-dev/booking/index.html')),visual).passed,true);
+});
 test('empty or invalid GitHub file list fails closed', () => {
   assert.throws(() => classifyChangeSet([]), /non-empty/);
   assert.throws(() => classifyChangeSet([{ filename: '' }]), /Invalid/);
@@ -126,7 +143,7 @@ test('only the canonical GitHub PR template exists and retains first-principles 
   const canonical = new URL('../.github/PULL_REQUEST_TEMPLATE.md', import.meta.url);
   const template = await readFile(canonical, 'utf8');
   assert.match(template, /第一性原理與原功能影響/);
-  for (const heading of ['變更風險評估', '受影響模組', '測試與驗收', '回退方案', '架構審查', '發布及資料庫相容性', '既有功能回歸', '程式碼品質與效能']) {
+  for (const heading of ['變更風險評估', '受影響模組', '測試與驗收', '回退方案', '架構審查', '發布及資料庫相容性', '既有功能回歸', '程式碼品質與效能', '操作權限影響']) {
     assert.ok(template.includes(heading), `missing ${heading}`);
   }
   await assert.rejects(
