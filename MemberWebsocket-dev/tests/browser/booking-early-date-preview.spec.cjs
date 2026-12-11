@@ -5,15 +5,20 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
+ const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
  const today=currentMonth+'-01',closed=currentMonth+'-12',open=currentMonth+'-15',secondOpen=currentMonth+'-16';
  const nextMonth=new Date(Date.UTC(Number(currentMonth.slice(0,4)),Number(currentMonth.slice(5)),1)).toISOString().slice(0,7);
  const pendingDate=nextMonth+'-02',otherMonthConfirmed=nextMonth+'-03';
  let pendingBookingGate=pendingLimitFixture?{blocked:true,limit:1,recordDates:[pendingDate]}:null;
- await page.route(fixtureSite+'/**',route=>{
+ await page.route(fixtureSite+'/**',async route=>{
   const p=new URL(route.request().url()).pathname;
+  if(p==='/business-context.js'&&holdBusinessContext){
+   contextRequested.release();
+   await contextHold.wait;
+  }
   if(p.endsWith('config.json'))return route.fulfill({json:config});
   const f=path.resolve(root,'.'+(p.endsWith('/')?p+'index.html':p));
   if(!f.startsWith(root+path.sep)||!fs.existsSync(f))return route.fulfill({status:404,body:''});
@@ -130,8 +135,25 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   return r.fulfill({json:{ok:true,data}});
  });
  await page.goto(fixtureSite+'/booking/?business=fixture-shop'+querySuffix,{waitUntil:'commit'});
- return {hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,setPendingGate(gate){pendingBookingGate=gate;}};
+ return {contextRequested,contextHold,hold,historyHold,sdkHold,snapshotHold,benefitsHold,sdkRequests,calls,requests,closed,open,secondOpen,pendingDate,otherMonthConfirmed,setPendingGate(gate){pendingBookingGate=gate;}};
 }
+test('booking shows its loading shell while the merchant context script is still downloading',async({page})=>{
+ await page.setViewportSize({width:390,height:840});
+ const h=await fixture(page,{holdBusinessContext:true});
+ try{
+  await h.contextRequested.wait;
+  await expect(page.locator('#loadingView')).toBeVisible({timeout:2000});
+  await expect(page.locator('#bookingView')).toBeHidden();
+  expect(h.calls).toEqual([]);
+  h.contextHold.release();
+  h.hold.release();
+  await expect(page.locator('#calendarGrid [data-date="'+h.open+'"]')).toBeVisible();
+  const lookups=h.requests.filter(row=>row.action==='platform.business.public');
+  expect(lookups.map(row=>row.business)).toEqual(['fixture-shop']);
+  expect(h.calls).toContain('user.booking.session.claim');
+  expect(h.calls.indexOf('user.booking.session.claim')).toBeLessThan(h.calls.indexOf('user.booking.calendar'));
+ }finally{h.contextHold.release();h.hold.release();}
+});
 test('booking shows authenticated date choices before service/history bootstrap and upgrades in place',async({page})=>{
  await page.setViewportSize({width:390,height:840});
  const h=await fixture(page);
