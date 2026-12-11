@@ -212,3 +212,57 @@
 .member-friend-actions button[hidden] { display: none; }
 .member-friends-dialog ul { padding-inline-start: 1.25rem; }
 .member-friends-dialog li { margin-block: .65rem; overflow-wrap: anywhere; }
+
+.member-friends-dialog { gap: 12px; padding: 16px; }
+.member-friends-dialog .member-referral-heading {
+  top: 0;
+  padding-block: 0 8px;
+  background: var(--theme-surface-raised, #fff);
+}
+.member-friends-dialog .member-referral-close { width: 44px; height: 44px; }
+.member-friends-dialog h3,.member-friends-dialog p { margin: 0; }
+.member-friends-dialog form,.member-friend-list-section { min-width: 0; }
+.member-friends-dialog #friendAddForm,.member-friend-list-section {
+  padding: 12px;
+  border: 1px solid var(--theme-border, #d8d6dd);
+  border-radius: 16px;
+}
+.member-friends-dialog label { margin-block: 0 6px; }
+.member-friends-dialog input {
+  min-height: 44px;
+  border: 1px solid var(--theme-border, #d8d6dd);
+  border-radius: 10px;
+  background: var(--theme-surface, #fff);
+  color: inherit;
+}
+.member-friends-dialog .member-referral-trigger {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  min-height: 44px;
+  max-width: 100%;
+  border-color: var(--theme-border, #d8d6dd);
+  background: var(--theme-surface-muted, #f1eff4);
+  color: var(--theme-text, #1d1b20);
+  backdrop-filter: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.member-friends-dialog #confirmFriendRequest,.member-friends-dialog [data-operation="accept"] {
+  border-color: currentColor;
+  font-weight: 800;
+}
+.member-friends-dialog #friendStatus:not(:empty),
+.member-friends-dialog #memberFriendListStatus:not(:empty) { margin-block-start: 8px; }
+.member-friends-dialog #memberFriendList { margin: 0; padding: 0; list-style: none; }
+.member-friends-dialog #memberFriendList li {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  margin: 10px 0 0;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--theme-border, #d8d6dd);
+}
+.member-friends-dialog .member-friend-code,
+.member-friends-dialog #friendAutoRewardHint { color: var(--theme-text-muted, #49454f); font-size: .875rem; }
+.member-friends-dialog .member-friend-actions { gap: 6px; margin: 0; }
+.member-friends-dialog .member-friend-actions button { margin: 0; }

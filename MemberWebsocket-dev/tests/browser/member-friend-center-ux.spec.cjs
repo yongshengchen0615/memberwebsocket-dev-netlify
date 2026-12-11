@@ -1,0 +1,74 @@
+const {test,expect}=require('playwright/test');
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..'),base='https://friend-ui.test';
+const memberCode='MEMBER-000000000000000000000000002';
+async function start(page,{listErrors=0,width=320}={}){
+ await page.setViewportSize({width,height:568});
+ await page.addInitScript(({memberCode,listErrors})=>{
+  let listCalls=0;
+  window.friendCalls=[];
+  window.MemberSystem={getSession:()=>({config:{business:'fixture-shop'},idToken:'synthetic-session'}),
+   request:async(_config,_surface,_token,action,payload)=>{
+    window.friendCalls.push({action,payload});
+    if(action==='member.friend.list'){
+     if(listCalls++<listErrors)throw Error('Fixture retry');
+     return {friends:[{memberCode:'MEMBER-003',displayName:'已加入的朋友',status:'accepted'},
+      {memberCode,displayName:'新收到的好友邀請',status:'pending',incoming:true}]};
+    }
+    if(action==='member.friend.lookup')return {memberCode,displayName:'找到的好友'};
+    if(action==='member.friend.request')return {status:'pending'};
+    throw Error('Unexpected fixture action '+action);
+   }};
+  document.addEventListener('DOMContentLoaded',()=>{
+   document.documentElement.style.fontSize='150%';
+   document.getElementById('memberView').classList.remove('hidden');
+   document.getElementById('loadingView').classList.add('hidden');
+   window.dispatchEvent(new CustomEvent('member-profile-ready',{detail:{profile:{lineUserId:'synthetic-member',memberCode:'MEMBER-001',profileComplete:true}}}));
+  });
+ },{memberCode,listErrors});
+ await page.route('**/*',route=>{
+  const url=new URL(route.request().url());
+  if(url.origin!==base||route.request().method()!=='GET')return route.abort();
+  const name=url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname;
+  const asset=path.resolve(root,'.'+name);
+  if(!asset.startsWith(root+path.sep)||!fs.existsSync(asset))return route.fulfill({status:404});
+  if(name==='/member/index.html'){
+   const html=fs.readFileSync(asset,'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,tag=>tag.includes('./member-friends.js')?tag:'');
+   return route.fulfill({contentType:'text/html',body:html});
+  }
+  return route.fulfill({path:asset,contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':undefined});
+ });
+ await page.goto(base+'/member/');
+ const trigger=page.locator('#openMemberFriends');
+ await trigger.click();
+ return {trigger,dialog:page.getByRole('dialog',{name:'好友中心'})};
+}
+
+for(const width of [320,390])test('friend center opens without raising the mobile keyboard and keeps incoming requests easy to find at '+width+'px',async({page},info)=>{
+ const {trigger,dialog}=await start(page,{width});
+ await expect(dialog).toBeVisible();
+ await expect(dialog.locator('li')).toHaveCount(2);
+ if(process.env.FRIEND_UI_CAPTURE==='1')await page.screenshot({path:info.outputPath('friend-center-'+width+'-large.png')});
+ await expect(dialog.getByRole('heading',{name:'好友中心',exact:true})).toBeFocused();
+ await expect(dialog.getByRole('listitem').first()).toContainText('收到好友邀請');
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await page.keyboard.press('Escape');
+ await expect(dialog).toBeHidden();
+ await expect(trigger).toBeFocused();
+});
+
+test('friend center retries the list in place without clearing the lookup draft or sending an invitation',async({page})=>{
+ const {dialog}=await start(page,{listErrors:1});
+ const input=dialog.getByRole('textbox',{name:'好友的會員編號'});
+ await input.fill(memberCode);
+ await dialog.getByRole('button',{name:'重新載入好友',exact:true}).click();
+ await expect(input).toHaveValue(memberCode);
+ await expect(dialog.locator('li')).toHaveCount(2);
+ await input.press('Enter');
+ await expect(dialog.getByRole('status').filter({hasText:'找到的好友'})).toBeVisible();
+ await expect(dialog.getByRole('button',{name:'送出邀請',exact:true})).toBeFocused();
+ expect(await page.evaluate(()=>window.friendCalls.map(x=>x.action))).toEqual(['member.friend.list','member.friend.list','member.friend.lookup']);
+ await page.keyboard.press('Enter');
+ await expect(dialog.getByRole('status').filter({hasText:'邀請已送出'})).toBeVisible();
+ expect(await page.evaluate(()=>window.friendCalls.filter(x=>x.action==='member.friend.request'))).toEqual([{action:'member.friend.request',payload:{memberCode}}]);
+});

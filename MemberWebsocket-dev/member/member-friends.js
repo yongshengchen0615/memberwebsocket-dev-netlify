@@ -6,6 +6,7 @@
   const actions = byId('memberPassActions');
   if (!dialog || !actions) return;
 
+  const title = byId('memberFriendsTitle');
   const form = byId('friendAddForm');
   const input = byId('friendLookupCode');
   const lookup = byId('friendLookupSubmit');
@@ -13,6 +14,7 @@
   const status = byId('friendStatus');
   const list = byId('memberFriendList');
   const listStatus = byId('memberFriendListStatus');
+  const retry = byId('memberFriendListRetry');
   const rewardHint = byId('friendAutoRewardHint');
   const labels = Object.freeze({ accept:'接受', remove:'移除', block:'封鎖' });
   const trigger = document.createElement('button');
@@ -35,6 +37,7 @@
   const setBusy = value => {
     busy = value;
     input.disabled = lookup.disabled = confirm.disabled = value;
+    if (retry) retry.disabled = value;
     for (const button of list.querySelectorAll('button')) button.disabled = value;
   };
   const clearSearch = () => {
@@ -47,6 +50,7 @@
     clearSearch();
     input.value = status.textContent = listStatus.textContent = '';
     list.replaceChildren();
+    if (retry) retry.hidden = true;
   }
   function hide() {
     if (dialog.open) dialog.close();
@@ -67,15 +71,24 @@
   };
   function render(rows) {
     const items = [];
-    for (const row of Array.isArray(rows) ? rows : []) {
+    const priority = row => row.status==='pending' && row.incoming===true ? 0
+      : row.status==='pending' ? 1 : row.status==='accepted' ? 2 : 3;
+    const ordered = Array.isArray(rows) ? rows.filter(Boolean).sort((a,b)=>priority(a)-priority(b)) : [];
+    for (const row of ordered) {
       const code = codeFor(row.memberCode);
       if (!code || !['accepted','pending','blocked'].includes(row.status)) continue;
       const item = document.createElement('li');
-      const name = document.createElement('span');
+      const name = document.createElement('strong');
+      const codeLabel = document.createElement('span');
+      const stateLabel = document.createElement('span');
       const state = row.status==='accepted' ? '已加好友' : row.status==='blocked' ? '已封鎖'
         : row.incoming===true ? '收到好友邀請' : '等待對方接受';
-      name.textContent = [row.displayName || '會員',code,state].join(' · ');
-      item.append(name);
+      name.textContent = row.displayName || '會員';
+      codeLabel.className = 'member-friend-code';
+      codeLabel.textContent = code;
+      stateLabel.className = 'member-friend-state';
+      stateLabel.textContent = state;
+      item.append(name,stateLabel,codeLabel);
       const buttons = document.createElement('div');
       buttons.className = 'member-friend-actions';
       // Blocked relationships are returned only to the member who blocked.
@@ -97,12 +110,16 @@
     listStatus.textContent = items.length ? '' : '目前沒有好友或待處理的邀請。';
   }
   async function refresh(s, current) {
+    if (retry) retry.hidden = true;
     listStatus.textContent = '正在載入好友…';
     try {
       const result = await request(s,'list');
       if (current()) render(result?.friends);
     } catch {
-      if (current()) listStatus.textContent = '無法載入好友，請關閉後再開啟重試。';
+      if (current()) {
+        listStatus.textContent = retry ? '暫時無法載入好友。' : '無法載入好友，請關閉後再開啟重試。';
+        if (retry) retry.hidden = false;
+      }
     }
   }
   async function perform(work) {
@@ -110,11 +127,21 @@
     const s = validSession();
     if (!s) { hide(); trigger.hidden=true; return; }
     const run = generation;
+    const previousFocus = document.activeElement;
     const current = () => run===generation && dialog.open && Boolean(validSession());
+    let nextFocus;
     setBusy(true);
-    try { await work(s,current); }
+    try { nextFocus = await work(s,current); }
     catch (error) { if (current()) status.textContent = error?.message || '暫時無法完成操作，請稍後重試。'; }
-    finally { if (run===generation) setBusy(false); }
+    finally {
+      if (run===generation) {
+        setBusy(false);
+        const focused = document.activeElement;
+        if (nextFocus && current() && (focused===document.body || focused===dialog || focused===previousFocus)) {
+          nextFocus.focus();
+        }
+      }
+    }
   }
   async function mutate(operation, code) {
     return await perform(async (s,current) => {
@@ -143,10 +170,12 @@
       if (!pending) throw new Error('找不到這位會員。');
       status.textContent = '找到 ' + (found?.displayName || '會員') + ' · ' + pending + '。送出邀請後，需等待對方接受。';
       confirm.hidden = false;
+      return confirm;
     });
   });
   input.addEventListener('input',()=>{clearSearch();status.textContent='';});
   confirm.addEventListener('click',()=>{if(pending)void mutate('request',pending);});
+  retry?.addEventListener('click',()=>{void perform(refresh);});
   list.addEventListener('click',event=>{
     const button = event.target.closest('button[data-operation]');
     if (button) void mutate(button.dataset.operation,button.dataset.memberCode);
@@ -156,7 +185,7 @@
     window.MemberReferral?.close();
     clear();
     dialog.showModal();
-    input.focus();
+    title.focus();
     void perform(refresh);
   });
   dialog.addEventListener('close',()=>{
