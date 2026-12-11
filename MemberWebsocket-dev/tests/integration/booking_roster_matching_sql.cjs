@@ -955,6 +955,36 @@ test('merchant roster clock migrates from a common primary boundary to per-day o
   assert.deepEqual(await card(),{'2099-04-01':['手動新增技師','較早上班的技師']});
   assert.deepEqual((await dates()).hoursByDate['2099-04-01'],{startTime:'01:00',endTime:'05:30',endsNextDay:false});
 
+  // AC-BOOK-MONTH-LEAVE-002: monthly readiness reports only same-shop saved facts.
+  await db.exec(`alter table platform_private.technician_schedules add column id uuid unique default gen_random_uuid()`);
+  const migrationName=fs.readdirSync(path.resolve(__dirname,'../../supabase/migrations/'))
+   .find(name=>name.endsWith('_booking_month_technician_leave_ready.sql'));
+  if(migrationName) await db.exec(migration(migrationName));
+  const ready=async (month='2099-04',shop=tid)=>(await one(
+   'select public.platform_member_booking_technician_closed_dates($1,$2::date,$2::date) v',
+   [shop,month+'-01'])).v.technicianLeaveMonthReady;
+  assert.equal(await ready(),false,'normal work hours are not explicit monthly leave setup');
+  const leave=(shop,staff,start,end)=>db.query(`insert into platform_private.technician_vacations
+   (tenant_id,technician_id,start_date,end_date) values($1,$2,$3,$4)`,[shop,staff,start,end]);
+  await leave(empty,b,'2099-03-31','2099-04-01');
+  assert.equal(await ready(),false,'even a matching roster ID cannot leak another business’s setting');
+  await leave(tid,a,'2099-03-31','2099-04-01');
+  await db.exec("update platform_private.technician_applications set status='suspended'");
+  assert.equal(await ready(),false,'a suspended account cannot open the month');
+  await db.exec("update platform_private.technician_applications set status='approved'");
+  assert.equal(await ready(),true,'a saved interval that overlaps the full month opens the month');
+  assert.equal(await ready('2099-05'),false);
+  await db.query('update platform_private.technician_vacations set archived_at=now() where tenant_id=$1',[tid]);
+  assert.equal(await ready(),false);
+  await db.query(`insert into platform_private.technician_no_leave_months(schedule_id,month_start)
+   select id,'2099-04-01' from platform_private.technician_schedules where tenant_id=$1 and technician_id=$2`,[tid,b]);
+  assert.equal(await ready(),true,'an explicit no-leave month is different from missing input');
+  assert.equal(await ready('2099-05'),false,'explicit confirmation is month-scoped');
+  await db.query('update platform_private.technician_schedules set archived_at=now() where tenant_id=$1 and technician_id=$2',[tid,b]);
+  assert.equal(await ready(),false,'an archived schedule cannot carry a stale confirmation into a re-pairing');
+  await db.exec(`update ${s}.booking_settings set technician_hours_enabled=false`);
+  assert.notEqual(await ready(),false,'legacy store clock does not impose a new scheduling prerequisite');
+
 
  } finally{await db.close();}
 });

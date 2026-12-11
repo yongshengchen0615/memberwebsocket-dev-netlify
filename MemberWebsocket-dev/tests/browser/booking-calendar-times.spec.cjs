@@ -583,3 +583,36 @@ test('optional-primary date cards show all on-duty roster names even when actual
  await expect(page.locator('#bookingDayModal')).toContainText('當天有技師上班，但沒有可線上預約的時段');
  expect(requests.filter(x=>x==='technician-leave')).toHaveLength(1);
 });
+
+
+test('AC-BOOK-MONTH-LEAVE-001: future date cards wait for confirmed monthly technician leave', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-12-26T04:00:00Z'));
+  const upcoming = '2027-01';
+  let nextMonthConfirmed = false;
+  await page.route('https://fixture.supabase.co/functions/v1/booking-calendar-api', route => {
+    const {month} = route.request().postDataJSON();
+    return route.fulfill({json:{ok:true,data:{
+      month,today:'2026-12-26',earliestBookingDate:'2026-12-26',latestBookingDate:'2027-01-06',
+      technicianLeaveMonthReady:month !== upcoming || nextMonthConfirmed,
+      settings:{minAdvanceDays:0,maxAdvanceDays:11},holidays:[],occupiedDates:[],
+    }}});
+  });
+  await page.goto(baseUrl+'/booking/');
+  await page.evaluate(() => {
+    window.BookingSystem.loadConfig = async () => ({supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'fixture-key'});
+    window.liff = {isLoggedIn:()=>true,getIDToken:()=> 'synthetic-line-token'};
+    window.dispatchEvent(new CustomEvent('booking:settings-updated',{detail:{today:'2026-12-26',settings:{minAdvanceDays:0,maxAdvanceDays:11}}}));
+  });
+  await expect(page.locator('[data-date="2026-12-26"]')).toBeVisible();
+  await page.locator('#nextMonthButton').click();
+  await expect(page.locator('#bookingDateListStatus')).toHaveText('本月技師休假尚未確認，暫未開放線上預約。');
+  await expect(page.locator('#calendarGrid .booking-date-item')).toHaveCount(0);
+  await expect(page.locator('#bookingDateCount')).toHaveText('0');
+  await page.locator('#previousMonthButton').click();
+  await expect(page.locator('[data-date="2026-12-26"]')).toBeVisible();
+  nextMonthConfirmed = true;
+  await page.locator('#nextMonthButton').click();
+  await expect(page.locator('[data-date="2027-01-01"]')).toBeVisible();
+  await expect(page.locator('[data-date="2027-01-06"]')).toBeVisible();
+  await expect(page.locator('[data-date="2027-01-07"]')).toHaveCount(0);
+});

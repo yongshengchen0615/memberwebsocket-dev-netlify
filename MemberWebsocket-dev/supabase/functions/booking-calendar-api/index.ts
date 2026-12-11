@@ -288,6 +288,7 @@ async function loadCalendar(supabase: SupabaseClient, month: string, memberId: s
     month,
     today,
     technicianLeaveSupported: true,
+    technicianLeaveMonthReady: leave.monthReady,
     pendingBookingGate: settingsResult.gate,
     hoursByDate: leave.hoursByDate,
     primaryTechnicianLeaveDates,
@@ -312,7 +313,7 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
   const yesterdayInTaipei = addDays(taipeiDate(), -1);
   const from = startDate < yesterdayInTaipei ? yesterdayInTaipei : startDate;
   const through = addDays(endExclusive, -1);
-  if (from > through) return { primaryDates: [], allDates: [], rosterHours:null, hoursByDate:{} };
+  if (from > through) return { primaryDates: [], allDates: [], rosterHours:null, hoursByDate:{}, monthReady: undefined };
   // Both scheduling modes share one authorized lookup, parallel with other
   // month reads. Only civil dates, never identities or leave notes, leave it.
   const result = await supabase.rpc("platform_member_booking_technician_closed_dates",{
@@ -332,7 +333,8 @@ async function loadTechnicianClosedDates(supabase: SupabaseClient, startDate: st
     const startTime = hhmm(hours.startTime), endTime = hhmm(hours.endTime);
     return startTime && endTime ? [[day, { startTime, endTime, endsNextDay: hours.endsNextDay === true }]] : [];
   }));
-  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates), rosterHours, hoursByDate };
+  return { primaryDates: dates(result.data.primaryDates), allDates: dates(result.data.allDates), rosterHours, hoursByDate,
+    monthReady: typeof result.data.technicianLeaveMonthReady === "boolean" ? result.data.technicianLeaveMonthReady : undefined };
 }
 
 function safeLeaveDate(value: unknown): string {

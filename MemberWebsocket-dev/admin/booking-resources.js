@@ -1707,7 +1707,7 @@
     const request=window.TechnicianPortalAdmin.managerRequest(business);
     if (!draftContext) state.profileSetupPending = true;
     panel.hidden=false;panel.classList.remove('hidden');
-    let current=true,busy=false,version='',month='',vacations=[],originalSchedule=null,profileSetup=null;
+    let current=true,busy=false,version='',month='',vacations=[],noLeaveMonths=null,originalSchedule=null,profileSetup=null;
     const selectedDates=new Map();
     const nextMonth=step=>nextVacationMonth(month,step);
     const scoped=()=>current&&generation===window.BusinessContext?.generation&&
@@ -1732,6 +1732,8 @@
         <p data-selection aria-live="polite"></p>
         <div class="booking-admin-technician-vacation-toolbar">
           <button class="button button-outline" type="button" data-clear-dates>清除選擇</button>
+          ${draftContext?'':'<button class="button button-outline" type="button" data-month-no-leave hidden>確認本月沒有休假日</button>'}
+
           ${draftContext?'<button class="button button-dark" type="submit" data-save-dates>預存技師休假</button>':''}
           <details data-discard-vacations hidden>
             <summary>撤回所有預存休假</summary>
@@ -1748,7 +1750,7 @@
     const calendar=find('[data-calendar]'),prev=find('[data-prev]'),next=find('[data-next]');
     const clearDates=find('[data-clear-dates]'),saveDates=find('[data-save-dates]');
     const discardDates=find('[data-discard-vacations]'),acceptDiscard=find('[data-accept-discard-vacations]');
-    const conflictDates=find('[data-draft-vacation-conflict]');
+    const conflictDates=find('[data-draft-vacation-conflict]'),confirmMonth=find('[data-month-no-leave]');
     function syncCalendar() {
       const today=todayTaipei(),last=shift(today,vacationHorizonDays);
       const canSelect=Boolean(version && !busy && month);
@@ -1761,6 +1763,15 @@
         const adding=[...selectedDates.values()].some(Boolean);
         if (adding) noLeave.checked=false;
         noLeave.disabled=adding||!canSelect;
+      }
+      if (confirmMonth) {
+        const key=month.slice(0,7), confirmed=noLeaveMonths?.has(key)===true;
+        const savedLeave=Boolean(month)&&vacations.some(row=>row.startDate<nextMonth(1)&&row.endDate>=month);
+        const shiftDraft=schedule.elements.workStart.value!==(originalSchedule?.workStartTime||'')||
+          schedule.elements.workEnd.value!==(originalSchedule?.workEndTime||'');
+        confirmMonth.hidden=!noLeaveMonths||!profileSetup?.hoursConfigured||key<=today.slice(0,7);
+        confirmMonth.disabled=confirmMonth.hidden||!canSelect||selectedDates.size>0||shiftDraft||noLeave?.checked===true||(!confirmed&&savedLeave);
+        confirmMonth.textContent=confirmed?'撤回本月無休假確認':'確認本月沒有休假日';
       }
       acceptDiscard.disabled=!version||busy;
       const adding=[...selectedDates.values()].filter(Boolean).length;
@@ -1783,7 +1794,7 @@
       focused?.focus({preventScroll:true});
     }
     function clear() {
-      version='';month='';vacations=[];selectedDates.clear();schedule.reset();schedule.hidden=leave.hidden=true;
+      version='';month='';vacations=[];noLeaveMonths=null;selectedDates.clear();schedule.reset();schedule.hidden=leave.hidden=true;
       schedule.classList.add('hidden');leave.classList.add('hidden');discardDates.hidden=conflictDates.hidden=true;
       list.replaceChildren();calendar.replaceChildren();
     }
@@ -1794,6 +1805,8 @@
       if (!draftContext) {
         state.profileSetupPending=false;
         originalSchedule=reply.schedule;
+        noLeaveMonths=Array.isArray(reply.noLeaveMonths)?new Set(reply.noLeaveMonths.filter(
+          month=>typeof month==='string'&&/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month))):null;
         profileSetup=reply.profileSetup||{hoursConfigured:Boolean(reply.schedule),leaveConfigured:true};
         const noLeave=find('[data-confirm-no-leave]');
         noLeave.checked=false;
@@ -1871,6 +1884,16 @@
       if(draftContext&&!acceptDiscard.disabled&&scoped())
         void change('vacation.discard-draft',{},'已撤回預存休假，正式休假未變更。');
     };
+    if(confirmMonth) {
+      schedule.addEventListener('input',syncCalendar);
+      find('[data-confirm-no-leave]').addEventListener('change',syncCalendar);
+      confirmMonth.onclick=()=>{
+        if(confirmMonth.disabled||confirmMonth.hidden||!scoped()) return;
+        const key=month.slice(0,7), confirmed=!noLeaveMonths.has(key);
+        void change('vacation.month-confirm',{month:key,confirmed},
+          confirmed?'已確認 '+key+' 沒有休假日。':'已撤回 '+key+' 無休假確認。');
+      };
+    }
     leave.onsubmit=event=>{
       event.preventDefault();
       if (!draftContext) { document.getElementById(ids.technicianForm)?.requestSubmit(); return; }

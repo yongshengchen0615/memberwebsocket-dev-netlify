@@ -9,7 +9,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await page.setViewportSize({width:390,height:844});
   const run=String(info.testId);
   const writes=[],availabilityWrites=[];
-  let avail={version:'a'.repeat(64),schedule:{workStartTime:'09:00',workEndTime:'18:00'},vacations:[]};
+  let avail={version:'a'.repeat(64),schedule:{workStartTime:'09:00',workEndTime:'18:00'},vacations:[],noLeaveMonths:[]};
   let simulatePreviousLoginChannel=false,appliedAvailabilityRequest=null;
   let assignments=[
     {id:'app-approved',displayName:'已核准一號',status:'approved',technicianId:null},
@@ -44,6 +44,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
         expect(patch.expectedVersion).toBe(avail.version);
         appliedAvailabilityRequest=savedProfile.requestId;
         avail={version:'b'.repeat(64),schedule:{workStartTime:patch.workStartTime,workEndTime:patch.workEndTime},
+          noLeaveMonths:avail.noLeaveMonths,
           vacations:avail.vacations.filter(v=>!(patch.removeVacationDates||[]).includes(v.startDate))
             .concat(patch.vacationDates.map(d=>({id:'avail-'+d,startDate:d,endDate:d,source:'admin',canRemove:false})))};
       }
@@ -54,6 +55,9 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
         if(action.endsWith('vacation.save')){
           avail.vacations=avail.vacations.filter(row=>!payload.removeDates.includes(row.startDate));
           avail.vacations.push(...payload.addDates.map(day=>({id:'avail-'+day,startDate:day,endDate:day,source:'admin',canRemove:false})));
+        }
+        if(action.endsWith('vacation.month-confirm')){
+          avail.noLeaveMonths=payload.confirmed?[...avail.noLeaveMonths,payload.month]:avail.noLeaveMonths.filter(m=>m!==payload.month);
         }
         avail.version=(avail.version[0]==='a'?'b':'a').repeat(64);
       }
@@ -241,6 +245,19 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(calendar.getByRole('button',{name:today+'（已儲存休假）'})).toHaveCount(0);
   await availability.getByRole('button',{name:'下一個月'}).click();
   await expect(calendar.getByRole('button',{name:nextDay+'（已儲存休假）'})).toBeEnabled();
+  const confirmMonth=availability.getByRole('button',{name:'確認本月沒有休假日',exact:true});
+  await expect(confirmMonth).toBeDisabled();
+  await availability.getByRole('button',{name:'下一個月'}).click();
+  await expect(confirmMonth).toBeEnabled();
+  const displayedMonth=(await calendar.locator('button[data-vacation-date]').last().getAttribute('data-vacation-date')).slice(0,7);
+  await confirmMonth.click();
+  const revokeMonth=availability.getByRole('button',{name:'撤回本月無休假確認',exact:true});
+  await expect(revokeMonth).toBeEnabled();
+  expect(availabilityWrites.at(-1)).toMatchObject({action:'platform.technician.availability.vacation.month-confirm',month:displayedMonth,confirmed:true});
+  await revokeMonth.click();
+  await expect(confirmMonth).toBeEnabled();
+  expect(availabilityWrites.at(-1)).toMatchObject({month:displayedMonth,confirmed:false});
+
   await page.keyboard.press('Escape');
   await expect(availability).toBeHidden();
   await expect(availability.locator('form')).toHaveCount(0);
