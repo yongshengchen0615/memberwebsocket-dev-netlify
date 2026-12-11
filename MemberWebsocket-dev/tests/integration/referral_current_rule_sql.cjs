@@ -143,6 +143,11 @@ test('new friend coupon queues one member notification and rolls back atomically
   assert.equal(rows[0].line_user_id,ids.CCCC.line);
   assert.equal(rows[0].status,'pending');
   assert.match(rows[0].message_text,/QA 好友券/);
+  assert.equal((await one(`select count(*)::int n from ${s}.claim_due_grant_messages(20)`)).n,0,
+   'the older Edge worker must not claim friend coupons during SQL-first deployment');
+  const delivery=await one(`select id,attempt_count from ${s}.claim_due_grant_messages(20,true)`);
+  assert.deepEqual(delivery,{id:rows[0].id,attempt_count:1});
+  assert.equal((await one(`select count(*)::int n from ${s}.claim_due_grant_messages(20,true)`)).n,0);
   await db.exec('rollback');
   assert.deepEqual(await queued(),[],'aborted transaction must not leave a notice');
   assert.equal(await one(`select claim_id from ${s}.event_ticket_claims where member_id=$1`,[ids.CCCC.id]),undefined);
@@ -163,5 +168,8 @@ test('new friend coupon queues one member notification and rolls back atomically
   const next=await h.approve('U'+'6'.repeat(32),'friend-coupon-notice-future');
   assert.ok((await one("select pg_get_functiondef($1::regprocedure) def",[next.runtime_schema+'.member_friend_accept(text,text)'])).def.includes('FRIEND-COUPON-'));
   assert.equal((await one("select has_function_privilege('authenticated',$1,'execute') value",[next.runtime_schema+'.member_friend_accept(text,text)'])).value,false);
+  for(const role of ['anon','authenticated','service_role']) {
+   assert.equal((await one("select has_function_privilege($1,$2,'execute') value",[role,next.runtime_schema+'.claim_due_grant_messages(integer,boolean)'])).value,role==='service_role');
+  }
  }finally{await db.close();}
 });

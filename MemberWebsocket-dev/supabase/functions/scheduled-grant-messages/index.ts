@@ -201,7 +201,8 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     return new Response(JSON.stringify({ ok:false,error:"UNAUTHORIZED" }),{ status:401,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
   }
 
-  const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20 });
+  // The SQL-first rollout leaves legacy dispatchers on the one-argument RPC.
+  const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20,p_include_friend_coupon:true });
   if (claim.error) return new Response(JSON.stringify({ ok:false,error:"CLAIM_FAILED" }),{ status:500,headers:{ "Content-Type":"application/json" } });
   const rows:any[] = Array.isArray(claim.data) ? claim.data : [];
   if (!rows.length) return new Response(JSON.stringify({ ok:true,claimed:0,sent:0,failed:0 }),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });

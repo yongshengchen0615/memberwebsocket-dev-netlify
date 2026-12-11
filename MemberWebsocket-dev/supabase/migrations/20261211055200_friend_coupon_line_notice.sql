@@ -99,6 +99,39 @@ BEGIN
   $source$;
   REVOKE ALL ON FUNCTION %1$I.member_friend_referral_coupon_sources(uuid) FROM PUBLIC,anon,authenticated;
   GRANT EXECUTE ON FUNCTION %1$I.member_friend_referral_coupon_sources(uuid) TO service_role;
+  -- Releases install SQL before Deno. Keep old workers from claiming this
+  -- job kind and sending it as an ordinary grant during the rollout or rollback.
+  CREATE OR REPLACE FUNCTION %1$I.claim_due_grant_messages(p_limit integer,p_include_friend_coupon boolean)
+  RETURNS SETOF %1$I.scheduled_grant_messages LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $claim$
+  BEGIN
+    UPDATE %1$I.scheduled_grant_messages
+     SET status='pending',scheduled_for=now(),
+      last_error=CASE WHEN last_error='' THEN 'dispatcher_timeout' ELSE last_error END,updated_at=now()
+     WHERE status='sending' AND updated_at<now()-interval '10 minutes' AND attempt_count<3
+      AND (p_include_friend_coupon IS TRUE OR created_by<>'friend-coupon-automation');
+    UPDATE %1$I.scheduled_grant_messages
+     SET status='failed',last_error=CASE WHEN last_error='' THEN 'max_attempts_reached' ELSE last_error END,updated_at=now()
+     WHERE status='sending' AND updated_at<now()-interval '10 minutes' AND attempt_count>=3
+      AND (p_include_friend_coupon IS TRUE OR created_by<>'friend-coupon-automation');
+    RETURN QUERY WITH candidates AS (
+      SELECT id FROM %1$I.scheduled_grant_messages
+       WHERE status='pending' AND scheduled_for<=now()
+        AND (p_include_friend_coupon IS TRUE OR created_by<>'friend-coupon-automation')
+       ORDER BY scheduled_for,created_at FOR UPDATE SKIP LOCKED
+       LIMIT greatest(1,least(coalesce(p_limit,20),50))
+    )
+    UPDATE %1$I.scheduled_grant_messages msg
+     SET status='sending',attempt_count=msg.attempt_count+1,updated_at=now()
+     FROM candidates WHERE msg.id=candidates.id RETURNING msg.*;
+  END $claim$;
+  REVOKE ALL ON FUNCTION %1$I.claim_due_grant_messages(integer,boolean) FROM PUBLIC,anon,authenticated;
+  GRANT EXECUTE ON FUNCTION %1$I.claim_due_grant_messages(integer,boolean) TO service_role;
+  CREATE OR REPLACE FUNCTION %1$I.claim_due_grant_messages(p_limit integer DEFAULT 20)
+  RETURNS SETOF %1$I.scheduled_grant_messages LANGUAGE sql SECURITY DEFINER SET search_path='' AS $compat$
+    SELECT * FROM %1$I.claim_due_grant_messages(p_limit,false)
+  $compat$;
+  REVOKE ALL ON FUNCTION %1$I.claim_due_grant_messages(integer) FROM PUBLIC,anon,authenticated;
+  GRANT EXECUTE ON FUNCTION %1$I.claim_due_grant_messages(integer) TO service_role;
  $ddl$,p_schema,p_schema);
 END $install$;
 REVOKE ALL ON FUNCTION platform_private.install_member_friend_accept_rewards(text) FROM PUBLIC,anon,authenticated,service_role;

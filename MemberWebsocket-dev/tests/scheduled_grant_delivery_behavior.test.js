@@ -18,11 +18,12 @@ function fixture({ url = '', status = 200, acceptedId = '', testMember = false, 
   const calls = [];
   const updates = [];
   const modules = [];
+  const claims = [];
   let handler;
   const db = {
-    async rpc(name) {
+    async rpc(name, form) {
       if (name === 'fixed_ticket_notification_delivery') return { data:delivery, error:deliveryError ? new Error('fixture failure') : null };
-      if (name === 'claim_due_grant_messages') return { data: rows, error: null };
+      if (name === 'claim_due_grant_messages') { claims.push(JSON.parse(JSON.stringify(form))); return { data: rows, error: null }; }
       if (name === 'get_line_messaging_token') return { data: 'fixture-channel-token', error: null };
       if (name === 'get_line_setting') return { data: url, error: null };
       if (name === 'member_service_minute_totals') return { data: [{ member_id:row.member_id,total_minutes:0 }], error:null };
@@ -58,7 +59,7 @@ function fixture({ url = '', status = 200, acceptedId = '', testMember = false, 
     },
   });
   const dispatch = () => handler(new Request('https://fixture.test', { method: 'POST', headers: { 'x-dispatch-secret': 'fixture-secret' } }));
-  return { calls, updates, modules, dispatch, handler };
+  return { calls, updates, modules, claims, dispatch, handler };
 }
 
 test('scheduled fixed-ticket dispatch uses the configured LINE URL and completes without a runtime reference error', async () => {
@@ -135,6 +136,7 @@ test('friend coupon only sends the granted notice through membership and checks 
   const eligible = fixture(defaults);
   assert.equal((await (await eligible.dispatch()).json()).sent, 1);
   assert.deepEqual(eligible.modules, ['membership','membership']);
+  assert.deepEqual(eligible.claims,[{p_limit:20,p_include_friend_coupon:true}]);
   assert.equal(eligible.calls[0].body.to, friend.line_user_id);
   assert.equal(eligible.calls[0].retryKey, row.id);
   assert.deepEqual(eligible.calls[0].body.messages,[{type:'text',text:friend.message_text}]);
