@@ -1,4 +1,5 @@
 {
+  "adminBookingBatchCopySeparatorReview": "2026-12-12：管理端複製當日多筆預約，只在不同預約之間加入文字分隔線；單筆、逐人空行、技師前導零、原電話與既有讀取權限不變。保留剪貼簿 fallback、跨日、切日、撤權、完整性及同步回歸；技師端與 LINE 不改。",
   "bookingMonthlyTechnicianLeaveReview": "2026-12-12：未確認休假的未來月份不顯示會員可預約日期。管理端按人按月確認或撤回沒有休假。覆核既有班表與休假變更、日期窗、權限、手機月曆與同商家隔離。",
   "frontdeskTabAlertCadenceReview": "2026-12-12：一般與共用櫃檯共用提醒控制器。待審標題保留較久、正常標題快速交替；背景計時被限制時維持可讀提醒。頁內待處理提示、減少動態、檢視不清除、最後處理才清除、核准與同店授權路徑維持。AC-FD-TAB-006/007 使用可控制時鐘，AC-FD-BROWSER-001 保留雙入口 HTTP 串流回歸。",
   "frontdeskAutoApplyReview": "2026-12-12: 獨立櫃檯入口完成 LINE 身分與 OA 驗證後自動送審；待審才導向該店管理員設定的安全 HTTPS 網址。核准後同 LIFF 進櫃檯，既有審核與停權保留、不自動發個人 LINE。未開通 root 預存沿用原版本交易；舊回歸保留並增加送審、轉址、失敗重試及兩角色儲存測試。",
@@ -138,7 +139,7 @@
     "frontdesk-shared/index.html": "c9f5741f98ba515ffdb0c9e9f86191b88381b2ea3016e7cd8a6b1f528aba383b",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "7321b6229dd4bc95d795d9e7c150345bf58d09253cc5acd595f903603022c233",
+    "admin/index.html": "e5353348c255de8569cb1ff7a71dcaff1d70a871cbf6fb73e899344dd0660908",
     "admin/app.js": "0ee36dd5b2a9223cf6bc4d5edd2c1a7f5350a8cdbd3ec56072d1af0fc8991808",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -179,7 +180,7 @@
     "calendar/index.html": "7de1d24147a9ce916fae06bc5352aafeb9c1a684b0d1436f7067e23146793ce7",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "51d0ce8d102042b4d1f495020574a1382d4be2d58ae42fd79219322088bf6b96",
-    "admin/calendar-navigation.js": "5b1e754b3000a349e070870261d15adcc5465a21213e4c090dc359cfba95ad0f",
+    "admin/calendar-navigation.js": "efb4353f2538f4a0746c25f0a4782ba76672a8dd3ecb43e5ed2b8b51c355ff80",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "29b8477fee219d84a2712d0557ba21571923c7a388581eebf1e91022160ab912",
