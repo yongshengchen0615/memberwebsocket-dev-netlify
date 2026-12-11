@@ -2334,6 +2334,10 @@
       calendar:rootPermissionLabels.calendar,booking:rootPermissionLabels.booking,frontdesk:'櫃檯',integrations:'整合服務',testing:'測試',usage:'使用紀錄'};
     const actionLabels={
       'membership.manage':'會員卡：完整管理會員資料、階級與條款',
+      'membership.member-status':'會員卡：啟用或停用會員',
+      'membership.member-removal':'會員卡：移除會員資料',
+      'membership.member-logout':'會員卡：強制會員下線',
+      'membership.grant-presets':'會員卡：編輯發放預設訊息',
       'membership.tiers':'會員卡：等級、卡面與特權',
       'membership.records':'會員卡：查看使用紀錄',
       'membership.terms':'會員卡：會員申請條款',
@@ -2687,7 +2691,7 @@
             if(decision==='active'&&!Object.keys(selected).length){note.textContent='請勾選至少一項此商家已開放的功能。';return;}
             if(decision==='suspended'&&!window.confirm('確定停權此管理員？後台權限與通知綁定會立即失效。'))return;
             const selectedActions=[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key);
-            if(selected.membership===true)selectedActions.push('membership.records-scoped');
+            if(selected.membership===true)selectedActions.push('membership.records-scoped','membership.member-actions-scoped');
             busy=true;for(const button of [approve,suspend,remove,reload,close])button.disabled=true;
             for(const input of features.querySelectorAll('input'))input.disabled=true;
             detailFields.disabled=true;

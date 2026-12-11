@@ -1,0 +1,88 @@
+const {test, expect} = require('playwright/test');
+const {startFixture, fixture, version} = require('./admin-fixture.cjs');
+
+let host;
+test.beforeAll(async()=>{host=await startFixture();});
+test.afterAll(async()=>{await host.close();});
+
+test('Without usage history, delegated status and removal are reachable from the member roster only', async({page}, info)=>{
+ const data=fixture();
+ data.features={membership:true};
+ data.operatorCapabilities={memberRecords:false,memberActions:{
+   status:true,remove:false,forceLogout:false,grantPresets:false,
+ }};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.setViewportSize({width:390,height:844});
+ const url=host.base+'/admin/?run='+encodeURIComponent(info.testId);
+ await page.goto(url);
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.locator('#memberDirectoryTab').click();
+ const row=page.locator('#memberTableBody tr').filter({hasText:'TEST1'});
+ await expect(page.locator('#memberUsageTab')).toBeHidden();
+ await expect(row.getByRole('button',{name:'會員 360'})).toHaveCount(0);
+ await row.getByRole('button',{name:'修改狀態'}).click({timeout:4000});
+ await expect(row.getByRole('button',{name:'移除會員全部資料'})).toHaveCount(0);
+ await expect(row.getByRole('button',{name:'強制下線'})).toHaveCount(0);
+ await expect(page.locator('#manageGrantMessagesButton')).toBeHidden();
+ await page.locator('#memberStatus').selectOption('disabled');
+ await page.locator('#saveMemberButton').click();
+ await expect(row).toContainText('已停用');
+ expect(data.calls.filter(x=>x.action==='admin.member.update').map(x=>x.payload)).toEqual([
+  {lineUserId:'test:member-1',status:'disabled',expectedUpdatedAt:version},
+ ]);
+ expect(data.calls.some(x=>x.action==='admin.member-records.list')).toBe(false);
+
+ data.operatorCapabilities.memberActions={status:false,remove:true,forceLogout:false,grantPresets:false};
+ await page.reload();
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.locator('#memberDirectoryTab').click();
+ await expect(row.getByRole('button',{name:'修改狀態'})).toHaveCount(0);
+ page.on('dialog',dialog=>dialog.type()==='prompt'?dialog.accept('TEST1'):dialog.accept());
+ await row.getByRole('button',{name:'移除會員全部資料'}).click();
+ await expect(row).toHaveCount(0);
+ expect(data.calls.filter(x=>x.action==='admin.member.remove').map(x=>x.payload)).toEqual([
+  {lineUserId:'test:member-1',confirmMemberCode:'TEST1'},
+ ]);
+ expect(data.calls.some(x=>x.action==='admin.member-records.list')).toBe(false);
+});
+
+test('Downline and preset permissions stay separate, and a refreshed grant closes the preset editor', async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true};
+ data.operatorCapabilities={memberRecords:true,memberActions:{
+   status:false,remove:false,forceLogout:true,grantPresets:true,
+ }};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.locator('#memberDirectoryTab').click();
+ const row=page.locator('#memberTableBody tr').filter({hasText:'TEST1'});
+ await expect(row.getByRole('button',{name:'會員 360'})).toBeVisible();
+ await row.getByRole('button',{name:'會員 360'}).click();
+ const records=page.locator('#memberRecordsModal');
+ await expect(records).toBeVisible();
+ await expect(records.getByRole('button',{name:'狀態',exact:true})).toHaveCount(0);
+ await expect(records.getByRole('button',{name:'移除會員全部資料'})).toHaveCount(0);
+ await page.locator('#closeMemberRecordsModal').click();
+ page.once('dialog',dialog=>dialog.accept());
+ await row.getByRole('button',{name:'強制下線'}).click();
+ await expect(row).toContainText('下線');
+ await expect.poll(()=>data.members[0].isOnline).toBe(false);
+ expect(data.members[0].status).toBe('active');
+
+ const presets=page.locator('#manageGrantMessagesButton');
+ await presets.click();
+ await page.locator('#messagePresetTitle').fill('偽資料：服務時數');
+ await page.locator('#messagePresetBody').fill('本次已補登服務時數。');
+ await page.locator('#saveMessagePresetButton').click();
+ await expect.poll(()=>data.messagePresets.length).toBe(1);
+ const payload={features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},
+   operatorCapabilities:{...data.operatorCapabilities,memberActions:{...data.operatorCapabilities.memberActions,grantPresets:false}}};
+ await page.evaluate(snapshot=>window.BusinessWorkspace.apply(snapshot),payload);
+ await expect(page.locator('#messagePresetModal')).toBeHidden();
+ await expect(presets).toBeHidden();
+ expect(data.calls.filter(x=>x.action==='admin.grant-message-presets.save')).toHaveLength(1);
+ expect(data.calls.filter(x=>x.action==='admin.member.force-logout')).toHaveLength(1);
+});

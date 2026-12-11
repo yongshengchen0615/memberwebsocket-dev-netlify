@@ -91,15 +91,27 @@ const discreteGrants=new Map([
  ['admin.booking.risk.revoke','booking.risk'],
  ['admin.booking.risk.release','booking.risk'],
 ]);
+const membershipActions = {
+ status:['admin.member.update','membership.member-status'],
+ remove:['admin.member.remove','membership.member-removal'],
+ forceLogout:['admin.member.force-logout','membership.member-logout'],
+ grantPresets:['admin.grant-message-presets.save','membership.grant-presets'],
+};
+const delegatedMembershipActions = new Map(Object.values(membershipActions));
+export function membershipOperatorCapabilities(details, enabled) {
+ return Object.fromEntries(Object.entries(membershipActions).map(([name,[action]]) => [
+  name, enabled===true&&(details==null||(Array.isArray(details)&&acceptsOperatorPermission(details,'membership.manage','api',action))),
+ ]));
+}
 const customerBookingEditActions=new Set([
  'admin.booking.status.update','admin.booking.items.update','admin.booking.participants.items.update',
  'admin.booking.participants.technicians.update','admin.booking.benefits.update',
 ]);
-const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage',...discreteGrants.values(),...operatorOfferPermissionIds(),'booking.customer','booking.technician-review','membership.records','membership.records-scoped']);
+const operatorPermissionIds=new Set([...Object.keys(operatorActionGroups),'frontdesk.manage',...discreteGrants.values(),...delegatedMembershipActions.values(),...operatorOfferPermissionIds(),'booking.customer','booking.technician-review','membership.records','membership.records-scoped','membership.member-actions-scoped']);
 
 function acceptsOperatorPermission(details,permission,endpoint,action){
  if(details.includes(permission))return true;
- const discrete=discreteGrants.get(action);
+ const discrete=discreteGrants.get(action)??(endpoint==='api'?delegatedMembershipActions.get(action):undefined);
  if(discrete&&details.includes(discrete))return true;
  return details.includes('booking.customer')&&(permission==='booking.review'||
   (permission==='booking.edit'&&(endpoint==='booking-cancellation-api'||customerBookingEditActions.has(action))));

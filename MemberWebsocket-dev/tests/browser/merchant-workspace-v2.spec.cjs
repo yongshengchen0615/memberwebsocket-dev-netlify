@@ -451,6 +451,7 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   const rootOnly=expanded.indexOf(" SELECT pg_get_functiondef('platform_private.require_operator_action(");
   expect(rootOnly).toBeGreaterThan(0);
   await h.db.exec(expanded.slice(0,rootOnly)+'END $migration$;');
+  await h.db.exec(migration('20261211081800_individual_operator_membership_actions.sql'));
   await h.db.query(`insert into platform_private.merchant_admin_grants
     (tenant_id,login_line_user_id,display_name,role,state,version,feature_grants,action_grants)
     values($1,$2,'指定操作人員','operator_admin','active',3,$3,'[]'),
@@ -480,6 +481,8 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   await expect(records).toBeChecked();
   await records.uncheck();
   await fine.getByLabel('會員卡：會員申請條款',{exact:true}).check();
+  await fine.getByLabel('會員卡：啟用或停用會員',{exact:true}).check();
+  await expect(fine.getByLabel('會員卡：移除會員資料',{exact:true})).not.toBeChecked();
   await memberGroup.click();
   await expect(memberGroup).toHaveAttribute('aria-expanded','false');
   await expect(fine.getByLabel('會員卡：會員申請條款',{exact:true})).not.toBeVisible();
@@ -494,12 +497,12 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
   expect(browser.calls.find(call=>call.action==='platform.root.merchant-operator.review')).toMatchObject({
    tenantId:t.id,targetLineUserId:h.other,features,actionGrants:expect.arrayContaining([
-    'membership.terms','events.amount','calendar.party','booking.technician-review','membership.records-scoped',
+    'membership.terms','events.amount','calendar.party','booking.technician-review','membership.records-scoped','membership.member-actions-scoped','membership.member-status',
    ]),
   });
   const stored=(await h.db.query('select login_line_user_id,action_grants from platform_private.merchant_admin_grants where tenant_id=$1',[t.id])).rows;
   expect(stored).toEqual(expect.arrayContaining([
-    {login_line_user_id:h.other,action_grants:['booking.technician-review','calendar.party','events.amount','membership.records-scoped','membership.terms']},
+    {login_line_user_id:h.other,action_grants:['booking.technician-review','calendar.party','events.amount','membership.member-actions-scoped','membership.member-status','membership.records-scoped','membership.terms']},
     {login_line_user_id:otherManager,action_grants:null},
   ]));
   await person.locator('summary').click();
@@ -507,6 +510,20 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   await eventGroup.click();
   await expect(records).not.toBeChecked();
   await expect(fine.getByLabel('活動票券：一般預約最低金額',{exact:true})).toBeChecked();
+  // A stale-capability form can still edit unrelated grants without losing
+  // the new choices. In the current form the marker makes unchecking explicit.
+  const review=async(actor,version,actions)=>h.rpc('platform_root_review_merchant_operator',{
+   p_actor:actor,p_tenant_id:t.id,p_target:h.other,p_expected_version:version,
+   p_decision:'active',p_features:{...features,_actionGrants:actions}
+  });
+  expect((await review(h.owner,4,['membership.member-removal'])).error?.message).toContain('PLATFORM_ADMIN_REQUIRED');
+  expect((await review(h.root,3,['membership.member-removal'])).error?.message).toContain('PLATFORM_CONFLICT');
+  expect((await review(h.root,4,['membership.terms'])).error).toBeNull();
+  const loadGrants=async()=>(await h.db.query(`select action_grants from platform_private.merchant_admin_grants
+   where tenant_id=$1 and login_line_user_id=$2`,[t.id,h.other])).rows[0].action_grants;
+  expect(await loadGrants()).toEqual(['membership.member-actions-scoped','membership.member-status','membership.records-scoped','membership.terms']);
+  expect((await review(h.root,5,['membership.member-actions-scoped','membership.records-scoped'])).error).toBeNull();
+  expect(await loadGrants()).toEqual(['membership.member-actions-scoped','membership.records-scoped']);
   expect(browser.errors).toEqual([]);
  }finally{await h.db.close();}
 });
