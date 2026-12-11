@@ -21,6 +21,7 @@ import { checkLineWebhook, lineWebhookEndpoint } from './line-webhook-diagnostic
 import { memberOaGuidance } from './member-oa-registration-gate.mjs';
 import { inspectMemberOaOwnership } from './member-oa-ownership.mjs';
 import { readRequestBytes, RequestIngressError } from './request-ingress.mjs';
+const merchantGrantFeatures=new Set(['membership','points','events','calendar','booking','frontdesk','integrations','testing','usage']);
 const workbenchTokenPattern=/^[a-f0-9]{64}$/;
 const issueWorkbenchToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
 const validWorkbenchTarget=body=>typeof body.business==='string'&&body.business.length>=3&&body.business.length<=40
@@ -920,7 +921,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -2449,17 +2450,35 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{grants:result.data}});
       }
+      if(body.action==='platform.root.merchant-owner-permissions.get'||body.action==='platform.root.merchant-owner-permissions.save'){
+        if(!validId(body.tenantId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家。');
+        const params={p_actor:actor,p_tenant_id:body.tenantId};
+        const read=body.action.endsWith('.get');
+        if(!read){
+          const {featureGrants,actionGrants,targetLineUserId,expectedVersion}=body;
+          const validFeatures=featureGrants===null||(record(featureGrants)&&Object.keys(featureGrants).length>0
+            &&Object.entries(featureGrants).every(([key,value])=>merchantGrantFeatures.has(key)&&value===true));
+          if(!/^U[0-9a-f]{32}$/.test(targetLineUserId||'')||!Number.isSafeInteger(expectedVersion)
+            ||expectedVersion<0||expectedVersion>=2147483647||!validFeatures
+            ||(featureGrants===null?actionGrants!==null:!validOperatorActionGrants(actionGrants,featureGrants)))
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認原申請管理員、個人功能、操作細項與版本。');
+          Object.assign(params,{p_target:targetLineUserId,p_expected_version:expectedVersion,
+            p_features:featureGrants,p_actions:actionGrants});
+        }
+        const result=await db.rpc(read?'platform_root_merchant_owner_permissions':'platform_root_save_merchant_owner_permissions',params);
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{grants:result.data}});
+      }
       if(body.action==='platform.root.merchant-operator.list'){
         const result=await db.rpc('platform_root_merchant_operators',{p_actor:actor});
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{operators:result.data||[]}});
       }
       if(body.action==='platform.root.merchant-operator.review'){
-        const allowed=new Set(['membership','points','events','calendar','booking','frontdesk','integrations','testing','usage']);
         const features=body.features;
         const validFeatures=features&&typeof features==='object'&&!Array.isArray(features)
           &&Object.keys(features).length>0
-          &&Object.entries(features).every(([name,value])=>allowed.has(name)&&value===true);
+          &&Object.entries(features).every(([name,value])=>merchantGrantFeatures.has(name)&&value===true);
         if(!uuid.test(body.tenantId||'')||!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
           ||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1
           ||!['active','suspended','removed'].includes(body.decision)

@@ -786,7 +786,8 @@ test('ROOT_LINE_ENDPOINT_ASSIGNED — approved merchant receives canonical LIFF 
 
 test('AC-637-001..008: merchant card opens isolated compact manager modal on desktop and mobile',async({page})=>{
  const h=await setup(page);
- const managerA='U'+'2'.repeat(32),managerB='U'+'3'.repeat(32),managerC='U'+'4'.repeat(32);
+ const owner=h.tenant.ownerLineUserId;
+ const managerA='U'+'5'.repeat(32),managerB='U'+'3'.repeat(32),managerC='U'+'4'.repeat(32);
  let decisions=[];
  try{
   const submitted=await h.call({action:'platform.application.submit',businessName:'同一商家',slug:'shop-a'},'manager');
@@ -799,6 +800,9 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
   const shopB='00000000-0000-4000-8000-000000000222';
   const requests=[
    {tenantId:shopA,lineUserId:managerA,business:'shop-a',businessName:'同一商家',displayName:'管理員甲',role:'operator_admin',status:'active',version:3,featureGrants:{booking:true},tenantFeatures:{booking:true,membership:true}},
+   // A stale former operator row must not replace the owner's dedicated card
+   // or count the owner as an independently editable common manager.
+   {tenantId:shopA,lineUserId:owner,business:'shop-a',businessName:'同一商家',displayName:'舊共同管理員資料',role:'operator_admin',status:'active',version:2,featureGrants:{booking:true},tenantFeatures:{booking:true,membership:true}},
    {tenantId:shopA,lineUserId:managerB,business:'shop-a',businessName:'同一商家',displayName:'管理員乙',role:'notification_admin',status:'pending',version:1,featureGrants:{},tenantFeatures:{booking:true,membership:true}},
    {tenantId:shopB,lineUserId:managerC,business:'shop-b',businessName:'另一商家',displayName:'管理員丙',role:'operator_admin',status:'suspended',version:2,featureGrants:{},tenantFeatures:{booking:true,membership:true}}
   ];
@@ -849,6 +853,8 @@ test('AC-637-001..008: merchant card opens isolated compact manager modal on des
   await expect(page.locator('#merchantOperatorReviewCounts')).toContainText('待審核 1 · 已核准 1');
   await expect(page.locator('[data-merchant-operator-tenant]')).toHaveCount(1);
   const groupA=page.locator('[data-merchant-operator-tenant="'+shopA+'"]');
+  await expect(groupA.locator('[data-merchant-owner-line-user-id="'+owner+'"]')).toContainText('原申請商家管理員');
+  await expect(groupA.locator('[data-operator-line-user-id="'+owner+'"]')).toHaveCount(0);
   const a=groupA.locator('[data-operator-line-user-id="'+managerA+'"]');
   const b=groupA.locator('[data-operator-line-user-id="'+managerB+'"]');
   await expect(a).toContainText('管理員甲');

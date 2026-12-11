@@ -31,7 +31,7 @@ async function transport(run:(f:Fixture)=>Promise<void>){
    : reply({code:'PGRST202',message:'Global setting unavailable'},f.globalLoginStatus);
   if(url.pathname.endsWith('/platform_operator_authorization'))return reply(f.operatorScope||null);
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
-  if(url.pathname.endsWith('/platform_my_merchant_context'))return reply(f.current?{tenant}:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
+  if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(f.current?true:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
   if(url.pathname==='/oauth2/v2.1/verify')return reply({sub:f.verifiedSub,aud:f.verifiedAudience||body.client_id,iss:'https://access.line.me',iat:f.issued,exp:now+300},f.verifyStatus);
   if(url.pathname.endsWith('/members')||url.pathname.endsWith('/rpc/admin_example'))return reply([]);
   if(url.pathname.startsWith('/storage/v1/')||url.pathname.startsWith('/v2/bot/message/'))return reply({Key:'synthetic'});

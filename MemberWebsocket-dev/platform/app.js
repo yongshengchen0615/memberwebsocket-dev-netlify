@@ -2496,6 +2496,176 @@
         settingsFeedback.textContent='';
       }catch(error){if(current())settingsFeedback.textContent=error.message||'無法讀取設定權限。';}
     }
+    function buildGrantChoices(item){
+      const features=document.createElement('div');features.className='features merchant-operator-features';
+      features.dataset.operatorGrantOwner=item.lineUserId;
+      for(const [key,label] of Object.entries(featureLabels)){
+        if(item.tenantFeatures?.[key]!==true)continue;
+        const field=document.createElement('label'),input=document.createElement('input');
+        input.type='checkbox';input.value=key;input.checked=item.featureGrants?.[key]===true;
+        input.disabled=item.status==='removed';field.append(input,document.createTextNode(label));features.append(field);
+      }
+      if(!features.children.length){
+        const unavailable=document.createElement('p');unavailable.className='hint';
+        unavailable.textContent='此商家目前未開放可授予的管理功能。';features.append(unavailable);
+      }
+      const detailFields=document.createElement('fieldset');detailFields.className='merchant-operator-settings';
+      const detailLegend=document.createElement('legend');detailLegend.textContent='操作細項';detailFields.append(detailLegend);
+      const detailToggle=document.createElement('input');detailToggle.type='checkbox';
+      const initialDetailMode=Array.isArray(item.actionGrants);
+      detailToggle.checked=initialDetailMode;
+      const toggleLabel=document.createElement('label');
+      toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
+      const detailHelp=document.createElement('p');detailHelp.className='hint';
+      detailHelp.textContent='只能執行已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
+      const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
+      const detailInputs=new Map(),detailGroups=new Map();
+      const emptyDetails=document.createElement('p');emptyDetails.className='hint';
+      emptyDetails.textContent='目前勾選的功能沒有可自訂的操作細項。';
+      let groupsInitialized=false;
+      function detailGroup(name){
+        if(detailGroups.has(name))return detailGroups.get(name);
+        const group=document.createElement('div');group.className='merchant-operator-detail-group';
+        const heading=document.createElement('button');heading.type='button';
+        heading.className='merchant-operator-detail-toggle';
+        const label=document.createElement('span');label.textContent=name;
+        const count=document.createElement('span');count.className='merchant-operator-detail-count';
+        const panel=document.createElement('div');panel.className='features merchant-operator-settings-choices';
+        panel.id='merchant-operator-detail-panel-'+(++detailPanelSequence);
+        heading.append(label,count);heading.setAttribute('aria-controls',panel.id);
+        const expand=open=>{
+          heading.setAttribute('aria-expanded',String(open));
+          panel.hidden=!open;
+        };
+        heading.addEventListener('click',()=>expand(panel.hidden));expand(false);
+        group.append(heading,panel);detailChoices.append(group);
+        const entry={group,panel,count,expand,fields:[]};detailGroups.set(name,entry);
+        return entry;
+      }
+      for(const [key,label] of Object.entries(actionLabels)){
+        if(item.tenantFeatures?.[key.split('.')[0]]!==true
+           ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
+        const row=document.createElement('label'),input=document.createElement('input');
+        input.type='checkbox';input.value=key;
+        input.checked=key==='membership.records'
+          ? !item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key)
+          : initialDetailMode&&item.actionGrants.includes(key);
+        const group=detailGroup(detailGroupName(key));
+        row.append(input,document.createTextNode(label));group.panel.append(row);
+        const field={input,row};detailInputs.set(key,field);group.fields.push(field);
+      }
+      detailChoices.append(emptyDetails);
+      function syncDetailChoices(){
+        const allowed=new Set([...features.querySelectorAll('input:checked')].map(input=>input.value));
+        detailChoices.hidden=!detailToggle.checked;
+        for(const [key,{input,row}] of detailInputs){
+          row.hidden=!allowed.has(key.split('.')[0]);
+          // Collapsing a category affects only its panel, not approved
+          // inputs or the saved choices and ordering.
+          input.disabled=row.hidden||!detailToggle.checked;
+        }
+        const visibleGroups=[];
+        for(const group of detailGroups.values()){
+          const visible=group.fields.filter(({row})=>!row.hidden);
+          group.group.hidden=visible.length===0;
+          group.count.textContent='已勾選 '+visible.filter(({input})=>input.checked).length+'／'+visible.length;
+          if(visible.length)visibleGroups.push(group);
+        }
+        emptyDetails.hidden=visibleGroups.length>0;
+        if(detailToggle.checked&&!groupsInitialized&&visibleGroups.length){
+          groupsInitialized=true;
+          if(visibleGroups.length===1)visibleGroups[0].expand(true);
+        }
+      }
+      detailToggle.addEventListener('change',syncDetailChoices);
+      detailChoices.addEventListener('change',syncDetailChoices);
+      features.addEventListener('change',syncDetailChoices);syncDetailChoices();
+      detailFields.append(toggleLabel,detailHelp,detailChoices);
+      detailFields.hidden=item.status==='removed';
+      function read(){
+        const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
+        const selectedActions=[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key);
+        if(selected.membership===true)selectedActions.push('membership.records-scoped','membership.member-actions-scoped');
+        return {selected,selectedActions};
+      }
+      return {features,detailFields,initialDetailMode,detailToggle,read};
+    }
+    function createOwnerPermissionsControl(tenantId,ownerId){
+      const token=state.idToken;
+      const section=document.createElement('div');
+      const open=document.createElement('button');open.type='button';open.className='secondary';
+      open.textContent='編輯個人功能權限';open.setAttribute('aria-expanded','false');
+      const group=document.createElement('div');group.hidden=true;group.setAttribute('role','group');
+      group.setAttribute('aria-label','個人功能權限');
+      const status=document.createElement('p');status.className='merchant-operator-action-note';status.setAttribute('role','status');
+      const form=document.createElement('div');group.append(status,form);section.append(open,group);
+      const current=()=>section.isConnected&&state.idToken===token&&panel.open
+        &&selectedTenantId===tenantId&&selectedOwnerId===ownerId;
+      const validate=value=>value?.tenantId===tenantId&&value.ownerLineUserId===ownerId
+        &&Number.isSafeInteger(value.version)&&value.version>=0
+        &&value.tenantFeatures&&typeof value.tenantFeatures==='object'&&!Array.isArray(value.tenantFeatures)
+        &&(value.featureGrants===null||value.featureGrants&&typeof value.featureGrants==='object'&&!Array.isArray(value.featureGrants))
+        &&(value.actionGrants===null||Array.isArray(value.actionGrants));
+      let loaded=false;
+      function show(grants){
+        if(!validate(grants))throw uncertainError();
+        const inherited=grants.featureGrants===null;
+        const fields=document.createElement('fieldset');fields.className='merchant-operator-settings';
+        const legend=document.createElement('legend');legend.textContent='此管理員的功能及操作';
+        const scopeNote=document.createElement('p');scopeNote.className='hint';
+        scopeNote.textContent=(inherited?'目前沿用整店開通功能。':'目前使用個人自訂權限。')
+          +' 此處只改這位管理員，不會開通或停用商家的功能，也不會更改總管理員的設定權限。';
+        const choices=buildGrantChoices({lineUserId:ownerId,status:'active',tenantFeatures:grants.tenantFeatures,
+          featureGrants:grants.featureGrants||grants.tenantFeatures,actionGrants:grants.actionGrants});
+        const save=document.createElement('button');save.type='button';save.textContent='儲存個人功能權限';
+        const restore=document.createElement('button');restore.type='button';restore.className='secondary';
+        restore.textContent='改為沿用整店權限';restore.disabled=inherited;
+        fields.append(legend,scopeNote,choices.features,choices.detailFields,save,restore);
+        form.replaceChildren(fields);
+        async function apply(useMerchantDefaults){
+          if(busy||!current()||!fields.isConnected||group.hidden)return;
+          const {selected,selectedActions}=choices.read();
+          if(!useMerchantDefaults&&!Object.keys(selected).length){
+            status.textContent='請勾選至少一項此商家已開通的功能。';return;
+          }
+          if(useMerchantDefaults&&!window.confirm('確定讓這位原申請管理員沿用此商家整店開通的功能權限？'))return;
+          busy=true;fields.disabled=true;open.disabled=true;
+          status.textContent='正在儲存個人功能權限…';
+          try{
+            const result=await request('platform.root.merchant-owner-permissions.save',{
+              tenantId,targetLineUserId:ownerId,expectedVersion:grants.version,
+              featureGrants:useMerchantDefaults?null:selected,
+              actionGrants:!useMerchantDefaults&&choices.detailToggle.checked?selectedActions:null,
+            });
+            if(!current())return;
+            show(result.grants);
+            status.textContent=useMerchantDefaults?'已改為沿用整店開通功能。':'個人功能權限已儲存。';
+          }catch(error){
+            if(!current())return;
+            if(error.status===409){
+              loaded=false;form.replaceChildren();
+              status.textContent='權限版本已變更。請收合後重新開啟個人功能權限，再確認最新設定。';
+            }else status.textContent=error.message||'無法儲存個人功能權限。';
+          }finally{busy=false;fields.disabled=false;open.disabled=false;}
+        }
+        save.addEventListener('click',()=>void apply(false));
+        restore.addEventListener('click',()=>void apply(true));
+      }
+      open.addEventListener('click',async()=>{
+        if(busy||!current()||open.disabled)return;
+        group.hidden=!group.hidden;open.setAttribute('aria-expanded',String(!group.hidden));
+        if(group.hidden||loaded)return;
+        open.disabled=true;status.textContent='正在讀取個人功能權限…';
+        try{
+          const result=await request('platform.root.merchant-owner-permissions.get',{tenantId});
+          if(!current())return;
+          show(result.grants);loaded=true;status.textContent='';
+        }catch(error){
+          if(current())status.textContent=error.message||'無法讀取個人功能權限，請收合後重新開啟。';
+        }finally{open.disabled=false;}
+      });
+      return section;
+    }
     function updateTenantButtons(){
       for(const button of el('tenantList')?.querySelectorAll('[data-merchant-operator-open]')||[]){
         const mine=operators.filter(item=>item.tenantId===button.dataset.merchantOperatorOpen);
@@ -2508,7 +2678,7 @@
     function render(){
       list.replaceChildren();settingsMounts.clear();
       if(!selectedTenantId)return;
-      const mine=operators.filter(item=>item.tenantId===selectedTenantId);
+      const mine=operators.filter(item=>item.tenantId===selectedTenantId&&item.lineUserId!==selectedOwnerId);
       counts.textContent='待審核 '+mine.filter(o=>o.status==='pending').length
         +' · 已核准 '+mine.filter(o=>o.status==='active').length
         +' · 已停權 '+mine.filter(o=>o.status==='suspended').length
@@ -2522,7 +2692,7 @@
       }
       const section=document.createElement('section');section.dataset.merchantOperatorTenant=selectedTenantId;
       section.className='merchant-operator-group';list.append(section);
-      if(showOwner&&!rows.some(item=>item.lineUserId===selectedOwnerId)){
+      if(showOwner){
         const card=document.createElement('details');card.className='merchant-operator-person';
         card.dataset.merchantOwnerLineUserId=selectedOwnerId;
         const summary=document.createElement('summary');
@@ -2531,8 +2701,7 @@
         const id=document.createElement('small');id.textContent='識別末四碼 '+selectedOwnerId.slice(-4);
         identity.append(person,id);summary.append(identity);
         const content=document.createElement('div');content.className='merchant-operator-person-body';
-        // Owner permissions already belong to the merchant feature editor.
-        // Use its existing versioned save instead of a second operator grant.
+        // Whole-merchant activation and this person's restrictions are separate.
         const grant=document.createElement('button');grant.type='button';grant.className='secondary';
         grant.textContent='調整已核准功能';
         const ownerTenantId=selectedTenantId;
@@ -2542,7 +2711,7 @@
           if(tenant)openGrantDialog(tenant);
         });
         const permissions=createPermissionGroup();mountSettings(permissions,selectedOwnerId,0);
-        content.append(grant,permissions);
+        content.append(grant,createOwnerPermissionsControl(ownerTenantId,selectedOwnerId),permissions);
         card.append(summary,content);section.append(card);
       }
       // The composite merchant + LINE user is authoritative; never review by display name.
@@ -2564,91 +2733,7 @@
         requested.textContent='申請：'+(item.requestedAt?new Date(item.requestedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—')
           +' · 審核：'+(item.approvedAt?new Date(item.approvedAt).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'—');
         const permissions=createPermissionGroup();
-        const features=document.createElement('div');features.className='features merchant-operator-features';
-        features.dataset.operatorGrantOwner=item.lineUserId;
-        for(const [key,label] of Object.entries(featureLabels)){
-          if(item.tenantFeatures?.[key]!==true)continue;
-          const field=document.createElement('label'),input=document.createElement('input');
-          input.type='checkbox';input.value=key;input.checked=item.featureGrants?.[key]===true;
-          input.disabled=item.status==='removed';field.append(input,document.createTextNode(label));features.append(field);
-        }
-        if(!features.children.length){
-          const unavailable=document.createElement('p');unavailable.className='hint';
-          unavailable.textContent='此商家目前未開放可授予的管理功能。';features.append(unavailable);
-        }
-        const detailFields=document.createElement('fieldset');detailFields.className='merchant-operator-settings';
-        const detailLegend=document.createElement('legend');detailLegend.textContent='操作細項';detailFields.append(detailLegend);
-        const detailToggle=document.createElement('input');detailToggle.type='checkbox';
-        const initialDetailMode=Array.isArray(item.actionGrants);
-        detailToggle.checked=initialDetailMode;
-        const toggleLabel=document.createElement('label');
-        toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
-        const detailHelp=document.createElement('p');detailHelp.className='hint';
-        detailHelp.textContent='只能執行已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
-        const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
-        const detailInputs=new Map(),detailGroups=new Map();
-        const emptyDetails=document.createElement('p');emptyDetails.className='hint';
-        emptyDetails.textContent='目前勾選的功能沒有可自訂的操作細項。';
-        let groupsInitialized=false;
-        function detailGroup(name){
-          if(detailGroups.has(name))return detailGroups.get(name);
-          const group=document.createElement('div');group.className='merchant-operator-detail-group';
-          const heading=document.createElement('button');heading.type='button';
-          heading.className='merchant-operator-detail-toggle';
-          const label=document.createElement('span');label.textContent=name;
-          const count=document.createElement('span');count.className='merchant-operator-detail-count';
-          const panel=document.createElement('div');panel.className='features merchant-operator-settings-choices';
-          panel.id='merchant-operator-detail-panel-'+(++detailPanelSequence);
-          heading.append(label,count);heading.setAttribute('aria-controls',panel.id);
-          const expand=open=>{
-            heading.setAttribute('aria-expanded',String(open));
-            panel.hidden=!open;
-          };
-          heading.addEventListener('click',()=>expand(panel.hidden));expand(false);
-          group.append(heading,panel);detailChoices.append(group);
-          const entry={group,panel,count,expand,fields:[]};detailGroups.set(name,entry);
-          return entry;
-        }
-        for(const [key,label] of Object.entries(actionLabels)){
-          if(item.tenantFeatures?.[key.split('.')[0]]!==true
-             ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
-          const row=document.createElement('label'),input=document.createElement('input');
-          input.type='checkbox';input.value=key;
-          input.checked=key==='membership.records'
-            ? !item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key)
-            : initialDetailMode&&item.actionGrants.includes(key);
-          const group=detailGroup(detailGroupName(key));
-          row.append(input,document.createTextNode(label));group.panel.append(row);
-          const field={input,row};detailInputs.set(key,field);group.fields.push(field);
-        }
-        detailChoices.append(emptyDetails);
-        function syncDetailChoices(){
-          const allowed=new Set([...features.querySelectorAll('input:checked')].map(input=>input.value));
-          detailChoices.hidden=!detailToggle.checked;
-          for(const [key,{input,row}] of detailInputs){
-            row.hidden=!allowed.has(key.split('.')[0]);
-            // Collapsing a category affects only its panel, not approved
-            // inputs or the saved choices and ordering.
-            input.disabled=row.hidden||!detailToggle.checked;
-          }
-          const visibleGroups=[];
-          for(const group of detailGroups.values()){
-            const visible=group.fields.filter(({row})=>!row.hidden);
-            group.group.hidden=visible.length===0;
-            group.count.textContent='已勾選 '+visible.filter(({input})=>input.checked).length+'／'+visible.length;
-            if(visible.length)visibleGroups.push(group);
-          }
-          emptyDetails.hidden=visibleGroups.length>0;
-          if(detailToggle.checked&&!groupsInitialized&&visibleGroups.length){
-            groupsInitialized=true;
-            if(visibleGroups.length===1)visibleGroups[0].expand(true);
-          }
-        }
-        detailToggle.addEventListener('change',syncDetailChoices);
-        detailChoices.addEventListener('change',syncDetailChoices);
-        features.addEventListener('change',syncDetailChoices);syncDetailChoices();
-        detailFields.append(toggleLabel,detailHelp,detailChoices);
-        detailFields.hidden=item.status==='removed';
+        const {features,detailFields,initialDetailMode,detailToggle,read:readGrants}=buildGrantChoices(item);
         const actions=document.createElement('div');actions.className='merchant-operator-actions';
         const note=document.createElement('p');note.className='merchant-operator-action-note';note.setAttribute('role','status');
         const remove=document.createElement('button');remove.type='button';remove.className='secondary merchant-operator-danger';
@@ -2687,11 +2772,9 @@
           const suspend=document.createElement('button');suspend.type='button';suspend.className='secondary';suspend.textContent='停權';
           async function save(decision){
             if(busy||!panel.open||selectedTenantId!==item.tenantId)return;
-            const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
+            const {selected,selectedActions}=readGrants();
             if(decision==='active'&&!Object.keys(selected).length){note.textContent='請勾選至少一項此商家已開放的功能。';return;}
             if(decision==='suspended'&&!window.confirm('確定停權此管理員？後台權限與通知綁定會立即失效。'))return;
-            const selectedActions=[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key);
-            if(selected.membership===true)selectedActions.push('membership.records-scoped','membership.member-actions-scoped');
             busy=true;for(const button of [approve,suspend,remove,reload,close])button.disabled=true;
             for(const input of features.querySelectorAll('input'))input.disabled=true;
             detailFields.disabled=true;
@@ -2729,9 +2812,7 @@
         }
         actions.append(remove);
         permissions.append(features,detailFields);
-        if(item.lineUserId===selectedOwnerId){
-          if(showOwner)mountSettings(permissions,item.lineUserId,0);
-        }else if(item.status==='active'&&item.role==='operator_admin'){
+        if(item.status==='active'&&item.role==='operator_admin'){
           mountSettings(permissions,item.lineUserId,item.version);
         }
         content.append(requested,permissions,actions,note);

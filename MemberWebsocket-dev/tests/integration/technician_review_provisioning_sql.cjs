@@ -178,3 +178,49 @@ test('AC-OPERATOR-LISTED-006: delegated technician review is atomic and does not
   assert.equal(a.allowed,false);
  }finally{await h.db.close();}
 });
+
+test('Owner technician roster and leave settings keep read and write permissions separate',async()=>{
+ const h=await fixture();
+ try{
+  const t=await h.approve(owner,'owner-tech-scope');
+  await h.db.exec(`alter table ${t.runtime_schema}.booking_technicians add column gender text not null default 'unspecified',add column allowed_service_ids uuid[]`);
+  for(const file of [sqlPath,'20261204200000_technician_roster_lifecycle.sql',
+    '20261204201000_merchant_technician_feature_grant.sql','20261205090000_technician_review_provisioning.sql',
+    '20261205154000_required_technician_gender.sql','20261205162700_merchant_operator_action_grants.sql',
+    '20261211092000_merchant_owner_operation_grants.sql'])await executeMigration(h.db,file);
+  const sql=name=>fs.readFileSync(path.join(migrations,name),'utf8');
+  await h.db.exec(sql('20261204123000_frontdesk_operator_settings_access.sql').split('-- Preserve deployed frontdesk')[0]);
+  const scopeGuards=sql('20261205162800_merchant_operator_action_platform_rpc.sql').split('\n')
+    .filter(line=>!line.includes("('public.platform_")||line.includes("('public.platform_technician_admin(")
+     ||line.includes("('public.platform_technician_review_provisioning(")||line.includes("('public.platform_admin_technician_availability(")).join('\n');
+  const availSql=sql('20261205145000_technician_admin_leave_lock.sql');
+  const avail=availSql.slice(availSql.indexOf('create or replace function public.platform_admin_technician_availability('));
+  await h.db.exec(avail.slice(0,avail.indexOf('end $fn$;')+'end $fn$;'.length));
+  await h.db.exec(scopeGuards);
+  await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
+  await executeMigration(h.db,'20261210142116_individual_operator_listed_permissions.sql');
+  const leaveSql=sql('20261205163000_technician_self_leave_policy.sql');
+  await h.db.exec(leaveSql.split('create function platform_private.technician_leave_validate_policy')[0]);
+  const leave=leaveSql.slice(leaveSql.indexOf('create function public.platform_admin_technician_leave_policy('));
+  await h.db.exec(leave.slice(0,leave.indexOf('end $fn$;')+'end $fn$;'.length));
+  await executeMigration(h.db,'20261211094600_merchant_owner_central_permissions.sql');
+  await executeMigration(h.db,'20261211094700_merchant_owner_technician_permissions.sql');
+  await h.db.query("update platform_private.tenants set features=features||'{\"membership\":true,\"booking\":true}'::jsonb where id=$1",[t.id]);
+  const args=action=>({p_action:action,p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_body:{}});
+  const r=(rpc,action,extra={})=>h.rpc(rpc,{...args(action),...extra});
+  const change=(v,f,a)=>h.rpc('platform_root_save_merchant_owner_permissions',{
+    p_actor:h.root,p_tenant_id:t.id,p_target:owner,p_expected_version:v,p_features:f,p_actions:a});
+  assert.equal((await change(0,{booking:true},['booking.technician-review'])).error,null);
+  assert.equal((await r('platform_technician_admin','get')).data?.canEditSettings,false);
+  assert.equal((await r('platform_admin_technician_leave_policy','get')).data?.canSave,false);
+  assert.match((await r('platform_admin_technician_leave_policy','save')).error?.message||'',/BUSINESS_FORBIDDEN/);
+  assert.match((await r('platform_technician_admin','settings.save')).error?.message||'',/BUSINESS_FORBIDDEN/);
+  assert.equal((await change(1,{membership:true},[])).error,null);
+  const params={p_technician_id:crypto.randomUUID()};
+  for(const [rpc,extra] of [['platform_technician_admin',{}],['platform_admin_technician_leave_policy',{}],['platform_admin_technician_availability',params]])
+   assert.match((await r(rpc,'get',extra)).error?.message||'',/BUSINESS_FORBIDDEN/);
+  assert.equal((await change(2,null,null)).error,null);
+  assert.equal((await r('platform_technician_admin','get')).data?.canEditSettings,true);
+  assert.equal((await r('platform_admin_technician_leave_policy','get')).data?.canSave,true);
+ }finally{await h.db.close();}
+});

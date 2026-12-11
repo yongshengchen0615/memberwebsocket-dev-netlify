@@ -154,12 +154,12 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "cbcac2789dd2b6e5560ef810646af44c634bca607e1eee69beb509eb8355bed0",
-    "platform/app.js": "61f02ee08ee87517e49d8592399d346b805f227e28220d02a5b2ac8b0ae55c47",
+    "platform/app.js": "b1d2c96b5ab8ad1d74f65675b277c7bf234140ca5fb4ec9161d2bc6c5ea7b15c",
     "admin/business-workspace.js": "3c47ab2dffbc90467022ba5f3fdb8fc66256d029bbdafeaf2d185b2dec146675",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "a3b53df0c7db324412e533c33fbff72d4b3e516541a382436a477388409d9f98",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
-    "platform/index.html": "dee89085cb735e8d338e722f83d736ff11d689fcd0f5c3a2bb71df81522bbb1e",
+    "platform/index.html": "3d87fbedebf7aba2ba8d16b76e0a57197f808bc5cf4e5ee81121f41308d3b04d",
     "admin/productized-workspace.js": "db904a66447c689207b62b341bbff3291f8176e8388f6f84d48528160c20eecb",
     "platform/platform.css": "93e5f3a80d46459f13c16af4f7bd5f85254bd8c2b5000cdeb4aa5e692924e559",
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
@@ -1008,5 +1008,6 @@
   "adminTechnicianLeaveCalendarReview": "2026-12-04: Reviewed booking calendar month/day, permission loss, inactive roster and return-to-tab refresh coverage. New display uses existing same-merchant booking permission; no new write control or workflow replacement. Existing booking and merchant holiday journeys preserved.",
   "bookingRosterHoursReview": "2026-12-04：檢查既有 booking.34 舊設定分支保留工時與超時、切分與儲存。經真 Chromium 6/6，隔離 320px 試店開啟班表模式時三個舊欄位不顯示、不送至 API，切分仍可儲存且重整保留。這是本機隔離流程，非受保護測試站或真人 LINE 驗收。",
   "coAdminOperationGroupsReview": "2026-12-11：總管理端原「操作細項」授權流程按會員與集點、活動與票券、預約與櫃檯、技師等既有項目分組。AC-DETAILS-003 與 AC-OPERATOR-LISTED-008 核對單組預設開、窄版大字、鍵盤展開、收合保留選項、原儲存 payload、另一位管理員／其他商家不受影響。未新增、移除、改名權限鍵，未改核准、停權、撤權、獨立設定權限、Edge 或 SQL。完整同版 CI／TEST 待驗。",
-  "operatorMembershipActionsReview": "2026-12-11：共同管理員的啟用或停用、移除、強制下線及編輯發放範本為四個獨立操作。merchant-workspace-v2 的 AC-OPERATOR-LISTED-008 用隔離 SQL 驗總管授權、CAS、舊客戶端與撤權保存；admin-membership-action-grants 驗會員名冊和既有 360 入口，不能因操作授權讀使用紀錄。舊完整會員管理、原生總管預存、會員與管理角色分離和原兩段移除確認保留。"
+  "operatorMembershipActionsReview": "2026-12-11：共同管理員的啟用或停用、移除、強制下線及編輯發放範本為四個獨立操作。merchant-workspace-v2 的 AC-OPERATOR-LISTED-008 用隔離 SQL 驗總管授權、CAS、舊客戶端與撤權保存；admin-membership-action-grants 驗會員名冊和既有 360 入口，不能因操作授權讀使用紀錄。舊完整會員管理、原生總管預存、會員與管理角色分離和原兩段移除確認保留。",
+  "merchantOwnerOperationGrantsReview": "2026-12-11：總管理端原申請商家管理員增加獨立的個人功能及分組操作權限。merchant-workspace-v2 以 390px 真介面與隔離 SQL 驗證不改整店功能、同人不同商家、群組勾選及恢復沿用；原共同管理員分類與獨立 LINE／網頁抬頭保留。merchant_owner_operation_grants 與技師整合驗中央櫃檯／技師／確認預約，加上 Deno 權限變更及舊請求拒發；根原生工作台仍用自己的 scope。"
 }
