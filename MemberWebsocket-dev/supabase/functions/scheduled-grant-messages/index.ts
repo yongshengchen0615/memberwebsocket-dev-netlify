@@ -37,6 +37,29 @@ function isFixedTicketNotification(row: any): boolean {
   const requestId = asText(row?.request_id || row?.schedule_id,500);
   return requestId.startsWith("FIXED-");
 }
+const FRIEND_COUPON_NOTICE_PREFIX = "FRIEND-COUPON-";
+function isFriendCouponNotification(row: any): boolean {
+  return row?.created_by === "friend-coupon-automation";
+}
+async function canDeliverFriendCoupon(supabase: SupabaseClient, row: any): Promise<boolean> {
+  const key = String(row.request_id || "");
+  const claimId = key.slice(FRIEND_COUPON_NOTICE_PREFIX.length);
+  if (row.schedule_id !== key ||
+      !key.startsWith(FRIEND_COUPON_NOTICE_PREFIX) || !claimId ||
+      !/^U[0-9a-f]{32}$/.test(String(row.line_user_id || ""))) return false;
+
+  // Both reads are constrained to the current merchant's database client.
+  const [member, claim] = await Promise.all([
+    supabase.from("members").select("line_user_id,status,membership_status,is_test_account").eq("id",row.member_id).maybeSingle(),
+    supabase.from("event_ticket_claims").select("claim_id,member_id,ticket_type,status").eq("claim_id",claimId).eq("member_id",row.member_id).maybeSingle(),
+  ]);
+  if (member.error || claim.error) throw new Error("FRIEND_COUPON_NOTICE_CHECK_FAILED");
+  return member.data?.line_user_id === row.line_user_id && member.data?.status === "active" &&
+    member.data?.membership_status === "active" && member.data?.is_test_account === false &&
+    claim.data?.claim_id === claimId && claim.data?.member_id === row.member_id &&
+    claim.data?.ticket_type === "referral" && claim.data?.status === "claimed";
+}
+
 function removeUriButtons(node: any, uri: string): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node.contents)) {
@@ -127,12 +150,17 @@ async function writeAudit(supabase: SupabaseClient, row: any, result: string, de
 }
 async function dispatchOne(supabase: SupabaseClient, token: string, row: any, eventLiffUrl: string): Promise<{ sent:boolean;lineRequestId:string;error:string;suppressed?:boolean;action?:string;scheduledFor?:string }> {
   try {
-    const refreshedText = await refreshScheduledMessage(supabase,row);
-    const message = buildLineFlexNotice(refreshedText,{
-      title:"會員權益通知",
-      eyebrow:"MEMBER BENEFITS",
-      footer:memberSystemFooter(),
-    });
+    const isFriendCoupon = isFriendCouponNotification(row);
+    if (isFriendCoupon && !await canDeliverFriendCoupon(supabase,row)) {
+      return { sent:false,lineRequestId:"",error:"FRIEND_COUPON_NOTICE_INELIGIBLE",suppressed:true,action:"cancel" };
+    }
+    const message = isFriendCoupon
+      ? { type:"text", text:String(row.message_text) }
+      : buildLineFlexNotice(await refreshScheduledMessage(supabase,row),{
+        title:"會員權益通知",
+        eyebrow:"MEMBER BENEFITS",
+        footer:memberSystemFooter(),
+      });
     if (isFixedTicketNotification(row)) addEventTicketAction(message, eventLiffUrl);
 
     if (isFixedTicketNotification(row)) {
@@ -173,7 +201,8 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     return new Response(JSON.stringify({ ok:false,error:"UNAUTHORIZED" }),{ status:401,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
   }
 
-  const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20 });
+  // The SQL-first rollout leaves legacy dispatchers on the one-argument RPC.
+  const claim = await supabase.rpc("claim_due_grant_messages",{ p_limit:20,p_include_friend_coupon:true });
   if (claim.error) return new Response(JSON.stringify({ ok:false,error:"CLAIM_FAILED" }),{ status:500,headers:{ "Content-Type":"application/json" } });
   const rows:any[] = Array.isArray(claim.data) ? claim.data : [];
   if (!rows.length) return new Response(JSON.stringify({ ok:true,claimed:0,sent:0,failed:0 }),{ status:200,headers:{ "Content-Type":"application/json","Cache-Control":"no-store" } });
@@ -205,8 +234,11 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
       return;
     }
 
-    const module = isFixedTicketNotification(row) ? "events" : businessContext()?.features?.membership === false ? "points" : "membership";
-    if (businessContext()?.module_line?.[module]?.notifications?.member?.mode === 'disabled') {
+    const friendCoupon = isFriendCouponNotification(row);
+    const context = businessContext();
+    const module = friendCoupon ? "membership" : isFixedTicketNotification(row) ? "events" : context?.features?.membership === false ? "points" : "membership";
+    if ((friendCoupon && (context?.features?.membership !== true || context?.features?.events !== true)) ||
+        context?.module_line?.[module]?.notifications?.member?.mode === 'disabled') {
       const suppressed=await supabase.from('scheduled_grant_messages').update({status:'cancelled',last_error:'NOTIFICATIONS_DISABLED',updated_at:new Date().toISOString()})
         .eq('id',row.id).eq('status','sending');
       if(suppressed.error){failed++;return;}
@@ -241,7 +273,7 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
       await supabase.from("scheduled_grant_messages").update({
         status:"sent",sent_at:new Date().toISOString(),line_request_id:result.lineRequestId,last_error:"",updated_at:new Date().toISOString(),
       }).eq("id",row.id).eq("status","sending");
-      await writeAudit(supabase,row,"success",{ lineRequestId:result.lineRequestId,attemptCount:Number(row.attempt_count || 0),dynamicSectionsRefreshed:true });
+      await writeAudit(supabase,row,"success",{ lineRequestId:result.lineRequestId,attemptCount:Number(row.attempt_count || 0),dynamicSectionsRefreshed:!friendCoupon });
       sent += 1;
     } else {
       const attempts = Number(row.attempt_count || 0);
