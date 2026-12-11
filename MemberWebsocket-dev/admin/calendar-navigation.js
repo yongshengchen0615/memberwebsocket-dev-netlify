@@ -397,7 +397,7 @@
         bookingDate:row.startAt.slice(0,10),startTime:row.startAt.slice(11),
         name:clean(row.name) || '會員',phone:clean(row.phone) || '未填',partySize:count,participants,
       });
-    }).join('\n\n');
+    }).join('\n\n──────────\n\n');
   }
 
   function resetDayCopy(ui) {

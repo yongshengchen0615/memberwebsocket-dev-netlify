@@ -419,7 +419,10 @@ test('AC-DAY-COPY-001: original booking calendar copies the complete authorized 
  await expect(copy).toBeEnabled();
  await copy.click();
  const text=await page.evaluate(()=>window.fixtureCopiedDay);
- const records=text.split(/\n\n(?=日期：)/);
+ const separator='\n\n──────────\n\n';
+ const records=text.split(separator);
+ expect(text.match(/^──────────$/gm) ?? []).toHaveLength(5);
+ expect(records.every(record=>record.startsWith('日期：') && !record.endsWith('\n'))).toBe(true);
  expect(records).toHaveLength(6);
  expect(records[0]).toBe([
    '日期：2026-12-06','時間：23:30','預約人：測試先生','電話：0900000000','預約人數：1 位','',
@@ -468,6 +471,7 @@ test('AC-DAY-COPY-002: switching day, wrong responses, revoked grant and manual 
  await expect(manual).toBeVisible();
  await expect(manual).toHaveValue(/僅限已選日/);
  await expect(manual).not.toHaveValue(/不該保留的前日/);
+ await expect(manual).not.toHaveValue(/──────────/);
  await page.evaluate(()=>window.BusinessWorkspace.apply({features:{calendar:true,booking:false},business:{slug:'fixture',name:'QA'}}));
  await expect(manual).toBeHidden();
  await expect(page.locator('.calendar-day-copy-manual')).toHaveValue('');
