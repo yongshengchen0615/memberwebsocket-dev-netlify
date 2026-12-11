@@ -221,6 +221,28 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.equal(slots.bookingDate,expand.bookingDate);
   assert.ok(slots.slots.some(x=>x.startTime==='14:00'&&x.available));
   assert.equal((await call('options',{bookingId:bid})).updatedAt,expand.updatedAt,'preview does not update or reserve');
+  // A named roster registration using another technician is no longer an
+  // all-shop hold; the historical unassigned kind is still an all-shop hold.
+  await h.db.exec('begin');
+  try{
+   await sql('alter table SHOP.booking_settings add column if not exists technician_hours_enabled bool not null default false');
+   const named=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+3,'15:00',$3,'')).id id",
+     ['BOOK-OTHER-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+   await sql("update SHOP.bookings set request_id=$2,member_id=null,status='confirmed',roster_civil_date=true where id=$1",
+    [named,'PHONE-'+crypto.randomUUID()]);
+   await sql("update SHOP.booking_settings set technician_hours_enabled=true where id=1");
+   const phoneFence=fs.readdirSync(path.join(__dirname,'../../supabase/migrations'))
+    .find(name=>name.endsWith('_frontdesk_roster_phone_holds.sql'));
+   if(phoneFence){
+    await h.db.exec(source('20261205163170_onsite_booking_roster_capacity.sql'));
+    await h.db.exec(source('20261211221933_distinguish_roster_phone_booking_capacity.sql').split('create function platform_private.install_admin_roster_phone_hold')[0]);
+    await h.db.exec(source(phoneFence));
+   }
+   assert.ok((await call('slots',request)).slots.some(x=>x.startTime==='15:00'&&x.available),
+    'editing different staff must not treat a named roster phone registration as shop-wide');
+   await sql('update SHOP.bookings set roster_civil_date=false where id=$1',[named]);
+   assert.equal((await call('slots',request)).slots.some(x=>x.startTime==='15:00'),false,'older phone hold remains protected');
+  }finally{await h.db.exec('rollback');}
   await assert.rejects(call('save',{...request,requestId:crypto.randomUUID(),bookingDate:'2099-01-01',startTime:'14:00'}),/PLATFORM_INVALID_INPUT/);
   const conflict=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+3,'14:00',$3,'')).id id",
     ['BOOK-OTHER-'+crypto.randomUUID(),memberId,[{technicianId:c,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;

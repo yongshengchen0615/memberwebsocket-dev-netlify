@@ -448,6 +448,119 @@ test('BOOKING_PHONE_SELECTION_MOVE — narrow screen moves a selected service ou
   expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
 });
 
+test('AC-ADMIN-REGISTER-001 — admin can register a reservation without the customer surname',async({page:p},info)=>{
+  const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  await form.locator('[data-phone-date]').fill(date);
+  await form.locator('button[aria-label="增加 QA service"]').click();
+  const slot=form.locator('.booking-phone-slot').filter({hasText:'10:00'});
+  await expect(slot).toBeEnabled();
+  await slot.click();
+  await expect(form.locator('[data-phone-surname]')).toHaveValue('');
+  await form.getByRole('button',{name:'確認登記'}).click();
+  await expect(p.locator('#bookingAdminCrudModal')).toBeHidden();
+  const writes=calls(info.fixture,'admin.booking.phone.create');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.contactSurname).toBe('');
+  expect(info.fixture.bookings.filter(row=>row.bookingSource==='phone')).toHaveLength(1);
+});
+
+test('AC-ADMIN-REGISTER-002 — an admin confirms a duplicate service type without replacing the original',async({page:p},info)=>{
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+  await form.locator('[data-phone-date]').fill(date);
+  const addSecond=form.locator('button[aria-label="增加 QA second service"]');
+  const selected=form.locator('.booking-phone-selected-item strong');
+  await form.locator('button[aria-label="增加 QA service"]').click();
+  await expect(form.locator('.booking-phone-slot').filter({hasText:'10:00'})).toBeEnabled();
+  const previews=calls(info.fixture,'admin.booking.phone.slots').length;
+  await addSecond.click();
+  await expect(form.locator('[data-phone-service-message]')).toContainText('相同類型');
+  const cancel=form.getByRole('button',{name:'取消加入',exact:true});
+  await expect(cancel).toBeVisible();
+  await expect(selected).toHaveText(['QA service']);
+  expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(previews);
+  await cancel.click();
+  await expect(selected).toHaveText(['QA service']);
+  expect(calls(info.fixture,'admin.booking.phone.slots')).toHaveLength(previews);
+  await addSecond.click();
+  await form.getByRole('button',{name:'仍要加入',exact:true}).click();
+  await expect(selected).toHaveText(['QA service','QA second service']);
+  await expect.poll(()=>calls(info.fixture,'admin.booking.phone.slots').at(-1)?.payload?.items).toEqual([
+    {serviceId:'service-1',quantity:1},{serviceId:'service-2',quantity:1},
+  ]);
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
+test('AC-ADMIN-REGISTER-003 — first person defaults to primary while another can still choose onsite',async({page:p},info)=>{
+  Object.assign(info.fixture.settings,{
+    technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
+    maxPartySize:2,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true,
+  });
+  const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  await form.locator('[data-phone-date]').fill(date);
+  await form.getByRole('button',{name:'新增預約人',exact:true}).click();
+  const people=form.locator('[data-phone-participant]');
+  await expect(people).toHaveCount(2);
+  const first=people.nth(0).locator('[data-phone-technician]');
+  const second=people.nth(1).locator('[data-phone-technician]');
+  await expect(first).toHaveValue('tech-1');
+  await expect(second.locator('option').filter({hasText:/^現場安排$/})).toHaveCount(1);
+  await second.selectOption({label:'現場安排'});
+  await expect(first).toHaveValue('tech-1');
+  expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+});
+
+test('AC-ADMIN-REGISTER-005 — per-person choices are written together and survive the admin refresh',async({page:p},info)=>{
+  Object.assign(info.fixture.settings,{
+    technicianHoursEnabled:true,requirePrimaryTechnician:true,primaryTechnicianId:'tech-1',
+    maxPartySize:2,allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true,
+  });
+  info.fixture.technicians[0].gender='male';
+  info.fixture.technicians[1].gender='female';
+  info.fixture.services[1].femaleRequiresFemaleTechnician=true;
+  info.fixture.services[1].durationMinutes=45;
+  const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
+  await p.setViewportSize({width:375,height:780});
+  await booking(p,'bookingAdminQueueSubtab');
+  await click(p,'bookingAdminPhoneCreateButton');
+  const form=p.locator('[data-phone-booking-form]');
+  await form.locator('[data-phone-date]').fill(date);
+  await form.getByRole('button',{name:'增加 QA service',exact:true}).click();
+  await form.getByRole('button',{name:'新增預約人',exact:true}).click();
+  const second=form.locator('[data-phone-participant]').nth(1);
+  await second.getByRole('combobox',{name:'第 2 位預約人的性別'}).selectOption('female');
+  await second.locator('[data-phone-technician]').selectOption({label:'現場安排'});
+  await form.getByRole('button',{name:'增加 QA second service',exact:true}).click();
+  await expect(second.locator('[data-phone-technician] option:checked')).toHaveText('現場安排女技師');
+  await expect(second.locator('[data-phone-technician] option').filter({hasText:/QA primary/})).toHaveCount(0);
+  await expect(form.locator('[data-phone-duration]')).toContainText('55 分鐘');
+  await form.getByRole('button',{name:/09:00–09:55.*可選擇/}).click();
+  await form.getByRole('button',{name:'確認登記',exact:true}).click();
+  await expect(form).toBeHidden();
+  const submissions=calls(info.fixture,'admin.booking.phone.create');
+  expect(submissions).toHaveLength(1);
+  expect(submissions[0].payload.participants).toEqual([
+   {gender:'male',technicianId:'tech-1',items:[{serviceId:'service-1',quantity:1}]},
+   {gender:'female',technicianId:null,items:[{serviceId:'service-2',quantity:1}]},
+  ]);
+  const created=info.fixture.bookings.find(b=>b.requestId===submissions[0].payload.requestId);
+  await p.locator('[data-booking-filter="confirmed"]').click();
+  await expect(p.locator('[data-booking-id="'+created.bookingId+'"]')).toBeVisible();
+  const card=p.locator('[data-booking-id="'+created.bookingId+'"]');
+  await card.locator('summary.booking-general-compact-summary').click();
+  await expect(card).toContainText('QA primary');
+  await expect(card).toContainText('管理端登記 · 已指定技師');
+  expect(info.fixture.groups[created.bookingId].participants[1].technicianId).toBeNull();
+});
+
 test('BOOKING_PHONE_CONFLICT — occupied slot is grey and disabled; cancel then rebook',async({page:p},info)=>{
   const date=new Date(Date.parse(today()+'T00:00Z')+86400000).toISOString().slice(0,10);
   info.fixture.bookings.push({

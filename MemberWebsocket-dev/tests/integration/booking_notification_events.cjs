@@ -285,6 +285,38 @@ test('AC-ITEM-GENDER: rollout backfills each item once and isolates explicit ove
   assert.match(definition,/v_service\.female_requires_female_technician/);
   assert.match(await phoneDefinition(fresh.runtime_schema),/PHONE_BOOKING_DUPLICATE_SERVICE_TYPE/,
     'a newly provisioned tenant receives the same phone policy');
+  // AC-ADMIN-REGISTER-001/002: only standalone admin registration now
+  // accepts empty surnames and multiple distinct services of the same type.
+  await h.db.exec(read('20261211221719_admin_phone_optional_surname_and_service_types.sql'));
+  const create=(schema, request, time, person, items, actor=owner)=>h.db.query(
+    `select (${schema}.admin_create_phone_booking_request($1,$2,current_date+5,$3,$4,'ms','0912345678',$5,'')).id`,
+    [request,actor,time,person,JSON.stringify(items)]);
+  const emptyId='PHONE-'+crypto.randomUUID(), twiceId='PHONE-'+crypto.randomUUID();
+  const cases=await Promise.allSettled([
+    create(h.s,emptyId,'13:00','',[{serviceId:h.svc,quantity:1}]),
+    create(h.s,twiceId,'15:00','陳',twoTypeMatches),
+  ]);
+  // Both cases must reach (and succeed in) the real tenant writer.
+  assert.deepEqual(cases.map(x=>x.status==='fulfilled'?'committed':x.reason?.message),['committed','committed']);
+  const blank=cases[0].value.rows[0].id, repeated=cases[1].value.rows[0].id;
+  assert.equal((await h.state(blank)).contact_surname,'');
+  assert.equal((await h.state(blank)).member_id,null);
+  assert.equal((await create(h.s,emptyId,'13:00','',[{serviceId:h.svc,quantity:1}])).rows[0].id,blank);
+  const items=await h.q('select service_id from S.booking_items where booking_id=$1',[repeated]);
+  assert.deepEqual(items.map(item=>item.service_id).filter(id=>id===h.svc||id===other).sort(),[h.svc,other].sort());
+  await assert.rejects(create(h.s,'PHONE-'+crypto.randomUUID(),'18:00','',twoTypeMatches,memberLine),/ADMIN_REQUIRED/);
+  await assert.rejects(create(h.s,'PHONE-'+crypto.randomUUID(),'18:00','',[{serviceId:h.svc,quantity:2}]),/PHONE_BOOKING_SINGLE_SERVICE_QUANTITY/);
+  assert.equal((await h.q('select count(*)::int n from S.notice_outbox where booking_id=$1 or booking_id=$2',[blank,repeated]))[0].n,0);
+  const newest=await h.approve('U'+'7'.repeat(32),'new-admin-register-policy');
+  const nextDefinition=await phoneDefinition(newest.runtime_schema);
+  assert.match(nextDefinition,/char_length\(v_surname\) > 40/);
+  assert.doesNotMatch(nextDefinition,/PHONE_BOOKING_DUPLICATE_SERVICE_TYPE/);
+  assert.match(nextDefinition,/PHONE_BOOKING_SINGLE_SERVICE_QUANTITY/);
+  const updated=await phoneDefinition(h.s);
+  await h.db.query('select platform_private.install_admin_phone_booking_service_type_parity($1)',[h.s]);
+  await h.db.query('select platform_private.install_admin_phone_registration_contact_items($1)',[h.s]);
+  assert.equal(await phoneDefinition(h.s),updated,'provisioning retries must preserve relaxed rules and single quantity guard');
+
  }finally{await h.db.close();}
 });
 

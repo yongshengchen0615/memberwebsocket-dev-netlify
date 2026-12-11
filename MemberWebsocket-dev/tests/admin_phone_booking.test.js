@@ -107,3 +107,35 @@ test('AC-007: counter registration does not request or require a customer phone'
   assert.match(optionalPhoneSql, /ADMIN_BOOKING_PHONE_CONTRACT_CHANGED/);
   assert.doesNotMatch(optionalPhoneSql, /drop column|truncate table|delete from public\.bookings/i);
 });
+
+test('AC-ADMIN-REGISTER-004: roster phone actions use scoped write and authoritative booking previews', () => {
+  const phoneWrite=api.slice(api.indexOf('async function adminCreatePhoneBooking('),api.indexOf('async function adminBookings('));
+  const phoneRead=api.slice(api.indexOf('async function adminPhoneSlots('),api.indexOf('async function audit('));
+  assert.match(phoneRead,/bookingSettings\(supabase\)/);
+  assert.match(phoneRead,/adminPhoneRosterSlots\(supabase, body, settings\)/);
+  assert.match(phoneWrite,/body\.participants !== undefined/);
+  assert.match(phoneWrite,/supabase\.rpc\("admin_create_roster_phone_booking"/);
+  assert.match(phoneWrite,/p_participants:\s*participants/);
+  assert.match(phoneWrite,/supabase\.rpc\("admin_create_phone_booking_request"/);
+  assert.doesNotMatch(phoneWrite,/body\.(?:tenantId|technicianHoursEnabled|memberId|sendLine)/);
+});
+
+test('AC-ADMIN-REGISTER-004: roster input preserves people without accepting a fake member or implicit onsite selection', async () => {
+  const {normalizeAdminPhoneRosterPeople}=await import('../supabase/functions/_shared/admin-phone-roster.mjs');
+  const tech='d9ae7432-2029-4fc5-b790-045ebff97613';
+  const svc='78b960ed-9719-46cb-a872-fce7048e8700';
+  const item={serviceId:svc,quantity:1};
+  const first={gender:'male',technicianId:tech,items:[item],durationMinutes:999,memberId:tech};
+  const second={gender:'female',technicianId:null,items:[item]};
+  const read=(participants,primary=tech,max=2)=>normalizeAdminPhoneRosterPeople(participants,{primary,required:true,max,salutation:'mr'});
+  assert.deepEqual(read([first,second]),{participants:[
+   {gender:'male',technicianId:tech,items:[item]},second
+  ]});
+  assert.equal(read([{gender:'male',items:[item]}]).code,'BOOKING_TECHNICIAN_REQUIRED');
+  assert.equal(read([{...first,gender:'female'}]).code,'BOOKING_PROFILE_GENDER_MISMATCH');
+  assert.equal(read([first,first]).code,'DUPLICATE_PARTICIPANT_TECHNICIAN');
+  assert.equal(read([{...first,technicianId:null}]).code,'BOOKING_PRIMARY_TECHNICIAN_REQUIRED');
+  assert.equal(read([{...first,items:[item,item]}]).code,'DUPLICATE_BOOKING_SERVICE');
+  assert.equal(read([{...first,items:[{...item,quantity:2}]}]).code,'PHONE_BOOKING_SINGLE_SERVICE_QUANTITY');
+  assert.equal(read([first,second,second]).code,'INVALID_PARTY_SIZE');
+});

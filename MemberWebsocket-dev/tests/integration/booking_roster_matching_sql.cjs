@@ -135,6 +135,66 @@ test('candidate SQL selects actual evening staff without trusting the old shop w
   await db.exec(`update ${s}.booking_settings set require_primary_technician=true`);
   assert.equal(await plan([p('male'),p('female')]),null,'onsite cannot bypass required primary');
   assert.deepEqual(await plan([p('male',a),p('female')]),[a,null]);
+  // AC-ADMIN-REGISTER-004: a new roster-mode phone booking only blocks
+  // the named practitioner's actual assignment; old PHONE holds block all.
+  await db.exec(`alter table ${s}.bookings add column roster_civil_date boolean not null default false;
+    update ${s}.booking_settings set require_primary_technician=false;
+    delete from platform_private.technician_vacations;
+    insert into ${s}.bookings values
+      ('${booked}','${a}',1,'confirmed','2026-12-05T19:00','2026-12-05T20:00','PHONE-new-named',true);
+    insert into ${s}.booking_participant_reservations values ('${booked}','${a}',true,'2026-12-05T19:00','2026-12-05T20:00');`);
+  await db.exec(migration('20261211221933_distinguish_roster_phone_booking_capacity.sql').split('create function platform_private.install_admin_roster_phone_hold')[0]);
+  assert.deepEqual(await locked([p('female',b)]),[b],'a phone roster assignment must not close the whole shop');
+  await assert.rejects(locked([p('male',a)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await db.exec(`update ${s}.bookings set roster_civil_date=false,technician_id=null,request_id='PHONE-legacy';`);
+  await assert.rejects(locked([p('female',b)]),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+ } finally {await db.close();}
+});
+
+test('admin roster phone clock keeps old shopwide holds but does not double-block a named reservation',async()=>{
+ const db=new PGlite(),tenant='10000000-0000-4000-8000-000000000010',schema='business_'+tenant.replaceAll('-','');
+ try {
+  await db.exec(`
+   create role anon; create role authenticated; create role service_role;
+   create schema platform_private; create schema ${schema};
+   create table platform_private.tenants(id uuid,runtime_schema text);
+   insert into platform_private.tenants values('${tenant}','${schema}');
+   create table ${schema}.booking_settings(id integer,work_start_time time,work_end_time time,technician_hours_enabled boolean);
+   insert into ${schema}.booking_settings values(1,'19:00','02:00',true);
+   create table ${schema}.bookings(id uuid primary key default gen_random_uuid(), status text,
+    request_id text, booking_date date,start_time time,total_duration_minutes int,
+    roster_civil_date boolean not null default false,start_at timestamp,end_at timestamp);
+   create function ${schema}.booking_slot_start_at(d date,t time,opens time,closes time) returns timestamp
+    language sql immutable as 'select d+t+case when closes<opens and t<closes then interval ''1 day'' else interval ''0 day'' end';
+  `);
+  const historic=migration('20261029194400_admin_phone_overlapping_booking.sql').match(
+   /create or replace function public\.booking_guard_phone_time_conflict[\s\S]+?\$guard\$;/)[0];
+  await db.exec(historic.replaceAll('public.',schema+'.'));
+  await db.exec(`create trigger bookings_phone_no_overlap before insert on ${schema}.bookings
+   for each row execute function ${schema}.booking_guard_phone_time_conflict();`);
+  await db.exec(migration('20261204204500_booking_roster_phone_clock.sql'));
+  await db.query('select platform_private.install_booking_roster_phone_clock($1,$2)',[tenant,schema]);
+  const save=(request,clock,roster)=>db.query(`insert into ${schema}.bookings
+    (request_id,status,booking_date,start_time,total_duration_minutes,roster_civil_date,start_at,end_at)
+    values($1,'confirmed','2098-12-06',$2,60,$3,date '2098-12-06'+$2::time,date '2098-12-06'+$2::time+interval '1 hour')
+    returning id`,[request,clock,roster]);
+  await save('PHONE-legacy','19:00',false);
+  await assert.rejects(save('PHONE-older-conflict','19:30',true),/PHONE_BOOKING_CONFLICT/);
+  const upgrade=migration('20261211221933_distinguish_roster_phone_booking_capacity.sql');
+  await db.exec(upgrade.slice(upgrade.indexOf('create function platform_private.install_admin_roster_phone_hold'),upgrade.indexOf('do $existing$')));
+  await db.query('select platform_private.install_admin_roster_phone_hold($1,$2)',[tenant,schema]);
+  const installed=async()=> (await db.query('select pg_get_functiondef($1::regprocedure) body',[
+    schema+'.booking_guard_phone_time_conflict()'])).rows[0].body;
+  const def=await installed();
+  await db.query('select platform_private.install_admin_roster_phone_hold($1,$2)',[tenant,schema]);
+  assert.equal(await installed(),def);
+  await assert.rejects(save('PHONE-new-conflict','19:30',true),/BOOKING_SLOT_TAKEN/);
+  await save('PHONE-roster','21:00',true);
+  await save('BOOK-other-staff','21:00',true);
+  await assert.rejects(save('PHONE-old-conflict','21:30',false),/PHONE_BOOKING_CONFLICT/);
+  await db.exec(`update ${schema}.booking_settings set technician_hours_enabled=false`);
+  await assert.rejects(save('BOOK-legacy-conflict','21:30',false),/BOOKING_SLOT_TAKEN/);
+  assert.equal((await db.query(`select count(*)::int n from ${schema}.bookings`)).rows[0].n,3);
  } finally {await db.close();}
 });
 
@@ -1123,4 +1183,71 @@ test('member reminder contracts roll back new assignments after suspension but p
   const events=await db.query(`select event_type,count(*)::int n from ${s}.events group by event_type order by event_type`);
   assert.deepEqual(events.rows,[{event_type:'booking.technician.availability.changed',n:2},{event_type:'fixture.booking',n:4}]);
  }finally{await db.close();}
+});
+
+test('AC-ADMIN-REGISTER-004/005: roster phone registration atomically stores named and onsite positions, with scoped replay and no notification',async()=>{
+ const makeFixture=require('./fixtures/admin-roster-registration.cjs');
+ const h=await makeFixture();
+ try {
+  const {db,q,t,s,owner,tech,svc,one,b,day,part,people,nonce,base,create}=h;
+  const assignments=migration('20261205161900_technician_booking_completion.sql');
+  await db.exec(assignments.slice(assignments.indexOf('create function platform_private.technician_booking_assignments'),
+    assignments.indexOf('-- Mirror assertBusinessRpc')));
+  await db.exec(migration('20261205162500_frontdesk_conflict_identity.sql').split('-- All desk list')[0]);
+  await db.exec(migration('20261205164551_technician_booking_day_copy_projection.sql'));
+  const saved=await create();
+  assert.equal(saved.status,'confirmed');
+  assert.equal((await h.state(saved.id)).member_id,null);
+  assert.equal((await h.state(saved.id)).roster_civil_date,true);
+  assert.equal((await h.state(saved.id)).contact_surname,'');
+  assert.deepEqual(await q('select position,gender,technician_id from S.booking_participants where booking_id=$1 order by position',[saved.id]),[
+   {position:1,gender:'male',technician_id:tech},{position:2,gender:'female',technician_id:null}]);
+  assert.deepEqual(await q('select technician_id from S.booking_participant_reservations where booking_id=$1 and is_active',[saved.id]),[{technician_id:tech}]);
+  assert.equal((await one('select quantity from S.booking_items where booking_id=$1 and service_id=$2',[saved.id,svc])).quantity,2);
+  assert.equal((await one('select count(*)::int n from S.notice_outbox where booking_id=$1',[saved.id])).n,0);
+  const techDay=id=>one('select platform_private.technician_booking_day($1,$2,null,$3) v',[s,id,day]).then(x=>x.v);
+  const assignedDay=await techDay(tech);
+  assert.equal(assignedDay.bookings.length,1);
+  assert.deepEqual(assignedDay.bookings[0].assignments.map(person=>[person.position,person.items]),[[1,['QA service']]]);
+  assert.doesNotMatch(JSON.stringify(assignedDay),/contactPhone|"phone"/);
+  assert.deepEqual((await techDay(b)).bookings,[],'unassigned roster staff see none of this booking');
+  assert.equal((await create()).id,saved.id,'identical replay does not duplicate any record');
+  await assert.rejects(create(base,[part('male',tech)],owner),/REQUEST_ID_CONFLICT/);
+  await assert.rejects(create(nonce(),people,h.memberLine),/ADMIN_REQUIRED/);
+  await assert.rejects(create(nonce(),people,owner,'10000000-0000-4000-8000-000000000011'),/ADMIN_REQUIRED/);
+  await assert.rejects(create(nonce(),[part('male',null)]),/BOOKING_PRIMARY_TECHNICIAN_REQUIRED|BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await assert.rejects(create(nonce(),[part('male',tech)]),/BOOKING_SLOT_TAKEN|BOOKING_TECHNICIAN_UNAVAILABLE/);
+  const unclaimed=nonce();
+  await assert.rejects(q("select S.admin_create_phone_booking_request($1,$2,$3,'18:00','QA','mr','0912123456',$4,'')",
+    [nonce(),owner,day,[{serviceId:svc,quantity:1}]]),/BOOKING_ROSTER_REQUIRED/);
+  await q('update S.booking_settings set require_primary_technician=false where id=1');
+  await assert.rejects(create(nonce(),[{gender:'male',items:[{serviceId:svc,quantity:1}]}],owner,t.id,'20:00'),
+    /BOOKING_TECHNICIAN_REQUIRED/);
+  const other=await create(unclaimed,[part('male',b)]);
+  assert.notEqual(other.id,saved.id,'the named booking never blocks a different technician');
+  const blocked=nonce();
+  await q('insert into platform_private.technician_vacations values($1,$2,$3,$3,null)',[t.id,b,day]);
+  await assert.rejects(create(blocked,[part('male',b)],owner,t.id,'20:00'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  assert.equal((await one('select count(*)::int n from S.bookings where request_id=$1',[blocked])).n,0,'failed assignment leaves no booking');
+  const hasAccess=role=>one("select has_function_privilege($1,$2,'execute') ok",[
+   role,s+'.admin_create_roster_phone_booking(text,text,date,time,text,text,text,jsonb,text)']).then(r=>r.ok);
+  assert.equal(await hasAccess('anon'),false);
+  assert.equal(await hasAccess('authenticated'),false);
+  assert.equal(await hasAccess('service_role'),true);
+  const actualRetry=await db.transaction(async tx=>{
+   await tx.exec('set local role service_role');
+   return (await tx.query(`select ${s}.admin_create_roster_phone_booking($1,$2,$3,$4,$5,$6,$7,$8,$9) v`,
+    [base,owner,day,'18:00','','mr',null,people,'QA'])).rows[0].v;
+  });
+  assert.equal(actualRetry.id,saved.id,'same tenant profile exposed to existing PostgREST service role');
+  await q("insert into platform_private.technician_applications values($1,$2,'suspended',false)",[t.id,tech]);
+  await assert.rejects(create(nonce(),[part('male',tech)],owner,t.id,'20:00'),/BOOKING_TECHNICIAN_UNAVAILABLE/);
+  await q('delete from platform_private.technician_applications where tenant_id=$1',[t.id]);
+  await q("update S.bookings set status='cancelled',cancelled_by=$2 where id=$1",[saved.id,owner]);
+  const freed=await create(nonce(),[part('male',tech)]);
+  assert.notEqual(freed.id,saved.id,'cancellation releases the assigned position but does not replace other staff');
+  await q("update S.booking_settings set technician_hours_enabled=false");
+  assert.equal((await create()).status,'cancelled','an identical replay survives unrelated store configuration changes');
+  await assert.rejects(create(nonce()),/BOOKING_ROSTER_DISABLED/);
+ }finally{await h.db.close();}
 });

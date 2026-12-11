@@ -139,7 +139,7 @@
     "frontdesk-shared/index.html": "c9f5741f98ba515ffdb0c9e9f86191b88381b2ea3016e7cd8a6b1f528aba383b",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "e5353348c255de8569cb1ff7a71dcaff1d70a871cbf6fb73e899344dd0660908",
+    "admin/index.html": "8933b6895999764089cf9cca93b00f8ca189d4c3c2ef4ebcfbbc4cdd07315463",
     "admin/app.js": "0ee36dd5b2a9223cf6bc4d5edd2c1a7f5350a8cdbd3ec56072d1af0fc8991808",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -150,8 +150,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "096d2b445cac62185ed078d863080038626daa665e13ffa9424096562d1aeca4",
-    "admin/booking-panel-core.js": "6a2fedb2eeea6f88c573f07f7dd52031a76a1dbbc951dca41d4beb0471dd104b",
+    "admin/booking-panel.js": "9718fab1bdd0668576f060b4802d3031fdc8630ee361f169cbf1b12b6fd27df3",
+    "admin/booking-panel-core.js": "ee0ba152ff667d3b4df4e9feee7dabe45c529b6ee9f546b85e82069e1e794dc2",
     "admin/booking-resources.js": "90da67ed569c9af3cf30b6821acc4c579221ff3db3e0e708a4e9a409d36e2de4",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -184,7 +184,8 @@
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "29b8477fee219d84a2712d0557ba21571923c7a388581eebf1e91022160ab912",
-    "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee"
+    "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
+    "admin/booking-panel.css": "0b23cc236b453e0dcf7cf2c229c37d4edfe59720165f54e81b554bd916542461"
   },
   "features": [
     {
@@ -765,8 +766,12 @@
     {
       "id": "booking.phone-conflict",
       "module": "booking",
-      "name": "管理端登記預約：選中項目移至下方、移除後回原分類；無須客人電話，沿用會員等效服務時間、灰色不可選時段、取消後重訂與單人／多人預約佔用（BOOKING_PHONE_CONFLICT／BOOKING_PHONE_SERVICE_DURATION）",
+      "name": "管理端登記：技師班表、逐人現場安排、選填姓氏及同類確認，保留原時段與取消行為",
       "cases": [
+        "AC-ADMIN-REGISTER-001",
+        "AC-ADMIN-REGISTER-002",
+        "AC-ADMIN-REGISTER-003",
+        "AC-ADMIN-REGISTER-005",
         "BOOKING_PHONE_SELECTION_MOVE",
         "BOOKING_PHONE_CONFLICT",
         "BOOKING_PHONE_SERVICE_DURATION"
@@ -1015,5 +1020,6 @@
   "coAdminOperationGroupsReview": "2026-12-11：總管理端原「操作細項」授權流程按會員與集點、活動與票券、預約與櫃檯、技師等既有項目分組。AC-DETAILS-003 與 AC-OPERATOR-LISTED-008 核對單組預設開、窄版大字、鍵盤展開、收合保留選項、原儲存 payload、另一位管理員／其他商家不受影響。未新增、移除、改名權限鍵，未改核准、停權、撤權、獨立設定權限、Edge 或 SQL。完整同版 CI／TEST 待驗。",
   "operatorMembershipActionsReview": "2026-12-11：共同管理員的啟用或停用、移除、強制下線及編輯發放範本為四個獨立操作。merchant-workspace-v2 的 AC-OPERATOR-LISTED-008 用隔離 SQL 驗總管授權、CAS、舊客戶端與撤權保存；admin-membership-action-grants 驗會員名冊和既有 360 入口，不能因操作授權讀使用紀錄。舊完整會員管理、原生總管預存、會員與管理角色分離和原兩段移除確認保留。",
   "inlineManagerSettingsAndDirectOperationsReview": "2026-12-11：原申請商家管理員與共同管理員共用同一個人功能權限區，LINE／網頁抬頭並列但逐項保留既有版本化授權；整店開通維持獨立。操作細項可直接勾選，只推導對應已開通的功能，絕不因此授完整管理或會員使用紀錄；取消自訂會清除尚未保存的推導功能。merchant-workspace-v2 AC-SETTINGS-GRANT-003、AC-DETAILS-003 和原申請人真 SQL 旅程覆核 390px、兩角色、跨店、同商家其他人、舊刷新、恢復沿用與明確細項。原管理員瀏覽器旅程未刪。",
-  "merchantOwnerOperationGrantsReview": "2026-12-11：總管理端原申請商家管理員增加獨立的個人功能及分組操作權限。merchant-workspace-v2 以 390px 真介面與隔離 SQL 驗證不改整店功能、同人不同商家、群組勾選及恢復沿用；原共同管理員分類與獨立 LINE／網頁抬頭保留。merchant_owner_operation_grants 與技師整合驗中央櫃檯／技師／確認預約，加上 Deno 權限變更及舊請求拒發；根原生工作台仍用自己的 scope。"
+  "merchantOwnerOperationGrantsReview": "2026-12-11：總管理端原申請商家管理員增加獨立的個人功能及分組操作權限。merchant-workspace-v2 以 390px 真介面與隔離 SQL 驗證不改整店功能、同人不同商家、群組勾選及恢復沿用；原共同管理員分類與獨立 LINE／網頁抬頭保留。merchant_owner_operation_grants 與技師整合驗中央櫃檯／技師／確認預約，加上 Deno 權限變更及舊請求拒發；根原生工作台仍用自己的 scope。",
+  "adminPhoneRosterRegistrationReview": "2026-12-12：沿用原商家與管理員權限；技師班表生效時，登記依每位預約人的資格與班表，同類服務確認後可加入，姓氏選填。指定與現場安排按人儲存；原單人登記、灰色時段與取消仍驗證。"
 }
