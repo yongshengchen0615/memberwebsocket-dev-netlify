@@ -100,3 +100,36 @@ for(const surface of ['points','event','calendar'])test(`${surface}: a slow shar
   expect(h.sdkRequests).toHaveLength(0);
  }finally{h.presence.open();h.settings.open();h.sdk.open();}
 });
+
+test('admin: paint the login prompt while merchant context is still loading',async({page})=>{
+ const context=gate(),started=gate(),calls=[];
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.origin===base){
+   if(url.pathname==='/business-context.js'){started.open();await context.wait;}
+   if(['/config/config.json','/config.json'].includes(url.pathname))return route.fulfill({json:config});
+   const p=url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname;
+   const file=path.resolve(root,'.'+p);
+   if(!file.startsWith(root+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
+   return route.fulfill({contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(file)});
+  }
+  if(url.origin===api&&req.method()==='POST'){
+   calls.push(req.postDataJSON());
+   return route.fulfill({status:404,json:{ok:false,error:{code:'BUSINESS_NOT_FOUND',message:'找不到測試商家'}}});
+  }
+  return route.abort();
+ });
+ try{
+  await page.goto(base+'/admin/?business=synthetic-shop',{waitUntil:'commit'});
+  await started.wait;
+  await expect(page.getByRole('heading',{name:'正在登入管理端'})).toBeVisible({timeout:2200});
+  await expect(page.locator('#adminView')).toBeHidden();
+  await expect(page.locator('#productizedAdmin')).toBeHidden();
+  expect(calls).toEqual([]);
+  context.open();
+  await expect.poll(()=>calls.map(x=>[x.action,x.business])).toEqual([['platform.business.public','synthetic-shop']]);
+  await expect(page.locator('#errorView')).toBeVisible();
+  await expect(page.locator('#adminView')).toBeHidden();
+ }finally{context.open();}
+});

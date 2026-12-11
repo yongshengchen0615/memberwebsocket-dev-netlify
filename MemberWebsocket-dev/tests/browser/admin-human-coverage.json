@@ -124,6 +124,7 @@
   "newTechnicianServiceListReview": "2026-12-09：新增技師不再獨立捲動服務清單。手機與桌面模擬 32 項並操作底部項目，桌面既有技師編輯仍維持原捲動，保留既有選取、儲存及開關工作流程。",
   "bookingReminderLeadHoursReview": "2026-12-10：會員可選預約前 1–24 小時，既有前一天時間與原 LINE 發送規則保留；管理端只更新摘要與快取，不改 62 組管理工作流程、權限或通知對象。",
   "storeServiceNameReview": "2026-12-11: existing shared booking settings and roster-mode flows retained. settings-layout.spec.cjs AC-STORE-NAME-005 checks the new field at 320px, one versioned save, reload readback and unchanged duration. Deployment and real-service checks remain separate.",
+  "adminLoginShellReview": "2026-12-11：商家設定腳本慢載時先顯示原登入提示，登入資料與管理工作區仍不會顯示。client-startup-critical-path.spec.cjs 驗證慢載前不讀 API、釋放後只讀原商家，找不到商家時照原流程拒絕。先於既有工作區腳本載入，CSP、權限及工作流程不變。",
   "reviewedSources": {
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "6ddb60f7503dea3ee6092d7dc85a836d07647c7e8e7fcd5f7a5457d7a837a3d1",
@@ -133,7 +134,7 @@
     "frontdesk-shared/index.html": "e142a8b528299ea8a7a78ddac476c80c07a5b0ae98ee1234e82ba73473cde722",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "ea0b7946b056349d417b17584d7300df2860532cd07c667f9e07f92b693296eb",
+    "admin/index.html": "39d64125f5cfa8b15af078f7f93a02fd9933d487d62e303de12502676e7bc2d6",
     "admin/app.js": "22a2b7dbb9ce7d335d36694c0e68c96c762f10b39cdc46c766e97e89efd0749c",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
