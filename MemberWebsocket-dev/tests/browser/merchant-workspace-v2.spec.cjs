@@ -93,13 +93,15 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
  try{
   await h.qualify();const {tenant:a}=await h.review(await h.submit(h.owner,'settings-scope-a','設定店家 A'));
   const {tenant:b}=await h.review(await h.submit(h.owner,'settings-scope-b','設定店家 B'));
+  for(const name of ['20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql'])
+    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8'));
   const pending='U'+'5'.repeat(32);
   await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,version,feature_grants)
     values($1,$2,'一般管理員甲','operator_admin','active',3,'{"points":true}'),
       ($1,$3,'待審管理員乙','notification_admin','pending',1,'{}')`,[a.id,h.other,pending]);
   await h.platformCall({action:'platform.root.merchant-settings.save',tenantId:a.id,targetLineUserId:h.other,
     expectedVersion:0,accessVersion:3,memberLineSettings:true,clientPageTitle:false},'root').then(result=>expect(result.status).toBe(200));
-  const root=await wire(page,h,'root');
+  const browser=await wire(page,h,'root');
   await page.setViewportSize({width:390,height:844});
   await page.goto(base+'/platform/');
   await page.locator('#tenantList .tenant-card').filter({hasText:a.slug}).locator('[data-merchant-operator-open]').click();
@@ -108,23 +110,32 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   const pendingCard=modal.locator(`[data-operator-line-user-id="${pending}"]`);
   const owner=modal.locator(`[data-merchant-owner-line-user-id="${h.owner}"]`);
   const permissionGroup=card=>card.getByRole('group',{name:'此管理員獨立功能權限'});
-  const settings=card=>permissionGroup(card).locator('.merchant-operator-inline-settings');
-  const line=card=>permissionGroup(card).getByLabel('LINE 設定',{exact:true});
-  const title=card=>permissionGroup(card).getByLabel('網頁抬頭',{exact:true});
+  const operations=card=>permissionGroup(card).getByRole('group',{name:'此管理員的功能及操作',exact:true});
+  const line=card=>operations(card).getByLabel('LINE 設定',{exact:true});
+  const title=card=>operations(card).getByLabel('網頁抬頭',{exact:true});
+  const inlineOptions=async card=>{
+    await expect(operations(card).locator('.merchant-operator-features > label').filter({hasText:/^(LINE 設定|網頁抬頭)$/})).toHaveCount(2);
+    await expect(permissionGroup(card).getByLabel('LINE 設定',{exact:true})).toHaveCount(1);
+    await expect(permissionGroup(card).getByLabel('網頁抬頭',{exact:true})).toHaveCount(1);
+  };
   await operator.locator('summary').click();
   await expect(modal.getByRole('group',{name:'設定權限',exact:true})).toHaveCount(0);
+  await inlineOptions(operator);
   await expect(line(operator)).toBeChecked();await expect(title(operator)).not.toBeChecked();
-  await expect(settings(pendingCard)).toHaveCount(0);
   await expect(line(pendingCard)).toHaveCount(0);
   await expect(modal.getByText('獨立設定權限',{exact:true})).toHaveCount(0);
   await expect(modal.getByText('一般管理員甲',{exact:true})).toHaveCount(1);
   await expect.poll(()=>modal.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await expect(modal.getByRole('button',{name:'儲存 LINE 與網頁抬頭權限',exact:true})).toHaveCount(0);
   await title(operator).check();
-  await settings(operator).getByRole('button',{name:'儲存 LINE 與網頁抬頭權限'}).click();
-  await expect(settings(operator).getByRole('status')).toContainText('LINE 與網頁抬頭權限已儲存');
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.save')).toHaveLength(0);
+  await operator.getByRole('button',{name:'更新核准功能',exact:true}).click();
+  await expect(operator.getByRole('status')).toContainText('權限已儲存');
   await owner.locator('summary').click();
   await expect(permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'})).toBeVisible();
   await expect(permissionGroup(owner).getByRole('button',{name:'調整已核准功能',exact:true})).toHaveCount(0);
+  await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
+  await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
   await owner.getByRole('button',{name:'調整已核准功能',exact:true}).click({timeout:2500});
   const merchantGrant=page.getByRole('dialog',{name:'調整已核准功能',exact:true});
@@ -133,26 +144,43 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await expect(merchantGrant.getByText('功能細項與數量限制',{exact:true})).toBeVisible();
   await merchantGrant.getByRole('button',{name:'取消',exact:true}).click();
   await expect(owner).toBeVisible();
-  expect(root.calls.filter(call=>call.action==='platform.tenant.features.save')).toHaveLength(0);
-  await line(owner).uncheck();await settings(owner).getByRole('button',{name:'儲存 LINE 與網頁抬頭權限'}).click();
-  await expect(settings(owner).getByRole('status')).toContainText('LINE 與網頁抬頭權限已儲存');
-  const writes=root.calls.filter(call=>call.action==='platform.root.merchant-settings.save');
+  expect(browser.calls.filter(call=>call.action==='platform.tenant.features.save')).toHaveLength(0);
+  await line(owner).uncheck();
+  await owner.getByRole('button',{name:'儲存個人功能權限',exact:true}).click();
+  await expect(owner.getByRole('status')).toContainText('權限已儲存');
+  const writes=browser.calls.filter(call=>call.action==='platform.root.merchant-settings.save');
   expect(writes.map(({tenantId,targetLineUserId,memberLineSettings,clientPageTitle})=>
     [tenantId,targetLineUserId,memberLineSettings,clientPageTitle])).toEqual([[a.id,h.other,true,true],[a.id,h.owner,false,true]]);
-  expect(root.calls.filter(call=>call.action==='platform.root.merchant-operator.review')).toHaveLength(0);
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-operator.review')).toHaveLength(0);
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-owner-permissions.save')).toHaveLength(0);
   const access=async business=>(await h.platformCall({action:'platform.settings.access',business})).body.data.permissions;
   expect(await access(a.slug)).toEqual({memberLineSettings:false,clientPageTitle:true});
   expect(await access(b.slug)).toEqual({memberLineSettings:true,clientPageTitle:true});
+  // A single explicit click persists both changed permission categories, without switching tenants.
+  const operationsCount=browser.calls.length;
+  const detail=operator.getByRole('group',{name:'操作細項'});
+  await detail.getByRole('button',{name:/^會員與集點/}).click();
+  await detail.getByLabel('發放點數',{exact:true}).check();
+  await line(operator).uncheck();
+  await operator.getByRole('button',{name:'更新核准功能',exact:true}).click();
+  await expect(modal.locator('#merchantOperatorFeedback')).toContainText('功能授權已更新');
+  expect(browser.calls.slice(operationsCount).filter(call=>['platform.root.merchant-settings.save','platform.root.merchant-operator.review'].includes(call.action)))
+    .toEqual([
+      expect.objectContaining({action:'platform.root.merchant-settings.save',tenantId:a.id,targetLineUserId:h.other,accessVersion:3,memberLineSettings:false,clientPageTitle:true}),
+      expect.objectContaining({action:'platform.root.merchant-operator.review',tenantId:a.id,targetLineUserId:h.other,expectedVersion:3,features:{points:true},actionGrants:['points.grant']}),
+    ]);
   await modal.getByRole('combobox',{name:'篩選此商家的一般管理員審核狀態'}).selectOption('pending');
-  await expect(owner).toHaveCount(0);await expect(operator).toHaveCount(0);await expect(settings(pendingCard)).toHaveCount(0);
-  expect(root.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id]);
+  await expect(owner).toHaveCount(0);await expect(operator).toHaveCount(0);await expect(line(pendingCard)).toHaveCount(0);
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,a.id]);
   await modal.getByRole('button',{name:'關閉一般管理員審核視窗'}).click();
   await page.locator('#tenantList .tenant-card').filter({hasText:b.slug}).locator('[data-merchant-operator-open]').click();
   await owner.locator('summary').click();
+  await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
+  await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
   await expect(operator).toHaveCount(0);
-  expect(root.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,b.id]);
-  expect(root.errors).toEqual([]);
+  expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,a.id,b.id]);
+  expect(browser.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
 });
 test('V2_REAL_HANDLER_JOURNEY — explicit qualification, root decisions, independent A/B, uncertain retry and scoped LINE saves',async({page,context},info)=>{
@@ -418,16 +446,19 @@ test('AC-DETAILS-003 — root saves fine actions for only one administrator and 
   const person=modal.locator(`[data-operator-line-user-id="${h.other}"]`);
   await person.locator('summary').click();
   const fine=person.getByRole('group',{name:'操作細項'});
-  await expect(fine.getByLabel('自訂操作權限')).not.toBeChecked();
+  await expect(fine.getByLabel('自訂操作權限',{exact:true})).toHaveCount(0);
+  const cancelDetails=fine.getByRole('button',{name:'取消細項設定',exact:true});
+  await expect(cancelDetails).toBeHidden();
   await expect(person.locator('input[value=points]')).not.toBeChecked();
   const memberGroup=fine.getByRole('button',{name:/^會員與集點/});
   await expect(memberGroup).toBeVisible();
   await memberGroup.click();
   const grantPoints=fine.getByLabel('發放點數',{exact:true});
   await grantPoints.check();
-  await expect(fine.getByLabel('自訂操作權限')).toBeChecked();
+  await expect(cancelDetails).toBeVisible();
   await expect(person.locator('input[value=points]')).toBeChecked();
-  await fine.getByLabel('自訂操作權限').uncheck();
+  await cancelDetails.click();
+  await expect(cancelDetails).toBeHidden();
   await expect(person.locator('input[value=points]')).not.toBeChecked();
   await expect(grantPoints).not.toBeChecked();
   await grantPoints.check();
@@ -569,7 +600,8 @@ test('Root edits only the original owner personal modules and grouped operations
   await personal.locator('input[value=membership]').uncheck();
   await personal.getByRole('button',{name:/^會員與集點/}).click();
   await personal.getByLabel('會員卡：啟用或停用會員',{exact:true}).check();
-  await expect(personal.getByLabel('自訂操作權限')).toBeChecked();
+  await expect(personal.getByLabel('自訂操作權限',{exact:true})).toHaveCount(0);
+  await expect(personal.getByRole('button',{name:'取消細項設定',exact:true})).toBeVisible();
   await expect(personal.locator('input[value=membership]')).toBeChecked();
   await expect(personal.getByLabel('會員卡：查看使用紀錄',{exact:true})).not.toBeChecked();
   await personal.getByRole('button',{name:'儲存個人功能權限'}).click();
