@@ -239,6 +239,16 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .merchant-operator-settings-choices{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:8px;margin:0 0 8px}
 .merchant-operator-settings-choices label{padding:10px;min-width:0}
 .merchant-operator-settings button{min-height:44px}
+.merchant-operator-detail-groups{display:grid;gap:8px;min-width:0}
+.merchant-operator-detail-group{min-width:0;border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:10px}
+.merchant-operator-detail-toggle{display:flex;width:100%;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;background:var(--platform-surface-muted,#e9eee7);color:var(--platform-text,#20352d);text-align:start;font-size:.9rem;overflow-wrap:anywhere}
+.merchant-operator-detail-toggle span:first-child{flex:1 1 auto;min-width:0}
+.merchant-operator-detail-toggle::after{content:'+';font-weight:750}
+.merchant-operator-detail-toggle[aria-expanded="true"]::after{content:'−'}
+.merchant-operator-detail-count{font-size:.8rem;color:var(--platform-text-muted,#617166)}
+.merchant-operator-detail-group>.merchant-operator-settings-choices{padding:8px;margin:0}
+.merchant-operator-detail-group label{overflow-wrap:anywhere}
+.merchant-operator-detail-group input{flex-shrink:0}
 .merchant-operator-settings .merchant-operator-action-note:empty{display:none}
 .merchant-operator-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .merchant-operator-actions button{flex:1 1 135px;min-height:44px}

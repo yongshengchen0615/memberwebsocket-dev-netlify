@@ -2364,6 +2364,15 @@
       'frontdesk.manage':'管理櫃檯人員及設定',
       'testing.manage':'執行測試及管理測試資料'
     };
+    const detailGroupLabels={
+      'membership':'會員與集點','points':'會員與集點',
+      'events':'活動與票券','calendar':'活動與票券',
+      'booking':'預約與櫃檯','frontdesk':'預約與櫃檯',
+      'testing':'測試','integrations':'整合服務',
+    };
+    const detailGroupName=key=>['booking.technician-review','booking.roster'].includes(key)
+      ?'技師':detailGroupLabels[key.split('.')[0]]||'其他操作';
+    let detailPanelSequence=0;
     const statuses={pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'};
     // The per-merchant modal is never mounted on the ordinary admin workspace.
     // Only the root-authenticated tenant card can open a specific merchant.
@@ -2572,8 +2581,30 @@
         toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
         const detailHelp=document.createElement('p');detailHelp.className='hint';
         detailHelp.textContent='只能執行已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
-        const detailChoices=document.createElement('div');detailChoices.className='features merchant-operator-settings-choices';
-        const detailInputs=new Map();
+        const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
+        const detailInputs=new Map(),detailGroups=new Map();
+        const emptyDetails=document.createElement('p');emptyDetails.className='hint';
+        emptyDetails.textContent='目前勾選的功能沒有可自訂的操作細項。';
+        let groupsInitialized=false;
+        function detailGroup(name){
+          if(detailGroups.has(name))return detailGroups.get(name);
+          const group=document.createElement('div');group.className='merchant-operator-detail-group';
+          const heading=document.createElement('button');heading.type='button';
+          heading.className='merchant-operator-detail-toggle';
+          const label=document.createElement('span');label.textContent=name;
+          const count=document.createElement('span');count.className='merchant-operator-detail-count';
+          const panel=document.createElement('div');panel.className='features merchant-operator-settings-choices';
+          panel.id='merchant-operator-detail-panel-'+(++detailPanelSequence);
+          heading.append(label,count);heading.setAttribute('aria-controls',panel.id);
+          const expand=open=>{
+            heading.setAttribute('aria-expanded',String(open));
+            panel.hidden=!open;
+          };
+          heading.addEventListener('click',()=>expand(panel.hidden));expand(false);
+          group.append(heading,panel);detailChoices.append(group);
+          const entry={group,panel,count,expand,fields:[]};detailGroups.set(name,entry);
+          return entry;
+        }
         for(const [key,label] of Object.entries(actionLabels)){
           if(item.tenantFeatures?.[key.split('.')[0]]!==true
              ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
@@ -2582,18 +2613,35 @@
           input.checked=key==='membership.records'
             ? !item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key)
             : initialDetailMode&&item.actionGrants.includes(key);
-          row.append(input,document.createTextNode(label));detailChoices.append(row);
-          detailInputs.set(key,{input,row});
+          const group=detailGroup(detailGroupName(key));
+          row.append(input,document.createTextNode(label));group.panel.append(row);
+          const field={input,row};detailInputs.set(key,field);group.fields.push(field);
         }
+        detailChoices.append(emptyDetails);
         function syncDetailChoices(){
           const allowed=new Set([...features.querySelectorAll('input:checked')].map(input=>input.value));
           detailChoices.hidden=!detailToggle.checked;
           for(const [key,{input,row}] of detailInputs){
             row.hidden=!allowed.has(key.split('.')[0]);
+            // Collapsing a category affects only its panel, not approved
+            // inputs or the saved choices and ordering.
             input.disabled=row.hidden||!detailToggle.checked;
+          }
+          const visibleGroups=[];
+          for(const group of detailGroups.values()){
+            const visible=group.fields.filter(({row})=>!row.hidden);
+            group.group.hidden=visible.length===0;
+            group.count.textContent='已勾選 '+visible.filter(({input})=>input.checked).length+'／'+visible.length;
+            if(visible.length)visibleGroups.push(group);
+          }
+          emptyDetails.hidden=visibleGroups.length>0;
+          if(detailToggle.checked&&!groupsInitialized&&visibleGroups.length){
+            groupsInitialized=true;
+            if(visibleGroups.length===1)visibleGroups[0].expand(true);
           }
         }
         detailToggle.addEventListener('change',syncDetailChoices);
+        detailChoices.addEventListener('change',syncDetailChoices);
         features.addEventListener('change',syncDetailChoices);syncDetailChoices();
         detailFields.append(toggleLabel,detailHelp,detailChoices);
         detailFields.hidden=item.status==='removed';
