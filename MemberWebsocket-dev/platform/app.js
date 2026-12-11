@@ -2441,8 +2441,7 @@
       }
     }
     function createSettingsForm(item,tenantId,current){
-      const fields=document.createElement('fieldset');fields.className='merchant-operator-settings';
-      const legend=document.createElement('legend');legend.textContent='設定權限';fields.append(legend);
+      const fields=document.createElement('div');fields.className='merchant-operator-inline-settings';
       const choices=document.createElement('div');choices.className='features merchant-operator-settings-choices';
       const inputs={};
       for(const key of ['memberLineSettings','clientPageTitle']){
@@ -2451,27 +2450,32 @@
         inputs[key]=input;wrap.append(input,document.createTextNode(permissionLabel(key)));choices.append(wrap);
       }
       const save=document.createElement('button');save.type='button';save.className='secondary';
-      save.textContent='儲存設定權限';
+      save.textContent='儲存 LINE 與網頁抬頭權限';
       const status=document.createElement('p');status.className='merchant-operator-action-note';status.setAttribute('role','status');
       fields.append(choices,save,status);
+      function setSaving(saving){
+        for(const input of Object.values(inputs))input.disabled=saving;
+        save.disabled=saving;
+        fields.setAttribute('aria-busy',String(saving));
+      }
       save.addEventListener('click',async()=>{
         if(!current()||busy||!fields.isConnected)return;
-        busy=true;fields.disabled=true;
-        status.textContent='正在儲存設定權限…';
+        busy=true;setSaving(true);
+        status.textContent='正在儲存 LINE 與網頁抬頭權限…';
         try{
           const answer=await request('platform.root.merchant-settings.save',{tenantId,targetLineUserId:item.lineUserId,
             expectedVersion:item.grants.version,accessVersion:item.accessVersion,memberLineSettings:inputs.memberLineSettings.checked,
             clientPageTitle:inputs.clientPageTitle.checked});
           if(!current())return;
           item.grants=answer.grants;
-          status.textContent='設定權限已儲存。';
+          status.textContent='LINE 與網頁抬頭權限已儲存。';
         }catch(error){
           if(!current())return;
           if(error.status===409){
             await refresh(true);
             if(panel.open&&selectedTenantId===tenantId)feedback.textContent='權限版本有變，請核對最新權限。';
-          }else status.textContent=error.message||'無法儲存設定權限。';
-        }finally{busy=false;fields.disabled=false;}
+          }else status.textContent=error.message||'無法儲存 LINE 與網頁抬頭權限。';
+        }finally{busy=false;setSaving(false);}
       });
       return fields;
     }
@@ -2484,7 +2488,7 @@
       if(!tenantId||!panel.open||!state.idToken)return;
       const epoch=settingsEpoch,token=state.idToken;
       const current=()=>state.idToken===token&&panel.open&&selectedTenantId===tenantId&&settingsEpoch===epoch;
-      settingsFeedback.textContent='正在讀取設定權限…';
+      settingsFeedback.textContent='正在讀取 LINE 與網頁抬頭權限…';
       try{
         const result=await request('platform.root.merchant-settings.list',{tenantId});
         if(!current())return;
@@ -2494,16 +2498,18 @@
         }
         syncSettingsForms();
         settingsFeedback.textContent='';
-      }catch(error){if(current())settingsFeedback.textContent=error.message||'無法讀取設定權限。';}
+      }catch(error){if(current())settingsFeedback.textContent=error.message||'無法讀取 LINE 與網頁抬頭權限。';}
     }
     function buildGrantChoices(item){
       const features=document.createElement('div');features.className='features merchant-operator-features';
       features.dataset.operatorGrantOwner=item.lineUserId;
+      const featureInputs=new Map(),inferredFeatures=new Set();
       for(const [key,label] of Object.entries(featureLabels)){
         if(item.tenantFeatures?.[key]!==true)continue;
         const field=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.value=key;input.checked=item.featureGrants?.[key]===true;
         input.disabled=item.status==='removed';field.append(input,document.createTextNode(label));features.append(field);
+        featureInputs.set(key,input);
       }
       if(!features.children.length){
         const unavailable=document.createElement('p');unavailable.className='hint';
@@ -2517,11 +2523,11 @@
       const toggleLabel=document.createElement('label');
       toggleLabel.append(detailToggle,document.createTextNode('自訂操作權限'));
       const detailHelp=document.createElement('p');detailHelp.className='hint';
-      detailHelp.textContent='只能執行已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
+      detailHelp.textContent='可直接勾選操作，不必先選上方功能。勾選後會切換為自訂，只授予已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
       const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
       const detailInputs=new Map(),detailGroups=new Map();
       const emptyDetails=document.createElement('p');emptyDetails.className='hint';
-      emptyDetails.textContent='目前勾選的功能沒有可自訂的操作細項。';
+      emptyDetails.textContent='此商家目前沒有可設定的操作細項。';
       let groupsInitialized=false;
       function detailGroup(name){
         if(detailGroups.has(name))return detailGroups.get(name);
@@ -2543,48 +2549,75 @@
         return entry;
       }
       for(const [key,label] of Object.entries(actionLabels)){
-        if(item.tenantFeatures?.[key.split('.')[0]]!==true
+        const feature=key.split('.')[0];
+        if(!featureInputs.has(feature)
            ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
         const row=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.value=key;
         input.checked=key==='membership.records'
-          ? !item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key)
+          ? featureInputs.get(feature).checked&&(!item.actionGrants?.includes('membership.records-scoped')||item.actionGrants.includes(key))
           : initialDetailMode&&item.actionGrants.includes(key);
         const group=detailGroup(detailGroupName(key));
         row.append(input,document.createTextNode(label));group.panel.append(row);
-        const field={input,row};detailInputs.set(key,field);group.fields.push(field);
+        const field={input,feature};detailInputs.set(key,field);group.fields.push(field);
       }
       detailChoices.append(emptyDetails);
       function syncDetailChoices(){
-        const allowed=new Set([...features.querySelectorAll('input:checked')].map(input=>input.value));
-        detailChoices.hidden=!detailToggle.checked;
-        for(const [key,{input,row}] of detailInputs){
-          row.hidden=!allowed.has(key.split('.')[0]);
-          // Collapsing a category affects only its panel, not approved
-          // inputs or the saved choices and ordering.
-          input.disabled=row.hidden||!detailToggle.checked;
-        }
-        const visibleGroups=[];
+        const enabledGroups=[];
         for(const group of detailGroups.values()){
-          const visible=group.fields.filter(({row})=>!row.hidden);
-          group.group.hidden=visible.length===0;
-          group.count.textContent='已勾選 '+visible.filter(({input})=>input.checked).length+'／'+visible.length;
-          if(visible.length)visibleGroups.push(group);
+          const enabled=group.fields.filter(({feature})=>featureInputs.get(feature).checked);
+          group.count.textContent='已勾選 '+(detailToggle.checked?enabled.filter(({input})=>input.checked).length:0)+'／'+group.fields.length;
+          if(enabled.length)enabledGroups.push(group);
         }
-        emptyDetails.hidden=visibleGroups.length>0;
-        if(detailToggle.checked&&!groupsInitialized&&visibleGroups.length){
+        emptyDetails.hidden=detailGroups.size>0;
+        if(detailToggle.checked&&!groupsInitialized&&enabledGroups.length){
           groupsInitialized=true;
-          if(visibleGroups.length===1)visibleGroups[0].expand(true);
+          if(enabledGroups.length===1)enabledGroups[0].expand(true);
         }
       }
-      detailToggle.addEventListener('change',syncDetailChoices);
-      detailChoices.addEventListener('change',syncDetailChoices);
-      features.addEventListener('change',syncDetailChoices);syncDetailChoices();
+      function clearFeatureDetails(feature){
+        for(const field of detailInputs.values())if(field.feature===feature)field.input.checked=false;
+      }
+      detailToggle.addEventListener('change',()=>{
+        if(!detailToggle.checked){
+          // A feature inferred from a fine grant must not turn into a full
+          // module grant when the user backs out of that fine selection.
+          for(const feature of inferredFeatures){
+            featureInputs.get(feature).checked=false;
+            clearFeatureDetails(feature);
+          }
+          inferredFeatures.clear();
+        }
+        syncDetailChoices();
+      });
+      detailChoices.addEventListener('change',event=>{
+        const field=detailInputs.get(event.target.value);
+        if(field?.input!==event.target)return;
+        const {input,feature}=field,moduleInput=featureInputs.get(feature);
+        detailToggle.checked=true;
+        if(input.checked&&!moduleInput.checked){
+          moduleInput.checked=true;
+          inferredFeatures.add(feature);
+        }else if(!input.checked&&inferredFeatures.has(feature)
+          &&![...detailInputs.values()].some(other=>other.feature===feature&&other.input.checked)){
+          moduleInput.checked=false;
+          inferredFeatures.delete(feature);
+        }
+        syncDetailChoices();
+      });
+      features.addEventListener('change',event=>{
+        const feature=event.target.value;
+        if(featureInputs.get(feature)!==event.target)return;
+        inferredFeatures.delete(feature);
+        if(!event.target.checked)clearFeatureDetails(feature);
+        syncDetailChoices();
+      });
+      syncDetailChoices();
       detailFields.append(toggleLabel,detailHelp,detailChoices);
       detailFields.hidden=item.status==='removed';
       function read(){
-        const selected=Object.fromEntries([...features.querySelectorAll('input:checked')].map(input=>[input.value,true]));
-        const selectedActions=[...detailInputs].filter(([,field])=>field.input.checked&&!field.input.disabled).map(([key])=>key);
+        const selected=Object.fromEntries([...featureInputs].filter(([,input])=>input.checked).map(([key])=>[key,true]));
+        const selectedActions=[...detailInputs].filter(([,field])=>detailToggle.checked&&selected[field.feature]===true&&field.input.checked).map(([key])=>key);
         if(selected.membership===true)selectedActions.push('membership.records-scoped','membership.member-actions-scoped');
         return {selected,selectedActions};
       }
@@ -2711,7 +2744,8 @@
           if(tenant)openGrantDialog(tenant);
         });
         const permissions=createPermissionGroup();mountSettings(permissions,selectedOwnerId,0);
-        content.append(grant,createOwnerPermissionsControl(ownerTenantId,selectedOwnerId),permissions);
+        permissions.append(createOwnerPermissionsControl(ownerTenantId,selectedOwnerId));
+        content.append(grant,permissions);
         card.append(summary,content);section.append(card);
       }
       // The composite merchant + LINE user is authoritative; never review by display name.
@@ -2811,10 +2845,10 @@
           actions.append(removed);
         }
         actions.append(remove);
-        permissions.append(features,detailFields);
         if(item.status==='active'&&item.role==='operator_admin'){
           mountSettings(permissions,item.lineUserId,item.version);
         }
+        permissions.append(features,detailFields);
         content.append(requested,permissions,actions,note);
         card.append(summary,content);section.append(card);
       }
