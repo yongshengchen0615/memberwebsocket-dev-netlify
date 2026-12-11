@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="./profile-extension.css?v=member-profile-14day-20261201">
   <link rel="stylesheet" href="./membership-progress.css?v=member-tier-style-20260908">
   <link rel="stylesheet" href="./monthly-tier-benefits.css?v=20261129-current-tier-heading-1">
-  <link rel="stylesheet" href="./member-growth.css?v=member-growth-20261001-5-friends-qr-20261006-1&friends-dialog=20261210-1">
+  <link rel="stylesheet" href="./member-growth.css?v=member-growth-20261001-5-friends-qr-20261006-1&friends-dialog=20261211-1">
   <link rel="stylesheet" href="../user-tour.css?v=user-tour-20260928-10-p2-20261006-1">
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
   <meta id="member-realtime-sdk" data-src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0/dist/umd/supabase.js" data-integrity="sha384-lDkWTkrzxBtYvBtgQmPcLBhTbJdqB11igYtWVcCIVXO0Lv4+XuKKdd4razodiyzk">
@@ -30,8 +30,8 @@
   <script src="./membership-progress.js?v=member-tier-style-20260908" defer></script>
   <script src="./monthly-tier-benefits.js?v=20261129-current-tier-heading-1&tier-ticket-categories=20261210-1&friend-booking-bonus=20261210-1" defer></script>
   <script src="./app.js?v=twilio-join-20261104-integrated-1-qr-only-20261117-1&brand=20261122-1&loading=20261123-1&otp-cooldown=20261130-1&first-render=20261203-1&member-startup=20261203-1&join-return=20261208-3&amp;tw-phone-display=20261210-1" defer></script>
-  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1" defer></script>
-  <script src="./member-friends.js?v=20261210-2&amp;friend-auto-reward=20261210-1" defer></script>
+  <script src="./member-growth.js?v=member-actions-20261010-2-ongoing-20261013-1-site-title-20261107-1&loading=20261123-1&membercode=20261126-1&referral-only=20261205-1&received-history=20261205-1&activity-ticket-types=20261206-1&amp;friend-auto-reward=20261210-1&amp;friend-center-ux=20261211-1" defer></script>
+  <script src="./member-friends.js?v=20261210-2&amp;friend-auto-reward=20261210-1&amp;friend-center-ux=20261211-1" defer></script>
   <script src="../user-tour.js?v=participant-state-isolation-20261004-1-p2-20261006-1-tier-offers-tour-20261129-1" defer></script>
   <link rel="stylesheet" href="../responsive.css?v=20260914-line-form-1">
   <script src="../dialog-accessibility.js?v=20260913" defer></script>
@@ -446,22 +446,23 @@
   <div id="memberTourOverlay" class="member-tour-overlay hidden" aria-hidden="true"></div>
   <dialog id="memberFriendsModal" class="member-referral-dialog member-friends-dialog" aria-labelledby="memberFriendsTitle">
     <div class="member-referral-heading">
-      <h2 id="memberFriendsTitle">好友中心</h2>
+      <h2 id="memberFriendsTitle" tabindex="-1" autofocus>好友中心</h2>
       <form method="dialog"><button type="submit" class="member-referral-close" aria-label="關閉好友中心">×</button></form>
     </div>
-    <p id="friendAutoRewardHint" hidden>好友關係成立後，符合資格的邀請人會自動收到好友券，不必另外領取。</p>
     <form id="friendAddForm">
       <label for="friendLookupCode">好友的會員編號</label>
       <input id="friendLookupCode" name="memberCode" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-      <div class="member-friend-actions">
-        <button id="friendLookupSubmit" type="submit" class="member-referral-trigger">查找好友</button>
-        <button id="confirmFriendRequest" type="button" class="member-referral-trigger" hidden>送出邀請</button>
-      </div>
+      <button id="friendLookupSubmit" type="submit" class="member-referral-trigger">查找好友</button>
+      <p id="friendStatus" role="status"></p>
+      <button id="confirmFriendRequest" type="button" class="member-referral-trigger" hidden>送出邀請</button>
     </form>
-    <p id="friendStatus" role="status"></p>
-    <h3>好友與邀請</h3>
-    <p id="memberFriendListStatus" role="status"></p>
-    <ul id="memberFriendList"></ul>
+    <section class="member-friend-list-section" aria-labelledby="memberFriendListTitle">
+      <h3 id="memberFriendListTitle">好友與邀請</h3>
+      <p id="memberFriendListStatus" role="status"></p>
+      <button id="memberFriendListRetry" type="button" class="member-referral-trigger" hidden>重新載入好友</button>
+      <ul id="memberFriendList" role="list"></ul>
+    </section>
+    <p id="friendAutoRewardHint" hidden>好友關係成立後，符合資格的邀請人會自動收到好友券，不必另外領取。</p>
   </dialog>
   <div id="memberTourFocus" class="member-tour-focus hidden" aria-hidden="true"></div>
   <section id="memberTourDialog" class="member-tour-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="memberTourTitle" aria-describedby="memberTourDescription" tabindex="-1">
