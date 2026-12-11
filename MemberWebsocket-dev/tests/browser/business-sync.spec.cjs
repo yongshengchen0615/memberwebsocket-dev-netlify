@@ -14,7 +14,7 @@ test('BUSINESS_SYNC — actual browser runtime refreshes two authorized views, p
    await page.route('https://fixture.supabase.co/**',async route=>{
     const body=route.request().postDataJSON();calls.push(body);pageCalls.push(body);const state=authority[body.business];
     if(!state)return route.fulfill({status:403,json:{ok:false,error:{code:'BUSINESS_FORBIDDEN'}}});
-    return route.fulfill({json:{ok:true,data:body.action==='admin.sync.status'?{revision:state.revision}:{value:state.value}}});
+    return route.fulfill({json:{ok:true,data:body.action==='admin.sync.status'?{revision:state.revision,pendingTechnicianReviewCount:state.pendingTechnicianReviewCount??null}:{value:state.value}}});
    });
    await page.goto(base+'/');await page.addScriptTag({url:base+'/sync.js'});
    // install() keeps time flowing. Freeze each independent tab before starting
@@ -26,12 +26,22 @@ test('BUSINESS_SYNC — actual browser runtime refreshes two authorized views, p
     window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'synthetic-token'};
     window.cfg={business,realtimeEnabled:true,supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic',adminLiffId:'admin',memberLiffId:'member'};
     await window.MemberSystem.signIn(window.cfg,'admin');
+    window.pendingTechnicianReviewCount=undefined;
+    window.addEventListener('member-system:technician-review-count',event=>{
+     if(event.detail.business===business)window.pendingTechnicianReviewCount=event.detail.count;
+    });
     window.stopSync=window.MemberSystem.subscribeRealtime(window.cfg,'admin',async()=>{
      const data=await window.MemberSystem.request(window.cfg,'admin','synthetic-token','admin.bootstrap',{business});document.querySelector('#value').textContent=data.value;
     });
    },business);
    await page.bringToFront();await page.clock.runFor(1);await expect(page.locator('#value')).toHaveText(authority[business].value);
   }
+  const priorBootstraps=requestsByPage[2].filter(r=>r.action==='admin.bootstrap').length;
+  authority['shop-a'].pendingTechnicianReviewCount=5;
+  await pages[2].clock.runFor(30001);
+  await expect.poll(()=>pages[2].evaluate(()=>window.pendingTechnicianReviewCount)).toBe(5);
+  expect(requestsByPage[2].filter(r=>r.action==='admin.bootstrap')).toHaveLength(priorBootstraps);
+  expect(await pages[0].evaluate(()=>window.pendingTechnicianReviewCount)).toBeNull();
   authority['shop-a']={revision:'2',value:'A changed'};
   await pages[2].clock.runFor(30000);await expect(pages[2].locator('#value')).toHaveText('A changed');
   await pages[1].bringToFront();await pages[1].clock.runFor(1);await expect(pages[1].locator('#value')).toHaveText('A changed');

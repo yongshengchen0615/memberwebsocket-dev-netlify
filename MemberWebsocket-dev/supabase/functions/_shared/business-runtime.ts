@@ -1,5 +1,5 @@
 import { createClient as baseClient } from 'npm:@supabase/supabase-js@2.57.0';
-import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction } from './business-policy.mjs';
+import { assertBusinessAction,assertBusinessRpc,businessResponse,actionFeatures,prepareBusinessAction,adminCanReviewTechnicians } from './business-policy.mjs';
 import { frontdeskRouteCredentials } from './frontdesk-default.mjs';
 import { openCredentials } from './platform-crypto.mjs';
 import { resolvePlatformEncryptionKey } from './platform-key.mjs';
@@ -473,6 +473,24 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     {name,context:c,body,response,dispatch:(id:string)=>control().rpc('platform_dispatch_booking',{p_tenant_id:id})},
     edgeRuntime ? (task:Promise<unknown>)=>edgeRuntime.waitUntil(task) : undefined,
    );
+   if(name==='api'&&action==='admin.sync.status'&&response.ok&&c.verifiedAdmin){
+    const payload=await response.clone().json();
+    const data=payload?.data;
+    if(payload?.ok===true&&typeof data?.revision==='string'){
+     const allowed=adminCanReviewTechnicians(c);
+     // Revision observes grant changes, not application counts: a new
+     // application must not reload the unrelated membership or booking panels.
+     data.revision+=allowed?':t1':':t0';
+     data.pendingTechnicianReviewCount=null;
+     if(allowed){
+      try{
+       const result=await control().rpc('platform_technician_pending_review_count',{p_tenant_id:c.id});
+       if(!result.error&&Number.isSafeInteger(result.data)&&result.data>=0)data.pendingTechnicianReviewCount=result.data;
+      }catch{/* Older backends or brief count failure do not block existing sync. */}
+     }
+     return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});
+    }
+   }
    if((['admin.bootstrap','admin.summary','admin.pointcards.list','admin.event-tickets.list','admin.integration-overview','admin.member-records.list','user.booking.benefits'].includes(action)||action.startsWith('admin.booking.'))&&response.ok){
     const payload=await response.clone().json();if(payload.ok&&payload.data){payload.data=businessResponse(payload.data,c,action);return new Response(JSON.stringify(payload),{status:response.status,headers:response.headers});}
    }

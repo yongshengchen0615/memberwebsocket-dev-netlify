@@ -95,3 +95,20 @@ test('disabled booking offers cannot be attached or redeemed, while ordinary boo
  assert.throws(()=>assertBusinessAction(eventsOnly,'user.booking.group.create',{benefits:[{kind:'points',id:'fixture'}]}),
   {code:'FEATURE_DISABLED'});
 });
+
+test('technician pending badge follows the exact review action grants and merchant activation',async()=>{
+ const {adminCanReviewTechnicians,businessBootstrap}=await source();
+ for(const [features,operatorActionGrants,expected] of [
+  [{booking:true},undefined,true],
+  [{booking:true,technician:true},['booking.technician-review'],true],
+  [{booking:true,technician:true},['booking.roster'],true],
+  [{booking:true,technician:true},['booking.customer'],false],
+  [{booking:true,technician:true},[],false],
+  [{booking:true,technician:false},undefined,false],
+  [{booking:false,technician:true},['booking.technician-review'],false],
+ ]){
+  const context={features,operatorActionGrants};
+  assert.equal(adminCanReviewTechnicians(context),expected);
+  assert.equal(businessBootstrap({},context).operatorCapabilities.technicianReview,expected);
+ }
+});

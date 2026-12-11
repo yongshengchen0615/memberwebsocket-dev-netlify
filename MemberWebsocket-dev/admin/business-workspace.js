@@ -11,6 +11,37 @@
   && data.entitlements?.membershipTierEnabled!==false
   && (data.features?.events===true||canConfigureNative('events',data));
  let latest=null,grantSignature='',technicianScope='',technicianAllowed=false,sharedTerms=null;
+ let reviewBadgeCount=null,reviewBadgeSession=null,reviewBadgeObservedAt=0,pendingNativeBadge=null;
+ function reviewBadgeAllowed(data,session) {
+  return Boolean(session?.idToken && session.config?.business===data?.business?.slug
+   && data?.features?.booking===true && data.features.technician!==false
+   && (data.operatorCapabilities?.technicianReview===true
+    || (data.authorization==='platform-root'&&data.operatorCapabilities?.technicianReview!==false)));
+ }
+ function renderReviewBadge() {
+  const tab=document.getElementById('technicianTab'),badge=tab?.querySelector('.booking-nav-count');
+  if(!badge)return;
+  const count=reviewBadgeCount;
+  const visible=Number.isSafeInteger(count)&&count>0&&reviewBadgeAllowed(latest,reviewBadgeSession);
+  const label=visible?'技師，'+count+' 筆技師申請待審核':null;
+  if(badge.textContent!==(visible?String(count):''))badge.textContent=visible?String(count):'';
+  badge.hidden=!visible;
+  if(label)tab.setAttribute('aria-label',label);
+  else tab.removeAttribute('aria-label');
+ }
+ function syncReviewBadgeSession(data) {
+  const session=window.MemberAdminSession?.get();
+  if(reviewBadgeSession!==session||!reviewBadgeAllowed(data,session)){
+   reviewBadgeSession=session;reviewBadgeCount=null;reviewBadgeObservedAt=0;
+  }
+ }
+ function observeTechnicianReviewCount(count, observedAt=Date.now()) {
+  syncReviewBadgeSession(latest);
+  if(!reviewBadgeAllowed(latest,reviewBadgeSession)||observedAt<reviewBadgeObservedAt)return;
+  reviewBadgeObservedAt=observedAt;
+  reviewBadgeCount=Number.isSafeInteger(count)&&count>=0?count:null;
+  renderReviewBadge();
+ }
  // Keep each optional integration with the modules it actually consumes.
  // CSS/inert do not reset forms or overwrite the module's own disabled state.
  const integrations=[
@@ -123,7 +154,9 @@
   if(technicianScope!==scope)revokeTechnicianScope();
   technicianScope=scope;technicianAllowed=Boolean(scope||legacy||closedCatalog||(hasBooking&&data?.features?.technician===false&&candidate));
   const catalogOnly=closedCatalog||data?.features?.technician===false;
-  if(tab)tab.textContent=catalogOnly?'預約項目':'技師';
+  const tabLabel=tab?.querySelector('[data-technician-tab-label]')||tab;
+  const label=catalogOnly?'預約項目':'技師';
+  if(tabLabel&&tabLabel.textContent!==label)tabLabel.textContent=label;
   const heading=document.getElementById('technicianHeading');
   if(heading)heading.textContent=catalogOnly?'預約項目':'技師';
   const intro=document.getElementById('technicianIntro');
@@ -194,13 +227,20 @@
   });
   status.append(button,panel);
  }
- function apply(data){
+ function apply(data,technicianObservedAt=Date.now()){
   const native=data.authorization==='platform-root';
   const firstNativeMembershipView=native&&latest?.authorization!=='platform-root';
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
     +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'');
   const changed=signature!==grantSignature;grantSignature=signature;
+  const fresh=data!==latest;
   latest=data;
+  syncReviewBadgeSession(data);
+  if(fresh&&native){
+   if(reviewBadgeSession)observeTechnicianReviewCount(data.pendingTechnicianReviewCount,technicianObservedAt);
+   else pendingNativeBadge={data,technicianObservedAt};
+  }
+  renderReviewBadge();
   if(canUseNativeTicketVisibility(data)&&!document.getElementById('nativeTicketVisibilityScript')){
    const script=document.createElement('script');
    script.id='nativeTicketVisibilityScript';
@@ -330,7 +370,25 @@
  document.getElementById('lineSettingsTab')?.addEventListener('click',selectLineTab);
  document.getElementById('technicianTab')?.addEventListener('click',selectTechnicianTab);
  window.addEventListener('booking-admin:technicians-refresh-requested',openTechnicianReview);
- window.addEventListener('member-admin-session-ready',()=>{if(!latest)syncTechnicianScope();openTechnicianReview();});
+ window.addEventListener('member-admin-session-ready',()=>{
+  syncReviewBadgeSession(latest);renderReviewBadge();
+  if(!latest)syncTechnicianScope();openTechnicianReview();
+ });
+ window.addEventListener('member-admin-data-refreshed',()=>{
+  const pending=pendingNativeBadge;pendingNativeBadge=null;
+  if(pending?.data===latest)observeTechnicianReviewCount(latest.pendingTechnicianReviewCount,pending.technicianObservedAt);
+ });
+ window.addEventListener('member-system:technician-review-count',({detail})=>{
+  if(latest?.authorization!=='platform-root'&&detail?.business===technicianScope)
+   observeTechnicianReviewCount(detail.count,detail.observedAt);
+ });
+ document.addEventListener('technician-review-count-updated',({target,detail})=>{
+  if(target===document.getElementById('technicianReviewRoot')&&detail?.business===technicianScope)
+   observeTechnicianReviewCount(detail.count,detail.observedAt);
+ });
+ for(const event of ['pagehide','native-admin:access-ended','member-admin-session-cleared']){
+  window.addEventListener(event,()=>{pendingNativeBadge=null;reviewBadgeCount=null;reviewBadgeObservedAt=Date.now();renderReviewBadge();});
+ }
  document.querySelector('#adminView .surface-nav')?.addEventListener('click',event=>{
   if(event.target.closest('#lineSettingsTab,#technicianTab'))return;
   for(const id of ['lineSettings','technician']){

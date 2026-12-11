@@ -33,6 +33,13 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261204203000_technician_vacation_calendar_batch.sql');
   await executeMigration(h.db,'20261205091000_admin_technician_availability.sql');
   await executeMigration(h.db,'20261205164535_admin_technician_line_assignment.sql');
+  // The legacy fixture does not install the December root entitlement column.
+  await h.db.exec("alter table platform_private.tenants add column if not exists entitlements jsonb not null default '{}'::jsonb");
+  await executeMigration(h.db,'20261205163260_root_merchant_entry_read_only.sql');
+  await executeMigration(h.db,'20261205164210_root_native_workbench_authority.sql');
+  await executeMigration(h.db,'20261205164220_root_native_workbench_handoff.sql');
+  await executeMigration(h.db,'20261205164240_root_native_admin_workspace.sql');
+  await executeMigration(h.db,'20261210232310_admin_technician_pending_review_count.sql');
   const entranceProjection=fs.readFileSync(path.join(migrations,'20261205164546_project_suspended_technician_roster_entrances.sql'),'utf8');
   await h.db.exec(entranceProjection.split('-- Native root reads')[0]);
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
@@ -78,12 +85,45 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   assert.equal((await apply('重播')).application.displayName,'技師甲');
   await self('schedule.save',{workStartTime:'09:00',workEndTime:'17:00'},worker,'TECHNICIAN_LINK_REQUIRED');
   await self('bootstrap',{},worker,'TECHNICIAN_UNAVAILABLE',other.id);
+  // The count is the only response, and queries the current route not old identity channels.
+  const pendingCount=(p_tenant_id=t.id)=>rpc('platform_technician_pending_review_count',{p_tenant_id});
+  const otherChannel='2010555555';
+  await h.db.query(`insert into platform_private.technician_applications
+    (tenant_id,login_channel_id,line_user_id,display_name,proof_channel_id,proof_revision)
+    values ($1,$2,$3,'Do not expose old channel',$4,1),($5,$2,$6,'Do not expose other shop',$4,1)`,
+    [t.id,otherChannel,user('7'),route.messagingChannelId,other.id,user('8')]);
+  assert.equal(await pendingCount(),1);
+  assert.equal(await pendingCount(other.id),0);
+  // This native session uses the real existing root handoff and target check.
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[t.id]);
+  const p_handoff_hash='a'.repeat(64),p_session_hash='b'.repeat(64);
+  await rpc('platform_root_merchant_workbench_handoff',{p_actor:h.root,p_slug:t.slug,p_surface:'admin',
+    p_handoff_hash,p_issued_at:tokenTime(),p_token_expires_at:new Date(Date.now()+60000).toISOString()});
+  await rpc('platform_root_merchant_workbench_exchange',{p_slug:t.slug,p_surface:'admin',p_handoff_hash,p_session_hash});
+  const nativeSummary=(p_slug=t.slug,error)=>rpc('platform_root_native_admin_settings',{
+    p_slug,p_session_hash,p_action:'admin.bootstrap',p_input:{}},error);
+  assert.equal((await nativeSummary()).pendingTechnicianReviewCount,1);
+  await nativeSummary(other.slug,'WORKBENCH_SESSION_INVALID');
+  const rollbackProbe=new Error('synthetic technician grant rollback');
+  await assert.rejects(h.db.transaction(async tx=>{
+   await tx.query("update platform_private.tenants set features=jsonb_set(features,'{technician}','false') where id=$1",[t.id]);
+   const stopped=(await tx.query('select public.platform_technician_pending_review_count($1) count',[t.id])).rows[0].count;
+   const nativeStopped=(await tx.query("select public.platform_root_native_admin_settings($1,$2,'admin.bootstrap','{}') result",
+    [t.slug,p_session_hash])).rows[0].result;
+   assert.equal(stopped,null);
+   assert.equal(nativeStopped.pendingTechnicianReviewCount,null);
+   throw rollbackProbe;
+  }),error=>error===rollbackProbe);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','true') where id=$1",[t.id]);
+  const rights=(await h.db.query("select has_function_privilege('anon','public.platform_technician_pending_review_count(uuid)','EXECUTE') anon, has_function_privilege('authenticated','public.platform_technician_pending_review_count(uuid)','EXECUTE') authenticated")).rows[0];
+  assert.deepEqual(rights,{anon:false,authenticated:false});
   const pendingProjection=await admin('get');
   assert.deepEqual(pendingProjection.rosterLineAccounts,[]);
   const a=pendingProjection.applications[0];
   await admin('review',{applicationId:a.id,expectedVersion:99,status:'approved'},owner,t.id,'PLATFORM_CONFLICT');
   const review={applicationId:a.id,expectedVersion:a.version,status:'approved'};
   const accepted=await admin('review',review);
+  assert.equal(await pendingCount(),0);
   assert.equal(accepted.applications[0].status,'approved');assert.equal(accepted.applications[0].technicianId,null);
   assert.equal(accepted.notification.recipientId,worker);assert.equal(accepted.notification.status,'approved');
   assert.equal((await admin('review',review)).notification,undefined,'replay cannot dispatch another LINE notification');

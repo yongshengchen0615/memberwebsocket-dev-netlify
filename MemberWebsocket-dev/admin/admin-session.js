@@ -58,6 +58,7 @@
   function clear() {
     currentSession = null;
     delete document.documentElement.dataset.memberAdminSession;
+    window.dispatchEvent(new Event('member-admin-session-cleared'));
   }
 
   Object.defineProperty(window, 'MemberAdminSession', {

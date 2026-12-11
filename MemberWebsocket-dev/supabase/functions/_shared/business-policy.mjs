@@ -95,6 +95,12 @@ const canPickOfferServices=(context,feature)=>context.features?.[feature]===true
 const offerServiceOptions=services=>(Array.isArray(services)?services:[])
  .map(({serviceId,title,serviceType,isActive})=>({serviceId,title,serviceType,isActive}));
 
+export function adminCanReviewTechnicians(context){
+ const f=context.features||{},grants=context.operatorActionGrants;
+ return f.booking===true&&f.technician!==false&&(grants==null||
+  (Array.isArray(grants)&&(grants.includes('booking.technician-review')||grants.includes('booking.roster'))));
+}
+
 export function businessBootstrap(data,context){
  const f=context.features||{},out={...data,features:f,entitlements:context.entitlements||null,business:{slug:context.slug,name:context.name}};
  const grants=context.operatorActionGrants;
@@ -109,7 +115,7 @@ export function businessBootstrap(data,context){
  const technicians=f.booking===true&&f.technician!==false;
  const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
  out.operatorCapabilities={memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
-   technicianReview:technicians&&(has('booking.technician-review')||has('booking.roster')),
+   technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
  if(!f.points){out.cards=[];out.tickets=[];}
