@@ -2022,6 +2022,117 @@ test('native admin uses actual scoped tier and terms transactions without export
  }finally{await h.db.close();}
 });
 
+test('native root member status is scoped, audited and safe to replay',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:false,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-member-status-one',features);
+  const second=await h.approve('U'+'2'.repeat(32),'native-member-status-two',features);
+  const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261212122100_root_native_member_status.sql'])await h.db.exec(read(file));
+  const schema='business_'+first.id.replaceAll('-',''),business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=async(action,args={})=>{
+   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+    body:JSON.stringify({action,business,surface,workbenchSession:exchanged.body.data.session,...args})}));
+   return {status:response.status,body:await response.json()};
+  };
+  const subject='U'+'9'.repeat(32);
+  const original=(await h.db.query(`insert into ${schema}.members(line_user_id,display_name,member_code,status)
+    values($1,'測試會員','NATIVE-STATUS-FIXTURE','active') returning updated_at::text as version`,[subject])).rows[0];
+  const statusChange={lineUserId:subject,status:'disabled',expectedUpdatedAt:original.version.replace(' ','T').replace(/([+-]\d{2})$/,'$1:00'),requestId:crypto.randomUUID()};
+  const statusSaved=await call('admin.member.update',statusChange);
+  expect(statusSaved.body,h.rpc.lastError?.message||JSON.stringify(statusSaved.body)).toMatchObject({ok:true,data:{member:{lineUserId:subject,status:'disabled'}}});
+  expect((await h.db.query(`select status from ${schema}.members where line_user_id=$1`,[subject])).rows[0].status).toBe('disabled');
+  expect((await call('admin.member.update',statusChange)).body.data).toEqual(statusSaved.body.data);
+  expect((await call('admin.member.update',{...statusChange,status:'active'})).body.error.code).toBe('PLATFORM_REQUEST_CONFLICT');
+  expect((await call('admin.member.update',{...statusChange,status:'active',requestId:crypto.randomUUID()})).body.error.code).toBe('PLATFORM_CONFLICT');
+  expect((await call('admin.member.update',{...statusChange,profile:{surname:'不應改'}})).status).toBe(400);
+  expect((await call('admin.member.update',{...statusChange,idToken:'root'})).status).toBe(400);
+  expect((await call('admin.member.update',{...statusChange,business:second.slug})).status).toBe(401);
+  expect((await h.db.query(`select actor_line_user_id,actor_role,target_id from ${schema}.audit_logs where action='ADMIN_MEMBER_UPDATE'`)).rows)
+    .toEqual([{actor_line_user_id:h.root,actor_role:'platform-root',target_id:subject}]);
+  expect((await h.db.query(`select scope from ${schema}.realtime_events where event_type='admin.member.update' order by scope`)).rows.map(r=>r.scope))
+    .toEqual(['admin','calendar','event','member','points']);
+  const resumed=await call('admin.member.update',{...statusChange,status:'active',requestId:crypto.randomUUID(),expectedUpdatedAt:statusSaved.body.data.member.updatedAt});
+  expect(resumed.body).toMatchObject({ok:true,data:{member:{lineUserId:subject,status:'active'}}});
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
+  expect(await call('admin.member.update',statusChange)).toMatchObject({status:403,body:{error:{code:'PLATFORM_FEATURE_DISABLED'}}});
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('admin.member.update',statusChange)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
+test('native root member 360 saves status on mobile without changing member details',async({page})=>{
+ const calls=[],shop='native-status-ui-fixture',rosterName='測試會員';
+ const nativeMember={lineUserId:'U'+'9'.repeat(32),displayName:rosterName,memberCode:'MEM-STATUS-FIXTURE',
+  status:'active',updatedAt:'2026-12-01T09:00:00Z',joinedAt:'2026-12-01T00:00:00Z',tier:'銅級會員',serviceMinutesTotal:30};
+ const features={membership:true,points:false,events:false,calendar:false,booking:false};
+ await page.setViewportSize({width:390,height:860});
+ await page.addInitScript(business=>{
+  if(new URL(location.href).searchParams.has('platformWorkbench')&&!sessionStorage.getItem('fixture-entered')){
+   sessionStorage.setItem('fixture-entered','true');
+   sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+    business,surface:'admin',session:'d'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+   }));
+  }
+ },shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
+ }));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push(b);
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'狀態測試商家',features});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
+  expect(b).not.toHaveProperty('idToken');
+  const memberPage={page:1,pageSize:100,total:1,totalPages:1};
+  if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'狀態測試商家'},
+   profile:{displayName:'狀態測試商家'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage});
+  if(b.action==='admin.member-records.list')return ok({member:nativeMember,records:{},counts:{}});
+  if(b.action==='admin.member.update'){
+   expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,status:'disabled',expectedUpdatedAt:nativeMember.updatedAt});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   nativeMember.status=b.status;nativeMember.updatedAt='2026-12-12T09:00:00Z';
+   return ok({member:{lineUserId:nativeMember.lineUserId,status:nativeMember.status,updatedAt:nativeMember.updatedAt}});
+  }
+  return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ const memberOverview=page.locator('#memberRecordsOverview');
+ await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
+ await page.locator('#memberStatus').selectOption('disabled');
+ await page.locator('#cancelMemberButton').click();
+ expect(calls.filter(call=>call.action==='admin.member.update')).toHaveLength(0);
+ await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
+ await expect(page.locator('#memberStatus')).toHaveValue('active');
+ await page.locator('#memberStatus').selectOption('disabled');
+ await page.locator('#saveMemberButton').click();
+ await expect(page.locator('#memberModal')).toBeHidden();
+ await expect(memberOverview).toContainText(rosterName);
+ await expect(memberOverview).toContainText('已停用');
+ await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
+ await expect(page.locator('#memberStatus')).toHaveValue('disabled');
+ await page.locator('#cancelMemberButton').click();
+ await page.locator('#closeMemberRecordsModal').click();
+
+ await expect(page.locator('#memberTableBody')).toContainText('已停用');
+ expect(calls.filter(call=>call.action==='admin.member.update')).toHaveLength(1);
+});
+
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{
  const calls=[];let term,pointCard,revoked=false,membership=true,benefitModules=true;
  const rosterRequests=[];let rosterName="名冊測試會員";
@@ -2149,6 +2260,7 @@ test('native admin mounts the original workbench and saves terms with no merchan
  await page.getByRole('button',{name:'重新整理',exact:true}).click();
  await expect(page.locator('#memberTableBody')).toContainText('已更新名冊會員');
  expect(rosterRequests.slice(beforeManualRefresh)).toEqual([[2,'名冊']]);
+
  await page.locator('#memberUsageTab').click();
  await page.locator('#memberUsageSelect').selectOption(nativeMember.lineUserId);
  await expect(page.locator('#memberUsagePanel')).toContainText('既有集點紀錄');

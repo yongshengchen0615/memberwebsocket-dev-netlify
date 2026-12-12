@@ -4,7 +4,8 @@
  const lineFeatures=['membership','points','events','calendar','booking'];
  const nativeGrantPresets=data=>data?.authorization==='platform-root'&&Boolean(window.NativeAdminWorkbench);
  function canUseMemberAction(action,data=latest){
-  if(data?.authorization==='platform-root'||window.NativeAdminWorkbench)return action==='grantPresets'&&nativeGrantPresets(data);
+  if(data?.authorization==='platform-root'||window.NativeAdminWorkbench)
+   return nativeGrantPresets(data)&&(action==='grantPresets'||(action==='status'&&data.features?.membership===true));
   if(data?.features?.membership===false)return false;
   const scoped=data?.operatorCapabilities?.memberActions;
   if(scoped)return scoped[action]===true;

@@ -75,7 +75,7 @@
     const nativePayload = { ...payload };
     delete nativePayload.idToken;
     delete nativePayload.workbenchSession;
-    if (!nativePayload.requestId && ['admin.terms.draft.save', 'admin.terms.activate', 'admin.pointcards.save', 'admin.tickets.save', 'admin.event-tickets.save', 'admin.calendar-items.save', 'admin.fixed-tickets.save', 'admin.booking.messages.save', 'admin.booking.type.create', 'admin.booking.type.update', 'admin.booking.type.delete',
+    if (!nativePayload.requestId && ['admin.member.update', 'admin.terms.draft.save', 'admin.terms.activate', 'admin.pointcards.save', 'admin.tickets.save', 'admin.event-tickets.save', 'admin.calendar-items.save', 'admin.fixed-tickets.save', 'admin.booking.messages.save', 'admin.booking.type.create', 'admin.booking.type.update', 'admin.booking.type.delete',
       'admin.booking.type.reorder', 'admin.booking.service.save', 'admin.booking.service.delete', 'admin.booking.services.batch', 'admin.booking.resources.technician.save', 'admin.grant-message-presets.save'].includes(action)) {
       nativePayload.requestId = crypto.randomUUID();
     }
