@@ -170,8 +170,17 @@ test('qualification removal is auditable, root-only, requires a fresh applicatio
   await h.db.exec(fs.readFileSync(path.join(migrations,'20261212104700_admin_qualification_remove.sql'),'utf8'));
   const id=crypto.randomUUID(),payload=[h.root,q.id,q.version,'合成移除理由',id];
   await assert.rejects(sql(remove,[manager,...payload.slice(1)]),/PLATFORM_ROOT_REQUIRED/);
-  await h.db.query("insert into platform_private.platform_access_requests(line_user_id,display_name,access_enabled) values($1,'Delegated reviewer',true)",[manager]);
+  // Real, unapproved Platform login persists a registered visitor, not a grant.
+  await sql('select public.platform_record_access_request($1,$2) result',[manager,'Delegated reviewer']);
+  const eligibility=async()=>(await h.db.query('select public.platform_list_admin_qualifications($1) result',[h.root])).rows
+    .map(row=>row.result).find(row=>row.id===q.id).canRemove;
+  assert.equal(await eligibility(),true,'a pending Platform visitor remains removable');
+  await h.db.query('update platform_private.super_admins set enabled=true where line_user_id=$1',[manager]);
+  assert.equal(await eligibility(),false,'a privileged Platform operator is protected');
   await assert.rejects(sql(remove,[manager,...payload.slice(1)]),/PLATFORM_ROOT_REQUIRED/);
+  await assert.rejects(sql(remove,payload),/PLATFORM_QUALIFICATION_PROTECTED/);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[manager]);
+  assert.equal(await eligibility(),true);
   const rootApplication=await sql('select public.platform_submit_admin_qualification($1,$2,$3) result',[h.root,'合成最高權限',crypto.randomUUID()]);
   const rootQualified=await approve(rootApplication);
   await assert.rejects(sql(remove,[h.root,rootQualified.id,rootQualified.version,'合成移除理由',crypto.randomUUID()]),/PLATFORM_QUALIFICATION_PROTECTED/);

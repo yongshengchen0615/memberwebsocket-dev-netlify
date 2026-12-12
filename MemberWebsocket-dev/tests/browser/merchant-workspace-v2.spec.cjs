@@ -721,6 +721,7 @@ test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost respo
   const q=submitted.body.data.qualification;
   const approved=await h.platformCall({action:'platform.qualification.review',qualificationId:q.id,expectedVersion:q.version,decision:'approved',requestId:crypto.randomUUID()},'root');
   expect(approved.status).toBe(200);
+  await h.rpc('platform_record_access_request',{p_actor:h.owner,p_display_name:'未核准的 Platform 訪客'});
   const one=await wire(page,h,'root',{loseAction:'platform.qualification.remove'});
   const two=await wire(applicant,h,'manager');
   await page.setViewportSize({width:390,height:844});

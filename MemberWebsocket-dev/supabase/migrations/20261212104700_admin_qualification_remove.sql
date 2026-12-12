@@ -20,7 +20,7 @@ begin
  return query select platform_private.admin_qualification_json(q)
   ||jsonb_build_object('applicantLineUserId',q.applicant_line_user_id,
     'canRemove',root_actor and q.applicant_line_user_id<>p_actor
-      and not exists(select 1 from platform_private.super_admins s where s.line_user_id=q.applicant_line_user_id))
+      and not exists(select 1 from platform_private.super_admins s where s.line_user_id=q.applicant_line_user_id and (s.singleton is true or s.enabled is true)))
  from platform_private.admin_qualifications q order by q.requested_at,q.id;
 end $fn$;
 
@@ -46,8 +46,10 @@ begin
  perform platform_private.lock_platform_reviewer(p_actor);
  if public.platform_is_root_super_admin(p_actor) is distinct from true then raise exception 'PLATFORM_ROOT_REQUIRED'; end if;
  if previous.request_id is not null then return platform_private.admin_qualification_json(q); end if;
+ -- Pending Platform visits write disabled, non-singleton records. Those
+ -- records must not be treated as privileged identities.
  if p_actor=q.applicant_line_user_id or exists(
-  select 1 from platform_private.super_admins s where s.line_user_id=q.applicant_line_user_id)
+  select 1 from platform_private.super_admins s where s.line_user_id=q.applicant_line_user_id and (s.singleton is true or s.enabled is true))
  then raise exception 'PLATFORM_QUALIFICATION_PROTECTED'; end if;
  if q.version<>p_expected_version then raise exception 'PLATFORM_CONFLICT'; end if;
  if q.status not in ('approved','suspended') then raise exception 'PLATFORM_QUALIFICATION_TRANSITION'; end if;
