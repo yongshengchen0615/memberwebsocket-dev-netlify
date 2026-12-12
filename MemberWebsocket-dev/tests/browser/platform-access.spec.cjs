@@ -2022,6 +2022,104 @@ test('native admin uses actual scoped tier and terms transactions without export
  }finally{await h.db.close();}
 });
 
+test('root removal SQL internals have no API grants for existing or future merchants',async()=>{
+ const h=await businessFixture();
+ try{
+  const actor='U'+'2'.repeat(32);
+  const existing=await h.approve(actor,'native-removal-existing');
+  for(const file of ['20261108020933_admin_self_member_card_removal.sql','20261109115000_booking_participant_individual_notes.sql','20261109123500_member_removal_scrub_participant_notes.sql','20261128214500_member_removal_booking_risk_cleanup.sql','20261128223000_member_removal_admin_activity_reset.sql','20261128234500_member_removal_skip_readonly_views.sql','20261205164557_allow_admin_member_card_removal.sql','20261212191500_root_native_member_removal.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const future=await h.approve(actor,'native-removal-future');
+  for(const shop of [existing,future]){
+   const schema='business_'+shop.id.replaceAll('-','');
+   for(const signature of ['begin_member_removal(text,text,text)','member_removal_storage_paths(text,uuid)','finish_member_removal(text,uuid)']){
+    const {rows}=await h.db.query(`select has_function_privilege('anon',$1,'execute') anon,
+       has_function_privilege('authenticated',$1,'execute') authenticated,
+       has_function_privilege('service_role',$1,'execute') service_role,
+       has_function_privilege('service_role',$2,'execute') legacy
+    `,[schema+'.root_internal_'+signature,schema+'.'+signature]);
+    expect(rows[0]).toEqual({anon:false,authenticated:false,service_role:false,legacy:true});
+   }
+  }
+ }finally{await h.db.close();}
+});
+
+test('native root removes only the selected merchant member card without revoking administrator access',async()=>{
+ const deletedPaths=[];
+ let storageUnavailable=true;
+ const h=await businessFixture({
+  lineProvider:async()=>{throw new Error('Member removal must not call LINE');},
+  storage:{from:bucket=>({remove:async paths=>{
+   deletedPaths.push({bucket,paths});
+   if(storageUnavailable)return {error:new Error('isolated storage outage')};
+   await h.db.query('delete from storage.objects where bucket_id=$1 and name=any($2::text[])',[bucket,paths]);
+   return {error:null};
+  }})},
+ });
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:false,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const member='U'+'2'.repeat(32);
+  const first=await h.approve(member,'native-member-removal-one',features);
+  const second=await h.approve(member,'native-member-removal-two',features);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261108020933_admin_self_member_card_removal.sql','20261109115000_booking_participant_individual_notes.sql','20261109123500_member_removal_scrub_participant_notes.sql','20261128214500_member_removal_booking_risk_cleanup.sql','20261128223000_member_removal_admin_activity_reset.sql','20261128234500_member_removal_skip_readonly_views.sql','20261205164557_allow_admin_member_card_removal.sql','20261212191500_root_native_member_removal.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const schema=shop=>'business_'+shop.id.replaceAll('-','');
+  const seed=(shop,code)=>h.db.query('insert into '+schema(shop)+".members(line_user_id,member_code,display_name,status) values($1,$2,'合成會員','active')",[member,code]);
+  await seed(first,'REMOVAL-FIXTURE-A');
+  await seed(second,'REMOVAL-FIXTURE-B');
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const payload={action:'admin.member.remove',business,surface,workbenchSession:exchange.body.data.session,
+   lineUserId:member,confirmMemberCode:'REMOVAL-FIXTURE-A',requestId:crypto.randomUUID()};
+  const call=async extra=>{
+   const r=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...payload,...extra})}));
+   return {status:r.status,body:await r.json()};
+  };
+  const memberRows=async shop=>(await h.db.query('select member_code,status from '+schema(shop)+'.members where line_user_id=$1',[member])).rows;
+  const adminRows=async shop=>(await h.db.query('select line_user_id,role,status from '+schema(shop)+'.admins where line_user_id=$1',[member])).rows;
+  const oldAdmin=await adminRows(first);
+  expect(oldAdmin).toEqual([{line_user_id:member,role:'admin',status:'active'}]);
+  expect(await memberRows(first)).toEqual([{member_code:'REMOVAL-FIXTURE-A',status:'active'}]);
+  expect(await memberRows(second)).toEqual([{member_code:'REMOVAL-FIXTURE-B',status:'active'}]);
+  const wrong=await call({confirmMemberCode:'REMOVAL-FIXTURE-B'});
+  expect(wrong.body).toMatchObject({ok:false,error:{code:'CONFIRMATION_MISMATCH'}});
+  expect(await memberRows(first)).toEqual([{member_code:'REMOVAL-FIXTURE-A',status:'active'}]);
+  const firstId=(await h.db.query('select id from '+schema(first)+'.members where line_user_id=$1',[member])).rows[0].id;
+  // Even matching relative object names in another merchant must survive.
+  const relative=firstId+'/synthetic.jpg';
+  await h.db.query("insert into storage.objects(bucket_id,name)values('booking-receipts',$1),('booking-receipts',$2)",
+    [first.id+'/'+relative,second.id+'/'+relative]);
+  expect((await call({business:second.slug})).status).toBeGreaterThanOrEqual(400);
+  expect((await call()).body).toMatchObject({ok:false,error:{code:'MEMBER_REMOVAL_PENDING'}});
+  expect(await memberRows(first)).toEqual([{member_code:'REMOVAL-FIXTURE-A',status:'disabled'}]);
+  expect(await adminRows(first)).toEqual(oldAdmin);
+  expect(deletedPaths).toEqual([{bucket:'booking-receipts',paths:[first.id+'/'+relative]}]);
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call()).status).toBe(403);
+  expect(deletedPaths).toHaveLength(1);
+  await h.db.query('update platform_private.super_admins set enabled=true where line_user_id=$1',[h.root]);
+  storageUnavailable=false;
+  const removed=await call();
+  expect(removed.status,JSON.stringify({response:removed.body,sqlFixtureError:h.rpc.lastError?.message})).toBe(200);
+  expect(removed.body.data.state).toBe('complete');
+  expect(await memberRows(first)).toEqual([]);
+  expect(await memberRows(second)).toEqual([{member_code:'REMOVAL-FIXTURE-B',status:'active'}]);
+  expect(await adminRows(first)).toEqual(oldAdmin);
+  expect((await h.db.query('select name from storage.objects')).rows).toEqual([{name:second.id+'/'+relative}]);
+  expect((await h.db.query('select actor_role,actor_line_user_id from '+schema(first)+".audit_logs where action='MEMBER_REMOVAL_COMPLETE'")).rows)
+   .toEqual([{actor_role:'platform-root',actor_line_user_id:h.root}]);
+  await h.db.query('select '+schema(first)+".member_login_claim($1,$2,$3,$4,'login')",[member,'a'.repeat(64),'b'.repeat(64),Date.now()+10000]);
+  await seed(first,'REMOVAL-FIXTURE-NEW');
+  expect((await call()).body.data).toEqual({state:'complete',alreadyApplied:true});
+  expect(await memberRows(first)).toEqual([{member_code:'REMOVAL-FIXTURE-NEW',status:'active'}]);
+  expect(deletedPaths).toHaveLength(2);
+ }finally{await h.db.close();}
+});
+
 test('native root service grant catalog lists only active services for the selected merchant',async()=>{
  const h=await businessFixture();
  try{
@@ -2397,6 +2495,7 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
 });
 
 test('native root member 360 saves status on mobile without changing member details',async({page})=>{
+ let removed=false,removeAttempts=0;
  const calls=[],shop='native-status-ui-fixture',rosterName='測試會員';
  const nativeMember={lineUserId:'U'+'9'.repeat(32),displayName:rosterName,memberCode:'MEM-STATUS-FIXTURE',
   status:'active',isOnline:true,updatedAt:'2026-12-01T09:00:00Z',joinedAt:'2026-12-01T00:00:00Z',tier:'銅級會員',serviceMinutesTotal:30};
@@ -2427,7 +2526,7 @@ test('native root member 360 saves status on mobile without changing member deta
   const memberPage={page:1,pageSize:100,total:1,totalPages:1};
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'狀態測試商家'},
    profile:{displayName:'狀態測試商家'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
-  if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage});
+  if(b.action==='admin.members.list')return ok({members:removed?[]:[nativeMember],memberPage:removed?{...memberPage,total:0}:memberPage});
   if(b.action==='admin.member-records.list')return ok({member:nativeMember,records:{},counts:{}});
   if(b.action==='admin.member-grants.add'){
    expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,serviceTime:{minutes:40}});
@@ -2436,6 +2535,14 @@ test('native root member 360 saves status on mobile without changing member deta
    expect(b).not.toHaveProperty('points');
    nativeMember.serviceMinutesTotal+=40;
    return ok({applied:true});
+  }
+  if(b.action==='admin.member.remove'){
+   expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,confirmMemberCode:nativeMember.memberCode});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   if(++removeAttempts===1)return r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},
+    json:{ok:false,error:{code:'MEMBER_REMOVAL_PENDING',message:'會員已停用，請重試移除。'}}});
+   removed=true;
+   return ok({state:'complete'});
   }
   if(b.action==='admin.member.force-logout'){
    expect(b).toMatchObject({lineUserId:nativeMember.lineUserId});
@@ -2497,6 +2604,27 @@ test('native root member 360 saves status on mobile without changing member deta
 
  await expect(page.locator('#memberTableBody')).toContainText('已停用');
  expect(calls.filter(call=>call.action==='admin.member.update')).toHaveLength(1);
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ const remove=memberOverview.getByRole('button',{name:'移除會員全部資料',exact:true});
+ page.once('dialog',dialog=>dialog.accept('WRONG'));
+ await remove.click();
+ await expect(page.locator('#memberRecordsModalMessage')).toContainText('會員編號不符');
+ expect(removeAttempts).toBe(0);
+ const confirmRemoval=async confirm=>{
+  const dialogue=dialog=>dialog.type()==='prompt'?dialog.accept(nativeMember.memberCode):confirm?dialog.accept():dialog.dismiss();
+  page.on('dialog',dialogue);
+  try{await remove.click();}finally{page.off('dialog',dialogue);}
+ };
+ await confirmRemoval(false);
+ expect(removeAttempts).toBe(0);
+ await confirmRemoval(true);
+ await expect(page.locator('#memberRecordsModalMessage')).toContainText('請重試移除');
+ await confirmRemoval(true);
+ await expect(page.locator('#syncStatus')).toContainText('已移除會員資料');
+ await expect(page.locator('#memberTableBody')).not.toContainText(rosterName);
+ const removals=calls.filter(call=>call.action==='admin.member.remove');
+ expect(removals).toHaveLength(2);
+ expect(removals[0].requestId).toBe(removals[1].requestId);
 });
 
 test('native admin mounts the original workbench and saves terms with no merchant LINE sign-in',async({page})=>{

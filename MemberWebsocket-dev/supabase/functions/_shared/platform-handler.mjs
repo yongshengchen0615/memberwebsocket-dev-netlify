@@ -102,6 +102,8 @@ const SQL_ERRORS = {
   PLATFORM_CALENDAR_GRANT_REQUIRED:[403,'這次發放包含活動加碼，此商家尚未開通會員活動。'],
   PLATFORM_MEMBER_GRANT_INACTIVE:[409,'這位會員目前已停用，無法發放。'],
   PLATFORM_MEMBER_NOT_FOUND:[404,'找不到指定會員。'],
+  CONFIRMATION_MISMATCH:[400,'會員編號不符，尚未開始移除。'],
+  REMOVAL_STORAGE_PENDING:[503,'會員已停用，私人檔案尚未清除，請重試移除。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
@@ -300,6 +302,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const ticketRule=ticketRules.get(body.action);
         const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
         const writeMemberStatus=body.action==='admin.member.update';
+        const writeMemberRemoval=body.action==='admin.member.remove';
         const writeMemberLogout=body.action==='admin.member.force-logout';
         const writeMemberGrant=body.action==='admin.member-grants.add';
         const readServiceGrantCatalog=body.action==='admin.service-grants.catalog';
@@ -312,7 +315,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
         const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -417,6 +420,61 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             });
             if(result.error)throw databaseError(result.error);
             return json({ok:true,data:result.data});
+          }
+          if(writeMemberRemoval){
+            const fields=new Set(['action','business','surface','workbenchSession','lineUserId','confirmMemberCode','requestId']);
+            const {lineUserId,confirmMemberCode,requestId}=body;
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
+               !uuid.test(requestId||'')||typeof confirmMemberCode!=='string'||!confirmMemberCode.trim()||confirmMemberCode.length>40)
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請輸入欲移除會員的完整會員編號。');
+            if(tenant.features?.membership!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            const step=async phase=>{
+              const result=await db.rpc('platform_root_native_member_removal',{
+                p_slug:tenant.business,p_session_hash:digest,p_line_user_id:lineUserId,
+                p_confirm_code:confirmMemberCode.trim(),p_request_id:requestId,p_phase:phase,
+              });
+              if(result.error)throw databaseError(result.error);
+              return result.data;
+            };
+            const pending=()=>new PlatformError(503,'MEMBER_REMOVAL_PENDING','會員已停用，部分資料尚未清除，請重試移除。');
+            const respond=data=>json({ok:true,data:{state:'complete',alreadyApplied:data.alreadyApplied===true}});
+            const started=await step('start');
+            if(started?.state==='complete')return respond(started);
+            if(started?.state!=='deleting'||!uuid.test(started.memberId||'')||!uuid.test(tenant.tenantId))throw pending();
+            for(let round=0;round<100;round++){
+              // Reauthorize each batch in SQL. Only server-selected relative
+              // paths under this tenant and the pending member may be removed.
+              const batch=await step('paths');
+              if(batch?.state==='complete')return respond(batch);
+              if(batch?.state!=='deleting'||batch.memberId!==started.memberId||
+                 !Array.isArray(batch.paths)||batch.paths.length>100)throw pending();
+              if(!batch.paths.length){
+                const finished=await step('finish');
+                if(finished?.state!=='complete')throw pending();
+                return respond(finished);
+              }
+              const groups=new Map();
+              for(const entry of batch.paths){
+                const {bucket,path}=entry??{};
+                if(typeof path!=='string'||path.length>1024||/[\\%\x00-\x1f\x7f]/.test(path)||
+                   path.split('/').some(part=>part===''||part==='.'||part==='..')||
+                   !((bucket==='booking-receipts'&&path.startsWith(started.memberId+'/'))||
+                     (bucket==='e2e-failure-artifacts'&&path.startsWith('runs/'))))
+                  throw pending();
+                if(!groups.has(bucket))groups.set(bucket,new Set());
+                groups.get(bucket).add(tenant.tenantId+'/'+path);
+              }
+              // Re-read under authorization before another Storage request,
+              // including when the first response took a while to return.
+              const [bucket,paths]=groups.entries().next().value;
+              if(!db.storage)throw pending();
+              let deleted;
+              try{deleted=await db.storage.from(bucket).remove([...paths]);}
+              catch{throw pending();}
+              if(!deleted||deleted.error)throw pending();
+            }
+            throw pending();
           }
           if(writeMemberLogout){
             if(tenant.features?.membership!==true)
