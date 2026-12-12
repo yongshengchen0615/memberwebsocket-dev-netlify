@@ -136,8 +136,8 @@
     "frontdesk-shared/app.js": "6ddb60f7503dea3ee6092d7dc85a836d07647c7e8e7fcd5f7a5457d7a837a3d1",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
     "frontdesk-edit-form.css": "ffc3f3e47593341be905d4926a0cbbe2c000cc77d1bf4eef753b4b63279de1f6",
-    "frontdesk-edit-form.js": "df26a7803e046200fad59d6bbb294364cfe1cecedd6618e156a5138fec718792",
-    "frontdesk-shared/index.html": "c9f5741f98ba515ffdb0c9e9f86191b88381b2ea3016e7cd8a6b1f528aba383b",
+    "frontdesk-edit-form.js": "c40f5380cfd96fe934732ead6130d0bb7df10445a45e2eba49a85c2a6562c14e",
+    "frontdesk-shared/index.html": "9a56a7a42f565566641cb72d93cbdabe89dbbae5d971e142543d635cde8f3bd7",
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
@@ -175,7 +175,7 @@
     "admin/frontdesk-settings.js": "6aaa2549c23f961b5c9976ccd81687da94ed3f93c3f78b6ad375886e4d99bf1d",
     "frontdesk/app.js": "1513b21879f1d345e5a31931ceb33bdf86d3123d3c4e54c4e1839195622f3e17",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "b8728cc609e24f697caec8fe96522d39584e48cf0603619ce930ce5026085a44",
+    "frontdesk/index.html": "6b39638f52ca4ef6b48fef92d98c9f4300c37079f2c16eb65e1cdd1716ae0bbe",
     "admin/frontdesk-settings/index.html": "f26ee88653124ac6d66028edf453d3bbf6950bfcac7c8217fc71df292d732a32",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "63b605956d2d5cdd6591f39845f4ca89a3624dc4a0f9130515343091213da6ea",
@@ -1026,5 +1026,6 @@
   "merchantOwnerOperationGrantsReview": "2026-12-11：總管理端原申請商家管理員增加獨立的個人功能及分組操作權限。merchant-workspace-v2 以 390px 真介面與隔離 SQL 驗證不改整店功能、同人不同商家、群組勾選及恢復沿用；原共同管理員分類與獨立 LINE／網頁抬頭保留。merchant_owner_operation_grants 與技師整合驗中央櫃檯／技師／確認預約，加上 Deno 權限變更及舊請求拒發；根原生工作台仍用自己的 scope。",
   "adminPhoneRosterRegistrationReview": "2026-12-12：沿用原商家與管理員權限；技師班表生效時，登記依每位預約人的資格與班表，同類服務確認後可加入，姓氏選填。指定與現場安排按人儲存；原單人登記、灰色時段與取消仍驗證。",
   "merchantNameRenameReview": "12/12: Scoped root and merchant name-only edit is separate from site title, grants and all LINE settings; reviewed real owner and independent role permissions, stale-version retry, root/owner production browser surfaces on synthetic records, and preserved all original management workflows. No real LINE transmission or production state changes. Final same-SHA CI and TEST release proof required.",
-  "prestoredTechnicianScheduleReview": "2026-12-12：檢查技師設定、預存上班與休假、撤回及已開通技師單一儲存；不新增、刪除或重命名既有管理旅程。platform-access.spec.cjs 的隔離預約設定旅程新增 320px 大字、鍵盤重試與焦點、上班與休假標題、名單請求數；原 API、管理員店別範圍、預存不影響營運資料及原技師名冊流程不變。此清單校驗不取代同版 CI。 "
+  "prestoredTechnicianScheduleReview": "2026-12-12：檢查技師設定、預存上班與休假、撤回及已開通技師單一儲存；不新增、刪除或重命名既有管理旅程。platform-access.spec.cjs 的隔離預約設定旅程新增 320px 大字、鍵盤重試與焦點、上班與休假標題、名單請求數；原 API、管理員店別範圍、預存不影響營運資料及原技師名冊流程不變。此清單校驗不取代同版 CI。 ",
+  "frontdeskSameTypeReplacementReview": "2026-12-12：原櫃檯與共用櫃檯修改預約照原流程；單一預約人改選同類型服務直接取代，原加購限制、其他人、試算時段及草稿取消不變。不改管理端登記、用戶端、後端契約或權限。保留原管理員旅程，驗 frontdesk-booking 與 shared-frontdesk-staff。此清單不取代同版 CI。"
 }

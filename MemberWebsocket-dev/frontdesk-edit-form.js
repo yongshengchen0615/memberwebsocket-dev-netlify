@@ -189,13 +189,13 @@
         }
         p.items.delete(service.id);
        }else{
-        const category=categoryOf(service),key=categoryKey(category);
-        if(key&&existing.some(item=>categoryKey(categoryOf(item))===key)){
-         serviceHint.textContent='已選擇相同類型「'+category+'」的服務，請先移除原項目。';return;
-        }
-        if(isAddon(service)&&!existing.some(item=>!isAddon(item))){
+        const key=categoryKey(categoryOf(service));
+        const replaced=key?existing.filter(item=>categoryKey(categoryOf(item))===key):[];
+        const replacedIds=new Set(replaced.map(item=>item.id));
+        if(isAddon(service)&&!existing.some(item=>!replacedIds.has(item.id)&&!isAddon(item))){
          serviceHint.textContent='這是加購項目，請先選擇一項一般服務。';return;
         }
+        for(const id of replacedIds)p.items.delete(id);
         p.items.set(service.id,{...(p.originalItems.get(service.id)||{serviceId:service.id,quantity:1})});
        }
        refresh();
