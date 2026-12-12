@@ -815,6 +815,11 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
   await apply(['20261211094600_merchant_owner_central_permissions.sql']);
   await apply(['20261205164518_root_preconfigure_frontdesk_preferences.sql','20261211165001_frontdesk_pending_redirect.sql']);
+  const pairedHistory=sql('20261121134500_frontdesk_paired_audit_timestamp.sql');
+  await h.db.exec(pairedHistory.slice(0,pairedHistory.indexOf('-- This helper runs as a trusted private function')));
+  // The compact fixture omits the existing rejection-notice migration.
+  await h.db.exec(`alter table ${b.runtime_schema}.bookings add column if not exists rejection_reason text`);
+  await apply(['20261212075300_root_native_frontdesk_history.sql']);
   const ownerLimit=await h.rpc('platform_root_save_merchant_owner_permissions',{
     p_actor:h.root,p_tenant_id:b.id,p_target:ownerB,p_expected_version:0,
     p_features:{booking:true},p_actions:[],
@@ -869,7 +874,11 @@ test('AC-DETAILS-004 — central duty RPCs and tenant request fencing honor the 
   assert.equal(revokeShare.data.shareChange.active,false);
   assert.equal((await native('get')).data.notificationSource.enabled,false);
   assert.equal((await native('staff.delete',{staffId:crypto.randomUUID(),expectedVersion:1,requestId:crypto.randomUUID()})).status,404);
-  assert.equal((await native('history.list',{status:'confirmed'})).status,403);
+  const nativeHistory=await native('history.list',{status:'confirmed'});
+  assert.equal(nativeHistory.status,200,JSON.stringify(nativeHistory)+' '+h.rpc.lastError?.message);
+  assert.deepEqual(nativeHistory.data,{status:'confirmed',limit:50,items:[]});
+  assert.equal((await native('history.list',{status:'confirmed',business:a.slug})).status,401);
+  await rpc('platform_frontdesk_history',{...args(ownerB,b),p_status:'confirmed'},/BUSINESS_FORBIDDEN/);
   const rootPrefs=await native('get');
   const legacyPreference=await native('preferences.save',{expectedVersion:rootPrefs.data.version,requestId:crypto.randomUUID(),
    preferences:{pageTitle:'保留原導向網址'}});
