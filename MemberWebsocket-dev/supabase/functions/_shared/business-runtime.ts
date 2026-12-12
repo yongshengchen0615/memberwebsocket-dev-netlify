@@ -131,7 +131,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_messaging_channel_id:adminRoute.channelId
      });
    }
-   if(name==='platform_technician_booking_delivery'){
+   if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'){
     // Only the private booking worker asks with its outbox ID + live lease.
     // SQL derives the recipient through a current same-tenant assignment.
     const db=control();
