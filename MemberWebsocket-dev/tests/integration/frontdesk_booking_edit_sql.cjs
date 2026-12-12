@@ -405,6 +405,95 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await sql('update SHOP.booking_services set requires_companion_service=true where id=$1',[newService]);
   await assert.rejects(call('slots',{...parityInput,participants:[{...single,items:[{serviceId:newService,quantity:1}]}]}),/FRONTDESK_EDIT_ADDON_REQUIRES_SERVICE/);
   assert.equal((await call('options',{bookingId:assigned})).services.find(x=>x.id===newService).requiresCompanionService,true);
+  // AC-ADMIN-TECH-EDIT-01: confirmed management edits use the existing
+  // transaction, even when the merchant does not have a frontdesk enabled.
+  await sql("update platform_private.tenants set features=features||'{"+'"frontdesk":false'+ "}'::jsonb where id=$1", [t.id]);
+  await h.db.exec(source('20261212031855_admin_booking_edit_technician_notices.sql'));
+  const adminEdited=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+11,'10:00',$3,'')).id id",
+   ['BOOK-ADMIN-EDIT-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+  const [{updated_at:adminVersion}]=await sql("update SHOP.bookings set status='confirmed' where id=$1 returning updated_at",[adminEdited]);
+  const adminChange=(version,technician,actor=owner)=>sql(
+    "select (SHOP.admin_update_booking_participant_technicians_request($1,$2,$3,$4::jsonb)).id id",
+    [adminEdited,version,actor,JSON.stringify([{position:1,technicianId:technician}])]);
+  await assert.rejects(adminChange('2020-01-01T00:00:00.000Z',b),/BOOKING_CONFLICT/);
+  await assert.rejects(adminChange(adminVersion,b,staff),/ADMIN_REQUIRED/);
+  assert.equal((await adminChange(adminVersion,b))[0].id,adminEdited);
+  const editedJobs=()=>sql("select id,channel,recipient,event_key,message_text from SHOP.notice_outbox where booking_id=$1 and event_key like 'admin-edit:technician:%' order by recipient",[adminEdited]);
+  const delivered=await editedJobs();
+  assert.deepEqual(delivered.map(j=>[j.channel,j.recipient]),[['technician',ta],['technician',tb]]);
+  await assert.rejects(adminChange(adminVersion,b),/BOOKING_CONFLICT/);
+  const latestAdmin=(await sql("select updated_at from SHOP.bookings where id=$1",[adminEdited]))[0].updated_at;
+  await adminChange(latestAdmin,b);
+  assert.deepEqual(await editedJobs(),delivered,'no-change or stale retry does not enqueue again');
+  for(const j of delivered){
+    await sql("update SHOP.notice_outbox set status='sending',attempt_count=1,next_attempt_at=clock_timestamp()+interval '2 minutes' where id=$1",[j.id]);
+    assert.deepEqual(await rpc('platform_technician_booking_delivery',[t.id,j.id,1]),{leaseExpired:true},'mixed version leaves the job retryable');
+    const message=await rpc('platform_admin_technician_edit_delivery',[t.id,j.id,1]);
+    assert.equal(message.card.kind,'admin-edited');
+    assert.doesNotMatch(JSON.stringify(message),/12025550123|0900000000/);
+    assert.deepEqual(message.card.changes,[{position:1,change:j.recipient===ta?'removed':'assigned',items:['Original']}]);
+    assert.equal(await rpc('platform_admin_technician_edit_delivery',[foreign.id,j.id,1]),null);
+  }
+  await sql("update platform_private.technician_applications set proof_revision=2 where tenant_id=$1 and technician_id=$2",[t.id,b]);
+  assert.equal(await rpc('platform_admin_technician_edit_delivery',[t.id,delivered[1].id,1]),null,'binding changes invalidate queued jobs');
+  const [{updated_at:itemVersion}]=await sql("select updated_at from SHOP.bookings where id=$1",[adminEdited]);
+  await sql("update SHOP.booking_services set requires_companion_service=false where id=$1",[newService]);
+  await sql("select SHOP.admin_update_booking_participant_items_request($1,$2,$3,$4::jsonb)",
+    [adminEdited,itemVersion,owner,JSON.stringify([{position:1,items:[{serviceId:newService,quantity:1}]}])]);
+  assert.equal((await editedJobs()).length,2,'a stale LINE binding receives nothing even after a valid item edit');
+  const [{updated_at:latestItem}]=await sql("select updated_at from SHOP.bookings where id=$1",[adminEdited]);
+  await sql("update platform_private.technician_applications set proof_revision=1 where tenant_id=$1 and technician_id=$2",[t.id,b]);
+  await sql("select SHOP.admin_update_booking_participant_items_request($1,$2,$3,$4::jsonb)",
+    [adminEdited,latestItem,owner,JSON.stringify([{position:1,items:[{serviceId:oldService,quantity:1}]}])]);
+  const rebindingJobs=await editedJobs();
+  assert.equal(rebindingJobs.length,3,'valid future service changes produce only one added technician outbox');
+  const serviceJob=rebindingJobs.find(j=>!delivered.find(d=>d.id===j.id));
+  assert.equal(serviceJob.recipient,tb);
+  await sql("update SHOP.notice_outbox set status='sending',attempt_count=1,next_attempt_at=clock_timestamp()+interval '2 minutes' where id=$1",[serviceJob.id]);
+  const serviceDelivery=await rpc('platform_admin_technician_edit_delivery',[t.id,serviceJob.id,1]);
+  assert.equal(serviceDelivery.card.changes[0].change,'changed');
+  assert.deepEqual(serviceDelivery.card.after[0].items,['Original']);
+  assert.equal(await rpc('platform_admin_technician_edit_delivery',[t.id,delivered[0].id,1]),null,'superseded edit cannot disclose old assignment');
+  const pending=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+12,'10:00',$3,'')).id id",
+   ['BOOK-PENDING-ADMIN-EDIT-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]))[0].id;
+  await sql("select SHOP.admin_update_booking_participant_technicians_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
+    [pending,owner,JSON.stringify([{position:1,technicianId:b}])]);
+  assert.equal((await sql("select id from SHOP.notice_outbox where booking_id=$1 and event_key like 'admin-edit:technician:%'",[pending])).length,0);
+  const [acl]=await sql("select has_function_privilege('anon','platform_private.admin_technician_edit_enqueue(regtype,uuid,text,jsonb)','EXECUTE') allowed");
+  assert.equal(acl.allowed,false);
+  const legacy=crypto.randomUUID(),fixed='00000000-0000-4000-8000-000000000010';
+  await sql(`with requested as (select * from SHOP.booking_services where id in ($2,$5)), boot as (
+    insert into SHOP.bookings(id,request_id,service_id,member_id,booking_date,start_time,end_time,status,total_duration_minutes,technician_id,party_size)
+    select $1,$6,$2,$3,current_date+13,'10:00','10:00'::time+make_interval(mins=>sum(duration_minutes)::int),
+      'confirmed',sum(duration_minutes)::int,$4,1 from requested returning id
+   )
+   insert into SHOP.booking_items(booking_id,service_id,service_title,unit_duration_minutes,unit_price_amount,quantity)
+   select boot.id,x.id,x.title,x.duration_minutes,x.price_amount,1 from boot cross join requested x`,
+   [legacy,oldService,memberId,a,fixed,'BOOK-LEGACY-ADMIN-EDIT-'+crypto.randomUUID()]);
+  assert.equal((await sql("select count(*)::int n from SHOP.booking_participants where booking_id=$1",[legacy]))[0].n,0);
+  await sql("select SHOP.admin_update_booking_items_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
+    [legacy,owner,JSON.stringify([{serviceId:newService,quantity:1}])]);
+  const legacyJobs=await sql("select recipient from SHOP.notice_outbox where booking_id=$1 and event_key like 'admin-edit:technician:%'",[legacy]);
+  assert.deepEqual(legacyJobs,[{recipient:ta}],'legacy single booking uses the actual assigned technician');
+  const adminGroup=(await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+14,'10:00',$3,'')).id id",
+   ['BOOK-GROUP-ADMIN-EDIT-'+crypto.randomUUID(),memberId,[a,c].map(technicianId=>({technicianId,items:[{serviceId:oldService,quantity:1}]}))]))[0].id;
+  await sql("update SHOP.bookings set status='confirmed' where id=$1",[adminGroup]);
+  const groupChange=async (first,second)=>sql(
+    "select SHOP.admin_update_booking_participant_technicians_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
+    [adminGroup,owner,JSON.stringify([first,second].map((technicianId,k)=>({position:k+1,technicianId})))]);
+  await groupChange(b,c);
+  const [independent]=await sql("select id from SHOP.notice_outbox where booking_id=$1 and recipient=$2 and event_key like 'admin-edit:technician:%'",[adminGroup,tb]);
+  await groupChange(b,a);
+  await sql("update SHOP.notice_outbox set status='sending',attempt_count=1,next_attempt_at=clock_timestamp()+interval '2 minutes' where id=$1",[independent.id]);
+  const untouched=await rpc('platform_admin_technician_edit_delivery',[t.id,independent.id,1]);
+  assert.deepEqual(untouched.card.changes.map(x=>x.position),[1],'another participant edit does not erase the valid notification');
+  const future=await h.approve(identity('7'),'admin-edit-future-fixture');
+  const futureFuncs=await sql(`select count(*)::int hooked from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname=$1 and p.proname in ('admin_update_booking_participant_technicians_request',
+     'admin_update_booking_participant_items_request','admin_update_booking_items_request')
+     and pg_get_functiondef(p.oid) like '%admin_technician_edit_enqueue%'`,[future.runtime_schema]);
+  assert.equal(futureFuncs[0].hooked,3,'future merchant inherits all three hooks');
+  await sql("update platform_private.tenants set features=features||'{"+'"frontdesk":true'+ "}'::jsonb where id=$1", [t.id]);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}
 });

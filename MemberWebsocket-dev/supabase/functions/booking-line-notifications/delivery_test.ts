@@ -1177,3 +1177,26 @@ Deno.test('member edit comparison starts on the recorded date even when both sid
   assert(card.altText.includes('預約日期：2099-02-07'),'Push preview must show the new start date');
  }
 });
+
+Deno.test('ADMIN-TECH-EDIT: title and per-recipient comparison, no phone, retry key retained', async () => {
+ const job='30000000-0000-4000-8000-000000000009', recipient='U'+'b'.repeat(32);
+ let captured='', retryKey='';
+ const send:typeof fetch=async(_url,init)=>{
+  captured=String(init?.body);
+  retryKey=new Headers(init?.headers).get('X-Line-Retry-Key')||'';
+  return new Response(null,{status:409,headers:{'x-line-accepted-request-id':'already-accepted'}});
+ };
+ const result=await deliverTechnicianBookingNotice(job,{
+  recipientId:recipient,token:'synthetic',
+  card:{kind:'admin-edited',startAt:'2099-01-02 11:30',endAt:'2099-01-02 12:30',
+   bookingName:'預約人 0912345678',
+   changes:[{position:1,change:'changed',items:['新服務']}],
+   before:[{position:1,startAt:'2099-01-02 11:30',items:['原服務']}],
+   after:[{position:1,startAt:'2099-01-02 11:30',items:['新服務']}]},
+ },send);
+ assert(result.accepted&&result.lineRequestId==='already-accepted'&&retryKey===job,'the same message is not sent twice');
+ const body=JSON.parse(captured);
+ assert(body.to===recipient&&body.messages[0].altText.includes('管理端修改預約'),'same verified recipient and admin title');
+ assert(captured.includes('原預約')&&captured.includes('修改後預約')&&captured.includes('新服務'),'before and after remain readable');
+ assert(!captured.includes('0912345678'),'phone fragments are redacted');
+});

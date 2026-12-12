@@ -185,7 +185,9 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         // Technician notices are a separate, fail-closed purpose. Keep this
         // before ALL customer detail reads, tokens and rich-card rendering.
         if (job.channel==='technician') {
-          const current=await db.rpc('platform_technician_booking_delivery',{p_id:job.id,p_attempt:job.attempt_count});
+          const route=String(job.event_key||'').startsWith('admin-edit:technician:')
+            ? 'platform_admin_technician_edit_delivery' : 'platform_technician_booking_delivery';
+          const current=await db.rpc(route,{p_id:job.id,p_attempt:job.attempt_count});
           if (current.error) { failed++; return; } // Keep the lease retryable.
           if (current.data?.leaseExpired===true) return;
           if (!current.data) {
