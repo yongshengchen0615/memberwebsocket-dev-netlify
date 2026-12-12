@@ -96,6 +96,8 @@ const SQL_ERRORS = {
   TENANT_REAUTH_REQUIRED:[401,'使用資格曾被停用，請重新使用 LINE 登入。'],
   PLATFORM_QUALIFICATION_NOT_FOUND:[404,'找不到管理員資格申請。'],
   PLATFORM_QUALIFICATION_TRANSITION:[409,'目前資格狀態不允許此操作，請重新載入。'],
+  PLATFORM_QUALIFICATION_PROTECTED:[403,'不能移除自己的資格或最高管理員資格。'],
+  PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'此管理員仍有名下商家或待審商家申請。請先處理商家管理權或申請，再移除資格。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
@@ -892,7 +894,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       // tenant lookup, provider request, or notification claim.
       if(body.action==='platform.notifications.test' && body.purpose==='member')
         throw new PlatformError(410,'MEMBER_NOTIFICATION_TEST_RETIRED','會員通知不再提供試發，請以會員身分使用實際功能驗證通知。');
-      const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.review'].includes(body.action);
+      const qualificationAction = ['platform.qualification.bootstrap','platform.qualification.submit','platform.qualification.list','platform.qualification.review','platform.qualification.remove'].includes(body.action);
       const merchantAction = ['platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.merchant.review'].includes(body.action);
       if ((qualificationAction || merchantAction) && body.business !== undefined)
         throw new PlatformError(400,'PLATFORM_INVALID_INPUT','資格與商家申請不接受商家入口。');
@@ -2555,6 +2557,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const result = await db.rpc('platform_list_admin_qualifications',{p_actor:actor});
         if (result.error) throw databaseError(result.error);
         return json({ok:true,data:{qualifications:result.data || []}});
+      }
+      if (body.action === 'platform.qualification.remove') {
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!validId(body.requestId) || !validId(body.qualificationId) || !validVersion(body.expectedVersion)
+          || !reason || Array.from(reason).length>500)
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員資格、資料版本與移除理由。');
+        const result = await db.rpc('platform_remove_admin_qualification',{
+          p_actor:actor,p_qualification_id:body.qualificationId,p_expected_version:body.expectedVersion,
+          p_reason:reason,p_request_id:body.requestId,
+        });
+        if (result.error) throw databaseError(result.error);
+        return json({ok:true,data:{qualification:result.data}});
       }
       if (body.action === 'platform.qualification.review') {
         const reason = body.reason === undefined ? '' : body.reason;

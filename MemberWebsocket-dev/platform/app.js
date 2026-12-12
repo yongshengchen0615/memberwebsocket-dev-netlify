@@ -2251,7 +2251,7 @@
     // Keep the transport independently testable; do not rely on a module
     // global or a DOM while gateway/auth failure tests execute in isolation.
     const foregroundWrites = new Set([
-      'platform.qualification.review','platform.qualification.submit',
+      'platform.qualification.review','platform.qualification.remove','platform.qualification.submit',
       'platform.merchant.review','platform.merchant.submit',
       'platform.root.merchant.remove','platform.root.merchant-operator.purge','platform.root.merchant-settings.save',
       'platform.root.merchant-name.save','platform.merchant-name.save',
@@ -2300,7 +2300,7 @@
         // committed the mutation. Keep the same requestId for an explicit retry;
         // never silently issue a second review with a new requestId.
         if (response.status>=500 && (
-          ['platform.qualification.review','platform.merchant.review'].includes(action)
+          ['platform.qualification.review','platform.qualification.remove','platform.merchant.review'].includes(action)
           || ['PLATFORM_DATABASE_UNAVAILABLE','PLATFORM_UNAVAILABLE'].includes(body.error?.code)
         )) throw uncertainError();
         if(response.status===403 && body.error?.code==='PLATFORM_ADMIN_REQUIRED'&&!merchantEntry)showAuthorizationDenied();
@@ -3637,7 +3637,7 @@
   function renderQualification(qualification){
     state.qualification=qualification;
     el('qualificationWorkspace').hidden=false;
-    el('qualificationStatus').textContent=qualificationLabels[qualification?.status]||'尚未申請管理員資格';
+    el('qualificationStatus').textContent=qualification?.removedAt?'管理員資格已移除。如需使用，請重新申請。':qualificationLabels[qualification?.status]||'尚未申請管理員資格';
     el('qualificationReason').textContent=qualification?.reviewReason?'審核理由：'+qualification.reviewReason:'';
     const button=el('submitQualification');button.hidden=Boolean(qualification&&!['rejected'].includes(qualification.status));
     button.disabled=qualificationBusy;button.textContent=qualificationPending?'重試相同資格申請':qualification?.status==='rejected'?'重新申請管理員資格':'申請管理員資格';
@@ -3803,12 +3803,14 @@
     for(const qualification of state.qualifications){
       const card=document.createElement('article');card.className='tenant-card';card.dataset.qualificationId=qualification.id;
       const title=document.createElement('h3');title.textContent=qualification.displayName||qualification.applicantLineUserId||'LINE 管理員';
-      const status=document.createElement('p');status.textContent=qualificationLabels[qualification.status]||qualification.status;
+      const status=document.createElement('p');status.textContent=qualification.removedAt?'管理員資格已移除，須重新申請':qualificationLabels[qualification.status]||qualification.status;
       const reason=document.createElement('p');reason.textContent=qualification.reviewReason?'審核理由：'+qualification.reviewReason:'';
       const actions=document.createElement('footer');
       if(['pending','suspended'].includes(qualification.status))actions.append(reviewButton('qualification',qualification,'approved',qualification.status==='suspended'?'恢復管理員資格':'核准資格'));
       if(qualification.status==='pending')actions.append(reviewButton('qualification',qualification,'rejected','拒絕資格'));
       if(qualification.status==='approved')actions.append(reviewButton('qualification',qualification,'suspended','停用資格'));
+      if(qualification.canRemove===true&&['approved','suspended'].includes(qualification.status))
+        actions.append(reviewButton('qualification',qualification,'removed','移除管理員資格'));
       card.append(title,status,reason,actions);list.append(card);
     }
   }
@@ -3832,10 +3834,12 @@
     if(reviewBusy||reviewPending)return;
     reviewSelection={kind,item,decision};const approvesMerchant=kind==='merchant'&&decision==='approved';
     el('v2ReviewTitle').textContent=(kind==='qualification'?'管理員資格':'商家申請')+'審核';
-    el('v2ReviewDescription').textContent=(item.businessName||item.displayName||item.applicantLineUserId||'LINE 管理員')+' · '+({approved:'核准',rejected:'拒絕',suspended:'停用'}[decision]);
+    const removing=kind==='qualification'&&decision==='removed';
+    el('v2ReviewDescription').textContent=(item.businessName||item.displayName||item.applicantLineUserId||'LINE 管理員')+' · '+({approved:'核准',rejected:'拒絕',suspended:'停用',removed:'移除'}[decision])
+      +(removing?'。移除後須重新申請及審核；不刪除商家資料，也不改其他商家的獨立管理員授權。':'');
     el('v2ReviewGrants').hidden=!approvesMerchant;const list=el('v2ReviewFeatures');list.replaceChildren();
     if(approvesMerchant)for(const key of visibleFeatureKeys){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.dataset.v2Feature=key;label.append(input,document.createTextNode(permissionLabel(key,state.features[key])));list.append(label);}
-    el('reviewReason').value='';el('reviewReason').required=decision!=='approved';el('v2ReviewMessage').textContent='';el('confirmV2Review').textContent='確認審核';lockV2Review(false);el('v2ReviewDialog').showModal();
+    el('reviewReason').value='';el('reviewReason').required=decision!=='approved';el('v2ReviewMessage').textContent='';el('confirmV2Review').textContent=removing?'確認移除':'確認審核';lockV2Review(false);el('v2ReviewDialog').showModal();
     (decision==='approved'?el('confirmV2Review'):el('reviewReason')).focus();
   }
   el('v2ReviewForm')?.addEventListener('submit',async event=>{
@@ -3849,16 +3853,18 @@
     }
     reviewBusy=true;lockV2Review(true);el('v2ReviewMessage').textContent='正在儲存審核結果…';
     try{
-      const kind=reviewSelection.kind;const data=await request('platform.'+kind+'.review',reviewPending);
-      if(kind==='qualification'){state.qualifications=state.qualifications.map(item=>item.id===data.qualification.id?data.qualification:item);renderQualifications();}
+      const kind=reviewSelection.kind;
+      const removing=kind==='qualification'&&reviewPending.decision==='removed';
+      const data=await request(removing?'platform.qualification.remove':'platform.'+kind+'.review',reviewPending);
+      if(kind==='qualification'){state.qualifications=state.qualifications.map(item=>item.id===data.qualification.id?{...item,...data.qualification}:item);renderQualifications();}
       else{state.applications=state.applications.map(item=>item.id===data.application.id?data.application:item);await refresh();}
-      reviewPending=null;reviewSelection=null;el('v2ReviewDialog').close();el('platformStatus').textContent='審核結果已更新。';
+      reviewPending=null;reviewSelection=null;el('v2ReviewDialog').close();el('platformStatus').textContent=removing?'已移除管理員資格。':'審核結果已更新。';
     }catch(error){
       if(!error.uncertain)reviewPending=null;
-      if(error.status===409){reviewSelection=null;el('v2ReviewDialog').close();await refresh();el('platformStatus').textContent='資料版本已更新，已重新載入。請確認最新資料後再次審核。';}
+      if(error.status===409&&error.code!=='PLATFORM_QUALIFICATION_MERCHANT_LINKED'){reviewSelection=null;el('v2ReviewDialog').close();await refresh();el('platformStatus').textContent='資料版本已更新，已重新載入。請確認最新資料後再次審核。';}
       else el('v2ReviewMessage').textContent=error.message;
     }finally{
-      reviewBusy=false;lockV2Review(Boolean(reviewPending));el('confirmV2Review').disabled=false;el('confirmV2Review').textContent=reviewPending?'重試相同審核操作':'確認審核';
+      reviewBusy=false;lockV2Review(Boolean(reviewPending));el('confirmV2Review').disabled=false;el('confirmV2Review').textContent=reviewPending?'重試相同審核操作':reviewSelection?.decision==='removed'?'確認移除':'確認審核';
     }
   });
   el('closeV2Review')?.addEventListener('click',()=>{if(!reviewBusy&&!reviewPending){reviewSelection=null;el('v2ReviewDialog').close();}});
