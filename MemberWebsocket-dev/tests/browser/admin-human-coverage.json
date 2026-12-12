@@ -142,7 +142,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "01f4f151f38488cef4bd30a9cb371f44e3f8eda81500c60bd601a57a2421ea86",
+    "admin/index.html": "4cf752729657905bc12e40226f5a07485a5098dcf548beb4b52baec7674ef28a",
     "admin/app.js": "1aa10ba9fabaf81b4bb734abab56562c6e0908b4a18d96425feadb40475394c6",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -153,9 +153,9 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "9718fab1bdd0668576f060b4802d3031fdc8630ee361f169cbf1b12b6fd27df3",
+    "admin/booking-panel.js": "09c2f5f82393055b7b5d79f831e60c1fd8e79f98d0dcabaeb69126a0ab06a5f0",
     "admin/booking-panel-core.js": "ee0ba152ff667d3b4df4e9feee7dabe45c529b6ee9f546b85e82069e1e794dc2",
-    "admin/booking-resources.js": "90da67ed569c9af3cf30b6821acc4c579221ff3db3e0e708a4e9a409d36e2de4",
+    "admin/booking-resources.js": "b6a83b03605bccb2772728b9fcb3b4e1ac0488f9e0587fde248dae265f6a407e",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
@@ -1025,5 +1025,6 @@
   "inlineManagerSettingsAndDirectOperationsReview": "2026-12-11：原申請商家管理員與共同管理員共用同一個人功能權限區，LINE／網頁抬頭並列但逐項保留既有版本化授權；整店開通維持獨立。操作細項可直接勾選，只推導對應已開通的功能，絕不因此授完整管理或會員使用紀錄；取消自訂會清除尚未保存的推導功能。merchant-workspace-v2 AC-SETTINGS-GRANT-003、AC-DETAILS-003 和原申請人真 SQL 旅程覆核 390px、兩角色、跨店、同商家其他人、舊刷新、恢復沿用與明確細項。原管理員瀏覽器旅程未刪。",
   "merchantOwnerOperationGrantsReview": "2026-12-11：總管理端原申請商家管理員增加獨立的個人功能及分組操作權限。merchant-workspace-v2 以 390px 真介面與隔離 SQL 驗證不改整店功能、同人不同商家、群組勾選及恢復沿用；原共同管理員分類與獨立 LINE／網頁抬頭保留。merchant_owner_operation_grants 與技師整合驗中央櫃檯／技師／確認預約，加上 Deno 權限變更及舊請求拒發；根原生工作台仍用自己的 scope。",
   "adminPhoneRosterRegistrationReview": "2026-12-12：沿用原商家與管理員權限；技師班表生效時，登記依每位預約人的資格與班表，同類服務確認後可加入，姓氏選填。指定與現場安排按人儲存；原單人登記、灰色時段與取消仍驗證。",
-  "merchantNameRenameReview": "12/12: Scoped root and merchant name-only edit is separate from site title, grants and all LINE settings; reviewed real owner and independent role permissions, stale-version retry, root/owner production browser surfaces on synthetic records, and preserved all original management workflows. No real LINE transmission or production state changes. Final same-SHA CI and TEST release proof required."
+  "merchantNameRenameReview": "12/12: Scoped root and merchant name-only edit is separate from site title, grants and all LINE settings; reviewed real owner and independent role permissions, stale-version retry, root/owner production browser surfaces on synthetic records, and preserved all original management workflows. No real LINE transmission or production state changes. Final same-SHA CI and TEST release proof required.",
+  "prestoredTechnicianScheduleReview": "2026-12-12：檢查技師設定、預存上班與休假、撤回及已開通技師單一儲存；不新增、刪除或重命名既有管理旅程。platform-access.spec.cjs 的隔離預約設定旅程新增 320px 大字、鍵盤重試與焦點、上班與休假標題、名單請求數；原 API、管理員店別範圍、預存不影響營運資料及原技師名冊流程不變。此清單校驗不取代同版 CI。 "
 }

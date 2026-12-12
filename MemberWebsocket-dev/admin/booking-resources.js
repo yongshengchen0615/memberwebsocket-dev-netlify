@@ -1568,9 +1568,10 @@
     const root=document.createElement('details');
     root.className='booking-admin-resource-box';
     root.dataset.rootTechnicianScheduling='';
-    root.innerHTML=`<summary><strong>預存技師班表</strong></summary>
-      <p>可先設定上班時段與休假日期，開通預約與技師功能後才套用。</p>
+    root.innerHTML=`<summary><strong>預存技師班表</strong> <small>開通後才生效</small></summary>
+      <p>先選擇技師，再分別預存上班時段與休假日期。預約及技師功能都開通後，才會套用設定。</p>
       <p data-load-status role="status" aria-live="polite"></p>
+      <button type="button" class="button button-outline" data-retry-roster hidden>重新載入技師名單</button>
       <label>選擇要設定班表的技師<select disabled><option value="">請選擇技師</option></select></label>
       <div class="booking-admin-actions">
         <button type="button" class="button button-outline" data-closed-edit-profile disabled>修改技師資料</button>
@@ -1578,8 +1579,9 @@
         <button type="button" class="button button-outline" data-discard-profile hidden>撤回預存技師資料</button>
         <button type="button" class="button button-outline" data-keep-profile hidden>保留預存技師資料</button>
       </div>
-      <details class="booking-admin-resource-box" hidden><summary>上班時間</summary><div></div></details>`;
+      <details class="booking-admin-resource-box" hidden><summary>上班與休假設定</summary><div></div></details>`;
     const select=root.querySelector('select'),status=root.querySelector('[data-load-status]');
+    const retry=root.querySelector('[data-retry-roster]');
     const panel=root.querySelector('details'),body=panel.querySelector('div');
     const edit=root.querySelector('[data-closed-edit-profile]'),add=root.querySelector('[data-closed-add-profile]');
     const parked=()=>roster.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking')===true;
@@ -1613,6 +1615,7 @@
         requestRevision++;loaded=false;loading=false;
         if(select.value)state.stopAvailability?.();
         select.value='';select.disabled=true;root.open=false;status.textContent='';
+        retry.hidden=true;retry.removeAttribute('aria-disabled');
         technicianRows=[];services=[];discarding=armed=false;syncActions();
         if(state.draftRosterContext===draftRoster)closeTechnicianModal(true);
       }
@@ -1620,24 +1623,32 @@
     async function loadRoster(preferred){
       if(!root.open||!parked()||loaded||loading)return;
       const revision=++requestRevision,generation=window.BusinessContext?.generation;
-      loading=true;status.textContent='正在載入技師名單…';
+      loading=true;retry.setAttribute('aria-disabled','true');status.textContent='正在載入技師名單…';
       try{
         const data=await window.NativeAdminWorkbench.request('admin.booking.resources.bootstrap',{});
         if(revision!==requestRevision||generation!==window.BusinessContext?.generation||!parked())return;
         technicianRows=(Array.isArray(data.technicians)?data.technicians:[])
           .filter(row=>typeof row?.technicianId==='string'&&typeof row?.name==='string');
         services=Array.isArray(data.services)?data.services:[];
-        loaded=true;paintOptions(typeof preferred==='string'?preferred:'');
+        loaded=true;
+        const restoreFocus=document.activeElement===retry;
+        retry.hidden=true;
+        paintOptions(typeof preferred==='string'?preferred:'');
+        if(restoreFocus&&root.open)(select.disabled?add:select).focus();
         if(select.value)openSelectedAvailability();else panel.hidden=true;
         status.textContent=select.disabled?'目前沒有可設定班表的技師。':'';
         return true;
       }catch(error){
-        if(revision===requestRevision)status.textContent=error?.message||'無法載入技師名單，請收合後重開。';
+        if(revision===requestRevision&&generation===window.BusinessContext?.generation&&parked()){
+          status.textContent='無法載入技師名單。請重新載入後再試。';
+          retry.hidden=false;
+        }
       }finally{
-        if(revision===requestRevision)loading=false;
+        if(revision===requestRevision){loading=false;retry.removeAttribute('aria-disabled');}
       }
     }
     root.addEventListener('toggle',loadRoster);
+    retry.addEventListener('click',()=>void loadRoster(select.value));
     async function prepareEditor(opener,technician=null){
       if(opener.disabled||!draftRoster.allowed())return;
       const revision=requestRevision,generation=window.BusinessContext?.generation;
@@ -1717,15 +1728,16 @@
       <p data-status role="status" aria-live="polite"></p>
       <button class="button button-outline" type="button" data-reload>重新載入班表</button>
       <form data-schedule class="booking-admin-form hidden" hidden>
+        ${draftContext?'<h4>上班時段</h4>':''}
         <div class="booking-admin-form-grid">
           <label>上班開始<input name="workStart" type="time" required></label>
           <label>上班結束<input name="workEnd" type="time" required></label>
         </div>
         <p>結束時間早於開始時間時，會跨到隔天。</p>
-        ${draftContext?'<button class="button button-dark" type="submit">儲存上班時段</button>':''}
+        ${draftContext?'<button class="button button-dark" type="submit">預存上班時段</button>':''}
       </form>
       <form data-leave class="booking-admin-form hidden" hidden>
-        <h4>選擇休假日期</h4>
+        <h4>${draftContext?'休假日期':'選擇休假日期'}</h4>
         <p>點選日期新增休假，或點已儲存的休假日期取消。可跨月份調整後一次儲存。</p>
         ${draftContext?'':'<label data-no-leave hidden><input type="checkbox" data-confirm-no-leave>沒有休假日</label>'}
         ${vacationCalendarMarkup()}
