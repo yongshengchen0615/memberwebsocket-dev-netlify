@@ -3208,9 +3208,14 @@ test('native booking settings retain the real settings transactions without read
   const seen=[];
   let allowBooking=true;
   let allowSnapshot=true;
+  let failNextDraftRoster=false;
   await page.route('https://fixture.supabase.co/functions/v1/**',async route=>{
    const body=route.request().postDataJSON();
    seen.push({action:body.action,url:new URL(route.request().url()).pathname});
+   if(failNextDraftRoster&&body.action==='admin.booking.resources.bootstrap'){
+    failNextDraftRoster=false;
+    return route.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'TEST_ROSTER_UNAVAILABLE',message:'暫時無法載入技師名單'}}});
+   }
    const data=body.action==='admin.bootstrap'
      ? {ok:true,data:{authorization:'platform-root',business:{slug:first.slug,name:'原生預約設定'},profile:{displayName:'原生預約設定'},
         role:'總管理員',features:{booking:allowBooking,points:allowSnapshot,events:allowSnapshot,calendar:allowSnapshot},configurableFeatures:{booking:true},entitlements:{membershipTierEnabled:true,membershipTiers:['general','silver','gold','platinum']},
@@ -3539,13 +3544,33 @@ test('native booking settings retain the real settings transactions without read
   expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:4,policy:{maxMonths:7},pendingActivation:true});
   await expect(page.locator('#bookingAdminTechnicianList')).toBeHidden();
   const scheduleDraft=page.locator('[data-root-technician-scheduling]');
-  await scheduleDraft.locator(':scope > summary').click();
+  await page.setViewportSize({width:320,height:800});
+  await page.evaluate(()=>document.documentElement.style.fontSize='125%');
+  await expect(scheduleDraft.locator(':scope > summary')).toContainText('開通後才生效');
+  await expect(scheduleDraft).not.toHaveAttribute('open','');
+  const rosterReads=()=>seen.filter(entry=>entry.action==='admin.booking.resources.bootstrap').length;
+  const beforeRoster=rosterReads();
+  failNextDraftRoster=true;
+  await scheduleDraft.locator(':scope > summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(scheduleDraft.locator('[data-load-status]')).toContainText('無法載入');
+  const retryRoster=scheduleDraft.getByRole('button',{name:'重新載入技師名單'});
+  await expect(retryRoster).toBeVisible();
+  await retryRoster.press('Enter');
+  await expect(retryRoster).toBeHidden();
+  expect(rosterReads()-beforeRoster).toBe(2);
   const scheduleSelector=scheduleDraft.getByLabel('選擇要設定班表的技師');
   await expect(scheduleSelector.locator('option').filter({hasText:'班表技師'})).toHaveCount(1);
+  await expect(scheduleSelector).toBeFocused();
   await scheduleSelector.selectOption(technician);
   await expect(scheduleDraft.getByLabel('上班開始')).toHaveValue('09:00');
+  await expect(scheduleDraft.getByRole('heading',{name:'上班時段',exact:true})).toBeVisible();
+  await expect(scheduleDraft.getByRole('heading',{name:'休假日期',exact:true})).toBeVisible();
+  expect(await scheduleDraft.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
+  await page.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
+  await page.setViewportSize({width:390,height:800});
   await scheduleDraft.getByLabel('上班結束').fill('20:30');
-  await scheduleDraft.getByRole('button',{name:'儲存上班時段'}).click();
+  await scheduleDraft.getByRole('button',{name:'預存上班時段'}).click();
   await expect(scheduleDraft.locator('[data-status]')).toContainText('開通後才生效');
   expect(await liveShift()).toEqual(beforeStagedShift);
   await expect(scheduleDraft.getByRole('button',{name:'預存技師休假'})).toBeVisible();
