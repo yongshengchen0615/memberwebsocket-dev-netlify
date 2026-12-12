@@ -1617,10 +1617,6 @@
       item.append(small, strong); metricGrid.append(item);
     });
 
-    if(window.NativeAdminWorkbench){
-      els.memberRecordsOverview.replaceChildren(hero,metricGrid);
-      return;
-    }
     const actions = document.createElement('div');
     actions.className = 'member-records-overview-actions';
 
@@ -1632,6 +1628,12 @@
       state.memberRecords.childOpener = statusAction;
       openMemberModal(member);
     });
+
+    if(window.NativeAdminWorkbench){
+      if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
+      els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions);
+      return;
+    }
 
     const grantAction = document.createElement('button');
     grantAction.type = 'button';
@@ -3916,11 +3918,14 @@
     try {
       const payload = { lineUserId: els.memberLineUserId.value, status: els.memberStatus.value, expectedUpdatedAt: els.memberExpectedUpdatedAt.value };
       const result = await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member.update', payload);
-      if (result.member) state.members = replaceById(state.members, result.member, 'lineUserId');
+      if (result.member) {
+        if(window.NativeAdminWorkbench)state.members=state.members.map(member=>member.lineUserId===payload.lineUserId?{...member,...result.member}:member);
+        else state.members=replaceById(state.members,result.member,'lineUserId');
+      }
       state.memberSaving = false;
       closeMemberModal();
       if (state.memberRecords.lineUserId === payload.lineUserId && result.member) {
-        state.memberRecords.member = result.member;
+        state.memberRecords.member = window.NativeAdminWorkbench?{...state.memberRecords.member,...result.member}:result.member;
         const scroller = els.memberRecordsModal.querySelector('.modal-card');
         const scrollTop = scroller.scrollTop;
         renderMemberRecordsOverview();

@@ -98,6 +98,8 @@ const SQL_ERRORS = {
   PLATFORM_QUALIFICATION_TRANSITION:[409,'目前資格狀態不允許此操作，請重新載入。'],
   PLATFORM_QUALIFICATION_PROTECTED:[403,'不能移除自己的資格或最高管理員資格。'],
   PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'此管理員仍有名下商家或待審商家申請。請先處理商家管理權或申請，再移除資格。'],
+  PLATFORM_MEMBER_NOT_FOUND:[404,'找不到指定會員。'],
+  PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
   PLATFORM_DUPLICATE_SLUG:[409,'商家代碼已被使用。'], PLATFORM_REQUEST_CONFLICT:[409,'這個操作識別碼已用於其他內容。'],
   PLATFORM_TENANT_NOT_FOUND:[404,'找不到商家。'], PLATFORM_PROVISIONING_REQUIRED:[409,'商家尚未完成獨立資料環境驗證。'],
@@ -287,6 +289,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         ]);
         const ticketRule=ticketRules.get(body.action);
         const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
+        const writeMemberStatus=body.action==='admin.member.update';
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
@@ -294,7 +297,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
         const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -352,6 +355,21 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(live.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
+          }
+          if(writeMemberStatus){
+            if(tenant.features?.membership!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
+            const fields=new Set(['action','business','surface','workbenchSession','lineUserId','status','expectedUpdatedAt','requestId']);
+            const {lineUserId,status,expectedUpdatedAt,requestId}=body;
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
+              !['active','disabled'].includes(status)||!nativeDate(expectedUpdatedAt)||!uuid.test(requestId||''))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請重新讀取會員狀態後再試。');
+            const saved=await db.rpc('platform_root_native_member_status',{
+              p_slug:tenant.business,p_session_hash:digest,p_line_user_id:lineUserId,p_status:status,
+              p_expected_updated_at:expectedUpdatedAt,p_request_id:requestId,
+            });
+            if(saved.error)throw databaseError(saved.error);
+            return json({ok:true,data:{member:{lineUserId,status:saved.data.status,updatedAt:saved.data.updatedAt}}});
           }
           if(readGrantPresets||writeGrantPreset){
             let input={};
