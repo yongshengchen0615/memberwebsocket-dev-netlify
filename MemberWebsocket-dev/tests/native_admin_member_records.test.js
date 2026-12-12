@@ -5,12 +5,12 @@ test('native membership reads use the bound admin workbench, not caller scope or
  const {payloadHash}=await import('../supabase/functions/_shared/platform-crypto.mjs');
  const origin='https://fixture.test',business='same-merchant',tenantId='01234567-89ab-4def-8123-123456789abc',key='a'.repeat(64),member='U'+'2'.repeat(32);
  const body={business,surface:'admin',workbenchSession:key};
- let membership=true,revoked=false,afterRead=null;
+ let membership=true,revoked=false,afterRead=null,expectWrite=false;
  const reads=[];
  const handler=createPlatformHandler({
   allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('native workbench cannot impersonate merchant login'),
   db:{async rpc(name,args){
-   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,expectWrite);return {data:true};}
    if(name==='platform_root_merchant_workbench_session'){
     assert.equal(args.p_surface,'admin');
     assert.equal(args.p_session_hash,await payloadHash(['workbench-session',origin,key]));
@@ -37,7 +37,10 @@ test('native membership reads use the bound admin workbench, not caller scope or
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,runtimeSchema:'public'})).status,400);
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,business:'other-merchant'})).status,401);
  assert.equal((await send({action:'admin.member-records.list',lineUserId:member,surface:'frontdesk'})).status,403);
- assert.equal((await send({action:'admin.member.remove',lineUserId:member})).status,403);
+ assert.equal((await send({action:'admin.member.remove',lineUserId:member,surface:'frontdesk'})).status,403);
+ expectWrite=true;
+ assert.equal((await send({action:'admin.member.remove',lineUserId:member})).status,400);
+ expectWrite=false;
  membership=false;
  assert.equal((await send({action:'admin.members.list',memberPage:1,memberPageSize:20})).status,403);
  assert.equal(reads.length,2);
