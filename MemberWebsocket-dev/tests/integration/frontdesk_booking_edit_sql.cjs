@@ -422,11 +422,23 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const delivered=await editedJobs();
   assert.deepEqual(delivered.map(j=>[j.channel,j.recipient]),[['technician',ta],['technician',tb]]);
   await assert.rejects(adminChange(adminVersion,b),/BOOKING_CONFLICT/);
+  // Repeated SQL-first wakes by the older binary must not claim a new job,
+  // set its first-attempt timestamp or run down its LINE retry budget.
+  const [controlJob]=await sql("insert into SHOP.notice_outbox(booking_id,event_key,channel,recipient,message_text,next_attempt_at) values($1,'compat-control','member',$2,'fixture-only','2001-01-01') returning id",[adminEdited,member]);
+  for (let wake=0;wake<7;wake++){
+    await sql("update SHOP.notice_outbox set next_attempt_at='2001-01-01' where booking_id=$1 and event_key like 'admin-edit:technician:%'",[adminEdited]);
+    const jobs=await sql("select id,event_key from SHOP.claim_booking_notifications(20)");
+    assert.ok(jobs.every(j=>!j.event_key.startsWith('admin-edit:technician:')),'old worker receives no new-version jobs');
+    if(wake===0)assert.ok(jobs.some(j=>j.id===controlJob.id),'old worker still consumes original jobs');
+  }
+  const parked=await sql("select attempt_count,first_attempt_at,status from SHOP.notice_outbox where booking_id=$1 and event_key like 'admin-edit:technician:%'",[adminEdited]);
+  assert.deepEqual(parked,[{attempt_count:0,first_attempt_at:null,status:'pending'},{attempt_count:0,first_attempt_at:null,status:'pending'}]);
   const latestAdmin=(await sql("select updated_at from SHOP.bookings where id=$1",[adminEdited]))[0].updated_at;
   await adminChange(latestAdmin,b);
   assert.deepEqual(await editedJobs(),delivered,'no-change or stale retry does not enqueue again');
+  const newClaims=await sql("select id,attempt_count from SHOP.claim_booking_notifications_v2(20)");
   for(const j of delivered){
-    await sql("update SHOP.notice_outbox set status='sending',attempt_count=1,next_attempt_at=clock_timestamp()+interval '2 minutes' where id=$1",[j.id]);
+    assert.deepEqual(newClaims.find(job=>job.id===j.id),{id:j.id,attempt_count:1},'new worker starts the first real claim');
     assert.deepEqual(await rpc('platform_technician_booking_delivery',[t.id,j.id,1]),{leaseExpired:true},'mixed version leaves the job retryable');
     const message=await rpc('platform_admin_technician_edit_delivery',[t.id,j.id,1]);
     assert.equal(message.card.kind,'admin-edited');
@@ -493,6 +505,9 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
      'admin_update_booking_participant_items_request','admin_update_booking_items_request')
      and pg_get_functiondef(p.oid) like '%admin_technician_edit_enqueue%'`,[future.runtime_schema]);
   assert.equal(futureFuncs[0].hooked,3,'future merchant inherits all three hooks');
+  const [futureClaim]=await sql("select to_regprocedure(format('%I.claim_booking_notifications_v2(integer)',$1::text)) is not null ready",[future.runtime_schema]);
+  assert.equal(futureClaim.ready,true);
+
   await sql("update platform_private.tenants set features=features||'{"+'"frontdesk":true'+ "}'::jsonb where id=$1", [t.id]);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
  }finally{await h.db.close();}

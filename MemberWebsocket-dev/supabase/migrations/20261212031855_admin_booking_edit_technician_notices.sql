@@ -159,6 +159,45 @@ begin
  return replace(src,tail,E'\n  perform platform_private.admin_technician_edit_enqueue(pg_typeof('||b||'),p_booking_id,p_actor,admin_tech_before);'||tail);
 end $fn$;
 
+-- Both workers share the existing claim implementation. The old RPC does
+-- not select new-version jobs or run their retry-expiry update. In particular
+-- an older binary cannot consume five leases before any LINE delivery call.
+create function platform_private.install_admin_tech_claim_compat(s text)
+returns void language plpgsql security definer set search_path='' as $fn$
+declare src text; signature text; guard constant text:=$g$where status in ('pending','sending')$g$;
+begin
+ if coalesce(s,'') !~ '^business_[0-9a-f]{32}$' or not exists(
+   select 1 from platform_private.tenants t where t.runtime_schema=s
+ ) then raise exception 'ADMIN_TECHNICIAN_CLAIM_TENANT_DRIFT';end if;
+ if to_regprocedure(format('%I.claim_booking_notifications_core(integer,boolean)',s)) is not null then return;end if;
+ select pg_get_functiondef(format('%I.claim_booking_notifications(integer)',s)::regprocedure) into strict src;
+ signature:=format('FUNCTION %I.claim_booking_notifications(p_limit integer DEFAULT 20)',s);
+ if (length(src)-length(replace(src,signature,'')))<>length(signature)
+  or (length(src)-length(replace(src,guard,'')))<>2*length(guard)
+ then raise exception 'ADMIN_TECHNICIAN_CLAIM_CONTRACT_DRIFT';end if;
+ src:=replace(src,signature,format('FUNCTION %I.claim_booking_notifications_core(p_limit integer,p_admin_edits boolean)',s));
+ src:=replace(src,guard,guard||$g$
+    and (p_admin_edits or not (channel='technician' and event_key ~ '^admin-edit:technician:[0-9]{1,18}:[a-f0-9]{32}$'))$g$);
+ execute src;
+ execute format('revoke all on function %I.claim_booking_notifications_core(integer,boolean)
+   from public,anon,authenticated,service_role',s);
+ execute format($old$
+  create or replace function %1$I.claim_booking_notifications(p_limit integer default 20)
+   returns setof %1$I.notice_outbox language sql security definer set search_path='' as $b$
+    select * from %1$I.claim_booking_notifications_core(p_limit,false)
+   $b$
+ $old$,s);
+ execute format($new$
+  create function %1$I.claim_booking_notifications_v2(p_limit integer default 20)
+   returns setof %1$I.notice_outbox language sql security definer set search_path='' as $b$
+    select * from %1$I.claim_booking_notifications_core(p_limit,true)
+   $b$
+ $new$,s);
+ execute format('revoke all on function %I.claim_booking_notifications_v2(integer) from public,anon,authenticated',s);
+ execute format('grant execute on function %I.claim_booking_notifications_v2(integer) to service_role',s);
+end $fn$;
+revoke all on function platform_private.install_admin_tech_claim_compat(text) from public,anon,authenticated,service_role;
+
 -- Install after the existing hardened provisioner checks its unchanged
 -- tenant-only template. Cross-schema calls remain confined to this installer.
 create function platform_private.install_admin_technician_edit_hooks(tid uuid)
@@ -169,6 +208,7 @@ begin
  select runtime_schema into s from platform_private.tenants where id=tid;
  if s is distinct from ('business_'||replace(tid::text,'-','')) or s is null
   then raise exception 'ADMIN_TECHNICIAN_EDIT_TENANT_DRIFT';end if;
+ perform platform_private.install_admin_tech_claim_compat(s);
  foreach n in array names loop
   oid:=to_regprocedure(format('%I.%I(uuid,timestamptz,text,jsonb)',s,n));
   if oid is null then raise exception 'ADMIN_TECHNICIAN_EDIT_TENANT_DRIFT: %',n;end if;

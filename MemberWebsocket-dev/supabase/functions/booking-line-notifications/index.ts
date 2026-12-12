@@ -170,7 +170,9 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     // Repeating a wake is idempotent due to the existing unique event/recipient key.
     const fanout=await db.rpc('platform_notification_admin_fanout');
     if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
-    const claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
+    let claim = await db.rpc('claim_booking_notifications_v2', { p_limit: 20 });
+    // A missing RPC is proven not executed; do not retry a failed/uncertain claim.
+    if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
     const jobs = claim.data || [];
     let accepted = 0;
