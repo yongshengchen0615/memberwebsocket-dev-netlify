@@ -515,6 +515,7 @@
     }
     if (clientType === 'admin') assertCalendarDeleteAllowed(action, payload);
     if (clientType === 'admin' && action === 'admin.member-grants.add') {
+      if (window.NativeAdminWorkbench) return originalRequest(config, clientType, idToken, action, payload);
       return automationRequest(config, idToken, action, decorateGrantPayload(payload));
     }
     if (clientType === 'admin' && (action === 'admin.calendar-items.save' || action === 'admin.calendar-items.list')) {

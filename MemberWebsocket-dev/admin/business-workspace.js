@@ -5,7 +5,7 @@
  const nativeGrantPresets=data=>data?.authorization==='platform-root'&&Boolean(window.NativeAdminWorkbench);
  function canUseMemberAction(action,data=latest){
   if(data?.authorization==='platform-root'||window.NativeAdminWorkbench)
-   return nativeGrantPresets(data)&&(action==='grantPresets'||(['status','forceLogout'].includes(action)&&data.features?.membership===true));
+   return nativeGrantPresets(data)&&(action==='grantPresets'||(['status','forceLogout','manualGrant'].includes(action)&&data.features?.membership===true));
   if(data?.features?.membership===false)return false;
   const scoped=data?.operatorCapabilities?.memberActions;
   if(scoped)return scoped[action]===true;
@@ -243,7 +243,7 @@
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
     +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'')
     +(data.operatorCapabilities?.memberRecords===false?'0':'1')
-    +['status','remove','forceLogout','grantPresets'].map(key=>canUseMemberAction(key,data)?'1':'0').join('');
+    +['status','remove','forceLogout','grantPresets','manualGrant'].map(key=>canUseMemberAction(key,data)?'1':'0').join('');
   const changed=signature!==grantSignature;grantSignature=signature;
   const fresh=data!==latest;
   latest=data;
