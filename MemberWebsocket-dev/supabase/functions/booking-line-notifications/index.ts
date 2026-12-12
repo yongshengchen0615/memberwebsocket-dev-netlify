@@ -1,6 +1,6 @@
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
-import { loadAdminCopyText } from "./booking-actions.ts";
+import { isAdminNewBooking, loadAdminCopyText } from "./booking-actions.ts";
 import { loadMemberPendingBookingDetails } from './pending-details.mjs';
 import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
@@ -310,6 +310,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
 
 
         let verifiedAdminRecipient: string | null = null;
+        let adminCopyLiffId = '';
+        let adminCopyAllowed = false;
         if (job.channel === 'admin') {
           // Private queue stores the management identity, not the OA recipient.
           // Never send to that identity unless its current merchant-specific
@@ -324,6 +326,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             return;
           }
           verifiedAdminRecipient=bound.data.recipientId;
+          adminCopyLiffId = typeof bound.data.adminLiffId === 'string' ? bound.data.adminLiffId : '';
+          adminCopyAllowed = bound.data.bookingCopyAllowed === true;
         }
         let token = job.channel === 'admin' ? config.data.LINE_BOOKING_ADMIN_CHANNEL_ACCESS_TOKEN : job.channel === 'frontdesk' ? config.data.LINE_BOOKING_FRONTDESK_CHANNEL_ACCESS_TOKEN : config.data.LINE_BOOKING_MEMBER_CHANNEL_ACCESS_TOKEN;
         let deliveryJob = {
@@ -382,11 +386,18 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             deliveryJob = { ...job, message_text: `${base.slice(0, maxBaseLength)}\n${suffix}` };
           }
         }
-        if (job.channel === 'admin' && String(job.event_key || '').endsWith(':created') && job.booking_id) {
-          try {
-            const current = await loadAdminCopyText(db, job.booking_id);
-            deliveryJob = {...deliveryJob,...current,bookingStatus:current.status};
-          } catch { failed++; return; }
+        if (isAdminNewBooking(job)) {
+          deliveryJob = { ...deliveryJob, adminCopyLiffId, adminCopyAllowed,
+            adminCopyBusiness: businessContext()?.slug || '', copyText: '' };
+          if (adminCopyAllowed) {
+            try {
+              const current = await loadAdminCopyText(db, job.booking_id);
+              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status};
+            } catch {
+              // The original notice can still be delivered with the authenticated
+              // booking link. A copy-data failure must not change routing or retry.
+            }
+          }
         }
 
         if (job.channel === 'member' && String(job.event_key || '').endsWith(':reminder:day_before')) {

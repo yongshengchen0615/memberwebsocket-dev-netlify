@@ -101,6 +101,24 @@ test('AC-RECIPIENT-001/002/003: custom LINE Provider proof binds only verified r
   assert.deepEqual(delivery,{recipientId:recipient},'actual booking worker must resolve the independent OA recipient');
   assert.equal((await x.h.db.query('select public.platform_notification_admin_fanout($1) count',[x.t.id])).rows[0].count,0,
    'no existing event creates no extra notification job');
+  const fs=require('node:fs'),path=require('node:path');
+  const apply=file=>x.h.db.exec(fs.readFileSync(path.join(__dirname,'../../supabase/migrations',file),'utf8'));
+  for(const file of ['20261211092000_merchant_owner_operation_grants.sql',
+    '20261212094300_admin_booking_notice_copy_scope.sql'])await apply(file);
+  const resolve=async(tenant,actor,channel='2010123456')=>(await x.h.db.query(
+    'select public.platform_notification_delivery_recipient($1,$2,$3) result',[tenant,actor,channel])).rows[0].result;
+  const scoped=await resolve(x.t.id,owner);
+  assert.deepEqual(scoped,{recipientId:recipient,adminLiffId:'2010791619-admin',bookingCopyAllowed:true});
+  assert.equal(await resolve(x.t.id,owner,'2010123457'),null,'original wrong-OA denial is preserved');
+  const other=await x.h.approve('U'+'5'.repeat(32),'other-copy-shop',features);
+  assert.equal(await resolve(other.id,owner),null,'original cross-merchant denial is preserved');
+  await x.h.db.query("insert into platform_private.merchant_owner_permissions(tenant_id,owner_line_user_id,feature_grants,version) values($1,$2,$3,1)",[x.t.id,owner,{membership:true}]);
+  assert.equal((await resolve(x.t.id,owner)).bookingCopyAllowed,false,'notification must not bypass individual feature restriction');
+  await x.h.db.query("insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id,display_name,role,state,approved_at) values($1,$2,'通知專用','notification_admin','active',clock_timestamp())",[x.t.id,manager]);
+  await x.h.db.query("insert into platform_private.merchant_notification_recipients(tenant_id,login_line_user_id,messaging_channel_id,notification_line_user_id) values($1,$2,'2010123456',$3)",[x.t.id,manager,'U'+'7'.repeat(32)]);
+  assert.equal((await resolve(x.t.id,manager)).bookingCopyAllowed,false,'notification-only account cannot receive full copy');
+  const acl=(await x.h.db.query("select has_function_privilege('authenticated','public.platform_notification_delivery_recipient(uuid,text,text)','EXECUTE') allowed")).rows[0];
+  assert.equal(acl.allowed,false);
   assert.equal(x.urls.filter(u=>u.endsWith('/message/push')).length,1);
  }finally{await x.h.db.close();}
 });

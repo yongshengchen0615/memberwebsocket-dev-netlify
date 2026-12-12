@@ -973,6 +973,29 @@ async function expandGeneralBooking(p, bookingId='booking-1'){
 function seedBooking(s,status='pending'){
   s.bookings=[{bookingId:'booking-1',memberId:'member-1',memberDisplayName:'QA booking member',contactSurname:'QA',contactSalutation:'mr',contactPhone:'+886912345678',memberCode:'TEST1',bookingDate:today(),startTime:'10:00',endTime:'10:30',status,totalDurationMinutes:30,updatedAt:version,createdAt:version,items:[{serviceId:'service-1',serviceTitle:'QA service',quantity:1,unitDurationMinutes:30,subtotalMinutes:30,serviceType:'Body'}],benefits:[]}];
 }
+test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking, and copy waits for a click',async({page:p},info)=>{
+  if(typeof p.addInitScript !== 'function') return; // Real Chromium tests user-gesture clipboard.
+  const id='30000000-0000-4000-8000-000000000001';
+  seedBooking(info.fixture);
+  const b=info.fixture.bookings[0];
+  b.bookingId=id;
+  b.firstParticipantGender='male';
+  await p.addInitScript(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.lastCopied=text;}}});
+  });
+  const target=new URL(p.url());
+  target.searchParams.set('bookingId',id);
+  target.searchParams.set('bookingAction','copy');
+  await p.goto(target.href);
+  const card=p.locator('#bookingAdminQueue > .booking-detail-target');
+  await expect(card).toHaveAttribute('data-booking-id',id);
+  await expect(card).toHaveAttribute('open','');
+  await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
+  expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+  await card.locator('.booking-copy-button').click();
+  await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
+  expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
+});
 test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
   seedBooking(info.fixture);
   await booking(p,'bookingAdminQueueSubtab');
