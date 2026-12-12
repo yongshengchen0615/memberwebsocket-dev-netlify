@@ -98,6 +98,8 @@ const SQL_ERRORS = {
   PLATFORM_QUALIFICATION_TRANSITION:[409,'目前資格狀態不允許此操作，請重新載入。'],
   PLATFORM_QUALIFICATION_PROTECTED:[403,'不能移除自己的資格或最高管理員資格。'],
   PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'此管理員仍有名下商家或待審商家申請。請先處理商家管理權或申請，再移除資格。'],
+  POINT_CARD_NOT_AVAILABLE:[409,'這張集點卡目前無法使用。'],
+  PLATFORM_MEMBER_GRANT_INACTIVE:[409,'這位會員目前已停用，無法發放。'],
   PLATFORM_MEMBER_NOT_FOUND:[404,'找不到指定會員。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],
   PLATFORM_FEATURE_DISABLED:[403,'此功能尚未核准。'], PLATFORM_RESUME_NOT_READY:[409,'商家尚未完成開通，無法復權。'], TENANT_EXPIRED:[403,'使用期限已到，請聯絡總管理員。'],
@@ -291,6 +293,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
         const writeMemberStatus=body.action==='admin.member.update';
         const writeMemberLogout=body.action==='admin.member.force-logout';
+        const writeMemberGrant=body.action==='admin.member-grants.add';
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
@@ -298,7 +301,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
         const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberLogout||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberLogout||writeMemberGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -356,6 +359,28 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(live.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
+          }
+          if(writeMemberGrant){
+            const fields=new Set(['action','business','surface','workbenchSession','lineUserId','requestId','points','serviceTime']);
+            const {lineUserId,requestId,points,serviceTime}=body;
+            const minutes=serviceTime?.minutes;
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
+               !uuid.test(requestId||'')||(points===undefined&&serviceTime===undefined)||
+               (serviceTime!==undefined&&(!record(serviceTime)||Object.keys(serviceTime).length!==1||
+                 !Number.isSafeInteger(minutes)||minutes<1||minutes>1440))||
+               (points!==undefined&&(!Array.isArray(points)||points.length<1||points.length>20||
+                 points.some(item=>!record(item)||Object.keys(item).length!==2||!nativeId(item.cardId)||
+                   !Number.isSafeInteger(item.amount)||item.amount<1||item.amount>100)||
+                 new Set(points.map(item=>item.cardId)).size!==points.length)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認集點卡、點數或服務時間。');
+            if(tenant.features?.membership!==true||(points!==undefined&&tenant.features?.points!==true))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通所需的會員或集點功能。');
+            const result=await db.rpc('platform_root_native_member_manual_grant',{
+              p_slug:tenant.business,p_session_hash:digest,p_line_user_id:lineUserId,
+              p_request_id:requestId,p_points:points??null,p_minutes:minutes??null,
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
           }
           if(writeMemberLogout){
             if(tenant.features?.membership!==true)

@@ -1372,7 +1372,7 @@
     }
   }
 
-  async function refreshOpenMemberRecords() {
+  async function refreshOpenMemberRecords({throwOnFailure=false}={}) {
     if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)return;
     const lineUserId = String(state.memberRecords.lineUserId || '');
     if (!lineUserId || (els.memberRecordsModal.classList.contains('hidden') && els.memberUsagePanel.classList.contains('hidden'))) return;
@@ -1386,6 +1386,7 @@
       if (requestVersion !== state.memberRecords.requestVersion || state.memberRecords.lineUserId !== lineUserId) return;
       showMessage(els.memberRecordsMessage, error && error.message || '會員紀錄即時同步失敗，將於下一次資料更新時重試。');
       if (!els.memberRecordsModal.classList.contains('hidden')) showMessage(els.memberRecordsModalMessage, error && error.message || '會員紀錄即時同步失敗，將於下一次資料更新時重試。');
+      if(throwOnFailure)throw error;
     }
   }
 
@@ -1653,6 +1654,28 @@
       openMemberModal(member);
     });
 
+    const grantAction = document.createElement('button');
+    grantAction.type = 'button';
+    grantAction.className = 'button button-dark';
+    grantAction.textContent = '＋ 發放';
+    grantAction.addEventListener('click', async () => {
+      state.memberRecords.childOpener = grantAction;
+      grantAction.disabled = true;
+      const stillSelected=()=>!window.NativeAdminWorkbench || (state.memberRecords.childOpener===grantAction &&
+        !els.memberRecordsModal.classList.contains('hidden') && state.memberRecords.lineUserId===member.lineUserId);
+      hideMessage(els.memberRecordsModalMessage);
+      try {
+        if ((!window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('points')===true) && !state.loadedPanels.cards) await ensureAdminPanelData('cards');
+        if(stillSelected())openGrantModal(member);
+      } catch (error) {
+        if(!stillSelected())return;
+        state.memberRecords.childOpener = null;
+        showMessage(els.memberRecordsModalMessage, error && error.message || '無法載入發放資料，請稍後再試。');
+      } finally {
+        grantAction.disabled = false;
+      }
+    });
+
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
       if(canUseMemberAction('forceLogout')){
@@ -1664,28 +1687,10 @@
         actions.append(logoutAction);
       }
 
+      if(member.status==='active' && canUseMemberAction('manualGrant'))actions.append(grantAction);
       els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions);
       return;
     }
-
-    const grantAction = document.createElement('button');
-    grantAction.type = 'button';
-    grantAction.className = 'button button-dark';
-    grantAction.textContent = '＋ 發放';
-    grantAction.addEventListener('click', async () => {
-      state.memberRecords.childOpener = grantAction;
-      grantAction.disabled = true;
-      hideMessage(els.memberRecordsModalMessage);
-      try {
-        if (!state.loadedPanels.cards) await ensureAdminPanelData('cards');
-        openGrantModal(member);
-      } catch (error) {
-        state.memberRecords.childOpener = null;
-        showMessage(els.memberRecordsModalMessage, error && error.message || '無法載入發放資料，請稍後再試。');
-      } finally {
-        grantAction.disabled = false;
-      }
-    });
 
     const removeAction = document.createElement('button');
     removeAction.type = 'button'; removeAction.className = 'button button-outline'; removeAction.textContent = '移除會員全部資料';
@@ -4085,6 +4090,8 @@
   }
 
   function openGrantModal(member) {
+    const native=Boolean(window.NativeAdminWorkbench);
+    if(native && (!canUseMemberAction('manualGrant') || member.status!=='active'))return;
     const activeCards = activeGrantCards();
     state.grantRequestId = createRequestId();
     resetServiceGrant();
@@ -4097,7 +4104,10 @@
     els.grantStampAmount.value = '';
     els.grantServiceTimeMinutes.value = '';
     renderGrantMessagePresetOptions();
-    els.grantMessageSection.classList.remove('hidden');
+    els.grantMessageSection.classList.toggle('hidden',native);
+    els.grantMode.closest('label').hidden=native;
+    els.grantMode.querySelector('option[value="services"]').hidden=native;
+    document.getElementById('nativeGrantNotice').hidden=!native;
     els.grantPointRows.replaceChildren();
     els.grantPointHint.textContent = '勾選「發放集點」後選擇集點卡與點數。';
     els.grantPointHint.classList.remove('warning');
@@ -4184,7 +4194,7 @@
     });
   }
   async function changeGrantMode() {
-    if(els.grantMode.value==='services'&&window.BusinessWorkspace?.allows('membership','points','booking')===false)els.grantMode.value='manual';
+    if(els.grantMode.value==='services'&&(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('membership','points','booking')===false))els.grantMode.value='manual';
     const services = els.grantMode.value === 'services';
     const version = ++serviceGrant.version;
     serviceGrant.preview = null;
@@ -4282,13 +4292,15 @@
   }
   async function saveGrant(event) {
     event.preventDefault(); if (state.grantSaving || requireRefreshBeforeWrite(els.grantFormMessage)) return; hideMessage(els.grantFormMessage);
-    if (els.grantMode.value === 'services') return saveServiceItemGrant();
+    const native = Boolean(window.NativeAdminWorkbench);
+    if (native && !canUseMemberAction('manualGrant')) return;
+    if (!native && els.grantMode.value === 'services') return saveServiceItemGrant();
     const addStamps = els.grantStampsEnabled.checked; const addServiceTime = els.grantServiceTimeEnabled.checked;
     const points = collectGrantPoints(); const serviceTimeMinutes = Number(els.grantServiceTimeMinutes.value);
     if (!addStamps && !addServiceTime) return showMessage(els.grantFormMessage, '請至少勾選「發放集點」或「發放消費服務時間」。');
     if (addStamps && (!points.length || points.some((point) => !point.cardId || !Number.isInteger(point.amount) || point.amount < 1 || point.amount > 100) || new Set(points.map((point) => point.cardId)).size !== points.length)) return showMessage(els.grantFormMessage, '請為每張集點卡選擇不同卡片，並輸入 1–100 的整數點數。');
     if (addServiceTime && (!Number.isInteger(serviceTimeMinutes) || serviceTimeMinutes < 1 || serviceTimeMinutes > 1440)) return showMessage(els.grantFormMessage, '請輸入 1–1440 的整數分鐘數。');
-    const targetMember = state.members.find((member) => String(member.lineUserId || '') === String(els.grantMemberId.value || '')); const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId || (state.grantRequestId = createRequestId()), messagePresetId: String(els.grantMessagePreset.value || '') };
+    const targetMember = state.members.find((member) => String(member.lineUserId || '') === String(els.grantMemberId.value || '')); const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId || (state.grantRequestId = createRequestId()), ...(!native ? {messagePresetId:String(els.grantMessagePreset.value || '')} : {}) };
     if (addStamps) payload.points = points;
     if (addServiceTime) payload.serviceTime = { minutes: serviceTimeMinutes };
     state.grantSaving = true;
@@ -4301,6 +4313,18 @@
       const notificationMessage = result.notification && result.notification.status !== 'sent' ? `；${result.notification.message}` : '';
       state.grantSaving = false;
       closeGrantModal(); showGrantSuccess(details);
+      if(native){
+        try{
+          await Promise.all([refreshOpenMemberRecords({throwOnFailure:true}),state.nativeMemberRosterLoaded
+            ? loadMembersPage(state.memberPage.page,state.memberPage.query) : null]);
+          setSyncStatus(`發放完成：${details} · 已同步`,false);
+        }catch{
+          const warning='發放已完成，但畫面未更新，請重新整理確認。';
+          showOperationNotice(warning,'warning',5200);
+          setSyncStatus(warning,true);
+        }
+        return;
+      }
       if (await refreshAfterSuccessfulWrite('發放完成' + notificationMessage, null, false)) setSyncStatus(`發放完成：${details}${notificationMessage} · 已同步`, false);
     } catch (error) { handleActionError(error, els.grantFormMessage); } finally { state.grantSaving = false; setSaving(els.saveGrantButton, false); }
   }

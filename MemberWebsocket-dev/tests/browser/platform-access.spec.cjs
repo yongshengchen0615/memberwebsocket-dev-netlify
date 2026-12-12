@@ -2022,6 +2022,62 @@ test('native admin uses actual scoped tier and terms transactions without export
  }finally{await h.db.close();}
 });
 
+test('native root manual service-time grants require the selected merchant and preserve grant idempotency',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:false,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-manual-grants-one',features);
+  const second=await h.approve('U'+'2'.repeat(32),'native-manual-grants-two',features);
+  const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212145000_root_native_member_manual_grant.sql'])await h.db.exec(read(file));
+  const business=first.slug,surface='admin',member='U'+'9'.repeat(32);
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const seed=async(shop,code)=>{
+   const schema='business_'+shop.id.replaceAll('-','');
+   const {rows}=await h.db.query('insert into '+schema+".members(line_user_id,display_name,member_code,status) values($1,'測試會員',$2,'active') returning id",[member,code]);
+   return async()=>(await h.db.query('select count(*)::integer as count,coalesce(sum(minutes),0)::integer as minutes from '+schema+'.service_time_entries where member_id=$1',[rows[0].id])).rows[0];
+  };
+  const firstTotal=await seed(first,'NATIVE-GRANT-A'),secondTotal=await seed(second,'NATIVE-GRANT-B');
+  const payload={action:'admin.member-grants.add',business,surface,workbenchSession:exchanged.body.data.session,
+   lineUserId:member,requestId:crypto.randomUUID(),serviceTime:{minutes:40}};
+  const call=async args=>{
+   const res=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify(args)}));
+   return {status:res.status,body:await res.json()};
+  };
+  const schema='business_'+first.id.replaceAll('-','');
+  const unauthorizedPoints={...payload,requestId:crypto.randomUUID(),points:[{cardId:'ROOT-GRANT-CARD',amount:5}]};
+  expect((await call(unauthorizedPoints)).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
+  expect((await call({...payload,messagePresetId:'NO-LINE'})).status).toBe(400);
+  const grant=await call(payload);
+  expect(grant.body,h.rpc.lastError?.message||JSON.stringify(grant.body)).toMatchObject({ok:true});
+  expect((await call(payload)).status).toBe(200);
+  expect((await call({...payload,business:second.slug})).status).toBe(401);
+  expect(await firstTotal()).toEqual({count:1,minutes:40});
+  expect(await secondTotal()).toEqual({count:0,minutes:0});
+  expect((await call({...payload,serviceTime:{minutes:41}})).body.error.code).toBe('PLATFORM_REQUEST_CONFLICT');
+  expect((await h.db.query('select actor_line_user_id,actor_role from '+schema+".audit_logs where action='admin.member-grants.add'")).rows)
+   .toEqual([{actor_line_user_id:h.root,actor_role:'platform-root'}]);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{points}','true') where id=$1",[first.id]);
+  await h.db.query('insert into '+schema+".point_cards(card_id,title,status,created_by,updated_by) values('ROOT-GRANT-CARD','測試集點卡','active',$1,$1)",[h.root]);
+  const rollback={...unauthorizedPoints,points:[{cardId:'ROOT-GRANT-CARD',amount:5},{cardId:'MISSING-CARD',amount:1}]};
+  expect((await call(rollback)).body.error.code).toBe('POINT_CARD_NOT_AVAILABLE');
+  expect((await h.db.query('select count(*)::integer as count from '+schema+'.point_entries')).rows[0].count).toBe(0);
+  const points=await call(unauthorizedPoints);
+  expect(points.body,h.rpc.lastError?.message||JSON.stringify(points.body)).toMatchObject({ok:true,data:{applied:true}});
+  expect((await call(unauthorizedPoints)).body).toEqual(points.body);
+  expect((await h.db.query('select stamps from '+schema+'.point_balances')).rows).toEqual([{stamps:5}]);
+  expect(await firstTotal()).toEqual({count:2,minutes:80});
+  await h.db.query('update '+schema+".members set status='disabled' where line_user_id=$1",[member]);
+  expect((await call({...payload,requestId:crypto.randomUUID()})).body.error.code).toBe('PLATFORM_MEMBER_GRANT_INACTIVE');
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call({...payload,requestId:crypto.randomUUID()})).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
 test('native root member logout revokes one tenant without changing member or admin status',async()=>{
  const h=await businessFixture();
  try{
@@ -2169,6 +2225,14 @@ test('native root member 360 saves status on mobile without changing member deta
    profile:{displayName:'狀態測試商家'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage});
   if(b.action==='admin.member-records.list')return ok({member:nativeMember,records:{},counts:{}});
+  if(b.action==='admin.member-grants.add'){
+   expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,serviceTime:{minutes:40}});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b).not.toHaveProperty('messagePresetId');
+   expect(b).not.toHaveProperty('points');
+   nativeMember.serviceMinutesTotal+=40;
+   return ok({applied:true});
+  }
   if(b.action==='admin.member.force-logout'){
    expect(b).toMatchObject({lineUserId:nativeMember.lineUserId});
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -2188,6 +2252,20 @@ test('native root member 360 saves status on mobile without changing member deta
  await page.locator('#memberDirectoryTab').click();
  await page.getByRole('button',{name:'會員 360',exact:true}).click();
  const memberOverview=page.locator('#memberRecordsOverview');
+ const grantButton=memberOverview.getByRole('button',{name:'＋ 發放',exact:true});
+ await grantButton.click();
+ await expect(page.locator('#grantModal')).toBeVisible();
+ await expect(page.locator('#grantMessageSection')).toBeHidden();
+ await expect(page.locator('#grantMode option[value="services"]')).toBeHidden();
+ await page.locator('#closeGrantModal').click();
+ expect(calls.filter(call=>call.action==='admin.member-grants.add')).toHaveLength(0);
+ await grantButton.click();
+ await page.locator('#grantServiceTimeEnabled').check();
+ await page.locator('#grantServiceTimeMinutes').fill('40');
+ await page.locator('#saveGrantButton').click();
+ await expect(page.locator('#grantModal')).toBeHidden();
+ expect(calls.filter(call=>call.action==='admin.member-grants.add')).toHaveLength(1);
+ await expect(page.locator('#syncStatus')).toContainText('發放完成');
  await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
  await page.locator('#memberStatus').selectOption('disabled');
  await page.locator('#cancelMemberButton').click();
