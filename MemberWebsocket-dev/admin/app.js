@@ -4105,8 +4105,9 @@
     els.grantServiceTimeMinutes.value = '';
     renderGrantMessagePresetOptions();
     els.grantMessageSection.classList.toggle('hidden',native);
-    els.grantMode.closest('label').hidden=native;
-    els.grantMode.querySelector('option[value="services"]').hidden=native;
+    const serviceModeAvailable=!native||canUseNativeServiceGrant();
+    els.grantMode.closest('label').hidden=!serviceModeAvailable;
+    els.grantMode.querySelector('option[value="services"]').hidden=!serviceModeAvailable;
     document.getElementById('nativeGrantNotice').hidden=!native;
     els.grantPointRows.replaceChildren();
     els.grantPointHint.textContent = '勾選「發放集點」後選擇集點卡與點數。';
@@ -4193,8 +4194,9 @@
       input.closest('.grant-service-row').querySelector('input[type="number"]').disabled = !input.checked;
     });
   }
+  const canUseNativeServiceGrant=()=>window.BusinessWorkspace?.allows('membership','points','booking')===true;
   async function changeGrantMode() {
-    if(els.grantMode.value==='services'&&(window.NativeAdminWorkbench||window.BusinessWorkspace?.allows('membership','points','booking')===false))els.grantMode.value='manual';
+    if(els.grantMode.value==='services'&&(window.NativeAdminWorkbench?!canUseNativeServiceGrant():window.BusinessWorkspace?.allows('membership','points','booking')===false))els.grantMode.value='manual';
     const services = els.grantMode.value === 'services';
     const version = ++serviceGrant.version;
     serviceGrant.preview = null;
@@ -4266,8 +4268,9 @@
   }
   async function saveServiceItemGrant() {
     if (!serviceGrant.preview) return showMessage(els.grantFormMessage, '請先預覽並確認發放明細。');
-    const targetMember = state.members.find(member => member.lineUserId === els.grantMemberId.value);
-    const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId, items: collectServiceGrantItems(), expectedPreview: serviceGrant.preview, messagePresetId: els.grantMessagePreset.value };
+    const native=Boolean(window.NativeAdminWorkbench);
+    if(native&&!canUseNativeServiceGrant())return;
+    const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId, items: collectServiceGrantItems(), expectedPreview: serviceGrant.preview, ...(!native?{messagePresetId:els.grantMessagePreset.value}:{}) };
     state.grantSaving = true;
     els.grantMode.disabled = true;
     els.grantServiceFields.querySelectorAll('input,button').forEach(node => node.disabled = true);
@@ -4278,6 +4281,7 @@
       const details = serviceGrantSummary(result.grant?.preview || payload.expectedPreview);
       state.grantSaving = false;
       closeGrantModal(); showGrantSuccess(details);
+      if(native){await refreshNativeGrant(details);return;}
       const notice = result.notification?.status === 'failed' ? '；' + result.notification.message : '';
       await refreshAfterSuccessfulWrite('發放完成：' + details + notice, null, false);
     } catch (error) {
@@ -4294,7 +4298,7 @@
     event.preventDefault(); if (state.grantSaving || requireRefreshBeforeWrite(els.grantFormMessage)) return; hideMessage(els.grantFormMessage);
     const native = Boolean(window.NativeAdminWorkbench);
     if (native && !canUseMemberAction('manualGrant')) return;
-    if (!native && els.grantMode.value === 'services') return saveServiceItemGrant();
+    if (els.grantMode.value === 'services') return saveServiceItemGrant();
     const addStamps = els.grantStampsEnabled.checked; const addServiceTime = els.grantServiceTimeEnabled.checked;
     const points = collectGrantPoints(); const serviceTimeMinutes = Number(els.grantServiceTimeMinutes.value);
     if (!addStamps && !addServiceTime) return showMessage(els.grantFormMessage, '請至少勾選「發放集點」或「發放消費服務時間」。');
@@ -4313,20 +4317,21 @@
       const notificationMessage = result.notification && result.notification.status !== 'sent' ? `；${result.notification.message}` : '';
       state.grantSaving = false;
       closeGrantModal(); showGrantSuccess(details);
-      if(native){
-        try{
-          await Promise.all([refreshOpenMemberRecords({throwOnFailure:true}),state.nativeMemberRosterLoaded
-            ? loadMembersPage(state.memberPage.page,state.memberPage.query) : null]);
-          setSyncStatus(`發放完成：${details} · 已同步`,false);
-        }catch{
-          const warning='發放已完成，但畫面未更新，請重新整理確認。';
-          showOperationNotice(warning,'warning',5200);
-          setSyncStatus(warning,true);
-        }
-        return;
-      }
+      if(native){await refreshNativeGrant(details);return;}
       if (await refreshAfterSuccessfulWrite('發放完成' + notificationMessage, null, false)) setSyncStatus(`發放完成：${details}${notificationMessage} · 已同步`, false);
     } catch (error) { handleActionError(error, els.grantFormMessage); } finally { state.grantSaving = false; setSaving(els.saveGrantButton, false); }
+  }
+
+  async function refreshNativeGrant(details){
+    try{
+      await Promise.all([refreshOpenMemberRecords({throwOnFailure:true}),state.nativeMemberRosterLoaded
+        ? loadMembersPage(state.memberPage.page,state.memberPage.query) : null]);
+      setSyncStatus(`發放完成：${details} · 已同步`,false);
+    }catch{
+      const warning='發放已完成，但畫面未更新，請重新整理確認。';
+      showOperationNotice(warning,'warning',5200);
+      setSyncStatus(warning,true);
+    }
   }
 
   function switchPanel(panel) {

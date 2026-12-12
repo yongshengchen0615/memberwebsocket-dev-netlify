@@ -2022,6 +2022,130 @@ test('native admin uses actual scoped tier and terms transactions without export
  }finally{await h.db.close();}
 });
 
+test('native root service grant catalog lists only active services for the selected merchant',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:true,events:false,calendar:false,integrations:false,booking:true,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-service-grant-one',features);
+  const second=await h.approve('U'+'2'.repeat(32),'native-service-grant-two',features);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const seed=async(shop,title,active)=>{
+   const schema='business_'+shop.id.replaceAll('-','');
+   await h.db.query('insert into '+schema+".booking_service_types(name) values('測試分類') on conflict do nothing");
+   const {rows}=await h.db.query('insert into '+schema+".booking_services(title,duration_minutes,service_type,is_active,counts_toward_membership,requires_companion_service,created_by) values($1,31,'測試分類',$2,true,false,'catalog-fixture') returning id",[title,active]);
+   return rows[0].id;
+  };
+  const active=await seed(first,'本店服務',true);
+  await seed(first,'本店停用服務',false);
+  await seed(second,'另一店服務',true);
+  const business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const args={action:'admin.service-grants.catalog',business,surface,workbenchSession:exchanged.body.data.session};
+  const call=async(overrides={})=>{
+   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...args,...overrides})}));
+   return {status:response.status,body:await response.json()};
+  };
+  const catalog=await call();
+  expect(catalog.status,JSON.stringify(catalog.body)).toBe(200);
+  expect(catalog.body.data.services).toEqual([
+   {serviceId:active,title:'本店服務',serviceType:'測試分類',durationMinutes:31,countsTowardMembership:true,requiresCompanionService:false},
+   {serviceId:'00000000-0000-4000-8000-000000000010',title:'到店準備',serviceType:null,durationMinutes:10,countsTowardMembership:false,requiresCompanionService:false},
+  ]);
+  expect((await call({business:second.slug})).status).toBeGreaterThanOrEqual(400);
+  expect((await call({tenantId:second.id})).status).toBe(400);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{points}','false') where id=$1",[first.id]);
+  expect((await call()).status).toBe(403);
+  const rpc='public.platform_root_native_service_grant_catalog(text,text)';
+  expect((await h.db.query("select has_function_privilege('anon',$1,'execute') anon,has_function_privilege('authenticated',$1,'execute') authenticated",[rpc])).rows[0])
+   .toEqual({anon:false,authenticated:false});
+ }finally{await h.db.close();}
+});
+
+test('native root previews service time and points without changing member balances',async()=>{
+ const h=await businessFixture({lineProvider:async()=>{throw new Error('Service grant must never call LINE');}});
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:true,events:false,calendar:false,integrations:false,booking:true,testing:false,usage:false};
+  const shop=await h.approve('U'+'2'.repeat(32),'native-service-preview',features);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261212171000_root_native_service_item_grants.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  const schema='business_'+shop.id.replaceAll('-','');
+  const one=async(sql,args=[])=>(await h.db.query(sql,args)).rows[0];
+  const lineUserId='U'+'9'.repeat(32);
+  const member=await one('insert into '+schema+".members(line_user_id,display_name,member_code,status) values($1,'合成會員','ROOTPREVIEW','active') returning id",[lineUserId]);
+  const terms=await one('insert into '+schema+".membership_terms(version,title,body,scope,status,created_by,updated_by) values('preview-fixture','Fixture','Fixture','production','active','fixture','fixture') returning id");
+  await h.db.query('insert into '+schema+'.membership_consents(member_id,terms_id) values($1,$2)',[member.id,terms.id]);
+  await h.db.query('update '+schema+".members set membership_status='active' where id=$1",[member.id]);
+  const type=await one('insert into '+schema+".booking_service_types(name) values('測試服務') returning id");
+  const card=await one('insert into '+schema+".point_cards(card_id,title,status,created_by,updated_by) values('FIXTURE-PREVIEW','測試集點','active','fixture','fixture') returning id");
+  await h.db.query('insert into '+schema+'.booking_service_type_rewards(service_type_id,point_card_id,minutes_per_point) values($1,$2,30)',[type.id,card.id]);
+  const service=await one('insert into '+schema+".booking_services(title,duration_minutes,service_type,is_active,counts_toward_membership,requires_companion_service,created_by) values('測試 31 分',31,'測試服務',true,true,false,'fixture') returning id");
+  const business=shop.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const args={action:'admin.service-grants.preview',business,surface,workbenchSession:exchanged.body.data.session,lineUserId,items:[{serviceId:service.id,quantity:2}]};
+  const totals=()=>one('select (select count(*)::int from '+schema+'.service_time_entries where member_id=$1) minutes,(select count(*)::int from '+schema+'.point_entries where member_id=$1) points',[member.id]);
+  const before=await totals();
+  const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify(args)}));
+  const body=await response.json();
+  expect(response.status,JSON.stringify(body)).toBe(200);
+  expect(body.data.preview).toMatchObject({
+   totalMinutes:62,serviceMinutes:62,points:[{cardId:'FIXTURE-PREVIEW',cardTitle:'測試集點',amount:2}],
+   items:[{serviceId:service.id,quantity:2,durationMinutes:31}],
+  });
+  const merchantAdmin='U'+'2'.repeat(32);
+  const legacy=await one('select '+schema+'.preview_service_member_grant($1,$2,$3) preview',[merchantAdmin,lineUserId,JSON.stringify(args.items)]);
+  expect(body.data.preview).toEqual(legacy.preview);
+  expect(await totals()).toEqual(before);
+  const submit=async(expectedPreview,requestId,items=args.items)=>{
+   const write=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...args,action:'admin.service-grants.add',items,requestId,expectedPreview})}));
+   return {status:write.status,body:await write.json()};
+  };
+  const requestId=crypto.randomUUID();
+  const expected=body.data.preview;
+  await h.db.query('update '+schema+'.booking_services set duration_minutes=32 where id=$1',[service.id]);
+  const stale=await submit(expected,requestId);
+  expect(stale.body).toMatchObject({ok:false,error:{code:'SERVICE_GRANT_PREVIEW_STALE'}});
+  expect(stale.status).toBe(409);
+  expect(await totals()).toEqual(before);
+  const refresh=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify(args)}));
+  const fresh=(await refresh.json()).data.preview;
+  expect(fresh.serviceMinutes).toBe(64);
+  const applied=await submit(fresh,requestId);
+  expect(applied.status,JSON.stringify(applied.body)).toBe(200);
+  expect(applied.body.data.grant).toMatchObject({applied:true,preview:fresh});
+  const replayed=await submit(fresh,requestId);
+  expect(replayed.body.data.grant).toMatchObject({applied:false,alreadyApplied:true});
+  expect((await submit(fresh,requestId,[{serviceId:service.id,quantity:1}])).status).toBe(409);
+  expect(await totals()).toEqual({minutes:before.minutes+1,points:before.points+1});
+  expect(await one('select coalesce(sum(minutes),0)::int minutes from '+schema+'.service_time_entries where member_id=$1',[member.id])).toEqual({minutes:64});
+  expect(await one('select coalesce(sum(amount),0)::int points from '+schema+'.point_entries where member_id=$1',[member.id])).toEqual({points:2});
+  expect(await one('select actor_line_user_id,actor_role from '+schema+".audit_logs where action='admin.service-grants.add' and target_id=$1",[lineUserId]))
+   .toEqual({actor_line_user_id:h.root,actor_role:'platform-root'});
+
+  const countEvents=()=>one('select count(*)::int as n from '+schema+".realtime_events where scope='all' and event_type='admin.member-grants.add'");
+  expect(await countEvents()).toEqual({n:1});
+  const blocked=crypto.randomUUID();
+  await h.db.exec(`create function platform_private.fixture_cancel_service_grant() returns trigger language plpgsql as $$
+   begin raise exception 'FIXTURE_FORCE_ROLLBACK'; end $$;
+   create trigger fixture_cancel_service_grant before insert on platform_private.requests
+   for each row when (NEW.request_id='${blocked}'::uuid) execute function platform_private.fixture_cancel_service_grant();`);
+  expect((await submit(fresh,blocked)).status).toBe(503);
+  expect(await totals()).toEqual({minutes:before.minutes+1,points:before.points+1});
+  expect(await countEvents()).toEqual({n:1});
+  expect(await one('select count(*)::int n from platform_private.requests where request_id=$1',[blocked])).toEqual({n:0});
+  await h.db.query("update platform_private.super_admins set enabled=false where line_user_id=$1",[h.root]);
+  expect((await submit(fresh,requestId)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
 test('native root manual service-time grants require the selected merchant and preserve grant idempotency',async()=>{
  const h=await businessFixture();
  try{
@@ -2202,6 +2326,74 @@ test('native root member status is scoped, audited and safe to replay',async()=>
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
   expect((await call('admin.member.update',statusChange)).status).toBe(403);
  }finally{await h.db.close();}
+});
+
+test('native Member 360 selects services, confirms a preview and sends no LINE preset',async({page})=>{
+ const calls=[],shop='native-services-ui-fixture',serviceId='70000000-0000-4000-8000-000000000001';
+ const member={lineUserId:'U'+'9'.repeat(32),displayName:'合成會員',memberCode:'MEM-SVC-FIXTURE',status:'active',membershipStatus:'active',serviceMinutesTotal:0};
+ const features={membership:true,points:true,events:false,calendar:false,booking:true};
+ const service={serviceId,title:'測試服務',serviceType:'測試類別',durationMinutes:45,countsTowardMembership:true,requiresCompanionService:false};
+ const preview={items:[{...service,quantity:1}],totalMinutes:45,serviceMinutes:45,points:[],rules:[]};
+ await page.setViewportSize({width:390,height:860});
+ await page.addInitScript(business=>{
+  if(new URL(location.href).searchParams.has('platformWorkbench')&&!sessionStorage.getItem('fixture-entered')){
+   sessionStorage.setItem('fixture-entered','true');
+   sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+    business,surface:'admin',session:'d'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+   }));
+  }
+ },shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
+ }));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push(b);
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'商家',features});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
+  expect(b).not.toHaveProperty('idToken');
+  const memberPage={page:1,pageSize:100,total:1,totalPages:1};
+  if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'商家'},
+   role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[member],memberPage});
+  if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
+  if(b.action==='admin.pointcards.list')return ok({cards:[]});
+  if(b.action==='admin.service-grants.catalog')return ok({services:[service]});
+  if(b.action==='admin.service-grants.preview'){
+   expect(b.items).toEqual([{serviceId,quantity:1}]);
+   return ok({preview});
+  }
+  if(b.action==='admin.service-grants.add'){
+   expect(b).toMatchObject({lineUserId:member.lineUserId,items:[{serviceId,quantity:1}],expectedPreview:preview});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b).not.toHaveProperty('messagePresetId');
+   member.serviceMinutesTotal=45;
+   return ok({grant:{applied:true,preview}});
+  }
+  return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await page.locator('#memberRecordsOverview').getByRole('button',{name:'＋ 發放',exact:true}).click();
+ await expect(page.locator('#grantMode')).toBeVisible();
+ await page.locator('#grantMode').selectOption('services');
+ await page.locator('[data-service-grant-id="'+serviceId+'"]').check();
+ await expect(page.locator('#grantMessageSection')).toBeHidden();
+ await expect(page.locator('#saveGrantButton')).toBeDisabled();
+ await page.locator('#previewServiceGrantButton').click();
+ await expect(page.locator('#grantServicePreview')).toContainText('45 分鐘');
+ expect(calls.filter(b=>b.action==='admin.service-grants.add')).toHaveLength(0);
+ await page.locator('#saveGrantButton').click();
+ await expect(page.locator('#grantModal')).toBeHidden();
+ await expect(page.locator('#syncStatus')).toContainText('發放完成');
+ expect(calls.filter(b=>b.action==='admin.service-grants.add')).toHaveLength(1);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
 });
 
 test('native root member 360 saves status on mobile without changing member details',async({page})=>{
