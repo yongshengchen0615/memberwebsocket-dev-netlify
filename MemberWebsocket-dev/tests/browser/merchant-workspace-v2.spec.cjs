@@ -710,3 +710,44 @@ test('AC-MERCHANT-NAME-005 — normal admin page renames independently from the 
   expect(browser.errors).toEqual([]);
  }finally{await page.close();await h.db.close();}
 });
+
+test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost response, and requires reapplication',async({page,context})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]}),applicant=await context.newPage();
+ try{
+  await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261212104700_admin_qualification_remove.sql'),'utf8'));
+  const submitted=await h.platformCall({action:'platform.qualification.submit',requestId:crypto.randomUUID()},'manager');
+  expect(submitted.status).toBe(200);
+  const q=submitted.body.data.qualification;
+  const approved=await h.platformCall({action:'platform.qualification.review',qualificationId:q.id,expectedVersion:q.version,decision:'approved',requestId:crypto.randomUUID()},'root');
+  expect(approved.status).toBe(200);
+  await h.rpc('platform_record_access_request',{p_actor:h.owner,p_display_name:'未核准的 Platform 訪客'});
+  const one=await wire(page,h,'root',{loseAction:'platform.qualification.remove'});
+  const two=await wire(applicant,h,'manager');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/platform/');
+  const row=page.locator('#qualificationList article').filter({hasText:'商家管理員'});
+  await expect(row).toHaveCount(1);
+  const remove=row.getByRole('button',{name:'移除管理員資格'});
+  await remove.click();
+  const dialog=page.locator('#v2ReviewDialog');
+  await expect(dialog).toContainText('須重新申請及審核');
+  await page.locator('#closeV2Review').click();
+  await expect(dialog).not.toBeVisible();
+  expect(one.calls.filter(c=>c.action==='platform.qualification.remove')).toHaveLength(0);
+  await remove.click();
+  await page.locator('#reviewReason').fill('合成測試：移除資格');
+  await page.getByRole('button',{name:'確認移除'}).click();
+  await expect(page.locator('#confirmV2Review')).toHaveText('重試相同審核操作');
+  await page.locator('#confirmV2Review').click();
+  await expect(row).toContainText('資格已移除，須重新申請');
+  await expect(row.getByRole('button',{name:'恢復管理員資格'})).toHaveCount(0);
+  const writes=one.calls.filter(c=>c.action==='platform.qualification.remove');
+  expect(writes).toHaveLength(2);expect(writes[0].requestId).toBe(writes[1].requestId);
+  await applicant.goto(base+'/admin/');
+  await expect(applicant.locator('#qualificationStatus')).toContainText('資格已移除');
+  await applicant.getByRole('button',{name:'重新申請管理員資格'}).click();
+  await expect(applicant.locator('#qualificationStatus')).toContainText('等待');
+  expect(one.errors).toEqual([]);expect(two.errors).toEqual([]);
+ }finally{await applicant.close();await h.db.close();}
+});
