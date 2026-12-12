@@ -254,7 +254,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       if(Object.hasOwn(body,'workbenchSession')){
         // Native root sessions are not LINE tokens or tenant admin grants.
         // No unregistered route may fall through to a different login mode.
-        const readDesk=['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get',
+        const readDesk=['platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list',
           'platform.frontdesk.shared-ops.source.get','platform.frontdesk.shared-ops.get'].includes(body.action);
         const writeDesk=['platform.frontdesk.settings.save','platform.frontdesk.settings.discard','platform.frontdesk.preferences.save','platform.frontdesk.rejection-settings.save',
           'platform.frontdesk.staff.save','platform.frontdesk.staff.batch','platform.frontdesk.staff.delete',
@@ -759,6 +759,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             name:tenant.name,slug:tenant.business,status:'active',expired:false,onboarding:{adminReady:true},
             features:{booking:tenant.features?.booking===true,frontdesk:tenant.features?.frontdesk===true},
           }}});
+        if(body.action==='platform.frontdesk.history.list'){
+          if(deskSettingsOnly)
+            throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','櫃檯功能開通後才可查看預約紀錄。');
+          if(!['confirmed','rejected'].includes(body.status))
+            throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的櫃檯預約紀錄分類。');
+          const history=await db.rpc('platform_root_native_frontdesk_history',{
+            p_slug:tenant.business,p_session_hash:digest,p_status:body.status,
+          });
+          if(history.error)throw databaseError(history.error);
+          return json({ok:true,data:history.data});
+        }
         if(body.action==='platform.frontdesk.settings.discard'){
           if(!deskSettingsOnly)throw new PlatformError(403,'WORKBENCH_ACTION_UNAVAILABLE','只有尚未套用的櫃檯設定可撤回。');
           if(!uuid.test(body.requestId||'')||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1)

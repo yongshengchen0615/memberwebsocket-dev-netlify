@@ -1379,22 +1379,40 @@ test('native workbench browser handoff does not carry a LINE token or credential
  expect(work.remaining).toBeNull();
 });
 
-test('a native frontdesk session explicitly identifies the root and is not a generic platform grant',async()=>{
- const h=await businessFixture(), origin='https://allowed.test';
+test('a native frontdesk session explicitly identifies the root and is not a generic platform grant',async({page})=>{
+ test.setTimeout(45000);
+ const h=await businessFixture({beforeWebhookMigration:true}), origin='https://allowed.test';
  const send=async(body)=>{
   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:origin},body:JSON.stringify(body)}));
   return {status:response.status,body:await response.json()};
  };
  try {
-  await installRootSettingsFixture(h.db);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261205164518_root_preconfigure_frontdesk_preferences.sql'])
-   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  await installNativeFrontdeskLineFixture(h.db);
+  const read=file=>fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8');
+  const paired=read('20261121134500_frontdesk_paired_audit_timestamp.sql');
+  await h.db.exec(paired.slice(0,paired.indexOf('-- This helper runs as a trusted private function')));
+  await h.db.exec(read('20261121180000_frontdesk_review_history.sql'));
+  await h.db.exec(read('20261212075300_root_native_frontdesk_history.sql'));
   const redirectPolicy=fs.readFileSync(path.join(root,'supabase/migrations','20261211165001_frontdesk_pending_redirect.sql'),'utf8');
   await h.db.exec(redirectPolicy.split('-- active-writers')[0]+redirectPolicy.split('-- native-closed-drafts')[1]);
   const merchant='U'+'2'.repeat(32);
   const first=await h.approve(merchant,'native-desk-access-one');
   const second=await h.approve(merchant,'native-desk-access-two');
   await h.db.query("update platform_private.tenants set features=features||jsonb_build_object('frontdesk',true) where id in ($1,$2)",[first.id,second.id]);
+  const records=new Map();
+  for(const tenant of [first,second]){
+   // This compact fixture does not automatically apply the existing
+   // rejection-notice migration's tenant column.
+   expect(tenant.runtime_schema).toMatch(/^business_[0-9a-f]{32}$/);
+   await h.db.exec(`alter table ${tenant.runtime_schema}.bookings add column if not exists rejection_reason text`);
+   for(const category of ['confirmed','rejected']){
+    const id=crypto.randomUUID();
+    await h.db.query(`insert into ${tenant.runtime_schema}.booking_audit_events
+      (actor_line_user_id,actor_role,action,target_type,target_id,result)
+      values ($1,'frontdesk',$2,'booking',$3,'success')`,['U'+'4'.repeat(32),'BOOKING_'+category.toUpperCase(),id]);
+    records.set(tenant.id+category,id);
+   }
+  }
   const target={business:first.slug,surface:'frontdesk'};
   const open=await send({action:'platform.root.merchant-workbench.open',...target,idToken:'root'});
   expect(open.status).toBe(200);
@@ -1409,16 +1427,78 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
   }});
   expect((await send({...request,business:second.slug})).status).toBe(401);
   expect((await send({...request,action:'platform.bootstrap',idToken:'root'})).status).toBe(403);
-  expect((await send({...request,action:'platform.frontdesk.history.list',status:'confirmed'})).status).toBe(403);
+  const history=status=>send({...request,action:'platform.frontdesk.history.list',status});
+  for(const status of ['confirmed','rejected']){
+   const rows=await history(status);
+   expect(rows.status,JSON.stringify(rows.body)+" "+h.rpc.lastError?.message).toBe(200);
+   expect(rows.body.data).toMatchObject({status,limit:50,items:[{bookingId:records.get(first.id+status)}]});
+   expect(rows.body.data.items).toHaveLength(1);
+   const legacy=await h.db.query("select public.platform_frontdesk_history($1,$2,now(),$3) as result",[merchant,first.id,status]);
+   expect(legacy.rows[0].result).toEqual(rows.body.data);
+  }
+  expect((await history('waiting')).status).toBe(400);
+  expect((await send({...request,action:'platform.frontdesk.history.list',status:'confirmed',business:second.slug})).status).toBe(401);
+  expect((await send({...request,action:'platform.frontdesk.history.list',status:'confirmed',surface:'admin'})).status).toBe(403);
+  const acl=await h.db.query(`select has_function_privilege('anon',$1,'execute') as anon,
+   has_function_privilege('authenticated',$1,'execute') as browser,
+   has_function_privilege('service_role',$1,'execute') as service`,
+   ['public.platform_root_native_frontdesk_history(text,text,text)']);
+  expect(acl.rows[0]).toEqual({anon:false,browser:false,service:true});
+  const browserTraffic=[];
+  await page.route('**/config.json',route=>route.fulfill({json:{
+   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+   supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin'
+  }}));
+  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:''}));
+  await page.addInitScript(value=>sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify(value)),exchange.body.data);
+  await page.route('https://fixture.supabase.co/functions/v1/platform-api',async route=>{
+   const req=route.request().postDataJSON();
+   browserTraffic.push(req.action);
+   // Render existing settings; access and both history tabs use the actual
+   // scoped backend and test database, not a success response fixture.
+   const response=req.action==='platform.business.public'
+    ? {status:200,body:{ok:true,data:{business:first.slug,name:first.name,booking:true,features:{booking:true,frontdesk:true},version:1}}}
+    : req.action==='platform.frontdesk.get'
+     ? {status:200,body:{ok:true,data:{version:1,frontdesk:{enabled:true,liffId:'2010999999-desk',loginChannelId:'2010999999'},staff:[]}}}
+    : req.action.startsWith('platform.frontdesk.shared-ops.')
+     ? {status:200,body:{ok:true,data:{canManage:false}}}
+     : await send(req);
+   return route.fulfill({status:response.status,headers:{'Access-Control-Allow-Origin':base},json:response.body});
+  });
+  await page.setViewportSize({width:390,height:800});
+  await page.goto(base+'/admin/frontdesk-settings/?business='+first.slug+'&platformWorkbench=1');
+  const settings=page.locator('#frontdeskSettingsRoot');
+  await expect(page.locator('#frontdeskPageContent')).toBeVisible();
+  for(const name of ['確認預約','拒絕預約']){
+   await settings.getByRole('tab',{name,exact:true}).click();
+   await expect(settings.locator('.frontdesk-history-card')).toHaveCount(1);
+   await expect(page.locator('#frontdeskPageGate')).toBeHidden();
+  }
+  await settings.getByRole('tab',{name:'LINE 設定',exact:true}).click();
+  await expect(settings.locator('[name=loginChannelId]')).toBeVisible();
+  expect(browserTraffic.filter(action=>action==='platform.frontdesk.history.list')).toHaveLength(2);
+  // Expiry of the original handoff is independent of browsing history. An
+  // expired session never recovers data through the new projection.
+  const oldSession=await h.db.query(
+   "update platform_private.root_native_workbench_sessions set expires_at=now()-interval '1 second' where tenant_id=$1 and surface='frontdesk' returning 1 as expired",
+   [first.id]);
+  expect(oldSession.rows).toHaveLength(1);
+  expect((await history('confirmed')).status).toBe(401);
+  await settings.getByRole('tab',{name:'確認預約',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'請重新開啟總管理工作台',exact:true})).toBeVisible();
+  await expect(settings.locator('.frontdesk-history-card')).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem('platform-native-workbench-session-v1'))).toBeNull();
+  await page.goto('about:blank');
+
   await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(jsonb_set(features,'{booking}','false'),'{frontdesk}','false') WHERE id=$1",[first.id]);
-  const closed=await send(request);
-  expect(closed.status,JSON.stringify(closed.body)).toBe(200);
-  expect(closed.body.data).toMatchObject({authorization:'platform-root',settingsOnly:true,tenant:{features:{booking:false,frontdesk:false}}});
   const reopened=await send({action:'platform.root.merchant-workbench.open',...target,idToken:'root'});
   expect(reopened.status).toBe(200);
   const newSession=await send({action:'platform.root.merchant-workbench.exchange',...target,handoff:reopened.body.data.handoff});
   expect(newSession.status).toBe(200);
   const closedCall=(action,payload={})=>send({action,...target,workbenchSession:newSession.body.data.session,...payload});
+  const closed=await closedCall('platform.frontdesk.access');
+  expect(closed.status,JSON.stringify(closed.body)).toBe(200);
+  expect(closed.body.data).toMatchObject({authorization:'platform-root',settingsOnly:true,tenant:{features:{booking:false,frontdesk:false}}});
   expect((await closedCall('platform.frontdesk.history.list',{status:'confirmed'})).status).toBe(403);
   expect((await closedCall('platform.frontdesk.staff.batch',{updates:[]})).status).toBe(403);
   const before=await closedCall('platform.frontdesk.get');
@@ -1446,7 +1526,8 @@ test('a native frontdesk session explicitly identifies the root and is not a gen
   expect(activated.rows[0].cfg).toMatchObject({...preferences,rejectionSettings:{dropdownTitle:rejection.dropdownTitle}});
   expect(await live()).toEqual(activated.rows[0].cfg);
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
-  expect((await send(request)).status).toBe(403);
+  expect((await closedCall('platform.frontdesk.access')).status).toBe(403);
+  expect((await closedCall('platform.frontdesk.history.list',{status:'rejected'})).status).toBe(403);
  }finally{await h.db.close();}
 });
 
