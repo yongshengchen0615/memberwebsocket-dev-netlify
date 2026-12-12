@@ -4351,6 +4351,30 @@
     els.adminView.classList.toggle('hidden', view !== 'admin');
     // Route-only shortcut: never show a business setting for unscoped, expired,
     // unauthenticated or failed admin sessions. Server permission checks remain authoritative.
+    const renameButton=document.getElementById('merchantNameAdminButton');
+    const renameStatus=document.getElementById('merchantNameAdminStatus');
+    if(view==='admin'&&state.config?.productizedAdmin===true&&state.config.business&&state.idToken){
+      const {config,idToken}=state;
+      const scope=config.business;
+      window.MerchantNameEditor?.connect({button:renameButton,key:idToken+':'+scope,scope,
+        valid:()=>state.idToken===idToken&&state.config?.business===scope&&!els.adminView.classList.contains('hidden'),
+        request:async(action,payload)=>{
+          const url=new URL(config.supabaseFunctionUrl);
+          url.pathname=url.pathname.replace(/\/api\/?$/,'/platform-api');
+          if(url.protocol!=='https:'||!url.pathname.endsWith('/platform-api'))throw new Error('商家設定服務無法讀取。');
+          const res=await fetch(url,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(20000),
+            headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
+            body:JSON.stringify({action,...payload,idToken})});
+          const body=await res.json();
+          if(!res.ok||!body?.ok)throw Object.assign(new Error(body?.error?.message||'商家設定未完成。'),{status:res.status});
+          return body.data;
+        },
+        onSaved:updated=>{if(renameStatus){renameStatus.hidden=false;renameStatus.textContent='已更新商家名稱：'+updated.name;}},
+      });
+    }else {
+      window.MerchantNameEditor?.unmount(renameButton);
+      if(renameStatus){renameStatus.hidden=true;renameStatus.textContent='';}
+    }
     if (view === 'admin') window.ClientPageTitleShortcut?.sync(state.config, state.idToken);
     else window.ClientPageTitleShortcut?.clear();
     if (view !== 'admin') clearBookingDayCopy();

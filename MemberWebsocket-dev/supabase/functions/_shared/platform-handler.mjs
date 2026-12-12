@@ -892,7 +892,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const applicantAction = frontdeskAction || technicianAction || merchantSharedFrontdeskAction || ['platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.webhook.check','platform.settings.access','platform.application.bootstrap','platform.application.ensure','platform.application.submit','platform.shared-login.save','platform.shared-login-notification.save','platform.assigned-liff.confirm','platform.assigned-liff.get','platform.line.save','platform.notifications.save','platform.notifications.test','platform.notification-recipient.status','platform.notification-recipient.config.save',
         'platform.notification-recipient.begin','platform.notification-recipient.progress','platform.notification-recipient.finish','platform.notification-recipient.revoke','platform.notification-recipient.test',
         'platform.merchant-admin.request','platform.merchant-admin.list','platform.merchant-admin.review',
-        'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save'].includes(body.action);
+        'platform.qualification.bootstrap','platform.qualification.submit','platform.merchant.list','platform.merchant.get','platform.merchant.submit','platform.title.save','platform.merchant-name.get','platform.merchant-name.save'].includes(body.action);
       let merchantAdminChannel=null, scopedMerchantId=null, scopedBusiness=null;
       if (applicantAction && body.business !== undefined) {
         if (typeof body.business !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(body.business) || body.business.length > 40)
@@ -920,8 +920,26 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         ? await verifyApplicantIdentity(body.idToken,channel)
         : await verifyIdentity(body.idToken);
       const actor = identity.lineUserId;
+      const renameMerchant = async (root, targetId) => {
+        // Only accept the selected target, the display name and request metadata.
+        // Never route tenant identity or credentials from a patch object.
+        const allowed = new Set(['action','idToken','expectedVersion','requestId','name',root?'tenantId':'business']);
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        if (Object.keys(body).some(key=>!allowed.has(key)) || !validId(body.requestId)
+          || !validVersion(body.expectedVersion) || !name || Array.from(name).length>100
+          || /[\u0000-\u001f\u007f-\u009f]/.test(body.name) || (root && !validId(targetId)))
+          throw new PlatformError(400,'PLATFORM_INVALID_INPUT','商家名稱必填，最多 100 字，不可包含控制字元；請確認選擇的商家與版本。');
+        if (!targetId) throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇已授權的商家。');
+        const result=await db.rpc('platform_rename_merchant',{
+          p_actor:actor,p_tenant_id:targetId,p_issued_at:new Date(identity.issuedAtMs).toISOString(),
+          p_expected_version:body.expectedVersion,p_request_id:body.requestId,p_name:name,p_root:root,
+        });
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:{tenant:result.data}});
+      };
+
       if(['platform.webhook.status','platform.webhook.check'].includes(body.action))webhookActor=actor;
-      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
+      const readOnly = ['platform.root.merchant-workbench.access','platform.root.merchant-entry.grant-message-presets.get','platform.root.merchant-entry.booking-prices.list','platform.root.merchant-entry.booking-prices.get','platform.root.merchant-entry.fixed-tickets.get','platform.root.merchant-entry.member-activities.get','platform.root.merchant-entry.event-tickets.get','platform.root.merchant-entry.booking-no-show.get','platform.root.merchant-entry.point-ticket-templates.get','platform.root.merchant-entry.booking-resources.get','platform.root.merchant-entry.point-cards.get','platform.root.merchant-entry.technician-roster.get','platform.root.merchant-entry.technician-schedule.list','platform.root.merchant-entry.technician-schedule.get','platform.root.merchant-entry.booking-receipt-policy.get','platform.root.merchant-entry.booking-catalog.get','platform.root.merchant-entry.ticket-rules.get','platform.root.merchant-entry.membership-tiers.get','platform.root.merchant-entry.membership-terms.list','platform.root.merchant-entry.technician-line.get','platform.root.merchant-entry.frontdesk-line.get','platform.root.merchant-entry.module-line.get','platform.root.merchant-entry.frontdesk-share.get','platform.root.merchant-entry.booking-common.get','platform.root.merchant-entry.booking-messages.get','platform.root.merchant-entry.settings.get','platform.root.merchant-entry.get','platform.root.frontdesk-shared.source.get','platform.frontdesk.shared-ops.source.get','platform.root.frontdesk-shared.get','platform.frontdesk.shared-ops.get','platform.root.default-frontdesk.get','platform.technician.get','platform.technician.leave-policy.get','platform.settings.access','platform.merchant-name.get','platform.root.merchant-settings.list','platform.root.merchant-owner-permissions.get','platform.member-oa.inspect','platform.member-oa.readiness','platform.webhook.status','platform.bootstrap','platform.application.bootstrap','platform.qualification.bootstrap','platform.qualification.list','platform.merchant.list','platform.merchant.get','platform.frontdesk.access','platform.frontdesk.get','platform.frontdesk.notification-source.get','platform.frontdesk.history.list','platform.notification-recipient.status','platform.notification-recipient.progress',
         'platform.merchant-admin.list','platform.root.merchant-operator.list','platform.root.admin-line.assignments','platform.assigned-liff.get'].includes(body.action);
       const rate = await db.rpc('consume_api_rate_limit',{p_principal_hash:await payloadHash(`platform:${actor}`),
         p_is_write:!readOnly,p_cost:1,p_read_limit:60,p_write_limit:15});
@@ -1956,6 +1974,14 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:result.data});
       }
+      if (body.action==='platform.merchant-name.get') {
+        if(!scopedMerchantId)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇已授權的商家。');
+        const result=await db.rpc('platform_merchant_name_access',{p_actor:actor,p_tenant_id:scopedMerchantId,
+          p_issued_at:new Date(identity.issuedAtMs).toISOString()});
+        if(result.error)throw databaseError(result.error);
+        return json({ok:true,data:result.data});
+      }
+      if (body.action === 'platform.merchant-name.save') return await renameMerchant(false,scopedMerchantId);
       if (body.action === 'platform.title.save') {
         if (!uuid.test(body.requestId || '') || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1
           || typeof body.title !== 'string' || Array.from(body.title.trim()).length > 60
@@ -2381,6 +2407,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
       const auth = await db.rpc('platform_is_super_admin',{p_actor:actor});
       if (auth.error) throw databaseError(auth.error);
       if (auth.data !== true) throw new PlatformError(403,'PLATFORM_ADMIN_REQUIRED','僅總管理員可管理商家。');
+      if (body.action === 'platform.root.merchant-name.save') return await renameMerchant(true,body.tenantId);
       if (sharedFrontdeskRootAction(body.action))
         return json({ok:true,data:await sharedFrontdeskRoot({db,actor,body})});
       // Root-reviewed merchant operators are independent from notification-only
@@ -2436,17 +2463,19 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(!validId(body.tenantId))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認商家。');
         const params={p_actor:actor,p_tenant_id:body.tenantId};
         if(body.action==='platform.root.merchant-settings.list'){
-          const result=await db.rpc('platform_root_get_merchant_settings',params);
+          const result=await db.rpc('platform_root_merchant_settings_with_name',params);
           if(result.error)throw databaseError(result.error);
           return json({ok:true,data:{administrators:result.data||[]}});
         }
         if(!/^U[0-9a-f]{32}$/.test(body.targetLineUserId||'')
           ||![body.expectedVersion,body.accessVersion].every(value=>Number.isSafeInteger(value)&&value>=0&&value<=2147483647)
-          ||typeof body.memberLineSettings!=='boolean'||typeof body.clientPageTitle!=='boolean')
+          ||typeof body.memberLineSettings!=='boolean'||typeof body.clientPageTitle!=='boolean'
+          ||(body.merchantName!==undefined&&typeof body.merchantName!=='boolean'))
           throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認管理員、設定權限及版本。');
-        const result=await db.rpc('platform_root_set_merchant_settings',{...params,p_target:body.targetLineUserId,
+        const editableName=body.merchantName!==undefined;
+        const result=await db.rpc(editableName?'platform_root_set_merchant_settings_with_name':'platform_root_set_merchant_settings',{...params,p_target:body.targetLineUserId,
           p_expected_version:body.expectedVersion,p_access_version:body.accessVersion,p_member_line:body.memberLineSettings,
-          p_client_title:body.clientPageTitle});
+          p_client_title:body.clientPageTitle,...(editableName?{p_merchant_name:body.merchantName}:{})});
         if(result.error)throw databaseError(result.error);
         return json({ok:true,data:{grants:result.data}});
       }

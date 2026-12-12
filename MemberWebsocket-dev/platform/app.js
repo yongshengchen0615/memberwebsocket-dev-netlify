@@ -42,7 +42,7 @@
   // Labels mirror the merchant admin tabs; authorization keys stay unchanged.
   const rootPermissionLabels=Object.freeze({
     membership:'會員卡',points:'集點卡',events:'活動票券',calendar:'會員活動',
-    booking:'預約',technician:'技師',memberLineSettings:'LINE 設定',clientPageTitle:'網頁抬頭',
+    booking:'預約',technician:'技師',memberLineSettings:'LINE 設定',clientPageTitle:'網頁抬頭',merchantName:'修改商家名稱',
   });
   const permissionLabel=(key,fallback=key)=>Object.hasOwn(rootPermissionLabels,key)?rootPermissionLabels[key]:fallback;
   const isV2=()=>state.config?.merchantApprovalVersion===2;
@@ -104,6 +104,7 @@
     }
   }
   function showLoginGate(message=merchantEntry?'請重新使用 LINE 確認管理員身分。':'每次進入總管理員控制台，請重新使用 LINE 確認身分。') {
+    window.MerchantNameEditor?.close();
     state.idToken='';
     rootBrowseReady=false;clearRootMerchantEntry();
     window.RootSharedFrontdeskSettings?.clear();
@@ -138,6 +139,7 @@
     if(header)header.hidden=false;
   }
   function showAuthorizationDenied() {
+    window.MerchantNameEditor?.close();
     if(merchantEntry)return;
     // Only called for PLATFORM_ADMIN_REQUIRED after successful server-side LINE verification.
     // No client-side approval, privileged mutation, or account enumeration.
@@ -2252,6 +2254,7 @@
       'platform.qualification.review','platform.qualification.submit',
       'platform.merchant.review','platform.merchant.submit',
       'platform.root.merchant.remove','platform.root.merchant-operator.purge','platform.root.merchant-settings.save',
+      'platform.root.merchant-name.save','platform.merchant-name.save',
       'platform.tenant.resume','platform.tenant.suspend',
       'platform.tenant.expiry.save','platform.tenant.save',
       'platform.tenant.features.save','platform.application.approve',
@@ -2451,7 +2454,7 @@
     }
     function createSettingsForm(item,tenantId,current){
       const labels=[],inputs={};
-      const keys=['memberLineSettings','clientPageTitle'];
+      const keys=['memberLineSettings','clientPageTitle',...(typeof item.grants?.merchantName==='boolean'?['merchantName']:[])];
       for(const key of keys){
         const wrap=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.name=key;input.checked=item.grants?.[key]===true;
@@ -2460,12 +2463,13 @@
       const changed=()=>current()&&labels[0].isConnected&&keys.some(key=>inputs[key].checked!==(item.grants?.[key]===true));
       async function save(){
         if(!changed())return false;
-        const choices=Object.fromEntries(keys.map(key=>[key,inputs[key].checked]));
+        const choices=Object.fromEntries(keys.filter(key=>key!=='merchantName'||inputs[key].checked!==item.grants.merchantName)
+          .map(key=>[key,inputs[key].checked]));
         const answer=await request('platform.root.merchant-settings.save',{tenantId,targetLineUserId:item.lineUserId,
           expectedVersion:item.grants.version,accessVersion:item.accessVersion,...choices});
         if(!Number.isSafeInteger(answer.grants?.version)
-          ||keys.some(key=>answer.grants[key]!==choices[key]))throw uncertainError();
-        item.grants=answer.grants;return true;
+          ||Object.keys(choices).some(key=>answer.grants[key]!==choices[key]))throw uncertainError();
+        item.grants={...item.grants,...answer.grants};return true;
       }
       return {labels,changed,save};
     }
@@ -3027,6 +3031,23 @@
         }
       }
       const settings=actionGroup('商家設定','tenant-settings-actions');
+      if(!merchantEntry&&rootCanEnterMerchant&&window.MerchantNameEditor){
+        const rename=document.createElement('button');rename.type='button';rename.className='secondary';
+        rename.textContent='修改商家名稱';
+        rename.addEventListener('click',()=>{
+          const current=state.tenants.find(row=>row.id===tenant.id);
+          if(!current)return;
+          const token=state.idToken;
+          window.MerchantNameEditor.open({tenant:current,opener:rename,
+            valid:()=>workspaceAlive()&&state.idToken===token&&rootCanEnterMerchant,
+            save:payload=>request('platform.root.merchant-name.save',{...payload,tenantId:current.id}),
+            onSaved:updated=>{
+              state.tenants=state.tenants.map(row=>row.id===updated.id?{...row,...updated}:row);
+              render();el('platformStatus').textContent='已儲存商家名稱。';
+            },
+          });
+        });settings.append(rename);
+      }
       const lifecycle=actionGroup('商家狀態與移除','tenant-lifecycle-actions');
       const managerButton=document.createElement('button');managerButton.type='button';managerButton.className='secondary merchant-operator-entry';
       managerButton.dataset.merchantOperatorOpen=tenant.id;
@@ -3465,6 +3486,7 @@
   let qualificationPending=null,qualificationBusy=false,merchantApplicationPending=null,merchantApplicationTarget=null,merchantApplicationBusy=false;
   let reviewPending=null,reviewSelection=null,reviewBusy=false;
   function clearPrivateMerchant(){
+    window.MerchantNameEditor?.unmount(el('merchantNameWorkspaceButton'));
     const simple=el('merchantSimpleLine');
     if(simple?.dataset.mounted==='true'){window.BusinessLineSettings?.clear();delete simple.dataset.mounted;simple.hidden=true;}
     state.merchant=null;state.merchantPending=null;merchantDirty=false;latestMine=null;
@@ -3652,7 +3674,7 @@
     if(!pendingApplications.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='目前沒有審核中的商家。';pendingList.append(empty);}
     for(const application of [...pendingApplications,...otherApplications]){
       const card=document.createElement('article');card.className='tenant-card';card.dataset.applicationId=application.id;
-      const title=document.createElement('h3');title.textContent=application.businessName;
+      const title=document.createElement('h3');title.textContent=application.status==='approved'?(application.tenant?.name||application.businessName):application.businessName;
       const info=document.createElement('p');info.textContent=application.slug;
       const badge=document.createElement('span');badge.className='badge';
       const tenant=application.tenant;
@@ -4304,6 +4326,16 @@
     if(isV2()&&(!data.tenant||data.application?.status!=='approved'||data.tenant.status==='suspended'||data.tenant.expired)){clearPrivateMerchant();return;}
     if(!data.tenant)return;
     const tenant=data.tenant;
+    if(isV2()&&selectedBusiness&&selectedBusiness===tenant.slug&&state.idToken){
+      const token=state.idToken;
+      window.MerchantNameEditor?.connect({button:el('merchantNameWorkspaceButton'),key:token+':'+tenant.slug,
+        scope:tenant.slug,request,valid:()=>workspaceAlive()&&state.idToken===token&&state.merchant?.slug===tenant.slug,
+        onSaved:updated=>{
+          if(el('merchantInfo'))el('merchantInfo').textContent=updated.name+' · '+updated.slug+' · '+
+            (state.merchant?.credentialsConfigured?'LINE 憑證已保存':'尚未設定 LINE 憑證');
+          void refreshMine();
+        }});
+    }
     const titleForm=el('merchantTitleForm');
     if(titleForm){titleForm.elements.namedItem('title').value=tenant.siteTitle||'';
       if(el('merchantTitlePreview'))el('merchantTitlePreview').textContent=(tenant.siteTitle||tenant.name)+'｜預約';

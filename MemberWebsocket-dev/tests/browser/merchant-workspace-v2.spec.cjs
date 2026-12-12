@@ -113,6 +113,7 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   const operations=card=>permissionGroup(card).getByRole('group',{name:'此管理員的功能及操作',exact:true});
   const line=card=>operations(card).getByLabel('LINE 設定',{exact:true});
   const title=card=>operations(card).getByLabel('網頁抬頭',{exact:true});
+  const name=card=>operations(card).getByLabel('修改商家名稱',{exact:true});
   const inlineOptions=async card=>{
     await expect(operations(card).locator('.merchant-operator-features > label').filter({hasText:/^(LINE 設定|網頁抬頭)$/})).toHaveCount(2);
     await expect(permissionGroup(card).getByLabel('LINE 設定',{exact:true})).toHaveCount(1);
@@ -122,6 +123,8 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await expect(modal.getByRole('group',{name:'設定權限',exact:true})).toHaveCount(0);
   await inlineOptions(operator);
   await expect(line(operator)).toBeChecked();await expect(title(operator)).not.toBeChecked();
+  await expect(name(operator)).not.toBeChecked();
+  await name(operator).check();
   await expect(line(pendingCard)).toHaveCount(0);
   await expect(modal.getByText('獨立設定權限',{exact:true})).toHaveCount(0);
   await expect(modal.getByText('一般管理員甲',{exact:true})).toHaveCount(1);
@@ -137,6 +140,7 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
   await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
+  await expect(name(owner)).toBeChecked();
   await owner.getByRole('button',{name:'調整已核准功能',exact:true}).click({timeout:2500});
   const merchantGrant=page.getByRole('dialog',{name:'調整已核准功能',exact:true});
   await expect(merchantGrant).toBeVisible();
@@ -151,6 +155,7 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   const writes=browser.calls.filter(call=>call.action==='platform.root.merchant-settings.save');
   expect(writes.map(({tenantId,targetLineUserId,memberLineSettings,clientPageTitle})=>
     [tenantId,targetLineUserId,memberLineSettings,clientPageTitle])).toEqual([[a.id,h.other,true,true],[a.id,h.owner,false,true]]);
+  expect(writes.map(write=>write.merchantName)).toEqual([true,undefined]);
   expect(browser.calls.filter(call=>call.action==='platform.root.merchant-operator.review')).toHaveLength(0);
   expect(browser.calls.filter(call=>call.action==='platform.root.merchant-owner-permissions.save')).toHaveLength(0);
   const access=async business=>(await h.platformCall({action:'platform.settings.access',business})).body.data.permissions;
@@ -178,6 +183,7 @@ test('AC-SETTINGS-GRANT-003 — LINE and title are grouped within each approved 
   await permissionGroup(owner).getByRole('button',{name:'編輯個人功能權限'}).click();
   await inlineOptions(owner);
   await expect(line(owner)).toBeChecked();await expect(title(owner)).toBeChecked();
+  await expect(name(owner)).toBeChecked();
   await expect(operator).toHaveCount(0);
   expect(browser.calls.filter(call=>call.action==='platform.root.merchant-settings.list').map(call=>call.tenantId)).toEqual([a.id,a.id,b.id]);
   expect(browser.errors).toEqual([]);
@@ -628,4 +634,79 @@ test('Root edits only the original owner personal modules and grouped operations
   await expect(personal.locator('input[value=points]')).toBeChecked();
   expect(browser.errors).toEqual([]);
  }finally{await h.db.close();}
+});
+
+test('AC-MERCHANT-NAME-004 — root selects the merchant, retries the same write, and the owner reopens the same URL',async({page,context})=>{
+ test.setTimeout(45000);
+ const h=await setup({origins:[base]}),ownerPage=await context.newPage();
+ try{
+  await h.qualify();
+  const a=(await h.review(await h.submit(h.owner,'rename-browser-a','瀏覽器商家甲'),'approved',h.features(['points']))).tenant;
+  const b=(await h.review(await h.submit(h.owner,'rename-browser-b','瀏覽器商家乙'),'approved',h.features(['points']))).tenant;
+  const reviewer=await wire(page,h,'root',{loseAction:'platform.root.merchant-name.save'});
+  const owner=await wire(ownerPage,h,'manager');
+  await page.goto(base+'/platform/');
+  const card=page.locator('#tenantList article').filter({hasText:a.slug});
+  await card.getByRole('button',{name:'修改商家名稱'}).click();
+  const dialog=page.getByRole('dialog',{name:'修改商家名稱'});
+  await expect(dialog).toContainText(a.slug);
+  await dialog.getByLabel('商家名稱',{exact:true}).fill('甲商家新名稱');
+  await dialog.getByRole('button',{name:'儲存商家名稱'}).click();
+  await expect(dialog.getByLabel('商家名稱',{exact:true})).toBeDisabled();
+  await dialog.getByRole('button',{name:'重試相同操作'}).click();
+  await expect(dialog).toBeHidden();
+  await expect(card.getByRole('heading')).toHaveText('甲商家新名稱');
+  await expect(page.locator('#tenantList article').filter({hasText:b.slug}).getByRole('heading')).toHaveText('瀏覽器商家乙');
+  const saves=reviewer.calls.filter(c=>c.action==='platform.root.merchant-name.save');
+  expect(saves).toHaveLength(2);expect(saves[0]).toEqual(saves[1]);expect(saves[0].tenantId).toBe(a.id);
+  await configureRootAdminForBrowser(h,a.slug);
+  await ownerPage.goto(base+'/admin/workspace.html?business='+a.slug);
+  await expect(ownerPage.locator('#merchantInfo')).toContainText('甲商家新名稱');
+  await ownerPage.locator('#merchantWorkspace').getByRole('button',{name:'修改商家名稱'}).click();
+  const ownerDialog=ownerPage.getByRole('dialog',{name:'修改商家名稱'});
+  await ownerDialog.getByLabel('商家名稱',{exact:true}).fill('管理員修正名稱');
+  await ownerDialog.getByRole('button',{name:'儲存商家名稱'}).click();
+  await expect(ownerDialog).toBeHidden();
+  await expect(ownerPage.locator('#merchantInfo')).toContainText('管理員修正名稱');
+  expect(new URL(ownerPage.url()).searchParams.get('business')).toBe(a.slug);
+  expect(owner.calls.filter(c=>c.action==='platform.merchant-name.save')).toHaveLength(1);
+  expect(reviewer.errors).toEqual([]);expect(owner.errors).toEqual([]);
+ }finally{await ownerPage.close();await page.close();await h.db.close();}
+});
+
+test('AC-MERCHANT-NAME-005 — normal admin page renames independently from the web title',async({page})=>{
+ test.setTimeout(30000);
+ const h=await setup({origins:[base]});
+ try{
+  await h.qualify();
+  const slug='rename-direct-admin';
+  await h.review(await h.submit(h.owner,slug,'管理端原名稱'),'approved',h.features(['membership']));
+  const tenant=await configureRootAdminForBrowser(h,slug);
+  const custom=await h.platformCall({action:'platform.title.save',business:slug,
+    expectedVersion:tenant.version,requestId:crypto.randomUUID(),title:'保留自訂抬頭'},'manager');
+  expect(custom.status).toBe(200,JSON.stringify(custom.body));
+  const browser=await wire(page,h,'manager');
+  // The ordinary operational bootstrap is already covered by admin-human;
+  // the rename, scope, role, persistence and independent title use real SQL.
+  await page.route('https://fixture.supabase.co/functions/v1/api',async route=>{
+    const input=route.request().postDataJSON();
+    if(input.action==='admin.bootstrap'){
+      return route.fulfill({json:{ok:true,data:{members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],
+        calendarItems:[],messagePresets:[],memberPage:{page:1,total:0},stats:{},profile:{displayName:'管理員'}}}});
+    }
+    return route.fulfill({json:{ok:true,data:{members:[],cards:[],items:[]}}});
+  });
+  await page.goto(base+'/admin/?business='+slug);
+  await expect(page.locator('#adminView')).toBeVisible();
+  const open=page.locator('#merchantNameAdminButton');
+  await open.click({timeout:10000});
+  const dialog=page.getByRole('dialog',{name:'修改商家名稱'});
+  await dialog.getByLabel('商家名稱',{exact:true}).fill('管理端新名稱');
+  await dialog.getByRole('button',{name:'儲存商家名稱'}).click();
+  await expect(page.locator('#merchantNameAdminStatus')).toContainText('管理端新名稱');
+  await expect(page).toHaveURL(base+'/admin/?business='+slug);
+  const after=(await h.db.query('select name,site_title,slug from platform_private.tenants where id=$1',[tenant.id])).rows[0];
+  expect(after).toEqual({name:'管理端新名稱',site_title:'保留自訂抬頭',slug});
+  expect(browser.errors).toEqual([]);
+ }finally{await page.close();await h.db.close();}
 });
