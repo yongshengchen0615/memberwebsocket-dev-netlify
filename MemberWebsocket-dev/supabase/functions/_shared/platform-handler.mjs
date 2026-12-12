@@ -122,6 +122,13 @@ const SQL_ERRORS = {
   NOTIFICATION_NOT_CONFIGURED:[409,'請先儲存通知 Channel 及收件者驗證入口。'],
   PLATFORM_REMOVAL_CONFIRMATION:[400,'輸入的商家代碼不符，未執行移除。'],
   PLATFORM_REMOVAL_IN_PROGRESS:[409,'此商家正在移除，請完成移除，不可復權。'],
+  EMPTY_GRANT:[400,'所選項目不會發放點數或服務時間。'],
+  INVALID_POINT_AMOUNT:[400,'每張集點卡的點數不得超過 100 點。'],
+  SERVICE_COMPANION_REQUIRED:[400,'此加購項目需搭配主服務。'],
+  INVALID_SERVICE_MINUTES:[400,'總服務時間須介於 1–1440 分鐘。'],
+  SERVICE_NOT_AVAILABLE:[409,'服務項目已變更，請重新選擇。'],
+  INVALID_SERVICE_ITEMS:[400,'請確認服務項目與數量。'],
+  SERVICE_GRANT_PREVIEW_STALE:[409,'服務項目或集點規則已變更，請重新預覽。'],
   PLATFORM_REMOVAL_SCOPE_INVALID:[409,'資料歸屬無法安全確認，已停止移除。'],
   PLATFORM_INVALID_INPUT:[400,'商家資料格式不正確。'], PLATFORM_APPLICATION_NOT_FOUND:[404,'找不到管理員申請。'], PLATFORM_APPLICATION_REVIEWED:[409,'申請已完成審核。'], PLATFORM_APPLICATION_NOT_APPROVED:[403,'申請尚未通過審核。'], PLATFORM_CREDENTIALS_REQUIRED:[400,'請完整設定 LINE 伺服器憑證。'], PLATFORM_IMMUTABLE_IDENTITY:[409,'已建立商家的代碼與管理員身分不可直接更換。'],
 };
@@ -295,14 +302,17 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeMemberStatus=body.action==='admin.member.update';
         const writeMemberLogout=body.action==='admin.member.force-logout';
         const writeMemberGrant=body.action==='admin.member-grants.add';
+        const readServiceGrantCatalog=body.action==='admin.service-grants.catalog';
+        const readServiceGrantPreview=body.action==='admin.service-grants.preview';
+        const writeServiceGrant=body.action==='admin.service-grants.add';
         const readGrantPresets=body.action==='admin.grant-message-presets.list';
         const writeGrantPreset=body.action==='admin.grant-message-presets.save';
         const readModuleLine=body.action==='platform.native-line.get';
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberLogout||writeMemberGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readMembership||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -360,6 +370,31 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             if(live.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
             return json({ok:true,data:businessResponse(data,live,body.action)});
+          }
+          if(readServiceGrantCatalog||readServiceGrantPreview||writeServiceGrant){
+            const allowed=['action','business','surface','workbenchSession',...(readServiceGrantCatalog?[]:['lineUserId','items']),
+              ...(writeServiceGrant?['requestId','expectedPreview']:[])];
+            if(Object.keys(body).some(key=>!allowed.includes(key))||
+               (writeServiceGrant&&(!uuid.test(body.requestId||'')||!record(body.expectedPreview)))||
+               (!readServiceGrantCatalog&&(typeof body.lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(body.lineUserId)||
+                 !Array.isArray(body.items)||body.items.length<1||body.items.length>30||
+                 body.items.some(item=>!record(item)||Object.keys(item).length!==2||
+                   typeof item.serviceId!=='string'||!uuid.test(item.serviceId)||![1,2].includes(item.quantity)))))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認服務項目與數量。');
+            if(!['membership','points','booking'].every(feature=>tenant.features?.[feature]===true))
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員、集點或預約功能。');
+            const result=writeServiceGrant
+              ?await db.rpc('platform_root_native_service_grant_add',{
+                p_slug:tenant.business,p_session_hash:digest,p_member:body.lineUserId,p_items:body.items,
+                p_request_id:body.requestId,p_expected_preview:body.expectedPreview,
+              })
+              :readServiceGrantCatalog
+              ?await db.rpc('platform_root_native_service_grant_catalog',{p_slug:tenant.business,p_session_hash:digest})
+              :await db.rpc('platform_root_native_service_grant_preview',{
+                p_slug:tenant.business,p_session_hash:digest,p_member:body.lineUserId,p_items:body.items,
+              });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:writeServiceGrant?{grant:result.data}:readServiceGrantCatalog?result.data:{preview:result.data}});
           }
           if(writeMemberGrant){
             const fields=new Set(['action','business','surface','workbenchSession','lineUserId','requestId','points','serviceTime']);
