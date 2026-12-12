@@ -2,8 +2,8 @@ const path=require('node:path'),fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
 const {setup:database,root,owner,other,features}=require('./merchant-applications.cjs');
 const shared=name=>import(pathToFileURL(path.resolve(__dirname,'../../../supabase/functions/_shared',name)));
-async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}={}){
- const h=await database();
+async function setup({origins=[],context=true,rate=()=>({data:true,error:null}),physical}={}){
+ const h=await database({database:physical});
  try{
   if(context){
    const dir=path.resolve(__dirname,'../../../supabase/migrations');
@@ -32,6 +32,7 @@ async function setup({origins=[],context=true,rate=()=>({data:true,error:null})}
    // Real isolated PostgreSQL bootstrap for the shared unscoped admin LIFF.
    await h.db.exec(fs.readFileSync(path.join(dir,'20261203234500_platform_default_admin_login.sql'),'utf8'));
    await require('./merchant-setting-permissions.cjs')(h.db);
+   await h.db.exec(fs.readFileSync(path.join(dir,'20261212001953_merchant_name_rename.sql'),'utf8'));
    await h.db.exec(fs.readFileSync(path.join(dir,'20261204200500_merchant_technician_feature_contract.sql'),'utf8'));
   }
   const {createPlatformHandler}=await shared('platform-handler.mjs');

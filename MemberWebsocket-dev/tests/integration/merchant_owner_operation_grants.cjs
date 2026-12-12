@@ -198,3 +198,102 @@ test('Owner central frontdesk and booking transactions honor personal permission
   await assert.doesNotReject(permission('frontdesk.manage'));
  }finally{await h.db.close();}
 });
+
+// Independent merchant name coverage uses the established CI lane.
+{
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {setup,features} = require('./fixtures/merchant-http.cjs');
+
+async function fixture() {
+  const h = await setup();
+  try {
+    await h.qualify(h.owner);
+    await h.qualify(h.other);
+    const a = (await h.review(await h.submit(h.owner,'rename-scope-a','原商家甲'),'approved',features(['membership']))).tenant;
+    const b = (await h.review(await h.submit(h.other,'rename-scope-b','原商家乙'),'approved',features(['booking']))).tenant;
+    return {...h,a,b};
+  } catch(error) {
+    await h.db.close();
+    throw error;
+  }
+}
+const live = async (h,id) => (await h.db.query('select to_jsonb(t) as tenant from platform_private.tenants t where id=$1',[id])).rows[0].tenant;
+const metadata = ({name,version,updated_at,updated_by,...stable}) => stable;
+
+test('AC-MERCHANT-NAME-001: root renames only the selected merchant, even with unrelated modules disabled',async () => {
+  const h = await fixture();
+  try {
+    const beforeA = await live(h,h.a.id), beforeB = await live(h,h.b.id);
+    const payload = {action:'platform.root.merchant-name.save',tenantId:h.a.id,
+      expectedVersion:beforeA.version,requestId:randomUUID(),name:'  晨光工作室  '};
+    const first = await h.platformCall(payload,'root');
+    assert.equal(first.status,200,JSON.stringify(first.body));
+    assert.equal(first.body.data.tenant.name,'晨光工作室');
+    assert.equal(first.body.data.tenant.slug,h.a.slug);
+    const after = await live(h,h.a.id);
+    assert.equal(after.name,'晨光工作室');
+    assert.equal(after.version,beforeA.version+1);
+    assert.deepEqual(metadata(after),metadata(beforeA));
+    assert.deepEqual(await live(h,h.b.id),beforeB);
+    const repeat = await h.platformCall(payload,'root');
+    assert.equal(repeat.status,200);
+    assert.deepEqual(await live(h,h.a.id),after);
+    assert.equal((await h.platformCall({...payload,requestId:randomUUID(),name:'不應覆寫'},'root')).status,409);
+    assert.equal((await h.platformCall({...payload,requestId:randomUUID(),slug:'forged-slug'},'root')).status,400);
+    assert.deepEqual(await live(h,h.a.id),after);
+  } finally { await h.db.close(); }
+});
+
+test('AC-MERCHANT-NAME-002: approved owner can rename own merchant, not another merchant or use root action',async () => {
+  const h = await fixture();
+  try {
+    const beforeA = await live(h,h.a.id), beforeB = await live(h,h.b.id);
+    const payload = {action:'platform.merchant-name.save',business:h.a.slug,
+      expectedVersion:beforeA.version,requestId:randomUUID(),name:'商家甲新名稱'};
+    assert.equal((await h.platformCall({...payload,action:'platform.root.merchant-name.save',tenantId:h.a.id},'manager')).status,403);
+    assert.equal((await h.platformCall({...payload,business:h.b.slug},'manager')).status,403);
+    assert.equal((await h.platformCall({...payload,tenantId:h.b.id},'manager')).status,400);
+    const result = await h.platformCall(payload,'manager');
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    assert.equal(result.body.data.tenant.name,'商家甲新名稱');
+    assert.deepEqual(metadata(await live(h,h.a.id)),metadata(beforeA));
+    assert.deepEqual(await live(h,h.b.id),beforeB);
+  } finally { await h.db.close(); }
+});
+
+test('AC-MERCHANT-NAME-003: explicit merchant-specific rename grant is independent and immediately revocable',async () => {
+  const h = await fixture();
+  try {
+    await h.db.query(`insert into platform_private.merchant_admin_grants
+      (tenant_id,login_line_user_id,role,state,feature_grants) values($1,$2,'operator_admin','active','{"membership":true}')`,[h.a.id,h.other]);
+    const base=(await live(h,h.a.id)).version;
+    const read=() => h.platformCall({action:'platform.merchant-name.get',business:h.a.slug},'other');
+    const rename=(version=base) => h.platformCall({action:'platform.merchant-name.save',business:h.a.slug,
+      expectedVersion:version,requestId:randomUUID(),name:'已授權名稱'},'other');
+    const grant={action:'platform.root.merchant-settings.save',tenantId:h.a.id,targetLineUserId:h.other,
+      accessVersion:1,expectedVersion:0,memberLineSettings:false,clientPageTitle:false};
+    assert.equal((await rename()).status,403);
+    assert.equal((await read()).body.data.canRename,false);
+    const allowed=await h.platformCall({...grant,merchantName:true},'root');
+    assert.equal(allowed.status,200,JSON.stringify(allowed.body));
+    assert.equal(allowed.body.data.grants.merchantName,true);
+    assert.equal(allowed.body.data.grants.clientPageTitle,false);
+    assert.equal(allowed.body.data.grants.memberLineSettings,false);
+    assert.equal((await read()).body.data.canRename,true);
+    const projected=await h.platformCall({action:'platform.root.merchant-settings.list',tenantId:h.a.id},'root');
+    assert.equal(projected.status,200,JSON.stringify(projected.body));
+    assert.equal(projected.body.data.administrators.find(row=>row.lineUserId===h.other).grants.merchantName,true);
+    assert.equal((await rename()).status,200);
+    const legacy=await h.platformCall({...grant,expectedVersion:1},'root');
+    assert.equal(legacy.status,200,JSON.stringify(legacy.body));
+    assert.equal((await read()).body.data.canRename,true);
+    const revoked=await h.platformCall({...grant,expectedVersion:2,merchantName:false},'root');
+    assert.equal(revoked.status,200,JSON.stringify(revoked.body));
+    assert.equal(revoked.body.data.grants.merchantName,false);
+    assert.equal((await rename(base+1)).status,403);
+    assert.equal((await live(h,h.b.id)).name,'原商家乙');
+  } finally { await h.db.close(); }
+});
+}

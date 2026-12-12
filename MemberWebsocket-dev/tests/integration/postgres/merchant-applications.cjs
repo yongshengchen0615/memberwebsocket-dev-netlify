@@ -300,3 +300,45 @@ test('PostgreSQL 17 M021: an already-authorized in-flight review completes befor
   assert.equal((await h.db.query('select enabled from platform_private.super_admins where line_user_id=$1',[root])).rows[0].enabled,false);
  }finally{await h.db.close();}
 });
+
+// Independent merchant name coverage uses the established CI lane.
+{
+const test=require('node:test'),assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const database=require('./database.cjs');
+const {setup,features}=require('../fixtures/merchant-http.cjs');
+const rename='select public.platform_rename_merchant($1,$2,$3,$4,$5,$6,false) result';
+test('PG17 merchant rename serializes competing editors and rejects untrusted SQL roles',async()=>{
+  const h=await setup({physical:await database()});
+  try{
+    await h.qualify();
+    const t=(await h.review(await h.submit(h.owner,'pg-merchant-rename','原名稱'),'approved',features(['membership']))).tenant;
+    const first=await h.db.connect(),second=await h.db.connect();
+    await first.query('begin');await first.query('set local role service_role');await second.query('set role service_role');
+    const args=[h.owner,t.id,new Date(Date.now()+1000).toISOString(),t.version,randomUUID(),'先提交名稱'];
+    const staged=(await first.query(rename,args)).rows[0].result;
+    assert.equal(staged.name,'先提交名稱');
+    const competing=second.query(rename,[...args.slice(0,4),randomUUID(),'舊版本不得覆寫']);
+    const conflict=assert.rejects(competing,/PLATFORM_CONFLICT/);
+    try{
+      const pid=(await h.db.query("select pid from pg_stat_activity where wait_event_type='Lock' and query like 'select public.platform_rename_merchant%'")).rows[0]?.pid;
+      if(!pid){
+        let waiting=false;
+        for(let tries=0;tries<70&&!waiting;tries++){
+          waiting=(await h.db.query("select 1 from pg_stat_activity where wait_event_type='Lock' and query like 'select public.platform_rename_merchant%'")).rows.length>0;
+          if(!waiting)await new Promise(r=>setTimeout(r,20));
+        }
+        assert.equal(waiting,true,'the competing transaction must really wait for the first row lock');
+      }
+    }finally{await first.query('commit');await conflict;}
+    const after=(await h.db.query('select name,slug,version from platform_private.tenants where id=$1',[t.id])).rows[0];
+    assert.deepEqual(after,{name:'先提交名稱',slug:t.slug,version:t.version+1});
+    const audits=(await h.db.query("select count(*)::int n from platform_private.audit_events where action='MERCHANT_NAME_UPDATED' and tenant_id=$1",[t.id])).rows[0].n;
+    assert.equal(audits,1);
+    for(const role of ['anon','authenticated']){
+      await assert.rejects(h.call('platform_rename_merchant',[...args,false],role),/permission denied/);
+      await assert.rejects(h.call('platform_merchant_name_access',args.slice(0,3),role),/permission denied/);
+    }
+  }finally{await h.db.close();}
+});
+}
