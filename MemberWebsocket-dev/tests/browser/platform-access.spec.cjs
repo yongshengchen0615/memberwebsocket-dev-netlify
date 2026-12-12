@@ -1915,8 +1915,13 @@ test('native admin uses actual scoped tier and terms transactions without export
   expect(exchanged.status).toBe(200);
   const session=exchanged.body.data.session;
   const call=(action,args={})=>send({...target,workbenchSession:session,action,...args});
-  for(const action of ['admin.member.remove','platform.frontdesk.get','platform.root.merchant-entry.get'])
+  for(const action of ['platform.frontdesk.get','platform.root.merchant-entry.get'])
    expect((await call(action,{idToken:'root'})).status).toBe(403);
+  // Removal is now scoped to the admin workbench, but never accepts a
+  // merchant LINE token, missing confirmation, or the wrong surface.
+  const invalidRemoval=await call('admin.member.remove',{idToken:'root'});
+  expect(invalidRemoval).toMatchObject({status:400,body:{ok:false,error:{code:'PLATFORM_INVALID_INPUT'}}});
+  expect((await call('admin.member.remove',{surface:'frontdesk'})).status).toBe(403);
   expect((await call('admin.bootstrap',{business:second.slug})).status).toBe(401);
   expect((await call('admin.members.list',{idToken:'root'})).status).toBe(400);
   expect((await call('admin.members.list',{business:second.slug})).status).toBe(401);
