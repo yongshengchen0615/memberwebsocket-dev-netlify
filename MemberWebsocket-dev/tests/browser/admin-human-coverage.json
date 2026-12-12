@@ -1,4 +1,5 @@
 {
+  "memberSurfaceIdleReview": "2026-12-12：用戶端五入口 15 分鐘無操作結束此瀏覽器的登入畫面與上線紀錄；不登出 LINE 或修改管理、櫃檯、技師與伺服器授權。AC-MEMBER-IDLE 覆核被動刷新、可視的重新登入、既有 LINE claim、跨頁世代及逾期的舊輸入；原管理操作皆保留。",
   "adminBookingBatchCopySeparatorReview": "2026-12-12：管理端複製當日多筆預約，只在不同預約之間加入文字分隔線；單筆、逐人空行、技師前導零、原電話與既有讀取權限不變。保留剪貼簿 fallback、跨日、切日、撤權、完整性及同步回歸；技師端與 LINE 不改。",
   "bookingMonthlyTechnicianLeaveReview": "2026-12-12：未確認休假的未來月份不顯示會員可預約日期。管理端按人按月確認或撤回沒有休假。覆核既有班表與休假變更、日期窗、權限、手機月曆與同商家隔離。",
   "frontdeskTabAlertCadenceReview": "2026-12-12：一般與共用櫃檯共用提醒控制器。待審標題保留較久、正常標題快速交替；背景計時被限制時維持可讀提醒。頁內待處理提示、減少動態、檢視不清除、最後處理才清除、核准與同店授權路徑維持。AC-FD-TAB-006/007 使用可控制時鐘，AC-FD-BROWSER-001 保留雙入口 HTTP 串流回歸。",
@@ -170,7 +171,7 @@
     "admin/productized-workspace.js": "d80a67d8afb2f2f04026b5debdcff0f6f3fa3ea9febb5657cd59a2e36afa2e57",
     "platform/platform.css": "c7450d774c9e889594f1c4c9e7ce6fe643eea43e903cde585e77f2d0e8e02246",
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
-    "booking/common.js": "f0c9f2ad88e8b0fff86fff1284e2ffae39b6bc33d791affa9b3d4806b8c12449",
+    "booking/common.js": "1f7f69d883e2c5dfc26751efdc6b47f1f385a58239dabfcc86dbb3263ccf73e2",
     "admin/frontdesk-settings.js": "6aaa2549c23f961b5c9976ccd81687da94ed3f93c3f78b6ad375886e4d99bf1d",
     "frontdesk/app.js": "1513b21879f1d345e5a31931ceb33bdf86d3123d3c4e54c4e1839195622f3e17",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
@@ -179,7 +180,7 @@
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "63b605956d2d5cdd6591f39845f4ca89a3624dc4a0f9130515343091213da6ea",
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
-    "calendar/index.html": "7de1d24147a9ce916fae06bc5352aafeb9c1a684b0d1436f7067e23146793ce7",
+    "calendar/index.html": "567f4a73f4f8a95ae74cab61413050e7780f48e6d2703fa26bd7c56510afc7de",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
     "supabase/functions/member-calendar-api/index.ts": "51d0ce8d102042b4d1f495020574a1382d4be2d58ae42fd79219322088bf6b96",
     "admin/calendar-navigation.js": "efb4353f2538f4a0746c25f0a4782ba76672a8dd3ecb43e5ed2b8b51c355ff80",

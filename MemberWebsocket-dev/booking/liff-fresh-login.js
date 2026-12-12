@@ -95,17 +95,25 @@
 
   window.BookingSystem.signIn = async (config, clientType, options) => {
     if (clientType !== 'booking') return originalSignIn(config, clientType, options);
-    let idToken;
-    if (window.TestModeClient && typeof window.TestModeClient.prepare === 'function') {
-      const prepared = await window.TestModeClient.prepare(config, 'booking', () => freshBookingSignIn(config));
-      idToken = String(prepared && prepared.idToken || '');
-    } else {
-      idToken = await freshBookingSignIn(config);
+    const pendingIdle = window.BookingSystem.prepareIdleSignIn?.(config);
+    const idleAttempt = pendingIdle ? await pendingIdle : null;
+    try {
+      let idToken;
+      if (window.TestModeClient && typeof window.TestModeClient.prepare === 'function') {
+        const prepared = await window.TestModeClient.prepare(config, 'booking', () => freshBookingSignIn(config));
+        idToken = String(prepared && prepared.idToken || '');
+      } else {
+        idToken = await freshBookingSignIn(config);
+      }
+      // Use the same authenticated completion as BookingSystem.signIn().
+      // In particular this must register the claimed token for getSession();
+      // the receipt/snapshot code must not mistake a valid login for a
+      // closed Presence connection. Test-mode sessions may have no LINE token.
+      if (idleAttempt) options = { ...options, idleAttempt };
+      return await window.BookingSystem.completeSignIn(config, 'booking', idToken, options);
+    } catch (error) {
+      if (idleAttempt?.resume) window.BookingSystem.showIdleRetry?.();
+      throw error;
     }
-    // Use the same authenticated completion as BookingSystem.signIn().
-    // In particular this must register the claimed token for getSession();
-    // the receipt/snapshot code must not mistake a valid login for a
-    // closed Presence connection. Test-mode sessions may have no LINE token.
-    return await window.BookingSystem.completeSignIn(config, 'booking', idToken, options);
   };
 })();

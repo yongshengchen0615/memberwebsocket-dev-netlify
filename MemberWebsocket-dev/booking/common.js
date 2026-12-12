@@ -28,6 +28,8 @@
   let presenceHooksBound = false;
   let presenceHeartbeatTimer = null;
   let isTerminatingAccess = false;
+  let idlePage = null;
+  let idleLocked = false;
   const PRESENCE_HEARTBEAT_MS = 30_000;
   const PRESENCE_RESUME_SIGNAL_MS = 60_000;
 
@@ -110,6 +112,20 @@
     }
   }
 
+  function idleExpiredError() {
+    return clientError('MEMBER_IDLE_EXPIRED', '已閒置 15 分鐘，請重新登入此頁面。');
+  }
+
+  function idleAllowsRequest() {
+    return !idleLocked && (!idlePage || !authenticatedSession || idlePage.active());
+  }
+
+  function prepareIdleSignIn(config) {
+    if (!window.MemberSurfaceIdle) return null;
+    idlePage ??= window.MemberSurfaceIdle.createPage(config, () => terminateAccessSession('MEMBER_IDLE_EXPIRED'));
+    return idlePage.prepare();
+  }
+
   async function signIn(config, clientType, options) {
     const isAdmin = clientType === 'admin';
     const isBooking = clientType === 'booking';
@@ -117,6 +133,8 @@
     const label = isAdmin ? '管理端' : isBooking ? '預約' : '會員';
     if (!liffId) throw clientError('LIFF_CONFIG_MISSING', `尚未設定${label} LIFF ID。` + (isAdmin ? '' : '請使用商家專屬入口，並請管理員在商家的 LINE 設定完成此功能入口。'));
     if (!window.liff) throw clientError('LIFF_SDK_MISSING', 'LINE LIFF SDK 尚未載入。');
+    const pendingIdle = isAdmin ? null : prepareIdleSignIn(config);
+    const idleAttempt = pendingIdle ? await pendingIdle : null;
     await initializeLine(liffId);
     if (!window.liff.isLoggedIn()) {
       window.liff.login({ redirectUri: window.location.href });
@@ -124,14 +142,14 @@
     }
     const idToken = window.liff.getIDToken();
     if (!idToken) throw clientError('LIFF_ID_TOKEN_MISSING', '無法取得 LINE 登入憑證，請重新登入。');
-    return await completeSignIn(config, clientType, idToken, options);
+    return await completeSignIn(config, clientType, idToken, { ...options, idleAttempt });
   }
 
   // Shared completion for standard signIn() and booking/liff-fresh-login.js.
   // Claim first, then bind the exact granted token for booking receipts,
   // snapshot geofences, and resumed WebViews; never infer authentication
   // from Presence, which intentionally ends when LINE is backgrounded.
-  async function completeSignIn(config, clientType, idToken, { deferPresence = false } = {}) {
+  async function completeSignIn(config, clientType, idToken, { deferPresence = false, idleAttempt = null } = {}) {
     if (clientType === 'admin') return idToken;
     if (clientType !== 'booking' && clientType !== 'member') {
       throw clientError('CLIENT_TYPE_MISMATCH', '登入頁面類型不正確。');
@@ -140,7 +158,13 @@
     const token = String(idToken || '');
     const isTestSession = Boolean(window.TestModeClient?.getSessionToken?.());
     if (!token && !isTestSession) throw clientError('AUTH_REQUIRED', '無法取得 LINE 登入憑證，請重新登入。');
-    if (!isTestSession) await claimBrowserSession(config, clientType, token);
+    try {
+      if (!isTestSession) await claimBrowserSession(config, clientType, token);
+      if (idleAttempt && !idlePage.start(idleAttempt)) throw idleExpiredError();
+    } catch (error) {
+      if (idleAttempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED') idlePage?.lock();
+      throw error;
+    }
     authenticatedSession = { config, idToken: token };
     if (!deferPresence) {
       if (clientType === 'booking') await startPresence(config, clientType, token);
@@ -493,6 +517,7 @@
     const startingSession = authenticatedSession;
     const scopeAtStart = requestScope(config);
     return () => {
+      if (!idleAllowsRequest()) throw idleExpiredError();
       if (isTerminatingAccess) throw clientError('SESSION_REVOKED', '連線已結束，請重新登入。');
       if (authenticatedSession !== startingSession || requestScope(config) !== scopeAtStart) {
         throw clientError(isWrite ? 'API_RESPONSE_UNCERTAIN' : 'REQUEST_SCOPE_CHANGED',
@@ -502,6 +527,7 @@
   }
 
   function postJson(endpoint, config, body, serviceLabel, options = {}) {
+    if (body.clientType !== 'admin' && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
     if (isTerminatingAccess) return Promise.reject(clientError('SESSION_REVOKED', '連線已結束，請重新登入。'));
     const project = String(config.supabaseUrl || '').replace(/\/$/, '');
     if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(project)
@@ -983,6 +1009,9 @@
 
   function terminateAccessSession(code, message) {
     if (isTerminatingAccess) return;
+    idleLocked = code === 'MEMBER_IDLE_EXPIRED';
+    if (idleLocked) void stopPresence('logout');
+    idlePage?.stop();
     isTerminatingAccess = true;
     pendingReads.clear();
     authenticatedSession = null;
@@ -998,6 +1027,8 @@
     if (window.TestModeClient && typeof window.TestModeClient.clearSession === 'function') {
       try { window.TestModeClient.clearSession(); } catch (_) {}
     }
+
+    if (code === 'MEMBER_IDLE_EXPIRED') return;
 
     const notice = ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED'].includes(code)
       ? (String(message || '').trim() || '您的登入工作階段已由管理員強制結束，請重新登入。')
@@ -1023,6 +1054,8 @@
   }
 
   async function logout() {
+    idlePage?.stop();
+    idlePage = null;
     try {
       const session = getSession();
       authenticatedSession = null;
@@ -1081,10 +1114,10 @@
   function getSession() {
     // Presence can be closed while LINE is backgrounded; auth remains bound to
     // the claimed token until server revocation, even without a presence row.
-    if (!authenticatedSession || isTerminatingAccess) return null;
+    if (!authenticatedSession || isTerminatingAccess || !idleAllowsRequest()) return null;
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk };
+  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk, prepareIdleSignIn, showIdleRetry: () => idlePage?.lock() };
 })();
 
