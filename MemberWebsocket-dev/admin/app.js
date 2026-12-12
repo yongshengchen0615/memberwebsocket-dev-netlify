@@ -1546,12 +1546,15 @@
     } catch { /* Optional tab-local recovery only. */ }
   }
 
-  async function loadDirectEventAwardCatalog() {
+  async function loadDirectEventAwardCatalog(notice = '') {
     const view = directAward;
     if (!directAwardIsCurrent(view) || view.loading || directAwardPending.has(view.scope)) return;
     view.loading = true;
     view.loadError = false;
-    els.directEventAwardStatus.textContent = '正在載入目前可發放的票券…';
+    const setStatus = message => { els.directEventAwardStatus.textContent = notice ? notice + ' ' + message : message; };
+    view.tickets.clear();
+    els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''));
+    setStatus('正在載入目前可發放的票券…');
     updateDirectEventAwardControls();
     try {
       const result = await window.MemberSystem.request(view.config,'admin',state.idToken,'admin.member-event-tickets.catalog',{});
@@ -1561,11 +1564,11 @@
         view.tickets.set(row.eventId, new Option(row.title + (row.endsOn ? '（活動至 ' + row.endsOn + '）' : ''),row.eventId));
       }
       els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''),...view.tickets.values());
-      els.directEventAwardStatus.textContent = view.tickets.size ? '選擇票券，確認後就會發給這位會員。' : '這間商家目前沒有可直接發放的活動票券。';
+      setStatus(view.tickets.size ? '選擇票券，確認後就會發給這位會員。' : '這間商家目前沒有可直接發放的活動票券。');
     } catch (error) {
       if (!directAwardIsCurrent(view)) return;
       view.loadError = true;
-      els.directEventAwardStatus.textContent = error?.message || '無法載入票券，請重試。';
+      setStatus(error?.message || '無法載入票券，請重試。');
     } finally {
       view.loading = false;
       if (directAwardIsCurrent(view)) updateDirectEventAwardControls();
@@ -1629,12 +1632,21 @@
       showMessage(els.memberRecordsModalMessage,'已發放「' + pending.title + '」一張。',true);
       await refreshOpenMemberRecords();
     } catch (error) {
-      if (error?.code === 'API_RESPONSE_UNCERTAIN') pending.uncertain = true;
+      // These checks run after the RPC locks the request ID and checks for a prior success.
+      // Session, authorization and transport errors may precede that check and cannot settle a retry.
+      const ticketUnavailable = ['PLATFORM_DIRECT_EVENT_TICKET_CLOSED','PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND',
+        'EVENT_TICKET_TYPE_DISABLED'].includes(error?.code);
+      if (ticketUnavailable) pending.uncertain = false;
+      else if (error?.code === 'API_RESPONSE_UNCERTAIN') pending.uncertain = true;
       if (!pending.uncertain) {
         directAwardPending.delete(view.scope);
         saveDirectEventAwardRetry(view.storageKey,null);
       }
       if (directAward?.scope !== view.scope || !directAwardIsCurrent(directAward)) return;
+      if (ticketUnavailable) {
+        void loadDirectEventAwardCatalog(error?.message || '這張票券目前無法發放。');
+        return;
+      }
       els.directEventAwardStatus.textContent = pending.uncertain
         ? '發放結果尚未確認。請按「重試確認」，不會重複發放。' +
           (error?.code!=='API_RESPONSE_UNCERTAIN' && error?.message ? ' ' + error.message : '')

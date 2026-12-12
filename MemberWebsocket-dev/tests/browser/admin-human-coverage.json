@@ -149,8 +149,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "643d6fe4322494e046320f16f34231402e0bb1e66d41b0c7aa0f08616259cad2",
-    "admin/app.js": "3fb6ea513cff5071bc5d7e6b845ea4851db4962e051e271992509e7b2d24bf7f",
+    "admin/index.html": "ef21cdc7f0c98b1c83ad34758b9d93c3d611dbae58fa7a79612a2b15d7416e67",
+    "admin/app.js": "9fe24af8ebd24080370b45a96594fab0db401fa1c01c11650c1ec69728e3617f",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -1035,5 +1035,6 @@
   "adminPhoneRosterRegistrationReview": "2026-12-12：沿用原商家與管理員權限；技師班表生效時，登記依每位預約人的資格與班表，同類服務確認後可加入，姓氏選填。指定與現場安排按人儲存；原單人登記、灰色時段與取消仍驗證。",
   "merchantNameRenameReview": "12/12: Scoped root and merchant name-only edit is separate from site title, grants and all LINE settings; reviewed real owner and independent role permissions, stale-version retry, root/owner production browser surfaces on synthetic records, and preserved all original management workflows. No real LINE transmission or production state changes. Final same-SHA CI and TEST release proof required.",
   "prestoredTechnicianScheduleReview": "2026-12-12：檢查技師設定、預存上班與休假、撤回及已開通技師單一儲存；不新增、刪除或重命名既有管理旅程。platform-access.spec.cjs 的隔離預約設定旅程新增 320px 大字、鍵盤重試與焦點、上班與休假標題、名單請求數；原 API、管理員店別範圍、預存不影響營運資料及原技師名冊流程不變。此清單校驗不取代同版 CI。 ",
-  "frontdeskSameTypeReplacementReview": "2026-12-12：原櫃檯與共用櫃檯修改預約照原流程；單一預約人改選同類型服務直接取代，原加購限制、其他人、試算時段及草稿取消不變。不改管理端登記、用戶端、後端契約或權限。保留原管理員旅程，驗 frontdesk-booking 與 shared-frontdesk-staff。此清單不取代同版 CI。"
+  "frontdeskSameTypeReplacementReview": "2026-12-12：原櫃檯與共用櫃檯修改預約照原流程；單一預約人改選同類型服務直接取代，原加購限制、其他人、試算時段及草稿取消不變。不改管理端登記、用戶端、後端契約或權限。保留原管理員旅程，驗 frontdesk-booking 與 shared-frontdesk-staff。此清單不取代同版 CI。",
+  "rootDirectEventTicketRetryReview": "2026-12-13：確認未發券才清除待確認並重讀票券；工作台失效或網路結果不明仍以同一操作識別碼重試。platform-access 覆核重整、原券停止發放、新券選擇、無重複發放，既有總管理會員及一般管理員旅程不變。"
 }

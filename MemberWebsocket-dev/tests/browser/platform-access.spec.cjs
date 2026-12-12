@@ -2209,6 +2209,13 @@ test('native root issues repeatable direct event tickets to a selected member, n
   await expect(redeem(first.body.data.claimId)).rejects.toThrow('EVENT_TICKET_DAILY_LIMIT_REACHED');
   await h.db.query('update '+s+".event_tickets set ends_on='2000-01-01' where id=$1",[event]);
   await expect(validate(first.body.data.claimId)).rejects.toThrow('BOOKING_BENEFIT_NOT_AVAILABLE');
+  // The same request can confirm an earlier success even after closure;
+  // a different request rejected after that lookup has never issued a ticket.
+  expect((await call()).body.data.claimId).toBe(first.body.data.claimId);
+  expect(await call({requestId:crypto.randomUUID()})).toMatchObject({
+   status:409,body:{error:{code:'PLATFORM_DIRECT_EVENT_TICKET_CLOSED'}},
+  });
+  expect((await rows(shop)).rows).toHaveLength(3);
  }finally{await h.db.close();}
 });
 
@@ -2518,8 +2525,10 @@ test('native root member status is scoped, audited and safe to replay',async()=>
  }finally{await h.db.close();}
 });
 
-test('native Member 360 awards a selected event ticket and retries the same issuance',async({page})=>{
+for (const closedOnRetry of [false,true]) test('native Member 360 awards a selected event ticket and retries the same issuance' + (closedOnRetry ? ' after the first campaign closes' : ''),async({page})=>{
  const calls=[], shop='native-event-award-ui', eventId='70000000-0000-4000-8000-000000000001';
+ const replacementId='70000000-0000-4000-8000-000000000002';
+ let closed=false;
  const member={lineUserId:'U'+'9'.repeat(32),displayName:'合成會員',memberCode:'MEM-EVENT-FIXTURE',status:'active',membershipStatus:'active'};
  const features={membership:true,points:false,events:true,calendar:false,booking:false};
  let networkFailed=false, readFailed=false;
@@ -2550,13 +2559,17 @@ test('native Member 360 awards a selected event ticket and retries the same issu
   if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
   if(b.action==='admin.member-event-tickets.catalog'){
    if(!readFailed){readFailed=true;return r.abort();}
-   return ok({tickets:[{eventId,title:'合成活動券',type:'coupon',endsOn:null}]});
+   return ok({tickets:[{eventId:closed?replacementId:eventId,title:closed?'另一張活動券':'合成活動券',type:'coupon',endsOn:null}]});
   }
   if(b.action==='admin.member-event-tickets.issue'){
-   expect(b).toMatchObject({lineUserId:member.lineUserId,eventId});
+   expect(b).toMatchObject({lineUserId:member.lineUserId,eventId:closed?replacementId:eventId});
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    expect(b).not.toHaveProperty('messagePresetId');
    if(!networkFailed){networkFailed=true;return r.abort();}
+   if(closedOnRetry&&!closed){
+    closed=true;
+    return r.fulfill({status:409,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_DIRECT_EVENT_TICKET_CLOSED',message:'這張活動票券目前未開放發放。'}}});
+   }
    return ok({claimId:'CLAIM-'+b.requestId,sourceLabel:'管理員發放'});
   }
   return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
@@ -2592,6 +2605,19 @@ test('native Member 360 awards a selected event ticket and retries the same issu
  await page.getByRole('button',{name:'會員 360',exact:true}).click();
  await action.click();
  await form.getByRole('button',{name:'重試確認'}).click();
+ if(closedOnRetry){
+  await expect(form).toContainText('這張活動票券目前未開放發放。');
+  await expect(form.getByLabel('活動票券')).toBeEnabled();
+  await expect(form.getByLabel('活動票券').locator('option')).toHaveText(['請選擇活動票券','另一張活動券']);
+  expect(grants()).toHaveLength(2);
+  expect(grants()[1].requestId).toBe(grants()[0].requestId);
+  expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('member360-event-award-v1:')))).toEqual([]);
+  await form.getByLabel('活動票券').selectOption(replacementId);
+  await form.getByRole('button',{name:'確認發放'}).click();
+  await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
+  expect(grants()[2].requestId).not.toBe(grants()[1].requestId);
+  return;
+ }
  await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
  expect(grants()).toHaveLength(2);
  expect(grants()[0].requestId).toBe(grants()[1].requestId);
