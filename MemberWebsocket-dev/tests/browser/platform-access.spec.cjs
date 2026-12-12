@@ -2022,6 +2022,74 @@ test('native admin uses actual scoped tier and terms transactions without export
  }finally{await h.db.close();}
 });
 
+test('native root member logout revokes one tenant without changing member or admin status',async()=>{
+ const h=await businessFixture();
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:false,events:false,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const first=await h.approve('U'+'2'.repeat(32),'native-member-logout-one',features);
+  const second=await h.approve('U'+'2'.repeat(32),'native-member-logout-two',features);
+  const read=name=>fs.readFileSync(path.join(root,'supabase/migrations',name),'utf8');
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql',
+    '20261212132000_root_native_member_force_logout.sql'])await h.db.exec(read(file));
+  const schema='business_'+first.id.replaceAll('-',''),business=first.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchanged=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchanged.status).toBe(200);
+  const call=async(action,args={})=>{
+   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},
+    body:JSON.stringify({action,business,surface,workbenchSession:exchanged.body.data.session,...args})}));
+   return {status:response.status,body:await response.json()};
+  };
+  const subject='U'+'9'.repeat(32);
+  const otherSchema='business_'+second.id.replaceAll('-','');
+  const seed=async (profile,code)=>{
+   const member=(await h.db.query(`insert into ${profile}.members(line_user_id,display_name,member_code,status)
+    values($1,'測試會員',$2,'active') returning id`,[subject,code])).rows[0].id;
+   await h.db.query(`insert into ${profile}.member_presence_sessions(member_id,surface,session_id) values($1,'member',$2)`,[member,'fixture-presence-'+code]);
+   return member;
+  };
+  const id=await seed(schema,'NATIVE-LOGOUT-A'),otherId=await seed(otherSchema,'NATIVE-LOGOUT-B');
+  const administrators=profile=>h.db.query(`select line_user_id,role,status from ${profile}.admins order by line_user_id`);
+  const beforeAdmins=(await administrators(schema)).rows;
+  expect(beforeAdmins.length).toBeGreaterThan(0);
+  const insertLegacy=async(profile,member,token)=>h.db.query(`insert into ${profile}.test_login_sessions
+   (token_hash,admin_line_user_id,member_id,expires_at) values($1,$2,$3,now()+interval '1 day')`,[token,(await administrators(profile)).rows[0].line_user_id,member]);
+  await insertLegacy(schema,id,'a'.repeat(64));
+  await insertLegacy(otherSchema,otherId,'b'.repeat(64));
+  const payload={lineUserId:subject,requestId:crypto.randomUUID()};
+  const ended=await call('admin.member.force-logout',payload);
+  expect(ended.body,h.rpc.lastError?.message||JSON.stringify(ended.body)).toMatchObject({ok:true,data:{lineUserId:subject,revokedAt:expect.any(String)}});
+  const member=async(profile,target)=>(await h.db.query(`select status,force_logout_after from ${profile}.members where id=$1`,[target])).rows[0];
+  const presence=async(profile,target)=>(await h.db.query(`select session_id,offline_reason,offline_at from ${profile}.member_presence_sessions where member_id=$1 order by session_id`,[target])).rows;
+  expect(await member(schema,id)).toMatchObject({status:'active',force_logout_after:expect.anything()});
+  expect(await member(otherSchema,otherId)).toEqual({status:'active',force_logout_after:null});
+  expect(await presence(schema,id)).toMatchObject([{offline_reason:'admin_force_logout',offline_at:expect.anything()}]);
+  expect(await presence(otherSchema,otherId)).toMatchObject([{offline_reason:null,offline_at:null}]);
+  expect((await administrators(schema)).rows).toEqual(beforeAdmins);
+  const legacy=async(profile,member)=>(await h.db.query(`select revoked_reason,revoked_at from ${profile}.test_login_sessions where member_id=$1`,[member])).rows;
+  expect(await legacy(schema,id)).toMatchObject([{revoked_reason:'admin_force_logout',revoked_at:expect.anything()}]);
+  expect(await legacy(otherSchema,otherId)).toMatchObject([{revoked_reason:null,revoked_at:null}]);
+
+  await h.db.query(`insert into ${schema}.member_presence_sessions(member_id,surface,session_id) values($1,'member','new-session-fixture')`,[id]);
+  expect((await call('admin.member.force-logout',payload)).body.data).toEqual(ended.body.data);
+  expect((await presence(schema,id)).find(row=>row.session_id==='new-session-fixture')).toMatchObject({offline_at:null});
+  expect((await call('admin.member.force-logout',{...payload,lineUserId:'U'+'8'.repeat(32)})).body.error.code).toBe('PLATFORM_REQUEST_CONFLICT');
+  expect((await call('admin.member.force-logout',{...payload,business:second.slug})).status).toBe(401);
+  expect((await call('admin.member.force-logout',{...payload,idToken:'root'})).status).toBe(400);
+  expect((await call('admin.member.force-logout',{...payload,status:'disabled'})).status).toBe(400);
+  expect((await h.db.query(`select actor_line_user_id,actor_role,target_id from ${schema}.audit_logs where action='MEMBER_FORCE_LOGOUT'`)).rows)
+    .toEqual([{actor_line_user_id:h.root,actor_role:'platform-root',target_id:subject}]);
+  expect((await h.db.query(`select scope from ${schema}.realtime_events where event_type='admin.member.force-logout' order by scope`)).rows.map(r=>r.scope))
+    .toEqual(['all']);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{membership}','false') where id=$1",[first.id]);
+  expect(await call('admin.member.force-logout',payload)).toMatchObject({status:403,body:{error:{code:'PLATFORM_FEATURE_DISABLED'}}});
+  await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);
+  expect((await call('admin.member.force-logout',payload)).status).toBe(403);
+ }finally{await h.db.close();}
+});
+
 test('native root member status is scoped, audited and safe to replay',async()=>{
  const h=await businessFixture();
  try{
@@ -2071,7 +2139,7 @@ test('native root member status is scoped, audited and safe to replay',async()=>
 test('native root member 360 saves status on mobile without changing member details',async({page})=>{
  const calls=[],shop='native-status-ui-fixture',rosterName='測試會員';
  const nativeMember={lineUserId:'U'+'9'.repeat(32),displayName:rosterName,memberCode:'MEM-STATUS-FIXTURE',
-  status:'active',updatedAt:'2026-12-01T09:00:00Z',joinedAt:'2026-12-01T00:00:00Z',tier:'銅級會員',serviceMinutesTotal:30};
+  status:'active',isOnline:true,updatedAt:'2026-12-01T09:00:00Z',joinedAt:'2026-12-01T00:00:00Z',tier:'銅級會員',serviceMinutesTotal:30};
  const features={membership:true,points:false,events:false,calendar:false,booking:false};
  await page.setViewportSize({width:390,height:860});
  await page.addInitScript(business=>{
@@ -2101,6 +2169,13 @@ test('native root member 360 saves status on mobile without changing member deta
    profile:{displayName:'狀態測試商家'},role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.members.list')return ok({members:[nativeMember],memberPage});
   if(b.action==='admin.member-records.list')return ok({member:nativeMember,records:{},counts:{}});
+  if(b.action==='admin.member.force-logout'){
+   expect(b).toMatchObject({lineUserId:nativeMember.lineUserId});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b).not.toHaveProperty('status');
+   nativeMember.isOnline=false;nativeMember.updatedAt='2026-12-12T10:00:00Z';
+   return ok({lineUserId:nativeMember.lineUserId,revokedAt:nativeMember.updatedAt});
+  }
   if(b.action==='admin.member.update'){
    expect(b).toMatchObject({lineUserId:nativeMember.lineUserId,status:'disabled',expectedUpdatedAt:nativeMember.updatedAt});
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -2127,6 +2202,15 @@ test('native root member 360 saves status on mobile without changing member deta
  await memberOverview.getByRole('button',{name:'狀態',exact:true}).click();
  await expect(page.locator('#memberStatus')).toHaveValue('disabled');
  await page.locator('#cancelMemberButton').click();
+ const logout=memberOverview.getByRole('button',{name:'強制下線',exact:true});
+ page.once('dialog',dialog=>dialog.dismiss());
+ await logout.click();
+ expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(0);
+ page.once('dialog',dialog=>dialog.accept());
+ await logout.click();
+ await expect(page.locator('#memberRecordsModalMessage')).toContainText('已強制結束');
+ await expect(memberOverview).toContainText('已停用');
+ expect(calls.filter(call=>call.action==='admin.member.force-logout')).toHaveLength(1);
  await page.locator('#closeMemberRecordsModal').click();
 
  await expect(page.locator('#memberTableBody')).toContainText('已停用');
@@ -2248,7 +2332,7 @@ test('native admin mounts the original workbench and saves terms with no merchan
  expect(calls.filter(call=>call.action==='admin.members.list')).toHaveLength(0);
  await page.locator('#memberDirectoryTab').click();
  await expect(page.locator('#memberTableBody')).toContainText('名冊測試會員');
- await expect(page.getByRole('button',{name:'強制下線'})).toHaveCount(0);
+ await expect(page.locator('#memberTableBody').getByRole('button',{name:'強制下線'})).toBeVisible();
  await page.locator('#memberSearch').fill('名冊');
  await expect.poll(()=>rosterRequests.at(-1)).toEqual([1,'名冊']);
  await page.locator('#memberNextPageButton').click();

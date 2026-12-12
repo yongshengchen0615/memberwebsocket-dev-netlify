@@ -5,7 +5,7 @@
  const nativeGrantPresets=data=>data?.authorization==='platform-root'&&Boolean(window.NativeAdminWorkbench);
  function canUseMemberAction(action,data=latest){
   if(data?.authorization==='platform-root'||window.NativeAdminWorkbench)
-   return nativeGrantPresets(data)&&(action==='grantPresets'||(action==='status'&&data.features?.membership===true));
+   return nativeGrantPresets(data)&&(action==='grantPresets'||(['status','forceLogout'].includes(action)&&data.features?.membership===true));
   if(data?.features?.membership===false)return false;
   const scoped=data?.operatorCapabilities?.memberActions;
   if(scoped)return scoped[action]===true;

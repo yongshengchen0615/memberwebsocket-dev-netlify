@@ -1000,7 +1000,7 @@
       const dateCell = document.createElement('td'); dateCell.textContent = window.MemberSystem.formatDate(member.joinedAt);
       const actionsCell = document.createElement('td'); actionsCell.className = 'align-right';
       const actions = document.createElement('div'); actions.className = 'row-actions';
-      if(!window.NativeAdminWorkbench&&canUseMemberAction('forceLogout'))actions.append(actionButton('強制下線','force-logout',member.lineUserId));
+      if(canUseMemberAction('forceLogout'))actions.append(actionButton('強制下線','force-logout',member.lineUserId));
       if(window.BusinessWorkspace?.canReadMemberRecords?.()!==false)actions.append(actionButton('會員 360', 'view-records', member.lineUserId));
       else if(!window.NativeAdminWorkbench){
         if(window.BusinessWorkspace?.canUseRosterMemberAction?.('status'))actions.append(actionButton('修改狀態','member-status',member.lineUserId));
@@ -1193,6 +1193,42 @@
   }
 
   function actionButton(label, action, value, accent) { const button = document.createElement('button'); button.type = 'button'; button.className = `small-button${accent ? ' accent' : ''}`; button.dataset.action = action; button.dataset.value = String(value || ''); button.textContent = label; return button; }
+  const memberLogoutsInFlight=new Set();
+  async function forceMemberLogout(member,button,fromRecords=false) {
+    if(!canUseMemberAction('forceLogout')||button.disabled||memberLogoutsInFlight.has(member.lineUserId))return;
+    const native=Boolean(window.NativeAdminWorkbench);
+    const messageElement=fromRecords?els.memberRecordsModalMessage:els.syncStatus;
+    if(native&&requireRefreshBeforeWrite(messageElement))return;
+    const confirmed = window.confirm(`確定要強制結束「${member.displayName || member.memberCode || '此會員'}」目前所有登入工作階段嗎？\n\n此操作不會停用或刪除會員，會員之後可重新登入。`);
+    if (!confirmed) return;
+    button.disabled=true;
+    memberLogoutsInFlight.add(member.lineUserId);
+    try{
+      await window.MemberSystem.request(state.config,'admin',state.idToken,'admin.member.force-logout',{lineUserId:member.lineUserId});
+    }catch(error){
+      if(native&&error?.code==='API_RESPONSE_UNCERTAIN')handleActionError(error,messageElement);
+      else if(fromRecords)showMessage(messageElement,error?.message||'強制下線失敗，請稍後再試。');
+      else setSyncStatus(error?.message||'強制下線失敗，請稍後再試。',true);
+      button.disabled=false;
+      memberLogoutsInFlight.delete(member.lineUserId);
+      return;
+    }
+    const success='已強制結束該會員的所有登入工作階段。';
+    setSyncStatus(success);
+    if(fromRecords)showMessage(messageElement,success,true);
+    try{
+      if(!fromRecords||state.nativeMemberRosterLoaded)await loadMembersPage(state.memberPage.page,state.memberPage.query);
+      if(native)await refreshOpenMemberRecords();
+    }catch{
+      const warning='會員已下線，但畫面未更新，請重新整理確認。';
+      setSyncStatus(warning,true);
+      if(fromRecords)showMessage(messageElement,warning,true);
+    }finally{
+      button.disabled=false;
+      memberLogoutsInFlight.delete(member.lineUserId);
+    }
+  }
+
   async function handleMemberTableClick(event) {
     const button = event.target instanceof Element ? event.target.closest('[data-action]') : null;
     if (!button) return;
@@ -1209,19 +1245,7 @@
       return;
     }
     if (button.dataset.action === 'force-logout') {
-      if(!canUseMemberAction('forceLogout'))return;
-      const confirmed = window.confirm(`確定要強制結束「${member.displayName || member.memberCode || '此會員'}」目前所有登入工作階段嗎？\n\n此操作不會停用或刪除會員，會員之後可重新登入。`);
-      if (!confirmed) return;
-      button.disabled = true;
-      try {
-        await window.MemberSystem.request(state.config, 'admin', state.idToken, 'admin.member.force-logout', { lineUserId: member.lineUserId });
-        setSyncStatus('已強制結束該會員的所有登入工作階段。');
-        await loadMembersPage(state.memberPage.page, state.memberPage.query);
-      } catch (error) {
-        setSyncStatus(error && error.message || '強制下線失敗，請稍後再試。', true);
-      } finally {
-        button.disabled = false;
-      }
+      await forceMemberLogout(member,button);
       return;
     }
     if (button.dataset.action === 'view-records') {
@@ -1631,6 +1655,15 @@
 
     if(window.NativeAdminWorkbench){
       if(window.BusinessWorkspace?.allows('membership')===true && canUseMemberAction('status'))actions.append(statusAction);
+      if(canUseMemberAction('forceLogout')){
+        const logoutAction=document.createElement('button');
+        logoutAction.type='button';
+        logoutAction.className='button button-outline member-records-action-secondary';
+        logoutAction.textContent='強制下線';
+        logoutAction.addEventListener('click',()=>forceMemberLogout(member,logoutAction,true));
+        actions.append(logoutAction);
+      }
+
       els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions);
       return;
     }
