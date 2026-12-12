@@ -31,7 +31,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
   // Fixed-size batched reads; no ticket issuance, claim or redemption occurs here.
   const [allPointOffers, events, calendar, eventSettings, pointSettings, pendingPointSelections, pendingSnapshotReceipts, receivedGiftRes, tierSettings, tierPaletteSettings] = await Promise.all([
     loadLatestPointOffers(db, String(member.id), true, true),
-    loadLatestEventOffers(db, String(member.id), tier, true, true),
+    loadLatestEventOffers(db, String(member.id), tier, true, true, true),
     allowed('calendar')?db.from('calendar_items')
       .select('calendar_item_id,title,description,item_type,starts_on,ends_on,status,allowed_tier_keys,visibility_policy,source_event_ticket_id,link_url,audience_type,audience_month,required_service_ids,required_service_match_mode,required_service_groups,min_booking_amount_mode,min_booking_amount,min_booking_service_ids,min_booking_party_size,max_booking_party_size')
       .eq('item_type', 'event').in('status', ['active', 'targeted'])
@@ -230,7 +230,7 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
 
   const visibilityPolicy=await loadVisibilityPolicy(db);
   const isReceivedGift=(offer:any)=>Boolean(offer.claimId && receivedGiftClaimIds.has(String(offer.claimId)));
-  const visibleEvents=events.filter(offer=>(tierEnabled || Boolean(offer.claimId)) && (tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled).visible || isReceivedGift(offer)));
+  const visibleEvents=events.filter(offer=>(tierEnabled || Boolean(offer.claimId)) && (tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled).visible || isReceivedGift(offer) || (offer.claimId && offer.administratorIssued === true)));
   const activities = (calendar.data || []).filter((item: any) =>
     !isTicketBackedCalendarActivity(item) &&
     (isEligibleTierActivity(item, tier, today, member.birthday, undefined, undefined, true, tierEnabled) || (tierEnabled && tierVisibility(item.allowed_tier_keys,tier,item.visibility_policy || visibilityPolicy,tierEnabled).visible && isEligibleTierActivity(item,(item.allowed_tier_keys||[])[0],today,member.birthday,undefined,undefined,true,true)))
@@ -290,8 +290,9 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
         const reservedInSnapshot = Boolean(offer.claimId && eventClaimsInSnapshots.has(String(offer.claimId)));
         const visibility=tierVisibility(offer.allowedTierKeys,tier,offer.visibilityPolicy || visibilityPolicy,tierEnabled);
         const receivedAsGift=isReceivedGift(offer);
-        const tierEligible=visibility.tierEligible || receivedAsGift;
-        const locked=visibility.locked && !receivedAsGift;
+        const administratorIssued=Boolean(offer.claimId && offer.administratorIssued === true);
+        const tierEligible=visibility.tierEligible || receivedAsGift || administratorIssued;
+        const locked=visibility.locked && !receivedAsGift && !administratorIssued;
         const usageExhausted=Number(offer.quota || 0)>0 && Number(offer.usedCount || 0)>=Number(offer.quota);
         const requiredServiceIds = Array.isArray(offer.requiredServiceIds) ? offer.requiredServiceIds : [];
         const requiredServiceMatchMode = offer.requiredServiceMatchMode === 'all' ? 'all' : 'any';
@@ -319,19 +320,20 @@ export async function loadBookingBenefits(db: SupabaseClient, member: any, tier:
           kind: 'event', id: offer.eventTicketId, title: offer.title,
           description: offer.description, accent: offer.accent, ticketType: offer.ticketType, quota: offer.quota, claimedCount: offer.claimedCount, usedCount: offer.usedCount,
           allowedTierKeys: offer.allowedTierKeys, tierStyleKey: styleForLowestEligibleTier(offer.allowedTierKeys), fixedTicketTemplateId: offer.fixedTicketTemplateId,
-          subtitle: locked ? visibility.lockReason : !offer.claimId ? '未發放，僅供會員等級預覽' : receivedAsGift ? '好友轉贈票券 · 不限會員階級' : '已發放，尚未使用',
+          subtitle: locked ? visibility.lockReason : !offer.claimId ? '未發放，僅供會員等級預覽' : administratorIssued ? '管理員發放 · 不限會員階級' : receivedAsGift ? '好友轉贈票券 · 不限會員階級' : '已發放，尚未使用',
           statusLabel: locked ? '需升級' : usageExhausted ? '活動使用名額已額滿' : reservedForOtherBooking ? '已預約使用，不能重複登記' : reservedInSnapshot ? '快照待審核，不能重複登記' : offer.claimId ? '可使用' : '未發放', startsOn: offer.startsOn, endsOn: offer.endsOn,
           requiresLocation: offer.requiresLocation === true,
           selectable: Boolean(offer.claimId) && tierEligible && !usageExhausted && !reservedForOtherBooking && !reservedInSnapshot,
           reservedForBooking: Boolean(reserved), reservedForCurrentBooking: Boolean(reserved && !reservedForOtherBooking), reservedInSnapshot,
           locked,
           receivedAsGift,
+          ...(administratorIssued ? { sourceLabel: '管理員發放' } : {}),
           selectionId: offer.claimId || '',
           claimRequired: false, // legacy response shape: booking never issues a claim
           requiredServiceIds, requiredServiceMatchMode, requiredServiceGroups, requiredServiceTitles, requiredServiceRequirementLabel,
           minBookingAmountMode, minBookingAmount, minBookingServiceIds, minBookingServiceTitles, minBookingAmountLabel,
           minBookingPartySize, maxBookingPartySize, minBookingPartySizeLabel,
-          conditionLabel: `${receivedAsGift ? '好友贈票 · 使用不限會員階級 · ' : ''}${eventTicketMaxPerDay === 0 ? '每日使用張數不限' : `每日最多使用 ${eventTicketMaxPerDay} 張`} · ${requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel}` : '預約項目限制：不限'} · ${minBookingAmountLabel}${minBookingPartySizeLabel ? ' · '+minBookingPartySizeLabel : ''}${offer.requiresLocation === true ? ' · 現場單獨使用需 GPS 定位' : ''}`,
+          conditionLabel: `${administratorIssued ? '管理員發放 · 使用不限會員階級 · ' : receivedAsGift ? '好友贈票 · 使用不限會員階級 · ' : ''}${eventTicketMaxPerDay === 0 ? '每日使用張數不限' : `每日最多使用 ${eventTicketMaxPerDay} 張`} · ${requiredServiceRequirementLabel ? `預約項目限制：${requiredServiceRequirementLabel}` : '預約項目限制：不限'} · ${minBookingAmountLabel}${minBookingPartySizeLabel ? ' · '+minBookingPartySizeLabel : ''}${offer.requiresLocation === true ? ' · 現場單獨使用需 GPS 定位' : ''}`,
           disabledReason: locked ? visibility.lockReason : usageExhausted ? '本活動使用名額已額滿，已發放票券仍保留在帳戶。' : reservedForOtherBooking ? '此票券已在一般預約登記，不能重複登記。' : reservedInSnapshot ? '此票券已在快照模式登記，待審核期間不能重複登記。' : !offer.claimId ? '尚未發放，不能登記或使用。' : '',
         };
       }),

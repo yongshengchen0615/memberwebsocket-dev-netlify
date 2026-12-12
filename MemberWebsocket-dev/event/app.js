@@ -208,6 +208,7 @@
     const action = document.createElement('div'); action.className = 'event-ticket-action';
     const hint = document.createElement('small');
     hint.textContent = used ? '票券已使用，使用紀錄已保留' : reserved ? '已選入一般預約，將於服務完成時自動核銷' : snapshotPending ? '已選入快照，待管理員審核' : !eligible ? String(offer.lockReason || '目前尚未符合票券解鎖條件') : fixed && !offer.claim ? '符合固定發放條件時會由系統自動發放' : offer.claim ? claimLabel(offer.claim.status) : offer.soldOut ? '活動使用名額已額滿' : offer.availability === 'scheduled' ? '活動開始後即可使用已發放票券' : offer.availability === 'ended' ? '活動已結束' : '點開查看完整說明';
+    if (offer.claim?.sourceLabel === '管理員發放') hint.textContent = '管理員發放 · ' + hint.textContent;
     const buttons = document.createElement('div'); buttons.className = 'event-ticket-action-buttons';
     const button = document.createElement('button'); button.type = 'button';
     button.className = `ticket-button${!history && offer.canUse ? ' accent' : ''}`;
@@ -306,6 +307,7 @@
         meta.textContent += ` · 由${String(offer.giftFromDisplayName || '好友')}轉贈（${eventTicketTimestamp(offer.giftTransferredAt)}）`;
       }
       if (offer.friendCouponSource) meta.textContent += ' · 因加入好友而獲得：' + offer.friendCouponSource;
+      if (offer.claim?.sourceLabel === '管理員發放') meta.textContent += ' · 管理員發放';
     }
     const result = document.createElement('small');
     result.textContent = offer.transferredOut ? '已轉贈 · 點擊查看紀錄'
@@ -382,6 +384,16 @@
     }
     friendSource.textContent = offer.friendCouponSource ? '因加入好友而獲得：' + offer.friendCouponSource : '';
     friendSource.classList.toggle('hidden', !offer.friendCouponSource);
+    let administratorSource = els.ticketModal.querySelector('[data-ticket-administrator-source]');
+    if (!administratorSource) {
+      administratorSource = document.createElement('p');
+      administratorSource.dataset.ticketAdministratorSource = '';
+      administratorSource.className = 'ticket-description';
+      friendSource.after(administratorSource);
+    }
+    const administratorIssued = offer.claim?.sourceLabel === '管理員發放';
+    administratorSource.textContent = administratorIssued ? '來源：管理員發放。不受會員階級限制，仍須符合原票券使用條件。' : '';
+    administratorSource.classList.toggle('hidden', !administratorIssued);
     els.ticketModal.querySelector('.instructions')?.classList.toggle('hidden', transferMode);
     const serviceRequirement = String(ticket.requiredServiceRequirementLabel || '').trim();
     els.ticketModalServiceRequirement.textContent = serviceRequirement ? `預約項目條件：${serviceRequirement}` : '';

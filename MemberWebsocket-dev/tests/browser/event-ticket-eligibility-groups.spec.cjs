@@ -125,6 +125,29 @@ test('AC-EVENT-GROUP-004..005: realtime tier changes reclassify cards without st
   await expect(page.locator('.event-offer-group--locked')).toContainText('政策尚未解鎖券');
 });
 
+test('administrator source remains on the exact physical ticket at 320px',async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  await page.goto(base+'/');
+  await page.waitForFunction(()=>typeof window.__realtime==='function');
+  await page.evaluate(async()=>{
+    const ordinary=window.__offers.find(offer=>offer.ticket.eventTicketId==='GOLD');
+    window.__offers.push({...ordinary,tierEligible:true,locked:false,canUse:false,
+      claim:{claimId:'DIRECT-GOLD',status:'available',sourceLabel:'管理員發放'}});
+    await window.__realtime();
+  });
+  const direct=page.locator('.event-offer-group--available .event-ticket').filter({hasText:'金級限定券'});
+  const ordinary=page.locator('.event-offer-group--locked .event-ticket').filter({hasText:'金級限定券'});
+  await expect(direct).toContainText('管理員發放');
+  await expect(ordinary).not.toContainText('管理員發放');
+  await direct.getByRole('button',{name:'查看預約綁定',exact:true}).click();
+  await expect(page.locator('[data-ticket-administrator-source]')).toBeVisible();
+  await expect(page.locator('[data-ticket-administrator-source]')).toContainText('仍須符合原票券使用條件');
+  await page.locator('#closeTicketModal').click();
+  await ordinary.getByRole('button',{name:'查看解鎖條件'}).click();
+  await expect(page.locator('[data-ticket-administrator-source]')).toBeHidden();
+  await expect(page.locator('#ticketModalAction')).toBeDisabled();
+});
+
 
 test('AC-EVENT-PREVIEW-004: unissued higher-tier preview is visible but cannot be redeemed or transferred',async({page})=>{
   const errors=[];page.on('pageerror',(error)=>errors.push(error.message));

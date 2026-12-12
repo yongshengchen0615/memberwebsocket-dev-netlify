@@ -325,6 +325,26 @@ test('an owned non-gifted gold-only ticket retains tier restrictions', async () 
   assert.equal(result.offers[0].tierEligible,false);
   assert.equal(result.offers[0].canUse,false);
 });
+test('event wallet labels only physical administrator issues and preserves other validity gates', async () => {
+  const claim = {member_id:member.id,event_ticket_id:event.id,status:'claimed'};
+  const result = await api().eventBootstrap(database({rows:{
+    event_tickets:[{...event,allowed_tier_keys:['gold']}],
+    event_ticket_claims:[
+      {...claim,claim_id:'EXPIRED-AWARD',administrator_issued:true,expires_at:'2000-01-01T00:00:00Z'},
+      {...claim,claim_id:'ADMIN-AWARD',administrator_issued:true},
+      {...claim,claim_id:'ORDINARY-CLAIM'},
+      {...claim,claim_id:'OTHER-MEMBER-AWARD',member_id:'other',administrator_issued:true},
+    ],
+    bookingOptions:{points:{},event:Object.fromEntries(['ADMIN-AWARD','ORDINARY-CLAIM','EXPIRED-AWARD'].map(id=>[id,[{bookingId:'BOOK-1'}]]))},
+  }}),member);
+  const byClaim = new Map(result.offers.map(offer=>[offer.claim.claimId,offer]));
+  assert.equal(byClaim.size,3);
+  assert.equal(byClaim.get('ADMIN-AWARD').claim.sourceLabel,'管理員發放');
+  assert.equal(byClaim.get('ADMIN-AWARD').canUse,true);
+  assert.equal(byClaim.get('ORDINARY-CLAIM').claim.sourceLabel,undefined);
+  assert.equal(byClaim.get('ORDINARY-CLAIM').canUse,false);
+  assert.equal(byClaim.get('EXPIRED-AWARD').canUse,false);
+});
 test('event transfer action ignores caller-supplied sender and forwards verified identity', async () => {
   const db = database();
   await api().handleAction(db, identity, 'user.event.ticket.transfer', {
