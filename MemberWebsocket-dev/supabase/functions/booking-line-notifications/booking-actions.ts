@@ -1,30 +1,38 @@
 import "../../../booking-copy-text.js";
+import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
 const STORE = '00000000-0000-4000-8000-000000000010';
 export async function loadAdminCopyText(db: any, bookingId: string): Promise<{copyText:string;status:string}> {
   const [booking, participants] = await Promise.all([
-    db.from('bookings').select('*,members!bookings_member_id_fkey(surname,salutation,phone)').eq('id',bookingId).single(),
-    db.from('booking_participants').select('id,position,member_note,booking_technicians(name)').eq('booking_id',bookingId).order('position',{ascending:true}),
+    db.from('bookings').select('id,status,booking_date,start_at,end_at,start_time,end_time,contact_source,contact_surname,contact_salutation,contact_phone,service_recipient_member_id,admin_note,members!bookings_member_id_fkey(surname,salutation,phone),recipient:members!bookings_service_recipient_member_id_fkey(salutation)').eq('id',bookingId).single(),
+    db.from('booking_participants').select('id,position,gender,member_note,booking_technicians(name)').eq('booking_id',bookingId).order('position',{ascending:true}),
   ]);
-  if(booking.error || participants.error) throw new Error('BOOKING_COPY_UNAVAILABLE');
+  if(booking.error || !booking.data || participants.error) throw new Error('BOOKING_COPY_UNAVAILABLE');
   const b=booking.data, people=participants.data || [], ids=people.map((p:any)=>p.id);
   const source=ids.length ? await db.from('booking_participant_items').select('participant_id,service_id,service_title,quantity').in('participant_id',ids).order('created_at',{ascending:true})
     : await db.from('booking_items').select('service_id,service_title,quantity').eq('booking_id',bookingId).order('created_at',{ascending:true});
   if(source.error) throw new Error('BOOKING_COPY_UNAVAILABLE');
   const items=(source.data || []).filter((x:any)=>x.service_id!==STORE);
   const mapItem=(x:any)=>({serviceTitle:x.service_title,quantity:x.quantity});
-  const group=ids.length ? people.map((p:any)=>({technicianName:p.booking_technicians?.name || '現場安排',memberNote:p.member_note || '',items:items.filter((x:any)=>x.participant_id===p.id).map(mapItem)}))
+  const group=ids.length ? people.map((p:any)=>({position:Number(p.position),gender:p.gender,technicianName:p.booking_technicians?.name || '現場安排',memberNote:p.member_note || '',items:items.filter((x:any)=>x.participant_id===p.id).map(mapItem)}))
     : [{technicianName:'現場安排',items:items.map(mapItem)}];
-  const fallback=b.contact_source==='member' ? b.members || {} : {};
+  const fallback=(b.contact_source || 'member')==='member' ? b.members || {} : {};
   const surname=String(b.contact_surname || fallback.surname || '').trim();
   const salutation=b.contact_salutation || fallback.salutation;
   const label=salutation==='mr' ? '先生' : salutation==='ms' ? '小姐' : '';
-  const format=(globalThis as any).BookingCopyText.format;
+  const format=(globalThis as any).BookingCopyText.formatClipboard;
+  const {firstParticipantGender}=adminBookingPersonGender(b);
   return {status:b.status,copyText:format({bookingDate:b.booking_date,startAt:b.start_at,endAt:b.end_at,startTime:b.start_time,endTime:b.end_time,
-    name:surname && label ? surname+label : '未取得預約人資料',phone:b.contact_phone || fallback.phone || '—',partySize:group.length,participants:group,adminNote:b.admin_note||''})};
+    name:surname && label ? surname+label : '未取得預約人資料',phone:b.contact_phone || fallback.phone || '—',partySize:group.length,firstParticipantGender,participants:group,adminNote:b.admin_note||''})};
 }
-export function bookingDetailUri(bookingId: string, admin=false, action=''): string {
-  const liff=admin ? '2010791619-vhevCvvD' : '2010787602-sgiB0ETj';
-  const params=new URLSearchParams({bookingId});
-  if(admin && action) params.set('bookingAction',action);
-  return `https://liff.line.me/${liff}?${params}`;
+// Only verified worker context may supply the merchant and its admin LIFF.
+export function adminBookingCopyUri(bookingId: string, liffId: string, business: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId) ||
+      !/^[0-9]{10}-[A-Za-z0-9_-]{1,160}$/.test(liffId) ||
+      !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business) || business.length > 40) return '';
+  return 'https://liff.line.me/' + liffId + '?' +
+    new URLSearchParams({business,bookingId,bookingAction:'copy'});
+}
+
+export function isAdminNewBooking(job: {channel:string; booking_id?:string; event_key?:string}): boolean {
+  return job.channel === 'admin' && Boolean(job.booking_id) && job.event_key === job.booking_id + ':created';
 }

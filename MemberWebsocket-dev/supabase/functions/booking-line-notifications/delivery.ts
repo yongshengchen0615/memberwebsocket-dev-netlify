@@ -1,6 +1,6 @@
 import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
 import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
-import { bookingDetailUri } from "./booking-actions.ts";
+import { adminBookingCopyUri, isAdminNewBooking } from "./booking-actions.ts";
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { formatBookingLinePhoneFields } from './phone-display.mjs';
 import { groupReminderNoticeFields, reminderNoticeCard } from "./reminder-notice.mjs";
@@ -23,6 +23,9 @@ export type Job = {
   benefits?: BookingBenefits;
   copyText?: string;
   bookingStatus?: string;
+  adminCopyAllowed?: boolean;
+  adminCopyLiffId?: string;
+  adminCopyBusiness?: string;
   memberBookingEditComparison?: boolean;
   frontdeskCanReview?: boolean;
   sharedFrontdeskPortal?: boolean;
@@ -804,11 +807,14 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
       ? '已收到預約申請，請等待管理員確認。'
       : memberReminder ? '請查看預約詳情。' : '預約已確認。'));
   }
-  if (job.booking_id && job.channel === 'admin' && parsed.title === '預約' && job.frontdeskDirectCancellation !== true) {
-    const copy = String(job.copyText || '');
-    footerActions.push({type:'button',height:'sm',action:copy && Array.from(copy).length<=1000
-      ? {type:'clipboard',label:'複製預約內容',clipboardText:copy}
-      : {type:'uri',label:'複製預約內容',uri:bookingDetailUri(job.booking_id,true,'copy')}});
+  if (isAdminNewBooking(job) && parsed.title === '預約') {
+    const uri = adminBookingCopyUri(job.booking_id!, job.adminCopyLiffId || '', job.adminCopyBusiness || '');
+    const copy = job.adminCopyAllowed === true ? String(job.copyText || '') : '';
+    const label = '複製預約資料';
+    const action = copy && Array.from(copy).length <= 1000
+      ? {type:'clipboard',label,clipboardText:copy}
+      : uri ? {type:'uri',label,uri} : null;
+    if (action) footerActions.push({type:'button',height:'sm',action});
   }
 
   const headerContents: FlexText[] = [

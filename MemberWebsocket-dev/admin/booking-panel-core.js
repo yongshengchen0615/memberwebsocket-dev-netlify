@@ -2792,12 +2792,18 @@
       const card = document.createElement('details');
       card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
-      const linked = new URLSearchParams(window.location.search).get('bookingId') === bookingId;
+      const query = new URLSearchParams(window.location.search);
+      const linked = query.get('bookingId') === bookingId;
+      const linkedCopy = linked && query.get('bookingAction') === 'copy';
       card.open = existingCard?.open ?? linked;
       card.append(renderBookingQueueSummary(booking));
       if (linked) {
         card.classList.add('booking-detail-target');
-        const hint=document.createElement('p'); hint.textContent='已載入 LINE 通知對應預約，請核對最新狀態後操作。'; card.append(hint);
+        const hint = document.createElement('p');
+        hint.textContent = linkedCopy
+          ? '已載入這筆預約。請按「複製預約內容」將完整資料複製到剪貼簿。'
+          : '已載入 LINE 通知對應預約，請核對最新狀態後操作。';
+        card.append(hint);
       }
       card.dataset.bookingMemberCode = String(booking.memberCode || '');
       card.dataset.bookingMemberName = String(booking.memberDisplayName || '');

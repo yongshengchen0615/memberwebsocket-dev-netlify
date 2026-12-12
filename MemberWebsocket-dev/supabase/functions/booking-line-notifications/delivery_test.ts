@@ -582,6 +582,10 @@ Deno.test('admin new booking notification shows only the copy button', () => {
       ...sampleJob,
       channel: 'admin',
       booking_id: '30000000-0000-4000-8000-000000000001',
+    event_key: '30000000-0000-4000-8000-000000000001:created',
+    adminCopyAllowed: true,
+    adminCopyLiffId: '2010791619-local-admin',
+    adminCopyBusiness: 'copy-shop',
       message_text: sampleJob.message_text.replace('【預約確認】', '【預約】'),
       copyText,
       bookingStatus,
@@ -590,7 +594,7 @@ Deno.test('admin new booking notification shows only the copy button', () => {
     const buttons = collectComponents(footer).filter((item) => item.type === 'button');
     assert(buttons.length === 1, 'admin new booking must have exactly one action regardless of booking status');
     const action = buttons[0].action as Record<string, unknown>;
-    assert(action.label === '複製預約內容', 'the sole admin action must be the copy button');
+    assert(action.label === '複製預約資料', 'the sole admin action must be the copy button');
     assert(action.type === 'clipboard' && action.clipboardText === copyText, 'copy button must preserve the booking copy text');
     assert(!JSON.stringify(message).includes('確認預約'), 'admin message must not offer inline confirmation');
     assert(!JSON.stringify(message).includes('開啟管理端／複製'), 'admin message must not show an extra admin link');
@@ -602,6 +606,10 @@ Deno.test('admin copy action keeps the existing LIFF fallback for long text', ()
     ...sampleJob,
     channel: 'admin',
     booking_id: '30000000-0000-4000-8000-000000000001',
+    event_key: '30000000-0000-4000-8000-000000000001:created',
+    adminCopyAllowed: true,
+    adminCopyLiffId: '2010791619-local-admin',
+    adminCopyBusiness: 'copy-shop',
     message_text: sampleJob.message_text.replace('【預約確認】', '【預約】'),
     copyText: 'a'.repeat(1001),
   });
@@ -609,8 +617,11 @@ Deno.test('admin copy action keeps the existing LIFF fallback for long text', ()
   const buttons = collectComponents(footer).filter((item) => item.type === 'button');
   assert(buttons.length === 1, 'long copy text must still show only one button');
   const action = buttons[0].action as Record<string, unknown>;
-  assert(action.label === '複製預約內容' && action.type === 'uri', 'long copy text should use the existing authenticated fallback');
-  assert(String(action.uri).includes('bookingAction=copy'), 'fallback must trigger the copy flow');
+  assert(action.label === '複製預約資料' && action.type === 'uri', 'long copy text should use the existing authenticated fallback');
+  const uri = new URL(String(action.uri));
+  assert(uri.hostname === 'liff.line.me' && uri.pathname === '/2010791619-local-admin', 'uses verified merchant admin entrance');
+  assert(uri.searchParams.get('business') === 'copy-shop' && uri.searchParams.get('bookingAction') === 'copy', 'fallback is tenant-bound');
+  assert(uri.searchParams.get('bookingId') === '30000000-0000-4000-8000-000000000001', 'opens only the intended linked booking');
 });
 
 Deno.test('legacy aggregate service notification remains compatible', () => {
@@ -951,19 +962,44 @@ Deno.test('AC-005: direct cancellations are titled 取消預約 for admin/frontd
   }
 });
 
-Deno.test('AC-006: administrator copy booking action is disabled only for configured frontdesk', () => {
+Deno.test('administrator new booking copy remains available with or without frontdesk', () => {
   const base = {
     ...sampleJob, channel: 'admin',
     booking_id: '30000000-0000-4000-8000-000000000001',
+    event_key: '30000000-0000-4000-8000-000000000001:created',
+    adminCopyAllowed: true,
+    adminCopyLiffId: '2010791619-local-admin',
+    adminCopyBusiness: 'copy-shop',
     message_text: sampleJob.message_text.replace('【預約確認】', '【預約】'),
-    copyText: '2026/11/25 10:00 王小姐 肩頸30',
+    copyText: '日期：2026-11-25\n時間：10:00',
   };
-  const direct = buildBookingFlexMessage({ ...base, frontdeskDirectCancellation: true });
-  assert(!JSON.stringify(direct).includes('複製預約內容'),
-    'configured frontdesk must not expose the copy action');
-  const legacy = buildBookingFlexMessage({ ...base, frontdeskDirectCancellation: false });
-  assert(JSON.stringify(legacy).includes('複製預約內容'),
-    'legacy administrator copy action must remain');
+  for (const frontdeskDirectCancellation of [true, false, undefined]) {
+    const message = buildBookingFlexMessage({ ...base, frontdeskDirectCancellation });
+    const buttons = collectComponents(message.contents.footer).filter((x) => x.type === 'button');
+    assert(buttons.length === 1, 'exactly one admin copy button in every frontdesk mode');
+    const action = buttons[0].action as Record<string, unknown>;
+    assert(action.label === '複製預約資料', 'label matches the requested copy action');
+    assert(action.type === 'clipboard' && action.clipboardText === base.copyText, 'preserves exact clipboard payload');
+  }
+  for (const adminCopyAllowed of [false, undefined]) {
+    const limited = buildBookingFlexMessage({ ...base, adminCopyAllowed });
+    const action = collectComponents(limited.contents.footer).find(x => x.type === 'button')?.action as Record<string, unknown>;
+    assert(action?.type === 'uri' && !JSON.stringify(limited).includes(base.copyText), 'notification-only or old worker never exposes clipboard data');
+  }
+  const invalid = buildBookingFlexMessage({ ...base, adminCopyAllowed: false, adminCopyLiffId: 'example.test/invalid' });
+  assert(!collectComponents(invalid.contents.footer).some(x => x.type === 'button'), 'uncertain tenant link fails closed without dropping notice');
+  const mismatched = buildBookingFlexMessage({ ...base, event_key: 'another-booking:created' });
+  assert(!collectComponents(mismatched.contents.footer).some(x => x.type === 'button'), 'wrong booking event cannot enable copy');
+  for (const [channel, title] of [
+    ['admin', '修改預約'], ['admin', '取消預約'], ['frontdesk', '預約'], ['member', '預約'], ['technician', '預約'],
+  ]) {
+    const message = buildBookingFlexMessage({
+      ...base, channel, message_text: base.message_text.replace('【預約】', '【' + title + '】'),
+      frontdeskDirectCancellation: true,
+    });
+    assert(!collectComponents(message.contents.footer).some((x) => (x.action as Record<string, unknown> | undefined)?.type === 'clipboard'),
+      channel + ' ' + title + ' must not receive the administrator clipboard payload');
+  }
 });
 
 Deno.test('AC-006: delegated member notifications never disclose friend phones in LINE Flex cards', () => {

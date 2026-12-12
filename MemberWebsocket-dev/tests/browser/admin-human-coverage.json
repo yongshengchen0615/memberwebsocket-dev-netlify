@@ -1,4 +1,5 @@
 {
+  "adminLineCopyLinkReview": "2026-12-12：LINE 新預約複製連結只指向本店管理端的對應預約；開啟不變更預約也不自動寫剪貼簿，使用同步完成後的原單筆複製按鈕。保留原清單、分類與既有權限。",
   "memberSurfaceIdleReview": "2026-12-12：用戶端五入口 15 分鐘無操作結束此瀏覽器的登入畫面與上線紀錄；不登出 LINE 或修改管理、櫃檯、技師與伺服器授權。AC-MEMBER-IDLE 覆核被動刷新、可視的重新登入、既有 LINE claim、跨頁世代及逾期的舊輸入；原管理操作皆保留。",
   "adminBookingBatchCopySeparatorReview": "2026-12-12：管理端複製當日多筆預約，只在不同預約之間加入文字分隔線；單筆、逐人空行、技師前導零、原電話與既有讀取權限不變。保留剪貼簿 fallback、跨日、切日、撤權、完整性及同步回歸；技師端與 LINE 不改。",
   "bookingMonthlyTechnicianLeaveReview": "2026-12-12：未確認休假的未來月份不顯示會員可預約日期。管理端按人按月確認或撤回沒有休假。覆核既有班表與休假變更、日期窗、權限、手機月曆與同商家隔離。",
@@ -142,7 +143,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "4cf752729657905bc12e40226f5a07485a5098dcf548beb4b52baec7674ef28a",
+    "admin/index.html": "d70a0ae392daf20865b4949a427a59eb35b80c56317fc2d90ffe5563eb28e577",
     "admin/app.js": "1aa10ba9fabaf81b4bb734abab56562c6e0908b4a18d96425feadb40475394c6",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -153,8 +154,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "09c2f5f82393055b7b5d79f831e60c1fd8e79f98d0dcabaeb69126a0ab06a5f0",
-    "admin/booking-panel-core.js": "ee0ba152ff667d3b4df4e9feee7dabe45c529b6ee9f546b85e82069e1e794dc2",
+    "admin/booking-panel.js": "133a2aef2d14c0c5851bcbd473b066e27c3f7a9af800cad27a687b561bc2af7f",
+    "admin/booking-panel-core.js": "e678bc86f7203cf71f6917210520865244361357ca9b9473615e40103149f63e",
     "admin/booking-resources.js": "b6a83b03605bccb2772728b9fcb3b4e1ac0488f9e0587fde248dae265f6a407e",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -534,6 +535,7 @@
       "module": "booking",
       "name": "確認、不通過、取消、完成、無故未到分類與結算視窗；完成預覽逐位技師／項目分鐘與金額，僅主要技師合格項目入帳，保留個別備註與歷史服務快照；精簡三區（預約資料／預約項目／票券使用資料）實際 390／1280px 瀏覽器驗收；管理端拒絕原因彈窗與現場未登記預約之時間、總時長、原預約區間內每十分鐘（含結束相接）防呆及一筆交易雙預約；一般預約列表每張預約卡顯示完整預約編號（資料庫 bookings.id），可複製 UUID 並對應既有管理端查詢，不改變會員與非會員處理流程；會員預約明細顯示 LINE 前一天提醒偏好與時間（開啟、關閉、資料未同步）；不代表訊息已發送，管理端電話預約不顯示會員提醒（AC-010/011，390px／1280px Chromium 回歸）",
       "cases": [
+        "BOOKING_LINE_COPY_LINK",
         "BOOKING_QUEUE_COLLAPSIBLE",
         "BOOKING_QUEUE_CHRONOLOGY",
         "BOOKING_STATUS_confirmed",
