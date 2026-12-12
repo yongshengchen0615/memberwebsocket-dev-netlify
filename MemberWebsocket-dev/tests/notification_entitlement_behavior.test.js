@@ -223,3 +223,29 @@ test('booking catalog projects only member-facing activity and ticket descriptio
     assert.ok(!read.columns.includes('admin_note'));
   }
 });
+
+test('booking lists each valid administrator-issued claim without unlocking a same-template ordinary claim', async () => {
+  const { loadBookingBenefits } = await import(pathToFileURL(path.join(root, 'supabase/functions/_shared/booking-benefits.ts')));
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+  const campaign = { id:'event-1', event_ticket_id:'EVT', title:'高階票券', status:'active', allowed_tier_keys:['platinum'], visibility_policy:'higher_preview' };
+  const claim = { event_ticket_id:'event-1', member_id:'member-1', status:'claimed' };
+  const {db} = fixture({
+    event_tickets:[campaign],
+    event_ticket_claims:[
+      {...claim,claim_id:'ADMIN-1',administrator_issued:true},
+      {...claim,claim_id:'ADMIN-2',administrator_issued:true},
+      {...claim,claim_id:'ORDINARY'},
+      {...claim,claim_id:'ADMIN-EXPIRED',administrator_issued:true,expires_at:'2000-01-01T00:00:00Z'},
+      {...claim,claim_id:'ADMIN-OTHER',member_id:'different-member',administrator_issued:true},
+    ],
+  });
+  const items=(await loadBookingBenefits(db,{id:'member-1'},'silver',today)).items.filter(item=>item.kind==='event');
+  const byClaim=new Map(items.map(item=>[item.selectionId,item]));
+  assert.deepEqual([...byClaim.keys()].sort(),['ADMIN-1','ADMIN-2','ORDINARY']);
+  for (const id of ['ADMIN-1','ADMIN-2']) {
+    assert.equal(byClaim.get(id).selectable,true);
+    assert.equal(byClaim.get(id).sourceLabel,'管理員發放');
+  }
+  assert.equal(byClaim.get('ORDINARY').selectable,false);
+  assert.equal(byClaim.get('ORDINARY').sourceLabel,undefined);
+});

@@ -791,7 +791,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
   const [pointEntriesRes,pointTicketsRes,eventClaimsRes,calendarTicketLinksRes,bookingsRes,settlementsRes,presenceRes,automationCasesRes] = await Promise.all([
     off("points") ? empty() : supabase.from("point_entries").select("id,entry_id,point_card_id,amount,note,entry_type,reference_type,reference_id,created_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
     off("points") ? empty() : supabase.from("point_tickets").select("id,ticket_id,point_card_id,ticket_type,ticket_title,status,earned_at,used_at,result,points_spent,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
-    off("events") ? empty() : supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at").eq("member_id",member.id).order("created_at",{ ascending:false }),
+    off("events") ? empty() : supabase.from("event_ticket_claims").select("id,claim_id,event_ticket_id,ticket_type,ticket_title,status,claimed_at,used_at,result,created_at,updated_at,administrator_issued").eq("member_id",member.id).order("created_at",{ ascending:false }),
     // Calendar history may be enabled independently; when tickets are disabled, read only its member-scoped join keys.
     off("events") && !off("calendar")
       ? supabase.from("event_ticket_claims").select("event_ticket_id").eq("member_id",member.id)
@@ -933,6 +933,7 @@ async function adminMemberRecords(supabase: SupabaseClient, lineUserId: string, 
   const eventTicketRecords = eventClaims.map((row:any) => ({
     recordId:`event-ticket:${row.id}`,
     claimId:row.claim_id,
+    ...(row.administrator_issued === true ? { sourceLabel:"管理員發放" } : {}),
     eventTicketId:row.event_ticket_id,
     title:row.ticket_title || "活動票券",
     ticketType:row.ticket_type || "",
@@ -1312,6 +1313,7 @@ function eventTicketClient(row: any, claimedCount = 0, admin = false, usedCount 
 function claimClient(row: any, eventTicketId = ""): Json {
   return {
     claimId: row.claim_id,
+    ...(row.administrator_issued === true ? { sourceLabel: "管理員發放" } : {}),
     eventTicketId,
     ticketType: row.ticket_type,
     ticketTitle: row.ticket_title,
@@ -1500,6 +1502,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     return (ownedClaims.length ? ownedClaims : [null]).flatMap((claimRow:any) => {
     const gift = claimRow ? receivedGiftsByClaim.get(String(claimRow.claim_id)) : null;
     const receivedAsGift = Boolean(gift);
+    const administratorIssued = claimRow?.administrator_issued === true;
     // An unissued higher-tier campaign may be previewed, but is not a physical claim.
     // Never preview private referral or fixed templates, or another member's inventory.
     if (!claimRow && typeof businessContext === 'function' && (typeof businessContext === 'function' && businessContext()?.entitlements?.membershipTierEnabled === false)) return [];
@@ -1520,7 +1523,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     const visibility = tierVisibility(row.allowed_tier_keys,profile.tierKey,
       claimRow ? (row.visibility_policy || visibilityPolicy) : 'higher_preview',(typeof businessContext !== 'function' || (typeof businessContext !== 'function' || businessContext()?.entitlements?.membershipTierEnabled !== false)));
     if (!visibility.visible && !claimRow) return [];
-    const tierEligible = visibility.tierEligible || receivedAsGift;
+    const tierEligible = visibility.tierEligible || receivedAsGift || administratorIssued;
     const soldOut = Number(row.quota || 0) > 0 && (usedCounts.get(row.id)||0) >= Number(row.quota);
     const reservedForBooking = Boolean(claimRow && reservedEventClaimIds.has(String(claimRow.claim_id || "")));
     const pendingSnapshots = claimRow ? pendingSnapshotsByClaim.get(String(claimRow.claim_id || "")) || [] : [];
@@ -1530,7 +1533,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       ...friendCouponProvenance(claimRow),
       availability,
       tierEligible,
-      locked:receivedAsGift ? false : visibility.locked, lockReason:receivedAsGift ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
+      locked:receivedAsGift || administratorIssued ? false : visibility.locked, lockReason:receivedAsGift || administratorIssued ? "" : visibility.lockReason, requiredTierLabels:visibility.requiredTierLabels,
       canClaim: false,
       canUse: Boolean(claim && claim.status === "available" && tierEligible && availability === "active" && !reservedForBooking && !pendingSnapshots.length && !soldOut && (bookingOptions.data as any)?.event?.[claimRow.claim_id]?.length),
       eligibleBookings: claimRow && !claimExpired ? (bookingOptions.data as any)?.event?.[claimRow.claim_id] || [] : [],

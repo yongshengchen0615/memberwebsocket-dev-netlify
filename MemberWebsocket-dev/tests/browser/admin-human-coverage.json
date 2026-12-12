@@ -137,6 +137,7 @@
   "rootNativeMemberStatusReview": "2026-12-12：原管理員會員狀態流程與業務權限不變。總管理端原生工作台以商家相符的 session、會員功能開通與版本鎖進行狀態操作；新 SQL 同交易寫入稽核與同步事件。不開放會員基本資料、發放或移除。原 62 組管理旅程不變；platform-access.spec.cjs 驗原生手機操作與真隔離資料庫。完整同版 CI 和 TEST 驗收另取證。",
   "rootNativeMemberLogoutReview": "2026-12-12：原商家與共用管理員保有舊連線操作；總管理員在已開通會員功能的指定商家以原生 session 強制下線，支援名冊及會員 360。服務端原子寫入會員 cutoff、連線、稽核與商家內同步，不停用會員、不撤商家或總管權限；不加輪詢。隔離 SQL/API 及 390px Chromium 已加入原平台測試，完整發布另驗。",
   "rootMemberRemovalReview": "2026-12-13：會員 360 只新增總管理員同商家會員移除入口，保留個別確認及既有商家管理員途徑。覆核會員資料、名冊、登入、管理資格、收據與同店／跨店隔離。新增隔離 SQL 與手機瀏覽器確認、取消、失敗重試驗證。真人 LINE、正式站不在範圍內。",
+  "rootDirectEventAwardReview": "2026-12-13：總管理員在指定商家的會員 360 發放已開通且有效的實體活動票券；取消不寫入、同次重試不多發，同款可再發，普通券仍受階級限制。既有點數發放、會員操作、會員端錢包及贈券旅程保留；不發 LINE。320px Chromium 及隔離 SQL/API 驗證，正式站不在範圍。",
   "reviewedSources": {
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
     "frontdesk-shared/app.js": "6ddb60f7503dea3ee6092d7dc85a836d07647c7e8e7fcd5f7a5457d7a837a3d1",
@@ -148,8 +149,8 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "6352ef83baf80c3b05dfa37095cfd6c0cf5d492775b3901d49a2b1c31981eadb",
-    "admin/app.js": "b980e9fd2aa8108201f1b36cb3ef47bb01efa8c8f314cfb844a317144058a46f",
+    "admin/index.html": "643d6fe4322494e046320f16f34231402e0bb1e66d41b0c7aa0f08616259cad2",
+    "admin/app.js": "3fb6ea513cff5071bc5d7e6b845ea4851db4962e051e271992509e7b2d24bf7f",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
     "admin/grant-automation.js": "097b459e2c5116afed6b31f0cade7bcc82d45e68460927569f4e4a21636b1610",
@@ -192,7 +193,7 @@
     "admin/calendar-navigation.js": "efb4353f2538f4a0746c25f0a4782ba76672a8dd3ecb43e5ed2b8b51c355ff80",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "29b8477fee219d84a2712d0557ba21571923c7a388581eebf1e91022160ab912",
+    "supabase/functions/api/index.ts": "d2aa5809674d24b7c7f54234e9385ca94115dccc6c8cd4c3fce597f0882ae0cf",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
     "admin/booking-panel.css": "0b23cc236b453e0dcf7cf2c229c37d4edfe59720165f54e81b554bd916542461"
   },

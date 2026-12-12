@@ -7,7 +7,7 @@
   });
   const reads = new Set(['admin.bootstrap', 'admin.members.list', 'admin.member-records.list', 'admin.terms.list', 'admin.pointcards.list', 'admin.event-tickets.list', 'admin.calendar-items.list', 'admin.fixed-tickets.list', 'admin.booking.manage.bootstrap', 'admin.booking.resources.bootstrap', 'admin.booking.risk.get', 'admin.booking.price.catalog',
     'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list',
-    'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
+    'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.member-event-tickets.catalog', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
   let current = null;
   let config = null;
 

@@ -16,6 +16,8 @@
   let primaryLeaveCalendarRequest = null;
   const state = { config: null, idToken: '', members: [], memberPage: { page: 1, pageSize: 100, total: 0, totalPages: 1, query: '' }, memberKind: 'real', entitlements: { membershipTiers:['general','silver','gold','platinum'],pointLotteryEnabled:true }, memberSearchTimer: null, memberRequestVersion: 0, tierSettings: [], cards: [], cardSortOriginalOrder: [], tickets: [], bookingServices: [], eventTickets: [], calendarItems: [], activityDrafts: [], messagePresets: [], adminCalendarMonth: '', ticketCalendarMonth: '', bookingCalendarMonth: '', stats: {}, activePanel: 'members', activeCardWorkspace: 'cards', loadedPanels: { members: true, cards: false, events: false, calendar: false }, panelLoads: Object.create(null), summaryLoaded: false, selectedCardId: '', selectedTicketId: '', selectedEventTicketId: '', selectedCalendarItemId: '', grantRequestId: '', grantSuccessTimer: null, editorModals: Object.create(null), cardSortBusy: false, cardSortDirty: false, cardSortDrag: null, suppressCardClick: false, writeConfirmationRequired: false, memberRecords: { lineUserId: '', filter: 'all', subfilter: 'all', data: null, member: null, requestVersion: 0 }, memberUsage: { kind: 'real', page: 1, query: '', members: [], totalPages: 1, total: 0, requestVersion: 0, searchTimer: null, loaded: false }, operationalBookings: [] };
   const els = {};
+  const directAwardPending = new Map();
+  let directAward = null;
   const LOGIN_PROGRESS_TICK_MS = 650;
   const MEMBER_PRESENCE_POLL_MS = 15_000;
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -46,6 +48,7 @@
       'newCalendarItemButton', 'adminCalendarPreviousMonthButton', 'adminCalendarNextMonthButton', 'adminCalendarTodayButton', 'adminCalendarMonthTitle', 'adminCalendarGrid', 'calendarItemEditorKicker', 'calendarItemEditorTitle', 'calendarItemEditorStatus', 'calendarItemForm', 'calendarItemId', 'calendarItemExpectedUpdatedAt', 'calendarItemTitle', 'calendarItemType', 'calendarItemDescription', 'calendarItemLinkLabel', 'calendarItemLinkUrl', 'calendarItemEventLinkFields', 'calendarItemRequiredServiceMatchMode', 'calendarItemRequiredServiceIds', 'calendarItemMinBookingAmountMode', 'calendarItemMinBookingAmount', 'calendarItemMinBookingServiceIds', 'calendarItemBookingPartyMode', 'calendarItemBookingPartySize', 'calendarItemStatus', 'calendarItemStartsOn', 'calendarItemEndsOn', 'calendarItemAccent', 'calendarItemFormMessage', 'resetCalendarItemButton', 'deleteCalendarItemButton', 'saveCalendarItemButton',
       'memberModal', 'closeMemberModal', 'memberForm', 'memberLineUserId', 'memberExpectedUpdatedAt', 'memberIdentity', 'memberTier', 'memberStatus', 'memberFormMessage', 'cancelMemberButton', 'saveMemberButton',
       'memberRecordsModal', 'closeMemberRecordsModal', 'memberRecordsIdentity', 'memberRecordsOverview', 'memberRecordsModalMessage', 'memberRecordsOpenUsage', 'memberUsagePanel', 'memberUsageSearch', 'memberUsageSelect', 'memberUsagePrev', 'memberUsageNext', 'memberUsagePageStatus', 'memberUsageRosterMessage', 'memberUsageIntro', 'memberUsageSelectedLabel', 'memberRecordsSummary', 'memberRecordsTabs', 'memberRecordsSubfilter', 'memberRecordsFilterStatus', 'memberRecordsList', 'memberRecordsEmpty', 'memberRecordsMessage',
+      'directEventAwardForm', 'directEventAwardMember', 'directEventAwardTicket', 'directEventAwardStatus', 'directEventAwardReload', 'directEventAwardCancel', 'directEventAwardSubmit',
       'grantMode', 'grantServiceFields', 'grantServiceStatus', 'grantServiceList', 'previewServiceGrantButton', 'grantServicePreview', 'grantModal', 'closeGrantModal', 'grantForm', 'grantMemberId', 'grantMemberName', 'grantStampsEnabled', 'grantStampsFields', 'grantCardId', 'grantStampAmount', 'grantPointRows', 'addGrantPointButton', 'grantPointHint', 'grantServiceTimeEnabled', 'grantServiceTimeFields', 'grantServiceTimeMinutes', 'grantMessageSection', 'grantMessagePreset', 'grantMessagePreview', 'manageGrantMessagesButton', 'grantFormMessage', 'cancelGrantButton', 'saveGrantButton', 'grantSuccessNotice',
       'messagePresetModal', 'closeMessagePresetModal', 'messagePresetForm', 'messagePresetList', 'messagePresetId', 'messagePresetExpectedUpdatedAt', 'messagePresetTitle', 'messagePresetBody', 'messagePresetStatus', 'messagePresetFormMessage', 'newMessagePresetButton', 'saveMessagePresetButton'
     ].forEach((id) => { els[id] = document.getElementById(id); });
@@ -241,6 +244,10 @@
     els.closeMemberModal.addEventListener('click', closeMemberModal);
     els.memberModal.addEventListener('click', (event) => { if (shouldDismissModalFromBackdrop(event, els.memberModal)) closeMemberModal(); });
     els.closeMemberRecordsModal.addEventListener('click', closeMemberRecordsModal);
+    els.directEventAwardForm?.addEventListener('submit', submitDirectEventAward);
+    els.directEventAwardTicket?.addEventListener('change', updateDirectEventAwardControls);
+    els.directEventAwardCancel?.addEventListener('click', () => closeDirectEventAward(true));
+    els.directEventAwardReload?.addEventListener('click', () => void loadDirectEventAwardCatalog());
     els.memberRecordsModal.addEventListener('click', (event) => { if (shouldDismissModalFromBackdrop(event, els.memberRecordsModal)) closeMemberRecordsModal(); });
     els.memberRecordsTabs.addEventListener('click', handleMemberRecordsTabClick);
     els.memberRecordsSubfilter.addEventListener('change', () => {
@@ -1326,6 +1333,7 @@
   async function openMemberRecordsModal(member, showModal = true) {
     if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)return;
     if(window.NativeAdminWorkbench && (!state.idToken||window.BusinessWorkspace?.allows('membership')!==true))return;
+    closeDirectEventAward();
     const requestVersion = ++state.memberRecords.requestVersion;
     state.memberRecords.lineUserId = String(member.lineUserId || '');
     state.memberRecords.filter = 'all';
@@ -1470,7 +1478,171 @@
   }
 
   function closeMemberRecordsModal() {
+    closeDirectEventAward();
     els.memberRecordsModal.classList.add('hidden');
+  }
+
+  function mayAwardEvent(member) {
+    return Boolean(window.NativeAdminWorkbench && state.config?.business && state.idToken && member?.status === 'active' &&
+      member.membershipStatus === 'active' && member.isTestAccount !== true &&
+      window.BusinessWorkspace?.allows('membership','events') === true);
+  }
+
+  function directAwardIsCurrent(view) {
+    return view && directAward === view && view.config === state.config &&
+      view.business === state.config?.business && state.memberRecords.lineUserId === view.lineUserId &&
+      !els.memberRecordsModal.classList.contains('hidden') && mayAwardEvent(state.memberRecords.member);
+  }
+
+  function closeDirectEventAward(restoreFocus = false) {
+    const view = directAward;
+    directAward = null;
+    els.directEventAwardForm?.classList.add('hidden');
+    if (view) {
+      els.directEventAwardMember.textContent = '';
+      els.directEventAwardStatus.textContent = '';
+      els.directEventAwardTicket.replaceChildren();
+    }
+    if (restoreFocus && view) els.memberRecordsOverview.querySelector('[data-direct-event-award]')?.focus();
+  }
+
+  function updateDirectEventAwardControls() {
+    const view = directAward;
+    if (!directAwardIsCurrent(view)) return;
+    const pending = directAwardPending.get(view.scope);
+    els.directEventAwardTicket.disabled = Boolean(pending || view.loading || !view.tickets.size);
+    els.directEventAwardSubmit.disabled = Boolean(pending?.inFlight || view.loading ||
+      (!pending && (!view.tickets.has(els.directEventAwardTicket.value) || state.writeConfirmationRequired)));
+    els.directEventAwardSubmit.textContent = pending ? '重試確認' : '確認發放';
+    els.directEventAwardCancel.disabled = Boolean(pending?.inFlight);
+    els.directEventAwardCancel.textContent = pending ? '先關閉' : '取消';
+    els.directEventAwardReload.classList.toggle('hidden', !view.loadError || Boolean(pending));
+  }
+
+  async function directEventAwardStorageKey(scope) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
+      return 'member360-event-award-v1:' + Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,'0')).join('');
+    } catch { return ''; }
+  }
+
+  function readDirectEventAwardRetry(key) {
+    if (!key) return null;
+    try {
+      const entry = JSON.parse(sessionStorage.getItem(key));
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      if (uuid.test(entry?.requestId || '') && uuid.test(entry?.eventId || ''))
+        return {requestId:entry.requestId,eventId:entry.eventId,title:'上次選擇的票券',uncertain:true,inFlight:false};
+    } catch { /* In-memory retry still works if session storage is unavailable. */ }
+    return null;
+  }
+
+  function saveDirectEventAwardRetry(key,pending) {
+    if (!key) return;
+    // Keep no member name, LINE ID or ticket title in browser storage.
+    try {
+      if (pending) sessionStorage.setItem(key,JSON.stringify({requestId:pending.requestId,eventId:pending.eventId}));
+      else sessionStorage.removeItem(key);
+    } catch { /* Optional tab-local recovery only. */ }
+  }
+
+  async function loadDirectEventAwardCatalog() {
+    const view = directAward;
+    if (!directAwardIsCurrent(view) || view.loading || directAwardPending.has(view.scope)) return;
+    view.loading = true;
+    view.loadError = false;
+    els.directEventAwardStatus.textContent = '正在載入目前可發放的票券…';
+    updateDirectEventAwardControls();
+    try {
+      const result = await window.MemberSystem.request(view.config,'admin',state.idToken,'admin.member-event-tickets.catalog',{});
+      if (!directAwardIsCurrent(view)) return;
+      for (const row of Array.isArray(result?.tickets) ? result.tickets : []) {
+        if (!/^[0-9a-f-]{36}$/i.test(row?.eventId || '') || !String(row?.title || '').trim()) continue;
+        view.tickets.set(row.eventId, new Option(row.title + (row.endsOn ? '（活動至 ' + row.endsOn + '）' : ''),row.eventId));
+      }
+      els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''),...view.tickets.values());
+      els.directEventAwardStatus.textContent = view.tickets.size ? '選擇票券，確認後就會發給這位會員。' : '這間商家目前沒有可直接發放的活動票券。';
+    } catch (error) {
+      if (!directAwardIsCurrent(view)) return;
+      view.loadError = true;
+      els.directEventAwardStatus.textContent = error?.message || '無法載入票券，請重試。';
+    } finally {
+      view.loading = false;
+      if (directAwardIsCurrent(view)) updateDirectEventAwardControls();
+    }
+  }
+
+  async function openDirectEventAward(member) {
+    if (!mayAwardEvent(member) || state.memberRecords.lineUserId !== member.lineUserId ||
+        els.memberRecordsModal.classList.contains('hidden') || requireRefreshBeforeWrite(els.memberRecordsModalMessage)) return;
+    if (directAwardIsCurrent(directAward)) return;
+    const config = state.config, business = config.business, lineUserId = member.lineUserId;
+    const scope = JSON.stringify([business,lineUserId]);
+    const view = { config,business,lineUserId,scope,tickets:new Map(),loading:true,loadError:false,storageKey:'' };
+    directAward = view;
+    hideMessage(els.memberRecordsModalMessage);
+    els.directEventAwardMember.textContent = [member.displayName || '會員',member.memberCode].filter(Boolean).join(' · ');
+    els.directEventAwardForm.classList.remove('hidden');
+    els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''));
+    els.directEventAwardStatus.textContent = '正在準備發放表單…';
+    updateDirectEventAwardControls();
+    document.getElementById('directEventAwardTitle')?.focus();
+    view.storageKey = await directEventAwardStorageKey(scope);
+    if (!directAwardIsCurrent(view)) return;
+    view.loading = false;
+    const pending = directAwardPending.get(scope) || readDirectEventAwardRetry(view.storageKey);
+    if (pending) directAwardPending.set(scope,pending);
+    els.directEventAwardTicket.replaceChildren(pending ? new Option(pending.title,pending.eventId) : new Option('請選擇活動票券',''));
+    if (pending) {
+      els.directEventAwardStatus.textContent = '發放結果尚未確認。重試會確認同一次操作，不會多發。';
+      updateDirectEventAwardControls();
+    } else void loadDirectEventAwardCatalog();
+  }
+
+  async function submitDirectEventAward(event) {
+    event.preventDefault();
+    const view = directAward;
+    if (!directAwardIsCurrent(view) || view.loading || els.directEventAwardSubmit.disabled) return;
+    let pending = directAwardPending.get(view.scope);
+    if (!pending) {
+      if (requireRefreshBeforeWrite(els.memberRecordsModalMessage)) return;
+      const eventId = els.directEventAwardTicket.value;
+      const option = view.tickets.get(eventId);
+      if (!option) return;
+      pending = { eventId,title:option.text,requestId:crypto.randomUUID(),inFlight:false };
+      directAwardPending.set(view.scope,pending);
+      saveDirectEventAwardRetry(view.storageKey,pending);
+    }
+    if (pending.inFlight) return;
+    pending.inFlight = true;
+    els.directEventAwardStatus.textContent = '正在確認這次發放…';
+    updateDirectEventAwardControls();
+    try {
+      const result = await window.MemberSystem.request(view.config,'admin',state.idToken,'admin.member-event-tickets.issue',{
+        lineUserId:view.lineUserId,eventId:pending.eventId,requestId:pending.requestId,
+      });
+      if (!result?.claimId || result.sourceLabel !== '管理員發放') throw Object.assign(new Error('發放結果尚未確認。'),{code:'API_RESPONSE_UNCERTAIN'});
+      directAwardPending.delete(view.scope);
+      saveDirectEventAwardRetry(view.storageKey,null);
+      if (directAward?.scope !== view.scope || !directAwardIsCurrent(directAward)) return;
+      closeDirectEventAward(true);
+      showMessage(els.memberRecordsModalMessage,'已發放「' + pending.title + '」一張。',true);
+      await refreshOpenMemberRecords();
+    } catch (error) {
+      if (error?.code === 'API_RESPONSE_UNCERTAIN') pending.uncertain = true;
+      if (!pending.uncertain) {
+        directAwardPending.delete(view.scope);
+        saveDirectEventAwardRetry(view.storageKey,null);
+      }
+      if (directAward?.scope !== view.scope || !directAwardIsCurrent(directAward)) return;
+      els.directEventAwardStatus.textContent = pending.uncertain
+        ? '發放結果尚未確認。請按「重試確認」，不會重複發放。' +
+          (error?.code!=='API_RESPONSE_UNCERTAIN' && error?.message ? ' ' + error.message : '')
+        : error?.message || '無法發放票券，請再試一次。';
+    } finally {
+      pending.inFlight = false;
+      if (directAward?.scope === view.scope && directAwardIsCurrent(directAward)) updateDirectEventAwardControls();
+    }
   }
 
   function handleMemberRecordsTabClick(event) {
@@ -1692,6 +1864,13 @@
       }
 
       if(member.status==='active' && canUseMemberAction('manualGrant'))actions.append(grantAction);
+      if (mayAwardEvent(member)) {
+        const eventAwardAction=actionButton('發放活動票券','direct-event-award',member.lineUserId);
+        eventAwardAction.className='button button-outline';
+        eventAwardAction.dataset.directEventAward='';
+        eventAwardAction.addEventListener('click',()=>openDirectEventAward(member));
+        actions.append(eventAwardAction);
+      }
       if(member.memberCode && canUseMemberAction('remove'))actions.append(removeAction);
       els.memberRecordsOverview.replaceChildren(hero,metricGrid,actions);
       return;
@@ -1887,6 +2066,7 @@
       return details;
     }
     if (category === 'eventTickets') {
+      if (record.sourceLabel === '管理員發放') details.push('來源：管理員發放');
       if (record.claimedAt) details.push(`領取：${formatMemberRecordDateTime(record.claimedAt)}`);
       if (record.usedAt) details.push(`使用：${formatMemberRecordDateTime(record.usedAt)}`);
       const result = memberRecordResultText(record.result);

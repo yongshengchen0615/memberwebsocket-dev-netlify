@@ -34,6 +34,7 @@ export type CurrentEventOffer = {
   title: string;
   claimed: boolean;
   claimId?: string;
+  administratorIssued?: true;
   requiresLocation?: boolean;
   requiredServiceIds: string[];
   requiredServiceMatchMode: 'any' | 'all';
@@ -152,12 +153,15 @@ export function selectLatestEventOffers(
   counts?: JsonRow[],
   includeUnissuedPreview = false,
   asOf: Date = new Date(),
+  includeAdministratorClaims = false,
 ): CurrentEventOffer[] {
   const claimCounts = new Map<string, number>(
     (counts || []).map((row) => [text(row.event_ticket_id), number(row.claimed_count)]),
   );
   const memberAvailableClaims = new Map<string, string>();
   const memberUnavailableClaims = new Set<string>();
+  const memberAdministratorClaims = new Map<string, Set<string>>();
+  const memberUnavailableAdministratorClaims = new Set<string>();
 
   for (const claim of claims) {
     const eventId = text(claim.event_ticket_id);
@@ -172,6 +176,18 @@ export function selectLatestEventOffers(
     // deadline is invalid; never offer a ticket that will fail at DB redemption.
     const expiry = text(claim.expires_at);
     const expiryMs = expiry ? Date.parse(expiry) : null;
+    if (includeAdministratorClaims && claim.administrator_issued === true) {
+      const claimId = text(claim.claim_id);
+      if (claimId && (status === "claimed" || status === "available") &&
+          (!expiry || (expiryMs !== null && Number.isFinite(expiryMs) && expiryMs > asOf.getTime()))) {
+        const ids = memberAdministratorClaims.get(eventId) || new Set<string>();
+        ids.add(claimId);
+        memberAdministratorClaims.set(eventId, ids);
+      } else {
+        memberUnavailableAdministratorClaims.add(eventId);
+      }
+      continue;
+    }
     if (expiry && (expiryMs === null || !Number.isFinite(expiryMs) || expiryMs <= asOf.getTime())) {
       memberUnavailableClaims.add(eventId);
       continue;
@@ -184,12 +200,15 @@ export function selectLatestEventOffers(
   const offers: CurrentEventOffer[] = [];
   for (const row of events) {
     const eventId = text(row.id);
-    if (!eventId || memberUnavailableClaims.has(eventId)) continue;
+    if (!eventId) continue;
 
+    const issued = memberAdministratorClaims.get(eventId);
     const claimed = memberAvailableClaims.has(eventId);
-    if (!claimed && (row.fixed_ticket_template_id || ["referral","membership_join"].includes(text(row.ticket_type)))) continue;
-    // Quota caps successful redemptions, not the number of granted tickets.
-    if (!claimed && !includeUnissuedPreview) continue;
+    const ordinaryAvailable = !memberUnavailableClaims.has(eventId);
+    const showOrdinary = ordinaryAvailable && (claimed ||
+      (includeUnissuedPreview && !issued?.size && !memberUnavailableAdministratorClaims.has(eventId) && !row.fixed_ticket_template_id &&
+        !["referral","membership_join"].includes(text(row.ticket_type))));
+    if (!showOrdinary && !issued?.size) continue;
 
     const offer: CurrentEventOffer = {
       eventId,
@@ -210,9 +229,9 @@ export function selectLatestEventOffers(
       ...(Array.isArray(row.required_service_groups) && row.required_service_groups.length ? { requiredServiceGroups: row.required_service_groups } : {}),
     };
     const claimId = claimed ? (memberAvailableClaims.get(eventId) || "") : "";
-    if (claimId) offer.claimId = claimId;
     if (Boolean(row.requires_location)) offer.requiresLocation = true;
-    offers.push(offer);
+    if (showOrdinary) offers.push(claimId ? { ...offer, claimId } : offer);
+    for (const id of issued || []) offers.push({ ...offer, claimed:true, claimId:id, administratorIssued:true });
   }
 
   return offers;
@@ -289,6 +308,7 @@ export async function loadLatestEventOffers(
   tierKey: string,
   strict: boolean,
   includeTierPreview = false,
+  includeAdministratorClaims = false,
 ): Promise<Array<CurrentEventOffer & { eventTicketId: string; startsOn: string; endsOn: string; allowedTierKeys: string[]; visibilityPolicy: string; description: string; accent: string; ticketType: string; quota: number | null; claimedCount: number; usedCount: number; fixedTicketTemplateId: string }>> {
   if ((supabase as any).businessFeatures && (supabase as any).businessFeatures.events !== true) return [];
   const tiersEnabled = (supabase as any).businessEntitlements?.membershipTierEnabled !== false;
@@ -314,7 +334,7 @@ export async function loadLatestEventOffers(
 
   const [claimsResult, countsResult, usedResult] = await Promise.all([
     supabase.from("event_ticket_claims")
-      .select("claim_id,event_ticket_id,member_id,status,expires_at")
+      .select("claim_id,event_ticket_id,member_id,status,expires_at" + (includeAdministratorClaims ? ",administrator_issued" : ""))
       .eq("member_id", memberId)
       .in("event_ticket_id", ids),
     supabase.rpc("event_ticket_claim_counts", { p_event_ids: ids }),
@@ -328,12 +348,16 @@ export async function loadLatestEventOffers(
   const eventById = new Map(eligible.map((row: any) => [text(row.id), row]));
   const claimCountById = new Map<string, number>((countsResult.data || []).map((row: any) => [text(row.event_ticket_id), number(row.claimed_count)]));
   const usedCountById = new Map<string, number>((usedResult.data || []).map((row: any) => [text(row.event_ticket_id), number(row.used_count)]));
+  let ordinarySlots = 8;
+  let administratorSlots = 200;
   return selectLatestEventOffers(
     eligible,
     claimsResult.data || [],
     memberId,
     countsResult.data || [],
     includeTierPreview,
+    new Date(),
+    includeAdministratorClaims,
   ).filter((offer) => {
     if (offer.claimed) return true;
     // A disabled tier feature must not invent an unissued claim or preview.
@@ -343,7 +367,7 @@ export async function loadLatestEventOffers(
     const event: any = eventById.get(offer.eventId);
     if ((supabase as any).businessEntitlements?.disabledEventTicketTypes?.includes(event?.ticket_type)) return false;
     return includeTierPreview && !(Array.isArray(event?.allowed_tier_keys) && event.allowed_tier_keys.includes(tierKey));
-  }).slice(0, 8).map((offer) => {
+  }).filter((offer) => offer.administratorIssued ? administratorSlots-- > 0 : ordinarySlots-- > 0).map((offer) => {
     const event: any = eventById.get(offer.eventId);
     return {
       ...offer,

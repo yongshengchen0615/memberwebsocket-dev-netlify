@@ -2125,6 +2125,93 @@ test('native root removes only the selected merchant member card without revokin
  }finally{await h.db.close();}
 });
 
+test('native root issues repeatable direct event tickets to a selected member, not another merchant',async()=>{
+ const h=await businessFixture({lineProvider:async()=>{throw new Error('Direct issuance must not call LINE');}});
+ try{
+  await installRootSettingsFixture(h.db);
+  const features={membership:true,points:false,events:true,calendar:false,integrations:false,booking:false,testing:false,usage:false};
+  const member='U'+'4'.repeat(32),owner='U'+'2'.repeat(32);
+  const shop=await h.approve(owner,'native-direct-ticket-first',features);
+  const other=await h.approve(owner,'native-direct-ticket-second',features);
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql','20261126093000_repeatable_event_ticket_gifts.sql','20261212204500_root_native_member_direct_event_ticket.sql'])
+   await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
+  // The reduced fixture omits the wider automatic-issuer migrations.
+  // Load the actual ticket-type policy used by the direct issuance RPC.
+  const policy=fs.readFileSync(path.join(root,'supabase/migrations/20261205162100_event_ticket_type_issuance.sql'),'utf8');
+  await h.db.exec(policy.split('CREATE FUNCTION platform_private.guard_activity_ticket_definition()')[0]);
+  const schema=shop=>'business_'+shop.id.replaceAll('-','');
+  const future=await h.approve(owner,'native-direct-ticket-future',features);
+  const futureContract=await h.db.query(
+   "select exists(select 1 from information_schema.columns where table_schema=$1 and table_name='event_ticket_claims' and column_name='administrator_issued') as source_installed,"+
+   " strpos(pg_get_functiondef(to_regprocedure(format('%I.redeem_event_ticket(text,text,jsonb)',$1))),'v_claim.administrator_issued')>0 as policy_installed",
+   [schema(future)]);
+  expect(futureContract.rows[0]).toEqual({source_installed:true,policy_installed:true});
+  const seed=async tenant=>{
+   const s=schema(tenant);
+   const {rows:[event]}=await h.db.query('insert into '+s+`.event_tickets(event_ticket_id,title,ticket_type,status,allowed_tier_keys,created_by,updated_by)
+     values('DIRECT-FIXTURE','合成活動票券','coupon','active',array['platinum'],$1,$1) returning id`,[owner]);
+   const {rows:[m]}=await h.db.query('insert into '+s+`.members(line_user_id,member_code,display_name,status) values($1,'DIRECT-MEMBER','合成會員','active') returning id`,[member]);
+   const {rows:[terms]}=await h.db.query('insert into '+s+`.membership_terms(version,title,body,scope,status,created_by,updated_by)
+     values('direct-award-fixture','Fixture','Fixture','production','active',$1,$1) returning id`,[owner]);
+   await h.db.query('insert into '+s+'.membership_consents(member_id,terms_id) values($1,$2)',[m.id,terms.id]);
+   await h.db.query('update '+s+".members set membership_status='active' where id=$1",[m.id]);
+   return event.id;
+  };
+  const event=await seed(shop),otherEvent=await seed(other);
+  await h.db.query('insert into '+schema(shop)+`.event_tickets(event_ticket_id,title,ticket_type,status,allowed_tier_keys,created_by,updated_by)
+   values('DIRECT-DRAFT','合成草稿','coupon','draft',array['platinum'],$1,$1)`,[owner]);
+  const business=shop.slug,surface='admin';
+  const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
+  expect(opened.status).toBe(200);
+  const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
+  expect(exchange.status).toBe(200);
+  const input={action:'admin.member-event-tickets.issue',business,surface,workbenchSession:exchange.body.data.session,
+   eventId:event,lineUserId:member,requestId:crypto.randomUUID()};
+  const call=async (extra={})=>{
+   const response=await h.handler(new Request('https://backend.test',{method:'POST',headers:{Origin:'https://allowed.test'},body:JSON.stringify({...input,...extra})}));
+   return {status:response.status,body:await response.json()};
+  };
+  const catalog = await call({action:'admin.member-event-tickets.catalog',lineUserId:undefined,eventId:undefined,requestId:undefined});
+  expect(catalog.status,JSON.stringify({body:catalog.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(catalog.body.data.tickets).toEqual([{eventId:event,title:'合成活動票券',type:'coupon',endsOn:null}]);
+  const first=await call();
+  expect(first.status,JSON.stringify({body:first.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(first.body.data).toMatchObject({sourceLabel:'管理員發放'});
+  expect((await call()).body.data.claimId).toBe(first.body.data.claimId);
+  const second=await call({requestId:crypto.randomUUID()});
+  expect(second.status,JSON.stringify({body:second.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(second.body.data.claimId).not.toBe(first.body.data.claimId);
+  expect((await call({eventId:otherEvent,requestId:crypto.randomUUID()})).status).toBe(404);
+  const rows=tenant=>h.db.query('select claim_id from '+schema(tenant)+'.event_ticket_claims');
+  expect((await rows(shop)).rows).toHaveLength(2);
+  expect((await rows(other)).rows).toEqual([]);
+  const s=schema(shop);
+  const {rows:[current]}=await h.db.query('select id from '+s+'.members where line_user_id=$1',[member]);
+  await h.db.query('insert into '+s+`.event_ticket_claims
+   (claim_id,event_ticket_id,member_id,ticket_type,ticket_title,status)
+   values('ORDINARY-SAME-TEMPLATE',$1,$2,'coupon','普通票券','claimed')`,[event,current.id]);
+  const validate=claim=>h.db.query('select '+s+'.validate_snapshot_ticket_selection($1::uuid,null::uuid,$2::jsonb) as selected',
+   [current.id,JSON.stringify([{kind:'event',id:claim}])]);
+  await expect(validate('ORDINARY-SAME-TEMPLATE')).rejects.toThrow('BOOKING_BENEFIT_NOT_AVAILABLE');
+  const validated=await validate(first.body.data.claimId);
+  expect(validated.rows[0].selected).toMatchObject([{kind:'event',id:first.body.data.claimId}]);
+  const count=await h.db.query('select '+s+'.count_today_usable_event_tickets($1) as result',[member]);
+  expect(count.rows[0].result).toMatchObject({availableTodayCount:2});
+  const supports=await h.db.query(
+   "select has_function_privilege('authenticated','public.platform_root_native_member_direct_event_ticket(text,text,text,uuid,uuid)','execute') as can_issue,"+
+   " has_column_privilege('authenticated',$1,'administrator_issued','update') as can_change_source",
+   [s+'.event_ticket_claims']);
+  expect(supports.rows[0]).toEqual({can_issue:false,can_change_source:false});
+  const redeem=claim=>h.db.query('select '+s+'.redeem_event_ticket($1,$2,null::jsonb) as result',[member,claim]);
+  await expect(redeem('ORDINARY-SAME-TEMPLATE')).rejects.toThrow('TIER_NOT_ALLOWED');
+  const redeemed=await redeem(second.body.data.claimId);
+  expect(redeemed.rows[0].result).toMatchObject({claimId:second.body.data.claimId,alreadyUsed:false});
+  await expect(redeem(first.body.data.claimId)).rejects.toThrow('EVENT_TICKET_DAILY_LIMIT_REACHED');
+  await h.db.query('update '+s+".event_tickets set ends_on='2000-01-01' where id=$1",[event]);
+  await expect(validate(first.body.data.claimId)).rejects.toThrow('BOOKING_BENEFIT_NOT_AVAILABLE');
+ }finally{await h.db.close();}
+});
+
 test('native root service grant catalog lists only active services for the selected merchant',async()=>{
  const h=await businessFixture();
  try{
@@ -2431,6 +2518,91 @@ test('native root member status is scoped, audited and safe to replay',async()=>
  }finally{await h.db.close();}
 });
 
+test('native Member 360 awards a selected event ticket and retries the same issuance',async({page})=>{
+ const calls=[], shop='native-event-award-ui', eventId='70000000-0000-4000-8000-000000000001';
+ const member={lineUserId:'U'+'9'.repeat(32),displayName:'合成會員',memberCode:'MEM-EVENT-FIXTURE',status:'active',membershipStatus:'active'};
+ const features={membership:true,points:false,events:true,calendar:false,booking:false};
+ let networkFailed=false, readFailed=false;
+ await page.setViewportSize({width:320,height:740});
+ await page.addInitScript(business=>{
+  sessionStorage.setItem('platform-native-workbench-session-v1',JSON.stringify({
+   business,surface:'admin',session:'d'.repeat(64),sessionExpiresAt:new Date(Date.now()+120000).toISOString(),
+  }));
+ },shop);
+ await page.route('**/config/config.json',r=>r.fulfill({json:{
+  supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+ }}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
+ }));
+ await page.route('https://fixture.supabase.co/functions/v1/**',async r=>{
+  const b=r.request().postDataJSON();calls.push(b);
+  const ok=data=>r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{ok:true,data}});
+  if(b.action==='platform.admin-login.public')return ok({adminLiffId:'2010791619-admin',version:1});
+  if(b.action==='platform.business.public')return ok({business:shop,name:'商家',features});
+  expect(b).toMatchObject({business:shop,surface:'admin',workbenchSession:'d'.repeat(64)});
+  expect(b).not.toHaveProperty('idToken');
+  const memberPage={page:1,pageSize:100,total:1,totalPages:1};
+  if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'商家'},
+   role:'總管理員',features,memberPage,stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='admin.members.list')return ok({members:[member],memberPage});
+  if(b.action==='admin.member-records.list')return ok({member,records:{},counts:{}});
+  if(b.action==='admin.member-event-tickets.catalog'){
+   if(!readFailed){readFailed=true;return r.abort();}
+   return ok({tickets:[{eventId,title:'合成活動券',type:'coupon',endsOn:null}]});
+  }
+  if(b.action==='admin.member-event-tickets.issue'){
+   expect(b).toMatchObject({lineUserId:member.lineUserId,eventId});
+   expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
+   expect(b).not.toHaveProperty('messagePresetId');
+   if(!networkFailed){networkFailed=true;return r.abort();}
+   return ok({claimId:'CLAIM-'+b.requestId,sourceLabel:'管理員發放'});
+  }
+  return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
+ });
+ await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
+ await page.evaluate(()=>{document.documentElement.style.fontSize='125%';});
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ const grants=()=>calls.filter(b=>b.action==='admin.member-event-tickets.issue');
+ const action=page.getByRole('button',{name:'發放活動票券',exact:true});
+ await expect(action).toBeVisible({timeout:5000});
+ await action.click();
+ await page.getByRole('button',{name:'重新載入票券'}).click();
+ const form=page.locator('#directEventAwardForm');
+ await expect(form).toContainText('合成會員');
+ expect(await form.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+ await expect(form.getByRole('button',{name:'確認發放'})).toBeDisabled();
+ await form.getByLabel('活動票券').selectOption(eventId);
+ await form.getByRole('button',{name:'取消'}).click();
+ expect(grants()).toHaveLength(0);
+ await action.click();
+ await form.getByLabel('活動票券').selectOption(eventId);
+ await form.getByRole('button',{name:'確認發放'}).click();
+ await expect(form).toContainText('尚未確認');
+ await expect(form.getByLabel('活動票券')).toBeDisabled();
+ const retryState=await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('member360-event-award-v1:'))
+  .map(key=>({key,value:JSON.parse(sessionStorage.getItem(key))})));
+ expect(retryState).toHaveLength(1);
+ expect(retryState[0].key).toMatch(/^member360-event-award-v1:[a-f0-9]{64}$/);
+ expect(retryState[0].value).toEqual({eventId,requestId:grants()[0].requestId});
+ await page.reload();
+ await page.locator('#memberDirectoryTab').click();
+ await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await action.click();
+ await form.getByRole('button',{name:'重試確認'}).click();
+ await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
+ expect(grants()).toHaveLength(2);
+ expect(grants()[0].requestId).toBe(grants()[1].requestId);
+ await action.click();
+ await form.getByLabel('活動票券').selectOption(eventId);
+ await form.getByRole('button',{name:'確認發放'}).click();
+ await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
+ expect(grants()[2].requestId).not.toBe(grants()[1].requestId);
+ expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+});
+
 test('native Member 360 selects services, confirms a preview and sends no LINE preset',async({page})=>{
  const calls=[],shop='native-services-ui-fixture',serviceId='70000000-0000-4000-8000-000000000001';
  const member={lineUserId:'U'+'9'.repeat(32),displayName:'合成會員',memberCode:'MEM-SVC-FIXTURE',status:'active',membershipStatus:'active',serviceMinutesTotal:0};
@@ -2483,6 +2655,7 @@ test('native Member 360 selects services, confirms a preview and sends no LINE p
  await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
  await page.locator('#memberDirectoryTab').click();
  await page.getByRole('button',{name:'會員 360',exact:true}).click();
+ await expect(page.getByRole('button',{name:'發放活動票券',exact:true})).toHaveCount(0);
  await page.locator('#memberRecordsOverview').getByRole('button',{name:'＋ 發放',exact:true}).click();
  await expect(page.locator('#grantMode')).toBeVisible();
  await page.locator('#grantMode').selectOption('services');
