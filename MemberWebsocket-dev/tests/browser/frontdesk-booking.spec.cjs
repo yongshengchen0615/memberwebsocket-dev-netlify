@@ -1564,12 +1564,12 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
   else if(p.action==='frontdesk.booking.edit.list')data={bookings:[booking]};
   else if(p.action==='frontdesk.booking.edit.options')data={bookingId:id,updatedAt:version,bookingDate:'2099-01-02',startTime:'10:00',maxPartySize:3,
    technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'}],
-   services:[{id:'service-old',name:'腳底按摩',type:'腳底',active:true},{id:'same',name:'加強腳底',type:' 腳底 ',active:true},{id:'service-new',name:'身體指壓',type:'身體',active:true},{id:'add-on',name:'加購熱敷',type:'熱敷',requiresCompanionService:true,active:true}],
+   services:[{id:'service-old',name:'腳底按摩',type:'腳底',active:true},{id:'same',name:'加強腳底',type:' 腳底 ',active:true},{id:'same-addon',name:'加購腳底',type:'腳底',requiresCompanionService:true,active:true},{id:'service-new',name:'身體指壓',type:'身體',active:true},{id:'add-on',name:'加購熱敷',type:'熱敷',requiresCompanionService:true,active:true}],
    participants:[{position:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1,title:'腳底按摩'}]}]};
   else if(p.action==='frontdesk.booking.edit.slots')data={bookingId:id,bookingDate:'2099-01-02',slots:[{startTime:'10:30',endTime:'11:30',available:true}]};
   else if(p.action==='frontdesk.booking.edit.save'){
    if(lose){lose=false;return route.abort('failed');}
-   booking.participants=[{position:1,technician:'技師乙',services:[{title:'身體指壓',quantity:1}]}];
+   booking.participants=[{position:1,technician:'技師乙',services:[{title:'身體指壓',quantity:1},{title:'加強腳底',quantity:1}]}];
    data={changed:true,alreadyApplied:true};
   }else throw Error(p.action);
   return route.fulfill({json:{ok:true,data}});
@@ -1590,14 +1590,21 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  await form.getByRole('button',{name:'技師乙',exact:true}).click();
  const repeated=form.getByRole('button',{name:'加強腳底',exact:true});
  await repeated.click();
- await expect(form.getByText('已選擇相同類型「腳底」的服務，請先移除原項目。')).toBeVisible();
- await expect(repeated).toHaveAttribute('aria-pressed','false');
- await expect(form.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(repeated).toHaveAttribute('aria-pressed','true');
+ await expect(form.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','false');
+ await expect(form.getByText(/已選擇相同類型|請先移除原項目/)).toHaveCount(0);
+ const incompatible=form.getByRole('button',{name:'加購腳底・加購',exact:true});
+ await incompatible.click();
+ await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
+ await expect(incompatible).toHaveAttribute('aria-pressed','false');
+ await expect(repeated).toHaveAttribute('aria-pressed','true');
  await expect(form.getByRole('region',{name:'腳底服務'})).toHaveClass(/service-type-color-\d+/);
- await form.getByRole('button',{name:'腳底按摩',exact:true}).click();
+ await repeated.click();
  await form.getByRole('button',{name:'加購熱敷・加購',exact:true}).click();
  await expect(form.getByText('這是加購項目，請先選擇一項一般服務。')).toBeVisible();
  await form.getByRole('button',{name:'身體指壓',exact:true}).click();
+ await form.getByRole('button',{name:'腳底按摩',exact:true}).click();
+ await repeated.click();
  await form.getByRole('button',{name:'增加預約人',exact:true}).click();
  const extra=form.getByRole('group',{name:'第 2 位預約'});
  await extra.getByRole('button',{name:'女性',exact:true}).click();
@@ -1615,7 +1622,7 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  expect(writes).toHaveLength(2);
  expect(writes[1]).toEqual(writes[0]);
  expect(writes[0]).toMatchObject({bookingId:id,expectedUpdatedAt:version,startTime:'10:30',
-  participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1}]},{position:2,technicianId:null,gender:'female',items:[{serviceId:'service-old',quantity:1}]}]});
+  participants:[{position:1,technicianId:'tech-b',items:[{serviceId:'service-new',quantity:1},{serviceId:'same',quantity:1}]},{position:2,technicianId:null,gender:'female',items:[{serviceId:'service-old',quantity:1}]}]});
  expect(writes[0].bookingDate).toBeUndefined();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

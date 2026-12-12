@@ -594,6 +594,40 @@ test('shared workbench keeps technician tabs and actions accessible with large t
  expect(f.requests.filter(x=>x.action==='shared-frontdesk.booking.update')).toHaveLength(0);
 });
 
+test('AC-DESK-SERVICE-002: shared same-type replacement stays on the selected person and stays a draft until saved',async({page})=>{
+ const f=await setup(page,{width:390});
+ const booking=f.bookings['shop-a'][0], bookingDate=booking.bookingDate||'2027-01-01';
+ booking.participants=[{position:1,technician:'技師甲',services:[{title:'腳底按摩',quantity:1}]},
+  {position:2,technician:'技師乙',services:[{title:'腳底按摩',quantity:2}]}];
+ f.editOptions={bookingId:booking.id,updatedAt:booking.updatedAt,bookingDate,maxPartySize:3,
+  technicians:[{id:'tech-a',name:'技師甲'},{id:'tech-b',name:'技師乙'}],
+  services:[{id:'service-old',name:'腳底按摩',type:'腳底',active:true},
+   {id:'service-next',name:'深層腳底',type:'腳底',active:true}],
+  participants:[{position:1,technicianId:'tech-a',items:[{serviceId:'service-old',quantity:1}]},
+   {position:2,technicianId:'tech-b',items:[{serviceId:'service-old',quantity:2}]}]};
+ f.editSlots={bookingId:booking.id,bookingDate,slots:[{startTime:'10:30',endTime:'11:30',available:true}]};
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ const edit=page.getByRole('button',{name:'修改預約',exact:true});
+ await edit.click();
+ const form=page.getByRole('dialog',{name:'修改預約'});
+ const first=form.getByRole('group',{name:'第 1 位預約'});
+ await form.getByRole('button',{name:'查看可預約時段'}).click();
+ await form.getByRole('button',{name:'10:30 ～ 11:30'}).click();
+ await first.getByRole('button',{name:'深層腳底',exact:true}).click();
+ await expect(first.getByRole('button',{name:'深層腳底',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(first.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','false');
+ await expect(form.getByText(/已選擇相同類型|請先移除原項目/)).toHaveCount(0);
+ await expect(form.getByRole('button',{name:'儲存修改'})).toBeDisabled();
+ const secondCard=form.locator('[data-edit-person="1"]');
+ await secondCard.locator('summary').click();
+ await expect(secondCard.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(secondCard.getByText('原預約 2 份')).toBeVisible();
+ await form.getByRole('button',{name:'取消',exact:true}).click();
+ expect(f.requests.filter(r=>r.action==='shared-frontdesk.booking.edit.save')).toHaveLength(0);
+ await edit.click();
+ await expect(first.getByRole('button',{name:'腳底按摩',exact:true})).toHaveAttribute('aria-pressed','true');
+});
+
 test('AC-DESK-PERSON-003: shared desk can remove the first person, but never the last remaining person',async({page})=>{
  const f=await setup(page,{width:390});
  const first='tech-a',second='tech-b',item='service-old';
