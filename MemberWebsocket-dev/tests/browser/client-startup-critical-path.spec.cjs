@@ -6,7 +6,7 @@ const lif={memberLiffId:'2010787602-member',pointsLiffId:'2010787602-points',eve
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'public-fixture',...lif};
 const profile={profileComplete:true,membershipRequired:false,displayName:'Synthetic Member',memberCode:'M-1',status:'active'};
 const goal={points:'user.pointcard.bootstrap',event:'user.event.bootstrap',calendar:'user.calendar.bootstrap',booking:'user.booking.bootstrap'};
-const online={points:'user.pointcard.presence.online',event:'user.event.presence.online',calendar:'user.calendar.presence.online',booking:'user.booking.presence.online'};
+const online={member:'user.member.presence.online',points:'user.pointcard.presence.online',event:'user.event.presence.online',calendar:'user.calendar.presence.online',booking:'user.booking.presence.online'};
 function gate(){
  let done;const wait=new Promise(resolve=>{done=resolve;});return {wait,open:done};
 }
@@ -21,7 +21,7 @@ async function open(page,surface,{pauseSettings=false,pausePresence=true,denyCla
   return route.fulfill({contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',body:fs.readFileSync(file)});
  });
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',
-  body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'synthetic-token',getDecodedIDToken:()=>({name:'Synthetic'})}"}));
+  body:"window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>'synthetic-token',getDecodedIDToken:()=>({name:'Synthetic'}),logout:()=>{window.fixtureLineLogout=(window.fixtureLineLogout||0)+1;}}"}));
  await page.route('https://cdn.jsdelivr.net/**',async route=>{
   if(route.request().url().includes('/@supabase/supabase-js@')) {
    sdkRequests.push(route.request().url());
@@ -133,3 +133,36 @@ test('admin: paint the login prompt while merchant context is still loading',asy
   await expect(page.locator('#adminView')).toBeHidden();
  }finally{context.open();}
 });
+
+
+for (const surface of ['member','booking','points','event','calendar']) {
+  test(`AC-MEMBER-IDLE: ${surface} locks after inactivity, blocks silent login, and resumes on a deliberate click`, async ({page}) => {
+    const limit=15*60*1000;
+    await page.clock.install({time:new Date('2026-12-12T03:00:00Z')});
+    const h=await open(page,surface,{pausePresence:false});
+    const view=page.locator('#'+surface+'View'), lock=page.locator('#memberIdleView');
+    await expect(view).toBeVisible();
+    await expect.poll(()=>h.calls.includes(online[surface])).toBe(true);
+    await page.locator('body').click({position:{x:1,y:1}});
+    await page.clock.fastForward(limit-1000);
+    await expect(view).toBeVisible();
+    await page.clock.fastForward(1000);
+    await expect(lock.getByRole('heading')).toContainText('已閒置 15 分鐘');
+    await expect(view).toBeHidden();
+    await expect.poll(()=>h.calls.includes(online[surface].replace('.online','.offline'))).toBe(true);
+    await expect(lock.getByRole('button')).toBeFocused();
+    expect(await page.evaluate(s=>s==='booking' ? window.BookingSystem.getSession() : window.MemberSystem.getSession(s),surface)).toBeNull();
+    expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
+    const claims=()=>h.calls.filter(x=>x?.endsWith('.session.claim')).length;
+    expect(claims()).toBe(1);
+    await page.reload();
+    await expect(lock).toBeVisible();
+    await expect(view).toBeHidden();
+    expect(claims()).toBe(1);
+    await lock.getByRole('button',{name:'重新登入'}).click();
+    await expect(view).toBeVisible();
+    await expect(lock).toHaveCount(0);
+    expect(claims()).toBe(2);
+    expect(await page.evaluate(()=>window.fixtureLineLogout||0)).toBe(0);
+  });
+}

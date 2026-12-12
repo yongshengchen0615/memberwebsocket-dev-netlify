@@ -23,6 +23,8 @@
   let presenceHooksBound = false;
   let presenceHeartbeatTimer = null;
   let isTerminatingAccess = false;
+  let idlePage = null;
+  let idleLocked = false;
   const PRESENCE_HEARTBEAT_MS = 30_000;
   const PRESENCE_RESUME_SIGNAL_MS = 60_000;
 
@@ -128,17 +130,28 @@
   }
 
   async function signIn(config, surface, { deferPresence = false } = {}) {
-    const idToken = await lineSignIn(config, surface);
-    if (surface === 'member') window.performance?.mark?.('member-startup:liff-ready');
-    // Admin sessions are verified per request using the admin LINE channel
-    // and server-side role; member single-device claims apply only to users.
-    if (idToken && surface !== 'admin') {
-      await claimBrowserSession(config, surface, idToken);
-      if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
+    let attempt;
+    if (surface !== 'admin' && window.MemberSurfaceIdle) {
+      idlePage ??= window.MemberSurfaceIdle.createPage(config, () => terminateAccessSession('MEMBER_IDLE_EXPIRED'));
+      attempt = await idlePage.prepare();
     }
-    sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
-    if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);
-    return idToken;
+    try {
+      const idToken = await lineSignIn(config, surface);
+      if (surface === 'member') window.performance?.mark?.('member-startup:liff-ready');
+      // Admin sessions are verified per request using the admin LINE channel
+      // and server-side role; member single-device claims apply only to users.
+      if (idToken && surface !== 'admin') {
+        await claimBrowserSession(config, surface, idToken);
+        if (surface === 'member') window.performance?.mark?.('member-startup:session-claimed');
+      }
+      if (attempt && !idlePage.start(attempt)) throw idleExpiredError();
+      sessions.set(surface, Object.freeze({ config, idToken: String(idToken || '') }));
+      if (surface !== 'admin' && !deferPresence) await startPresence(config, surface, idToken);
+      return idToken;
+    } catch (error) {
+      if (attempt?.resume || error?.code === 'MEMBER_IDLE_EXPIRED') idlePage?.lock();
+      throw error;
+    }
   }
 
   // Noncritical sign-in presence starts when the corresponding first view
@@ -186,6 +199,7 @@
 
   function getSession(surface) {
     if (surface === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.getSession();
+    if (surface !== 'admin' && !idleAllowsRequest()) return null;
     const session = sessions.get(surface);
     if (!session) return null;
     return { config: session.config, idToken: session.idToken };
@@ -465,8 +479,17 @@
       && !/^user\.(member|points|event|calendar|booking)\.(session|sync)\.status$/.test(action);
   }
 
+  function idleExpiredError() {
+    return clientError('MEMBER_IDLE_EXPIRED', '已閒置 15 分鐘，請重新登入此頁面。');
+  }
+
+  function idleAllowsRequest() {
+    return !idleLocked && (!idlePage || sessions.size === 0 || idlePage.active());
+  }
+
   function request(config, clientType, idToken, action, payload = {}) {
     if (clientType === 'admin' && window.NativeAdminWorkbench) return window.NativeAdminWorkbench.request(action, payload);
+    if (clientType !== 'admin' && !idleAllowsRequest()) return Promise.reject(idleExpiredError());
     const isWrite = isWriteAction(action);
     if (isWrite) {
       pendingReads.clear();
@@ -532,6 +555,7 @@
     const isWrite = isWriteAction(action);
     const timeoutMs = isWrite ? WRITE_TIMEOUT_MS : isFullBootstrap(clientType, action, payload) ? BOOTSTRAP_TIMEOUT_MS : READ_TIMEOUT_MS;
     const assertRequestScope = () => {
+      if (clientType !== 'admin' && !idleAllowsRequest()) throw idleExpiredError();
       if (sessions.get(clientType) !== startingSession || currentRequestScope() !== scopeAtStart) {
         throw clientError(isWrite ? 'API_RESPONSE_UNCERTAIN' : 'REQUEST_SCOPE_CHANGED',
           isWrite ? '商家或登入狀態已變更，無法確認這次操作結果；請先重新整理確認，請勿重複送出。' : '商家或登入狀態已變更，請重新整理後再試。');
@@ -1131,6 +1155,9 @@
 
   function terminateAccessSession(code, message) {
     if (isTerminatingAccess) return;
+    idleLocked = code === 'MEMBER_IDLE_EXPIRED';
+    if (idleLocked) void stopPresence('logout', true);
+    idlePage?.stop();
     isTerminatingAccess = true;
     if (typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new window.CustomEvent('member:access-ended', { detail: { code } }));
     document.querySelectorAll?.('[role=dialog], #memberView, #pointsView, #eventView, #calendarView, #bookingView, #adminView').forEach(node => node.classList.add('hidden'));
@@ -1144,6 +1171,8 @@
     sessions.clear();
     clearPresenceHeartbeat();
     if (presenceContext) presenceContext.closed = true;
+
+    if (code === 'MEMBER_IDLE_EXPIRED') return;
 
     const isRevoked = ['SESSION_REVOKED', 'SESSION_REPLACED', 'MEMBER_REMOVED'].includes(code);
     const notice = isRevoked
@@ -1172,6 +1201,8 @@
   }
 
   async function logout() {
+    idlePage?.stop();
+    idlePage = null;
     try {
       const active = [...sessions.entries()].find(([_, value]) => value && value.idToken);
       if (active && active[0] !== 'admin') {
