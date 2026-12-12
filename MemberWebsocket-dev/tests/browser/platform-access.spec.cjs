@@ -2071,6 +2071,18 @@ test('native root manual service-time grants require the selected merchant and p
   expect((await call(unauthorizedPoints)).body).toEqual(points.body);
   expect((await h.db.query('select stamps from '+schema+'.point_balances')).rows).toEqual([{stamps:5}]);
   expect(await firstTotal()).toEqual({count:2,minutes:80});
+  await h.db.query(`insert into ${schema}.calendar_items
+    (calendar_item_id,title,item_type,starts_on,status,bonus_points_enabled,bonus_points,created_by,updated_by)
+    values('ROOT-GRANT-BONUS','測試活動加碼','event',(clock_timestamp() at time zone 'Asia/Taipei')::date,'active',true,3,$1,$1)`,[h.root]);
+  const bonusGrant={...unauthorizedPoints,requestId:crypto.randomUUID()};
+  expect((await call(bonusGrant)).body).toMatchObject({ok:false,error:{code:'PLATFORM_CALENDAR_GRANT_REQUIRED'}});
+  expect((await h.db.query('select stamps from '+schema+'.point_balances')).rows).toEqual([{stamps:5}]);
+  expect(await firstTotal()).toEqual({count:2,minutes:80});
+  expect((await h.db.query('select count(*)::integer as count from platform_private.requests where request_id=$1',[bonusGrant.requestId])).rows[0].count).toBe(0);
+  await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{calendar}','true') where id=$1",[first.id]);
+  expect((await call(bonusGrant)).body).toMatchObject({ok:true,data:{applied:true}});
+  expect((await h.db.query('select stamps from '+schema+'.point_balances')).rows).toEqual([{stamps:13}]);
+  expect(await firstTotal()).toEqual({count:3,minutes:120});
   await h.db.query('update '+schema+".members set status='disabled' where line_user_id=$1",[member]);
   expect((await call({...payload,requestId:crypto.randomUUID()})).body.error.code).toBe('PLATFORM_MEMBER_GRANT_INACTIVE');
   await h.db.query('update platform_private.super_admins set enabled=false where line_user_id=$1',[h.root]);

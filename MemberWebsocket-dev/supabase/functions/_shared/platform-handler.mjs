@@ -99,6 +99,7 @@ const SQL_ERRORS = {
   PLATFORM_QUALIFICATION_PROTECTED:[403,'不能移除自己的資格或最高管理員資格。'],
   PLATFORM_QUALIFICATION_MERCHANT_LINKED:[409,'此管理員仍有名下商家或待審商家申請。請先處理商家管理權或申請，再移除資格。'],
   POINT_CARD_NOT_AVAILABLE:[409,'這張集點卡目前無法使用。'],
+  PLATFORM_CALENDAR_GRANT_REQUIRED:[403,'這次發放包含活動加碼，此商家尚未開通會員活動。'],
   PLATFORM_MEMBER_GRANT_INACTIVE:[409,'這位會員目前已停用，無法發放。'],
   PLATFORM_MEMBER_NOT_FOUND:[404,'找不到指定會員。'],
   PLATFORM_MEMBER_REMOVAL_IN_PROGRESS:[409,'此會員資料正在移除，無法重新啟用。'],

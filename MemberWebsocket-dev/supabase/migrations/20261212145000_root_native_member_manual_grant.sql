@@ -40,6 +40,12 @@ BEGIN
  IF target.status IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'PLATFORM_MEMBER_GRANT_INACTIVE'; END IF;
  EXECUTE format('SELECT %I.grant_member_benefits_with_event_bonus($1,$2,$3,$4,$5,$6)',t.runtime_schema)
   INTO result USING actor_id,p_line_user_id,grant_request,p_points,p_minutes,'';
+ -- Check the award actually calculated by the existing transaction, including
+ -- its business date and tier rules. An exception rolls back points, tickets,
+ -- service time and audit together. No calendar data crosses the RPC boundary.
+ IF p_points IS NOT NULL AND t.features->'calendar' IS DISTINCT FROM 'true'::jsonb
+   AND (result->>'bonusTotalPerCard')::integer IS DISTINCT FROM 0
+ THEN RAISE EXCEPTION 'PLATFORM_CALENDAR_GRANT_REQUIRED'; END IF;
  IF result->'applied' IS DISTINCT FROM 'true'::jsonb
    OR coalesce((result->>'pointGrantCount')::integer,0)<>coalesce(jsonb_array_length(p_points),0)
    OR (result->'serviceGrantApplied' IS NOT DISTINCT FROM 'true'::jsonb)<>(p_minutes IS NOT NULL)
