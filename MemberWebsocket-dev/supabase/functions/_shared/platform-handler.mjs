@@ -61,6 +61,7 @@ const SQL_ERRORS = {
   BOOKING_SERVICE_NOT_FOUND:[404,'找不到指定的預約項目。'],
   BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
   BOOKING_CONFLICT:[409,'預約已更新，請重新載入後再確認。'],
+  BOOKING_MODIFICATION_REVIEW_REQUIRED:[409,'這筆是修改預約申請，不能使用一般預約的拒絕流程。'],
   BOOKING_REJECTION_REASON_REQUIRED:[400,'請重新選擇此商家目前可用的拒絕原因。'],
   BOOKING_CANCELLATION_PENDING:[409,'這筆預約已有待確認的取消申請，請先完成取消審核。'],
   BOOKING_SETTINGS_CONFLICT:[409,'預約設定已由其他管理員變更，請重新載入。'],

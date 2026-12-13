@@ -1,4 +1,4 @@
--- Ordinary rejection only. Vacation and conflict replacement are separate workflows.
+-- Ordinary rejection only. Modification, vacation and conflict replacement are separate workflows.
 CREATE FUNCTION platform_private.root_ordinary_booking_reasons(p_settings jsonb)
 RETURNS TABLE(reason jsonb, sort_position bigint)
 LANGUAGE sql STABLE SET search_path='' AS $body$
@@ -18,7 +18,7 @@ REVOKE ALL ON FUNCTION platform_private.root_ordinary_booking_reasons(jsonb) FRO
 
 CREATE FUNCTION public.platform_root_native_booking_review_queue(p_slug text,p_session_hash text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $body$
-DECLARE pending jsonb; access jsonb; t platform_private.tenants; reasons jsonb;
+DECLARE pending jsonb; access jsonb; t platform_private.tenants; reasons jsonb; bookings jsonb;
 BEGIN
  pending:=public.platform_root_native_booking_pending_confirmations(p_slug,p_session_hash);
  access:=public.platform_root_merchant_workbench_session(p_slug,'admin',p_session_hash);
@@ -27,9 +27,15 @@ BEGIN
  THEN RAISE EXCEPTION 'PLATFORM_FEATURE_DISABLED'; END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',reason->>'id','label',reason->>'label') ORDER BY sort_position),'[]'::jsonb)
  INTO reasons FROM platform_private.root_ordinary_booking_reasons(t.module_line#>'{booking,frontdesk,rejectionSettings}');
+ -- Reuse the audited classification without exposing audit rows or
+ -- changing which items the existing confirmation screen may show.
+ SELECT coalesce(jsonb_agg(item||jsonb_build_object('rejectionEligible',
+   platform_private.frontdesk_review_kind(t.runtime_schema,(item->>'bookingId')::uuid,'pending')='new'
+ ) ORDER BY ordinality),'[]'::jsonb) INTO bookings
+ FROM jsonb_array_elements(pending->'bookings') WITH ORDINALITY AS queued(item,ordinality);
  IF (access->>'sessionExpiresAt')::timestamptz<=clock_timestamp()
  THEN RAISE EXCEPTION 'WORKBENCH_SESSION_INVALID'; END IF;
- RETURN pending||jsonb_build_object('rejectionReasons',reasons);
+ RETURN jsonb_build_object('bookings',bookings,'rejectionReasons',reasons);
 END $body$;
 
 CREATE FUNCTION public.platform_root_native_booking_reject(
@@ -57,6 +63,11 @@ BEGIN
  THEN RAISE EXCEPTION 'BOOKING_CONFLICT'; END IF;
  IF b->>'cancellation_requested_at' IS NOT NULL AND b->>'cancellation_reviewed_at' IS NULL
  THEN RAISE EXCEPTION 'BOOKING_CANCELLATION_PENDING'; END IF;
+
+ -- Use the audited classification again under the booking lock; the UI
+ -- snapshot may no longer reflect the current application.
+ IF platform_private.frontdesk_review_kind(t.runtime_schema,p_booking,'pending') IS DISTINCT FROM 'new'
+ THEN RAISE EXCEPTION 'BOOKING_MODIFICATION_REVIEW_REQUIRED'; END IF;
 
  -- Resolve immutable notification metadata from the locked store, not request JSON.
  SELECT reason INTO reason_snapshot

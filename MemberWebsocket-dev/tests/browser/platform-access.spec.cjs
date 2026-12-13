@@ -2135,6 +2135,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   await h.db.exec(read('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
   await h.db.exec(read('20261213001500_root_native_booking_confirmation.sql'));
   await h.db.exec(read('20261124120000_frontdesk_configurable_rejection.sql').split('create or replace function platform_private.validate_frontdesk_rejection_settings')[0]);
+  await h.db.exec(read('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql').split('-- The existing reason IDs')[0]);
   await h.db.exec(read('20261213081500_root_native_booking_rejection.sql'));
   const flags={membership:true,booking:true,points:false,events:false,calendar:false,integrations:false,testing:false,usage:false};
   const owner='U'+'2'.repeat(32);
@@ -2150,7 +2151,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
    const service=(await tx.query(`insert into ${s}.booking_services(title,duration_minutes,is_active,created_by,service_type)
     values('測試預約服務',60,true,'fixture','測試分類') returning id`)).rows[0].id;
    const technician=(await tx.query(`insert into ${s}.booking_technicians(name,created_by,is_active)
-    values($1,'fixture',true) returning id`,[suffix==='rejection'?'測試技師二':'測試技師'])).rows[0].id;
+    values($1,'fixture',true) returning id`,[suffix==='first'?'測試技師':'測試技師-'+suffix])).rows[0].id;
    const storeHours=(await tx.query("select duration_minutes from "+s+".booking_services where id='00000000-0000-4000-8000-000000000010'")).rows[0];
    const booking=(await tx.query(`insert into ${s}.bookings(request_id,service_id,member_id,booking_date,start_time,end_time,total_duration_minutes,status,technician_id)
      values($1,$2,$3,$4,time '10:00',time '10:00'+$6::integer*interval '1 minute',$6,'pending',$5) returning id,to_jsonb(updated_at)#>>'{}' as version`,
@@ -2180,7 +2181,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   const before=await queue();
   expect(before.status,JSON.stringify({before,sql:h.rpc.lastError?.message})).toBe(200);
   expect(before.body.data.bookings).toMatchObject([{
-   bookingId:subject.id,memberDisplayName:'測試預約會員',status:'pending',technicianName:'測試技師',
+   bookingId:subject.id,rejectionEligible:true,memberDisplayName:'測試預約會員',status:'pending',technicianName:'測試技師',
    items:[{serviceTitle:'測試預約服務',quantity:1}],
   }]);
   expect(before.body.data.bookings[0]).not.toHaveProperty('memberId');
@@ -2222,7 +2223,17 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   const rejectedSubject=await seed(first,'rejection','8');
   const reject=(extra={})=>call({status:'rejected',bookingId:rejectedSubject.id,
     expectedUpdatedAt:rejectedSubject.version,adminNote:'拒絕測試',rejectionReason:reason.id,...extra});
-  expect((await queue()).body.data.rejectionReasons).toEqual([{id:reason.id,label:reason.label}]);
+  const modification=await seed(first,'modification','9');
+  await h.db.query(`insert into ${schema(first)}.booking_audit_events
+    (actor_line_user_id,actor_role,action,target_type,target_id,result,metadata)
+    values($1,'member','BOOKING_UPDATED','booking',$2,'success','{}')`,
+    ['U'+'9'.repeat(32),modification.id]);
+  const scopedQueue=(await queue()).body.data;
+  expect(scopedQueue.rejectionReasons).toEqual([{id:reason.id,label:reason.label}]);
+  expect(scopedQueue.bookings).toEqual(expect.arrayContaining([
+    expect.objectContaining({bookingId:rejectedSubject.id,rejectionEligible:true}),
+    expect.objectContaining({bookingId:modification.id,rejectionEligible:false}),
+  ]));
   expect((await reject({business:second.slug})).status).toBe(401);
   expect((await reject({bookingId:other.id,expectedUpdatedAt:other.version})).status).toBe(404);
   expect((await reject({expectedUpdatedAt:'2000-01-01T00:00:00Z'})).body.error.code).toBe('BOOKING_CONFLICT');
@@ -2256,11 +2267,17 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   expect(rejectNotices).toHaveLength(1);
   expect(rejectNotices[0]).toMatchObject({recipient:'U'+'8'.repeat(32),status:'pending',
     message_text:expect.stringContaining(reason.memberDescription)});
-  expect((await queue()).body.data.bookings).toEqual([]);
+  expect((await queue()).body.data.bookings.map(b=>b.bookingId)).toEqual([modification.id]);
   expect((await reject({expectedUpdatedAt:actionableVersion})).body.error.code).toBe('RATE_LIMITED');
-  // Reset only the isolated fixture budget so the separate disabled-feature
-  // assertion exercises authorization rather than the exhausted test quota.
+  // Reset only the isolated fixture budget for separate policy checks.
   await h.db.exec('TRUNCATE public.api_rate_limits');
+  const modificationDecision=await reject({bookingId:modification.id,expectedUpdatedAt:modification.version});
+  expect(modificationDecision.body).toMatchObject({ok:false,error:{code:'BOOKING_MODIFICATION_REVIEW_REQUIRED'}});
+  expect(modificationDecision.status).toBe(409);
+  expect((await h.db.query(`select status,rejection_reason_id from ${schema(first)}.bookings where id=$1`,
+    [modification.id])).rows).toEqual([{status:'pending',rejection_reason_id:null}]);
+  expect((await h.db.query(`select 1 from ${schema(first)}.notice_outbox
+    where booking_id=$1 and event_key like '%:rejected:%'`,[modification.id])).rows).toEqual([]);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
   expect((await queue()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
   expect((await call()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
@@ -2278,6 +2295,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
 for(const decision of ['confirmed','rejected'])test(`native root opens only the pending review queue and saves ${decision} without merchant LINE on mobile`,async({page})=>{
  const rejecting=decision==='rejected', reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
+ const modifiedId='70000000-0000-4000-8000-000000000022';
  const features={booking:true,membership:true,events:false,points:false,calendar:false};
  let confirmed=false;
  await page.setViewportSize({width:320,height:740});
@@ -2305,11 +2323,15 @@ for(const decision of ['confirmed','rejected'])test(`native root opens only the 
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[]});
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
-  if(b.action==='admin.booking.pending-confirmations')return ok({bookings:confirmed?[]:[{
+  if(b.action==='admin.booking.pending-confirmations'){
+  const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
+    status:'pending',updatedAt,memberDisplayName:'合成改約人',partySize:1,rejectionEligible:false};
+  return ok({bookings:confirmed?[changed]:[{
    bookingId:id,bookingDate:'2099-01-15',startTime:'10:00:00',endTime:'11:00:00',status:'pending',updatedAt,
-   memberDisplayName:'合成預約人',contactSurname:'測試',contactSalutation:'mr',partySize:1,technicianName:'合成技師',
+   rejectionEligible:true,memberDisplayName:'合成預約人',contactSurname:'測試',contactSalutation:'mr',partySize:1,technicianName:'合成技師',
    items:[{serviceTitle:'合成服務項目',quantity:1}],
-  }],rejectionReasons:rejecting?[reason]:[]});
+  },changed],rejectionReasons:rejecting?[reason]:[]});
+  }
   if(b.action==='admin.booking.status.update'){
    expect(b).toEqual({action:b.action,business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
     bookingId:id,expectedUpdatedAt:updatedAt,status:decision,adminNote:'處理測試',...(rejecting?{rejectionReason:reason.id}:{})});
@@ -2338,6 +2360,10 @@ for(const decision of ['confirmed','rejected'])test(`native root opens only the 
  await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('處理測試');
  const openReject=card.getByRole('button',{name:'拒絕預約',exact:true});
  if(rejecting){
+  const changedCard=page.locator('[data-booking-id="'+modifiedId+'"]');
+  await changedCard.locator('summary').click();
+  await expect(changedCard.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+  await expect(changedCard.getByRole('button',{name:'拒絕預約',exact:true})).toHaveCount(0);
   await openReject.click();
   const selector=card.getByLabel('拒絕原因');
   await expect(card.getByRole('button',{name:'送出拒絕',exact:true})).toBeDisabled();

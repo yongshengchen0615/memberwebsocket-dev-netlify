@@ -3010,7 +3010,7 @@
     actions.className = 'booking-admin-actions';
     actions.append(button);
     const reasons = Array.isArray(state.booking.rootRejectionReasons) ? state.booking.rootRejectionReasons : [];
-    if (reasons.length) {
+    if (booking.rejectionEligible === true && reasons.length) {
       const reject = actionButton('拒絕預約','button button-danger',() => {
         if (state.busy || !rootBookingQueueVisible()) return;
         const controls = document.createElement('div');
@@ -3076,7 +3076,7 @@
       await refreshAll(false);
     } catch (error) {
       if (!isCurrent()) return;
-      const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND','BOOKING_REJECTION_REASON_REQUIRED'].includes(error?.code);
+      const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND','BOOKING_REJECTION_REASON_REQUIRED','BOOKING_MODIFICATION_REVIEW_REQUIRED'].includes(error?.code);
       if (needsRefresh) await refreshAll(false);
       if (isCurrent()) showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法'+decision+'預約。','error');
     } finally {

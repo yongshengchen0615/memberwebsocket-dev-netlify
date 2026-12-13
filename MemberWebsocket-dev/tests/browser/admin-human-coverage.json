@@ -149,7 +149,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "f86c5cac452c3dec46b77e229be876d5b73971a7615136f6ca1083eb50f55ae4",
+    "admin/index.html": "4a982583a089f4f96e06a23de080826fe00b8512ade8ef963d623b20ce6898fb",
     "admin/app.js": "9fe24af8ebd24080370b45a96594fab0db401fa1c01c11650c1ec69728e3617f",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -160,8 +160,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "60f233d47771a2eeaf438b884ba70cc6fc787962887113126fbe94a2af081165",
-    "admin/booking-panel-core.js": "757c1910e7db784377cd16e329828031e005b627da7ac13de9cd7bccb67d1412",
+    "admin/booking-panel.js": "9f3f099d8824373910aaac87bb26aae9daa90b757b1a496d66254cd31aed2e57",
+    "admin/booking-panel-core.js": "430a6c5edde85c3dc19848fc023a63189f5c51e2b9f67df26b8fcc86d937b8d0",
     "admin/booking-resources.js": "b6a83b03605bccb2772728b9fcb3b4e1ac0488f9e0587fde248dae265f6a407e",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -1038,5 +1038,5 @@
   "frontdeskSameTypeReplacementReview": "2026-12-12：原櫃檯與共用櫃檯修改預約照原流程；單一預約人改選同類型服務直接取代，原加購限制、其他人、試算時段及草稿取消不變。不改管理端登記、用戶端、後端契約或權限。保留原管理員旅程，驗 frontdesk-booking 與 shared-frontdesk-staff。此清單不取代同版 CI。",
   "rootDirectEventTicketRetryReview": "2026-12-13：確認未發券才清除待確認並重讀票券；工作台失效或網路結果不明仍以同一操作識別碼重試。platform-access 覆核重整、原券停止發放、新券選擇、無重複發放，既有總管理會員及一般管理員旅程不變。",
   "rootBookingConfirmationReview": "2026-12-13：總管理端同商家一般待確認列表只開確認，不開改單、拒絕或快照；取消確認不寫。保留原確認版本、取消申請保護、既有管理員授權與技師通知去個資。platform-access 驗手機高字級、實際工作台雙商家；technician_booking_notices 驗既有管理員及真實交易通知。",
-  "rootBookingOrdinaryRejectionReview": "2026-12-13：保留 #828 確認及既有一般管理員拒絕。總管工作台只接受選定同店有效會員待確認預約，僅提供已啟用且不需要休假人員或時間衝突欄位的原因；取消對話不送寫入。platform-access 測 320px 高字級、設定頁不讀作業資料及隔離工作台；既有特別拒絕與快照不開放。未發真 LINE。"
+  "rootBookingOrdinaryRejectionReview": "2026-12-13：保留 #828 確認及既有一般管理員拒絕。總管工作台只接受選定同店有效會員待確認預約，僅提供已啟用且不需要休假人員或時間衝突欄位的原因；取消對話不送寫入。platform-access 測 320px 高字級、設定頁不讀作業資料及隔離工作台；既有修改申請、特別拒絕與快照不開放。未發真 LINE。"
 }
