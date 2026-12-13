@@ -32,6 +32,7 @@
 
   const merchantBooking = () => Boolean(window.BusinessContext?.slug || state.config?.business);
 
+  function rosterEditable() { return bookingGranted() && window.BusinessWorkspace?.canManageTechnicianRoster?.() !== false; }
   function bookingGranted() { return window.BusinessWorkspace?.allows?.('booking') !== false; }
 
   const ids = {
@@ -92,6 +93,12 @@
         clearRevokedTechnicianData();
         return;
       }
+      if (!rosterEditable() && !state.draftRosterContext) {
+        document.getElementById(ids.technicianForm)?.reset();
+        renderPrimaryOptions();
+        closeTechnicianModal(true);
+      }
+      renderTechnicians();
       if (state.idToken && !state.loading) void refresh(false);
     });
     document.addEventListener('technician-applications-updated', ({ detail }) => {
@@ -142,7 +149,7 @@
       </div>
 
       <div class="booking-admin-resource-grid booking-admin-resource-grid-single">
-        <form id="${ids.settingsForm}" class="booking-admin-resource-box booking-admin-policy-form" novalidate>
+        <form id="${ids.settingsForm}" class="booking-admin-resource-box booking-admin-policy-form hidden" hidden novalidate>
           <div class="booking-admin-policy-heading">
             <strong>預約成立條件</strong>
             <small>主要技師是否必選，由下方選單決定。</small>
@@ -747,7 +754,7 @@
 
   async function saveSettings(event) {
     event.preventDefault();
-    if (state.savingSettings) return;
+    if (!rosterEditable() || state.savingSettings) return;
     const value = Number(document.getElementById(ids.maxPartySize)?.value);
     const primaryTechnicianId = String(document.getElementById(ids.primaryTechnician)?.value || '');
     const requirePrimaryTechnician = Boolean(primaryTechnicianId);
@@ -900,7 +907,7 @@
 
   async function saveTechnician(event) {
     event.preventDefault();
-    if (state.savingTechnician || state.lifecycleBusy) return;
+    if (!(state.draftRosterContext?.allowed() || rosterEditable()) || state.savingTechnician || state.lifecycleBusy) return;
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
     const sortOrder = document.getElementById(ids.technicianSortOrder)?.valueAsNumber;
     const genderField = document.getElementById(ids.technicianGender);
@@ -970,7 +977,7 @@
     }
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
-    const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():bookingGranted()) &&
+    const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():rosterEditable()) &&
       scopeGeneration === window.BusinessContext?.generation &&
       business === String(window.BusinessContext?.slug || state.config?.business || '');
     const button = document.getElementById(ids.technicianSave);
@@ -1061,11 +1068,17 @@
 
   function renderTechnicians(focusTechnicianId = null) {
     let focusButton = null;
+    const editable = rosterEditable();
+    const settings = document.getElementById(ids.settingsForm);
+    if (settings) {
+      settings.hidden = !editable;
+      settings.classList.toggle('hidden', !editable);
+    }
     const list = document.getElementById(ids.technicianList);
     if (!list) return;
     const add=document.getElementById(ids.technicianNew);
     if(add){
-      add.hidden=!state.idToken;
+      add.hidden=!state.idToken||!editable;
       add.classList.toggle('hidden',add.hidden);
       add.textContent=merchantBooking()?'手動新增未綁 LINE 技師':'＋ 新增技師';
     }
@@ -1103,11 +1116,13 @@
       const row = document.createElement('div');
       row.className = `booking-admin-technician-row${technician.isActive ? '' : ' inactive'}`;
 
-      const edit = document.createElement('button');
-      edit.type = 'button';
+      const edit = document.createElement(editable ? 'button' : 'div');
       edit.className = 'booking-admin-technician-row-main';
-      edit.dataset.bookingAdminAction = 'edit-technician';
-      edit.setAttribute('aria-label', `編輯技師 ${technician.name || ''}`);
+      if (editable) {
+        edit.type = 'button';
+        edit.dataset.bookingAdminAction = 'edit-technician';
+        edit.setAttribute('aria-label', `編輯技師 ${technician.name || ''}`);
+      }
 
       const copy = document.createElement('span');
       const name = document.createElement('strong');
@@ -1124,9 +1139,10 @@
       badge.className = `booking-admin-resource-status ${technician.isActive ? 'active' : 'inactive'}`;
       badge.textContent = technician.technicianId === primaryId ? '主要' : technician.isActive ? '公開' : '停用';
       edit.append(copy, badge);
+      row.append(edit);
+      if (!editable) { list.append(row); return; }
       if (technician.technicianId === focusTechnicianId) focusButton = edit;
       edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
-      row.append(edit);
 
       const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId || state.lifecycleBusy);
       const statusAction = document.createElement('button');
@@ -1236,12 +1252,12 @@
     const remove = mode === 'remove';
     const technicianId = String(row?.technicianId || '');
     const expectedUpdatedAt = remove ? row?.updatedAt : document.getElementById(ids.technicianExpectedUpdatedAt)?.value;
-    if (!bookingGranted() || !session?.request || !technicianId || !expectedUpdatedAt ||
+    if (!rosterEditable() || !session?.request || !technicianId || !expectedUpdatedAt ||
         state.lifecycleBusy || state.savingTechnician || state.restoringTechnicianId || state.disablingTechnicianId) return;
     if (!remove && (document.getElementById(ids.technicianId)?.value !== technicianId ||
         session.business !== state.applicantsScope ||
         !state.applicants.some(a => a.id === applicationId && a.technicianId === technicianId))) return;
-    const current = () => bookingGranted() && window.BusinessContext?.generation === session.generation &&
+    const current = () => rosterEditable() && window.BusinessContext?.generation === session.generation &&
       String(window.BusinessContext?.slug || state.config?.business || '') === session.business;
     const action = 'platform.technician.roster.' + mode;
     const payload = { technicianId, expectedUpdatedAt, ...(applicationId ? {expectedApplicationId:applicationId} : {}) };
@@ -1305,6 +1321,7 @@
   }
 
   async function disableTechnician(technician, button) {
+    if (!rosterEditable()) return;
     const technicianId = String(technician?.technicianId || '');
     const expectedUpdatedAt = String(technician?.updatedAt || '');
     const primaryId = String(state.data?.settings?.primaryTechnicianId || '');
@@ -1353,6 +1370,7 @@
   }
 
   async function restoreTechnician(technician, button) {
+    if (!rosterEditable()) return;
     const technicianId = String(technician?.technicianId || '');
     const expectedUpdatedAt = String(technician?.updatedAt || '');
     if (!technicianId || !expectedUpdatedAt || state.restoringTechnicianId || state.disablingTechnicianId) return;
@@ -1396,6 +1414,7 @@
   }
 
   function openEditTechnicianModal(technician, opener, draftRoster=null) {
+    if (draftRoster ? !draftRoster.allowed() : !rosterEditable()) return;
     const form = document.getElementById(ids.technicianForm);
     if (!form || !technician) return;
     state.draftRosterContext=draftRoster;
@@ -1418,7 +1437,7 @@
   }
 
   function openNewTechnicianModal(opener,draftRoster=null) {
-    if(draftRoster?!draftRoster.allowed():!bookingGranted())return;
+    if(draftRoster?!draftRoster.allowed():!rosterEditable())return;
     state.draftRosterContext=draftRoster;
     state.stopAvailability?.();
     const form = document.getElementById(ids.technicianForm);
@@ -1723,7 +1742,7 @@
     const nextMonth=step=>nextVacationMonth(month,step);
     const scoped=()=>current&&generation===window.BusinessContext?.generation&&
       business===String(window.BusinessContext?.slug||state.config?.business||'')&&
-      (draftContext?draftContext.allowed(technicianId):bookingGranted()&&document.getElementById(ids.technicianId)?.value===technicianId);
+      (draftContext?draftContext.allowed(technicianId):rosterEditable()&&document.getElementById(ids.technicianId)?.value===technicianId);
     body.innerHTML=`
       <p data-status role="status" aria-live="polite"></p>
       <button class="button button-outline" type="button" data-reload>重新載入班表</button>
