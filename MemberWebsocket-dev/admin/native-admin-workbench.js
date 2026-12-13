@@ -56,8 +56,7 @@
       });
       if (current === scope && (response.status === 401 ||
           ['PLATFORM_ADMIN_REQUIRED', 'BUSINESS_FORBIDDEN'].includes(error.code))) {
-        clear();
-        window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: error }));
+        endAccess(error);
       }
       throw error;
     }
@@ -68,6 +67,12 @@
     current = null;
     config = null;
     window.NativeMerchantWorkbench.discard();
+  }
+
+  function endAccess(error) {
+    clear();
+    window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: error }));
+    return error;
   }
 
   async function start(publicConfig) {
@@ -89,12 +94,7 @@
   }
 
   async function request(action, payload) {
-    if (!validSession(current)) {
-      const error = invalid();
-      clear();
-      window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: error }));
-      throw error;
-    }
+    if (!validSession(current)) throw endAccess(invalid());
     const session = current;
     const generation = window.BusinessContext?.generation;
     const nativePayload = { ...payload };
@@ -104,18 +104,25 @@
       'admin.booking.type.reorder', 'admin.booking.service.save', 'admin.booking.service.delete', 'admin.booking.services.batch', 'admin.booking.resources.technician.save', 'admin.grant-message-presets.save'].includes(action)) {
       nativePayload.requestId = crypto.randomUUID();
     }
-    const result = await post(action, nativePayload, session, session.session);
-    if (current !== session || generation !== window.BusinessContext?.generation ||
-        !validSession(session)) {
-      if (current === session) {
-        clear();
-        window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: invalid() }));
+    const stillValid = () => generation === window.BusinessContext?.generation && validSession(session);
+    let result;
+    try {
+      result = await post(action, nativePayload, session, session.session);
+    } catch (error) {
+      // Expiry also applies if the last read timed out or the gateway failed.
+      // A previous session must never sign out its replacement.
+      if (current === session && !stillValid()) {
+        endAccess(invalid());
+        throw requiresConfirmation(action) ? uncertain() : invalid();
       }
+      throw error;
+    }
+    if (current !== session || !stillValid()) {
+      if (current === session) endAccess(invalid());
       throw requiresConfirmation(action) ? uncertain() : invalid();
     }
     if (action === 'admin.bootstrap' && (result?.authorization !== 'platform-root' || result?.business?.slug !== session.business)) {
-      clear();
-      throw invalid();
+      throw endAccess(invalid());
     }
     return result;
   }

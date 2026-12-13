@@ -2,8 +2,8 @@
   'use strict';
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
-  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'testModeTab'];
-  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'testModePanel'];
+  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'lineSettingsTab', 'testModeTab'];
+  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'lineSettingsPanel', 'testModePanel'];
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
   const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
@@ -22,6 +22,7 @@
     catalogRevision: 0,
     acceptedCatalogRevision: 0,
     rootQueueRead: null,
+    rootQueueGeneration: 0,
     queueMode: 'standard',
     selected: new Set(),
     loading: false,
@@ -523,7 +524,10 @@
       if (rootPendingQueueAllowed()) void refreshRootQueue(true);
     });
     window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
-    if (window.NativeAdminWorkbench) window.addEventListener('pagehide', clearRootBookingQueue);
+    if (window.NativeAdminWorkbench) {
+      window.addEventListener('pagehide', clearRootBookingQueue);
+      window.addEventListener('member-admin-session-cleared', clearRootBookingQueue);
+    }
     els.bookingAdminPhoneCreateButton.addEventListener('click', openPhoneBookingModal);
     els.bookingAdminStandardMode.addEventListener('click', () => setQueueMode('standard'));
     els.bookingAdminAccessibleMode.addEventListener('click', () => setQueueMode('accessible'));
@@ -688,6 +692,7 @@
   }
 
   function clearRootBookingQueue() {
+    state.rootQueueGeneration++;
     invalidateRootRead();
     state.booking.bookings = [];
     state.bookingRenderSignatures.clear();
@@ -1142,7 +1147,9 @@
   }
 
   function handleOperationalSnapshotRequest() {
-    if (window.BusinessWorkspace?.allows('booking') === false) return;
+    // The root queue is limited to pending confirmations. Its customers
+    // must not populate the merchant's operational calendar.
+    if (window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('booking') === false) return;
     if (state.booking.bookings.length) publishOperationalBookingSnapshot();
     if (state.loading) {
       state.refreshQueued = true;
@@ -1813,7 +1820,10 @@
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
     syncSnapshotModeAvailability();
-    if (window.BusinessWorkspace?.allows('booking') === false) clearCatalogPriceRefresh();
+    if (window.BusinessWorkspace?.allows('booking') === false) {
+      clearCatalogPriceRefresh();
+      if (window.NativeAdminWorkbench && els.bookingTab) clearRootBookingQueue();
+    }
     if (els.bookingTab?.getAttribute('aria-selected')==='true') setSubtab(state.subtab);
     if (technicianPanelVisible() && canConfigureBooking()) void refreshTechnicianCatalog();
     const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
@@ -3056,7 +3066,9 @@
   async function confirmRootPendingBooking(booking, adminNote, button) {
     if (state.busy || !rootBookingQueueVisible()) return;
     const scope = window.BusinessContext?.generation;
-    const isCurrent = () => scope===window.BusinessContext?.generation && rootBookingQueueVisible() &&
+    const generation = state.rootQueueGeneration;
+    const isCurrent = () => generation === state.rootQueueGeneration &&
+      scope === window.BusinessContext?.generation && rootBookingQueueVisible() &&
       Boolean(window.NativeAdminWorkbench?.getSession());
     state.busy = true;
     button.disabled = true;

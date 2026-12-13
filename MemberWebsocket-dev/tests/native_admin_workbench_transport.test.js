@@ -95,3 +95,15 @@ test('ambiguous writes retain the retry path while explicit ticket rejection is 
     });
   }
 });
+
+for (const cause of ['offline', 'HTTP 503']) test('native admin revokes expired access even when refresh fails ' + cause, async () => {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const { api, expire, events } = await fixture(() => promise);
+  const result = api.request(read, {});
+  expire();
+  if (cause === 'offline') reject(new TypeError('offline'));
+  else resolve(Response.json({ ok: false, error: { code: 'UNAVAILABLE' } }, { status: 503 }));
+  await assert.rejects(result, { code: 'WORKBENCH_SESSION_INVALID' });
+  assert.equal(api.getSession(), null);
+  assert.deepEqual(events, ['native-admin:access-ended']);
+});

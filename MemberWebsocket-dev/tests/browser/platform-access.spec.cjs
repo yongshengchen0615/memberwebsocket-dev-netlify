@@ -2241,6 +2241,8 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false} = {})
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
    role:'總管理員',features,memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
+   tenant:{slug:shop,name:'測試商家',features,version:1,status:'active',expired:false}});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[]});
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
   if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
@@ -2254,7 +2256,7 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false} = {})
    return onRead ? onRead({r,ok,rows}) : ok({bookings:rows});
   }
   if(b.action==='admin.booking.status.update'){
-   if(onConfirm)return onConfirm({r,ok});
+   if(onConfirm)return onConfirm({r,ok,id});
    expect(b).toEqual({action:b.action,business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
     bookingId:id,expectedUpdatedAt:updatedAt,status:'confirmed',adminNote:'確認測試'});
    confirmed=true;
@@ -2362,6 +2364,73 @@ test('native root pending discards a delayed reply after leaving and reopening t
  release();
  await (await late).finished();
  await expect(card).toHaveCount(0);
+});
+
+test('native root pending does not supply customer rows to the operational calendar',async({page})=>{
+ const {queueTab,card,calls}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ const start=calls.length;
+ const published=await page.evaluate(()=>{
+  const snapshots=[];
+  const receive=event=>snapshots.push(event.detail.bookings.length);
+  window.addEventListener('member-admin:booking-snapshot',receive);
+  try{window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot-request'));}
+  finally{window.removeEventListener('member-admin:booking-snapshot',receive);}
+  return snapshots;
+ });
+ expect(published).toEqual([]);
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ expect(calls.slice(start).filter(c=>c.action.startsWith('admin.booking.'))).toEqual([]);
+});
+
+test('native root pending releases rows on switching to LINE and rejects a late refresh',async({page})=>{
+ let reads=0;
+ const {promise,resolve}=Promise.withResolvers();
+ const {queueTab,card,refresh,count,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  const version=++reads;
+  if(version===2)await promise;
+  return ok({bookings:version===3?[]:rows});
+ }});
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ await refresh.click();
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await page.locator('#lineSettingsTab').click();
+ await expect(page.locator('#lineSettingsPanel')).toBeVisible();
+ let late;
+ try{
+  expect(await card.count()).toBe(0);
+  await expect(count).toHaveText('');
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingAdminQueueEmpty')).toBeVisible();
+  expect(queueReads()).toHaveLength(3);
+  late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.pending-confirmations');
+ }finally{resolve();}
+ await (await late).finished();
+ await expect(card).toHaveCount(0);
+});
+
+for(const status of [200,409])test('native root pending ignores confirmation after pagehide '+status,async({page})=>{
+ const {promise,resolve}=Promise.withResolvers();
+ const {queueTab,card,calls,queueReads}=await openRootPending(page,{onConfirm:async({r,ok,id})=>{
+  await promise;
+  if(status===200)return ok({booking:{bookingId:id,status:'confirmed'}});
+  return r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'BOOKING_CONFLICT'}}});
+ }});
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ try{
+  await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.status.update').length).toBe(1);
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(card).toHaveCount(0);
+ }finally{resolve();}
+ await expect(page.locator('body')).not.toHaveAttribute('data-admin-booking-pending','true');
+ expect(queueReads()).toHaveLength(1);
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueueMessage')).toHaveText('');
 });
 
 test('native root pending conflict reconciles once without retrying the confirmation',async({page})=>{
