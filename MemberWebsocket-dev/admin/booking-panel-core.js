@@ -5,6 +5,7 @@
   const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'testModeTab'];
   const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'testModePanel'];
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
+  const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
   const NO_SHOW_EARLY_REASON = '服務結束後才能標記無故未到。';
   const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '無故未到' };
@@ -16,10 +17,11 @@
     typeOrderDraftIds: null,
     typeOrderBaseRows: null,
     filter: new URLSearchParams(window.location.search).has('bookingId') ? 'all' : 'pending',
-    subtab: 'queue',
+    subtab: window.NativeAdminWorkbench ? 'settings' : 'queue',
     technicianSubtab: 'technicians',
     catalogRevision: 0,
     acceptedCatalogRevision: 0,
+    rootConfirmationRevision: 0,
     queueMode: 'standard',
     selected: new Set(),
     loading: false,
@@ -345,6 +347,7 @@
           <section id="bookingAdminStandardQueueView" class="booking-admin-queue-view" role="tabpanel" aria-labelledby="bookingAdminStandardMode">
             <div class="booking-admin-queue-toolbar">
               <div><strong>一般預約</strong><small>依預約狀態篩選需要處理的會員預約。</small></div>
+              <button id="bookingAdminRootPendingRefresh" class="button button-outline hidden" type="button">更新待確認預約</button>
               <button id="bookingAdminPhoneCreateButton" class="button button-dark" type="button">登記預約</button>
               <div class="booking-admin-filter" role="group" aria-label="一般預約狀態篩選">
                 <button class="booking-admin-filter-button active" data-booking-filter="pending" type="button">待確認</button>
@@ -466,7 +469,7 @@
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
       'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
-      'bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
+      'bookingAdminRootPendingRefresh','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
 
@@ -511,7 +514,15 @@
     });
     bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab]);
     bindTabKeys(els.bookingAdminTechnicianSubtabs, [els.bookingAdminTechniciansSubtab, els.bookingAdminServicesSubtab]);
-    els.bookingAdminQueueSubtab.addEventListener('click', () => setSubtab('queue'));
+    els.bookingAdminQueueSubtab.addEventListener('click', () => {
+      const entering = state.subtab !== 'queue';
+      setSubtab('queue');
+      if (entering && rootPendingQueueAllowed()) void refreshAll(false);
+    });
+    els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
+      if (rootPendingQueueAllowed()) void refreshAll(true);
+    });
+    window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
     els.bookingAdminPhoneCreateButton.addEventListener('click', openPhoneBookingModal);
     els.bookingAdminStandardMode.addEventListener('click', () => setQueueMode('standard'));
     els.bookingAdminAccessibleMode.addEventListener('click', () => setQueueMode('accessible'));
@@ -618,11 +629,20 @@
       els.bookingAdminRiskSubtab.disabled = false;
     }
     const allowed = ['settings', 'messages', 'risk', 'queue'];
-    state.subtab = allowed.includes(subtab) && (!parked || subtab === 'settings' || subtab === 'messages' || subtab === 'risk') && !(native && subtab === 'queue') ? subtab : native ? 'settings' : 'queue';
+    const rootQueue = rootPendingQueueAllowed();
+    state.subtab = allowed.includes(subtab) && (!parked || subtab === 'settings' || subtab === 'messages' || subtab === 'risk') && !(native && subtab === 'queue' && !rootQueue) ? subtab : native ? 'settings' : 'queue';
     if (native && els.bookingAdminQueueSubtab) {
-      els.bookingAdminQueueSubtab.hidden = true;
-      els.bookingAdminQueueSubtab.disabled = true;
-      els.bookingAdminQueueSubtab.classList.add('hidden');
+      els.bookingAdminQueueSubtab.hidden = !rootQueue;
+      els.bookingAdminQueueSubtab.disabled = !rootQueue;
+      els.bookingAdminQueueSubtab.classList.toggle('hidden', !rootQueue);
+      els.bookingAdminPhoneCreateButton.classList.add('hidden');
+      els.bookingAdminQueuePanel.querySelector('.booking-admin-filter')?.classList.add('hidden');
+      els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-modes')?.classList.add('hidden');
+      els.bookingAdminStandardMode.querySelector('small').textContent = '確認會員線上預約';
+      els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-toolbar small').textContent = '目前可確認待處理的會員線上預約，最多顯示 250 筆。';
+      els.bookingAdminRootPendingRefresh.classList.toggle('hidden', !rootQueue);
+      if (state.subtab==='queue') state.filter = 'pending';
+      else if (state.booking.bookings.length) clearRootBookingQueue();
     }
     const tabs = {
       settings: [els.bookingAdminSettingsSubtab, els.bookingAdminSettingsPanel],
@@ -655,7 +675,20 @@
     if (!state.loading) refreshAll(false, true);
   }
 
+  function rootBookingQueueVisible() {
+    return rootPendingQueueAllowed() && state.subtab==='queue' && !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden');
+  }
+
+  function clearRootBookingQueue() {
+    state.rootConfirmationRevision++;
+    state.booking.bookings = [];
+    state.bookingRenderSignatures.clear();
+    els.bookingAdminQueue.replaceChildren();
+    clearMessage(els.bookingAdminQueueMessage);
+  }
+
   function deactivateBookingPanel() {
+    if (window.NativeAdminWorkbench) clearRootBookingQueue();
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
@@ -707,7 +740,7 @@
   }
 
   async function refreshBookingBadge() {
-    if (window.BusinessWorkspace?.allows('booking') === false || isBackgroundE2ERunner()) return false;
+    if (window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('booking') === false || isBackgroundE2ERunner()) return false;
     if (state.badgeLoading) {
       state.badgeQueued = true;
       return false;
@@ -934,6 +967,8 @@
   async function refreshAll(showSuccess, markNotificationsRead = false) {
     if (!canConfigureBooking()) return false;
     const parked = parkedBooking();
+    const rootQueue = rootBookingQueueVisible();
+    const rootConfirmationRevision = state.rootConfirmationRevision;
     if (state.loading) {
       state.refreshQueued = true;
       state.refreshQueuedShowSuccess = state.refreshQueuedShowSuccess || Boolean(showSuccess);
@@ -947,14 +982,16 @@
     try {
       const [booking, catalog, resources] = await Promise.all([
         window.NativeAdminWorkbench
-          ? bookingRiskRequest('get',{}).then(noShowRisk=>({noShowRisk,bookings:[]}))
+          ? Promise.all([bookingRiskRequest('get',{}),
+            rootQueue ? window.NativeAdminWorkbench.request('admin.booking.pending-confirmations',{}) : {bookings:[]},
+          ]).then(([noShowRisk, result])=>({noShowRisk,bookings:result.bookings}))
           : bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
         manageRequest('admin.booking.manage.bootstrap'),
         resourceRequest('admin.booking.resources.bootstrap'),
       ]);
       const rawBookings = Array.isArray(booking.bookings) ? booking.bookings : [];
       const bookingIds = rawBookings.map((item) => String(item.bookingId || '')).filter(Boolean);
-      const [contactData, groupData] = bookingIds.length
+      const [contactData, groupData] = bookingIds.length && !window.NativeAdminWorkbench
         ? await Promise.all([
             contactRequest('admin.booking.contacts', { bookingIds }),
             groupDetailsRequest('admin.booking.group.details', { bookingIds }),
@@ -977,6 +1014,7 @@
         primaryTechnicianId: String(resources.settings?.primaryTechnicianId || groupData?.primaryTechnicianId || ''),
       };
       if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
+      if (rootQueue && (!rootBookingQueueVisible() || rootConfirmationRevision!==state.rootConfirmationRevision)) return false;
       const acceptCatalog = catalogRevision >= state.acceptedCatalogRevision;
       if (acceptCatalog) state.acceptedCatalogRevision = catalogRevision;
       const nextCatalog = acceptCatalog ? catalogProjection(catalog) : state.catalog;
@@ -2797,6 +2835,17 @@
       const linkedCopy = linked && query.get('bookingAction') === 'copy';
       card.open = existingCard?.open ?? linked;
       card.append(renderBookingQueueSummary(booking));
+      if (window.NativeAdminWorkbench) {
+        card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);
+        card.dataset.bookingDate = booking.bookingDate || '';
+        card.dataset.bookingStartTime = String(booking.startTime || '').slice(0,5);
+        card.dataset.bookingEndTime = String(booking.endTime || '').slice(0,5);
+        renderRootPendingBooking(card, booking);
+        if (existingCard) existingCard.remove();
+        retainedCards.add(card);
+        els.bookingAdminQueue.append(card);
+        return;
+      }
       if (linked) {
         card.classList.add('booking-detail-target');
         const hint = document.createElement('p');
@@ -2924,6 +2973,75 @@
     state.bookingRenderSignatures = nextSignatures;
   }
 
+
+  function renderRootPendingBooking(card, booking) {
+    const members = Array.isArray(booking.participants) ? booking.participants : [];
+    const serviceLine = person => (Array.isArray(person.items) ? person.items : [])
+      .map(item => String(item.serviceTitle || '服務項目') + (item.quantity>1 ? ' × '+item.quantity : '')).join('、');
+    const nextDay = booking.startAt && booking.endAt && booking.endAt.slice(0,10)>booking.startAt.slice(0,10);
+    appendNote(card, '時段：'+String(booking.startTime || '—').slice(0,5)+'–'+String(booking.endTime || '—').slice(0,5)+(nextDay ? '（隔日）' : ''), false);
+    appendNote(card, '預約人數：' + Math.max(1,Number(booking.partySize || 1)) + ' 位', false);
+    if (booking.memberDisplayName) appendNote(card, '會員名稱：' + booking.memberDisplayName, false);
+    if (members.length) members.forEach(person => {
+      const gender = person.gender==='male' ? '（男）' : person.gender==='female' ? '（女）' : '';
+      appendNote(card, '第 '+person.position+' 位'+gender+'：'+(person.technicianName || '現場安排')+'｜'+(serviceLine(person) || '未列項目'), false);
+      if (person.memberNote) appendNote(card, '預約人備註：' + person.memberNote, false);
+    });
+    else appendNote(card, (booking.technicianName || '現場安排') + '｜' + (serviceLine(booking) || '未列項目'), false);
+    if (booking.memberNote) appendNote(card, '會員備註：' + booking.memberNote, false);
+    if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) {
+      appendNote(card, '有待審核的取消申請，暫不能確認。', true);
+      return;
+    }
+    const note = document.createElement('label');
+    note.className = 'booking-admin-note-field';
+    note.textContent = '管理端說明（選填）';
+    const textarea = document.createElement('textarea');
+    textarea.maxLength = 500;
+    textarea.rows = 2;
+    textarea.value = booking.adminNote || '';
+    note.append(textarea);
+    const button = actionButton('確認預約','button button-dark',() => confirmRootPendingBooking(booking, textarea.value, button));
+    const actions = document.createElement('div');
+    actions.className = 'booking-admin-actions';
+    actions.append(button);
+    card.append(note, actions);
+  }
+
+  async function confirmRootPendingBooking(booking, adminNote, button) {
+    if (state.busy || !rootBookingQueueVisible()) return;
+    const scope = window.BusinessContext?.generation;
+    const isCurrent = () => scope===window.BusinessContext?.generation && rootBookingQueueVisible() &&
+      Boolean(window.NativeAdminWorkbench?.getSession());
+    state.busy = true;
+    button.disabled = true;
+    clearMessage(els.bookingAdminQueueMessage);
+    const finishPending = window.AdminBookingUX?.begin?.();
+    try {
+      const result = await window.NativeAdminWorkbench.request('admin.booking.status.update',{
+        bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'confirmed',adminNote,
+      });
+      if (!isCurrent()) return;
+      if (result?.booking?.bookingId!==booking.bookingId || result.booking.status!=='confirmed') {
+        throw clientError('API_RESPONSE_UNCERTAIN','無法確認預約結果，請先更新預約清單。');
+      }
+      // Ignore any queue snapshot started before this confirmation committed.
+      state.rootConfirmationRevision++;
+      state.booking.bookings = state.booking.bookings.filter(row => row.bookingId!==booking.bookingId);
+      renderBookings();
+      showMessage(els.bookingAdminQueueMessage,'已確認預約。','success');
+      await refreshAll(false);
+    } catch (error) {
+      if (!isCurrent()) return;
+      const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND'].includes(error?.code);
+      if (needsRefresh) await refreshAll(false);
+      if (isCurrent()) showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法確認預約。','error');
+    } finally {
+      state.busy = false;
+      if (isCurrent() && button.isConnected) button.disabled = false;
+      finishPending?.();
+    }
+  }
 
   function isPhoneBooking(booking) {
     return Boolean(booking && booking.bookingSource === 'phone');

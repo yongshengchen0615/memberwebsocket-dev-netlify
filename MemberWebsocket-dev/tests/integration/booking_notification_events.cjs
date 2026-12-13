@@ -328,6 +328,7 @@ test('AC-ADMIN-CONFIRM: canonical member notice survives the atomic management t
   // This fixture focuses on the pre-existing membership outbox. Technician
   // procedure and trigger acquisition are exercised in technician_booking_notices.
   await h.db.exec(migration.split('-- Retain existing event keys')[0]);
+  await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261213001500_root_native_booking_confirmation.sql'),'utf8'));
   const b=await h.make(),version=(await h.state(b)).updated_at;
   const call=(actor=owner,expected=version,transaction=h.db)=>
     transaction.query('select public.platform_admin_confirm_booking($1,$2,clock_timestamp(),$3,$4,$5) result',

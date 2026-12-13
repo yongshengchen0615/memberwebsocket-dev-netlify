@@ -304,6 +304,7 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261205164205_admin_confirmation_both_notices.sql'),'utf8'));
   const delegatedMigration=fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261210142116_individual_operator_listed_permissions.sql'),'utf8');
   await db.exec(delegatedMigration.match(/DO \$confirmation\$[\s\S]*?END \$confirmation\$;/)[0]);
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261213001500_root_native_booking_confirmation.sql'),'utf8'));
   const newBooking='40000000-0000-4000-8000-000000000006';
   await insert(db,alias,newBooking,2,'pending',person);
   const req='BOOK-'+newBooking;
@@ -352,6 +353,34 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   const [{updated_at:phoneVersion}]=(await db.query(`update ${alias}.bookings set request_id='PHONE-'||id where id=$1 returning updated_at`,[phoneOnly])).rows;
   await adminConfirm(phoneOnly,phoneVersion);
   assert.equal((await queue(db,alias)).filter(x=>x.booking_id===phoneOnly).length,0);
+
+  // Workbench session/tenant verification is exercised with the actual
+  // authority functions in platform-access. Here, isolate that boundary to run
+  // the root write against the real, already-installed notification triggers.
+  const rootActor='U'+'d'.repeat(32), rootBooking='40000000-0000-4000-8000-000000000009';
+  await db.exec(`create function public.platform_root_merchant_workbench_session(slug text,surface text,key text)
+    returns jsonb language plpgsql as $$begin
+    if slug<>'fixture-shop' or surface<>'admin' or key<>'fixture-session' then raise exception 'WORKBENCH_SESSION_INVALID'; end if;
+    return jsonb_build_object('tenantId','${tenantA}','actor','${rootActor}','sessionExpiresAt',now()+interval '1 minute');
+    end$$;
+   create function platform_private.lock_root_native_workbench_session_target(slug text,surface text,key text,tenant uuid,profile text)
+    returns jsonb language sql as $$select public.platform_root_merchant_workbench_session(slug,surface,key)$$;`);
+  await insert(db,alias,rootBooking,1,'pending',person);
+  const [{updated_at:rootVersion}]=(await db.query(`update ${alias}.bookings set request_id='BOOK-'||id where id=$1 returning updated_at`,[rootBooking])).rows;
+  await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+    values($1,$2,true,$3,$4)`,[rootBooking,tech,start,end]);
+  const rootConfirm=()=>db.query("select public.platform_root_native_booking_confirm('fixture-shop','fixture-session',$1,$2,'總管理端備註') as response",[rootBooking,rootVersion]);
+  assert.deepEqual((await rootConfirm()).rows[0].response,{booking:{bookingId:rootBooking,status:'confirmed'}});
+  await assert.rejects(rootConfirm(),/BOOKING_CONFLICT/);
+  const rootJobs=(await queue(db,alias)).filter(x=>x.booking_id===rootBooking);
+  assert.deepEqual(rootJobs.map(x=>x.recipient),[staffA]);
+  await claim(db,alias,rootJobs[0].id);
+  const rootCard=(await delivery(db,tenantA,rootJobs[0].id)).card;
+  assert.equal(rootCard.kind,'admin-confirmed');
+  assert.doesNotMatch(JSON.stringify(rootCard),/0900000000|總管理端備註/);
+  const rootAudit=(await db.query(`select actor_line_user_id,metadata->>'source' source
+     from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[rootBooking])).rows;
+  assert.deepEqual(rootAudit,[{actor_line_user_id:rootActor,source:'management-confirmation'}]);
 
  } finally {await db.close();}
 });
