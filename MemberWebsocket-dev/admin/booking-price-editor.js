@@ -24,7 +24,7 @@
       dialog.querySelector('h4').textContent='預存調價';
     }
     price.value=String(service.priceAmount);let editing=null,busy=false,pending=null;
-    const close=()=>{if(busy)return;document.removeEventListener('keydown',key);overlay.remove();if(closeCurrent===close)closeCurrent=null;if(opener?.isConnected)opener.focus();};
+    const close=force=>{if(busy&&force!==true)return;document.removeEventListener('keydown',key);overlay.remove();if(closeCurrent===close)closeCurrent=null;if(opener?.isConnected)opener.focus();};
     const key=e=>{
       if(e.key==='Escape'){e.preventDefault();close();}
       if(e.key==='Tab'){
@@ -77,5 +77,5 @@
     updateMode();price.focus();
     try{await loadHistory();}catch(error){history.textContent=error?.message||'無法載入價格紀錄，請關閉後重試。';}
   }
-  window.BookingPriceEditor=Object.freeze({open});
+  window.BookingPriceEditor=Object.freeze({open,closeForAccessRevocation:()=>closeCurrent?.(true)});
 })();

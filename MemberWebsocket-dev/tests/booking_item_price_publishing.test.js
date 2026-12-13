@@ -11,7 +11,7 @@ test('existing batch delete submits selected services without depending on batch
  const context={state:{config:{pricePublishing:true},catalog:{services:[{serviceId:id,updatedAt:'2030-01-01T00:00:00Z'}]},selected:new Set([id])},window:{confirm:()=>true},els:{bookingAdminServiceMessage:{}},runPageAction:async(_,run)=>run(),manageRequest:async(action,payload)=>{sent={action,payload}}};
  const editable=s.match(/^  const editableService = .*;$/m)?.[0];
  assert.ok(editable);
- await vm.runInNewContext(editable+'\n'+s.slice(start,end)+'\n batchDelete()', {...context,parkedBooking:()=>false});
+ await vm.runInNewContext(editable+'\n'+s.slice(start,end)+'\n batchDelete()', {...context,parkedBooking:()=>false,canEditServiceCatalog:()=>true});
  assert.equal(sent.action,'admin.booking.services.batch');
  assert.deepEqual(JSON.parse(JSON.stringify(sent.payload)),{operations:[{op:'delete',serviceId:id,expectedUpdatedAt:'2030-01-01T00:00:00Z'}]});
 });

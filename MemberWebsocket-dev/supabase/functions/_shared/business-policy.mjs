@@ -118,6 +118,7 @@ export function businessBootstrap(data,context){
  out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
    memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
+   serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}

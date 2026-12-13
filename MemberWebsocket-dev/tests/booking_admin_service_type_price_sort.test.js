@@ -133,6 +133,7 @@ test('AC-006: real renderer creates one DOM block per type with sorted rows and 
   const sandbox = {
     state,
     parkedBooking: () => false,
+    canEditServiceCatalog: () => true,
     els: elements,
     document: { createElement: (tag) => new FakeElement(tag) },
     window: { BookingPriceEditor: { open: () => {} } },
