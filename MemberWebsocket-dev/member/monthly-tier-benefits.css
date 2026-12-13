@@ -490,4 +490,8 @@ html[data-theme="dark"] .member-monthly-benefits {
 .member-monthly-privilege-item{min-width:0;padding:8px 9px;border:1px solid var(--monthly-divider);border-radius:8px;background:var(--monthly-surface)}
 .member-monthly-privilege-item dt{margin:0 0 4px;color:var(--monthly-muted);font-size:11px;line-height:1.5}
 .member-monthly-privilege-item dd{margin:0;color:var(--monthly-text);font-size:12px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+.member-monthly-privilege-item .member-monthly-privilege-description{font-size:.875rem;font-weight:400}
+.member-monthly-privilege-explanation summary{min-block-size:44px;padding-block:10px;box-sizing:border-box;cursor:pointer;font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.member-monthly-privilege-explanation summary:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
+.member-monthly-privilege-explanation p{margin:0 0 6px;line-height:1.6}
 @media (max-width:390px){.member-monthly-privilege-grid{grid-template-columns:minmax(0,1fr)}}
