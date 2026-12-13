@@ -118,6 +118,7 @@ export function businessBootstrap(data,context){
  out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
    memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
+   pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
    membershipSettings:{
     tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),
     terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))

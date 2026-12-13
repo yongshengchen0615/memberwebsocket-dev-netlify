@@ -228,6 +228,7 @@
         resetLegacyClosures();
         state.operationalBookings = [];
       }
+      syncPointsManagement();
       if(!canUseMemberAction('status'))closeMemberModal();
       if(!canUseMemberAction('grantPresets'))closeMessagePresetModal();
       if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)closeMemberRecordsModal();
@@ -403,7 +404,7 @@
     const hint = document.createElement('p'); hint.className = 'card-sort-hint'; hint.textContent = '電腦可拖曳排序；手機請使用每張卡右側的上下按鈕，完成後按「儲存排序」。';
     const message = document.createElement('p'); message.id = 'cardSortMessage'; message.className = 'form-message hidden'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
     const saveButton = document.createElement('button'); saveButton.id = 'saveCardSortButton'; saveButton.type = 'button'; saveButton.className = 'button button-dark card-sort-save'; saveButton.textContent = '儲存排序';
-    cardList.insertBefore(hint, els.cardListItems); cardList.insertBefore(message, els.cardListItems); cardList.insertBefore(saveButton, els.cardListItems); els.cardSortMessage = message; els.cardSortSaveButton = saveButton;
+    cardList.insertBefore(hint, els.cardListItems); cardList.insertBefore(message, els.cardListItems); cardList.insertBefore(saveButton, els.cardListItems); els.cardSortMessage = message; els.cardSortSaveButton = saveButton; els.cardSortHint = hint;
   }
 
   function prepareEditorModals() {
@@ -432,7 +433,7 @@
   }
 
   function openEditorModal(key, opener) {
-    const entry = state.editorModals[key]; if (!entry) return;
+    const entry = state.editorModals[key]; if (!entry || (['card','ticket'].includes(key)&&!canManagePoints())) return;
     if(key==='calendar')entry.modal.dataset.activityDefinitionDraft=String(window.BusinessWorkspace?.closedActivityDefinitions?.()===true);
     if(key==='eventTicket'){
       entry.modal.dataset.eventDefinitionDraft=String(window.BusinessWorkspace?.closedEventDefinitions?.()===true);
@@ -2365,15 +2366,45 @@
     }
   }
 
+  function canManagePoints(){ return window.BusinessWorkspace?.canUsePointsAction?.('manage')!==false; }
+  let pointsManagementAllowed;
+  function syncPointsManagement(){
+    const canManage=canManagePoints();
+    if(pointsManagementAllowed===canManage)return;
+    pointsManagementAllowed=canManage;
+    for(const item of [els.newCardButton,els.newTicketButton,els.cardSortSaveButton,els.cardSortHint]){
+      if(item)item.hidden=!canManage;
+    }
+    if(!canManage){
+      if(state.cardSortDrag&&typeof state.cardSortDrag.item.releasePointerCapture==='function'){
+        try{state.cardSortDrag.item.releasePointerCapture(state.cardSortDrag.pointerId);}catch(_){}
+      }
+      state.cardSortDrag=null;
+      if(state.cardSortDirty){
+        const order=new Map(state.cardSortOriginalOrder.map((id,index)=>[id,index]));
+        state.cards.sort((a,b)=>(order.get(String(a.cardId))??Infinity)-(order.get(String(b.cardId))??Infinity));
+        state.cardSortDirty=false;
+      }
+      const copy=document.getElementById('settingsCopyModal');
+      if(copy?.dataset.businessRequires==='points')copy.classList.add('hidden');
+      hideMessage(els.cardSortMessage);
+      for(const key of ['card','ticket']){
+        if(!state.editorModals[key]?.modal.classList.contains('hidden'))closeEditorModal(key);
+      }
+    }
+    renderCardList();renderTicketList();
+  }
   function renderCardList() {
     els.cardResultCount.textContent = String(state.cards.length); els.cardEmptyState.classList.toggle('hidden', state.cards.length !== 0);
     els.cardListItems.replaceChildren(...state.cards.map((card, index) => {
       const cardId = String(card.cardId); const titleText = String(card.title || '未命名集點卡');
-      const item = document.createElement('article'); item.className = 'card-sort-item'; item.dataset.cardSortItem = 'true'; item.dataset.cardId = cardId; item.setAttribute('aria-roledescription', '可拖曳集點卡');
-      const button = document.createElement('button'); button.type = 'button'; button.className = 'card-list-item card-list-item-main'; button.dataset.cardId = cardId; button.setAttribute('aria-selected', cardId === state.selectedCardId ? 'true' : 'false'); button.style.setProperty('--card-accent', safeAccent(card.accent));
+      const item = document.createElement('article'); item.className = 'card-sort-item'; item.dataset.cardSortItem = 'true'; item.dataset.cardId = cardId; if(canManagePoints())item.setAttribute('aria-roledescription', '可拖曳集點卡');
+      const editable=canManagePoints();
+      const button = document.createElement(editable?'button':'div'); if(editable)button.type = 'button'; button.className = 'card-list-item card-list-item-main'; button.dataset.cardId = cardId; button.setAttribute('aria-selected', cardId === state.selectedCardId ? 'true' : 'false'); button.style.setProperty('--card-accent', safeAccent(card.accent));
       const title = document.createElement('strong'); const dot = document.createElement('i'); title.append(dot, document.createTextNode(titleText));
       const meta = document.createElement('small'); meta.textContent = cardSortMeta(card, index);
       button.append(title, meta);
+      if(!editable){button.removeAttribute('aria-selected');button.removeAttribute('data-card-id');item.append(button);return item;}
       const controls = document.createElement('div'); controls.className = 'card-sort-controls'; controls.setAttribute('aria-label', `調整${titleText}顯示順序`);
       controls.append(createCardSortMoveButton(cardId, titleText, 'up', index === 0), createCardSortMoveButton(cardId, titleText, 'down', index === state.cards.length - 1));
       item.append(button, controls); return item;
@@ -2389,6 +2420,7 @@
   }
 
   function handleCardListClick(event) {
+    if(!canManagePoints())return;
     const move = event.target instanceof Element ? event.target.closest('[data-card-sort-move]') : null;
     if (move) { adjustCardSortPosition(move.dataset.cardId, move.dataset.cardSortMove === 'up' ? -1 : 1); return; }
     if (state.suppressCardClick) return;
@@ -2397,7 +2429,7 @@
   }
 
   function handleCardSortPointerDown(event) {
-    if (state.cardSortBusy || state.writeConfirmationRequired || (event.pointerType && event.pointerType !== 'mouse') || (event.button !== undefined && event.button !== 0)) return;
+    if (!canManagePoints() || state.cardSortBusy || state.writeConfirmationRequired || (event.pointerType && event.pointerType !== 'mouse') || (event.button !== undefined && event.button !== 0)) return;
     // Keep the move buttons' click target; pointer capture would retarget their
     // native mouse click to the card and open its editor instead of sorting.
     if (event.target instanceof Element && event.target.closest('[data-card-sort-move]')) return;
@@ -2481,7 +2513,7 @@
   }
 
   async function saveCardSort() {
-    if (state.cardSortBusy || !state.cardSortDirty || requireRefreshBeforeWrite(els.cardSortMessage)) return;
+    if (!canManagePoints() || state.cardSortBusy || !state.cardSortDirty || requireRefreshBeforeWrite(els.cardSortMessage)) return;
     const cardOrders = state.cards.map((card, index) => ({ cardId: String(card.cardId), sortOrder: index, expectedUpdatedAt: String(card.updatedAt || '') }));
     state.cardSortBusy = true; updateCardSortSaveState(); showOperationProgress('正在儲存集點卡排序…');
     try {
@@ -2561,6 +2593,7 @@
       const save=document.getElementById(saveId);if(!save)continue;
       const button=document.createElement('button');button.type='button';button.className='button button-refresh';button.id='copySettings-'+kind;button.textContent='複製已儲存設定';save.before(button);
       button.addEventListener('click',()=>{
+        if(kind!=='event'&&!canManagePoints())return;
         const fixed=kind==='event'&&document.getElementById('eventTicketType').value==='fixed'?window.FixedTicketAdmin?.selected():null;
         const sourceId=fixed?.fixedTicketId||document.getElementById(idField).value;
         const copyKind=fixed?'fixed':kind;
@@ -2584,7 +2617,7 @@
         const close=()=>{if(busy)return;modal.classList.add('hidden');button.focus();};cancel.onclick=close;
         modal.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){const nodes=[input,cancel,confirm].filter(x=>!x.disabled);const i=nodes.indexOf(document.activeElement);event.preventDefault();nodes[(i+(event.shiftKey?-1:1)+nodes.length)%nodes.length]?.focus();}};
         confirm.onclick=async()=>{
-          if(busy||!input.reportValidity())return;
+          if((kind!=='event'&&!canManagePoints())||busy||!input.reportValidity())return;
           const title=input.value.trim();if(!title)return;
           if(!operation || operation.title!==title)operation={title,requestId:'COPY-'+crypto.randomUUID()};
           busy=true;confirm.disabled=true;cancel.disabled=true;input.disabled=true;status.textContent='正在建立草稿…';
@@ -2606,7 +2639,7 @@
   }
 
   async function saveCard(event) {
-    event.preventDefault(); if (requireRefreshBeforeWrite(els.cardFormMessage)) return; hideMessage(els.cardFormMessage);
+    event.preventDefault(); if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return; hideMessage(els.cardFormMessage);
     const rewards = collectRewards(); const expiryMode = String(els.cardExpiryMode.value || 'unlimited'); const expiresOn = String(els.cardExpiresOn.value || '').trim(); const usageMethod = String(els.cardUsageMethod.value || '').trim(); const usageInstructions = String(els.cardUsageInstructions.value || '').trim(); const benefitDescription = String(els.cardBenefitDescription.value || '').trim();
     const validationMessage = validatePublicStatus(els.cardStatus.value, '集點卡') || validateRewardEditor(String(els.cardTitle.value || '').trim(), rewards) || validateCardGuidance(usageMethod, usageInstructions, benefitDescription) || validateCardExpiry(expiryMode, expiresOn);
     if (validationMessage) return showMessage(els.cardFormMessage, validationMessage);
@@ -2620,7 +2653,7 @@
   }
 
   async function archiveCard() {
-    if (requireRefreshBeforeWrite(els.cardFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return;
     const cardId = String(els.cardId.value || '').trim();
     if (!cardId || els.archiveCardButton.disabled) return;
     if (!window.confirm('封存後不再接受新的集點；會員端會同步隱藏這張卡與相關票券，但所有資料與歷史紀錄都會保留。確定要封存嗎？')) return;
@@ -2635,7 +2668,7 @@
   }
 
   async function deleteCard() {
-    if (requireRefreshBeforeWrite(els.cardFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return;
     const cardId = String(els.cardId.value || '').trim();
     const cardTitle = String(els.cardTitle.value || '這張集點卡').trim();
     if (!cardId || els.deleteCardButton.disabled || deletingParkedPointSettings()) return;
@@ -2656,7 +2689,8 @@
 
   function renderTicketList() {
     els.ticketResultCount.textContent = String(state.tickets.length); els.ticketEmptyState.classList.toggle('hidden', state.tickets.length !== 0);
-    els.ticketListItems.replaceChildren(...state.tickets.map((ticket) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'card-list-item'; button.dataset.ticketTemplateId = String(ticket.ticketTemplateId); button.setAttribute('aria-selected', String(ticket.ticketTemplateId) === state.selectedTicketId ? 'true' : 'false'); const title = document.createElement('strong'); title.textContent = String(ticket.title || '未命名票券'); const meta = document.createElement('small'); meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : '優惠券'} · ${statusLabel(ticket.status)}`; button.append(title, meta); return button; }));
+    const editable=canManagePoints();
+    els.ticketListItems.replaceChildren(...state.tickets.map((ticket) => { const button = document.createElement(editable?'button':'div'); button.className = 'card-list-item'; if(editable){button.type='button';button.dataset.ticketTemplateId = String(ticket.ticketTemplateId); button.setAttribute('aria-selected', String(ticket.ticketTemplateId) === state.selectedTicketId ? 'true' : 'false');} const title = document.createElement('strong'); title.textContent = String(ticket.title || '未命名票券'); const meta = document.createElement('small'); meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : '優惠券'} · ${statusLabel(ticket.status)}`; button.append(title, meta); return button; }));
   }
   function bookingServiceTitle(serviceId) {
     const service = state.bookingServices.find((item) => String(item?.serviceId || '') === String(serviceId || ''));
@@ -2860,7 +2894,7 @@
     return total === 10000 ? '' : '同一張抽獎券的獎項機率合計必須正好是 100%。';
   }
   async function saveTicket(event) {
-    event.preventDefault(); if (state.ticketSaving || requireRefreshBeforeWrite(els.ticketFormMessage)) return; hideMessage(els.ticketFormMessage);
+    event.preventDefault(); if (!canManagePoints() || state.ticketSaving || requireRefreshBeforeWrite(els.ticketFormMessage)) return; hideMessage(els.ticketFormMessage);
     const ticket = { ticketTemplateId: els.ticketTemplateId.value, title: String(els.ticketTitle.value || '').trim(), ticketType: els.ticketType.value, description: String(els.ticketDescription.value || '').trim(), usageMethod: String(els.ticketUsageMethod.value || '').trim(), usageInstructions: String(els.ticketUsageInstructions.value || '').trim(), status: els.ticketStatus.value, requiresLocation: document.getElementById('ticketRequiresLocation').checked, redemptionLocations: window.TicketLocationEditors.template.get(), prizes: els.ticketType.value === 'lottery' ? collectTicketPrizes() : [] };
     const validationMessage = validateTicket(ticket);
     if (validationMessage) return showMessage(els.ticketFormMessage, validationMessage);
@@ -2873,7 +2907,7 @@
     } catch (error) { handleActionError(error, els.ticketFormMessage); } finally { setTicketSaving(false); setSaving(els.saveTicketButton, false); }
   }
   async function deleteTicket() {
-    if (requireRefreshBeforeWrite(els.ticketFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.ticketFormMessage)) return;
     const ticketTemplateId = String(els.ticketTemplateId.value || '').trim();
     const title = String(els.ticketTitle.value || '這張票券').trim();
     if (!ticketTemplateId || els.deleteTicketButton.disabled || deletingParkedPointSettings()) return;
