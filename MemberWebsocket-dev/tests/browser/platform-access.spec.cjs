@@ -2136,7 +2136,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   await h.db.exec(read('20261213001500_root_native_booking_confirmation.sql'));
   await h.db.exec(read('20261124120000_frontdesk_configurable_rejection.sql').split('create or replace function platform_private.validate_frontdesk_rejection_settings')[0]);
   await h.db.exec(read('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql').split('-- The existing reason IDs')[0]);
-  await h.db.exec(read('20261213081500_root_native_booking_rejection.sql'));
+  await h.db.exec(read('20261213122500_root_native_booking_rejection.sql'));
   const flags={membership:true,booking:true,points:false,events:false,calendar:false,integrations:false,testing:false,usage:false};
   const owner='U'+'2'.repeat(32);
   const first=await h.approve(owner,'native-booking-confirm-first',flags);
@@ -2395,7 +2395,7 @@ test('native root issues repeatable direct event tickets to a selected member, n
   const member='U'+'4'.repeat(32),owner='U'+'2'.repeat(32);
   const shop=await h.approve(owner,'native-direct-ticket-first',features);
   const other=await h.approve(owner,'native-direct-ticket-second',features);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql','20261126093000_repeatable_event_ticket_gifts.sql','20261212204500_root_native_member_direct_event_ticket.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql','20261126093000_repeatable_event_ticket_gifts.sql','20261212204500_root_native_member_direct_event_ticket.sql','20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261211055200_friend_coupon_line_notice.sql','20261213111500_merchant_member360_direct_awards.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   // The reduced fixture omits the wider automatic-issuer migrations.
   // Load the actual ticket-type policy used by the direct issuance RPC.
@@ -2478,6 +2478,56 @@ test('native root issues repeatable direct event tickets to a selected member, n
    status:409,body:{error:{code:'PLATFORM_DIRECT_EVENT_TICKET_CLOSED'}},
   });
   expect((await rows(shop)).rows).toHaveLength(3);
+  await h.db.query('update '+s+'.event_tickets set ends_on=null where id=$1',[event]);
+  const permission='events.member360-direct-award',operator='U'+'6'.repeat(32),featuresGranted={membership:true,events:true};
+  const dbCall=async (name,args)=>(await h.db.query('select public.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') as result',args)).rows[0].result;
+  const issue=(actor=owner,tenant=shop.id,requestId=crypto.randomUUID(),awardId=event,notice=false)=>dbCall(
+    'platform_merchant_member_direct_event_ticket',[tenant,actor,new Date(Date.now()+1000).toISOString(),member,awardId,requestId,notice]);
+  const catalogFor=(actor,tenant=shop.id)=>dbCall('platform_merchant_member_event_ticket_catalog',[tenant,actor,new Date(Date.now()+1000).toISOString()]);
+  const ownerGrant=(version,grants,features=featuresGranted)=>dbCall('platform_root_save_merchant_owner_permissions',
+    [h.root,shop.id,owner,version,features,grants]);
+  await expect(catalogFor(owner)).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  await expect(ownerGrant(0,[permission],{events:true})).rejects.toThrow('PLATFORM_INVALID_ENTITLEMENTS');
+  await ownerGrant(0,['events.grant']);
+  await expect(issue()).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  await ownerGrant(1,[permission]);
+  expect((await catalogFor(owner)).tickets.map(x=>x.eventId)).toEqual([event]);
+  await expect(issue(owner,other.id)).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  const merchantRequest=crypto.randomUUID(),merchantGranted=await issue(owner,shop.id,merchantRequest);
+  expect(merchantGranted.sourceLabel).toBe('管理員發放');
+  expect(await issue(owner,shop.id,merchantRequest)).toEqual(merchantGranted);
+  await ownerGrant(2,[]);
+  await expect(issue(owner,shop.id,merchantRequest)).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  await h.db.query(`insert into platform_private.merchant_admin_grants(tenant_id,login_line_user_id) values($1,$2)`,[shop.id,operator]);
+  const operatorGrant=(version,actions)=>dbCall('platform_root_review_merchant_operator',
+    [h.root,shop.id,operator,version,'active',{...featuresGranted,_actionGrants:actions}]);
+  await operatorGrant(1,['events.grant']);
+  await expect(issue(operator)).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  await operatorGrant(2,[permission]);
+  expect((await catalogFor(operator)).tickets.map(x=>x.eventId)).toEqual([event]);
+  await expect(issue(operator,shop.id,crypto.randomUUID(),otherEvent)).rejects.toThrow('PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND');
+  const operatorRequest=crypto.randomUUID();
+  const operatorGranted=await issue(operator,shop.id,operatorRequest,event,true);
+  expect(operatorGranted.notification).toBe('queued');
+  expect(await issue(operator,shop.id,operatorRequest,event,true)).toEqual(operatorGranted);
+  await expect(issue(operator,shop.id,operatorRequest,event,false)).rejects.toThrow('PLATFORM_REQUEST_CONFLICT');
+  await operatorGrant(3,[]);
+  await expect(catalogFor(operator)).rejects.toThrow('OPERATOR_ACTION_FORBIDDEN');
+  expect((await h.db.query(`select actor_role,actor_line_user_id from ${s}.audit_logs where target_id in ($1,$2) order by actor_line_user_id`,
+    [merchantGranted.claimId,operatorGranted.claimId])).rows).toEqual([
+      {actor_role:'admin',actor_line_user_id:owner},{actor_role:'admin',actor_line_user_id:operator},
+    ]);
+  const noticeRows=(await h.db.query(`select request_id,line_user_id,message_text from ${s}.scheduled_grant_messages
+   where created_by='direct-event-award-automation'`)).rows;
+  expect(noticeRows).toEqual([{request_id:'DIRECT-EVENT-AWARD-'+operatorGranted.claimId,
+   line_user_id:member,message_text:'你已收到管理員發放的活動票券「合成活動票券」。請到活動票券查看。'}]);
+  expect((await h.db.query('select request_id from '+s+'.claim_due_grant_messages(10,true)')).rows).toEqual([]);
+  expect((await h.db.query('select request_id from '+s+'.claim_due_grant_messages(10,true,true)')).rows)
+   .toEqual([{request_id:noticeRows[0].request_id}]);
+  expect((await h.db.query('select request_id from '+s+'.claim_due_grant_messages(10,true,true)')).rows).toEqual([]);
+  expect((await rows(shop)).rows).toHaveLength(5);
+  expect((await rows(other)).rows).toEqual([]);
+
  }finally{await h.db.close();}
 });
 

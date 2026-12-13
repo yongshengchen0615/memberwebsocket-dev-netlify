@@ -35,7 +35,12 @@ const operatorReadActions=new Set([
  'admin.test-control.automation-health','admin.test-control.e2e-profile','admin.test-control.replay-manifest',
  'admin.e2e-artifact.signed-url',
 ]);
+export const directEventAwardPermission='events.member360-direct-award';
+export const directEventAwardActions=new Set(['admin.member-event-tickets.catalog','admin.member-event-tickets.issue']);
+export const canDirectlyAwardMemberEventTicket=details=>Array.isArray(details)
+ &&details.includes(directEventAwardPermission)&&memberRecordsAllowed(details);
 const operatorActionGroups={
+ [directEventAwardPermission]:[...directEventAwardActions],
  'membership.manage':[
   'admin.member.update','admin.member.remove','admin.member.force-logout','admin.member-tiers.save',
   'admin.terms.activate','admin.terms.draft.save','admin.grant-message-presets.save',
@@ -120,7 +125,8 @@ export function validOperatorActionGrants(details,features){
  if(details===null)return true;
  return Array.isArray(details)&&details.length<=operatorPermissionIds.size
   &&new Set(details).size===details.length
-  &&details.every(permission=>operatorPermissionIds.has(permission)&&features?.[permission.split('.')[0]]===true);
+  &&details.every(permission=>operatorPermissionIds.has(permission)&&features?.[permission.split('.')[0]]===true
+    &&(permission!==directEventAwardPermission||features?.membership===true));
 }
 
 // Owner restrictions are optional, but a configured row always has a
@@ -188,6 +194,13 @@ export const memberRecordsAllowed = details => details == null
   || (Array.isArray(details) && (!details.includes('membership.records-scoped') || details.includes('membership.records')));
 
 export function assertOperatorAction(details,endpoint,action,body){
+ // Direct awards bypass the tier of that individual ticket. Coarse legacy
+ // access and other kinds of ticket issuance must never imply this action.
+ if(directEventAwardActions.has(action)){
+  if(endpoint!=='api'||!canDirectlyAwardMemberEventTicket(details))
+   throw Object.assign(Error('你沒有會員 360 直接發放活動票券的權限。'),{status:403,code:'OPERATOR_ACTION_FORBIDDEN'});
+  return;
+ }
  const offerFeature=operatorOfferFeature(action);
  if(offerFeature&&endpoint==='api'){
   selectOperatorOfferFields(offerFeature,body?.rules,details);

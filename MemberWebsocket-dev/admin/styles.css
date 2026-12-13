@@ -1561,3 +1561,19 @@ html[data-theme] .tier-combined-card {
   .client-display-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   #clientPageTitleSave { inline-size: 100%; }
 }
+
+#directEventAwardForm .direct-award-notify {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 44px;
+}
+#directEventAwardForm .direct-award-notify input[type="checkbox"] {
+  flex: 0 0 1.15rem;
+  width: 1.15rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  margin: 0;
+}
+#directEventAwardForm .direct-award-notify span { min-width: 0; overflow-wrap: anywhere; }

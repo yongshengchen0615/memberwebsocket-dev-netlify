@@ -1,12 +1,13 @@
 import { tenantExpired } from './tenant-access.mjs';
 import {operatorOfferFeature,operatorOfferPermissionIds} from './operator-offer-rules.mjs';
-import { memberRecordsAllowed, membershipOperatorCapabilities } from './merchant-operator-policy.mjs';
+import { memberRecordsAllowed, membershipOperatorCapabilities, directEventAwardActions, canDirectlyAwardMemberEventTicket } from './merchant-operator-policy.mjs';
 // One server-side action map for every existing management/member endpoint.
 // Unknown scoped actions fail closed. Bootstrap/session are workspace operations.
 export const businessFeatures=['membership','points','events','calendar','integrations','booking','testing','usage'];
 const benefitFeature=kind=>({points:'points',event:'events',calendar:'calendar'})[String(kind||'').trim().toLowerCase()];
 const disabled=()=>Object.assign(Error('總管理員尚未核准這項功能，請聯絡總管理員。'),{code:'FEATURE_DISABLED',status:403});
 function primaryFeatures(action,body={}) {
+ if(directEventAwardActions.has(action))return ['membership','events'];
  if(action==='admin.sync.status')return [];
  const sync=/^user\.(member|points|event|calendar|booking)\.sync\.status$/.exec(action);
  if(sync)return [({member:'membership',points:'points',event:'events',calendar:'calendar',booking:'booking'})[sync[1]]];
@@ -114,7 +115,8 @@ export function businessBootstrap(data,context){
  }
  const technicians=f.booking===true&&f.technician!==false;
  const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
- out.operatorCapabilities={memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
+ out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
+   memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
