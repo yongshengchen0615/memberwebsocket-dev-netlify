@@ -9,6 +9,7 @@
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('line-copy-link', '20261212-1');
       browserAsset.searchParams.set('root-booking-confirm', '20261213-1');
+      browserAsset.searchParams.set('root-booking-reject', '20261213-1');
       script.src = browserAsset.href;
     }
     script.async = false;

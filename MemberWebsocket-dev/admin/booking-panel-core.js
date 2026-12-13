@@ -682,6 +682,7 @@
   function clearRootBookingQueue() {
     state.rootConfirmationRevision++;
     state.booking.bookings = [];
+    state.booking.rootRejectionReasons = [];
     state.bookingRenderSignatures.clear();
     els.bookingAdminQueue.replaceChildren();
     clearMessage(els.bookingAdminQueueMessage);
@@ -984,7 +985,7 @@
         window.NativeAdminWorkbench
           ? Promise.all([bookingRiskRequest('get',{}),
             rootQueue ? window.NativeAdminWorkbench.request('admin.booking.pending-confirmations',{}) : {bookings:[]},
-          ]).then(([noShowRisk, result])=>({noShowRisk,bookings:result.bookings}))
+          ]).then(([noShowRisk, result])=>({noShowRisk,bookings:result.bookings,rootRejectionReasons:result.rejectionReasons}))
           : bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
         manageRequest('admin.booking.manage.bootstrap'),
         resourceRequest('admin.booking.resources.bootstrap'),
@@ -1007,6 +1008,7 @@
         noShowRisk: booking.noShowRisk,
         frontdeskConflictPolicy: booking.frontdeskConflictPolicy || {},
         rejectionSettings: booking.rejectionSettings || null,
+        rootRejectionReasons: Array.isArray(booking.rootRejectionReasons) ? booking.rootRejectionReasons : [],
         settings: { ...(booking.settings || {}), ...(catalog.settings || {}), ...(resources.settings || {}) },
         bookings,
         groups: groupData?.bookingGroups && typeof groupData.bookingGroups === 'object' ? groupData.bookingGroups : {},
@@ -1022,11 +1024,13 @@
       const settingsChanged = JSON.stringify(state.booking.settings || {}) !== JSON.stringify(nextBooking.settings || {});
       const bookingDataChanged = JSON.stringify({
         bookings: state.booking.bookings || [],
+        rootRejectionReasons: state.booking.rootRejectionReasons || [],
         groups: state.booking.groups || {},
         technicians: state.booking.technicians || [],
         primaryTechnicianId: state.booking.primaryTechnicianId || '',
       }) !== JSON.stringify({
         bookings: nextBooking.bookings,
+        rootRejectionReasons: nextBooking.rootRejectionReasons,
         groups: nextBooking.groups,
         technicians: nextBooking.technicians,
         primaryTechnicianId: nextBooking.primaryTechnicianId,
@@ -2818,7 +2822,7 @@
       const storedGroup = state.booking.groups?.[bookingId];
       const hasStoredParticipants = Boolean(storedGroup && Array.isArray(storedGroup.participants) && storedGroup.participants.length);
       const group = groupForDisplay(storedGroup, booking);
-      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants });
+      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants, rootRejectionReasons:state.booking.rootRejectionReasons });
       nextSignatures.set(bookingId, renderSignature);
       const existingCard = existingCards.get(bookingId);
       if (existingCard && state.bookingRenderSignatures.get(bookingId) === renderSignature) {
@@ -2990,7 +2994,7 @@
     else appendNote(card, (booking.technicianName || '現場安排') + '｜' + (serviceLine(booking) || '未列項目'), false);
     if (booking.memberNote) appendNote(card, '會員備註：' + booking.memberNote, false);
     if (booking.cancellationRequestedAt && !booking.cancellationReviewedAt) {
-      appendNote(card, '有待審核的取消申請，暫不能確認。', true);
+      appendNote(card, '有待審核的取消申請，暫不能確認或拒絕。', true);
       return;
     }
     const note = document.createElement('label');
@@ -3001,15 +3005,53 @@
     textarea.rows = 2;
     textarea.value = booking.adminNote || '';
     note.append(textarea);
-    const button = actionButton('確認預約','button button-dark',() => confirmRootPendingBooking(booking, textarea.value, button));
+    const button = actionButton('確認預約','button button-dark',() => writeRootPendingDecision(booking, textarea.value, button));
     const actions = document.createElement('div');
     actions.className = 'booking-admin-actions';
     actions.append(button);
+    const reasons = Array.isArray(state.booking.rootRejectionReasons) ? state.booking.rootRejectionReasons : [];
+    if (reasons.length) {
+      const reject = actionButton('拒絕預約','button button-danger',() => {
+        if (state.busy || !rootBookingQueueVisible()) return;
+        const controls = document.createElement('div');
+        controls.className = 'booking-admin-settings-block';
+        const field = document.createElement('label');
+        field.className = 'booking-admin-note-field';
+        field.textContent = '拒絕原因';
+        const select = document.createElement('select');
+        select.append(new Option('請選擇拒絕原因',''));
+        for (const reason of reasons) select.append(new Option(reason.label,reason.id));
+        field.append(select);
+        const submit = actionButton('送出拒絕','button button-danger',() => {
+          const reason = reasons.find(row => row.id === select.value);
+          if (!reason || state.busy || !rootBookingQueueVisible()) return;
+          const name = booking.memberDisplayName || bookingContactName(booking) || '此預約人';
+          const time = String(booking.startTime || '—').slice(0,5)+'–'+String(booking.endTime || '—').slice(0,5);
+          if (!window.confirm('確定拒絕 '+name+' 的預約？\n'+booking.bookingDate+' '+time+'\n原因：'+reason.label)) return;
+          void writeRootPendingDecision(booking, textarea.value, submit, reason.id);
+        });
+        submit.disabled = true;
+        select.addEventListener('change',() => { submit.disabled = !select.value; });
+        const cancel = actionButton('取消拒絕','button button-outline',() => {
+          if (state.busy) return;
+          controls.remove();
+          reject.hidden = false;
+          reject.focus();
+        });
+        reject.hidden = true;
+        controls.append(field,submit,cancel);
+        card.append(controls);
+        select.focus();
+      });
+      actions.append(reject);
+    }
     card.append(note, actions);
   }
 
-  async function confirmRootPendingBooking(booking, adminNote, button) {
+  async function writeRootPendingDecision(booking, adminNote, button, rejectionReason) {
     if (state.busy || !rootBookingQueueVisible()) return;
+    const status = rejectionReason ? 'rejected' : 'confirmed';
+    const decision = rejectionReason ? '拒絕' : '確認';
     const scope = window.BusinessContext?.generation;
     const isCurrent = () => scope===window.BusinessContext?.generation && rootBookingQueueVisible() &&
       Boolean(window.NativeAdminWorkbench?.getSession());
@@ -3019,23 +3061,24 @@
     const finishPending = window.AdminBookingUX?.begin?.();
     try {
       const result = await window.NativeAdminWorkbench.request('admin.booking.status.update',{
-        bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status:'confirmed',adminNote,
+        bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,status,adminNote,
+        ...(rejectionReason ? {rejectionReason} : {}),
       });
       if (!isCurrent()) return;
-      if (result?.booking?.bookingId!==booking.bookingId || result.booking.status!=='confirmed') {
-        throw clientError('API_RESPONSE_UNCERTAIN','無法確認預約結果，請先更新預約清單。');
+      if (result?.booking?.bookingId!==booking.bookingId || result.booking.status!==status) {
+        throw clientError('API_RESPONSE_UNCERTAIN','無法核對預約處理結果，請先更新預約清單。');
       }
-      // Ignore any queue snapshot started before this confirmation committed.
+      // Ignore any queue snapshot started before this decision committed.
       state.rootConfirmationRevision++;
       state.booking.bookings = state.booking.bookings.filter(row => row.bookingId!==booking.bookingId);
       renderBookings();
-      showMessage(els.bookingAdminQueueMessage,'已確認預約。','success');
+      showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
       await refreshAll(false);
     } catch (error) {
       if (!isCurrent()) return;
-      const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND'].includes(error?.code);
+      const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND','BOOKING_REJECTION_REASON_REQUIRED'].includes(error?.code);
       if (needsRefresh) await refreshAll(false);
-      if (isCurrent()) showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法確認預約。','error');
+      if (isCurrent()) showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法'+decision+'預約。','error');
     } finally {
       state.busy = false;
       if (isCurrent() && button.isConnected) button.disabled = false;
