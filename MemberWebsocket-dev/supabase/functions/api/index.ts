@@ -155,6 +155,11 @@ function mapDatabaseError(error: unknown): ApiError {
   if (bookingError) return bookingError as ApiError;
   const message = String((error as { message?: string })?.message || "");
   const rules: Array<[string, number, string, string]> = [
+    ["OPERATOR_ACTION_FORBIDDEN",403,"OPERATOR_ACTION_FORBIDDEN","你沒有會員 360 直接發放活動票券的權限。"],
+    ["BUSINESS_FORBIDDEN",403,"BUSINESS_FORBIDDEN","無法對此商家發放活動票券。"],
+    ["PLATFORM_REQUEST_CONFLICT",409,"PLATFORM_REQUEST_CONFLICT","同一次發放的資料已變更，請先確認票券紀錄。"],
+    ["PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND",404,"PLATFORM_DIRECT_EVENT_TICKET_NOT_FOUND","找不到這間商家的活動票券。"],
+    ["PLATFORM_DIRECT_EVENT_TICKET_CLOSED",409,"PLATFORM_DIRECT_EVENT_TICKET_CLOSED","這張活動票券目前未開放發放。"],
     ["PLATFORM_QUOTA_EXCEEDED",409,"PLATFORM_QUOTA_EXCEEDED","已達總管理員設定的數量上限，請調整已啟用項目或聯絡總管理員。"],
     ["EVENT_TICKET_TYPE_DISABLED",403,"EVENT_TICKET_TYPE_DISABLED","總管理員目前未開放此活動票券類型。"],
     ["PLATFORM_LOTTERY_DISABLED",403,"PLATFORM_LOTTERY_DISABLED","此商家未開放抽獎券，優惠券仍可使用。"],
@@ -2733,6 +2738,21 @@ async function handleAction(supabase: SupabaseClient, identity: { lineUserId: st
 
   if (!action.startsWith("admin.")) throw new ApiError(404,"ACTION_NOT_FOUND","不支援的 API action。");
   const admin = await authorizeAdmin(supabase,identity);
+  if(action==='admin.member-event-tickets.catalog'||action==='admin.member-event-tickets.issue'){
+    const issue=action==='admin.member-event-tickets.issue';
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const {lineUserId,eventId,requestId,notifyLine}=body;
+    if(issue&&(typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
+      typeof eventId!=='string'||!uuid.test(eventId)||typeof requestId!=='string'||!uuid.test(requestId)||
+      (notifyLine!==undefined&&typeof notifyLine!=='boolean')))
+      throw new ApiError(400,'INVALID_INPUT','請確認會員與欲發放的活動票券。');
+    const result=await supabase.rpc(issue?'platform_merchant_member_direct_event_ticket':'platform_merchant_member_event_ticket_catalog',{
+      p_actor:identity.lineUserId,
+      ...(issue?{p_line_user_id:lineUserId,p_event_id:eventId,p_request_id:requestId,p_notify_line:notifyLine===true}:{}),
+    });
+    if(result.error)throw mapDatabaseError(result.error);
+    return result.data;
+  }
   if (action === "admin.bootstrap") {
     // Share only within this authorized request; never cache member data globally.
     const settings = tierSettings(supabase);

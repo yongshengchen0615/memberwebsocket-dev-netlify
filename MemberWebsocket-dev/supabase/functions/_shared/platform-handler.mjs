@@ -459,15 +459,16 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             return json({ok:true,data:result.data});
           }
           if(readMemberDirectEventTicket||writeMemberDirectEventTicket){
-            const fields=new Set(['action','business','surface','workbenchSession',...(writeMemberDirectEventTicket?['lineUserId','eventId','requestId']:[])]);
-            const {lineUserId,eventId,requestId}=body;
+            const fields=new Set(['action','business','surface','workbenchSession',...(writeMemberDirectEventTicket?['lineUserId','eventId','requestId','notifyLine']:[])]);
+            const {lineUserId,eventId,requestId,notifyLine}=body;
             if(Object.keys(body).some(key=>!fields.has(key))||(writeMemberDirectEventTicket&&(typeof lineUserId!=='string'||!/^U[0-9a-f]{32}$/.test(lineUserId)||
-               typeof eventId!=='string'||!uuid.test(eventId)||typeof requestId!=='string'||!uuid.test(requestId))))
+               typeof eventId!=='string'||!uuid.test(eventId)||typeof requestId!=='string'||!uuid.test(requestId)||
+               (notifyLine!==undefined&&typeof notifyLine!=='boolean'))))
               throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認會員與欲發放的活動票券。');
             if(!['membership','events'].every(feature=>tenant.features?.[feature]===true))
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡或活動票券。');
             const result=await db.rpc(writeMemberDirectEventTicket?'platform_root_native_member_direct_event_ticket':'platform_root_native_member_event_ticket_catalog',{
-              p_slug:tenant.business,p_session_hash:digest,...(writeMemberDirectEventTicket?{p_line_user_id:lineUserId,p_event_id:eventId,p_request_id:requestId}:{}),
+              p_slug:tenant.business,p_session_hash:digest,...(writeMemberDirectEventTicket?{p_line_user_id:lineUserId,p_event_id:eventId,p_request_id:requestId,...(notifyLine===true?{p_notify_line:true}:{})}:{}),
             });
             if(result.error)throw databaseError(result.error);
             return json({ok:true,data:result.data});

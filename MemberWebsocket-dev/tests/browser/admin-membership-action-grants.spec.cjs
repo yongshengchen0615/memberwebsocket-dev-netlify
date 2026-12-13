@@ -86,3 +86,47 @@ test('Downline and preset permissions stay separate, and a refreshed grant close
  expect(data.calls.filter(x=>x.action==='admin.grant-message-presets.save')).toHaveLength(1);
  expect(data.calls.filter(x=>x.action==='admin.member.force-logout')).toHaveLength(1);
 });
+
+test('ordinary merchant administrator needs direct award permission and can opt into LINE once',async({page},info)=>{
+ const data=fixture(),member=data.members[0],eventId='70000000-0000-4000-8000-000000000011';
+ Object.assign(member,{lineUserId:'U'+'4'.repeat(32),isTestAccount:false});
+ data.features={membership:true,events:true};
+ data.operatorCapabilities={memberRecords:true,directEventAward:false};
+ data.directAwardFixture={tickets:[{eventId,title:'合成發放票券',type:'coupon',endsOn:null}]};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.setViewportSize({width:320,height:740});
+ await page.goto(host.base+'/admin/?directAwardScope=1&run='+encodeURIComponent(info.testId));
+ await page.evaluate(()=>document.documentElement.style.fontSize='125%');
+ await page.locator('#memberDirectoryTab').click();
+ await page.locator('#memberTableBody tr').filter({hasText:'TEST1'}).getByRole('button',{name:'會員 360',exact:true}).click();
+ const modal=page.locator('#memberRecordsModal'), award=modal.getByRole('button',{name:'發放活動票券',exact:true});
+ const snapshot=enabled=>({features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},
+  operatorCapabilities:{...data.operatorCapabilities,directEventAward:enabled}});
+ await expect(modal).toBeVisible();
+ await expect(award).toHaveCount(0);
+ expect(data.calls.filter(c=>c.action.startsWith('admin.member-event-tickets.'))).toHaveLength(0);
+ await page.evaluate(v=>window.BusinessWorkspace.apply(v),snapshot(true));
+ await expect(award).toBeVisible();
+ const form=modal.locator('#directEventAwardForm');
+ const opt=form.getByRole('checkbox',{name:'發送 LINE 通知給這位會員'});
+ for(const notify of [false,true]){
+  await award.click();
+  await expect(opt).not.toBeChecked();
+  await form.getByLabel('活動票券').selectOption(eventId);
+  if(notify)await opt.check();
+  await form.getByRole('button',{name:'確認發放'}).click();
+  await expect(form).toBeHidden();
+  await expect(modal.locator('#memberRecordsModalMessage')).toContainText(notify?'LINE 通知已排入':'已發放');
+ }
+ const writes=data.calls.filter(c=>c.action==='admin.member-event-tickets.issue').map(c=>c.payload);
+ expect(writes).toHaveLength(2);
+ expect(writes[0]).not.toHaveProperty('notifyLine');
+ expect(writes[1]).toMatchObject({lineUserId:member.lineUserId,eventId,notifyLine:true});
+ expect(writes[0].requestId).not.toBe(writes[1].requestId);
+ await award.click();
+ await expect(form).toBeVisible();
+ await page.evaluate(v=>window.BusinessWorkspace.apply(v),snapshot(false));
+ await expect(award).toHaveCount(0);
+ await expect(form).toBeHidden();
+});

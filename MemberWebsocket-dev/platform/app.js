@@ -2354,6 +2354,7 @@
       'events.party':'活動票券：一般預約人數條件',
       'events.validity':'活動票券：票券使用期限',
       'events.grant':'手動發放票券',
+      'events.member360-direct-award':'會員 360：直接發放活動票券',
       'calendar.manage':'會員活動：完整新增、修改與移除活動',
       'calendar.tiers':'會員活動：會員階級顯示規則',
       'calendar.services':'會員活動：使用條件',
@@ -2516,7 +2517,7 @@
       const resetDetails=document.createElement('button');resetDetails.type='button';resetDetails.className='secondary';
       resetDetails.textContent='取消細項設定';
       const detailHelp=document.createElement('p');detailHelp.className='hint';
-      detailHelp.textContent='可直接勾選操作，不必先選上方功能。勾選後會切換為自訂，只授予已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。';
+      detailHelp.textContent='可直接勾選操作，不必先選上方功能。勾選後會切換為自訂，只授予已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。直接發券須能開啟會員 360。';
       const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
       const detailInputs=new Map(),detailGroups=new Map();
       const emptyDetails=document.createElement('p');emptyDetails.className='hint';
@@ -2544,6 +2545,7 @@
       for(const [key,label] of Object.entries(actionLabels)){
         const feature=key.split('.')[0];
         if(!featureInputs.has(feature)
+           ||(key==='events.member360-direct-award'&&!featureInputs.has('membership'))
            ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
         const row=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.value=key;
@@ -2587,6 +2589,10 @@
         if(field?.input!==event.target)return;
         const {input,feature}=field,moduleInput=featureInputs.get(feature);
         detailMode=true;
+        if(input.checked&&event.target.value==='events.member360-direct-award'&&!featureInputs.get('membership').checked){
+          featureInputs.get('membership').checked=true;
+          inferredFeatures.add('membership');
+        }
         if(input.checked&&!moduleInput.checked){
           moduleInput.checked=true;
           inferredFeatures.add(feature);
@@ -2595,13 +2601,22 @@
           moduleInput.checked=false;
           inferredFeatures.delete(feature);
         }
+        if(event.target.value==='events.member360-direct-award'&&!input.checked&&inferredFeatures.has('membership')
+          &&![...detailInputs.values()].some(other=>other.feature==='membership'&&other.input.checked)){
+          featureInputs.get('membership').checked=false;
+          inferredFeatures.delete('membership');
+        }
         syncDetailChoices();
       });
       features.addEventListener('change',event=>{
         const feature=event.target.value;
         if(featureInputs.get(feature)!==event.target)return;
         inferredFeatures.delete(feature);
-        if(!event.target.checked)clearFeatureDetails(feature);
+        if(!event.target.checked){
+          clearFeatureDetails(feature);
+          if(feature==='membership'&&detailInputs.has('events.member360-direct-award'))
+            detailInputs.get('events.member360-direct-award').input.checked=false;
+        }
         syncDetailChoices();
       });
       syncDetailChoices();
