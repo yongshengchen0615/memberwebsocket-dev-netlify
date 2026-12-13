@@ -136,7 +136,7 @@ test('friend coupon only sends the granted notice through membership and checks 
   const eligible = fixture(defaults);
   assert.equal((await (await eligible.dispatch()).json()).sent, 1);
   assert.deepEqual(eligible.modules, ['membership','membership']);
-  assert.deepEqual(eligible.claims,[{p_limit:20,p_include_friend_coupon:true}]);
+  assert.deepEqual(eligible.claims,[{p_limit:20,p_include_friend_coupon:true,p_include_direct_event_award:true}]);
   assert.equal(eligible.calls[0].body.to, friend.line_user_id);
   assert.equal(eligible.calls[0].retryKey, row.id);
   assert.deepEqual(eligible.calls[0].body.messages,[{type:'text',text:friend.message_text}]);
@@ -164,5 +164,38 @@ test('friend coupon only sends the granted notice through membership and checks 
     assert.equal((await (await item.dispatch()).json()).sent,0);
     assert.equal(item.calls.length,0);
     assert.equal(item.updates.at(-1).status,'cancelled');
+  }
+});
+
+test('direct event award sends only the queued individual claim on the merchant member route', async()=>{
+  const claimId='EC-'+'a'.repeat(32),key='DIRECT-EVENT-AWARD-'+claimId;
+  const notice={...row,request_id:key,schedule_id:key,line_user_id:'U'+'4'.repeat(32),
+    created_by:'direct-event-award-automation',message_text:'你已收到管理員發放的活動票券。'};
+  const member={line_user_id:notice.line_user_id,status:'active',membership_status:'active'};
+  const claim={claim_id:claimId,member_id:notice.member_id,administrator_issued:true,status:'claimed'};
+  const active={features:{membership:true,events:true}};
+  const defaults={rows:[notice],context:active,member,claim};
+  const accepted=fixture(defaults);
+  assert.equal((await (await accepted.dispatch()).json()).sent,1);
+  assert.deepEqual(accepted.modules,['membership','membership']);
+  assert.deepEqual(accepted.calls[0].body,{to:notice.line_user_id,messages:[{type:'text',text:notice.message_text}]});
+  const retried=fixture({...defaults,status:409,acceptedId:'accepted-once'});
+  assert.equal((await (await retried.dispatch()).json()).sent,1);
+  assert.equal(retried.calls[0].retryKey,accepted.calls[0].retryKey);
+  for(const override of [
+    {context:{features:{membership:true,events:false}}},
+    {context:{...active,module_line:{membership:{notifications:{member:{mode:'disabled'}}}}}},
+    {claim:{...claim,administrator_issued:false}},
+    {claim:{...claim,member_id:'different-member'}},
+    {claim:{...claim,status:'used'}},
+    {member:{...member,membership_status:'inactive'}},
+    {member:{...member,line_user_id:'U'+'5'.repeat(32)}},
+    {testMember:true},
+    {rows:[{...notice,schedule_id:'different-claim'}]},
+  ]){
+    const withheld=fixture({...defaults,...override});
+    assert.equal((await (await withheld.dispatch()).json()).sent,0);
+    assert.equal(withheld.calls.length,0);
+    assert.equal(withheld.updates.at(-1).status,'cancelled');
   }
 });

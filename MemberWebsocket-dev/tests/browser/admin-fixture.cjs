@@ -71,6 +71,10 @@ function transport(s, action, p={}, slug='api',record=true) {
   if(action==='admin.member.remove'){const m=s.members.find(m=>m.lineUserId===p.lineUserId);if(m.memberCode!==p.confirmMemberCode)throw Object.assign(new Error('confirmation mismatch'),{code:'CONFIRMATION_MISMATCH'});s.members=s.members.filter(m=>m.lineUserId!==p.lineUserId);return {state:'complete',jobId:'qa-removal'};}
   if(action==='admin.member.force-logout'){s.members.find(m=>m.lineUserId===p.lineUserId).isOnline=false;return {revoked:true};}
   if(action==='admin.member-tiers.save'){s.tierSettings=p.tierSettings;return bootstrap();}
+  if(action==='admin.member-event-tickets.catalog'&&s.directAwardFixture)return {tickets:s.directAwardFixture.tickets};
+  if(action==='admin.member-event-tickets.issue'&&s.directAwardFixture){
+    return {claimId:'FIXTURE-'+p.requestId,sourceLabel:'管理員發放',...(p.notifyLine?{notification:'queued'}:{})};
+  }
   if(action==='admin.member-records.list')return {member:s.members.find(m=>m.lineUserId===p.lineUserId),records:[],pointCards:[],eventTickets:[],bookings:[],calendar:[],testAutomation:[],presence:[],summary:{}};
   if(action==='admin.member-grants.add'){s.grants.push(p);return {member:s.members.find(m=>m.memberId===p.memberId),grants:p.points||[],serviceMinutesAdded:p.serviceMinutes||0};}
   if(action==='admin.grant-message-presets.save'){const messagePreset=save('messagePresets','presetId',p.messagePreset);return {messagePreset,messagePresets:s.messagePresets};}
@@ -372,7 +376,7 @@ async function startFixture() {
           }
           return originalFetch(input,init);
         };
-        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:{})};
+        const config={supabaseUrl:'https://fixture.supabase.co',supabasePublishableKey:'local-fixture',...(new URL(location.href).searchParams.has('legacyClosureScope')?{business:'fixture-legacy'}:new URL(location.href).searchParams.has('directAwardScope')?{business:'fixture-merchant'}:{})};
         const token='local-fixture';
         async function request(c,t,k,action,payload={}){const r=await fetch('/functions/v1/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...payload})});const v=await r.json();if(!v.ok)throw Object.assign(new Error(v.error.message),{code:v.error.code});return v.data;}
         window.MemberSystem={loadConfig:async()=>config,signIn:async()=>token,getSession:()=>({config,idToken:token}),request,subscribeRealtime:()=>()=>{},bindDialogKeyboard(){},initials:v=>String(v||'QA').slice(0,2),formatDateTime:v=>String(v||''),formatDate:v=>String(v||''),logout(){location.href='/logged-out';}};
