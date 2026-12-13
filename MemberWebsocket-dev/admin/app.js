@@ -76,6 +76,7 @@
       if (typeof stopAdminRealtime === 'function') stopAdminRealtime();
       stopAdminRealtime = null;
       stopMemberPresencePolling();
+      if (window.NativeAdminWorkbench) clearNativeMemberReads();
       document.querySelectorAll('.modal').forEach((modal) => modal.classList.add('hidden'));
       setView('loading');
       if (!event.persisted) {
@@ -608,6 +609,7 @@
       await completeLoginProgress('管理權限與資料已重新驗證');
       setView('admin');
       document.documentElement.dataset.memberAdminReady = 'true';
+      if (window.NativeAdminWorkbench) restoreNativeMemberWorkspace();
       window.dispatchEvent(new Event('member-admin-ready'));
       if (!isBackgroundE2ERunner()) {
         if (!window.NativeAdminWorkbench) {
@@ -1401,8 +1403,22 @@
     }
   }
 
+  function restoreNativeMemberWorkspace() {
+    if (!state.idToken || !window.BusinessWorkspace?.allows('membership') ||
+        !document.querySelector('#membersTab[aria-selected="true"]')) return;
+    if (document.querySelector('#memberDirectoryTab[aria-selected="true"]')) {
+      window.MemberWorkspaceTabs?.select('directory');
+    } else if (document.querySelector('#memberUsageTab[aria-selected="true"]')) {
+      window.MemberWorkspaceTabs?.select('usage');
+    }
+  }
+
   function clearNativeMemberReads() {
     if(!window.NativeAdminWorkbench)return;
+    window.clearTimeout(state.memberSearchTimer);
+    window.clearTimeout(state.memberUsage.searchTimer);
+    state.memberSearchTimer = null;
+    state.memberUsage.searchTimer = null;
     state.nativeMemberRosterLoaded=false;
     state.memberRequestVersion++;
     state.members=[];
@@ -1553,6 +1569,21 @@
     } catch { /* Optional tab-local recovery only. */ }
   }
 
+  function handleNativeAwardDenial(error) {
+    if (!window.NativeAdminWorkbench || error?.status !== 403 || error.code !== 'PLATFORM_FEATURE_DISABLED') return false;
+    // This operation requires both membership and events. Recheck which
+    // remains enabled before restoring any rows. Never replay the issuance.
+    clearNativeMemberReads();
+    void refreshData(false).then(() => {
+      if (document.documentElement.dataset.memberAdminReady !== 'true') return;
+      restoreNativeMemberWorkspace();
+      setSyncStatus('目前無法發放活動票券，已重新確認商家權限。', true);
+    }).catch(() => {
+      if (state.idToken) setSyncStatus('無法重新確認商家權限，請重新整理。', true);
+    });
+    return true;
+  }
+
   async function loadDirectEventAwardCatalog(notice = '') {
     const view = directAward;
     if (!directAwardIsCurrent(view) || view.loading || directAwardPending.has(view.scope)) return;
@@ -1573,7 +1604,7 @@
       els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''),...view.tickets.values());
       setStatus(view.tickets.size ? '選擇票券，確認後就會發給這位會員。' : '這間商家目前沒有可直接發放的活動票券。');
     } catch (error) {
-      if (!directAwardIsCurrent(view)) return;
+      if (!directAwardIsCurrent(view) || handleNativeAwardDenial(error)) return;
       view.loadError = true;
       setStatus(error?.message || '無法載入票券，請重試。');
     } finally {
@@ -1656,6 +1687,7 @@
         saveDirectEventAwardRetry(view.storageKey,null);
       }
       if (directAward?.scope !== view.scope || !directAwardIsCurrent(directAward)) return;
+      if (handleNativeAwardDenial(error)) return;
       if (ticketUnavailable) {
         void loadDirectEventAwardCatalog(error?.message || '這張票券目前無法發放。');
         return;

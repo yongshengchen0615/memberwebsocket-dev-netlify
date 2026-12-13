@@ -2134,21 +2134,24 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   const read=file=>fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8');
   await h.db.exec(read('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
   await h.db.exec(read('20261213001500_root_native_booking_confirmation.sql'));
+  await h.db.exec(read('20261124120000_frontdesk_configurable_rejection.sql').split('create or replace function platform_private.validate_frontdesk_rejection_settings')[0]);
+  await h.db.exec(read('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql').split('-- The existing reason IDs')[0]);
+  await h.db.exec(read('20261213122500_root_native_booking_rejection.sql'));
   const flags={membership:true,booking:true,points:false,events:false,calendar:false,integrations:false,testing:false,usage:false};
   const owner='U'+'2'.repeat(32);
   const first=await h.approve(owner,'native-booking-confirm-first',flags);
   const second=await h.approve(owner,'native-booking-confirm-second',flags);
   const schema=t=>'business_'+t.id.replaceAll('-','');
-  const seed=async (tenant,suffix)=>h.db.transaction(async tx=>{
+  const seed=async (tenant,suffix,memberChar='7')=>h.db.transaction(async tx=>{
    const s=schema(tenant), day=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
    await tx.exec('set constraints all deferred');
    const member=(await tx.query(`insert into ${s}.members(line_user_id,display_name,member_code)
-    values($1,'測試預約會員',$2) returning id`,['U'+'7'.repeat(32),'BOOK-DIRECT-'+suffix])).rows[0].id;
+    values($1,'測試預約會員',$2) returning id`,['U'+memberChar.repeat(32),'BOOK-DIRECT-'+suffix])).rows[0].id;
    await tx.exec('insert into '+s+".booking_service_types(name) values('測試分類') on conflict do nothing");
    const service=(await tx.query(`insert into ${s}.booking_services(title,duration_minutes,is_active,created_by,service_type)
     values('測試預約服務',60,true,'fixture','測試分類') returning id`)).rows[0].id;
    const technician=(await tx.query(`insert into ${s}.booking_technicians(name,created_by,is_active)
-    values('測試技師','fixture',true) returning id`)).rows[0].id;
+    values($1,'fixture',true) returning id`,[suffix==='first'?'測試技師':'測試技師-'+suffix])).rows[0].id;
    const storeHours=(await tx.query("select duration_minutes from "+s+".booking_services where id='00000000-0000-4000-8000-000000000010'")).rows[0];
    const booking=(await tx.query(`insert into ${s}.bookings(request_id,service_id,member_id,booking_date,start_time,end_time,total_duration_minutes,status,technician_id)
      values($1,$2,$3,$4,time '10:00',time '10:00'+$6::integer*interval '1 minute',$6,'pending',$5) returning id,to_jsonb(updated_at)#>>'{}' as version`,
@@ -2160,7 +2163,9 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   });
   const subject=await seed(first,'first'), other=await seed(second,'second'), business=first.slug,surface='admin';
   await h.db.exec('alter table '+schema(first)+'.bookings add column if not exists cancellation_requested_at timestamptz, '+
-    'add column if not exists cancellation_reviewed_at timestamptz');
+    'add column if not exists cancellation_reviewed_at timestamptz, '+
+   ['rejection_reason','rejection_reason_id','rejection_reason_label','rejection_member_description']
+     .map(name=>'add column if not exists '+name+' text').join(', '));
   const opened=await h.call({action:'platform.root.merchant-workbench.open',business,surface});
   expect(opened.status).toBe(200);
   const exchange=await h.call({action:'platform.root.merchant-workbench.exchange',business,surface,handoff:opened.body.data.handoff});
@@ -2176,13 +2181,13 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   const before=await queue();
   expect(before.status,JSON.stringify({before,sql:h.rpc.lastError?.message})).toBe(200);
   expect(before.body.data.bookings).toMatchObject([{
-   bookingId:subject.id,memberDisplayName:'測試預約會員',status:'pending',technicianName:'測試技師',
+   bookingId:subject.id,rejectionEligible:true,memberDisplayName:'測試預約會員',status:'pending',technicianName:'測試技師',
    items:[{serviceTitle:'測試預約服務',quantity:1}],
   }]);
   expect(before.body.data.bookings[0]).not.toHaveProperty('memberId');
   expect((await queue({business:second.slug})).status).toBe(401);
   expect((await call({adminNote:'原備註',actorLineUserId:owner})).status).toBe(400);
-  expect((await call({status:'rejected'})).status).toBe(403);
+  expect((await call({status:'rejected'})).body.error.code).toBe('BOOKING_REJECTION_REASON_REQUIRED');
   expect((await call({expectedUpdatedAt:'2000-01-01T00:00:00Z'})).body.error.code).toBe('BOOKING_CONFLICT');
   const setCancel=async value=>(await h.db.query('update '+schema(first)+
    ".bookings set cancellation_requested_at=$2,cancellation_requested_by=case when $2::timestamptz is null then null else $3 end,"+
@@ -2202,9 +2207,81 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   expect((await call({business:second.slug,bookingId:other.id,expectedUpdatedAt:other.version})).status).toBe(401);
   expect((await call()).status).toBe(409);
   expect((await queue()).body.data.bookings).toEqual([]);
+  const reason={id:'custom_11111111-1111-4111-8111-111111111111',enabled:true,
+    label:'暫時無法安排',memberDescription:'請另選可預約時間。',requiresConflictTime:false,hasVacationTechnicians:false};
+  await h.db.query("update platform_private.tenants set module_line=module_line || $2::jsonb where id=$1",
+    [first.id,JSON.stringify({booking:{frontdesk:{rejectionSettings:{reasons:[reason]}}}})]);
+  const legacyNotice=read('20261120223000_booking_rejection_reason_notices.sql');
+  // Install the original deferred augmentation plus its real custom-reason patch.
+  // The reduced booking fixture does not include the unrelated admin/frontdesk review migrations.
+  await h.db.exec(legacyNotice.slice(legacyNotice.indexOf('create or replace function platform_private.append_booking_rejection_notice()'),
+   legacyNotice.indexOf('-- Every newly provisioned')));
+  const noticePatch=read('20261124120000_frontdesk_configurable_rejection.sql');
+  await h.db.exec(noticePatch.slice(noticePatch.indexOf('do $patch_rejection_notification$'),
+   noticePatch.indexOf('-- The only new write route')));
+  await h.db.query('select platform_private.install_booking_rejection($1)',[schema(first)]);
+  const rejectedSubject=await seed(first,'rejection','8');
+  const reject=(extra={})=>call({status:'rejected',bookingId:rejectedSubject.id,
+    expectedUpdatedAt:rejectedSubject.version,adminNote:'拒絕測試',rejectionReason:reason.id,...extra});
+  const modification=await seed(first,'modification','9');
+  await h.db.query(`insert into ${schema(first)}.booking_audit_events
+    (actor_line_user_id,actor_role,action,target_type,target_id,result,metadata)
+    values($1,'member','BOOKING_UPDATED','booking',$2,'success','{}')`,
+    ['U'+'9'.repeat(32),modification.id]);
+  const scopedQueue=(await queue()).body.data;
+  expect(scopedQueue.rejectionReasons).toEqual([{id:reason.id,label:reason.label}]);
+  expect(scopedQueue.bookings).toEqual(expect.arrayContaining([
+    expect.objectContaining({bookingId:rejectedSubject.id,rejectionEligible:true}),
+    expect.objectContaining({bookingId:modification.id,rejectionEligible:false}),
+  ]));
+  expect((await reject({business:second.slug})).status).toBe(401);
+  expect((await reject({bookingId:other.id,expectedUpdatedAt:other.version})).status).toBe(404);
+  expect((await reject({expectedUpdatedAt:'2000-01-01T00:00:00Z'})).body.error.code).toBe('BOOKING_CONFLICT');
+  expect((await reject({rejectionReason:'unrecorded_phone_booking'})).body.error.code).toBe('BOOKING_REJECTION_REASON_REQUIRED');
+  expect((await reject({rejectionReason:'technician_leave'})).body.error.code).toBe('BOOKING_REJECTION_REASON_REQUIRED');
+  expect((await reject({rejectionReasonLabel:'未授權的標籤'})).status).toBe(400);
+  const cancelVersion=(await h.db.query(`update ${schema(first)}.bookings set cancellation_requested_at=clock_timestamp(),
+    cancellation_requested_by=$2,cancellation_source_status='pending' where id=$1 returning to_jsonb(updated_at)#>>'{}' as version`,
+    [rejectedSubject.id,'U'+'8'.repeat(32)])).rows[0].version;
+  expect((await reject({expectedUpdatedAt:cancelVersion})).body.error.code).toBe('BOOKING_CANCELLATION_PENDING');
+  const actionableVersion=(await h.db.query(`update ${schema(first)}.bookings set cancellation_requested_at=null,
+    cancellation_requested_by=null,cancellation_source_status=null,cancellation_reviewed_at=clock_timestamp(),
+    cancellation_reviewed_by=$2,cancellation_decision='rejected' where id=$1 returning to_jsonb(updated_at)#>>'{}' as version`,
+    [rejectedSubject.id,owner])).rows[0].version;
+  const rejected=await reject({expectedUpdatedAt:actionableVersion});
+  expect(rejected.status,JSON.stringify({body:rejected.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect((await h.db.query(`select status,rejected_by,rejection_reason_id,rejection_reason_label,rejection_member_description
+    from ${schema(first)}.bookings where id=$1`,[rejectedSubject.id])).rows).toEqual([{
+    status:'rejected',rejected_by:h.root,rejection_reason_id:reason.id,rejection_reason_label:reason.label,
+    rejection_member_description:reason.memberDescription,
+  }]);
+  expect((await reject({expectedUpdatedAt:actionableVersion})).status).toBe(409);
+  const rejectAcl=(await h.db.query("select has_function_privilege('service_role','platform_private.root_ordinary_booking_reasons(jsonb)','execute') as helper,"+
+    "has_function_privilege('authenticated','public.platform_root_native_booking_reject(text,text,uuid,timestamptz,text,text)','execute') as member")).rows[0];
+  expect(rejectAcl).toEqual({helper:false,member:false});
+  expect((await h.db.query(`select actor_line_user_id,metadata from ${schema(first)}.booking_audit_events
+    where target_id=$1 and action='BOOKING_REJECTED'`,[rejectedSubject.id])).rows)
+   .toEqual([{actor_line_user_id:h.root,metadata:{previousStatus:'pending',rejectionReason:reason.id}}]);
+  const rejectNotices=(await h.db.query(`select recipient,status,message_text from ${schema(first)}.notice_outbox
+    where booking_id=$1 and channel='member' AND event_key like '%:rejected:%'`,[rejectedSubject.id])).rows;
+  expect(rejectNotices).toHaveLength(1);
+  expect(rejectNotices[0]).toMatchObject({recipient:'U'+'8'.repeat(32),status:'pending',
+    message_text:expect.stringContaining(reason.memberDescription)});
+  expect((await queue()).body.data.bookings.map(b=>b.bookingId)).toEqual([modification.id]);
+  expect((await reject({expectedUpdatedAt:actionableVersion})).body.error.code).toBe('RATE_LIMITED');
+  // Reset only the isolated fixture budget for separate policy checks.
+  await h.db.exec('TRUNCATE public.api_rate_limits');
+  const modificationDecision=await reject({bookingId:modification.id,expectedUpdatedAt:modification.version});
+  expect(modificationDecision.body).toMatchObject({ok:false,error:{code:'BOOKING_MODIFICATION_REVIEW_REQUIRED'}});
+  expect(modificationDecision.status).toBe(409);
+  expect((await h.db.query(`select status,rejection_reason_id from ${schema(first)}.bookings where id=$1`,
+    [modification.id])).rows).toEqual([{status:'pending',rejection_reason_id:null}]);
+  expect((await h.db.query(`select 1 from ${schema(first)}.notice_outbox
+    where booking_id=$1 and event_key like '%:rejected:%'`,[modification.id])).rows).toEqual([]);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
   expect((await queue()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
   expect((await call()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
+  expect((await reject()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
   expect((await h.db.query('select actor_line_user_id,actor_role,metadata from '+schema(first)+
     ".booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'",[subject.id])).rows)
    .toEqual([{actor_line_user_id:h.root,actor_role:'admin',metadata:{previousStatus:'pending',source:'management-confirmation'}}]);
@@ -2215,8 +2292,10 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-test('native root opens only the pending confirmation queue and confirms without merchant LINE on mobile',async({page})=>{
+async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejectTest = false} = {}) {
+ const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
+ const modifiedId='70000000-0000-4000-8000-000000000022';
  const features={booking:true,membership:true,events:false,points:false,calendar:false};
  let confirmed=false;
  await page.setViewportSize({width:320,height:740});
@@ -2241,19 +2320,29 @@ test('native root opens only the pending confirmation queue and confirms without
   expect(b).not.toHaveProperty('idToken');
   if(b.action==='admin.bootstrap')return ok({authorization:'platform-root',business:{slug:shop,name:'測試商家'},
    role:'總管理員',features,memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
+  if(b.action==='platform.native-line.get')return ok({authorization:'platform-root',permissions:{memberLineSettings:true},
+   tenant:{slug:shop,name:'測試商家',features,version:1,status:'active',expired:false}});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[]});
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
+  if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
-  if(b.action==='admin.booking.pending-confirmations')return ok({bookings:confirmed?[]:[{
+  if(b.action==='admin.booking.pending-confirmations'){
+  const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
+    status:'pending',updatedAt,memberDisplayName:'合成改約人',partySize:1,rejectionEligible:false};
+   const extra=rejectTest?[changed]:[];
+   const rows=confirmed?extra:[{
    bookingId:id,bookingDate:'2099-01-15',startTime:'10:00:00',endTime:'11:00:00',status:'pending',updatedAt,
-   memberDisplayName:'合成預約人',contactSurname:'測試',contactSalutation:'mr',partySize:1,technicianName:'合成技師',
+   rejectionEligible:true,memberDisplayName:'合成預約人',contactSurname:'測試',contactSalutation:'mr',partySize:1,technicianName:'合成技師',
    items:[{serviceTitle:'合成服務項目',quantity:1}],
-  }]});
+   },...extra];
+   return onRead ? onRead({r,ok,rows}) : ok({bookings:rows,rejectionReasons:rejectTest?[reason]:[]});
+  }
   if(b.action==='admin.booking.status.update'){
+   if(onConfirm)return onConfirm({r,ok,id});
    expect(b).toEqual({action:b.action,business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
-    bookingId:id,expectedUpdatedAt:updatedAt,status:'confirmed',adminNote:'確認測試'});
+    bookingId:id,expectedUpdatedAt:updatedAt,status:rejectTest?'rejected':'confirmed',adminNote:'處理測試',...(rejectTest?{rejectionReason:reason.id}:{})});
    confirmed=true;
-   return ok({booking:{bookingId:id,status:'confirmed'}});
+   return ok({booking:{bookingId:id,status:rejectTest?'rejected':'confirmed'}});
   }
   return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'NOT_ALLOWED'}}});
  });
@@ -2266,20 +2355,40 @@ test('native root opens only the pending confirmation queue and confirms without
  await expect(page.locator('#bookingAdminQueuePanel')).toBeHidden();
  const queueReads=()=>calls.filter(x=>x.action==='admin.booking.pending-confirmations');
  expect(queueReads()).toHaveLength(0);
- await queueTab.click();
  const card=page.locator('[data-booking-id="'+id+'"]');
+ const refresh=page.locator('#bookingAdminRootPendingRefresh');
+ const count=page.locator('#bookingAdminQueueSubtabCount');
+ return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
+}
+
+for(const rejecting of [false,true])test('native root opens only the pending queue and '+(rejecting?'rejects':'confirms')+' without merchant LINE on mobile',async({page})=>{
+ const {queueTab,calls,card,queueReads,count,reason,modifiedId}=await openRootPending(page,{rejectTest:rejecting});
+ await queueTab.click();
  await card.locator('summary').click();
+ await expect(count).toHaveText(rejecting?'（2）':'（1）');
  expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
  await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeHidden();
  expect(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
- await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('確認測試');
- const confirm=card.getByRole('button',{name:'確認預約',exact:true});
+ await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('處理測試');
+ const openReject=card.getByRole('button',{name:'拒絕預約',exact:true});
+ if(rejecting){
+  const changedCard=page.locator('[data-booking-id="'+modifiedId+'"]');
+  await changedCard.locator('summary').click();
+  await expect(changedCard.getByRole('button',{name:'確認預約',exact:true})).toBeVisible();
+  await expect(changedCard.getByRole('button',{name:'拒絕預約',exact:true})).toHaveCount(0);
+  await openReject.click();
+  const selector=card.getByLabel('拒絕原因');
+  await expect(card.getByRole('button',{name:'送出拒絕',exact:true})).toBeDisabled();
+  await selector.selectOption(reason.id);
+ }else await expect(openReject).toHaveCount(0);
+ const confirm=card.getByRole('button',{name:rejecting?'送出拒絕':'確認預約',exact:true});
  const writes=()=>calls.filter(x=>x.action==='admin.booking.status.update');
  let dialog=page.waitForEvent('dialog').then(async modal=>{
   expect(modal.message()).toContain('合成預約人');
   expect(modal.message()).toContain('10:00–11:00');
+  if(rejecting)expect(modal.message()).toContain(reason.label);
   await modal.dismiss();
  });
  await confirm.click(); await dialog;
@@ -2287,9 +2396,183 @@ test('native root opens only the pending confirmation queue and confirms without
  dialog=page.waitForEvent('dialog').then(modal=>modal.accept());
  await confirm.click(); await dialog;
  await expect(card).toHaveCount(0);
- await expect(page.locator('#bookingAdminQueueMessage')).toContainText('已確認預約');
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText(rejecting?'已拒絕預約':'已確認預約');
  expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await expect(count).toHaveText(rejecting?'（1）':'');
+ await expect(page.locator('#bookingTab')).toHaveAttribute('data-badge-count',rejecting?'1':'0');
+});
+
+
+test('native root pending refresh reads only the queue, merges overlaps and preserves the open note',async({page})=>{
+ let release,reads=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ const {queueTab,card,calls,refresh,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  if(++reads===2)await held;
+  return ok({bookings:rows});
+ }});
+ await expect(page.locator('#bookingAdminSyncStatus')).toContainText('已同步');
+ const start=calls.length;
+ await queueTab.click();
+ await card.locator('summary').click();
+ const note=card.getByRole('textbox');
+ await note.fill('未儲存的備註');
+ await refresh.evaluate(button=>{
+  for(let i=0;i<10;i++)button.click();
+  window.dispatchEvent(new Event('member-admin-session-ready'));
+ });
+ await expect.poll(()=>queueReads().length).toBe(2);
+ release();
+ await expect(refresh).toBeEnabled();
+ await expect(note).toHaveValue('未儲存的備註');
+ expect(calls.slice(start).map(c=>c.action)).toEqual(Array(2).fill('admin.booking.pending-confirmations'));
+});
+
+test('native root pending queue stays independent of unavailable settings and clears customer data on denial',async({page})=>{
+ let denied=false;
+ const {queueTab,card,refresh,count}=await openRootPending(page,{failRisk:true,onRead:({r,ok,rows})=>denied?
+  r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'預約功能已停用'}}}):ok({bookings:rows})});
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ denied=true;
+ await refresh.click();
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueue')).not.toContainText('合成預約人');
+ await expect(count).toHaveText('');
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('停用');
+});
+
+test('native root pending discards a delayed reply after leaving and reopening the queue',async({page})=>{
+ let release,reads=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ const {queueTab,card,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  const old=++reads===1;
+  if(old)await held;
+  return ok({bookings:old?rows:[]});
+ }});
+ await queueTab.click();
+ await expect.poll(()=>queueReads().length).toBe(1);
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ await queueTab.click();
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await expect(page.locator('#bookingAdminQueueEmpty')).toBeVisible();
+ const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.pending-confirmations');
+ release();
+ await (await late).finished();
+ await expect(card).toHaveCount(0);
+});
+
+test('native root pending clears idle customer data exactly at workbench expiry with no refresh',async({page})=>{
+ await page.clock.install({time:new Date('2026-12-13T06:00:00Z')});
+ const {queueTab,card,queueReads,count}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ await expect(count).toHaveText('（1）');
+ await page.clock.fastForward(120001);
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ await expect(page.locator('#adminView')).toBeHidden();
+ expect(await page.evaluate(()=>window.NativeAdminWorkbench.getSession())).toBeNull();
+ expect(queueReads()).toHaveLength(1);
+});
+
+test('native root pending does not supply customer rows to the operational calendar',async({page})=>{
+ const {queueTab,card,calls}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ const start=calls.length;
+ const published=await page.evaluate(()=>{
+  const snapshots=[];
+  const receive=event=>snapshots.push(event.detail.bookings.length);
+  window.addEventListener('member-admin:booking-snapshot',receive);
+  try{window.dispatchEvent(new CustomEvent('member-admin:booking-snapshot-request'));}
+  finally{window.removeEventListener('member-admin:booking-snapshot',receive);}
+  return snapshots;
+ });
+ expect(published).toEqual([]);
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ expect(calls.slice(start).filter(c=>c.action.startsWith('admin.booking.'))).toEqual([]);
+});
+
+test('native root pending releases rows on switching to LINE and rejects a late refresh',async({page})=>{
+ let reads=0;
+ const {promise,resolve}=Promise.withResolvers();
+ const {queueTab,card,refresh,count,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  const version=++reads;
+  if(version===2)await promise;
+  return ok({bookings:version===3?[]:rows});
+ }});
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ await refresh.click();
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await page.locator('#lineSettingsTab').click();
+ await expect(page.locator('#lineSettingsPanel')).toBeVisible();
+ let late;
+ try{
+  expect(await card.count()).toBe(0);
+  await expect(count).toHaveText('');
+  await page.locator('#bookingTab').click();
+  await expect(page.locator('#bookingAdminQueueEmpty')).toBeVisible();
+  expect(queueReads()).toHaveLength(3);
+  late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.pending-confirmations');
+ }finally{resolve();}
+ await (await late).finished();
+ await expect(card).toHaveCount(0);
+});
+
+for(const status of [200,409])test('native root pending ignores confirmation after pagehide '+status,async({page})=>{
+ const {promise,resolve}=Promise.withResolvers();
+ const {queueTab,card,calls,queueReads}=await openRootPending(page,{onConfirm:async({r,ok,id})=>{
+  await promise;
+  if(status===200)return ok({booking:{bookingId:id,status:'confirmed'}});
+  return r.fulfill({status,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'BOOKING_CONFLICT'}}});
+ }});
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ try{
+  await expect.poll(()=>calls.filter(c=>c.action==='admin.booking.status.update').length).toBe(1);
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(card).toHaveCount(0);
+ }finally{resolve();}
+ await expect(page.locator('body')).not.toHaveAttribute('data-admin-booking-pending','true');
+ expect(queueReads()).toHaveLength(1);
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueueMessage')).toHaveText('');
+});
+
+test('native root pending conflict reconciles once without retrying the confirmation',async({page})=>{
+ let reads=0;
+ const {queueTab,card,calls,count,queueReads}=await openRootPending(page,{
+  onRead:({ok,rows})=>ok({bookings:++reads===1?rows:[]}),
+  onConfirm:({r})=>r.fulfill({status:409,headers:{'Access-Control-Allow-Origin':base},
+   json:{ok:false,error:{code:'BOOKING_CONFLICT',message:'預約已更新'}}}),
+ });
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('預約已更新');
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ expect(queueReads()).toHaveLength(2);
+ expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
+});
+
+test('native root pending clears withheld rows on confirmation denial and never replays the write',async({page})=>{
+ const {queueTab,card,calls,count}=await openRootPending(page,{onConfirm:({r})=>r.fulfill({
+  status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'預約功能已停用'}}})});
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('停用');
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
 });
 
 test('native root issues repeatable direct event tickets to a selected member, not another merchant',async()=>{
@@ -2742,7 +3025,8 @@ test('native root member status is scoped, audited and safe to replay',async()=>
  }finally{await h.db.close();}
 });
 
-for (const closedOnRetry of [false,true]) test('native Member 360 awards a selected event ticket and retries the same issuance' + (closedOnRetry ? ' after the first campaign closes' : ''),async({page})=>{
+for (const failure of ['network','closed on retry','HTTP 503','invalid JSON envelope','LINE 503','pagehide','feature denied']) test('native Member 360 awards a selected event ticket and retries the same issuance: '+failure,async({page})=>{
+ const closedOnRetry=failure==='closed on retry', notify=failure==='LINE 503';
  const calls=[], shop='native-event-award-ui', eventId='70000000-0000-4000-8000-000000000001';
  const replacementId='70000000-0000-4000-8000-000000000002';
  let closed=false;
@@ -2782,7 +3066,18 @@ for (const closedOnRetry of [false,true]) test('native Member 360 awards a selec
    expect(b).toMatchObject({lineUserId:member.lineUserId,eventId:closed?replacementId:eventId});
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    expect(b).not.toHaveProperty('messagePresetId');
-   if(!networkFailed){networkFailed=true;return r.abort();}
+   if(!networkFailed){
+    networkFailed=true;
+    if(failure==='feature denied'){
+     features.events=false;
+     return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},
+      json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'活動功能已停用'}}});
+    }
+    if(failure==='HTTP 503'||notify)return r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},
+     json:{ok:false,error:{code:'PLATFORM_DATABASE_UNAVAILABLE',message:'暫時無法取得結果'}}});
+    if(failure==='invalid JSON envelope')return r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{unexpected:true}});
+    return r.abort();
+   }
    if(closedOnRetry&&!closed){
     closed=true;
     return r.fulfill({status:409,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_DIRECT_EVENT_TICKET_CLOSED',message:'這張活動票券目前未開放發放。'}}});
@@ -2809,14 +3104,39 @@ for (const closedOnRetry of [false,true]) test('native Member 360 awards a selec
  expect(grants()).toHaveLength(0);
  await action.click();
  await form.getByLabel('活動票券').selectOption(eventId);
+ if(notify)await form.locator('#directEventAwardNotifyLine').check();
+ const bootCount=()=>calls.filter(row=>row.action==='admin.bootstrap').length;
+ const before=bootCount();
  await form.getByRole('button',{name:'確認發放'}).click();
+ if(failure==='feature denied'){
+  await expect(form).toBeHidden();
+  await expect(page.locator('#directEventAwardMember')).toHaveText('');
+  await expect.poll(bootCount).toBe(before+1);
+  await expect(page.getByRole('button',{name:'會員 360',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'會員 360',exact:true}).click();
+  await expect(page.locator('#memberRecordsIdentity')).toContainText('合成會員');
+  await expect(action).toHaveCount(0);
+  expect(grants()).toHaveLength(1);
+  expect(await page.evaluate(()=>Boolean(window.NativeAdminWorkbench.getSession()))).toBe(true);
+  return;
+ }
  await expect(form).toContainText('尚未確認');
  await expect(form.getByLabel('活動票券')).toBeDisabled();
  const retryState=await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('member360-event-award-v1:'))
   .map(key=>({key,value:JSON.parse(sessionStorage.getItem(key))})));
  expect(retryState).toHaveLength(1);
  expect(retryState[0].key).toMatch(/^member360-event-award-v1:[a-f0-9]{64}$/);
- expect(retryState[0].value).toEqual({eventId,requestId:grants()[0].requestId});
+ expect(retryState[0].value).toEqual({eventId,requestId:grants()[0].requestId,...(notify?{notifyLine:true}:{})});
+ if(failure==='pagehide'){
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(page.locator('#directEventAwardMember')).toHaveText('');
+  await expect(page.locator('#directEventAwardTicket option')).toHaveCount(0);
+  await expect(page.locator('#memberRecordsIdentity')).toHaveText('');
+  await expect(page.locator('#memberTableBody')).not.toContainText('合成會員');
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await expect(page.getByRole('button',{name:'會員 360',exact:true})).toBeVisible();
+  expect(grants()).toHaveLength(1);
+ }
  await page.reload();
  await page.locator('#memberDirectoryTab').click();
  await page.getByRole('button',{name:'會員 360',exact:true}).click();
@@ -2838,6 +3158,7 @@ for (const closedOnRetry of [false,true]) test('native Member 360 awards a selec
  await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
  expect(grants()).toHaveLength(2);
  expect(grants()[0].requestId).toBe(grants()[1].requestId);
+ if(notify)expect(grants().map(row=>row.notifyLine)).toEqual([true,true]);
  await action.click();
  await form.getByLabel('活動票券').selectOption(eventId);
  await form.getByRole('button',{name:'確認發放'}).click();
