@@ -227,6 +227,10 @@
         resetLegacyClosures();
         state.operationalBookings = [];
       }
+      if(!els.grantModal.classList.contains('hidden')&&openedGrantPermissions!==grantPermissionSignature()){
+        if(state.grantSaving)els.grantModal.classList.add('hidden');
+        else closeGrantModal();
+      }
       if(!canUseMemberAction('status'))closeMemberModal();
       if(!canUseMemberAction('grantPresets'))closeMessagePresetModal();
       if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)closeMemberRecordsModal();
@@ -1888,13 +1892,14 @@
     grantAction.className = 'button button-dark';
     grantAction.textContent = '＋ 發放';
     grantAction.addEventListener('click', async () => {
+      if(!canOpenMemberGrant())return;
       state.memberRecords.childOpener = grantAction;
       grantAction.disabled = true;
       const stillSelected=()=>!window.NativeAdminWorkbench || (state.memberRecords.childOpener===grantAction &&
         !els.memberRecordsModal.classList.contains('hidden') && state.memberRecords.lineUserId===member.lineUserId);
       hideMessage(els.memberRecordsModalMessage);
       try {
-        if ((!window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('points')===true) && !state.loadedPanels.cards) await ensureAdminPanelData('cards');
+        if (canUseGrantOption('points') && !state.loadedPanels.cards) await ensureAdminPanelData('cards');
         if(stillSelected())openGrantModal(member);
       } catch (error) {
         if(!stillSelected())return;
@@ -1937,12 +1942,9 @@
     }
 
     const mayChangeStatus=canUseMemberAction('status'),mayRemove=canUseMemberAction('remove');
-    if(mayChangeStatus&&mayRemove)actions.append(statusAction, grantAction, removeAction);
-    else{
-      if(mayChangeStatus)actions.append(statusAction);
-      actions.append(grantAction);
-      if(mayRemove)actions.append(removeAction);
-    }
+    if(mayChangeStatus)actions.append(statusAction);
+    if(canOpenMemberGrant())actions.append(grantAction);
+    if(mayRemove)actions.append(removeAction);
 
     appendAwardAction();
     els.memberRecordsOverview.replaceChildren(hero, metricGrid, actions);
@@ -4350,9 +4352,23 @@
     finally { setSaving(els.saveMessagePresetButton, false); }
   }
 
+  const canUseGrantOption=key=>window.BusinessWorkspace?.canUseGrantOption?.(key)!==false;
+  const canOpenMemberGrant=()=>canUseGrantOption('points')||canUseGrantOption('serviceTime');
+  const grantPermissionSignature=()=>['points','serviceTime','byService'].map(canUseGrantOption).join(',');
+  let openedGrantPermissions='';
+  function syncGrantPermissionFields(services){
+    for(const [field,kind] of [[els.grantStampsEnabled,'points'],[els.grantServiceTimeEnabled,'serviceTime']]){
+      const section=field.closest('fieldset');
+      if(section){
+        section.hidden=services||!canUseGrantOption(kind);
+        section.classList.toggle('hidden',section.hidden);
+      }
+    }
+  }
   function openGrantModal(member) {
     const native=Boolean(window.NativeAdminWorkbench);
-    if(native && (!canUseMemberAction('manualGrant') || member.status!=='active'))return;
+    if(!canOpenMemberGrant()||state.grantSaving||(native && (!canUseMemberAction('manualGrant') || member.status!=='active')))return;
+    openedGrantPermissions=grantPermissionSignature();
     const activeCards = activeGrantCards();
     state.grantRequestId = createRequestId();
     resetServiceGrant();
@@ -4366,8 +4382,10 @@
     els.grantServiceTimeMinutes.value = '';
     renderGrantMessagePresetOptions();
     els.grantMessageSection.classList.toggle('hidden',native);
-    const serviceModeAvailable=!native||canUseNativeServiceGrant();
-    els.grantMode.closest('label').hidden=!serviceModeAvailable;
+    const serviceModeAvailable=canUseGrantOption('byService');
+    const modeLabel=els.grantMode.closest('label');
+    modeLabel.hidden=!serviceModeAvailable;
+    modeLabel.classList.toggle('hidden',!serviceModeAvailable);
     els.grantMode.querySelector('option[value="services"]').hidden=!serviceModeAvailable;
     document.getElementById('nativeGrantNotice').hidden=!native;
     els.grantPointRows.replaceChildren();
@@ -4380,7 +4398,7 @@
     hideMessage(els.grantFormMessage);
     els.grantModal.classList.remove('hidden');
 
-    const focusTarget = activeCards.length ? els.grantStampsEnabled : els.grantServiceTimeEnabled;
+    const focusTarget = activeCards.length ? els.grantStampsEnabled : canUseGrantOption('serviceTime')?els.grantServiceTimeEnabled:els.closeGrantModal;
     window.requestAnimationFrame(() => {
       if (els.grantModal.classList.contains('hidden')) return;
       try { focusTarget.focus({ preventScroll: true }); } catch (_) { focusTarget.focus(); }
@@ -4389,6 +4407,7 @@
   function closeGrantModal() {
     if (state.grantSaving) return;
     state.grantRequestId = '';
+    openedGrantPermissions='';
     serviceGrant.version++;
     els.grantModal.classList.add('hidden');
     if (!els.memberRecordsModal.classList.contains('hidden')) {
@@ -4396,7 +4415,7 @@
       state.memberRecords.childOpener = null;
     }
   }
-  function activeGrantCards() { return window.BusinessWorkspace?.allows('points')===false?[]:state.cards.filter((card) => card.status === 'active' && !card.expired); }
+  function activeGrantCards() { return !canUseGrantOption('points')?[]:state.cards.filter((card) => card.status === 'active' && !card.expired); }
   function renderGrantPointRows(points) { const grants = Array.isArray(points) ? points : []; els.grantPointRows.replaceChildren(...grants.map((grant, index) => createGrantPointRow(grant, index, grants))); updateGrantPointHint(); }
   function createGrantPointRow(grant, index, grants) {
     const row = document.createElement('article'); row.className = 'grant-point-row'; row.dataset.grantPointRow = 'true';
@@ -4441,7 +4460,7 @@
     els.grantMode.disabled = false;
     els.grantServiceFields.hidden = true;
     els.grantServiceList.replaceChildren();
-    els.grantForm.querySelectorAll(':scope > fieldset').forEach(node => node.hidden = false);
+    syncGrantPermissionFields(false);
     els.saveGrantButton.disabled = state.writeConfirmationRequired;
   }
   function invalidateServicePreview() {
@@ -4455,9 +4474,8 @@
       input.closest('.grant-service-row').querySelector('input[type="number"]').disabled = !input.checked;
     });
   }
-  const canUseNativeServiceGrant=()=>window.BusinessWorkspace?.allows('membership','points','booking')===true;
   async function changeGrantMode() {
-    if(els.grantMode.value==='services'&&(window.NativeAdminWorkbench?!canUseNativeServiceGrant():window.BusinessWorkspace?.allows('membership','points','booking')===false))els.grantMode.value='manual';
+    if(els.grantMode.value==='services'&&!canUseGrantOption('byService'))els.grantMode.value='manual';
     const services = els.grantMode.value === 'services';
     const version = ++serviceGrant.version;
     serviceGrant.preview = null;
@@ -4468,7 +4486,7 @@
     els.grantServiceTimeMinutes.value = '';
     updateGrantOptions();
     els.grantServiceFields.hidden = !services;
-    els.grantForm.querySelectorAll(':scope > fieldset').forEach(node => node.hidden = services);
+    syncGrantPermissionFields(services);
     els.saveGrantButton.disabled = services || state.writeConfirmationRequired;
     if (!services) return;
     els.grantServiceList.replaceChildren();
@@ -4506,7 +4524,7 @@
     return [(preview.points || []).map(point => `${point.cardTitle} +${point.amount} 點`).join('、'), `會員服務時間 +${preview.serviceMinutes} 分鐘`].filter(Boolean).join('；');
   }
   async function previewServiceGrant() {
-    if (state.grantSaving) return;
+    if (state.grantSaving || !canUseGrantOption('byService')) return;
     const items = collectServiceGrantItems();
     if (!items.length || items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 2)) return showMessage(els.grantFormMessage, '請選擇服務項目，數量須為 1–2 的整數。');
     const version = ++serviceGrant.version;
@@ -4530,7 +4548,7 @@
   async function saveServiceItemGrant() {
     if (!serviceGrant.preview) return showMessage(els.grantFormMessage, '請先預覽並確認發放明細。');
     const native=Boolean(window.NativeAdminWorkbench);
-    if(native&&!canUseNativeServiceGrant())return;
+    if(!canUseGrantOption('byService'))return;
     const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId, items: collectServiceGrantItems(), expectedPreview: serviceGrant.preview, ...(!native?{messagePresetId:els.grantMessagePreset.value}:{}) };
     state.grantSaving = true;
     els.grantMode.disabled = true;
@@ -4558,9 +4576,10 @@
   async function saveGrant(event) {
     event.preventDefault(); if (state.grantSaving || requireRefreshBeforeWrite(els.grantFormMessage)) return; hideMessage(els.grantFormMessage);
     const native = Boolean(window.NativeAdminWorkbench);
-    if (native && !canUseMemberAction('manualGrant')) return;
+    if (!canOpenMemberGrant() || els.grantModal.classList.contains('hidden')) return;
     if (els.grantMode.value === 'services') return saveServiceItemGrant();
     const addStamps = els.grantStampsEnabled.checked; const addServiceTime = els.grantServiceTimeEnabled.checked;
+    if ((addStamps&&!canUseGrantOption('points'))||(addServiceTime&&!canUseGrantOption('serviceTime')))return;
     const points = collectGrantPoints(); const serviceTimeMinutes = Number(els.grantServiceTimeMinutes.value);
     if (!addStamps && !addServiceTime) return showMessage(els.grantFormMessage, '請至少勾選「發放集點」或「發放消費服務時間」。');
     if (addStamps && (!points.length || points.some((point) => !point.cardId || !Number.isInteger(point.amount) || point.amount < 1 || point.amount > 100) || new Set(points.map((point) => point.cardId)).size !== points.length)) return showMessage(els.grantFormMessage, '請為每張集點卡選擇不同卡片，並輸入 1–100 的整數點數。');

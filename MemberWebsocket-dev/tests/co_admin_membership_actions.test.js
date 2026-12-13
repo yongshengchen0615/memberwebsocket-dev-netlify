@@ -49,3 +49,31 @@ test('membership write capability never grants usage records or overrides a clos
   for (const key of Object.values(capabilities)) assert.equal(visible.memberActions?.[key], false);
  }
 });
+
+test('member grant controls follow the unchanged points, service-time and combined-service permissions',async()=>{
+ const {businessBootstrap}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const {assertOperatorAction}=await import('../supabase/functions/_shared/merchant-operator-policy.mjs');
+ const features={membership:true,points:true,booking:true};
+ const points={points:[{cardId:'fixture-card',amount:2}]};
+ const time={serviceTime:{minutes:60}};
+ const both={...points,...time};
+ for(const [grants,expected] of [
+  [[],{points:false,serviceTime:false,byService:false}],
+  [['points.grant'],{points:true,serviceTime:false,byService:false}],
+  [['membership.grant'],{points:false,serviceTime:true,byService:false}],
+  [['points.grant','membership.grant'],{points:true,serviceTime:true,byService:true}],
+  [null,{points:true,serviceTime:true,byService:true}],
+ ]){
+  assert.deepEqual(businessBootstrap({},{features,operatorActionGrants:grants}).operatorCapabilities.memberGrantOptions,expected);
+  for(const [action,payload,allowed] of [
+   ['admin.member-grants.add',points,expected.points],
+   ['admin.member-grants.add',time,expected.serviceTime],
+   ['admin.member-grants.add',both,expected.byService],
+   ['admin.service-grants.add',{},expected.byService],
+  ]){
+   const check=()=>assertOperatorAction(grants,'api',action,payload);
+   if(allowed)assert.doesNotThrow(check);else assert.throws(check,forbidden);
+  }
+ }
+ assert.deepEqual(businessBootstrap({},{features:{...features,booking:false},operatorActionGrants:null}).operatorCapabilities.memberGrantOptions,{points:true,serviceTime:true,byService:false});
+});
