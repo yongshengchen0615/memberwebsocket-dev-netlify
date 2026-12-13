@@ -2,8 +2,8 @@
   'use strict';
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
-  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'testModeTab'];
-  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'testModePanel'];
+  const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'lineSettingsTab', 'testModeTab'];
+  const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'lineSettingsPanel', 'testModePanel'];
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
   const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
@@ -21,7 +21,8 @@
     technicianSubtab: 'technicians',
     catalogRevision: 0,
     acceptedCatalogRevision: 0,
-    rootConfirmationRevision: 0,
+    rootQueueRead: null,
+    rootQueueGeneration: 0,
     queueMode: 'standard',
     selected: new Set(),
     loading: false,
@@ -454,7 +455,7 @@
 
   function handleAdminSessionReady() {
     startBookingBadgeSync();
-    openInitialBookingPanel();
+    if (!openInitialBookingPanel() && rootBookingQueueVisible()) void refreshRootQueue();
   }
 
   function openInitialBookingPanel() {
@@ -517,12 +518,16 @@
     els.bookingAdminQueueSubtab.addEventListener('click', () => {
       const entering = state.subtab !== 'queue';
       setSubtab('queue');
-      if (entering && rootPendingQueueAllowed()) void refreshAll(false);
+      if (entering && rootPendingQueueAllowed()) void refreshRootQueue();
     });
     els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
-      if (rootPendingQueueAllowed()) void refreshAll(true);
+      if (rootPendingQueueAllowed()) void refreshRootQueue(true);
     });
     window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
+    if (window.NativeAdminWorkbench) {
+      window.addEventListener('pagehide', clearRootBookingQueue);
+      window.addEventListener('member-admin-session-cleared', clearRootBookingQueue);
+    }
     els.bookingAdminPhoneCreateButton.addEventListener('click', openPhoneBookingModal);
     els.bookingAdminStandardMode.addEventListener('click', () => setQueueMode('standard'));
     els.bookingAdminAccessibleMode.addEventListener('click', () => setQueueMode('accessible'));
@@ -630,6 +635,7 @@
     }
     const allowed = ['settings', 'messages', 'risk', 'queue'];
     const rootQueue = rootPendingQueueAllowed();
+    const wasQueue = state.subtab === 'queue';
     state.subtab = allowed.includes(subtab) && (!parked || subtab === 'settings' || subtab === 'messages' || subtab === 'risk') && !(native && subtab === 'queue' && !rootQueue) ? subtab : native ? 'settings' : 'queue';
     if (native && els.bookingAdminQueueSubtab) {
       els.bookingAdminQueueSubtab.hidden = !rootQueue;
@@ -642,7 +648,7 @@
       els.bookingAdminQueuePanel.querySelector('.booking-admin-queue-toolbar small').textContent = '目前可確認待處理的會員線上預約，最多顯示 250 筆。';
       els.bookingAdminRootPendingRefresh.classList.toggle('hidden', !rootQueue);
       if (state.subtab==='queue') state.filter = 'pending';
-      else if (state.booking.bookings.length) clearRootBookingQueue();
+      else if (wasQueue || state.booking.bookings.length || state.rootQueueRead) clearRootBookingQueue();
     }
     const tabs = {
       settings: [els.bookingAdminSettingsSubtab, els.bookingAdminSettingsPanel],
@@ -673,19 +679,68 @@
     if (!parkedBooking()) window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     setSubtab(state.subtab);
     if (!state.loading) refreshAll(false, true);
+    else if (rootBookingQueueVisible()) void refreshRootQueue();
   }
 
   function rootBookingQueueVisible() {
     return rootPendingQueueAllowed() && state.subtab==='queue' && !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden');
   }
 
+  function invalidateRootRead() {
+    state.rootQueueRead = null;
+    els.bookingAdminRootPendingRefresh.disabled = false;
+  }
+
   function clearRootBookingQueue() {
-    state.rootConfirmationRevision++;
+    state.rootQueueGeneration++;
+    invalidateRootRead();
     state.booking.bookings = [];
     state.booking.rootRejectionReasons = [];
     state.bookingRenderSignatures.clear();
     els.bookingAdminQueue.replaceChildren();
+    els.bookingAdminQueueEmpty.classList.add('hidden');
+    renderStats();
     clearMessage(els.bookingAdminQueueMessage);
+  }
+
+  function rootQueueDenied(error) {
+    if (![401, 403].includes(error?.status)) return false;
+    clearRootBookingQueue();
+    showMessage(els.bookingAdminQueueMessage, error.message || '無法讀取待確認預約。', 'error');
+    return true;
+  }
+
+  // The workbench queue is independently authorized. A settings refresh must
+  // never replace these rows or delay confirmation behind unrelated requests.
+  async function refreshRootQueue(manual = false) {
+    if (!rootBookingQueueVisible()) return;
+    const scope = window.BusinessContext?.generation;
+    if (state.rootQueueRead && state.rootQueueRead.scope === scope) return;
+    const read = { scope };
+    state.rootQueueRead = read;
+    els.bookingAdminRootPendingRefresh.disabled = true;
+    if (manual) clearMessage(els.bookingAdminQueueMessage);
+    try {
+      const result = await window.NativeAdminWorkbench.request('admin.booking.pending-confirmations', {});
+      if (state.rootQueueRead !== read) return;
+      if (scope !== window.BusinessContext?.generation || !rootBookingQueueVisible()) return clearRootBookingQueue();
+      if (!Array.isArray(result?.bookings)) throw clientError('API_RESPONSE_ERROR', '待確認預約資料不完整，請重新整理。');
+      const reasons = Array.isArray(result.rejectionReasons) ? result.rejectionReasons : [];
+      const changed = JSON.stringify(state.booking.bookings) !== JSON.stringify(result.bookings) ||
+        JSON.stringify(state.booking.rootRejectionReasons || []) !== JSON.stringify(reasons);
+      state.booking.rootRejectionReasons = reasons;
+      state.booking.bookings = result.bookings;
+      if (changed) renderBookings();
+      else els.bookingAdminQueueEmpty.classList.toggle('hidden', result.bookings.length > 0);
+      renderStats();
+      if (manual) showMessage(els.bookingAdminQueueMessage, '待確認預約已更新。', 'success');
+    } catch (error) {
+      if (state.rootQueueRead !== read) return;
+      if (scope !== window.BusinessContext?.generation || !rootBookingQueueVisible()) return clearRootBookingQueue();
+      if (!rootQueueDenied(error)) showMessage(els.bookingAdminQueueMessage, error?.message || '待確認預約同步失敗。', 'error');
+    } finally {
+      if (state.rootQueueRead === read) invalidateRootRead();
+    }
   }
 
   function deactivateBookingPanel() {
@@ -968,24 +1023,22 @@
   async function refreshAll(showSuccess, markNotificationsRead = false) {
     if (!canConfigureBooking()) return false;
     const parked = parkedBooking();
-    const rootQueue = rootBookingQueueVisible();
-    const rootConfirmationRevision = state.rootConfirmationRevision;
+    const native = Boolean(window.NativeAdminWorkbench);
     if (state.loading) {
       state.refreshQueued = true;
       state.refreshQueuedShowSuccess = state.refreshQueuedShowSuccess || Boolean(showSuccess);
       return false;
     }
     state.loading = true;
+    if (rootBookingQueueVisible()) void refreshRootQueue();
     const catalogRevision = ++state.catalogRevision;
     const scope = window.BusinessContext?.generation;
     const finishPending = showSuccess ? window.AdminBookingUX?.begin?.() : null;
     setSyncStatus('同步預約資料中…');
     try {
       const [booking, catalog, resources] = await Promise.all([
-        window.NativeAdminWorkbench
-          ? Promise.all([bookingRiskRequest('get',{}),
-            rootQueue ? window.NativeAdminWorkbench.request('admin.booking.pending-confirmations',{}) : {bookings:[]},
-          ]).then(([noShowRisk, result])=>({noShowRisk,bookings:result.bookings,rootRejectionReasons:result.rejectionReasons}))
+        native
+          ? bookingRiskRequest('get',{}).then(noShowRisk => ({ noShowRisk }))
           : bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
         manageRequest('admin.booking.manage.bootstrap'),
         resourceRequest('admin.booking.resources.bootstrap'),
@@ -1008,7 +1061,7 @@
         noShowRisk: booking.noShowRisk,
         frontdeskConflictPolicy: booking.frontdeskConflictPolicy || {},
         rejectionSettings: booking.rejectionSettings || null,
-        rootRejectionReasons: Array.isArray(booking.rootRejectionReasons) ? booking.rootRejectionReasons : [],
+        rootRejectionReasons: native ? state.booking.rootRejectionReasons || [] : [],
         settings: { ...(booking.settings || {}), ...(catalog.settings || {}), ...(resources.settings || {}) },
         bookings,
         groups: groupData?.bookingGroups && typeof groupData.bookingGroups === 'object' ? groupData.bookingGroups : {},
@@ -1016,7 +1069,7 @@
         primaryTechnicianId: String(resources.settings?.primaryTechnicianId || groupData?.primaryTechnicianId || ''),
       };
       if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
-      if (rootQueue && (!rootBookingQueueVisible() || rootConfirmationRevision!==state.rootConfirmationRevision)) return false;
+      if (native) nextBooking.bookings = state.booking.bookings;
       const acceptCatalog = catalogRevision >= state.acceptedCatalogRevision;
       if (acceptCatalog) state.acceptedCatalogRevision = catalogRevision;
       const nextCatalog = acceptCatalog ? catalogProjection(catalog) : state.catalog;
@@ -1070,7 +1123,7 @@
       setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (error) {
       setSyncStatus(error?.message || '預約資料同步失敗', true);
-      showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
+      if (!native) showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
     } finally {
       state.loading = false;
       finishPending?.();
@@ -1101,7 +1154,9 @@
   }
 
   function handleOperationalSnapshotRequest() {
-    if (window.BusinessWorkspace?.allows('booking') === false) return;
+    // The root queue is limited to pending confirmations. Its customers
+    // must not populate the merchant's operational calendar.
+    if (window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('booking') === false) return;
     if (state.booking.bookings.length) publishOperationalBookingSnapshot();
     if (state.loading) {
       state.refreshQueued = true;
@@ -1772,7 +1827,10 @@
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
     syncSnapshotModeAvailability();
-    if (window.BusinessWorkspace?.allows('booking') === false) clearCatalogPriceRefresh();
+    if (window.BusinessWorkspace?.allows('booking') === false) {
+      clearCatalogPriceRefresh();
+      if (window.NativeAdminWorkbench && els.bookingTab) clearRootBookingQueue();
+    }
     if (els.bookingTab?.getAttribute('aria-selected')==='true') setSubtab(state.subtab);
     if (technicianPanelVisible() && canConfigureBooking()) void refreshTechnicianCatalog();
     const pointsAllowed = window.BusinessWorkspace?.allows('points') !== false;
@@ -3053,7 +3111,9 @@
     const status = rejectionReason ? 'rejected' : 'confirmed';
     const decision = rejectionReason ? '拒絕' : '確認';
     const scope = window.BusinessContext?.generation;
-    const isCurrent = () => scope===window.BusinessContext?.generation && rootBookingQueueVisible() &&
+    const generation = state.rootQueueGeneration;
+    const isCurrent = () => generation === state.rootQueueGeneration &&
+      scope === window.BusinessContext?.generation && rootBookingQueueVisible() &&
       Boolean(window.NativeAdminWorkbench?.getSession());
     state.busy = true;
     button.disabled = true;
@@ -3069,16 +3129,21 @@
         throw clientError('API_RESPONSE_UNCERTAIN','無法核對預約處理結果，請先更新預約清單。');
       }
       // Ignore any queue snapshot started before this decision committed.
-      state.rootConfirmationRevision++;
+      invalidateRootRead();
       state.booking.bookings = state.booking.bookings.filter(row => row.bookingId!==booking.bookingId);
       renderBookings();
+      renderStats();
       showMessage(els.bookingAdminQueueMessage,'已'+decision+'預約。','success');
-      await refreshAll(false);
+      await refreshRootQueue();
     } catch (error) {
       if (!isCurrent()) return;
       const needsRefresh = ['API_RESPONSE_UNCERTAIN','BOOKING_CONFLICT','BOOKING_CANCELLATION_PENDING','BOOKING_NOT_FOUND','BOOKING_REJECTION_REASON_REQUIRED','BOOKING_MODIFICATION_REVIEW_REQUIRED'].includes(error?.code);
-      if (needsRefresh) await refreshAll(false);
-      if (isCurrent()) showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法'+decision+'預約。','error');
+      if (rootQueueDenied(error)) return;
+      showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法'+decision+'預約。','error');
+      if (needsRefresh) {
+        invalidateRootRead();
+        await refreshRootQueue();
+      }
     } finally {
       state.busy = false;
       if (isCurrent() && button.isConnected) button.disabled = false;
