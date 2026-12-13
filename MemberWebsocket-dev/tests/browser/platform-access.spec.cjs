@@ -2324,7 +2324,10 @@ test('native root pending refresh reads only the queue, merges overlaps and pres
  await card.locator('summary').click();
  const note=card.getByRole('textbox');
  await note.fill('未儲存的備註');
- await refresh.evaluate(button=>{for(let i=0;i<10;i++)button.click();});
+ await refresh.evaluate(button=>{
+  for(let i=0;i<10;i++)button.click();
+  window.dispatchEvent(new Event('member-admin-session-ready'));
+ });
  await expect.poll(()=>queueReads().length).toBe(2);
  release();
  await expect(refresh).toBeEnabled();
@@ -2364,6 +2367,20 @@ test('native root pending discards a delayed reply after leaving and reopening t
  release();
  await (await late).finished();
  await expect(card).toHaveCount(0);
+});
+
+test('native root pending clears idle customer data exactly at workbench expiry with no refresh',async({page})=>{
+ await page.clock.install({time:new Date('2026-12-13T06:00:00Z')});
+ const {queueTab,card,queueReads,count}=await openRootPending(page);
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ await expect(count).toHaveText('（1）');
+ await page.clock.fastForward(120001);
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ await expect(page.locator('#adminView')).toBeHidden();
+ expect(await page.evaluate(()=>window.NativeAdminWorkbench.getSession())).toBeNull();
+ expect(queueReads()).toHaveLength(1);
 });
 
 test('native root pending does not supply customer rows to the operational calendar',async({page})=>{
@@ -2914,8 +2931,8 @@ test('native root member status is scoped, audited and safe to replay',async()=>
  }finally{await h.db.close();}
 });
 
-for (const failure of ['network','closed on retry','HTTP 503','invalid JSON envelope']) test('native Member 360 awards a selected event ticket and retries the same issuance: '+failure,async({page})=>{
- const closedOnRetry=failure==='closed on retry';
+for (const failure of ['network','closed on retry','HTTP 503','invalid JSON envelope','LINE 503','pagehide','feature denied']) test('native Member 360 awards a selected event ticket and retries the same issuance: '+failure,async({page})=>{
+ const closedOnRetry=failure==='closed on retry', notify=failure==='LINE 503';
  const calls=[], shop='native-event-award-ui', eventId='70000000-0000-4000-8000-000000000001';
  const replacementId='70000000-0000-4000-8000-000000000002';
  let closed=false;
@@ -2957,7 +2974,12 @@ for (const failure of ['network','closed on retry','HTTP 503','invalid JSON enve
    expect(b).not.toHaveProperty('messagePresetId');
    if(!networkFailed){
     networkFailed=true;
-    if(failure==='HTTP 503')return r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},
+    if(failure==='feature denied'){
+     features.events=false;
+     return r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},
+      json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'活動功能已停用'}}});
+    }
+    if(failure==='HTTP 503'||notify)return r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},
      json:{ok:false,error:{code:'PLATFORM_DATABASE_UNAVAILABLE',message:'暫時無法取得結果'}}});
     if(failure==='invalid JSON envelope')return r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{unexpected:true}});
     return r.abort();
@@ -2988,14 +3010,39 @@ for (const failure of ['network','closed on retry','HTTP 503','invalid JSON enve
  expect(grants()).toHaveLength(0);
  await action.click();
  await form.getByLabel('活動票券').selectOption(eventId);
+ if(notify)await form.locator('#directEventAwardNotifyLine').check();
+ const bootCount=()=>calls.filter(row=>row.action==='admin.bootstrap').length;
+ const before=bootCount();
  await form.getByRole('button',{name:'確認發放'}).click();
+ if(failure==='feature denied'){
+  await expect(form).toBeHidden();
+  await expect(page.locator('#directEventAwardMember')).toHaveText('');
+  await expect.poll(bootCount).toBe(before+1);
+  await expect(page.getByRole('button',{name:'會員 360',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'會員 360',exact:true}).click();
+  await expect(page.locator('#memberRecordsIdentity')).toContainText('合成會員');
+  await expect(action).toHaveCount(0);
+  expect(grants()).toHaveLength(1);
+  expect(await page.evaluate(()=>Boolean(window.NativeAdminWorkbench.getSession()))).toBe(true);
+  return;
+ }
  await expect(form).toContainText('尚未確認');
  await expect(form.getByLabel('活動票券')).toBeDisabled();
  const retryState=await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('member360-event-award-v1:'))
   .map(key=>({key,value:JSON.parse(sessionStorage.getItem(key))})));
  expect(retryState).toHaveLength(1);
  expect(retryState[0].key).toMatch(/^member360-event-award-v1:[a-f0-9]{64}$/);
- expect(retryState[0].value).toEqual({eventId,requestId:grants()[0].requestId});
+ expect(retryState[0].value).toEqual({eventId,requestId:grants()[0].requestId,...(notify?{notifyLine:true}:{})});
+ if(failure==='pagehide'){
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(page.locator('#directEventAwardMember')).toHaveText('');
+  await expect(page.locator('#directEventAwardTicket option')).toHaveCount(0);
+  await expect(page.locator('#memberRecordsIdentity')).toHaveText('');
+  await expect(page.locator('#memberTableBody')).not.toContainText('合成會員');
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await expect(page.getByRole('button',{name:'會員 360',exact:true})).toBeVisible();
+  expect(grants()).toHaveLength(1);
+ }
  await page.reload();
  await page.locator('#memberDirectoryTab').click();
  await page.getByRole('button',{name:'會員 360',exact:true}).click();
@@ -3017,6 +3064,7 @@ for (const failure of ['network','closed on retry','HTTP 503','invalid JSON enve
  await expect(page.locator('#memberRecordsModalMessage')).toContainText('已發放');
  expect(grants()).toHaveLength(2);
  expect(grants()[0].requestId).toBe(grants()[1].requestId);
+ if(notify)expect(grants().map(row=>row.notifyLine)).toEqual([true,true]);
  await action.click();
  await form.getByLabel('活動票券').selectOption(eventId);
  await form.getByRole('button',{name:'確認發放'}).click();

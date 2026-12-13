@@ -17,9 +17,18 @@ const success = () => Response.json({ ok: true, data: { bookings: [] } });
 async function fixture(fetch) {
   let now = Date.UTC(2026, 11, 13), serial = 0;
   const events = [];
+  const deadlines = new Map();
+  const listeners = new Map();
   const selected = () => ({ business, surface: 'admin' });
   const window = {
     BusinessContext: { slug: business, generation: 1 },
+    addEventListener(name, fn) { listeners.set(name, fn); },
+    setTimeout(callback, ms) {
+      assert.ok(ms > 0);
+      deadlines.set(callback, now + ms);
+      return callback;
+    },
+    clearTimeout(callback) { deadlines.delete(callback); },
     NativeMerchantWorkbench: {
       selected, discard() {},
       enter: async () => ({ ...selected(), session: String(++serial).repeat(64),
@@ -33,7 +42,14 @@ async function fixture(fetch) {
   });
   const api = window.NativeAdminWorkbench;
   await api.start(config);
-  return { api, events, context: window.BusinessContext, expire: () => { now += 1000; } };
+  const advance = ms => {
+    now += ms;
+    for (const [callback, at] of deadlines) if (at <= now) {
+      deadlines.delete(callback);
+      callback();
+    }
+  };
+  return { api, events, deadlines, advance, listeners, context: window.BusinessContext, expire: () => { now += 1000; } };
 }
 
 test('native admin sends only the selected workbench identity to the configured origin', async () => {
@@ -106,4 +122,48 @@ for (const cause of ['offline', 'HTTP 503']) test('native admin revokes expired 
   await assert.rejects(result, { code: 'WORKBENCH_SESSION_INVALID' });
   assert.equal(api.getSession(), null);
   assert.deepEqual(events, ['native-admin:access-ended']);
+});
+
+test('native admin clears protected data at the server deadline without polling', async () => {
+  let calls = 0;
+  const { api, advance, events, deadlines } = await fixture(async () => { calls++; return success(); });
+  advance(999);
+  assert.ok(api.getSession());
+  assert.deepEqual(events, []);
+  advance(1);
+  assert.deepEqual(events, ['native-admin:access-ended']);
+  assert.equal(api.getSession(), null);
+  assert.equal(deadlines.size, 0);
+  assert.equal(calls, 0);
+});
+
+test('replacing or closing a workbench cancels its deadline, including an already queued callback', async () => {
+  const { api, advance, deadlines, events } = await fixture(success);
+  const [old] = deadlines.keys();
+  advance(500);
+  await api.start(config);
+  assert.equal(deadlines.size, 1);
+  advance(500);
+  old();
+  assert.ok(api.getSession());
+  assert.deepEqual(events, []);
+  api.clear();
+  assert.equal(deadlines.size, 0);
+  advance(500);
+  assert.deepEqual(events, []);
+});
+
+test('a cached workbench cancels the timer and rechecks expiry before showing private data', async () => {
+  const { api, advance, deadlines, listeners, events } = await fixture(success);
+  listeners.get('pagehide')({ persisted: true });
+  assert.equal(deadlines.size, 0);
+  advance(500);
+  listeners.get('pageshow')({ persisted: true });
+  assert.equal(deadlines.size, 1);
+  listeners.get('pagehide')({ persisted: true });
+  advance(500);
+  assert.equal(api.getSession(), null);
+  listeners.get('pageshow')({ persisted: true });
+  assert.deepEqual(events, ['native-admin:access-ended']);
+  assert.equal(deadlines.size, 0);
 });

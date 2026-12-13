@@ -9,6 +9,7 @@
     'admin.booking.technician-leave.calendar', 'admin.booking.legacy-closures.list',
     'platform.technician.get', 'platform.technician.leave-policy.get', 'platform.technician.availability.get', 'platform.client-display.get', 'platform.native-line.get', 'admin.pointcard.settings.get', 'admin.event-ticket.settings.get', 'admin.ticket-visibility.get', 'admin.grant-message-presets.list', 'admin.member-event-tickets.catalog', 'admin.service-grants.catalog', 'admin.service-grants.preview']);
   let current = null;
+  let expiryTimer = null;
   let config = null;
 
   const uncertain = () => Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {
@@ -63,7 +64,25 @@
     return result.data;
   }
 
+  function cancelExpiry() {
+    if (expiryTimer !== null) window.clearTimeout(expiryTimer);
+    expiryTimer = null;
+  }
+
+  function scheduleExpiry(session) {
+    cancelExpiry();
+    if (!validSession(session)) return endAccess(invalid());
+    const remaining = Date.parse(session.sessionExpiresAt) - Date.now();
+    // timer-policy: deadline; reason=clear private views at the server session expiry even when idle; cleanup=clear, replacement or pagehide; test=native_admin_workbench_transport.test.js
+    expiryTimer = window.setTimeout(() => {
+      if (current !== session) return;
+      if (validSession(session)) scheduleExpiry(session);
+      else endAccess(invalid());
+    }, Math.min(remaining, 2147483647));
+  }
+
   function clear() {
+    cancelExpiry();
     current = null;
     config = null;
     window.NativeMerchantWorkbench.discard();
@@ -78,13 +97,17 @@
   async function start(publicConfig) {
     const selected = window.NativeMerchantWorkbench.selected();
     if (!enabled || selected?.surface !== 'admin' || publicConfig.business !== selected.business) throw invalid();
+    cancelExpiry();
+    current = null;
     config = publicConfig;
     current = await window.NativeMerchantWorkbench.enter((action, payload) => post(action, payload, selected, null));
+    if (!validSession(current)) throw endAccess(invalid());
+    scheduleExpiry(current);
     return { config, idToken: marker };
   }
 
   function getSession() {
-    return current && config ? { config, idToken: marker } : null;
+    return validSession(current) ? { config, idToken: marker } : null;
   }
 
   function validSession(session) {
@@ -127,5 +150,11 @@
     return result;
   }
 
-  if (enabled) window.NativeAdminWorkbench = Object.freeze({ start, getSession, request, clear });
+  if (enabled) {
+    window.addEventListener('pagehide', cancelExpiry);
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && current) scheduleExpiry(current);
+    });
+    window.NativeAdminWorkbench = Object.freeze({ start, getSession, request, clear });
+  }
 })();
