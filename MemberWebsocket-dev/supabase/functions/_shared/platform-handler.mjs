@@ -59,6 +59,9 @@ const SQL_ERRORS = {
   BOOKING_REWARD_POINT_CARD_UNAVAILABLE:[409,'此集點卡未啟用或已過期。'],
   BOOKING_SERVICE_TYPE_INVALID:[400,'找不到指定的項目類型。'],
   BOOKING_SERVICE_NOT_FOUND:[404,'找不到指定的預約項目。'],
+  BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
+  BOOKING_CONFLICT:[409,'預約已更新，請重新載入後再確認。'],
+  BOOKING_CANCELLATION_PENDING:[409,'這筆預約已有待確認的取消申請，請先完成取消審核。'],
   BOOKING_SETTINGS_CONFLICT:[409,'預約設定已由其他管理員變更，請重新載入。'],
   BOOKING_SETTINGS_MISSING:[503,'此商家的預約設定尚未完成。'],
   INVALID_WORK_HOURS:[400,'請確認工作開始及結束時間。'],
@@ -304,6 +307,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const ticketRule=ticketRules.get(body.action);
         const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
         const writeMemberStatus=body.action==='admin.member.update';
+        const readPendingBookingConfirmations=body.action==='admin.booking.pending-confirmations';
+        const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
         const readMemberDirectEventTicket=body.action==='admin.member-event-tickets.catalog';
         const writeMemberDirectEventTicket=body.action==='admin.member-event-tickets.issue';
         const writeMemberRemoval=body.action==='admin.member.remove';
@@ -318,8 +323,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(writeBookingConfirm||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -344,6 +349,34 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
         if(readAdmin||writeAdmin){
+          if(readPendingBookingConfirmations){
+            const fields=['action','business','surface','workbenchSession'];
+            if(Object.keys(body).some(key=>!fields.includes(key)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','待確認預約查詢條件不正確。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const pending=await db.rpc('platform_root_native_booking_pending_confirmations',{
+              p_slug:tenant.business,p_session_hash:digest,
+            });
+            if(pending.error)throw databaseError(pending.error);
+            return json({ok:true,data:pending.data});
+          }
+          if(writeBookingConfirm){
+            const fields=new Set(['action','business','surface','workbenchSession','bookingId','status','expectedUpdatedAt','adminNote']);
+            if(Object.keys(body).some(key=>!fields.has(key))||typeof body.bookingId!=='string'||!uuid.test(body.bookingId)||
+              (body.adminNote!==undefined&&(typeof body.adminNote!=='string'||body.adminNote.length>500)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認預約與備註。');
+            if(typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>80||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))
+              throw new PlatformError(409,'BOOKING_CONFLICT','預約已更新，請重新載入後再確認。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const confirmed=await db.rpc('platform_root_native_booking_confirm',{
+              p_slug:tenant.business,p_session_hash:digest,p_booking:body.bookingId,
+              p_expected:body.expectedUpdatedAt,p_note:(body.adminNote??'').trim(),
+            });
+            if(confirmed.error)throw databaseError(confirmed.error);
+            return json({ok:true,data:confirmed.data});
+          }
           if(readMembership){
             if(tenant.features?.membership!==true)
               throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通會員卡。');
