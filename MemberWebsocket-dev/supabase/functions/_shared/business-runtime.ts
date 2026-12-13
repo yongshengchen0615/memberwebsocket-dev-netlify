@@ -196,6 +196,16 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
    }
    // Vacation rejection has the same verified LINE-admin and tenant boundary as
    // the existing atomic walk-in rejection; never accept actor or tenant from JSON.
+   if(name==='platform_merchant_member_event_ticket_catalog'||name==='platform_merchant_member_direct_event_ticket'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     ...(name==='platform_merchant_member_direct_event_ticket'?{
+       p_line_user_id:params?.p_line_user_id,p_event_id:params?.p_event_id,p_request_id:params?.p_request_id,
+       p_notify_line:params?.p_notify_line===true,
+     }:{})});
+   }
    if(name==='platform_admin_confirm_booking'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
@@ -473,7 +483,7 @@ export function businessHandler(name:string,handler:(request:Request)=>Response|
     // tenant state and action authorization were already verified above.
     const adminIdentityOnly=name==='api'&&[
      'admin.bootstrap','admin.summary','admin.sync.status',
-     'admin.session.claim','admin.session.logout',
+     'admin.session.claim','admin.session.logout','admin.member-event-tickets.catalog','admin.member-event-tickets.issue',
     ].includes(action);
     const calendarIdentityOnly=name==='booking-admin-api'&&action==='admin.booking.technician-leave.calendar';
    const identityOnly=sessionSurface.test(action)||adminIdentityOnly||calendarIdentityOnly
