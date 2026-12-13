@@ -739,15 +739,22 @@ test('AC-QUAL-REMOVE — root removal is explicit, idempotent after a lost respo
   await page.locator('#reviewReason').fill('合成測試：移除資格');
   await page.getByRole('button',{name:'確認移除'}).click();
   await expect(page.locator('#confirmV2Review')).toHaveText('重試相同審核操作');
+  await expect(row).toHaveCount(1);
   await page.locator('#confirmV2Review').click();
-  await expect(row).toContainText('資格已移除，須重新申請');
-  await expect(row.getByRole('button',{name:'恢復管理員資格'})).toHaveCount(0);
+  await expect(dialog).not.toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('#qualificationList')).toHaveText('目前沒有管理員資格申請。');
   const writes=one.calls.filter(c=>c.action==='platform.qualification.remove');
   expect(writes).toHaveLength(2);expect(writes[0].requestId).toBe(writes[1].requestId);
+  await page.reload();
+  await expect(page.locator('#qualificationList')).toHaveText('目前沒有管理員資格申請。');
+  await expect(row).toHaveCount(0);
   await applicant.goto(base+'/admin/');
   await expect(applicant.locator('#qualificationStatus')).toContainText('資格已移除');
   await applicant.getByRole('button',{name:'重新申請管理員資格'}).click();
   await expect(applicant.locator('#qualificationStatus')).toContainText('等待');
+  await page.reload();
+  await expect(row.getByRole('button',{name:'核准資格'})).toBeVisible();
   expect(one.errors).toEqual([]);expect(two.errors).toEqual([]);
  }finally{await applicant.close();await h.db.close();}
 });
