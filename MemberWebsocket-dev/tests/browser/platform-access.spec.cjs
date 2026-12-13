@@ -2215,7 +2215,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-test('native root opens only the pending confirmation queue and confirms without merchant LINE on mobile',async({page})=>{
+async function openRootPending(page, {onRead, onConfirm, failRisk = false} = {}) {
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const features={booking:true,membership:true,events:false,points:false,calendar:false};
  let confirmed=false;
@@ -2243,13 +2243,18 @@ test('native root opens only the pending confirmation queue and confirms without
    role:'總管理員',features,memberPage:{page:1,pageSize:100,total:0,totalPages:1},stats:{},members:[],tierSettings:[],cards:[],tickets:[],eventTickets:[],calendarItems:[],messagePresets:[]});
   if(b.action==='admin.booking.manage.bootstrap')return ok({settings:{},services:[],serviceTypes:[],pointCards:[]});
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
+  if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
-  if(b.action==='admin.booking.pending-confirmations')return ok({bookings:confirmed?[]:[{
+  if(b.action==='admin.booking.pending-confirmations'){
+   const rows=confirmed?[]:[{
    bookingId:id,bookingDate:'2099-01-15',startTime:'10:00:00',endTime:'11:00:00',status:'pending',updatedAt,
    memberDisplayName:'合成預約人',contactSurname:'測試',contactSalutation:'mr',partySize:1,technicianName:'合成技師',
    items:[{serviceTitle:'合成服務項目',quantity:1}],
-  }]});
+   }];
+   return onRead ? onRead({r,ok,rows}) : ok({bookings:rows});
+  }
   if(b.action==='admin.booking.status.update'){
+   if(onConfirm)return onConfirm({r,ok});
    expect(b).toEqual({action:b.action,business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
     bookingId:id,expectedUpdatedAt:updatedAt,status:'confirmed',adminNote:'確認測試'});
    confirmed=true;
@@ -2266,9 +2271,17 @@ test('native root opens only the pending confirmation queue and confirms without
  await expect(page.locator('#bookingAdminQueuePanel')).toBeHidden();
  const queueReads=()=>calls.filter(x=>x.action==='admin.booking.pending-confirmations');
  expect(queueReads()).toHaveLength(0);
- await queueTab.click();
  const card=page.locator('[data-booking-id="'+id+'"]');
+ const refresh=page.locator('#bookingAdminRootPendingRefresh');
+ const count=page.locator('#bookingAdminQueueSubtabCount');
+ return {queueTab,calls,card,queueReads,refresh,count};
+}
+
+test('native root opens only the pending confirmation queue and confirms without merchant LINE on mobile',async({page})=>{
+ const {queueTab,calls,card,queueReads,count}=await openRootPending(page);
+ await queueTab.click();
  await card.locator('summary').click();
+ await expect(count).toHaveText('（1）');
  expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
@@ -2290,6 +2303,96 @@ test('native root opens only the pending confirmation queue and confirms without
  await expect(page.locator('#bookingAdminQueueMessage')).toContainText('已確認預約');
  expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
  expect(await page.evaluate(()=>Boolean(window.testMerchantLiffUsed))).toBe(false);
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await expect(count).toHaveText('');
+ await expect(page.locator('#bookingTab')).toHaveAttribute('data-badge-count','0');
+});
+
+
+test('native root pending refresh reads only the queue, merges overlaps and preserves the open note',async({page})=>{
+ let release,reads=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ const {queueTab,card,calls,refresh,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  if(++reads===2)await held;
+  return ok({bookings:rows});
+ }});
+ await expect(page.locator('#bookingAdminSyncStatus')).toContainText('已同步');
+ const start=calls.length;
+ await queueTab.click();
+ await card.locator('summary').click();
+ const note=card.getByRole('textbox');
+ await note.fill('未儲存的備註');
+ await refresh.evaluate(button=>{for(let i=0;i<10;i++)button.click();});
+ await expect.poll(()=>queueReads().length).toBe(2);
+ release();
+ await expect(refresh).toBeEnabled();
+ await expect(note).toHaveValue('未儲存的備註');
+ expect(calls.slice(start).map(c=>c.action)).toEqual(Array(2).fill('admin.booking.pending-confirmations'));
+});
+
+test('native root pending queue stays independent of unavailable settings and clears customer data on denial',async({page})=>{
+ let denied=false;
+ const {queueTab,card,refresh,count}=await openRootPending(page,{failRisk:true,onRead:({r,ok,rows})=>denied?
+  r.fulfill({status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'預約功能已停用'}}}):ok({bookings:rows})});
+ await queueTab.click();
+ await expect(card).toBeVisible();
+ denied=true;
+ await refresh.click();
+ await expect(card).toHaveCount(0);
+ await expect(page.locator('#bookingAdminQueue')).not.toContainText('合成預約人');
+ await expect(count).toHaveText('');
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('停用');
+});
+
+test('native root pending discards a delayed reply after leaving and reopening the queue',async({page})=>{
+ let release,reads=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ const {queueTab,card,queueReads}=await openRootPending(page,{onRead:async({ok,rows})=>{
+  const old=++reads===1;
+  if(old)await held;
+  return ok({bookings:old?rows:[]});
+ }});
+ await queueTab.click();
+ await expect.poll(()=>queueReads().length).toBe(1);
+ await page.locator('#bookingAdminSettingsSubtab').click();
+ await queueTab.click();
+ await expect.poll(()=>queueReads().length).toBe(2);
+ await expect(page.locator('#bookingAdminQueueEmpty')).toBeVisible();
+ const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.pending-confirmations');
+ release();
+ await (await late).finished();
+ await expect(card).toHaveCount(0);
+});
+
+test('native root pending conflict reconciles once without retrying the confirmation',async({page})=>{
+ let reads=0;
+ const {queueTab,card,calls,count,queueReads}=await openRootPending(page,{
+  onRead:({ok,rows})=>ok({bookings:++reads===1?rows:[]}),
+  onConfirm:({r})=>r.fulfill({status:409,headers:{'Access-Control-Allow-Origin':base},
+   json:{ok:false,error:{code:'BOOKING_CONFLICT',message:'預約已更新'}}}),
+ });
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('預約已更新');
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ expect(queueReads()).toHaveLength(2);
+ expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
+});
+
+test('native root pending clears withheld rows on confirmation denial and never replays the write',async({page})=>{
+ const {queueTab,card,calls,count}=await openRootPending(page,{onConfirm:({r})=>r.fulfill({
+  status:403,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_FEATURE_DISABLED',message:'預約功能已停用'}}})});
+ await queueTab.click();
+ await card.locator('summary').click();
+ page.once('dialog',modal=>modal.accept());
+ await card.getByRole('button',{name:'確認預約',exact:true}).click();
+ await expect(page.locator('#bookingAdminQueueMessage')).toContainText('停用');
+ await expect(card).toHaveCount(0);
+ await expect(count).toHaveText('');
+ expect(calls.filter(x=>x.action==='admin.booking.status.update')).toHaveLength(1);
 });
 
 test('native root issues repeatable direct event tickets to a selected member, not another merchant',async()=>{
@@ -2692,7 +2795,8 @@ test('native root member status is scoped, audited and safe to replay',async()=>
  }finally{await h.db.close();}
 });
 
-for (const closedOnRetry of [false,true]) test('native Member 360 awards a selected event ticket and retries the same issuance' + (closedOnRetry ? ' after the first campaign closes' : ''),async({page})=>{
+for (const failure of ['network','closed on retry','HTTP 503','invalid JSON envelope']) test('native Member 360 awards a selected event ticket and retries the same issuance: '+failure,async({page})=>{
+ const closedOnRetry=failure==='closed on retry';
  const calls=[], shop='native-event-award-ui', eventId='70000000-0000-4000-8000-000000000001';
  const replacementId='70000000-0000-4000-8000-000000000002';
  let closed=false;
@@ -2732,7 +2836,13 @@ for (const closedOnRetry of [false,true]) test('native Member 360 awards a selec
    expect(b).toMatchObject({lineUserId:member.lineUserId,eventId:closed?replacementId:eventId});
    expect(b.requestId).toMatch(/^[0-9a-f-]{36}$/);
    expect(b).not.toHaveProperty('messagePresetId');
-   if(!networkFailed){networkFailed=true;return r.abort();}
+   if(!networkFailed){
+    networkFailed=true;
+    if(failure==='HTTP 503')return r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':base},
+     json:{ok:false,error:{code:'PLATFORM_DATABASE_UNAVAILABLE',message:'暫時無法取得結果'}}});
+    if(failure==='invalid JSON envelope')return r.fulfill({status:200,headers:{'Access-Control-Allow-Origin':base},json:{unexpected:true}});
+    return r.abort();
+   }
    if(closedOnRetry&&!closed){
     closed=true;
     return r.fulfill({status:409,headers:{'Access-Control-Allow-Origin':base},json:{ok:false,error:{code:'PLATFORM_DIRECT_EVENT_TICKET_CLOSED',message:'這張活動票券目前未開放發放。'}}});

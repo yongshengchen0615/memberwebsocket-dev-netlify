@@ -149,7 +149,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "81fedd19ea62976f084b956119327004dd4e6a28fee1935c59f376570e1ce318",
+    "admin/index.html": "b20b999b5e396c51a4274b370eb2a6b0dc2990b4170c00bfa1673e4ad4ecf240",
     "admin/app.js": "9fe24af8ebd24080370b45a96594fab0db401fa1c01c11650c1ec69728e3617f",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "ce9cb3c6428b52f47385ea0912d776ec49d5853ae456328f6c0c400551e1023e",
@@ -160,8 +160,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "c6236ed9e95360faf61cf26caa3a3b96b6fa5ca5548876b0354894a06bdd81dc",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "7b81bb1932fed0996218afb6046bb9f5507d072b649eba01671c55f7b3f1933a",
-    "admin/booking-panel-core.js": "4f8c6971b19a4c82c5a2b139876f410c0918eee849e71229d7280ebd4cce92f7",
+    "admin/booking-panel.js": "8bb3b7126ac3146342a27e8d16fd843c725d193a972c697644b9e09fc72c4317",
+    "admin/booking-panel-core.js": "e97cbcb9a75309e215221fd5c3776f0d7c2df239d7da3f32559bfe218a6dad10",
     "admin/booking-resources.js": "b6a83b03605bccb2772728b9fcb3b4e1ac0488f9e0587fde248dae265f6a407e",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -1037,5 +1037,6 @@
   "prestoredTechnicianScheduleReview": "2026-12-12：檢查技師設定、預存上班與休假、撤回及已開通技師單一儲存；不新增、刪除或重命名既有管理旅程。platform-access.spec.cjs 的隔離預約設定旅程新增 320px 大字、鍵盤重試與焦點、上班與休假標題、名單請求數；原 API、管理員店別範圍、預存不影響營運資料及原技師名冊流程不變。此清單校驗不取代同版 CI。 ",
   "frontdeskSameTypeReplacementReview": "2026-12-12：原櫃檯與共用櫃檯修改預約照原流程；單一預約人改選同類型服務直接取代，原加購限制、其他人、試算時段及草稿取消不變。不改管理端登記、用戶端、後端契約或權限。保留原管理員旅程，驗 frontdesk-booking 與 shared-frontdesk-staff。此清單不取代同版 CI。",
   "rootDirectEventTicketRetryReview": "2026-12-13：確認未發券才清除待確認並重讀票券；工作台失效或網路結果不明仍以同一操作識別碼重試。platform-access 覆核重整、原券停止發放、新券選擇、無重複發放，既有總管理會員及一般管理員旅程不變。",
-  "rootBookingConfirmationReview": "2026-12-13：總管理端同商家一般待確認列表只開確認，不開改單、拒絕或快照；取消確認不寫。保留原確認版本、取消申請保護、既有管理員授權與技師通知去個資。platform-access 驗手機高字級、實際工作台雙商家；technician_booking_notices 驗既有管理員及真實交易通知。"
+  "rootBookingConfirmationReview": "2026-12-13：總管理端同商家一般待確認列表只開確認，不開改單、拒絕或快照；取消確認不寫。保留原確認版本、取消申請保護、既有管理員授權與技師通知去個資。platform-access 驗手機高字級、實際工作台雙商家；technician_booking_notices 驗既有管理員及真實交易通知。",
+  "rootPendingQueueTransportReview": "2026-12-13 總管理端沿用待確認、確認預約與會員 360 發券操作。platform-access.spec.cjs 覆核獨立刷新、未送出的備註、筆數、離開後晚回、撤權、衝突與發券結果不明的重試。未改一般管理員操作、伺服器授權或資料表。此清單與真人驗收分開記錄。"
 }

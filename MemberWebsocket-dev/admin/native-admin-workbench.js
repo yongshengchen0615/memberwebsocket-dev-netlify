@@ -11,6 +11,12 @@
   let current = null;
   let config = null;
 
+  const uncertain = () => Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {
+    code: 'API_RESPONSE_UNCERTAIN',
+  });
+  const requiresConfirmation = action =>
+    action === 'admin.member-event-tickets.issue' || action === 'admin.booking.status.update';
+
   async function post(action, payload, scope, key) {
     const endpoint = new URL(config.supabaseFunctionUrl);
     if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/i.test(config.supabaseUrl || '') ||
@@ -22,21 +28,33 @@
     let response, result;
     try {
       response = await fetch(endpoint.href, {
-        method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000),
+        method: 'POST', cache: 'no-store', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(20000),
         headers: { 'Content-Type': 'application/json', apikey: config.supabasePublishableKey },
         body: JSON.stringify({ ...payload, action, business: scope.business, surface: scope.surface,
           ...(key ? { workbenchSession: key } : {}) }),
       });
-      result = await response.json();
+      // A gateway can return an HTML denial. Preserve its status so protected
+      // rows are still cleared when the response is not JSON.
+      result = await response.json().catch(error => {
+        if (response.status === 401 || response.status === 403) return null;
+        throw error;
+      });
     } catch {
-      const code = reads.has(action) ? 'NETWORK_ERROR' : 'API_RESPONSE_UNCERTAIN';
-      throw Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), { code });
+      if (!reads.has(action)) throw uncertain();
+      throw Object.assign(new Error('無法確認伺服器結果，請重新整理確認。'), {code: 'NETWORK_ERROR'});
+    }
+    // A proxy or the database gateway can fail after the transaction committed.
+    // Only a well-formed business rejection can settle a pending issuance.
+    if (requiresConfirmation(action) && response.status !== 401 && response.status !== 403) {
+      const rejected = result?.ok === false && typeof result.error?.code === 'string' && result.error.code.length > 0;
+      const accepted = response.ok && result?.ok === true && result.error == null;
+      if (response.status >= 500 || response.status === 408 || (!accepted && !rejected)) throw uncertain();
     }
     if (!response.ok || result?.ok !== true) {
       const error = Object.assign(new Error(result?.error?.message || '商家設定操作未完成。'), {
         status: response.status, code: result?.error?.code,
       });
-      if (current && (response.status === 401 ||
+      if (current === scope && (response.status === 401 ||
           ['PLATFORM_ADMIN_REQUIRED', 'BUSINESS_FORBIDDEN'].includes(error.code))) {
         clear();
         window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: error }));
@@ -64,14 +82,21 @@
     return current && config ? { config, idToken: marker } : null;
   }
 
+  function validSession(session) {
+    return session && config && session.business === config.business &&
+      (!window.BusinessContext || session.business === window.BusinessContext.slug) &&
+      Date.parse(session.sessionExpiresAt) > Date.now();
+  }
+
   async function request(action, payload) {
-    if (!current || !config || Date.parse(current.sessionExpiresAt) <= Date.now()) {
+    if (!validSession(current)) {
       const error = invalid();
       clear();
       window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: error }));
       throw error;
     }
     const session = current;
+    const generation = window.BusinessContext?.generation;
     const nativePayload = { ...payload };
     delete nativePayload.idToken;
     delete nativePayload.workbenchSession;
@@ -80,7 +105,14 @@
       nativePayload.requestId = crypto.randomUUID();
     }
     const result = await post(action, nativePayload, session, session.session);
-    if (current !== session) throw invalid();
+    if (current !== session || generation !== window.BusinessContext?.generation ||
+        !validSession(session)) {
+      if (current === session) {
+        clear();
+        window.dispatchEvent(new CustomEvent('native-admin:access-ended', { detail: invalid() }));
+      }
+      throw requiresConfirmation(action) ? uncertain() : invalid();
+    }
     if (action === 'admin.bootstrap' && (result?.authorization !== 'platform-root' || result?.business?.slug !== session.business)) {
       clear();
       throw invalid();
