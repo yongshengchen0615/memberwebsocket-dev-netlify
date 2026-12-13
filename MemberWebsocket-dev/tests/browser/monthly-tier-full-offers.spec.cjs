@@ -98,7 +98,7 @@ for (const [width,theme] of [[320,'light'],[390,'dark'],[1280,'light'],[1280,'da
   });
 }
 
-for (const width of [390,1280]) {
+for (const width of [320,1280]) {
   test('AC-027: tier privileges render or hide per tier without changing monthly offers at '+width+'px',async({page})=>{
     await page.setViewportSize({width,height:820});
     await page.setContent(html);
@@ -109,7 +109,7 @@ for (const width of [390,1280]) {
         window.__monthlyRequests++;
         return {month:'2026-11',tiers:[
           {key:'general',label:'銅級會員',styleKey:'forest',
-            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:45,activityBonusPercent:25,activityBonusPoints:2},
+            privileges:{usableTicketsPerBooking:0,maxOnlineBookingDays:45,activityBonusPercent:25,friendBookingBonusPercent:20,activityBonusPoints:2},
             offers:[{kind:'ticket',title:'銅級券',startsOn:'2026-11-01'}]},
           {key:'silver',label:'銀級會員',styleKey:'ocean',privileges:null,
             offers:[{kind:'activity',title:'銀級活動',startsOn:'2026-11-10'}]},
@@ -127,11 +127,28 @@ for (const width of [390,1280]) {
     await page.locator('summary').click();
     await expect(page.locator('.member-monthly-privilege-title')).toHaveText('階級特權');
     await expect(page.locator('.member-monthly-privilege-item dt')).toHaveText([
-      '最遠線上預約','會員活動服務時數加成','會員活動額外獎勵點數'
+      '最遠線上預約','會員活動服務時數加成','好友預約服務時數加成','會員活動額外獎勵點數'
     ]);
-    await expect(page.locator('.member-monthly-privilege-item dd')).toHaveText([
-      '45 天','+25%','+2 點'
+    const activity = page.locator('.member-monthly-privilege-item').filter({hasText:'會員活動服務時數加成'});
+    const friend = page.locator('.member-monthly-privilege-item').filter({hasText:'好友預約服務時數加成'});
+    await expect(activity.locator('details')).toHaveCount(1);
+    await expect(friend.locator('details')).toHaveCount(1);
+    await expect(page.locator('.member-monthly-privilege-value')).toHaveText([
+      '45 天','+25%','+20%','+2 點'
     ]);
+    await expect(activity.locator('details')).not.toHaveAttribute('open');
+    await expect(friend.locator('details')).not.toHaveAttribute('open');
+    await activity.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(activity.locator('details p')).toBeVisible();
+    await expect(activity.locator('details p')).toContainText('符合會員活動條件');
+    await expect(friend.locator('details')).not.toHaveAttribute('open');
+    await friend.locator('summary').click();
+    await expect(friend.locator('details p')).toBeVisible();
+    await expect(friend.locator('details p')).toContainText('推薦人');
+    await activity.locator('summary').click();
+    await expect(activity.locator('details p')).toBeHidden();
+    await expect(friend.locator('details p')).toBeVisible();
     await expect(page.locator('.member-monthly-offer-title')).toHaveText('銅級券');
     await page.locator('[data-tier-key="silver"].member-monthly-tab').click();
     await expect(page.locator('.member-monthly-privilege-group')).toHaveCount(0);

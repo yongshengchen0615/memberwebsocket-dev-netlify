@@ -121,6 +121,12 @@ export function businessBootstrap(data,context){
    memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
    memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},
+   pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
+   membershipSettings:{
+    tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),
+    terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))
+     ||(grants==null&&['points','events','calendar','booking'].some(key=>f[key]===true)),
+   },
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
