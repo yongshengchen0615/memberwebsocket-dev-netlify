@@ -169,12 +169,12 @@
     "admin/booking-accessible-admin.js": "3ea5cdad82911a79cc7c62ffee392a9e08561e0fb2985f97349fb97ba5c23e8f",
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "3d072b3c235783785c56bbae9a1d49ba64247269710d2ae27676bc989d7dc4ff",
-    "platform/app.js": "f233f43fd301d1c875f1bc62fce459a0e1e922a970bd2460ec6d0774dd75e105",
+    "platform/app.js": "6b61e38b43c987a6e7d9227980fe43a83f715cbef622d4f1bed965c389ef71e9",
     "admin/business-workspace.js": "3dfcad89d89891d418f8f85878c027656a66b7d74b53ef37730faedd4a25143b",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "a3b53df0c7db324412e533c33fbff72d4b3e516541a382436a477388409d9f98",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
-    "platform/index.html": "fe269299320d24fef288be31e47e6945c41fd06c22f80338dbf8e6668b5896cd",
+    "platform/index.html": "c608867fa40fa5cfbb18f99ebd7cf5598549a6a12d6b3509d578a83c9653e37f",
     "admin/productized-workspace.js": "d80a67d8afb2f2f04026b5debdcff0f6f3fa3ea9febb5657cd59a2e36afa2e57",
     "platform/platform.css": "c7450d774c9e889594f1c4c9e7ce6fe643eea43e903cde585e77f2d0e8e02246",
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
@@ -1040,5 +1040,6 @@
   "rootBookingConfirmationReview": "2026-12-13：總管理端同商家一般待確認列表只開確認，不開改單、拒絕或快照；取消確認不寫。保留原確認版本、取消申請保護、既有管理員授權與技師通知去個資。platform-access 驗手機高字級、實際工作台雙商家；technician_booking_notices 驗既有管理員及真實交易通知。",
   "merchantMember360DirectAwardReview": "2026-12-13：一般管理員須在此商家的操作細項明確獲授權才可在會員 360 直接發放活動票券；原總管途徑不變。LINE 預設不勾，新發且勾選才排入同店會員通知；舊派送器不接新工作，重試不重發。驗原權限、撤回、異店、舊發券、手機大字及原總管交易。不傳真 LINE。",
   "rootBookingOrdinaryRejectionReview": "2026-12-13：保留 #828 確認及既有一般管理員拒絕。總管工作台只接受選定同店有效會員待確認預約，僅提供已啟用且不需要休假人員或時間衝突欄位的原因；取消對話不送寫入。platform-access 測 320px 高字級、設定頁不讀作業資料及隔離工作台；既有修改申請、特別拒絕與快照不開放。未發真 LINE。",
-  "rootPendingQueueTransportReview": "2026-12-13 總管理端沿用待確認、確認預約與會員 360 發券操作。platform-access.spec.cjs 覆核獨立刷新、未送出的備註、筆數、切換 LINE 設定與離頁後晚回、隔離營運日曆、無操作時憑證到期、撤權、衝突、會員 360 離頁清除與恢復、發券權限停用與結果不明時保留同次 LINE 選項重試。未改一般管理員操作、伺服器授權或資料表。此清單與真人驗收分開記錄。"
+  "rootPendingQueueTransportReview": "2026-12-13 總管理端沿用待確認、確認預約與會員 360 發券操作。platform-access.spec.cjs 覆核獨立刷新、未送出的備註、筆數、切換 LINE 設定與離頁後晚回、隔離營運日曆、無操作時憑證到期、撤權、衝突、會員 360 離頁清除與恢復、發券權限停用與結果不明時保留同次 LINE 選項重試。未改一般管理員操作、伺服器授權或資料表。此清單與真人驗收分開記錄。",
+  "removedQualificationReviewList": "2026-12-13：已移除資格只從總管理員審核清單隱藏；保留申請人狀態、歷史與原審核授權。AC-QUAL-REMOVE 驗明確確認、未知結果重試、重整隱藏及重新申請出現。無新資料寫入或通知。完整同版 CI 必須通過。"
 }
