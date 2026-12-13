@@ -2260,10 +2260,16 @@ test('native root opens only the pending confirmation queue and confirms without
  await page.goto(base+'/admin/?business='+shop+'&platformWorkbench=1');
  await page.evaluate(()=>{document.documentElement.style.fontSize='125%';});
  await page.locator('#bookingTab').click();
- await expect(page.locator('#bookingAdminQueueSubtab')).toBeVisible();
- await page.locator('#bookingAdminQueueSubtab').click();
+ const queueTab=page.locator('#bookingAdminQueueSubtab');
+ await expect(queueTab).toBeVisible();
+ await expect(queueTab).toHaveAttribute('aria-selected','false');
+ await expect(page.locator('#bookingAdminQueuePanel')).toBeHidden();
+ const queueReads=()=>calls.filter(x=>x.action==='admin.booking.pending-confirmations');
+ expect(queueReads()).toHaveLength(0);
+ await queueTab.click();
  const card=page.locator('[data-booking-id="'+id+'"]');
  await card.locator('summary').click();
+ expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
  await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeHidden();
@@ -4281,7 +4287,9 @@ test('native booking settings retain the real settings transactions without read
   await page.setViewportSize({width:390,height:800});
   await page.goto(base+'/admin/?business='+first.slug+'&platformWorkbench=1');
   await page.locator('#bookingTab').click();
-  await expect(page.locator('#bookingAdminQueueSubtab')).toBeHidden();
+  await expect(page.locator('#bookingAdminQueueSubtab')).toBeVisible();
+  await expect(page.locator('#bookingAdminQueueSubtab')).toHaveAttribute('aria-selected','false');
+  await expect(page.locator('#bookingAdminQueuePanel')).toBeHidden();
   await expect(page.locator('#bookingAdminPendingBookingLimit')).toHaveValue('2');
   await page.locator('#bookingAdminPendingBookingLimit').fill('4');
   await page.locator('#bookingAdminSaveSettingsButton').click();
@@ -4307,7 +4315,9 @@ test('native booking settings retain the real settings transactions without read
   await page.locator('[data-leave-form] button[type=submit]').click();
   await expect(page.locator('[data-leave-status]')).toHaveText('已儲存排休設定。');
   expect(await check('platform.technician.leave-policy.get')).toMatchObject({version:2,policy:{maxMonths:4}});
-  expect(seen.some(row=>row.action==='admin.booking.bootstrap'||row.action==='admin.booking.summary')).toBe(false);
+  const operationalReads=new Set(['admin.booking.bootstrap','admin.booking.summary',
+   'admin.booking.pending-confirmations','admin.booking.contacts','admin.booking.group.details']);
+  expect(seen.filter(row=>operationalReads.has(row.action))).toEqual([]);
   expect(seen.filter(row=>row.action?.startsWith('admin.booking.')).every(row=>row.url==='/functions/v1/platform-api')).toBe(true);
   await h.db.exec('TRUNCATE public.api_rate_limits');
   await h.db.query("UPDATE platform_private.tenants SET features=jsonb_set(features,'{booking}','false') WHERE id=$1",[first.id]);
