@@ -49,3 +49,15 @@ test('membership write capability never grants usage records or overrides a clos
   for (const key of Object.values(capabilities)) assert.equal(visible.memberActions?.[key], false);
  }
 });
+
+test('bootstrap exposes tier editing and application terms access independently',async()=>{
+ const {businessBootstrap}=await import('../supabase/functions/_shared/business-policy.mjs');
+ const capabilities=(operatorActionGrants,features=enabled)=>businessBootstrap({},{features,operatorActionGrants}).operatorCapabilities.membershipSettings;
+ assert.deepEqual(capabilities(['membership.records']),{tiers:false,terms:false});
+ assert.deepEqual(capabilities(['membership.tiers']),{tiers:true,terms:false});
+ assert.deepEqual(capabilities(['membership.terms']),{tiers:false,terms:true});
+ assert.deepEqual(capabilities(['membership.manage']),{tiers:true,terms:true});
+ assert.deepEqual(capabilities(['membership.manage'],{membership:false,points:true}),{tiers:false,terms:false});
+ assert.deepEqual(capabilities(null,{membership:false,points:true}),{tiers:false,terms:true});
+ assert.deepEqual(capabilities(null,{}),{tiers:false,terms:false});
+});

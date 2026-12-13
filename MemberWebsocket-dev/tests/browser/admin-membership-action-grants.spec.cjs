@@ -130,3 +130,47 @@ test('ordinary merchant administrator needs direct award permission and can opt 
  await expect(award).toHaveCount(0);
  await expect(form).toBeHidden();
 });
+
+test('membership tier and terms settings follow independent grants and disappear after revoke',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,points:true};
+ data.operatorCapabilities={memberRecords:true,membershipSettings:{tiers:false,terms:false}};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await expect(page.locator('#adminView')).toBeVisible();
+ await page.locator('#membersTab').click();
+ const tier=page.locator('#memberTierSettingsTab'),terms=page.locator('#memberTermsTab');
+ const directory=page.locator('#memberDirectoryTab'),termsPanel=page.locator('#memberTermsPanel');
+ await expect(tier).toBeHidden();
+ await expect(terms).toBeHidden();
+ await expect(directory).toBeVisible();
+ expect(data.calls.filter(c=>c.action==='admin.terms.list')).toHaveLength(0);
+ const apply=async(settings,features=data.features)=>{
+  data.features=features;
+  data.operatorCapabilities.membershipSettings=settings;
+  await page.evaluate(payload=>window.BusinessWorkspace.apply(payload),{features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
+ };
+ await apply({tiers:true,terms:false});
+ await expect(tier).toBeVisible();
+ await expect(terms).toBeHidden();
+ await tier.click();
+ await expect(page.locator('#tierSettingsForm')).toBeVisible();
+ await apply({tiers:false,terms:true});
+ await expect(tier).toBeHidden();
+ await expect(page.locator('#tierSettingsForm')).toBeHidden();
+ await expect(directory).toHaveAttribute('aria-selected','true');
+ await terms.click();
+ await expect(termsPanel).toBeVisible();
+ await expect.poll(()=>data.calls.filter(c=>c.action==='admin.terms.list').length).toBeGreaterThan(0);
+ await apply({tiers:true,terms:false});
+ await expect(terms).toBeHidden();
+ await expect(termsPanel).toBeHidden();
+ await expect(directory).toHaveAttribute('aria-selected','true');
+ await apply({tiers:false,terms:false},{membership:false,points:true});
+ await expect(termsPanel).toBeHidden();
+ await expect(page.locator('#sharedMemberTermsShortcut')).toHaveCount(0);
+ await page.reload();
+ await expect(page.locator('#adminView')).toBeVisible();
+ await expect(page.locator('#sharedMemberTermsShortcut')).toHaveCount(0);
+});

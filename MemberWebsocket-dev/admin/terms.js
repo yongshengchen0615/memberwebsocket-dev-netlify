@@ -191,8 +191,11 @@
       }
     }
 
+    const termsPermitted=()=>window.BusinessWorkspace?.canConfigureMembershipSetting('terms')!==false;
     async function reload(selectedId) {
+      if(!termsPermitted())return;
       const result = await request('admin.terms.list');
+      if(!termsPermitted())return;
       rows = result.terms || [];
       renderVersionList();
       updateOverview();
@@ -206,7 +209,7 @@
     }
 
     async function run(task) {
-      if (busy) return;
+      if (busy || !termsPermitted()) return;
       busy = true;
       updateControls();
       message('');
@@ -240,7 +243,7 @@
 
     el.termsDraftForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (busy) return;
+      if (busy || !termsPermitted()) return;
 
       const effectiveAt = new Date(el.termsEffectiveAt.value);
       if (!Number.isFinite(effectiveAt.getTime())) {
@@ -283,6 +286,13 @@
       if (session()) run(() => reload(el.termsId.value));
     });
 
+    window.addEventListener('member-workspace-selected',event=>{
+      if(event.detail?.workspace==='terms'&&window.MemberSystem.getSession('admin')&&termsPermitted()&&!rows.length)run(()=>reload());
+    });
+    window.addEventListener('member-admin:features-updated',()=>{
+      if(termsPermitted())return;
+      rows=[];renderVersionList();updateOverview();show(null);message('');
+    });
     // Admin session becomes available after the authenticated bootstrap.
     const observer = new MutationObserver(() => {
       if (window.MemberSystem.getSession('admin') && !$('adminView').classList.contains('hidden')) {
