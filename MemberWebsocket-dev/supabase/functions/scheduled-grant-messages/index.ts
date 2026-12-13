@@ -263,7 +263,11 @@ serveBusiness('scheduled-grant-messages',async (request: Request) => {
     const friendCoupon = isFriendCouponNotification(row);
     const directEventAward = isDirectEventAwardNotification(row);
     const context = businessContext();
-    const module = friendCoupon || directEventAward ? "membership" : isFixedTicketNotification(row) ? "events" : context?.features?.membership === false ? "points" : "membership";
+    // A direct activity-ticket award follows the merchant's activity-ticket
+    // notification policy, not the independent membership-card switch.
+    const module = friendCoupon ? "membership"
+      : directEventAward || isFixedTicketNotification(row) ? "events"
+      : context?.features?.membership === false ? "points" : "membership";
     if (((friendCoupon || directEventAward) && (context?.features?.membership !== true || context?.features?.events !== true)) ||
         context?.module_line?.[module]?.notifications?.member?.mode === 'disabled') {
       const suppressed=await supabase.from('scheduled_grant_messages').update({status:'cancelled',last_error:'NOTIFICATIONS_DISABLED',updated_at:new Date().toISOString()})
