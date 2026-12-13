@@ -48,17 +48,28 @@
         ['每日最多使用活動票卷', Number(perks.eventTicketsPerDay), ' 張', ''],
         ['最遠線上預約', Number(perks.maxOnlineBookingDays), ' 天', ''],
         ...(perks.minOnlineBookingDays == null ? [] : [['最少提前預約', Number(perks.minOnlineBookingDays), ' 天', '']]),
-        ['會員活動服務時數加成', Number(perks.activityBonusPercent), '%', '+'],
-        ['好友預約服務時數加成', Number(perks.friendBookingBonusPercent), '%', '+'],
+        ['會員活動服務時數加成', Number(perks.activityBonusPercent), '%', '+',
+          '完成符合會員活動條件的預約後，依你的階級比例加贈服務時數。以結算時計入的服務分鐘數乘上比例，四捨五入到整分鐘；同一筆預約不因符合多個活動而重複加成。'],
+        ['好友預約服務時數加成', Number(perks.friendBookingBonusPercent), '%', '+',
+          '好友在成為好友後，自行線上預約並完成符合條件的服務，推薦人才會獲得時數加成。以好友結算時計入的服務分鐘數乘上推薦人的階級比例，不滿一分鐘的部分不計。'],
         ['會員活動額外獎勵點數', Number(perks.activityBonusPoints), ' 點', '+']
       ].filter(([label, value]) => Number.isInteger(value) && (value > 0 || label === '最少提前預約'));
       if (rows.length > 0) {
         const group = element('section', 'member-monthly-privilege-group');
         group.append(element('h5', 'member-monthly-privilege-title', '階級特權'));
         const list = element('dl', 'member-monthly-privilege-grid');
-        for (const [label, value, unit, prefix] of rows) {
+        for (const [label, value, unit, prefix, explanation] of rows) {
           const item = element('div', 'member-monthly-privilege-item');
-          item.append(element('dt', '', label), element('dd', '', prefix + value + unit));
+          item.append(element('dt', '', label), element('dd', 'member-monthly-privilege-value', prefix + value + unit));
+          if (explanation) {
+            const description = element('dd', 'member-monthly-privilege-description');
+            const details = element('details', 'member-monthly-privilege-explanation');
+            const disclosure = element('summary', '', '查看說明');
+            disclosure.setAttribute('aria-label', label + '：查看說明');
+            details.append(disclosure, element('p', '', explanation));
+            description.append(details);
+            item.append(description);
+          }
           list.append(item);
         }
         group.append(list);

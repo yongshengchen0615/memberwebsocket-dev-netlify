@@ -223,6 +223,7 @@
       renderTechnicianLeaveCalendar();
     });
     window.addEventListener('member-admin:features-updated', () => {
+      syncTierSettingsAccess(state.entitlements?.membershipTierEnabled!==false&&window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')!==false);
       if (window.BusinessWorkspace?.allows('booking') === false) {
         resetLegacyClosures();
         state.operationalBookings = [];
@@ -1114,6 +1115,7 @@
   async function saveTierSettings(event) {
     event.preventDefault();
     if (state.entitlements?.membershipTierEnabled === false) return;
+    if (window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')===false) return;
     if (requireRefreshBeforeWrite(els.tierSettingsFormMessage)) return; hideMessage(els.tierSettingsFormMessage);
     const tierSettings = collectTierSettings();
     const invalid = tierSettings.some((setting, index) => !Number.isInteger(setting.requiredServiceMinutes) || setting.requiredServiceMinutes < 0 || setting.requiredServiceMinutes > 10000000 || !MEMBERSHIP_TIER_STYLE_KEYS.includes(setting.styleKey) || (index === 0 ? setting.requiredServiceMinutes !== 0 : setting.requiredServiceMinutes <= tierSettings[index - 1].requiredServiceMinutes));
@@ -3215,6 +3217,10 @@
     });
     const memberTierField=document.getElementById('memberTier');
     if(memberTierField?.closest('label'))memberTierField.closest('label').hidden=!enabled;
+    syncTierSettingsAccess(enabled&&window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')!==false);
+    window.dispatchEvent(new CustomEvent('admin:membership-tier-feature-changed',{detail:{enabled}}));
+  }
+  function syncTierSettingsAccess(enabled){
     const tierTab=document.getElementById('memberTierSettingsTab');
     const tierPanel=document.getElementById('memberTierSettingsPanel');
     if(tierTab){
@@ -3229,7 +3235,6 @@
     }
     els.saveTierSettingsButton.disabled=!enabled;
     if(!enabled&&tierTab?.getAttribute('aria-selected')==='true') window.MemberWorkspaceTabs?.select('directory');
-    window.dispatchEvent(new CustomEvent('admin:membership-tier-feature-changed',{detail:{enabled}}));
   }
   function updateEventTicketTierSummary() {
     const root = document.getElementById('eventTicketAllowedTiers');

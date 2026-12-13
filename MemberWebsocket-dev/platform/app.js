@@ -3814,11 +3814,12 @@
   }
   function renderQualifications(){
     el('qualificationReviews').hidden=false;const list=el('qualificationList');list.replaceChildren();
-    if(!state.qualifications.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='目前沒有管理員資格申請。';list.append(empty);}
-    for(const qualification of state.qualifications){
+    const activeReviewRows=state.qualifications.filter(item=>!item.removedAt);
+    if(!activeReviewRows.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='目前沒有管理員資格申請。';list.append(empty);}
+    for(const qualification of activeReviewRows){
       const card=document.createElement('article');card.className='tenant-card';card.dataset.qualificationId=qualification.id;
       const title=document.createElement('h3');title.textContent=qualification.displayName||qualification.applicantLineUserId||'LINE 管理員';
-      const status=document.createElement('p');status.textContent=qualification.removedAt?'管理員資格已移除，須重新申請':qualificationLabels[qualification.status]||qualification.status;
+      const status=document.createElement('p');status.textContent=qualificationLabels[qualification.status]||qualification.status;
       const reason=document.createElement('p');reason.textContent=qualification.reviewReason?'審核理由：'+qualification.reviewReason:'';
       const actions=document.createElement('footer');
       if(['pending','suspended'].includes(qualification.status))actions.append(reviewButton('qualification',qualification,'approved',qualification.status==='suspended'?'恢復管理員資格':'核准資格'));
