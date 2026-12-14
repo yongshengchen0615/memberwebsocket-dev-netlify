@@ -2,6 +2,7 @@ import { businessContext, memberSystemFooter } from '../_shared/business-scope.t
 import { processNotificationBatches } from '../_shared/notification-batches.mjs';
 import { withBusinessModule, businessEnv, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { createClient, SupabaseClient } from '../_shared/business-runtime.ts';
+import { buildDirectEventAwardFlex } from "./direct-event-award.ts";
 import { buildLineFlexNotice } from "../_shared/line-flex.ts";
 import { replaceCurrentGrantSections } from "../_shared/grant-message-sections.ts";
 import { buildLatestAvailableOffersSection } from "../_shared/latest-available-offers.ts";
@@ -64,21 +65,21 @@ const DIRECT_EVENT_AWARD_NOTICE_PREFIX = "DIRECT-EVENT-AWARD-";
 function isDirectEventAwardNotification(row: any): boolean {
   return row?.created_by === "direct-event-award-automation";
 }
-async function canDeliverDirectEventAward(supabase: SupabaseClient, row: any): Promise<boolean> {
+async function directEventAwardForDelivery(supabase: SupabaseClient, row: any): Promise<{ticket_title:string;expires_at:string|null} | null> {
   const key = String(row.request_id || "");
   const claimId = key.slice(DIRECT_EVENT_AWARD_NOTICE_PREFIX.length);
   if(row.schedule_id !== key || !key.startsWith(DIRECT_EVENT_AWARD_NOTICE_PREFIX)
-    || !/^EC-[a-f0-9]{32}$/i.test(claimId) || !/^U[0-9a-f]{32}$/.test(String(row.line_user_id || ""))) return false;
+    || !/^EC-[a-f0-9]{32}$/i.test(claimId) || !/^U[0-9a-f]{32}$/.test(String(row.line_user_id || ""))) return null;
   const [member,claim] = await Promise.all([
     supabase.from("members").select("line_user_id,status,membership_status,is_test_account").eq("id",row.member_id).maybeSingle(),
-    supabase.from("event_ticket_claims").select("claim_id,member_id,administrator_issued,status")
+    supabase.from("event_ticket_claims").select("claim_id,member_id,administrator_issued,status,ticket_title,expires_at")
       .eq("claim_id",claimId).eq("member_id",row.member_id).maybeSingle(),
   ]);
   if(member.error || claim.error)throw new Error("DIRECT_EVENT_AWARD_NOTICE_CHECK_FAILED");
   return member.data?.line_user_id === row.line_user_id && member.data?.status === "active"
     && member.data?.membership_status === "active" && member.data?.is_test_account === false
     && claim.data?.claim_id === claimId && claim.data?.member_id === row.member_id
-    && claim.data?.administrator_issued === true && claim.data?.status === "claimed";
+    && claim.data?.administrator_issued === true && claim.data?.status === "claimed" ? claim.data : null;
 }
 
 function removeUriButtons(node: any, uri: string): void {
@@ -176,11 +177,13 @@ async function dispatchOne(supabase: SupabaseClient, token: string, row: any, ev
       return { sent:false,lineRequestId:"",error:"FRIEND_COUPON_NOTICE_INELIGIBLE",suppressed:true,action:"cancel" };
     }
     const isDirectEventAward = isDirectEventAwardNotification(row);
-    if (isDirectEventAward && !await canDeliverDirectEventAward(supabase,row)) {
+    const directAward = isDirectEventAward ? await directEventAwardForDelivery(supabase,row) : null;
+    if (isDirectEventAward && !directAward) {
       return { sent:false,lineRequestId:"",error:"DIRECT_EVENT_AWARD_NOTICE_INELIGIBLE",suppressed:true,action:"cancel" };
     }
-    const message = isFriendCoupon || isDirectEventAward
-      ? { type:"text", text:String(row.message_text) }
+    const message = directAward
+      ? buildDirectEventAwardFlex(directAward.ticket_title, directAward.expires_at)
+      : isFriendCoupon ? { type:"text", text:String(row.message_text) }
       : buildLineFlexNotice(await refreshScheduledMessage(supabase,row),{
         title:"會員權益通知",
         eyebrow:"MEMBER BENEFITS",

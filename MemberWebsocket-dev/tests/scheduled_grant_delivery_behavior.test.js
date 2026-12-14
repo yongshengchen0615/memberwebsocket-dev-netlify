@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const { webcrypto } = require('node:crypto');
+const { buildDirectEventAwardFlex } = require('../supabase/functions/scheduled-grant-messages/direct-event-award.ts');
 
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/scheduled-grant-messages/index.ts'), 'utf8');
 // The VM fixture strips imports from the Edge entrypoint, so load the actual
@@ -50,6 +51,7 @@ function fixture({ url = '', status = 200, acceptedId = '', testMember = false, 
     // business-runtime_test.ts covers the real scoped credential adapter.
     businessContext: () => context, memberSystemFooter: () => '會員系統', withBusinessModule: async (feature,run) => { modules.push(feature); return run(); },
     buildLineFlexNotice: () => ({ type: 'flex', contents: { header: { backgroundColor: '#315D50' }, body: { type: 'box', contents: [] }, footer: { type: 'box', contents: [] } } }),
+    buildDirectEventAwardFlex,
     replaceCurrentGrantSections: (text) => text,
     buildLatestAvailableOffersSection: async () => '',
     TextEncoder, Request, Response, Headers, AbortSignal, crypto: webcrypto,
@@ -172,7 +174,8 @@ test('direct event award sends only the queued individual claim on the merchant 
   const notice={...row,request_id:key,schedule_id:key,line_user_id:'U'+'4'.repeat(32),
     created_by:'direct-event-award-automation',message_text:'你已收到管理員發放的活動票券。'};
   const member={line_user_id:notice.line_user_id,status:'active',membership_status:'active'};
-  const claim={claim_id:claimId,member_id:notice.member_id,administrator_issued:true,status:'claimed'};
+  const claim={claim_id:claimId,member_id:notice.member_id,administrator_issued:true,status:'claimed',
+    ticket_title:'合成活動票券',expires_at:'2027-01-01T16:00:00Z'};
   const active={features:{membership:true,events:true},module_line:{
     membership:{notifications:{member:{mode:'disabled'}}},
     events:{notifications:{member:{mode:'custom'}}},
@@ -181,7 +184,12 @@ test('direct event award sends only the queued individual claim on the merchant 
   const accepted=fixture(defaults);
   assert.equal((await (await accepted.dispatch()).json()).sent,1);
   assert.deepEqual(accepted.modules,['events','events']);
-  assert.deepEqual(accepted.calls[0].body,{to:notice.line_user_id,messages:[{type:'text',text:notice.message_text}]});
+  assert.equal(accepted.calls[0].body.to,notice.line_user_id);
+  const messages=accepted.calls[0].body.messages;
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].type,'flex');
+  assert.equal(messages[0].altText,'收到活動票券｜合成活動票券｜管理員發放');
+  assert.match(JSON.stringify(messages[0]),/有效期限：2027-01-02 00:00/);
   const retried=fixture({...defaults,status:409,acceptedId:'accepted-once'});
   assert.equal((await (await retried.dispatch()).json()).sent,1);
   assert.equal(retried.calls[0].retryKey,accepted.calls[0].retryKey);

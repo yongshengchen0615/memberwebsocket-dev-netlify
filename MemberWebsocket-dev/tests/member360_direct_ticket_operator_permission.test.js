@@ -44,5 +44,8 @@ test('LINE is explicitly opt-in and only a same-claim queued notice may be sent'
  const html=read('admin/index.html'),sql=read('supabase/migrations/20261213111500_merchant_member360_direct_awards.sql');
  assert.match(html,/<input type="checkbox" id="directEventAwardNotifyLine">/);
  assert.match(sql,/IF p_notify_line THEN[\s\S]+scheduled_grant_messages[\s\S]+ON CONFLICT \(request_id\) DO NOTHING/);
- assert.match(read('supabase/functions/scheduled-grant-messages/index.ts'),/canDeliverDirectEventAward[\s\S]+administrator_issued === true/);
+ const worker=read('supabase/functions/scheduled-grant-messages/index.ts');
+ assert.match(worker,/directEventAwardForDelivery[\s\S]+administrator_issued === true/);
+ assert.match(worker,/isDirectEventAward && !directAward[\s\S]+buildDirectEventAwardFlex\(directAward.ticket_title, directAward.expires_at\)/);
+ assert.match(worker,/directEventAward \|\| isFixedTicketNotification\(row\) \? "events"/);
 });
