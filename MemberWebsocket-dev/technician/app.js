@@ -21,14 +21,16 @@
   };
 
   function readBusiness(url) {
-    const direct = url.searchParams.getAll('business');
-    const state = url.searchParams.get('liff.state') || '';
-    const question = state.indexOf('?');
-    const encoded = question < 0 ? state.replace(/^\?/, '') : state.slice(question + 1);
-    const paired = new URLSearchParams(encoded).getAll('business');
-    if (direct.length > 1 || paired.length > 1 ||
-        (direct.length && paired.length && direct[0] !== paired[0])) return '';
-    const selected = direct[0] ?? paired[0] ?? '';
+    const candidates = url.searchParams.getAll('business');
+    for (const state of url.searchParams.getAll('liff.state')) {
+      const question = state.indexOf('?');
+      const encoded = question < 0 ? state.replace(/^\?/, '') : state.slice(question + 1);
+      candidates.push(...new URLSearchParams(encoded).getAll('business'));
+    }
+    // The endpoint and invite can carry the same merchant, and LINE can
+    // concatenate both query strings. Never select between different values.
+    const unique = new Set(candidates);
+    const selected = unique.size === 1 ? unique.values().next().value : '';
     return selected.length >= 3 && selected.length <= 40 && slugPattern.test(selected) ? selected : '';
   }
 
