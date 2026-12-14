@@ -144,3 +144,23 @@ for(const kind of ['profile','services'])test(`isolated technician ${kind} permi
  await expect(list.getByRole('button',{name:label})).toHaveCount(0);
  expect(writes()).toHaveLength(1);
 });
+
+test('legacy technician tells service-only admin how to unlock service editing without sending a write',async({page},info)=>{
+ const data=fixture();data.features={membership:true,booking:true};
+ Object.assign(data.technicians[0],{gender:'unspecified',allowedServiceIds:null});
+ data.operatorCapabilities={technicianServices:true,technicianRoster:false};
+ host.sessions.set(info.testId,data);
+ await page.setViewportSize({width:320,height:740});
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#technicianTab').click();
+ await page.locator('#bookingAdminTechniciansSubtab').click();
+ const row=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
+ await row.getByRole('button',{name:/編輯可服務項目/}).click();
+ const dialog=page.getByRole('dialog',{name:/可服務項目/});
+ await expect(dialog.getByRole('status')).toContainText('請有技師基本資料編輯權限的管理員先補填性別');
+ await expect(dialog.getByRole('button',{name:'儲存修改'})).toHaveCount(0);
+ await expect(dialog.getByRole('button',{name:'編輯基本資料'})).toHaveCount(0);
+ await dialog.getByRole('button',{name:'關閉'}).click();
+ expect(data.calls.filter(call=>call.action.endsWith('.services.update'))).toHaveLength(0);
+});

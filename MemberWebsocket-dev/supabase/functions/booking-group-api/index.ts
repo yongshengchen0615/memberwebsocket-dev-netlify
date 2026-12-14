@@ -684,6 +684,9 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
       const code=result.error.message;
       if (code==="PLATFORM_CONFLICT") throw new ApiError(409,"CONFLICT","技師資料已更新，請重新開啟再修改。");
       if (code==="TECHNICIAN_NOT_FOUND") throw new ApiError(404,code,"找不到這位技師，請重新整理。");
+      if (code==="TECHNICIAN_GENDER_REQUIRED_FOR_SERVICES")
+        throw new ApiError(409,code,"這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。");
+      if (code==="INVALID_TECHNICIAN_GENDER") throw new ApiError(400,code,"請選擇技師性別。");
       if (code==="DUPLICATE_TECHNICIAN") throw new ApiError(409,code,"技師名稱不可重複。");
       if (["BUSINESS_FORBIDDEN","TECHNICIAN_UNAVAILABLE"].includes(code)) throw new ApiError(403,code,"目前沒有權限儲存技師資料。");
       if (["PLATFORM_INVALID_INPUT","TECHNICIAN_SERVICE_REQUIRED","INVALID_TECHNICIAN_SERVICES"].includes(code))

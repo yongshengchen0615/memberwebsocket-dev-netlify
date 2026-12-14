@@ -1100,6 +1100,8 @@
       wrapper.append(text, control);
       return wrapper;
     };
+    const genderConfigured = ['male', 'female'].includes(technician.gender);
+    const needsGender = kind === 'services' && !genderConfigured;
     let readFields;
     if (kind === 'profile') {
       const name = document.createElement('input');
@@ -1110,12 +1112,17 @@
       order.type = 'number'; order.required = true; order.min = '0'; order.max = '9999';
       order.value = String(technician.sortOrder ?? 0);
       const gender = document.createElement('select');
-      for (const [value, label] of [['unspecified','未設定'],['male','男'],['female','女']]) {
+      gender.required = true;
+      for (const [value, label] of [['','請選擇性別'],['male','男'],['female','女']]) {
         gender.add(new Option(label, value));
       }
-      gender.value = technician.gender || 'unspecified';
+      gender.value = genderConfigured ? technician.gender : '';
       form.append(field('技師名稱',name),field('排序',order),field('性別',gender));
       readFields = () => ({ name: name.value.trim(), sortOrder: order.valueAsNumber, gender: gender.value });
+    } else if (needsGender) {
+      error.textContent = detailEditable('profile')
+        ? '這位技師尚未設定性別。請先到「編輯基本資料」補填性別，再調整可服務項目。'
+        : '這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。';
     } else {
       const selected = Array.isArray(technician.allowedServiceIds) ? new Set(technician.allowedServiceIds) : null;
       const checkboxes = state.serviceCatalog.map(item => {
@@ -1136,10 +1143,11 @@
     }
     const save = document.createElement('button'), cancel = document.createElement('button');
     save.type = 'submit'; save.className = 'button'; save.textContent = '儲存修改';
-    cancel.type = 'button'; cancel.className = 'button button-outline'; cancel.textContent = '取消';
+    cancel.type = 'button'; cancel.className = 'button button-outline'; cancel.textContent = needsGender ? '關閉' : '取消';
     const footer = document.createElement('div');
     footer.className = 'booking-technician-details-actions';
-    footer.append(save, cancel);
+    if (!needsGender) footer.append(save);
+    footer.append(cancel);
     form.append(error, footer);
     dialog.append(heading, form);
     let attempt;
@@ -1156,7 +1164,7 @@
     dialog.addEventListener('cancel',event => { event.preventDefault(); if (!save.disabled) dismiss(true); });
     form.addEventListener('submit',async event => {
       event.preventDefault();
-      if (!current() || save.disabled) return;
+      if (!current() || needsGender || save.disabled) return;
       const fields = readFields();
       if (!fields) return dismiss(true);
       if (kind === 'services' && technician.isActive && !fields.serviceIds.length) {

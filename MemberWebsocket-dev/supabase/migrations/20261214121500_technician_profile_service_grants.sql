@@ -4,7 +4,7 @@ create function public.platform_admin_patch_technician(
 ) returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare
  t platform_private.tenants; tech uuid; request_id_value uuid; expected timestamptz; previous timestamptz;
- allowed boolean; active boolean; services uuid[]; valid_count integer; result jsonb;
+ allowed boolean; active boolean; saved_gender text; services uuid[]; valid_count integer; result jsonb;
  fingerprint text; operation text; replay platform_private.requests;
  uuid_pattern constant text := '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$';
  store_service constant uuid := '00000000-0000-4000-8000-000000000010';
@@ -41,21 +41,23 @@ begin
    or replay.payload_hash is distinct from fingerprint then raise exception 'PLATFORM_CONFLICT';end if;
   return replay.result;
  end if;
- execute format('select updated_at,is_active from %I.booking_technicians where id=$1 and removed_at is null for update',t.runtime_schema)
-  into previous,active using tech;
+ execute format('select updated_at,is_active,gender from %I.booking_technicians where id=$1 and removed_at is null for update',t.runtime_schema)
+  into previous,active,saved_gender using tech;
  if previous is null then raise exception 'TECHNICIAN_NOT_FOUND';end if;
  if expected is distinct from previous then raise exception 'PLATFORM_CONFLICT';end if;
  if p_kind='profile' then
   if jsonb_typeof(p_body->'name') is distinct from 'string'
    or char_length(btrim(p_body->>'name')) not between 1 and 80 or (p_body->>'name') ~ '[[:cntrl:]]'
-   or coalesce(p_body->>'gender','') not in ('male','female','unspecified')
    or jsonb_typeof(p_body->'sortOrder') is distinct from 'number' or coalesce(p_body->>'sortOrder','') !~ '^[0-9]{1,4}$'
   then raise exception 'PLATFORM_INVALID_INPUT';end if;
+  if coalesce(p_body->>'gender','') not in ('male','female') then raise exception 'INVALID_TECHNICIAN_GENDER';end if;
   begin
    execute format('update %I.booking_technicians set name=$1,gender=$2,sort_order=$3,updated_at=clock_timestamp() where id=$4',t.runtime_schema)
     using btrim(p_body->>'name'),p_body->>'gender',(p_body->>'sortOrder')::integer,tech;
   exception when unique_violation then raise exception 'DUPLICATE_TECHNICIAN';end;
  else
+  -- Legacy records may remain unspecified. Only the authorized profile editor can complete them.
+  if coalesce(saved_gender,'') not in ('male','female') then raise exception 'TECHNICIAN_GENDER_REQUIRED_FOR_SERVICES';end if;
   if jsonb_typeof(p_body->'serviceIds') is distinct from 'array' then raise exception 'PLATFORM_INVALID_INPUT';end if;
   if jsonb_array_length(p_body->'serviceIds')>200 or exists(
    select 1 from jsonb_array_elements_text(p_body->'serviceIds') v(x) where x is null or x !~ uuid_pattern)
