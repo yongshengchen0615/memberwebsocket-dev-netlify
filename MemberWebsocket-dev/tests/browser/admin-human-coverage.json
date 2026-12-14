@@ -153,7 +153,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "f6890cd95936fa44d2ef1af97eb8ba2d028d63a260e9546f1b44281c14937a71",
+    "admin/index.html": "1a1eb5318b35fa50a03e8d37cd997e3d366459bc2609b6490d5781b881807799",
     "admin/app.js": "e4f2597d85227b0143cdb43159d247c0a5315c43dfa767a8b4d28bf786445d98",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -164,8 +164,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "bf525c1eea01312e48e7a8122b05f2193c8826e9fd75fd276d589e4099345277",
-    "admin/booking-panel-core.js": "15ab89e5d813ac1bd9f815b23937f0c0add1765214031731dc23c5bf7b9487b7",
+    "admin/booking-panel.js": "7f57c14d668b671533f91b5f5cffbafb4129bac373352377c75704c7e3fca92e",
+    "admin/booking-panel-core.js": "89f0f92f3ee10030afaae440d419b0c5e1dfe38ada98b7b25de5720510012e91",
     "admin/booking-resources.js": "b6a83b03605bccb2772728b9fcb3b4e1ac0488f9e0587fde248dae265f6a407e",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -174,7 +174,7 @@
     "admin/ticket-visibility.js": "974db8bd1819d720713299ea83bb48490702cd876ba7ce9522953423abcdb9d1",
     "admin/workspace.html": "3d072b3c235783785c56bbae9a1d49ba64247269710d2ae27676bc989d7dc4ff",
     "platform/app.js": "6b61e38b43c987a6e7d9227980fe43a83f715cbef622d4f1bed965c389ef71e9",
-    "admin/business-workspace.js": "e893f38a57ab8fe48f5fcb266a891636996e89d02f4da463df27a25a76e316b9",
+    "admin/business-workspace.js": "0f3c4ff8b66085eba778a46a8479189ea0ed96f51bb04ec22653e684602f8034",
     "business-context.js": "ad86aa4d2c42b47c3e491261cc24f9167b067c5b5e07119689075b21a9ce5d5b",
     "admin/business-line-settings.js": "a3b53df0c7db324412e533c33fbff72d4b3e516541a382436a477388409d9f98",
     "admin/booking-risk.js": "d1cd70499bf8c26ef83208e8136ce7ab29b8d7aa11e9305b7de0fb03cc0ffb02",
@@ -1046,5 +1046,6 @@
   "rootBookingOrdinaryRejectionReview": "2026-12-13：保留 #828 確認及既有一般管理員拒絕。總管工作台只接受選定同店有效會員待確認預約，僅提供已啟用且不需要休假人員或時間衝突欄位的原因；取消對話不送寫入。platform-access 測 320px 高字級、設定頁不讀作業資料及隔離工作台；既有修改申請、特別拒絕與快照不開放。未發真 LINE。",
   "rootPendingQueueTransportReview": "2026-12-13 總管理端沿用待確認、確認預約與會員 360 發券操作。platform-access.spec.cjs 覆核獨立刷新、未送出的備註、筆數、切換 LINE 設定與離頁後晚回、隔離營運日曆、無操作時憑證到期、撤權、衝突、會員 360 離頁清除與恢復、發券權限停用與結果不明時保留同次 LINE 選項重試。未改一般管理員操作、伺服器授權或資料表。此清單與真人驗收分開記錄。",
   "removedQualificationReviewList": "2026-12-13：已移除資格只從總管理員審核清單隱藏；保留申請人狀態、歷史與原審核授權。AC-QUAL-REMOVE 驗明確確認、未知結果重試、重整隱藏及重新申請出現。無新資料寫入或通知。完整同版 CI 必須通過。",
-  "rootWorkbenchRenameScopeReview": "2026-12-14 總管理員選店工作台不以暫時工作階段標記查詢一般管理員改名權限。僅在改名按鈕具備 hidden 屬性時覆寫主題的顯示樣式。platform-access.spec.cjs 檢查進入與快取返回，merchant-workspace-v2.spec.cjs 的 AC-MERCHANT-NAME-004、005 覆核平台及一般管理員原有改名流程。未更動權限、路由或資料模型。"
+  "rootWorkbenchRenameScopeReview": "2026-12-14 總管理員選店工作台不以暫時工作階段標記查詢一般管理員改名權限。僅在改名按鈕具備 hidden 屬性時覆寫主題的顯示樣式。platform-access.spec.cjs 檢查進入與快取返回，merchant-workspace-v2.spec.cjs 的 AC-MERCHANT-NAME-004、005 覆核平台及一般管理員原有改名流程。未更動權限、路由或資料模型。",
+  "serviceCatalogActionVisibilityReview": "2026-12-14：缺少既有預約設定操作權限時，預約項目目錄保留唯讀資料；不顯示類型、排序、批次、價格及編輯入口，撤權清除草稿與視窗。技師審核及總管理預存保持原行為。"
 }

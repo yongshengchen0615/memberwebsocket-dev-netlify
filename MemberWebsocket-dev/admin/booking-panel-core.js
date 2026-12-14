@@ -4,6 +4,7 @@
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
   const PRIMARY_TAB_IDS = ['membersTab', 'cardsTab', 'eventsTab', 'calendarTab', 'clientPageTitleTab', 'technicianTab', 'lineSettingsTab', 'testModeTab'];
   const PRIMARY_PANEL_IDS = ['membersPanel', 'cardsPanel', 'eventsPanel', 'calendarPanel', 'clientPageTitleShortcut', 'technicianPanel', 'lineSettingsPanel', 'testModePanel'];
+  const canEditServiceCatalog=()=>window.BusinessWorkspace?.canEditServiceCatalog?.()!==false;
   const canConfigureBooking=()=>window.BusinessWorkspace?.canConfigure?.('booking') ?? (window.BusinessWorkspace?.allows('booking')!==false);
   const rootPendingQueueAllowed=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===true;
   const parkedBooking=()=>Boolean(window.NativeAdminWorkbench)&&window.BusinessWorkspace?.allows('booking')===false&&canConfigureBooking();
@@ -435,6 +436,7 @@
 
     cacheElements();
     bindEvents();
+    syncServiceCatalogAccess();
     syncSnapshotModeAvailability();
     setSubtab(state.subtab);
     if (els.bookingAdminTechniciansSubtab) setTechnicianSubtab(state.technicianSubtab);
@@ -948,7 +950,11 @@
   }
 
   const bookingRequest = (action, payload = {}, write = false) => requestFunction('booking-api', action, payload, write);
-  const manageRequest = (action, payload = {}, write = false) => requestFunction('booking-admin-api', action, payload, write);
+  const manageRequest = (action, payload = {}, write = false) => {
+    if(write&&!canEditServiceCatalog()&&/^admin\.booking\.(?:type\.|services?\.|price\.)/.test(action))
+      return Promise.reject(clientError('OPERATOR_ACTION_FORBIDDEN','目前沒有管理預約項目的權限。'));
+    return requestFunction('booking-admin-api', action, payload, write);
+  };
   const operationsRequest = (action, payload = {}, write = false) => requestFunction('booking-admin-operations', action, payload, write);
   const contactRequest = (action, payload = {}) => requestFunction('booking-contact-api', action, payload, false);
   const groupDetailsRequest = (action, payload = {}) => requestFunction('booking-group-details-api', action, payload, false);
@@ -1463,6 +1469,28 @@
           : '目前排序已儲存。上下移只調整本頁草稿，按「儲存排序」後才會正式套用。';
   }
 
+  let previousServiceCatalogAccess;
+  function syncServiceCatalogAccess(){
+    const allowed=canEditServiceCatalog();
+    if(!els.bookingAdminServicesPanel||previousServiceCatalogAccess===allowed)return;
+    previousServiceCatalogAccess=allowed;
+    for(const control of [
+      els.bookingAdminNewTypeButton,
+      els.bookingAdminNewServiceButton?.closest('.booking-admin-service-actions'),
+      els.bookingAdminTypeOrderStatus?.closest('.booking-admin-type-order-footer'),
+    ])if(control){control.hidden=!allowed;control.classList.toggle('hidden',!allowed);}
+    if(!allowed){
+      state.selected.clear();
+      state.typeOrderDraftIds=null;
+      state.typeOrderBaseRows=null;
+      if(els.bookingAdminCrudModal?.dataset.serviceCatalogEditor==='true')closeModal(true);
+      window.BookingPriceEditor?.closeForAccessRevocation?.();
+      clearMessage(els.bookingAdminTypeMessage);
+      clearMessage(els.bookingAdminServiceMessage);
+    }
+    renderTypes();renderServices();
+  }
+
   function renderTypes() {
     if (!els.bookingAdminTypeList) return;
     const rows = typeOrderRows();
@@ -1476,6 +1504,7 @@
       const title = document.createElement('strong'); title.textContent = type.name;
       const small = document.createElement('small'); small.textContent = [type.rewardMinutesPerPoint && type.rewardPointCardId ? `完成服務每 ${type.rewardMinutesPerPoint} 分鐘 → ${type.rewardPointCardTitle || '指定集點卡'} +1 點` : '未設定完成服務自動集點'].join(' · ');
       content.append(title, small);
+      if(!canEditServiceCatalog()){row.append(content);els.bookingAdminTypeList.appendChild(row);return;}
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
       actions.classList.add('booking-admin-type-actions');
       const moveControls = document.createElement('span');
@@ -1517,6 +1546,7 @@
   }
 
   function reorderType(index, offset) {
+    if(!canEditServiceCatalog())return;
     if (state.busy) return;
     const rows = typeOrderRows();
     const target = index + offset;
@@ -1546,6 +1576,7 @@
   }
 
   async function saveTypeOrder() {
+    if(!canEditServiceCatalog())return;
     if (state.busy || !typeOrderChanged()) return;
     if (typeOrderConflict()) {
       updateTypeOrderDraftStatus();
@@ -1703,6 +1734,7 @@
         upcoming.textContent = '下次調價：' + new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(service.nextPriceAt)) + '（台北時間）';
         text.append(upcoming);
       }
+      if(!canEditServiceCatalog()){left.style.gridTemplateColumns='1fr';left.append(text);row.append(left);serviceGroupList.appendChild(row);return;}
       left.append(check, text);
       const actions = document.createElement('span'); actions.className = 'booking-admin-actions'; actions.style.margin = '0';
       if (editableService(service)) actions.append(actionButton('修改', 'button button-outline', () => openServiceModal(service)));
@@ -1885,6 +1917,7 @@
     if(els.bookingAdminMessagesForm&&!canUseBookingSetting('messages')&&state.messagesDirty){
       renderMessages(true);clearMessage(els.bookingAdminMessagesStatus);
     }
+    syncServiceCatalogAccess();
     syncSnapshotModeAvailability();
     if (window.BusinessWorkspace?.allows('booking') === false) {
       clearCatalogPriceRefresh();
@@ -1914,6 +1947,7 @@
   }
 
   function openTypeModal(type) {
+    if(!canEditServiceCatalog())return;
     els.bookingAdminCrudModalTitle.textContent = type ? '修改項目類型' : '新增項目類型';
     const cards = state.catalog.pointCards || [];
     const cardOptions = ['<option value="">請選擇集點卡</option>', ...cards.map((card) => `<option value="${escapeAttr(card.id)}">${escapeHtml(card.title || card.cardId || '集點卡')}</option>`)].join('');
@@ -1983,10 +2017,11 @@
       }
       await runModalAction(async () => manageRequest(type ? 'admin.booking.type.update' : 'admin.booking.type.create', payload, true));
     });
-    if (showModal('type')) input.focus();
+    if (showModal('type',true)) input.focus();
   }
 
   async function deleteType(type) {
+    if(!canEditServiceCatalog())return;
     if (!window.confirm(`確定刪除項目類型「${type.name}」？\n若仍有預約項目使用，系統會拒絕刪除。`)) return;
     await runPageAction(els.bookingAdminTypeMessage, async () => manageRequest('admin.booking.type.delete', { typeId: type.id, ...(window.NativeAdminWorkbench ? {expectedUpdatedAt:type.updatedAt} : {}) }, true));
   }
@@ -1998,6 +2033,7 @@
   }
 
   function openServiceModal(service) {
+    if(!canEditServiceCatalog())return;
     if (service && !editableService(service)) return;
     if (!state.catalog.serviceTypes.length) return window.alert('請先新增至少一個項目類型。');
     els.bookingAdminCrudModalTitle.textContent = service ? '修改預約項目' : '新增預約項目';
@@ -2010,7 +2046,7 @@
       if (service) { payload.serviceId = service.serviceId; payload.expectedUpdatedAt = service.updatedAt || ''; if (state.config?.pricePublishing === true && !parkedBooking()) payload.expectedPrices = [{serviceId:service.serviceId,priceAmount:service.priceAmount,priceVersion:service.priceVersion}]; }
       await runModalAction(async () => manageRequest('admin.booking.service.save', payload, true));
     });
-    showModal(service ? (parkedBooking() ? 'service-draft' : '') : 'service-create');
+    showModal(service ? (parkedBooking() ? 'service-draft' : '') : 'service-create',true);
   }
 
   function readServiceForm(form) {
@@ -2026,6 +2062,7 @@
   }
 
   async function deleteService(service) {
+    if(!canEditServiceCatalog())return;
     if (!editableService(service, true)) return;
     if (parkedBooking() && service.preactivation !== true && !window.confirm('確定預存移除「' + service.title + '」？開通預約前不會變更正式項目。')) return;
     if ((!parkedBooking() || service.preactivation === true) && !window.confirm(`確定刪除預約項目「${service.title}」？\n既有預約紀錄會保留。`)) return;
@@ -2033,6 +2070,7 @@
   }
 
   function openBatchModal(mode) {
+    if(!canEditServiceCatalog())return;
     if (!state.catalog.serviceTypes.length) return window.alert('請先新增至少一個項目類型。');
     const source = mode === 'update' ? state.catalog.services.filter((service) => state.selected.has(service.serviceId) && editableService(service)) : [{}, {}];
     if (mode === 'update' && !source.length) return;
@@ -2053,7 +2091,7 @@
       if (!operations.length) return;
       await runModalAction(async () => manageRequest('admin.booking.services.batch', { operations, ...(mode === 'update' && !parkedBooking() && state.config?.pricePublishing === true ? {expectedPrices:source.map(service=>({serviceId:service.serviceId,priceAmount:service.priceAmount,priceVersion:service.priceVersion}))} : {}) }, true));
     });
-    showModal(mode === 'create' ? 'service-create' : (parkedBooking() ? 'service-draft' : ''));
+    showModal(mode === 'create' ? 'service-create' : (parkedBooking() ? 'service-draft' : ''),true);
   }
 
   function appendBatchRow(container, service, mode) {
@@ -2067,6 +2105,7 @@
   }
 
   async function batchDelete() {
+    if(!canEditServiceCatalog())return;
     const selected = state.catalog.services.filter((service) => state.selected.has(service.serviceId) && editableService(service));
     if (!selected.length || selected.some(service => !editableService(service, true)) || !window.confirm(`確定批次刪除 ${selected.length} 個預約項目？\n既有預約紀錄會保留。`)) return;
     const operations = selected.map((service) => ({ op: 'delete', serviceId: service.serviceId, expectedUpdatedAt: service.updatedAt || '' }));
@@ -4193,8 +4232,9 @@
     card.appendChild(note);
   }
 
-  function showModal(settingsForm = '') {
+  function showModal(settingsForm = '', serviceCatalogEditor = false) {
     const dialog = els.bookingAdminCrudModal;
+    dialog.dataset.serviceCatalogEditor=String(serviceCatalogEditor);
     if (['type','service-create','service-draft'].includes(settingsForm)) dialog.dataset.bookingSettingsForm = settingsForm;
     else delete dialog.dataset.bookingSettingsForm;
     window.BusinessWorkspace?.syncBookingDialogAccess?.();
@@ -4206,6 +4246,9 @@
     if (state.busy && force !== true) return;
     const dialog = els.bookingAdminCrudModal;
     dialog.classList.add('hidden');
+    // A feature-level revocation can close this dialog before the catalog's access update.
+    if(dialog.dataset.serviceCatalogEditor==='true')els.bookingAdminCrudModalBody.replaceChildren();
+    delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;
     window.BusinessWorkspace?.syncBookingDialogAccess?.();
   }

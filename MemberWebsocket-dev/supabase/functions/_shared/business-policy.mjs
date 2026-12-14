@@ -130,6 +130,7 @@ export function businessBootstrap(data,context){
    },
    bookingSettings:{shared:sharedBookingSettings,messages:sharedBookingSettings||(f.booking===true&&has('booking.messages')),
      risk:sharedBookingSettings||(f.booking===true&&has('booking.risk'))},
+   serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
