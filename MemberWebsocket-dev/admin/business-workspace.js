@@ -260,6 +260,7 @@
   const signature=[...Object.keys(panels),'frontdesk'].map(key=>data.features?.[key]===true?'1':'0').join('')
     +(data.features?.technician===false?'0':'1')+(canConfigureNative('membership',data)?'m':'')+(canConfigureNative('points',data)?'p':'')+(canConfigureNative('booking',data)?'b':'')+(canConfigureNative('events',data)?'e':'')+(canUseNativeTicketVisibility(data)?'v':'')+(closedEventDefinitions(data)?'d':'')+(closedActivityDefinitions(data)?'a':'')
     +(data.operatorCapabilities?.memberRecords===false?'0':'1')
+    +(data.operatorCapabilities?.technicianRoster===false?'0':'1')
     +(data.operatorCapabilities?.directEventAward===true?'1':'0')
     +Object.keys(grantFeatures).map(key=>canUseGrantOption(key,data)?'1':'0').join('')
     +['manage','grant'].map(key=>canUsePointsAction(key,data)?'1':'0').join('')

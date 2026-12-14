@@ -14,6 +14,11 @@
       browserAsset.searchParams.set('service-catalog-access', '20261214-2');
       script.src = browserAsset.href;
     }
+    if (name === 'booking-resources.js') {
+      const browserAsset = new URL(script.src);
+      browserAsset.searchParams.set('operator-roster', '20261214-1');
+      script.src = browserAsset.href;
+    }
     script.async = false;
     script.onload = resolve;
     script.onerror = () => reject(new Error(`載入 ${name} 失敗。`));
