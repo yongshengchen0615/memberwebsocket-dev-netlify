@@ -183,7 +183,7 @@
         </form>
       </div>
 
-      <details class="booking-admin-resource-box booking-admin-leave-policy" data-technician-leave-policy>
+      <details class="booking-admin-resource-box booking-admin-leave-policy hidden" data-technician-leave-policy hidden>
         <summary>
           <strong>技師排休限制</strong><span data-leave-summary>尚未載入</span>
           <small data-leave-overview hidden></small>
@@ -466,23 +466,29 @@
     const originalParent=panel.parentElement,originalNext=panel.nextElementSibling;
     const roster=panel.closest('#technicianRosterRoot');
     const note=panel.querySelector('[data-leave-activation]');
-    let loaded=null,busy=false,preconfiguring=false,hasDraft=false,rowId=0;
-    const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation,preconfiguring});
+    let loaded=null,busy=false,preconfiguring=false,hasDraft=false,rowId=0,accessRevision=0;
+    const editable=()=>preconfiguring||rosterEditable();
+    const scope=()=>({business:String(window.BusinessContext?.slug||state.config?.business||''),generation:window.BusinessContext?.generation,preconfiguring,accessRevision});
     function syncLeavePolicyLocation(){
       const parked=Boolean(window.NativeAdminWorkbench&&roster?.dataset.catalogOnly==='true'&&window.BusinessWorkspace?.canConfigure?.('booking'));
       if(parked!==preconfiguring){
-        preconfiguring=parked;panel.open=false;reset();
+        preconfiguring=parked;accessRevision++;panel.open=false;reset();
         if(parked)roster.insertBefore(panel,roster.firstChild);
         else originalParent.insertBefore(panel,originalNext);
       }
       note.hidden=!preconfiguring;
+      const hide=!editable();
+      if(hide!==panel.hidden){
+        panel.hidden=hide;panel.classList.toggle('hidden',hide);accessRevision++;
+        if(hide){panel.open=false;reset();}
+      }
     }
     syncLeavePolicyLocation();
     window.addEventListener('member-admin:features-updated',syncLeavePolicyLocation);
     const active=value=>{
       const current=scope();
-      return panel.isConnected&&(bookingGranted()||current.preconfiguring)&&value.business===current.business&&
-        value.generation===current.generation&&value.preconfiguring===current.preconfiguring;
+      return panel.isConnected&&editable()&&value.business===current.business&&
+        value.generation===current.generation&&value.preconfiguring===current.preconfiguring&&value.accessRevision===current.accessRevision;
     };
     const control=(parent,label,key,type,value,required)=>{
       const wrap=document.createElement('label'),input=document.createElement('input');
@@ -569,7 +575,7 @@
       return input.validity.valid?null:input;
     }
     async function perform(write=false,policy){
-      if(busy)return;
+      if(busy||!editable())return;
       const value=scope();
       if(!value.business||!window.TechnicianPortalAdmin?.managerRequest){
         status.textContent='目前無法確認商家，請重新載入。';return;
@@ -602,7 +608,7 @@
       else if(!loaded)void perform();
     });
     window.addEventListener('member-admin:features-updated',()=>{
-      if((!bookingGranted()&&!preconfiguring)||(loaded&&!active(loaded)))reset();
+      if(!editable()||(loaded&&!active(loaded)))reset();
     });
     retry.addEventListener('click',()=>{
       if(busy)return;

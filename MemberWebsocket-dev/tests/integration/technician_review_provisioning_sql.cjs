@@ -205,6 +205,14 @@ test('Owner technician roster and leave settings keep read and write permissions
   await h.db.exec(leave.slice(0,leave.indexOf('end $fn$;')+'end $fn$;'.length));
   await executeMigration(h.db,'20261211094600_merchant_owner_central_permissions.sql');
   await executeMigration(h.db,'20261211094700_merchant_owner_technician_permissions.sql');
+  const replacement=sql('20261204204600_booking_roster_internal_base_writers.sql');
+  const helper=replacement.indexOf('create function platform_private.booking_roster_replace_once');
+  await h.db.exec(replacement.slice(helper,replacement.indexOf('$fn$;',replacement.indexOf('$fn$',helper)+4)+5));
+  await executeMigration(h.db,'20261214061500_merchant_owner_technician_availability_grant.sql');
+  const definition=(await h.db.query("select pg_get_functiondef('public.platform_admin_technician_availability(text,uuid,timestamptz,uuid,text,jsonb)'::regprocedure) as source")).rows[0].source;
+  assert.match(definition,/if p_action<>'get' and not platform_private\.merchant_owner_permission_allows\([\s\S]*?array\['booking'\],array\['booking\.roster'\]\)/);
+  assert.match(definition,/require_operator_action\(p_actor,p_tenant_id,p_issued_at,case when p_action<>'get' then 'booking\.roster' end\)/);
+
   await h.db.query("update platform_private.tenants set features=features||'{\"membership\":true,\"booking\":true}'::jsonb where id=$1",[t.id]);
   const args=action=>({p_action:action,p_actor:owner,p_tenant_id:t.id,p_issued_at:tokenTime(),p_body:{}});
   const r=(rpc,action,extra={})=>h.rpc(rpc,{...args(action),...extra});

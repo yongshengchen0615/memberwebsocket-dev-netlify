@@ -17,6 +17,7 @@
     if (name === 'booking-resources.js') {
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('operator-roster', '20261214-1');
+      browserAsset.searchParams.set('technician-scheduling-access', '20261214-1');
       script.src = browserAsset.href;
     }
     script.async = false;
