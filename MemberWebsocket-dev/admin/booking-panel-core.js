@@ -486,7 +486,7 @@
       updateMessagesDraft();
     });
     els.bookingAdminMessagesDiscard.addEventListener('click', () => {
-      if (state.messagesSaving || !state.messagesDirty) return;
+      if (state.messagesSaving || !state.messagesDirty || !canUseBookingSetting('messages')) return;
       renderMessages(true);
       showMessage(els.bookingAdminMessagesStatus, '已還原至目前伺服器訊息；未儲存的修改已捨棄。', 'success');
     });
@@ -510,6 +510,7 @@
     els.bookingAdminMessagesSubtab.addEventListener('click', () => setSubtab('messages'));
     els.bookingAdminRiskSubtab.addEventListener('click', () => setSubtab('risk'));
     els.bookingAdminRiskOpenAdvanceSettings.addEventListener('click', () => {
+      if(!canUseBookingSetting('shared'))return;
       setSubtab('settings');
       els.bookingAdminAdvanceDays.focus();
     });
@@ -619,6 +620,44 @@
     });
   }
 
+  const canUseBookingSetting=key=>window.BusinessWorkspace?.canUseBookingSetting?.(key)!==false;
+  let riskSettingAllowed=canUseBookingSetting('risk');
+  let riskAccessRevision=0;
+  let riskNeedsReload=false;
+  let riskReload=null;
+
+  function renderRiskSettings() {
+    if (!canUseBookingSetting('risk') || riskNeedsReload) return;
+    const revision=riskAccessRevision;
+    const request=(action,body)=>{
+      if (revision!==riskAccessRevision) throw new Error('請重新開啟爽約與預約限制設定。');
+      return bookingRiskRequest(action,body);
+    };
+    window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request});
+  }
+
+  function loadRiskSettingsAfterRegrant() {
+    const mount=els.bookingAdminRiskMount;
+    if (!mount || !riskNeedsReload || riskReload || !canUseBookingSetting('risk')) return;
+    const revision=riskAccessRevision;
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent='正在載入最新爽約政策…';
+    mount.replaceChildren(status);
+    riskReload=bookingRiskRequest('get',{}).then(result=>{
+      if (revision!==riskAccessRevision || !canUseBookingSetting('risk')) return;
+      if (!result?.policy) throw new Error('無法載入最新政策');
+      riskNeedsReload=false;
+      mount.replaceChildren();
+      renderRiskSettings();
+    }).catch(()=>{
+      if (revision===riskAccessRevision) status.textContent='無法載入最新政策，請再點一次本分頁重試。';
+    }).finally(()=>{
+      if (revision===riskAccessRevision) riskReload=null;
+    });
+  }
+
+
   function setSubtab(subtab) {
     const native = Boolean(window.NativeAdminWorkbench);
     if(native)for(const row of els.bookingPanel.querySelectorAll('[data-booking-customer-count]'))row.hidden=true;
@@ -629,14 +668,18 @@
     if (activationHint) activationHint.textContent=parked?'另行開通預約後套用':'儲存後立即套用';
     const calendar = document.getElementById('bookingOverviewCalendarWorkspace');
     if (calendar && native) calendar.hidden = parked;
-    if (native && els.bookingAdminRiskSubtab) {
-      els.bookingAdminRiskSubtab.hidden = false;
-      els.bookingAdminRiskSubtab.disabled = false;
-    }
     const allowed = ['settings', 'messages', 'risk', 'queue'];
-    const rootQueue = rootPendingQueueAllowed();
+    const visibility={
+      settings:canUseBookingSetting('shared'),
+      messages:canUseBookingSetting('messages'),
+      risk:canUseBookingSetting('risk'),
+      queue:!parked&&(!native||rootPendingQueueAllowed()),
+    };
+    const advanceShortcut=els.bookingAdminRiskOpenAdvanceSettings;
+    if(advanceShortcut){advanceShortcut.hidden=!visibility.settings;advanceShortcut.classList.toggle('hidden',!visibility.settings);}
+    const rootQueue=visibility.queue;
     const wasQueue = state.subtab === 'queue';
-    state.subtab = allowed.includes(subtab) && (!parked || subtab === 'settings' || subtab === 'messages' || subtab === 'risk') && !(native && subtab === 'queue' && !rootQueue) ? subtab : native ? 'settings' : 'queue';
+    state.subtab=visibility[subtab]?subtab:(visibility.queue&&!native?'queue':allowed.find(key=>visibility[key]));
     if (native && els.bookingAdminQueueSubtab) {
       els.bookingAdminQueueSubtab.hidden = !rootQueue;
       els.bookingAdminQueueSubtab.disabled = !rootQueue;
@@ -659,12 +702,14 @@
     Object.entries(tabs).forEach(([key, pair]) => {
       const [tab, panel] = pair;
       const active = key === state.subtab;
+      if(tab){tab.hidden=!visibility[key];tab.disabled=!visibility[key];tab.classList.toggle('hidden',!visibility[key]);}
       tab?.classList.toggle('active', active);
       tab?.setAttribute('aria-selected', String(active));
       if (tab) tab.tabIndex = active ? 0 : -1;
       panel?.classList.toggle('hidden', !active);
     });
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
+    if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
   }
 
   function activateBookingPanel() {
@@ -1092,7 +1137,7 @@
       const selectionChanged = [...state.selected].sort().join('|') !== [...nextSelected].sort().join('|');
 
       state.booking = nextBooking;
-      window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
+      renderRiskSettings();
       state.catalog = nextCatalog;
       syncTypeRewardCards();
       if (acceptCatalog && !parked) scheduleCatalogPriceRefresh(catalog, nextCatalog.services);
@@ -1309,7 +1354,7 @@
   function renderSettings(force = false) {
     const settings = state.booking.settings || {};
     renderMessages();
-    window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
+    renderRiskSettings();
     for (const field of els.bookingAdminSettingsForm.querySelectorAll('[data-legacy-booking-hours]')) {
       field.hidden = settings.technicianHoursEnabled === true;
       field.classList.toggle('hidden', field.hidden);
@@ -1739,7 +1784,7 @@
 
   async function saveSettings(event) {
     event.preventDefault();
-    if (state.busy || !canConfigureBooking()) return;
+    if (state.busy || !canConfigureBooking() || !canUseBookingSetting('shared')) return;
     const minAdvanceDays = Number(els.bookingAdminAdvanceDays.value);
     const maxAdvanceDays = Number(els.bookingAdminMaxAdvanceDays.value);
     const pendingBookingLimit = els.bookingAdminPendingBookingLimit.valueAsNumber;
@@ -1826,6 +1871,20 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    const riskAllowed=canUseBookingSetting('risk');
+    if (riskSettingAllowed&&!riskAllowed) {
+      riskAccessRevision++;
+      riskNeedsReload=true;
+      riskReload=null;
+      els.bookingAdminRiskMount?.replaceChildren();
+    }
+    riskSettingAllowed=riskAllowed;
+    if(els.bookingAdminSettingsForm&&!canUseBookingSetting('shared')&&state.settingsDirty){
+      renderSettings(true);clearMessage(els.bookingAdminSettingsMessage);
+    }
+    if(els.bookingAdminMessagesForm&&!canUseBookingSetting('messages')&&state.messagesDirty){
+      renderMessages(true);clearMessage(els.bookingAdminMessagesStatus);
+    }
     syncSnapshotModeAvailability();
     if (window.BusinessWorkspace?.allows('booking') === false) {
       clearCatalogPriceRefresh();
@@ -3704,7 +3763,10 @@
   }
 
   async function bookingRiskRequest(action, body) {
+    if(action!=='get'&&!canUseBookingSetting('risk'))throw new Error('目前沒有調整爽約與預約限制的權限。');
+    const revision=riskAccessRevision, scope=window.BusinessContext?.generation;
     const result = await bookingRequest('admin.booking.risk.'+action, body, action !== 'get');
+    if (revision!==riskAccessRevision || scope!==window.BusinessContext?.generation) return null;
     if (result?.policy) { state.booking.noShowRisk = result; updateNoShowButtons(); }
     return result;
   }

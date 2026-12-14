@@ -115,6 +115,7 @@ export function businessBootstrap(data,context){
  }
  const technicians=f.booking===true&&f.technician!==false;
  const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
+ const sharedBookingSettings=f.booking===true&&has('booking.settings');
  const memberPointsGrant=f.membership===true&&f.points===true&&has('points.grant');
  const memberTimeGrant=f.membership===true&&has('membership.grant');
  out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
@@ -127,6 +128,8 @@ export function businessBootstrap(data,context){
     terms:f.membership===true&&(has('membership.terms')||has('membership.manage'))
      ||(grants==null&&['points','events','calendar','booking'].some(key=>f[key]===true)),
    },
+   bookingSettings:{shared:sharedBookingSettings,messages:sharedBookingSettings||(f.booking===true&&has('booking.messages')),
+     risk:sharedBookingSettings||(f.booking===true&&has('booking.risk'))},
    technicianReview:adminCanReviewTechnicians(context),
    technicianRoster:technicians&&has('booking.roster')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
