@@ -69,8 +69,15 @@
     if(!ownerFeatureFence||ownerFeatureFence.scope!==scope||version>ownerFeatureFence.version){
       ownerFeatureFence={scope,version,features:{...snapshot}};
     }else if(version===ownerFeatureFence.version){
-      ownerFeatureFence.features=Object.fromEntries(Object.entries(ownerFeatureFence.features)
+      const previous=ownerFeatureFence.features;
+      const narrowed=Object.fromEntries(Object.entries(previous)
         .map(([key,value])=>[key,value===true&&snapshot[key]===true]));
+      // Operational grants report only a negative merchant technician flag.
+      // Omission is not revocation; a known disable stays sticky until a
+      // newer authoritative tenant version arrives.
+      if(previous.technician===false||snapshot.technician===false)narrowed.technician=false;
+      else if(previous.technician===true)narrowed.technician=true;
+      ownerFeatureFence.features=narrowed;
     }
     return {...ownerFeatureFence.features};
   }

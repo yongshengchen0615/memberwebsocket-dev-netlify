@@ -124,3 +124,47 @@ test('AC-SETTINGS-GRANT-008: mounted owner editor supports initially disabled an
   mount(settings(false,'another-merchant'));assert.equal(checked(),null,'one merchant’s grant never leaks to the next merchant');
  }finally{w.close();}
 });
+
+test('owner operational snapshot cannot hide authorized technician LINE settings by omitting the merchant flag',async()=>{
+ const dom=new JSDOM('<nav id="businessLineFeatureNav" role="tablist"></nav><div id="businessLineFeatureContent"></div>',{
+  url:'https://fixture.test/admin/?business=synthetic',runScripts:'outside-only',pretendToBeVisual:true
+ }),w=dom.window;
+ try{
+  const {operatorFeatureScope}=await import('../../supabase/functions/_shared/merchant-operator-policy.mjs');
+  w.AbortSignal=AbortSignal;
+  w.MemberAdminSession={get:()=>({config:{business:'synthetic',supabaseFunctionUrl:'https://fixture.test/functions/v1/api'},idToken:'synthetic'})};
+  let remote={booking:true,technician:true},version=4;
+  w.fetch=async()=>({ok:true,json:async()=>({ok:true,data:{owner:true,permissions:{memberLineSettings:true},
+   tenant:{slug:'synthetic',status:'active',version,features:remote,line:{},moduleLine:{}}}})});
+  let reads=0,disposals=0;
+  w.TechnicianPortalAdmin={mount:()=>({load:()=>reads++,dispose:()=>disposals++})};
+  w.eval(fs.readFileSync(path.resolve(__dirname,'../../admin/business-line-settings.js'),'utf8'));
+  const apply=features=>w.BusinessLineSettings.apply({features,business:{slug:'synthetic'}});
+  const tab=()=>w.document.querySelector('#businessLineFeatureTab-technician');
+  const refresh=async()=>{w.dispatchEvent(new w.Event('focus'));for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));};
+  const runtime=()=>operatorFeatureScope(remote,{booking:true});
+  await apply(runtime());
+  assert.ok(tab());assert.equal(reads,0,'technician settings are still lazy');
+  tab().click();
+  assert.ok(reads>0);
+  await apply(runtime()); // projection intentionally omits the positive merchant flag
+  assert.ok(tab(),'omitted technician flag is not a revocation');
+  assert.equal(disposals,0);
+  await apply(operatorFeatureScope({booking:true,technician:false},{booking:true}));
+  assert.equal(tab(),null);assert.equal(disposals,1);
+  await refresh();
+  assert.equal(tab(),null,'stale same-version authorization must not undo an explicit disable');
+  version++;await refresh();
+  assert.ok(tab(),'fresh authoritative enable restores the tab');
+  remote={booking:true};version++;await refresh();
+  assert.ok(tab(),'legacy merchant with implicit technician enablement');
+  await apply(operatorFeatureScope({booking:true,technician:false},{booking:true}));
+  assert.equal(tab(),null,'explicit disable closes an implicitly enabled legacy tab');
+  await refresh();
+  assert.equal(tab(),null,'same-version omission cannot clear an explicit disable');
+  version++;await refresh();
+  assert.ok(tab());
+  await apply({booking:false});
+  assert.equal(tab(),null,'booking revocation still closes technician LINE');
+ }finally{w.close();}
+});
