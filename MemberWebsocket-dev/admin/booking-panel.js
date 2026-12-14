@@ -11,7 +11,7 @@
       browserAsset.searchParams.set('root-booking-confirm', '20261213-2');
       browserAsset.searchParams.set('root-booking-reject', '20261213-3');
       browserAsset.searchParams.set('booking-setting-access', '20261214-2');
-      browserAsset.searchParams.set('service-catalog-access', '20261214-1');
+      browserAsset.searchParams.set('service-catalog-access', '20261214-2');
       script.src = browserAsset.href;
     }
     script.async = false;

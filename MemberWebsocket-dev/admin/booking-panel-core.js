@@ -1483,9 +1483,7 @@
       state.selected.clear();
       state.typeOrderDraftIds=null;
       state.typeOrderBaseRows=null;
-      if(els.bookingAdminCrudModal?.dataset.serviceCatalogEditor==='true'){
-        closeModal(true);els.bookingAdminCrudModalBody.replaceChildren();
-      }
+      if(els.bookingAdminCrudModal?.dataset.serviceCatalogEditor==='true')closeModal(true);
       window.BookingPriceEditor?.closeForAccessRevocation?.();
       clearMessage(els.bookingAdminTypeMessage);
       clearMessage(els.bookingAdminServiceMessage);
@@ -4248,6 +4246,8 @@
     if (state.busy && force !== true) return;
     const dialog = els.bookingAdminCrudModal;
     dialog.classList.add('hidden');
+    // A feature-level revocation can close this dialog before the catalog's access update.
+    if(dialog.dataset.serviceCatalogEditor==='true')els.bookingAdminCrudModalBody.replaceChildren();
     delete dialog.dataset.serviceCatalogEditor;
     delete dialog.dataset.bookingSettingsForm;
     window.BusinessWorkspace?.syncBookingDialogAccess?.();
