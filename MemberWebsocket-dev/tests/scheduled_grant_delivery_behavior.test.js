@@ -167,24 +167,27 @@ test('friend coupon only sends the granted notice through membership and checks 
   }
 });
 
-test('direct event award sends only the queued individual claim on the merchant member route', async()=>{
+test('direct event award sends only the queued individual claim on the merchant activity-ticket route', async()=>{
   const claimId='EC-'+'a'.repeat(32),key='DIRECT-EVENT-AWARD-'+claimId;
   const notice={...row,request_id:key,schedule_id:key,line_user_id:'U'+'4'.repeat(32),
     created_by:'direct-event-award-automation',message_text:'你已收到管理員發放的活動票券。'};
   const member={line_user_id:notice.line_user_id,status:'active',membership_status:'active'};
   const claim={claim_id:claimId,member_id:notice.member_id,administrator_issued:true,status:'claimed'};
-  const active={features:{membership:true,events:true}};
+  const active={features:{membership:true,events:true},module_line:{
+    membership:{notifications:{member:{mode:'disabled'}}},
+    events:{notifications:{member:{mode:'custom'}}},
+  }};
   const defaults={rows:[notice],context:active,member,claim};
   const accepted=fixture(defaults);
   assert.equal((await (await accepted.dispatch()).json()).sent,1);
-  assert.deepEqual(accepted.modules,['membership','membership']);
+  assert.deepEqual(accepted.modules,['events','events']);
   assert.deepEqual(accepted.calls[0].body,{to:notice.line_user_id,messages:[{type:'text',text:notice.message_text}]});
   const retried=fixture({...defaults,status:409,acceptedId:'accepted-once'});
   assert.equal((await (await retried.dispatch()).json()).sent,1);
   assert.equal(retried.calls[0].retryKey,accepted.calls[0].retryKey);
   for(const override of [
     {context:{features:{membership:true,events:false}}},
-    {context:{...active,module_line:{membership:{notifications:{member:{mode:'disabled'}}}}}},
+    {context:{...active,module_line:{membership:{notifications:{member:{mode:'custom'}}},events:{notifications:{member:{mode:'disabled'}}}}}},
     {claim:{...claim,administrator_issued:false}},
     {claim:{...claim,member_id:'different-member'}},
     {claim:{...claim,status:'used'}},
