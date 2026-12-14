@@ -2382,6 +2382,13 @@
     };
     const detailGroupName=key=>['booking.technician-review','booking.technician-profile','booking.technician-services','booking.roster'].includes(key)
       ?'技師':detailGroupLabels[key.split('.')[0]]||'其他操作';
+    const detailGroupDescriptions={
+      '會員與集點':'會員資料、服務時數與點數',
+      '活動與票券':'活動使用條件、票券規則與發放',
+      '預約與櫃檯':'預約處理、服務規則與櫃檯設定',
+      '技師':'申請審核、基本資料、服務項目與班表排休',
+      '測試':'測試功能與測試資料'
+    };
     let detailPanelSequence=0;
     const statuses={pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'};
     // The per-merchant modal is never mounted on the ordinary admin workspace.
@@ -2518,8 +2525,28 @@
       let detailMode=initialDetailMode;
       const resetDetails=document.createElement('button');resetDetails.type='button';resetDetails.className='secondary';
       resetDetails.textContent='取消細項設定';
-      const detailHelp=document.createElement('p');detailHelp.className='hint';
-      detailHelp.textContent='可直接勾選操作，不必先選上方功能。勾選後會切換為自訂，只授予已勾選的操作；「完整管理」包含該組所有細項。會員使用紀錄需單獨勾選。直接發券須能開啟會員 360。';
+      const detailHelp=document.createElement('div');detailHelp.className='merchant-operator-detail-guide';
+      const detailSteps=document.createElement('ol');
+      for(const text of ['展開要調整的分類','直接勾選操作，不必先勾上方功能','確認後儲存或更新核准功能']){
+        const step=document.createElement('li');step.textContent=text;detailSteps.append(step);
+      }
+      const detailExample=document.createElement('p');detailExample.hidden=!featureInputs.has('points');
+      const detailExampleTitle=document.createElement('strong');detailExampleTitle.textContent='只讓這位管理員發點數？';
+      detailExample.append(detailExampleTitle,document.createTextNode(' 展開「會員與集點」，只勾「發放點數」。'));
+      const detailRules=document.createElement('div');
+      const detailRulesTitle=document.createElement('button');detailRulesTitle.type='button';
+      detailRulesTitle.className='secondary merchant-operator-detail-rules';detailRulesTitle.textContent='查看授權規則';
+      detailRulesTitle.setAttribute('aria-expanded','false');
+      const detailRulesText=document.createElement('p');detailRulesText.hidden=true;
+      detailRulesText.id='merchant-operator-detail-rules-'+(++detailPanelSequence);
+      detailRulesTitle.setAttribute('aria-controls',detailRulesText.id);
+      detailRulesTitle.addEventListener('click',()=>{
+        detailRulesText.hidden=!detailRulesText.hidden;
+        detailRulesTitle.setAttribute('aria-expanded',String(!detailRulesText.hidden));
+      });
+      detailRulesText.textContent='勾選操作會切換為細項設定。要開放整組操作，可選擇該組的「完整管理」（如有提供）。會員使用紀錄需單獨勾選。直接發券須能開啟會員 360。';
+      detailRules.append(detailRulesTitle,detailRulesText);
+      detailHelp.append(detailSteps,detailExample,detailRules);
       const detailChoices=document.createElement('div');detailChoices.className='merchant-operator-detail-groups';
       const detailInputs=new Map(),detailGroups=new Map();
       const emptyDetails=document.createElement('p');emptyDetails.className='hint';
@@ -2530,7 +2557,10 @@
         const group=document.createElement('div');group.className='merchant-operator-detail-group';
         const heading=document.createElement('button');heading.type='button';
         heading.className='merchant-operator-detail-toggle';
-        const label=document.createElement('span');label.textContent=name;
+        const label=document.createElement('span');label.className='merchant-operator-detail-name';label.textContent=name;
+        const description=document.createElement('span');description.className='merchant-operator-detail-description';
+        description.textContent=detailGroupDescriptions[name]||'查看這組可調整的操作';
+        label.append(description);
         const count=document.createElement('span');count.className='merchant-operator-detail-count';
         const panel=document.createElement('div');panel.className='features merchant-operator-settings-choices';
         panel.id='merchant-operator-detail-panel-'+(++detailPanelSequence);
@@ -2559,11 +2589,20 @@
         const field={input,feature};detailInputs.set(key,field);group.fields.push(field);
       }
       detailChoices.append(emptyDetails);
+      const unavailableModules=[...new Set(Object.keys(actionLabels).map(key=>key.split('.')[0]))]
+        .filter(feature=>!featureInputs.has(feature)).map(feature=>featureLabels[feature]);
+      if(featureInputs.has('booking')&&item.tenantFeatures?.technician===false)unavailableModules.push('技師');
+      const unopened=document.createElement('p');unopened.className='merchant-operator-detail-unopened';
+      unopened.hidden=unavailableModules.length===0;
+      const unopenedTitle=document.createElement('strong');unopenedTitle.textContent='商家尚未開通';
+      unopened.append(unopenedTitle,document.createTextNode('：'+unavailableModules.join('、')));
       function syncDetailChoices(){
         const enabledGroups=[];
         for(const group of detailGroups.values()){
           const enabled=group.fields.filter(({feature})=>featureInputs.get(feature).checked);
-          group.count.textContent='已勾選 '+(detailMode?enabled.filter(({input})=>input.checked).length:0)+'／'+group.fields.length;
+          const selected=enabled.filter(({input})=>input.checked).length;
+          group.count.textContent=!enabled.length?'未授權':!detailMode?'沿用功能授權'
+            :selected?'已選 '+selected+' 項操作':'未選細項';
           if(enabled.length)enabledGroups.push(group);
         }
         emptyDetails.hidden=detailGroups.size>0;
@@ -2622,7 +2661,7 @@
         syncDetailChoices();
       });
       syncDetailChoices();
-      detailFields.append(detailHelp,detailChoices,resetDetails);
+      detailFields.append(detailHelp,detailChoices,unopened,resetDetails);
       detailFields.hidden=item.status==='removed';
       function read(){
         const selected=Object.fromEntries([...featureInputs].filter(([,input])=>input.checked).map(([key])=>[key,true]));
