@@ -11,6 +11,9 @@
   const NO_SHOW_EARLY_REASON = '服務結束後才能標記無故未到。';
   const STATUS_LABELS = { pending: '待確認', confirmed: '已確認', completed: '服務已完成', rejected: '未通過', cancelled: '已取消', no_show: '無故未到' };
   const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+  let rootCancellationRevision = 0;
+  let rootCancellationRead = null;
+  let rootCancellationWriting = false;
   const state = {
     config: null,
     booking: { settings: {}, bookings: [], groups: {}, technicians: [], primaryTechnicianId: '', frontdeskConflictPolicy: {}, rejectionSettings: null },
@@ -122,6 +125,7 @@
         <button id="bookingAdminMessagesSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminMessagesPanel">訊息設定</button>
         <button id="bookingAdminRiskSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminRiskPanel">爽約與預約限制</button>
         <button id="bookingAdminQueueSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminQueuePanel">用戶預約<span id="bookingAdminQueueSubtabCount"></span></button>
+        <button id="rootCancellationTab" class="booking-admin-filter-button hidden" type="button" role="tab" aria-selected="false" aria-controls="rootCancellationPanel" hidden>取消申請</button>
       </nav>
 
       <div class="booking-admin-subtab-panels">
@@ -334,6 +338,14 @@
           <p id="bookingAdminRiskAdvanceHint" class="booking-admin-risk-note">提前預約天數與最遠可預約日期仍在「預約共用設定」；本頁爽約政策只限制新的線上預約。</p>
           <div id="bookingAdminRiskMount" class="booking-admin-risk-mount"></div>
         </section>
+        <section id="rootCancellationPanel" class="booking-admin-card booking-admin-operations-panel hidden" role="tabpanel" aria-labelledby="rootCancellationTab">
+          <div class="booking-admin-section-heading">
+            <div><h3>待處理的取消申請</h3><p>確認取消後，原時段重新開放。保留原預約則只結束這筆申請。</p></div>
+            <button id="rootCancellationRefresh" type="button" class="text-button">重新讀取</button>
+          </div>
+          <p id="rootCancellationStatus" role="status" aria-live="polite"></p>
+          <div id="rootCancellationRows" class="booking-admin-queue"></div>
+        </section>
         <section id="bookingAdminQueuePanel" class="booking-admin-card booking-admin-operations-panel hidden" role="tabpanel" aria-labelledby="bookingAdminQueueSubtab">
           <div class="booking-admin-section-heading booking-admin-operations-heading">
             <div><p class="kicker">Booking operations</p><h3>預約處理</h3><p id="bookingAdminSnapshotModeHint">一般預約與快照收據採不同審核流程，請先選擇要處理的工作類型。</p></div>
@@ -471,7 +483,7 @@
     [
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
-      'bookingAdminSubtabs','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
+      'bookingAdminSubtabs','rootCancellationTab','rootCancellationPanel','rootCancellationRefresh','rootCancellationStatus','rootCancellationRows','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminRootPendingRefresh','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
@@ -516,7 +528,7 @@
       setSubtab('settings');
       els.bookingAdminAdvanceDays.focus();
     });
-    bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab]);
+    bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab, els.rootCancellationTab]);
     bindTabKeys(els.bookingAdminTechnicianSubtabs, [els.bookingAdminTechniciansSubtab, els.bookingAdminServicesSubtab]);
     els.bookingAdminQueueSubtab.addEventListener('click', () => {
       const entering = state.subtab !== 'queue';
@@ -526,6 +538,15 @@
     els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
       if (rootPendingQueueAllowed()) void refreshRootQueue(true);
     });
+    els.rootCancellationTab.addEventListener('click', () => {
+      setSubtab('cancellations');
+      if (rootCancellationVisible()) void refreshRootCancellation();
+    });
+    els.rootCancellationRefresh.addEventListener('click', () => { void refreshRootCancellation(); });
+    if (window.NativeAdminWorkbench) {
+      for (const event of ['native-admin:access-ended','pagehide','member-admin-session-cleared'])
+        window.addEventListener(event, clearRootCancellation);
+    }
     window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
     if (window.NativeAdminWorkbench) {
       window.addEventListener('pagehide', clearRootBookingQueue);
@@ -676,6 +697,7 @@
       messages:canUseBookingSetting('messages'),
       risk:canUseBookingSetting('risk'),
       queue:!parked&&(!native||rootPendingQueueAllowed()),
+      cancellations:!parked&&native&&rootPendingQueueAllowed(),
     };
     const advanceShortcut=els.bookingAdminRiskOpenAdvanceSettings;
     if(advanceShortcut){advanceShortcut.hidden=!visibility.settings;advanceShortcut.classList.toggle('hidden',!visibility.settings);}
@@ -700,6 +722,7 @@
       messages: [els.bookingAdminMessagesSubtab, els.bookingAdminMessagesPanel],
       risk: [els.bookingAdminRiskSubtab, els.bookingAdminRiskPanel],
       queue: [els.bookingAdminQueueSubtab, els.bookingAdminQueuePanel],
+      cancellations: [els.rootCancellationTab, els.rootCancellationPanel],
     };
     Object.entries(tabs).forEach(([key, pair]) => {
       const [tab, panel] = pair;
@@ -710,6 +733,7 @@
       if (tab) tab.tabIndex = active ? 0 : -1;
       panel?.classList.toggle('hidden', !active);
     });
+    if (state.subtab !== 'cancellations') clearRootCancellation();
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
     if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
   }
@@ -725,6 +749,7 @@
     if (!canConfigureBooking()) return;
     if (!parkedBooking()) window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-opened'));
     setSubtab(state.subtab);
+    if (rootCancellationVisible()) void refreshRootCancellation();
     if (!state.loading) refreshAll(false, true);
     else if (rootBookingQueueVisible()) void refreshRootQueue();
   }
@@ -790,8 +815,98 @@
     }
   }
 
+  function rootCancellationVisible() {
+    return rootPendingQueueAllowed() && state.subtab === 'cancellations' &&
+      !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden') &&
+      Boolean(window.NativeAdminWorkbench?.getSession());
+  }
+
+  function clearRootCancellation() {
+    rootCancellationRevision++;
+    rootCancellationRead = null;
+    els.rootCancellationRows?.replaceChildren();
+    if (els.rootCancellationStatus) els.rootCancellationStatus.textContent = '';
+    if (els.rootCancellationRefresh) els.rootCancellationRefresh.disabled = false;
+  }
+
+  function rootCancellationStillCurrent(revision, businessGeneration) {
+    return rootCancellationVisible() && revision === rootCancellationRevision &&
+      businessGeneration === window.BusinessContext?.generation;
+  }
+
+  function refreshRootCancellation(message = '') {
+    if (!rootCancellationVisible() || rootCancellationWriting) return;
+    if (rootCancellationRead) return rootCancellationRead;
+    clearRootCancellation();
+    const revision = rootCancellationRevision, generation = window.BusinessContext?.generation;
+    const isCurrent = () => rootCancellationStillCurrent(revision, generation);
+    els.rootCancellationStatus.textContent = '正在讀取取消申請…';
+    els.rootCancellationRefresh.disabled = true;
+    rootCancellationRead = window.NativeAdminWorkbench.request('admin.booking.cancellation.queue',{}).then(result => {
+      if (!isCurrent()) return;
+      if (!Array.isArray(result?.requests) || result.requests.some(row => !row?.bookingId ||
+        !row.updatedAt || !['pending','confirmed'].includes(row.status))) throw new Error('無法確認取消申請資料。');
+      result.requests.forEach(row => {
+        const card = document.createElement('article');
+        card.className = 'booking-admin-booking';
+        const title = document.createElement('h4');
+        title.textContent = row.memberDisplayName || '會員';
+        const summary = document.createElement('p');
+        const start = String(row.startAt || '').replace('T',' ').slice(0,16) || [row.bookingDate,row.startTime].filter(Boolean).join(' ');
+        summary.textContent = [start, row.status === 'confirmed' ? '已確認' : '待確認', row.partySize ? row.partySize + ' 位' : ''].filter(Boolean).join(' · ');
+        const actions = document.createElement('div');
+        actions.className = 'booking-admin-actions';
+        for (const [decision,label] of [['approved','確認取消'],['rejected','保留原預約']]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'booking-admin-filter-button';
+          button.textContent = label;
+          button.addEventListener('click', () => { void reviewRootCancellation(row,decision,summary.textContent,isCurrent); });
+          actions.append(button);
+        }
+        card.append(title,summary,actions);
+        els.rootCancellationRows.append(card);
+      });
+      els.rootCancellationStatus.textContent = [message,
+        result.requests.length ? '顯示 ' + result.requests.length + ' 筆，最多 250 筆。' : '目前沒有待確認的取消申請'].filter(Boolean).join(' ');
+    }).catch(error => {
+      if (isCurrent()) els.rootCancellationStatus.textContent = error?.message || '無法讀取取消申請，請重新讀取。';
+    }).finally(() => {
+      if (!isCurrent()) return;
+      rootCancellationRead = null;
+      els.rootCancellationRefresh.disabled = false;
+    });
+    return rootCancellationRead;
+  }
+
+  async function reviewRootCancellation(row, decision, when, isCurrent) {
+    if (!isCurrent() || rootCancellationWriting) return;
+    const approving = decision === 'approved', name = row.memberDisplayName || '此會員';
+    if (!window.confirm((approving ? '確認取消 ' : '保留 ') + name + '（' + when + '）的原預約？') || !isCurrent()) return;
+    rootCancellationWriting = true;
+    els.rootCancellationRows.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    els.rootCancellationRefresh.disabled = true;
+    els.rootCancellationStatus.textContent = '正在處理…';
+    let message = '';
+    try {
+      const result = await window.NativeAdminWorkbench.request('admin.booking.cancellation.review',{
+        bookingId:row.bookingId,expectedUpdatedAt:row.updatedAt,decision,
+      });
+      if (result?.booking?.bookingId !== row.bookingId || result.booking.decision !== decision ||
+        result.booking.status !== (approving ? 'cancelled' : row.status)) throw new Error('無法確認取消申請的結果。');
+      message = approving ? '已確認取消，原預約時段已重新開放。' : '已保留原預約，取消申請已結束。';
+      window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
+    } catch (error) {
+      message = error?.message || '無法確認處理結果，請先重新讀取清單。';
+    } finally {
+      rootCancellationWriting = false;
+    }
+    if (isCurrent()) void refreshRootCancellation(message);
+    else if (rootCancellationVisible()) void refreshRootCancellation();
+  }
+
   function deactivateBookingPanel() {
-    if (window.NativeAdminWorkbench) clearRootBookingQueue();
+    if (window.NativeAdminWorkbench) { clearRootBookingQueue(); clearRootCancellation(); }
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));
