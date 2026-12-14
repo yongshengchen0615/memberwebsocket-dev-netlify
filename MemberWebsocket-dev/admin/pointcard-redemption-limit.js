@@ -6,9 +6,12 @@
   function featureGranted() {
     return window.NativeAdminWorkbench
       ? window.BusinessWorkspace?.canConfigure?.('points')===true
-      : window.BusinessWorkspace?.allows?.('points')!==false;
+      : window.BusinessWorkspace?.allows?.('points')!==false
+        && window.BusinessWorkspace?.canUsePointsAction?.('manage')!==false;
   }
   function clearDisabledSettings() {
+    const panel=document.getElementById('pointCardGlobalTicketSettings');
+    if(panel){panel.hidden=true;panel.classList.add('hidden');}
     state.savedLimit = null;
     state.updatedAt = '';
     state.pendingActivation = state.draftConflict = false;
@@ -190,6 +193,8 @@
 
   async function loadSetting() {
     if (!featureGranted()) { clearDisabledSettings(); return; }
+    const panel=document.getElementById('pointCardGlobalTicketSettings');
+    if(panel){panel.hidden=false;panel.classList.remove('hidden');}
     if (state.loading) return state.loading;
     state.loading = (async () => {
       const result = await extensionRequest('admin.settings.get');
@@ -218,7 +223,7 @@
     const refresh = () => {
       if (!featureGranted()) { clearDisabledSettings(); return; }
       const panel = document.getElementById('pointCardGlobalTicketSettings');
-      if (!state.saving && panel && panel.dataset.dirty !== 'true') {
+      if (!state.saving && panel && (panel.hidden||panel.dataset.dirty !== 'true')) {
         loadSetting().catch((error) => showMessage(error && error.message || '無法同步票券使用設定。', true));
       }
     };

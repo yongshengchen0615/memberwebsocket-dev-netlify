@@ -43,3 +43,13 @@ test('AC-004/011: pending price reschedule, cancellation and conflict keep the i
  page.once('dialog',dialog=>dialog.accept());await d.getByRole('button',{name:'取消排程',exact:true}).click();
  await expect(d.getByRole('status')).toContainText('排程已取消');expect(await page.evaluate(()=>calls.find(x=>x.action.endsWith('.cancel')).payload.publicationId)).toBe('future-1');
 });
+
+test('revoking catalog management closes an unsaved price editor',async({page})=>{
+ await page.goto(base);
+ await page.getByRole('button',{name:'調整價格'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByLabel('新價格（NT$）').fill('950');
+ await page.evaluate(()=>BookingPriceEditor.closeForAccessRevocation());
+ await expect(dialog).toHaveCount(0);
+ expect(await page.evaluate(()=>calls.filter(x=>!x.action.endsWith('.catalog')).length)).toBe(0);
+});

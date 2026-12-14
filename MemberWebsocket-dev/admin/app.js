@@ -223,10 +223,16 @@
       renderTechnicianLeaveCalendar();
     });
     window.addEventListener('member-admin:features-updated', () => {
+      syncTierSettingsAccess(state.entitlements?.membershipTierEnabled!==false&&window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')!==false);
       if (window.BusinessWorkspace?.allows('booking') === false) {
         resetLegacyClosures();
         state.operationalBookings = [];
       }
+      if(!els.grantModal.classList.contains('hidden')&&openedGrantPermissions!==grantPermissionSignature()){
+        if(state.grantSaving)els.grantModal.classList.add('hidden');
+        else closeGrantModal();
+      }
+      syncPointsManagement();
       if(!canUseMemberAction('status'))closeMemberModal();
       if(!canUseMemberAction('grantPresets'))closeMessagePresetModal();
       if(window.BusinessWorkspace?.canReadMemberRecords?.()===false)closeMemberRecordsModal();
@@ -402,7 +408,7 @@
     const hint = document.createElement('p'); hint.className = 'card-sort-hint'; hint.textContent = '電腦可拖曳排序；手機請使用每張卡右側的上下按鈕，完成後按「儲存排序」。';
     const message = document.createElement('p'); message.id = 'cardSortMessage'; message.className = 'form-message hidden'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
     const saveButton = document.createElement('button'); saveButton.id = 'saveCardSortButton'; saveButton.type = 'button'; saveButton.className = 'button button-dark card-sort-save'; saveButton.textContent = '儲存排序';
-    cardList.insertBefore(hint, els.cardListItems); cardList.insertBefore(message, els.cardListItems); cardList.insertBefore(saveButton, els.cardListItems); els.cardSortMessage = message; els.cardSortSaveButton = saveButton;
+    cardList.insertBefore(hint, els.cardListItems); cardList.insertBefore(message, els.cardListItems); cardList.insertBefore(saveButton, els.cardListItems); els.cardSortMessage = message; els.cardSortSaveButton = saveButton; els.cardSortHint = hint;
   }
 
   function prepareEditorModals() {
@@ -431,7 +437,7 @@
   }
 
   function openEditorModal(key, opener) {
-    const entry = state.editorModals[key]; if (!entry) return;
+    const entry = state.editorModals[key]; if (!entry || (['card','ticket'].includes(key)&&!canManagePoints())) return;
     if(key==='calendar')entry.modal.dataset.activityDefinitionDraft=String(window.BusinessWorkspace?.closedActivityDefinitions?.()===true);
     if(key==='eventTicket'){
       entry.modal.dataset.eventDefinitionDraft=String(window.BusinessWorkspace?.closedEventDefinitions?.()===true);
@@ -1113,6 +1119,7 @@
   async function saveTierSettings(event) {
     event.preventDefault();
     if (state.entitlements?.membershipTierEnabled === false) return;
+    if (window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')===false) return;
     if (requireRefreshBeforeWrite(els.tierSettingsFormMessage)) return; hideMessage(els.tierSettingsFormMessage);
     const tierSettings = collectTierSettings();
     const invalid = tierSettings.some((setting, index) => !Number.isInteger(setting.requiredServiceMinutes) || setting.requiredServiceMinutes < 0 || setting.requiredServiceMinutes > 10000000 || !MEMBERSHIP_TIER_STYLE_KEYS.includes(setting.styleKey) || (index === 0 ? setting.requiredServiceMinutes !== 0 : setting.requiredServiceMinutes <= tierSettings[index - 1].requiredServiceMinutes));
@@ -1888,13 +1895,14 @@
     grantAction.className = 'button button-dark';
     grantAction.textContent = '＋ 發放';
     grantAction.addEventListener('click', async () => {
+      if(!canOpenMemberGrant())return;
       state.memberRecords.childOpener = grantAction;
       grantAction.disabled = true;
       const stillSelected=()=>!window.NativeAdminWorkbench || (state.memberRecords.childOpener===grantAction &&
         !els.memberRecordsModal.classList.contains('hidden') && state.memberRecords.lineUserId===member.lineUserId);
       hideMessage(els.memberRecordsModalMessage);
       try {
-        if ((!window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('points')===true) && !state.loadedPanels.cards) await ensureAdminPanelData('cards');
+        if (canUseGrantOption('points') && !state.loadedPanels.cards) await ensureAdminPanelData('cards');
         if(stillSelected())openGrantModal(member);
       } catch (error) {
         if(!stillSelected())return;
@@ -1937,12 +1945,9 @@
     }
 
     const mayChangeStatus=canUseMemberAction('status'),mayRemove=canUseMemberAction('remove');
-    if(mayChangeStatus&&mayRemove)actions.append(statusAction, grantAction, removeAction);
-    else{
-      if(mayChangeStatus)actions.append(statusAction);
-      actions.append(grantAction);
-      if(mayRemove)actions.append(removeAction);
-    }
+    if(mayChangeStatus)actions.append(statusAction);
+    if(canOpenMemberGrant())actions.append(grantAction);
+    if(mayRemove)actions.append(removeAction);
 
     appendAwardAction();
     els.memberRecordsOverview.replaceChildren(hero, metricGrid, actions);
@@ -2363,15 +2368,45 @@
     }
   }
 
+  function canManagePoints(){ return window.BusinessWorkspace?.canUsePointsAction?.('manage')!==false; }
+  let pointsManagementAllowed;
+  function syncPointsManagement(){
+    const canManage=canManagePoints();
+    if(pointsManagementAllowed===canManage)return;
+    pointsManagementAllowed=canManage;
+    for(const item of [els.newCardButton,els.newTicketButton,els.cardSortSaveButton,els.cardSortHint]){
+      if(item)item.hidden=!canManage;
+    }
+    if(!canManage){
+      if(state.cardSortDrag&&typeof state.cardSortDrag.item.releasePointerCapture==='function'){
+        try{state.cardSortDrag.item.releasePointerCapture(state.cardSortDrag.pointerId);}catch(_){}
+      }
+      state.cardSortDrag=null;
+      if(state.cardSortDirty){
+        const order=new Map(state.cardSortOriginalOrder.map((id,index)=>[id,index]));
+        state.cards.sort((a,b)=>(order.get(String(a.cardId))??Infinity)-(order.get(String(b.cardId))??Infinity));
+        state.cardSortDirty=false;
+      }
+      const copy=document.getElementById('settingsCopyModal');
+      if(copy?.dataset.businessRequires==='points')copy.classList.add('hidden');
+      hideMessage(els.cardSortMessage);
+      for(const key of ['card','ticket']){
+        if(!state.editorModals[key]?.modal.classList.contains('hidden'))closeEditorModal(key);
+      }
+    }
+    renderCardList();renderTicketList();
+  }
   function renderCardList() {
     els.cardResultCount.textContent = String(state.cards.length); els.cardEmptyState.classList.toggle('hidden', state.cards.length !== 0);
     els.cardListItems.replaceChildren(...state.cards.map((card, index) => {
       const cardId = String(card.cardId); const titleText = String(card.title || '未命名集點卡');
-      const item = document.createElement('article'); item.className = 'card-sort-item'; item.dataset.cardSortItem = 'true'; item.dataset.cardId = cardId; item.setAttribute('aria-roledescription', '可拖曳集點卡');
-      const button = document.createElement('button'); button.type = 'button'; button.className = 'card-list-item card-list-item-main'; button.dataset.cardId = cardId; button.setAttribute('aria-selected', cardId === state.selectedCardId ? 'true' : 'false'); button.style.setProperty('--card-accent', safeAccent(card.accent));
+      const item = document.createElement('article'); item.className = 'card-sort-item'; item.dataset.cardSortItem = 'true'; item.dataset.cardId = cardId; if(canManagePoints())item.setAttribute('aria-roledescription', '可拖曳集點卡');
+      const editable=canManagePoints();
+      const button = document.createElement(editable?'button':'div'); if(editable)button.type = 'button'; button.className = 'card-list-item card-list-item-main'; button.dataset.cardId = cardId; button.setAttribute('aria-selected', cardId === state.selectedCardId ? 'true' : 'false'); button.style.setProperty('--card-accent', safeAccent(card.accent));
       const title = document.createElement('strong'); const dot = document.createElement('i'); title.append(dot, document.createTextNode(titleText));
       const meta = document.createElement('small'); meta.textContent = cardSortMeta(card, index);
       button.append(title, meta);
+      if(!editable){button.removeAttribute('aria-selected');button.removeAttribute('data-card-id');item.append(button);return item;}
       const controls = document.createElement('div'); controls.className = 'card-sort-controls'; controls.setAttribute('aria-label', `調整${titleText}顯示順序`);
       controls.append(createCardSortMoveButton(cardId, titleText, 'up', index === 0), createCardSortMoveButton(cardId, titleText, 'down', index === state.cards.length - 1));
       item.append(button, controls); return item;
@@ -2387,6 +2422,7 @@
   }
 
   function handleCardListClick(event) {
+    if(!canManagePoints())return;
     const move = event.target instanceof Element ? event.target.closest('[data-card-sort-move]') : null;
     if (move) { adjustCardSortPosition(move.dataset.cardId, move.dataset.cardSortMove === 'up' ? -1 : 1); return; }
     if (state.suppressCardClick) return;
@@ -2395,7 +2431,7 @@
   }
 
   function handleCardSortPointerDown(event) {
-    if (state.cardSortBusy || state.writeConfirmationRequired || (event.pointerType && event.pointerType !== 'mouse') || (event.button !== undefined && event.button !== 0)) return;
+    if (!canManagePoints() || state.cardSortBusy || state.writeConfirmationRequired || (event.pointerType && event.pointerType !== 'mouse') || (event.button !== undefined && event.button !== 0)) return;
     // Keep the move buttons' click target; pointer capture would retarget their
     // native mouse click to the card and open its editor instead of sorting.
     if (event.target instanceof Element && event.target.closest('[data-card-sort-move]')) return;
@@ -2479,7 +2515,7 @@
   }
 
   async function saveCardSort() {
-    if (state.cardSortBusy || !state.cardSortDirty || requireRefreshBeforeWrite(els.cardSortMessage)) return;
+    if (!canManagePoints() || state.cardSortBusy || !state.cardSortDirty || requireRefreshBeforeWrite(els.cardSortMessage)) return;
     const cardOrders = state.cards.map((card, index) => ({ cardId: String(card.cardId), sortOrder: index, expectedUpdatedAt: String(card.updatedAt || '') }));
     state.cardSortBusy = true; updateCardSortSaveState(); showOperationProgress('正在儲存集點卡排序…');
     try {
@@ -2559,6 +2595,7 @@
       const save=document.getElementById(saveId);if(!save)continue;
       const button=document.createElement('button');button.type='button';button.className='button button-refresh';button.id='copySettings-'+kind;button.textContent='複製已儲存設定';save.before(button);
       button.addEventListener('click',()=>{
+        if(kind!=='event'&&!canManagePoints())return;
         const fixed=kind==='event'&&document.getElementById('eventTicketType').value==='fixed'?window.FixedTicketAdmin?.selected():null;
         const sourceId=fixed?.fixedTicketId||document.getElementById(idField).value;
         const copyKind=fixed?'fixed':kind;
@@ -2582,7 +2619,7 @@
         const close=()=>{if(busy)return;modal.classList.add('hidden');button.focus();};cancel.onclick=close;
         modal.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){const nodes=[input,cancel,confirm].filter(x=>!x.disabled);const i=nodes.indexOf(document.activeElement);event.preventDefault();nodes[(i+(event.shiftKey?-1:1)+nodes.length)%nodes.length]?.focus();}};
         confirm.onclick=async()=>{
-          if(busy||!input.reportValidity())return;
+          if((kind!=='event'&&!canManagePoints())||busy||!input.reportValidity())return;
           const title=input.value.trim();if(!title)return;
           if(!operation || operation.title!==title)operation={title,requestId:'COPY-'+crypto.randomUUID()};
           busy=true;confirm.disabled=true;cancel.disabled=true;input.disabled=true;status.textContent='正在建立草稿…';
@@ -2604,7 +2641,7 @@
   }
 
   async function saveCard(event) {
-    event.preventDefault(); if (requireRefreshBeforeWrite(els.cardFormMessage)) return; hideMessage(els.cardFormMessage);
+    event.preventDefault(); if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return; hideMessage(els.cardFormMessage);
     const rewards = collectRewards(); const expiryMode = String(els.cardExpiryMode.value || 'unlimited'); const expiresOn = String(els.cardExpiresOn.value || '').trim(); const usageMethod = String(els.cardUsageMethod.value || '').trim(); const usageInstructions = String(els.cardUsageInstructions.value || '').trim(); const benefitDescription = String(els.cardBenefitDescription.value || '').trim();
     const validationMessage = validatePublicStatus(els.cardStatus.value, '集點卡') || validateRewardEditor(String(els.cardTitle.value || '').trim(), rewards) || validateCardGuidance(usageMethod, usageInstructions, benefitDescription) || validateCardExpiry(expiryMode, expiresOn);
     if (validationMessage) return showMessage(els.cardFormMessage, validationMessage);
@@ -2618,7 +2655,7 @@
   }
 
   async function archiveCard() {
-    if (requireRefreshBeforeWrite(els.cardFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return;
     const cardId = String(els.cardId.value || '').trim();
     if (!cardId || els.archiveCardButton.disabled) return;
     if (!window.confirm('封存後不再接受新的集點；會員端會同步隱藏這張卡與相關票券，但所有資料與歷史紀錄都會保留。確定要封存嗎？')) return;
@@ -2633,7 +2670,7 @@
   }
 
   async function deleteCard() {
-    if (requireRefreshBeforeWrite(els.cardFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.cardFormMessage)) return;
     const cardId = String(els.cardId.value || '').trim();
     const cardTitle = String(els.cardTitle.value || '這張集點卡').trim();
     if (!cardId || els.deleteCardButton.disabled || deletingParkedPointSettings()) return;
@@ -2654,7 +2691,8 @@
 
   function renderTicketList() {
     els.ticketResultCount.textContent = String(state.tickets.length); els.ticketEmptyState.classList.toggle('hidden', state.tickets.length !== 0);
-    els.ticketListItems.replaceChildren(...state.tickets.map((ticket) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'card-list-item'; button.dataset.ticketTemplateId = String(ticket.ticketTemplateId); button.setAttribute('aria-selected', String(ticket.ticketTemplateId) === state.selectedTicketId ? 'true' : 'false'); const title = document.createElement('strong'); title.textContent = String(ticket.title || '未命名票券'); const meta = document.createElement('small'); meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : '優惠券'} · ${statusLabel(ticket.status)}`; button.append(title, meta); return button; }));
+    const editable=canManagePoints();
+    els.ticketListItems.replaceChildren(...state.tickets.map((ticket) => { const button = document.createElement(editable?'button':'div'); button.className = 'card-list-item'; if(editable){button.type='button';button.dataset.ticketTemplateId = String(ticket.ticketTemplateId); button.setAttribute('aria-selected', String(ticket.ticketTemplateId) === state.selectedTicketId ? 'true' : 'false');} const title = document.createElement('strong'); title.textContent = String(ticket.title || '未命名票券'); const meta = document.createElement('small'); meta.textContent = `${ticket.ticketType === 'lottery' ? '抽獎券' : '優惠券'} · ${statusLabel(ticket.status)}`; button.append(title, meta); return button; }));
   }
   function bookingServiceTitle(serviceId) {
     const service = state.bookingServices.find((item) => String(item?.serviceId || '') === String(serviceId || ''));
@@ -2858,7 +2896,7 @@
     return total === 10000 ? '' : '同一張抽獎券的獎項機率合計必須正好是 100%。';
   }
   async function saveTicket(event) {
-    event.preventDefault(); if (state.ticketSaving || requireRefreshBeforeWrite(els.ticketFormMessage)) return; hideMessage(els.ticketFormMessage);
+    event.preventDefault(); if (!canManagePoints() || state.ticketSaving || requireRefreshBeforeWrite(els.ticketFormMessage)) return; hideMessage(els.ticketFormMessage);
     const ticket = { ticketTemplateId: els.ticketTemplateId.value, title: String(els.ticketTitle.value || '').trim(), ticketType: els.ticketType.value, description: String(els.ticketDescription.value || '').trim(), usageMethod: String(els.ticketUsageMethod.value || '').trim(), usageInstructions: String(els.ticketUsageInstructions.value || '').trim(), status: els.ticketStatus.value, requiresLocation: document.getElementById('ticketRequiresLocation').checked, redemptionLocations: window.TicketLocationEditors.template.get(), prizes: els.ticketType.value === 'lottery' ? collectTicketPrizes() : [] };
     const validationMessage = validateTicket(ticket);
     if (validationMessage) return showMessage(els.ticketFormMessage, validationMessage);
@@ -2871,7 +2909,7 @@
     } catch (error) { handleActionError(error, els.ticketFormMessage); } finally { setTicketSaving(false); setSaving(els.saveTicketButton, false); }
   }
   async function deleteTicket() {
-    if (requireRefreshBeforeWrite(els.ticketFormMessage)) return;
+    if (!canManagePoints() || requireRefreshBeforeWrite(els.ticketFormMessage)) return;
     const ticketTemplateId = String(els.ticketTemplateId.value || '').trim();
     const title = String(els.ticketTitle.value || '這張票券').trim();
     if (!ticketTemplateId || els.deleteTicketButton.disabled || deletingParkedPointSettings()) return;
@@ -3181,6 +3219,10 @@
     });
     const memberTierField=document.getElementById('memberTier');
     if(memberTierField?.closest('label'))memberTierField.closest('label').hidden=!enabled;
+    syncTierSettingsAccess(enabled&&window.BusinessWorkspace?.canConfigureMembershipSetting('tiers')!==false);
+    window.dispatchEvent(new CustomEvent('admin:membership-tier-feature-changed',{detail:{enabled}}));
+  }
+  function syncTierSettingsAccess(enabled){
     const tierTab=document.getElementById('memberTierSettingsTab');
     const tierPanel=document.getElementById('memberTierSettingsPanel');
     if(tierTab){
@@ -3195,7 +3237,6 @@
     }
     els.saveTierSettingsButton.disabled=!enabled;
     if(!enabled&&tierTab?.getAttribute('aria-selected')==='true') window.MemberWorkspaceTabs?.select('directory');
-    window.dispatchEvent(new CustomEvent('admin:membership-tier-feature-changed',{detail:{enabled}}));
   }
   function updateEventTicketTierSummary() {
     const root = document.getElementById('eventTicketAllowedTiers');
@@ -4350,9 +4391,23 @@
     finally { setSaving(els.saveMessagePresetButton, false); }
   }
 
+  const canUseGrantOption=key=>window.BusinessWorkspace?.canUseGrantOption?.(key)!==false;
+  const canOpenMemberGrant=()=>canUseGrantOption('points')||canUseGrantOption('serviceTime');
+  const grantPermissionSignature=()=>['points','serviceTime','byService'].map(canUseGrantOption).join(',');
+  let openedGrantPermissions='';
+  function syncGrantPermissionFields(services){
+    for(const [field,kind] of [[els.grantStampsEnabled,'points'],[els.grantServiceTimeEnabled,'serviceTime']]){
+      const section=field.closest('fieldset');
+      if(section){
+        section.hidden=services||!canUseGrantOption(kind);
+        section.classList.toggle('hidden',section.hidden);
+      }
+    }
+  }
   function openGrantModal(member) {
     const native=Boolean(window.NativeAdminWorkbench);
-    if(native && (!canUseMemberAction('manualGrant') || member.status!=='active'))return;
+    if(!canOpenMemberGrant()||state.grantSaving||(native && (!canUseMemberAction('manualGrant') || member.status!=='active')))return;
+    openedGrantPermissions=grantPermissionSignature();
     const activeCards = activeGrantCards();
     state.grantRequestId = createRequestId();
     resetServiceGrant();
@@ -4366,8 +4421,10 @@
     els.grantServiceTimeMinutes.value = '';
     renderGrantMessagePresetOptions();
     els.grantMessageSection.classList.toggle('hidden',native);
-    const serviceModeAvailable=!native||canUseNativeServiceGrant();
-    els.grantMode.closest('label').hidden=!serviceModeAvailable;
+    const serviceModeAvailable=canUseGrantOption('byService');
+    const modeLabel=els.grantMode.closest('label');
+    modeLabel.hidden=!serviceModeAvailable;
+    modeLabel.classList.toggle('hidden',!serviceModeAvailable);
     els.grantMode.querySelector('option[value="services"]').hidden=!serviceModeAvailable;
     document.getElementById('nativeGrantNotice').hidden=!native;
     els.grantPointRows.replaceChildren();
@@ -4380,7 +4437,7 @@
     hideMessage(els.grantFormMessage);
     els.grantModal.classList.remove('hidden');
 
-    const focusTarget = activeCards.length ? els.grantStampsEnabled : els.grantServiceTimeEnabled;
+    const focusTarget = activeCards.length ? els.grantStampsEnabled : canUseGrantOption('serviceTime')?els.grantServiceTimeEnabled:els.closeGrantModal;
     window.requestAnimationFrame(() => {
       if (els.grantModal.classList.contains('hidden')) return;
       try { focusTarget.focus({ preventScroll: true }); } catch (_) { focusTarget.focus(); }
@@ -4389,6 +4446,7 @@
   function closeGrantModal() {
     if (state.grantSaving) return;
     state.grantRequestId = '';
+    openedGrantPermissions='';
     serviceGrant.version++;
     els.grantModal.classList.add('hidden');
     if (!els.memberRecordsModal.classList.contains('hidden')) {
@@ -4396,7 +4454,7 @@
       state.memberRecords.childOpener = null;
     }
   }
-  function activeGrantCards() { return window.BusinessWorkspace?.allows('points')===false?[]:state.cards.filter((card) => card.status === 'active' && !card.expired); }
+  function activeGrantCards() { return !canUseGrantOption('points')?[]:state.cards.filter((card) => card.status === 'active' && !card.expired); }
   function renderGrantPointRows(points) { const grants = Array.isArray(points) ? points : []; els.grantPointRows.replaceChildren(...grants.map((grant, index) => createGrantPointRow(grant, index, grants))); updateGrantPointHint(); }
   function createGrantPointRow(grant, index, grants) {
     const row = document.createElement('article'); row.className = 'grant-point-row'; row.dataset.grantPointRow = 'true';
@@ -4441,7 +4499,7 @@
     els.grantMode.disabled = false;
     els.grantServiceFields.hidden = true;
     els.grantServiceList.replaceChildren();
-    els.grantForm.querySelectorAll(':scope > fieldset').forEach(node => node.hidden = false);
+    syncGrantPermissionFields(false);
     els.saveGrantButton.disabled = state.writeConfirmationRequired;
   }
   function invalidateServicePreview() {
@@ -4455,9 +4513,8 @@
       input.closest('.grant-service-row').querySelector('input[type="number"]').disabled = !input.checked;
     });
   }
-  const canUseNativeServiceGrant=()=>window.BusinessWorkspace?.allows('membership','points','booking')===true;
   async function changeGrantMode() {
-    if(els.grantMode.value==='services'&&(window.NativeAdminWorkbench?!canUseNativeServiceGrant():window.BusinessWorkspace?.allows('membership','points','booking')===false))els.grantMode.value='manual';
+    if(els.grantMode.value==='services'&&!canUseGrantOption('byService'))els.grantMode.value='manual';
     const services = els.grantMode.value === 'services';
     const version = ++serviceGrant.version;
     serviceGrant.preview = null;
@@ -4468,7 +4525,7 @@
     els.grantServiceTimeMinutes.value = '';
     updateGrantOptions();
     els.grantServiceFields.hidden = !services;
-    els.grantForm.querySelectorAll(':scope > fieldset').forEach(node => node.hidden = services);
+    syncGrantPermissionFields(services);
     els.saveGrantButton.disabled = services || state.writeConfirmationRequired;
     if (!services) return;
     els.grantServiceList.replaceChildren();
@@ -4506,7 +4563,7 @@
     return [(preview.points || []).map(point => `${point.cardTitle} +${point.amount} 點`).join('、'), `會員服務時間 +${preview.serviceMinutes} 分鐘`].filter(Boolean).join('；');
   }
   async function previewServiceGrant() {
-    if (state.grantSaving) return;
+    if (state.grantSaving || !canUseGrantOption('byService')) return;
     const items = collectServiceGrantItems();
     if (!items.length || items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 2)) return showMessage(els.grantFormMessage, '請選擇服務項目，數量須為 1–2 的整數。');
     const version = ++serviceGrant.version;
@@ -4530,7 +4587,7 @@
   async function saveServiceItemGrant() {
     if (!serviceGrant.preview) return showMessage(els.grantFormMessage, '請先預覽並確認發放明細。');
     const native=Boolean(window.NativeAdminWorkbench);
-    if(native&&!canUseNativeServiceGrant())return;
+    if(!canUseGrantOption('byService'))return;
     const payload = { lineUserId: els.grantMemberId.value, requestId: state.grantRequestId, items: collectServiceGrantItems(), expectedPreview: serviceGrant.preview, ...(!native?{messagePresetId:els.grantMessagePreset.value}:{}) };
     state.grantSaving = true;
     els.grantMode.disabled = true;
@@ -4558,9 +4615,10 @@
   async function saveGrant(event) {
     event.preventDefault(); if (state.grantSaving || requireRefreshBeforeWrite(els.grantFormMessage)) return; hideMessage(els.grantFormMessage);
     const native = Boolean(window.NativeAdminWorkbench);
-    if (native && !canUseMemberAction('manualGrant')) return;
+    if (!canOpenMemberGrant() || els.grantModal.classList.contains('hidden')) return;
     if (els.grantMode.value === 'services') return saveServiceItemGrant();
     const addStamps = els.grantStampsEnabled.checked; const addServiceTime = els.grantServiceTimeEnabled.checked;
+    if ((addStamps&&!canUseGrantOption('points'))||(addServiceTime&&!canUseGrantOption('serviceTime')))return;
     const points = collectGrantPoints(); const serviceTimeMinutes = Number(els.grantServiceTimeMinutes.value);
     if (!addStamps && !addServiceTime) return showMessage(els.grantFormMessage, '請至少勾選「發放集點」或「發放消費服務時間」。');
     if (addStamps && (!points.length || points.some((point) => !point.cardId || !Number.isInteger(point.amount) || point.amount < 1 || point.amount > 100) || new Set(points.map((point) => point.cardId)).size !== points.length)) return showMessage(els.grantFormMessage, '請為每張集點卡選擇不同卡片，並輸入 1–100 的整數點數。');
@@ -4681,7 +4739,9 @@
     // unauthenticated or failed admin sessions. Server permission checks remain authoritative.
     const renameButton=document.getElementById('merchantNameAdminButton');
     const renameStatus=document.getElementById('merchantNameAdminStatus');
-    if(view==='admin'&&state.config?.productizedAdmin===true&&state.config.business&&state.idToken){
+    // Root workbenches use a session marker. The merchant rename API requires a LINE ID token.
+    if (view === 'admin' && !window.NativeAdminWorkbench && state.config?.productizedAdmin === true &&
+        state.config.business && state.idToken) {
       const {config,idToken}=state;
       const scope=config.business;
       window.MerchantNameEditor?.connect({button:renameButton,key:idToken+':'+scope,scope,
