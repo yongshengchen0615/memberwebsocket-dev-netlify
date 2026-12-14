@@ -115,9 +115,12 @@ export function businessBootstrap(data,context){
  }
  const technicians=f.booking===true&&f.technician!==false;
  const has=key=>grants==null||(Array.isArray(grants)&&grants.includes(key));
+ const memberPointsGrant=f.membership===true&&f.points===true&&has('points.grant');
+ const memberTimeGrant=f.membership===true&&has('membership.grant');
  out.operatorCapabilities={directEventAward:f.membership===true&&f.events===true&&canDirectlyAwardMemberEventTicket(grants),
    memberRecords:f.membership===true&&memberRecordsAllowed(grants),offerRules,
    memberActions:membershipOperatorCapabilities(grants,f.membership),
+   memberGrantOptions:{points:memberPointsGrant,serviceTime:memberTimeGrant,byService:memberPointsGrant&&memberTimeGrant&&f.booking===true},
    pointsActions:{manage:f.points===true&&has('points.manage'),grant:f.points===true&&has('points.grant')},
    membershipSettings:{
     tiers:f.membership===true&&(has('membership.tiers')||has('membership.manage')),

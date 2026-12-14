@@ -131,6 +131,48 @@ test('ordinary merchant administrator needs direct award permission and can opt 
  await expect(form).toBeHidden();
 });
 
+test('Member 360 only offers the delegated points and service-time grant operations',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,points:true,booking:true};
+ data.operatorCapabilities={memberRecords:true,memberGrantOptions:{points:false,serviceTime:false,byService:false}};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#memberDirectoryTab').click();
+ await page.locator('#memberTableBody tr').filter({hasText:'TEST1'}).getByRole('button',{name:'會員 360',exact:true}).click();
+ const open=page.locator('#memberRecordsModal').getByRole('button',{name:'＋ 發放',exact:true});
+ const modal=page.locator('#grantModal');
+ const stamps=modal.getByRole('checkbox',{name:'發放集點'});
+ const time=modal.getByRole('checkbox',{name:'發放消費服務時間'});
+ const mode=modal.locator('#grantMode');
+ await expect(open).toHaveCount(0);
+ const sync=async (points,serviceTime,byService=false)=>{
+  data.operatorCapabilities.memberGrantOptions={points,serviceTime,byService};
+  await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
+ };
+ await sync(true,false);
+ await open.click();
+ await expect(stamps).toBeVisible();
+ await expect(time).toBeHidden();
+ await expect(mode).toBeHidden();
+ await stamps.check();
+ await modal.locator('[data-grant-point-field="cardId"]').selectOption('card-1');
+ await modal.locator('[data-grant-point-field="amount"]').fill('2');
+ await sync(false,true);
+ await expect(modal).toBeHidden();
+ expect(data.calls.filter(x=>x.action==='admin.member-grants.add')).toHaveLength(0);
+ await open.click();
+ await expect(stamps).toBeHidden();
+ await expect(time).toBeVisible();
+ await expect(mode).toBeHidden();
+ await sync(true,true,true);
+ await expect(modal).toBeHidden();
+ await open.click();
+ await expect(mode).toBeVisible();
+ await expect(stamps).toBeVisible();
+ await expect(time).toBeVisible();
+});
+
 test('membership tier and terms settings follow independent grants and disappear after revoke',async({page},info)=>{
  const data=fixture();
  data.features={membership:true,points:true};

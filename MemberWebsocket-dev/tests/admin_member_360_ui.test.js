@@ -80,5 +80,5 @@ test('member 360 renders contact values as text and does not change activity met
   assert.match(css, /\.member-records-overview-contact strong\s*\{[^}]*overflow-wrap:\s*anywhere/s);
   assert.match(app, /\['會員等級',/);
   assert.match(app, /\['累積服務時間',/);
-  assert.match(app, /actions\.append\(statusAction, grantAction, removeAction\)/);
+  assert.match(app, /if\(mayChangeStatus\)actions\.append\(statusAction\);\s*if\(canOpenMemberGrant\(\)\)actions\.append\(grantAction\);\s*if\(mayRemove\)actions\.append\(removeAction\)/);
 });
