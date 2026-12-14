@@ -4739,7 +4739,9 @@
     // unauthenticated or failed admin sessions. Server permission checks remain authoritative.
     const renameButton=document.getElementById('merchantNameAdminButton');
     const renameStatus=document.getElementById('merchantNameAdminStatus');
-    if(view==='admin'&&state.config?.productizedAdmin===true&&state.config.business&&state.idToken){
+    // Root workbenches use a session marker. The merchant rename API requires a LINE ID token.
+    if (view === 'admin' && !window.NativeAdminWorkbench && state.config?.productizedAdmin === true &&
+        state.config.business && state.idToken) {
       const {config,idToken}=state;
       const scope=config.business;
       window.MerchantNameEditor?.connect({button:renameButton,key:idToken+':'+scope,scope,
