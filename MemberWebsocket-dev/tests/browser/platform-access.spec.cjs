@@ -2602,7 +2602,7 @@ test('native root issues repeatable direct event tickets to a selected member, n
   const member='U'+'4'.repeat(32),owner='U'+'2'.repeat(32);
   const shop=await h.approve(owner,'native-direct-ticket-first',features);
   const other=await h.approve(owner,'native-direct-ticket-second',features);
-  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql','20261126093000_repeatable_event_ticket_gifts.sql','20261212204500_root_native_member_direct_event_ticket.sql','20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261211055200_friend_coupon_line_notice.sql','20261213111500_merchant_member360_direct_awards.sql'])
+  for(const file of ['20261205164210_root_native_workbench_authority.sql','20261205164220_root_native_workbench_handoff.sql','20261111122500_event_ticket_friend_transfer.sql','20261111122600_event_ticket_friend_transfer_tenant.sql','20261126093000_repeatable_event_ticket_gifts.sql','20261212204500_root_native_member_direct_event_ticket.sql','20261205162700_merchant_operator_action_grants.sql','20261211092000_merchant_owner_operation_grants.sql','20261211055200_friend_coupon_line_notice.sql','20261213111500_merchant_member360_direct_awards.sql','20261214170000_member360_direct_award_tier_label.sql'])
    await h.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
   // The reduced fixture omits the wider automatic-issuer migrations.
   // Load the actual ticket-type policy used by the direct issuance RPC.
@@ -2642,7 +2642,13 @@ test('native root issues repeatable direct event tickets to a selected member, n
   };
   const catalog = await call({action:'admin.member-event-tickets.catalog',lineUserId:undefined,eventId:undefined,requestId:undefined});
   expect(catalog.status,JSON.stringify({body:catalog.body,sql:h.rpc.lastError?.message})).toBe(200);
-  expect(catalog.body.data.tickets).toEqual([{eventId:event,title:'合成活動票券',type:'coupon',endsOn:null}]);
+  expect(catalog.body.data.tickets).toEqual([{eventId:event,title:'合成活動票券',type:'coupon',endsOn:null,minimumTierLabel:'最低：白金會員'}]);
+  await h.db.query('update '+schema(shop)+".membership_tier_settings set tier_label='合成白金特權' where tier_key='platinum'");
+  const catalogCall=()=>call({action:'admin.member-event-tickets.catalog',lineUserId:undefined,eventId:undefined,requestId:undefined});
+  expect((await catalogCall()).body.data.tickets[0].minimumTierLabel).toBe('最低：合成白金特權');
+  await h.db.query(`update platform_private.tenants set entitlements=coalesce(entitlements,'{}'::jsonb)||'{"membershipTierEnabled":false}'::jsonb where id=$1`,[shop.id]);
+  expect((await catalogCall()).body.data.tickets[0].minimumTierLabel).toBe('不限階級');
+  await h.db.query("update platform_private.tenants set entitlements=entitlements-'membershipTierEnabled' where id=$1",[shop.id]);
   const first=await call();
   expect(first.status,JSON.stringify({body:first.body,sql:h.rpc.lastError?.message})).toBe(200);
   expect(first.body.data).toMatchObject({sourceLabel:'管理員發放'});

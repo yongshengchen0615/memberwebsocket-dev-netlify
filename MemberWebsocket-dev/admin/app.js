@@ -1606,7 +1606,9 @@
       if (!directAwardIsCurrent(view)) return;
       for (const row of Array.isArray(result?.tickets) ? result.tickets : []) {
         if (!/^[0-9a-f-]{36}$/i.test(row?.eventId || '') || !String(row?.title || '').trim()) continue;
-        view.tickets.set(row.eventId, new Option(row.title + (row.endsOn ? '（活動至 ' + row.endsOn + '）' : ''),row.eventId));
+        view.tickets.set(row.eventId, new Option(row.title
+          + (row.minimumTierLabel ? '（' + row.minimumTierLabel + '）' : '')
+          + (row.endsOn ? '（活動至 ' + row.endsOn + '）' : ''),row.eventId));
       }
       els.directEventAwardTicket.replaceChildren(new Option('請選擇活動票券',''),...view.tickets.values());
       setStatus(view.tickets.size ? '選擇票券，確認後就會發給這位會員。' : '這間商家目前沒有可直接發放的活動票券。');

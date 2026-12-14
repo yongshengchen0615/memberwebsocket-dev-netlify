@@ -92,7 +92,7 @@ test('ordinary merchant administrator needs direct award permission and can opt 
  Object.assign(member,{lineUserId:'U'+'4'.repeat(32),isTestAccount:false});
  data.features={membership:true,events:true};
  data.operatorCapabilities={memberRecords:true,directEventAward:false};
- data.directAwardFixture={tickets:[{eventId,title:'合成發放票券',type:'coupon',endsOn:null}]};
+ data.directAwardFixture={tickets:[{eventId,title:'合成發放票券',type:'coupon',endsOn:null,minimumTierLabel:'最低：合成銀級'}]};
  host.sessions.set(info.testId,data);
  await page.route('https://**',route=>route.abort());
  await page.setViewportSize({width:320,height:740});
@@ -113,6 +113,7 @@ test('ordinary merchant administrator needs direct award permission and can opt 
  for(const notify of [false,true]){
   await award.click();
   await expect(opt).not.toBeChecked();
+  await expect(form.getByRole('option',{name:'合成發放票券（最低：合成銀級）'})).toHaveCount(1);
   await form.getByLabel('活動票券').selectOption(eventId);
   if(notify)await opt.check();
   await form.getByRole('button',{name:'確認發放'}).click();
