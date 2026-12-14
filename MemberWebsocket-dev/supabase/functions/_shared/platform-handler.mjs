@@ -1,3 +1,4 @@
+import { validBookingCopyDate } from "./admin-booking-day-page.mjs";
 import { businessResponse } from './business-policy.mjs';
 import { nativeBookingReads, nativeBookingWrites, nativeBookingInput, nativeCatalogReads, nativeCatalogWrites, nativeCatalogInput } from './native-booking-settings.mjs';
 import { nativeOfferInput, nativeOfferOutput, nativeOfferReads, nativeOfferWrites, nativeFixedInput, nativeFixedOutput, nativeFixedReads, nativeFixedWrites } from './native-offer-settings.mjs';
@@ -158,7 +159,7 @@ const normalizeGrantInput = value => {
   if(Object.hasOwn(value,'technician'))grants.technician=value.technician;
   return grants;
 };
-export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
+export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdentity = verifyIdentity, trustedAdminChannelId = async () => null, trustedPlatformChannelId = async () => null, encryptionKey, allowedOrigins, fetchImpl = fetch, publicSupabaseUrl, verifiedMemberOaBindingsJson = '', allowedActions = null, readNativeBookingDay = /** @type {((tenant: {tenantId:string}, date: string)=>Promise<Record<string,unknown>>) | null} */ (null), readNativeMemberWorkspace = /** @type {((tenant: {tenantId:string, features:Record<string,boolean>},action: string, input: Record<string,unknown>)=>Promise<any>) | null} */ (null), renderTechnicianReviewNotice = /** @type {typeof import("./technician-review-notice.ts").renderTechnicianReviewNotice | null} */ (null) }) {
   const moduleCredentials = async (current, feature) => {
     const stored=await db.rpc('platform_module_credentials',{p_tenant_id:current.id,p_feature:feature});
     if(stored.error)throw databaseError(stored.error);
@@ -309,6 +310,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const ticketRule=ticketRules.get(body.action);
         const readMembership=['admin.members.list','admin.member-records.list'].includes(body.action);
         const writeMemberStatus=body.action==='admin.member.update';
+        const readBookingDay=body.action==='admin.booking.calendar.day-copy';
         const readPendingBookingConfirmations=body.action==='admin.booking.pending-confirmations';
         const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
         const writeBookingReject=body.action==='admin.booking.status.update'&&body.status==='rejected';
@@ -326,7 +328,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const readAdmin=body.surface==='admin'&&(readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
         const writeAdmin=body.surface==='admin'&&(writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
@@ -352,6 +354,27 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         if(limit.error)throw databaseError(limit.error);
         if(!limit.data)throw new PlatformError(429,'RATE_LIMITED','操作過於頻繁，請稍後再試。');
         if(readAdmin||writeAdmin){
+          if(readBookingDay){
+            const fields=['action','business','surface','workbenchSession','date'];
+            const date=body.date;
+            if(typeof date!=='string'||!validBookingCopyDate(date)||Object.keys(body).some(key=>!fields.includes(key)))
+              throw new PlatformError(400,'INVALID_DATE','請選擇正確的預約日期。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            if(!readNativeBookingDay||!uuid.test(tenant.tenantId))
+              throw new PlatformError(503,'PLATFORM_DATABASE_UNAVAILABLE','目前無法讀取當日預約。');
+            const data=await readNativeBookingDay(tenant,date);
+            const confirmation=await db.rpc('platform_root_merchant_workbench_session',{
+              p_slug:tenant.business,p_surface:'admin',p_session_hash:digest,
+            });
+            if(confirmation.error)throw databaseError(confirmation.error);
+            const live=confirmation.data;
+            if(live?.tenantId!==tenant.tenantId||live.actor!==tenant.actor||live.business!==tenant.business)
+              throw new PlatformError(401,'WORKBENCH_SESSION_INVALID','工作台登入已失效，請重新開啟。');
+            if(live.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            return json({ok:true,data});
+          }
           if(readPendingBookingConfirmations){
             const fields=['action','business','surface','workbenchSession'];
             if(Object.keys(body).some(key=>!fields.includes(key)))

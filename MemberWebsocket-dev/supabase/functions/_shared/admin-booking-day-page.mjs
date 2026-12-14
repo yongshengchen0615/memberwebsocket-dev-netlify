@@ -18,3 +18,10 @@ export async function readCompleteBookingDay(load, incomplete, pageSize = 100, m
     if (rows.length > expected || data.length !== pageSize) throw incomplete();
   }
 }
+
+/** @param {unknown} date */
+export function validBookingCopyDate(date) {
+  if (typeof date !== "string" || !/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(date)) return false;
+  const parsed = new Date(date + "T00:00:00Z");
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date;
+}

@@ -532,12 +532,12 @@
       section.append(entries);
       content.push(section);
     }
-    if (!allDay.length && !timed.length && !leavesByTechnician.size) {
+    if (!ui.options.bookingCopyOnly && !allDay.length && !timed.length && !leavesByTechnician.size) {
       const empty = node('p', 'calendar-day-empty', '這一天沒有' + labels[ui.scope] + (ui.scope === 'technician' || ui.scope === 'booking' ? '。' : '，可點選「＋」新增。'));
       empty.setAttribute('role', 'status');
       content.push(empty);
     }
-    if (ui.scope === 'booking') {
+    if (ui.scope === 'booking' && !ui.options.bookingCopyOnly) {
       timed.sort((a,b) => a.segment.start - b.segment.start || String(a.row.bookingId).localeCompare(String(b.row.bookingId)));
       const timeline = node('div', 'calendar-day-timeline');
       for (let hour=0; hour<24; hour++) {

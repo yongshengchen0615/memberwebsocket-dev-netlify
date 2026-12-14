@@ -2292,7 +2292,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, failRisk = false, rejectTest = false} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2326,6 +2326,7 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejec
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
   if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
+  if(b.action==='admin.booking.calendar.day-copy'&&onDayCopy)return onDayCopy({r,ok,body:b,shop});
   if(b.action==='admin.booking.pending-confirmations'){
   const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
     status:'pending',updatedAt,memberDisplayName:'合成改約人',partySize:1,rejectionEligible:false};
@@ -2360,6 +2361,32 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejec
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+test('native root copies a selected booking-calendar day through its workbench',async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.fixtureDayCopy=value;}}}));
+ const {calls}=await openRootPending(page,{onDayCopy:({ok,body,shop})=>{
+  expect(body).toEqual({action:'admin.booking.calendar.day-copy',business:shop,surface:'admin',
+   workbenchSession:'d'.repeat(64),date:'2026-12-15'});
+  return ok({date:body.date,bookings:['甲','乙'].map((name,i)=>({
+   startAt:body.date+' '+(10+i)+':00',endAt:body.date+' '+(11+i)+':00',
+   status:'confirmed',name,phone:'0900000000',services:['腳底60分'],technicianNames:['06'],partySize:1,
+  }))});
+ }});
+ const workspace=page.locator('#bookingOverviewCalendarWorkspace');
+ await expect(workspace).toBeVisible();
+ expect(calls.filter(x=>x.action==='admin.booking.calendar.day-copy')).toHaveLength(0);
+ await workspace.locator('[data-calendar-month-picker]').fill('2026-12');
+ await workspace.locator('[data-booking-calendar-date="2026-12-15"] button').first().click();
+ const copy=workspace.getByRole('button',{name:'複製當日預約'});
+ await expect(copy).toBeEnabled({timeout:4000});
+ await copy.click();
+ const text=await page.evaluate(()=>window.fixtureDayCopy);
+ expect(text).toContain('預約人：甲');
+ expect(text).toContain('──────────');
+ expect(text).toContain('預約人：乙');
+ expect(text).toContain('預約技師：06');
+ expect(calls.filter(x=>x.action==='admin.booking.calendar.day-copy')).toHaveLength(1);
+});
 
 test('native root never uses merchant LINE rename lookup on entry or cached return', async({page})=>{
  const {calls,queueTab}=await openRootPending(page);

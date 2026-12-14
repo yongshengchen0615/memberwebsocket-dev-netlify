@@ -208,14 +208,15 @@ test('AC-FR-009: active confirmed replacement retains same-auditor pair; admin r
 });
 test('AC-FR-010: administration only treats audit-proven paired booking as frontdesk',()=>{
  const api=read('supabase/functions/booking-api/index.ts');
+ const audit=read('supabase/functions/_shared/admin-booking-day-copy.ts');
  const ui=read('admin/booking-panel-core.js');
- assert.match(api,/async function verifiedFrontdeskReplacements/);
- assert.match(api,/BOOKING_PHONE_CREATED/);
- assert.match(api,/BOOKING_REJECTED/);
- assert.match(api,/original\.status !== "rejected"/);
- assert.match(api,/original\.rejection_reason !== "unrecorded_phone_booking"/);
- assert.match(api,/auditKey = .*event\.created_at, event\.actor_role, event\.actor_line_user_id/);
- assert.match(api,/original\.rejected_by !== rejected\.actor_line_user_id/);
+ assert.match(audit,/async function verifiedFrontdeskReplacements/);
+ assert.match(audit,/BOOKING_PHONE_CREATED/);
+ assert.match(audit,/BOOKING_REJECTED/);
+ assert.match(audit,/original\.status !== "rejected"/);
+ assert.match(audit,/original\.rejection_reason !== "unrecorded_phone_booking"/);
+ assert.match(audit,/auditKey = .*event\.created_at, event\.actor_role, event\.actor_line_user_id/);
+ assert.match(audit,/original\.rejected_by !== rejected\.actor_line_user_id/);
  assert.match(api,/frontdeskReplacement, \/\/ Verified from paired frontdesk audit events/);
  assert.match(ui,/booking\.frontdeskReplacement === true/);
  assert.match(ui,/預約來源', isFrontdeskReplacement\(booking\) \? '櫃檯人員預約'/);

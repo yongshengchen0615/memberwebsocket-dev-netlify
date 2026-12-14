@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const { localTimestamp } = require('../supabase/functions/_shared/booking-hours.ts');
 const { directFrontdeskCancellationEnabled } = require('../supabase/functions/_shared/frontdesk-cancellation-mode.mjs');
+const { verifiedFrontdeskReplacements } = require('../supabase/functions/_shared/admin-booking-day-copy.ts');
 let frontdeskMode = false;
 
 const source = fs.readFileSync(require('node:path').join(__dirname, '../supabase/functions/booking-api/index.ts'), 'utf8')
@@ -32,7 +33,7 @@ const context = vm.createContext({
     features: { booking: true, frontdesk: true },
     module_line: { booking: { frontdesk: { enabled: true } } },
   } : null,
-  directFrontdeskCancellationEnabled,
+  directFrontdeskCancellationEnabled, verifiedFrontdeskReplacements,
 });
 vm.runInContext(stripTypeScriptTypes(source), context);
 

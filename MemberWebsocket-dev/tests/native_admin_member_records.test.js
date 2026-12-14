@@ -99,3 +99,45 @@ test('native member read uses the actual records projection without fetching clo
  await assert.rejects(read(scopedDb,'admin.member-records.list',{lineUserId:member.line_user_id},{membership:true}),
   e=>e.status===404&&e.code==='MEMBER_NOT_FOUND');
 });
+
+test('native calendar copy reads only the selected enabled merchant day and rechecks the workbench before returning it',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const {payloadHash}=await import('../supabase/functions/_shared/platform-crypto.mjs');
+ const origin='https://fixture.test',business='same-merchant',tenantId='01234567-89ab-4def-8123-123456789abc',key='a'.repeat(64),date='2026-12-15';
+ const request={action:'admin.booking.calendar.day-copy',business,surface:'admin',workbenchSession:key,date};
+ let enabled=true,revoked=false,revokeAfterRead=false;
+ const reads=[];
+ const handler=createPlatformHandler({
+  allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('a native read must not substitute a merchant identity'),
+  db:{async rpc(name,args){
+   if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+   assert.equal(name,'platform_root_merchant_workbench_session');
+   if(args.p_slug!==business||args.p_surface!=='admin'||args.p_session_hash!==await payloadHash(['workbench-session',origin,key]))
+    return {error:{message:'WORKBENCH_SESSION_INVALID'}};
+   if(revoked)return {error:{message:'PLATFORM_ADMIN_REQUIRED'}};
+   return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{booking:enabled}}};
+  }},
+  readNativeBookingDay:async (tenant,day)=>{
+   reads.push([tenant.tenantId,day]);
+   if(revokeAfterRead)revoked=true;
+   return {date:day,bookings:[{name:'Synthetic day record'}]};
+  },
+ });
+ const send=extra=>handler(new Request('https://fixture.supabase.co/functions/v1/platform-api',
+  {method:'POST',headers:{Origin:origin},body:JSON.stringify({...request,...extra})}));
+ const result=await send({});
+ assert.equal(result.status,200);
+ assert.deepEqual((await result.json()).data,{date,bookings:[{name:'Synthetic day record'}]});
+ assert.equal((await send({date:'2026-02-30'})).status,400);
+ assert.equal((await send({runtimeSchema:'public'})).status,400);
+ assert.equal((await send({business:'other-merchant'})).status,401);
+ assert.equal((await send({surface:'frontdesk'})).status,403);
+ enabled=false;
+ assert.equal((await send({})).status,403);
+ assert.deepEqual(reads,[[tenantId,date]]);
+ enabled=true;
+ revokeAfterRead=true;
+ const withheld=await send({});
+ assert.equal(withheld.status,403);
+ assert.ok(!(await withheld.text()).includes('Synthetic day record'));
+});

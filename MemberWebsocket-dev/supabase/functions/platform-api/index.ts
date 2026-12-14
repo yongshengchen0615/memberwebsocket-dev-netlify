@@ -1,7 +1,9 @@
 import memberApi from '../api/index.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.0';
 import { createDeploymentLineVerifiers } from '../_shared/platform-auth.mjs';
-import { createPlatformHandler } from '../_shared/platform-handler.mjs';
+import { adminDayBookingCopy } from '../_shared/admin-booking-day-copy.ts';
+import { PlatformError } from '../_shared/platform-policy.mjs';
+import { createPlatformHandler, databaseError } from '../_shared/platform-handler.mjs';
 import { renderTechnicianReviewNotice } from '../_shared/technician-review-notice.ts';
 import { resolvePlatformEncryptionKey } from '../_shared/platform-key.mjs';
 
@@ -27,6 +29,10 @@ export const handler = createPlatformHandler({
   db, allowedOrigins, publicSupabaseUrl:env('SUPABASE_PUBLIC_URL') || env('SUPABASE_URL'),
   encryptionKey:() => resolvePlatformEncryptionKey({configuredKey:env('PLATFORM_CREDENTIAL_ENCRYPTION_KEY'),db}),
   renderTechnicianReviewNotice,
+  readNativeBookingDay: (tenant,date) => adminDayBookingCopy(
+    db.schema('business_'+tenant.tenantId.replaceAll('-','')) as unknown as Parameters<typeof adminDayBookingCopy>[0],
+    date,databaseError,(status,code,message)=>new PlatformError(status,code,message),
+  ),
   readNativeMemberWorkspace: (tenant,action,input) => {
     // Platform handler only calls this after verifying the actual session.
     // The schema profile derives solely from that verified tenant UUID.
