@@ -30,6 +30,8 @@ const WRITE_ACTIONS = new Set([
   "user.booking.group.update",
   "admin.booking.resources.settings.save",
   "admin.booking.resources.technician.save",
+  "admin.booking.resources.technician.profile.update",
+  "admin.booking.resources.technician.services.update",
 ]);
 
 class ApiError extends Error {
@@ -668,6 +670,31 @@ async function route(s: SupabaseClient, i: Identity, clientType: ClientType, act
   await admin(s,i);
   if (action==="admin.booking.resources.bootstrap") return adminBootstrap(s);
   if (action==="admin.booking.resources.settings.save") return saveSettings(s,i,body);
+  if (action==="admin.booking.resources.technician.profile.update" || action==="admin.booking.resources.technician.services.update") {
+    const tenant=businessContext(), authority=tenant?.verifiedAdmin;
+    if (!tenant || tenant.features?.technician===false || authority?.actor!==i.lineUserId || !authority.issuedAt)
+      throw new ApiError(403,"ADMIN_FORBIDDEN","目前沒有權限儲存技師資料。");
+    const kind=action.endsWith(".profile.update")?"profile":"services";
+    const common={ technicianId:body.technicianId, requestId:body.requestId, expectedUpdatedAt:body.expectedUpdatedAt };
+    const fields=kind==="profile"?{ name:body.name, gender:body.gender, sortOrder:body.sortOrder }:{ serviceIds:body.serviceIds };
+    const result=await s.rpc("platform_admin_patch_technician",{
+      p_actor:i.lineUserId,p_kind:kind,p_body:{...common,...fields},
+    });
+    if (result.error) {
+      const code=result.error.message;
+      if (code==="PLATFORM_CONFLICT") throw new ApiError(409,"CONFLICT","技師資料已更新，請重新開啟再修改。");
+      if (code==="TECHNICIAN_NOT_FOUND") throw new ApiError(404,code,"找不到這位技師，請重新整理。");
+      if (code==="TECHNICIAN_GENDER_REQUIRED_FOR_SERVICES")
+        throw new ApiError(409,code,"這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。");
+      if (code==="INVALID_TECHNICIAN_GENDER") throw new ApiError(400,code,"請選擇技師性別。");
+      if (code==="DUPLICATE_TECHNICIAN") throw new ApiError(409,code,"技師名稱不可重複。");
+      if (["BUSINESS_FORBIDDEN","TECHNICIAN_UNAVAILABLE"].includes(code)) throw new ApiError(403,code,"目前沒有權限儲存技師資料。");
+      if (["PLATFORM_INVALID_INPUT","TECHNICIAN_SERVICE_REQUIRED","INVALID_TECHNICIAN_SERVICES"].includes(code))
+        throw new ApiError(400,code,kind==="profile"?"請檢查技師基本資料。":"請確認這位技師的可服務項目。");
+      throw mapDbError(result.error);
+    }
+    return result.data;
+  }
   if (action==="admin.booking.resources.technician.save") {
     if (businessContext()?.features?.technician===false) throw new ApiError(403,"FEATURE_DISABLED","總管理員尚未開放此商家的技師功能。");
     return saveTechnician(s,i,body);

@@ -159,6 +159,14 @@ function transport(s, action, p={}, slug='api',record=true) {
     return {messages:Object.fromEntries(keys.map(key=>[key,s.settings[key]])),updatedAt:s.settings.updatedAt};
   }
   if(action==='admin.booking.settings.save'||action==='admin.booking.resources.settings.save'){s.settings={...s.settings,...p,allowEndOverrun:Number(p.maxEndOverrunMinutes ?? s.settings.maxEndOverrunMinutes ?? 0)>0,updatedAt:stamp()};return {settings:s.settings};}
+  if(action==='admin.booking.resources.technician.profile.update'||action==='admin.booking.resources.technician.services.update'){
+    const profile=action.endsWith('.profile.update');
+    if(s.operatorCapabilities?.[profile?'technicianProfile':'technicianServices']!==true)throw new Error('BUSINESS_FORBIDDEN');
+    const current=s.technicians.find(row=>row.technicianId===p.technicianId);
+    if(!current||current.updatedAt!==p.expectedUpdatedAt)throw new Error('PLATFORM_CONFLICT');
+    const changes=profile?{name:p.name,gender:p.gender,sortOrder:p.sortOrder}:{allowedServiceIds:p.serviceIds};
+    return {technician:save('technicians','technicianId',{...current,...changes})};
+  }
   if(action==='admin.booking.resources.technician.save'){
     if(p.lifecycleOnly===true){
       const current=s.technicians.find(row=>row.technicianId===p.technicianId);

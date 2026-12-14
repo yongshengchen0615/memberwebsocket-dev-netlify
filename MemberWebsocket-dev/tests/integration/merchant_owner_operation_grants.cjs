@@ -297,3 +297,86 @@ test('AC-MERCHANT-NAME-003: explicit merchant-specific rename grant is independe
   } finally { await h.db.close(); }
 });
 }
+
+test('Technician detail grants round-trip independently and transactions preserve unrelated roster data',async()=>{
+ const h=await require('./fixtures/merchant-http.cjs').setup();
+ try{
+  const sql=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const grantMigration=sql('20261210142116_individual_operator_listed_permissions.sql');
+  const rootAnchor=grantMigration.indexOf(' -- The private implementation');
+  await h.db.exec(sql('20261205162700_merchant_operator_action_grants.sql'));
+  await h.db.exec(sql('20261204123000_frontdesk_operator_settings_access.sql').split('-- Preserve deployed frontdesk')[0]);
+  await h.db.exec(sql('20261205162800_merchant_operator_action_platform_rpc.sql').split('do $patch$')[0]);
+  await h.db.exec(sql('20261205164205_admin_confirmation_both_notices.sql').split('-- Retain existing event keys')[0]);
+  await h.db.exec(sql(migration));
+  await h.db.exec(sql('20261211094600_merchant_owner_central_permissions.sql'));
+  await h.db.exec(grantMigration.slice(0,rootAnchor)+'END $migration$;');
+  await h.db.exec(sql('20261214121500_technician_profile_service_grants.sql'));
+  await h.qualify(h.owner);
+  const t=(await h.review(await h.submit(h.owner,'scoped-technician-test','Scoped technician test'),'approved',features(['booking','membership']))).tenant;
+  const {runtime_schema:s}=(await h.db.query('select runtime_schema from platform_private.tenants where id=$1',[t.id])).rows[0];
+  assert.match(s,/^business_[a-f0-9]{32}$/);
+  const ids={tech:crypto.randomUUID(),service:crypto.randomUUID()};
+  const at=new Date().toISOString(), before='2020-10-04T00:00:00.000Z';
+  await h.db.exec(`alter table ${s}.booking_technicians add column if not exists gender text default 'unspecified',
+    add column if not exists allowed_service_ids uuid[],add column if not exists removed_at timestamptz;
+   alter table ${s}.booking_services add column if not exists deleted_at timestamptz;`);
+  await h.db.query(`insert into ${s}.booking_technicians(id,name,sort_order,is_active,updated_at) values($1,'QA staff',1,true,$2)`,[ids.tech,before]);
+  await h.db.exec(`insert into ${s}.booking_service_types(name) values('QA Detail')`);
+  await h.db.query(`insert into ${s}.booking_services(id,title,duration_minutes,is_active,service_type,created_by) values($1,'QA local service',60,true,'QA Detail',$2)`,[ids.service,h.owner]);
+  const set=(version,keys)=>h.call(save,[h.root,t.id,h.owner,version,{booking:true},keys]);
+  const body=(expected,fields)=>({technicianId:ids.tech,requestId:crypto.randomUUID(),expectedUpdatedAt:expected,...fields});
+  const write=(kind,payload)=>h.call('platform_admin_patch_technician',[h.owner,t.id,at,kind,payload]);
+  const otherShop=(await h.review(await h.submit(h.owner,'second-technician-scope','Second technician scope'),'approved',features(['booking','membership']))).tenant;
+  const {runtime_schema:otherSchema}=(await h.db.query('select runtime_schema from platform_private.tenants where id=$1',[otherShop.id])).rows[0];
+  assert.match(otherSchema,/^business_[a-f0-9]{32}$/);
+  await h.db.exec(`alter table ${otherSchema}.booking_technicians add column if not exists gender text default 'unspecified',
+   add column if not exists allowed_service_ids uuid[];`);
+  await h.db.exec(sql('20261205154000_required_technician_gender.sql'));
+  await assert.doesNotReject(set(0,['booking.technician-services']));
+  await assert.rejects(write('services',body(before,{serviceIds:[ids.service]})),/TECHNICIAN_GENDER_REQUIRED_FOR_SERVICES/);
+  await assert.rejects(write('profile',body(before,{name:'QA forbidden',gender:'female',sortOrder:1})),/BUSINESS_FORBIDDEN/);
+  const legacy=(await h.db.query(`select gender,allowed_service_ids from ${s}.booking_technicians where id=$1`,[ids.tech])).rows[0];
+  assert.deepEqual(legacy,{gender:'unspecified',allowed_service_ids:null});
+  await assert.doesNotReject(set(1,['booking.technician-profile']));
+  await assert.rejects(write('profile',body(before,{name:'QA incomplete',gender:'unspecified',sortOrder:1})),/INVALID_TECHNICIAN_GENDER/);
+  const profile=body(before,{name:'QA changed profile',gender:'female',sortOrder:6});
+  const result=await write('profile',profile);
+  assert.deepEqual(await write('profile',profile),result);
+  assert.equal(result.technician.allowedServiceIds,null);
+  assert.equal(result.technician.isActive,true);
+  await assert.rejects(write('services',body(result.technician.updatedAt,{serviceIds:[ids.service]})),/BUSINESS_FORBIDDEN/);
+  await assert.doesNotReject(set(2,['booking.technician-services']));
+  await assert.rejects(write('profile',profile),/BUSINESS_FORBIDDEN/);
+  const next=await write('services',body(result.technician.updatedAt,{serviceIds:[ids.service]}));
+  assert.deepEqual(next.technician.allowedServiceIds,[ids.service]);
+  assert.equal(next.technician.name,profile.name);
+  assert.equal(next.technician.gender,profile.gender);
+  assert.equal(next.technician.sortOrder,profile.sortOrder);
+  assert.equal(next.technician.isActive,true);
+  await assert.rejects(write('services',body(result.technician.updatedAt,{serviceIds:[ids.service]})),/PLATFORM_CONFLICT/);
+  const coAdmin='U'+'8'.repeat(32);
+  await h.db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,display_name,role,state,feature_grants)
+    values($1,$2,'QA delegated','operator_admin','pending','{}')`,[t.id,coAdmin]);
+  const approve=(version,grants)=>h.call('platform_root_review_merchant_operator',[h.root,t.id,coAdmin,version,'active',
+    {booking:true,_actionGrants:grants}]);
+  await approve(1,['booking.technician-profile']);
+  const coWrite=(kind,payload)=>h.call('platform_admin_patch_technician',
+   [coAdmin,t.id,new Date(Date.now()+1000).toISOString(),kind,payload]);
+  const delegated=await coWrite('profile',body(next.technician.updatedAt,{name:'QA delegated edit',gender:'male',sortOrder:8}));
+  assert.equal(delegated.technician.name,'QA delegated edit');
+  assert.deepEqual(delegated.technician.allowedServiceIds,[ids.service]);
+  await assert.rejects(coWrite('services',body(delegated.technician.updatedAt,{serviceIds:[ids.service]})),/BUSINESS_FORBIDDEN/);
+  await approve(2,[]);
+  await assert.rejects(coWrite('profile',body(delegated.technician.updatedAt,{name:'QA revoked',gender:'male',sortOrder:0})),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(h.call('platform_admin_patch_technician',[coAdmin,otherShop.id,at,'services',
+    body(delegated.technician.updatedAt,{serviceIds:[ids.service]})]),/BUSINESS_FORBIDDEN/);
+  await h.db.query("update platform_private.tenants set features=features||'{\"technician\":false}'::jsonb where id=$1",[t.id]);
+  await assert.rejects(set(3,['booking.technician-services']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(approve(3,['booking.technician-profile']),/PLATFORM_INVALID_ENTITLEMENTS/);
+  await assert.rejects(write('services',body(delegated.technician.updatedAt,{serviceIds:[ids.service]})),/TECHNICIAN_UNAVAILABLE/);
+
+
+ }finally{await h.db.close();}
+});

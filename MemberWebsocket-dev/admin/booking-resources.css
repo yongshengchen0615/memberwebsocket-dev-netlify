@@ -954,3 +954,26 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
     width: 100%;
   }
 }
+.booking-technician-details-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--line, GrayText);
+  border-radius: 1rem;
+  background: var(--panel, Canvas);
+  color: var(--text, CanvasText);
+}
+.booking-technician-details-dialog::backdrop { background: rgb(0 0 0 / .48); }
+.booking-technician-details-dialog h2 { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+.booking-technician-details-dialog form { display: grid; gap: .75rem; }
+.booking-technician-details-dialog label { display: grid; gap: .25rem; }
+.booking-technician-details-dialog label:has(input[type="checkbox"]) {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 2.75rem;
+  overflow-wrap: anywhere;
+}
+.booking-technician-details-dialog label input[type="checkbox"] { grid-area: 1 / 1; }
+.booking-technician-details-dialog [role="status"]:empty { display: none; }
+.booking-technician-details-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
