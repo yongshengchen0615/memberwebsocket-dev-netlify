@@ -138,6 +138,7 @@
     });
     window.addEventListener('native-admin:access-ended', (event) => {
       clearNativeMemberReads();
+      clearBookingDayCopy();
       state.idToken = '';
       window.MemberAdminSession?.clear();
       delete document.documentElement.dataset.memberAdminReady;
@@ -211,6 +212,10 @@
     window.addEventListener('member-admin:booking-calendar-opened', () => {
       renderBookingOverviewCalendar({ reloadLeaves: true });
       void loadLegacyClosures();
+    });
+    window.addEventListener('member-admin:native-booking-day-invalidated', () => {
+      clearBookingDayCopy();
+      renderBookingOverviewCalendar();
     });
     window.addEventListener('member-admin:booking-calendar-closed', () => {
       primaryLeaveCalendarRequest = null;
@@ -3377,12 +3382,17 @@
     }[scope];
     window.MemberAdminCalendarNavigation?.connect({
       grid, scope, month:toAdminIsoDate(month), today:todayAdminIsoDate(), rows, technicianLeaves,
+      bookingCopyOnly:scope==='booking'&&Boolean(window.NativeAdminWorkbench),
       canCreate:scope==='ticket'?!delegatedOfferScope('events'):scope==='activity'?!delegatedOfferScope('calendar'):false,
       dayCopyScope() {
         const panel = document.getElementById('bookingPanel');
-        return scope === 'booking' && panel && !panel.hidden && !panel.classList.contains('hidden') &&
-          state.idToken && !window.NativeAdminWorkbench && window.BusinessWorkspace?.allows('booking') !== false
-          ? JSON.stringify([state.idToken, state.config?.business, window.BusinessContext?.generation]) : '';
+        if (scope !== 'booking' || !panel || panel.hidden || panel.classList.contains('hidden') || !state.idToken) return '';
+        const native = window.NativeAdminWorkbench;
+        if (native) {
+          const session = native.getSession();
+          if (!session || session.config?.business !== state.config?.business || window.BusinessWorkspace?.allows('booking') !== true) return '';
+        } else if (window.BusinessWorkspace?.allows('booking') === false) return '';
+        return JSON.stringify([state.idToken, state.config?.business, window.BusinessContext?.generation]);
       },
       loadDayCopy(date) {
         return window.MemberAdminBookingDayCopy?.load(date);
@@ -3748,7 +3758,7 @@
     summary.textContent = kind === 'ticket'
       ? visibleCount + ' 個日期顯示項目' + (undated ? ' · ' + undated + ' 張未設定開始日的票券在下方清單' : '') + ' · 點日期查看當日，再按「＋」新增'
       : kind === 'technician' ? '只顯示技師已儲存的休假。點選日期查看當日名單。'
-        : visibleCount + ' 個預約項目 · 點日期查看時間軸';
+        : window.NativeAdminWorkbench ? '點選日期，可讀取並複製當日預約。' : visibleCount + ' 個預約項目 · 點日期查看時間軸';
     connectCalendarNavigation(grid, kind, month, rows, technicianLeaves);
   }
 
@@ -3895,7 +3905,7 @@
   function renderBookingOverviewCalendar(options = {}) {
     const month = scopedCalendarMonth('bookingCalendarMonth');
     renderScopedCalendar({
-      rows: state.operationalBookings.filter((booking) => window.BusinessWorkspace?.allows('booking') !== false && ['pending', 'confirmed', 'completed'].includes(booking.status)),
+      rows: state.operationalBookings.filter((booking) => !window.NativeAdminWorkbench && window.BusinessWorkspace?.allows('booking') !== false && ['pending', 'confirmed', 'completed'].includes(booking.status)),
       key: 'bookingCalendarMonth', gridId: 'bookingOverviewCalendarGrid',
       titleId: 'bookingOverviewCalendarMonthTitle', summaryId: 'bookingOverviewCalendarSummary', kind: 'booking',
       technicianLeaves: primaryLeaveCalendarRows(month, options.reloadLeaves === true)

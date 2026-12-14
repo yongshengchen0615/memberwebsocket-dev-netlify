@@ -961,8 +961,10 @@
   const resourceRequest = (action, payload = {}) => requestFunction('booking-group-api', action, payload, false);
   window.MemberAdminBookingDayCopy = Object.freeze({
     load(date) {
-      if (window.NativeAdminWorkbench || window.BusinessWorkspace?.allows('booking') === false)
+      const native = window.NativeAdminWorkbench;
+      if (window.BusinessWorkspace?.allows('booking') === false || (native && window.BusinessWorkspace?.allows('booking') !== true))
         return Promise.reject(clientError('FEATURE_DISABLED', '目前沒有預約資料的查看權限。'));
+      if (native) return native.request('admin.booking.calendar.day-copy', { date });
       const session = window.MemberAdminSession?.get?.();
       if (!session?.idToken) return Promise.reject(clientError('AUTH_REQUIRED', '請重新登入管理端。'));
       return requestFunction('booking-api', 'admin.booking.calendar.day-copy', { date }, false, {
@@ -3228,6 +3230,7 @@
       }
       // Ignore any queue snapshot started before this decision committed.
       invalidateRootRead();
+      window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
       state.booking.bookings = state.booking.bookings.filter(row => row.bookingId!==booking.bookingId);
       renderBookings();
       renderStats();
@@ -3240,6 +3243,7 @@
       showMessage(els.bookingAdminQueueMessage,error?.message || '目前無法'+decision+'預約。','error');
       if (needsRefresh) {
         invalidateRootRead();
+        window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
         await refreshRootQueue();
       }
     } finally {
