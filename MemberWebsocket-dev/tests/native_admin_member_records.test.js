@@ -141,3 +141,49 @@ test('native calendar copy reads only the selected enabled merchant day and rech
  assert.equal(withheld.status,403);
  assert.ok(!(await withheld.text()).includes('Synthetic day record'));
 });
+
+test('native cancellation queue and decisions use only the current shop and classify reads and writes',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const origin='https://fixture.test', business='same-merchant', tenantId='01234567-89ab-4def-8123-123456789abc';
+ const session='a'.repeat(64), bookingId='10000000-0000-4000-8000-000000000001', expectedUpdatedAt='2026-12-15T02:00:00Z';
+ const queue='admin.booking.cancellation.queue', review='admin.booking.cancellation.review';
+ const calls=[], limits=[];
+ let enabled=true, revoked=false;
+ const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('never substitute merchant identity'),
+  db:{async rpc(name,args){
+   if(name==='platform_root_merchant_workbench_session'){
+    if(args.p_slug!==business||revoked)return {error:{message:'WORKBENCH_SESSION_INVALID'}};
+    return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{booking:enabled}}};
+   }
+   if(name==='consume_api_rate_limit'){limits.push(args.p_is_write);return {data:true};}
+   calls.push([name,args]);
+   assert.equal(args.p_slug,business);
+   assert.match(args.p_session_hash,/^[a-f0-9]{64}$/);
+   return name.endsWith('_queue')?{data:{requests:[{bookingId}]}}
+    :args.p_decision==='rejected'?{error:{message:'CANCELLATION_NOT_PENDING'}}:{data:{booking:{bookingId,status:'cancelled',decision:'approved'}}};
+  }},
+ });
+ const send=(action,extra={})=>handler(new Request('https://fixture.test/functions/v1/platform-api',
+  {method:'POST',headers:{Origin:origin},body:JSON.stringify({action,business,surface:'admin',workbenchSession:session,...extra})}));
+ const list=await send(queue);
+ assert.equal(list.status,200);
+ assert.deepEqual((await list.json()).data.requests,[{bookingId}]);
+ const decision={bookingId,expectedUpdatedAt,decision:'approved'};
+ assert.equal((await send(review,decision)).status,200);
+ assert.deepEqual(limits,[false,true]);
+ assert.deepEqual(calls.map(([name])=>name),['platform_root_native_cancellation_queue','platform_root_native_cancellation_review']);
+ assert.deepEqual(Object.keys(calls[1][1]).sort(),['p_booking','p_decision','p_expected','p_session_hash','p_slug']);
+ const conflict=await send(review,{...decision,decision:'rejected'});
+ assert.equal(conflict.status,409);
+ assert.equal((await conflict.json()).error.code,'CANCELLATION_NOT_PENDING');
+ assert.equal((await send(review,{...decision,p_actor:'custom'})).status,400);
+ assert.equal((await send(review,{...decision,decision:'cancelled'})).status,400);
+ assert.equal((await send(review,{...decision,expectedUpdatedAt:'invalid'})).status,409);
+ assert.equal((await send(queue,{business:'other-merchant'})).status,401);
+ assert.equal((await send(queue,{surface:'frontdesk'})).status,403);
+ enabled=false;
+ assert.equal((await send(review,decision)).status,403);
+ revoked=true;
+ assert.equal((await send(queue)).status,401);
+ assert.equal(calls.length,3);
+});

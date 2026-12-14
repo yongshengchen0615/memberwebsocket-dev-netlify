@@ -2137,6 +2137,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
   await h.db.exec(read('20261124120000_frontdesk_configurable_rejection.sql').split('create or replace function platform_private.validate_frontdesk_rejection_settings')[0]);
   await h.db.exec(read('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql').split('-- The existing reason IDs')[0]);
   await h.db.exec(read('20261213122500_root_native_booking_rejection.sql'));
+  await h.db.exec(read('20261215070000_root_native_cancellation_review.sql'));
   const flags={membership:true,booking:true,points:false,events:false,calendar:false,integrations:false,testing:false,usage:false};
   const owner='U'+'2'.repeat(32);
   const first=await h.approve(owner,'native-booking-confirm-first',flags);
@@ -2278,6 +2279,39 @@ test('native root confirms a fresh same-merchant pending booking without a merch
     [modification.id])).rows).toEqual([{status:'pending',rejection_reason_id:null}]);
   expect((await h.db.query(`select 1 from ${schema(first)}.notice_outbox
     where booking_id=$1 and event_key like '%:rejected:%'`,[modification.id])).rows).toEqual([]);
+  const retained=await seed(first,'retained','6');
+  const requestCancel=async (tenant,id,status,member)=> (await h.db.query(`update ${schema(tenant)}.bookings
+   set cancellation_requested_at=clock_timestamp(),cancellation_requested_by=$2,cancellation_source_status=$3,
+      cancellation_reviewed_at=null,cancellation_reviewed_by=null,cancellation_decision=null
+   where id=$1 returning to_jsonb(updated_at)#>>'{}' as version`,[id,member,status])).rows[0].version;
+  const subjectCancel=await requestCancel(first,subject.id,'confirmed','U'+'7'.repeat(32));
+  const retainedCancel=await requestCancel(first,retained.id,'pending','U'+'6'.repeat(32));
+  const otherCancel=await requestCancel(second,other.id,'pending','U'+'7'.repeat(32));
+  const cancellations=extra=>call({action:'admin.booking.cancellation.queue',status:undefined,bookingId:undefined,expectedUpdatedAt:undefined,...extra});
+  const decide=(bookingId,expectedUpdatedAt,decision,extra={})=>call({action:'admin.booking.cancellation.review',status:undefined,
+   bookingId,expectedUpdatedAt,decision,...extra});
+  const queueResult=await cancellations();
+  expect(queueResult.status,JSON.stringify({body:queueResult.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(queueResult.body.data.requests.map(r=>r.bookingId)).toEqual([subject.id,retained.id]);
+  expect(queueResult.body.data.requests[0]).not.toHaveProperty('phone');
+  expect((await cancellations({business:second.slug})).status).toBe(401);
+  expect((await decide(other.id,otherCancel,'approved')).status).toBe(404);
+  expect((await decide(subject.id,'2000-01-01T00:00:00Z','approved')).status).toBe(409);
+  const approved=await decide(subject.id,subjectCancel,'approved');
+  expect(approved.status,JSON.stringify({body:approved.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(approved.body.data.booking).toMatchObject({status:'cancelled',decision:'approved'});
+  expect((await decide(subject.id,subjectCancel,'approved')).status).toBe(409);
+  const kept=await decide(retained.id,retainedCancel,'rejected');
+  expect(kept.status,JSON.stringify({body:kept.body,sql:h.rpc.lastError?.message})).toBe(200);
+  expect(kept.body.data.booking).toMatchObject({status:'pending',decision:'rejected'});
+  expect((await cancellations()).body.data.requests).toEqual([]);
+  expect((await h.db.query(`select status,cancellation_decision,cancellation_reviewed_by from ${schema(first)}.bookings where id=$1`,[retained.id])).rows)
+   .toEqual([{status:'pending',cancellation_decision:'rejected',cancellation_reviewed_by:h.root}]);
+  expect((await h.db.query(`select actor_line_user_id,action,metadata from ${schema(first)}.booking_audit_events
+   where target_id=$1 and action='BOOKING_CANCELLATION_APPROVED'`,[subject.id])).rows)
+   .toEqual([{actor_line_user_id:h.root,action:'BOOKING_CANCELLATION_APPROVED',metadata:{source:'platform-root',canonicalCommand:'review_booking_cancellation'}}]);
+  expect((await h.db.query("select has_function_privilege('authenticated','public.platform_root_native_cancellation_review(text,text,uuid,timestamptz,text)','execute') as allowed")).rows)
+   .toEqual([{allowed:false}]);
   await h.db.query("update platform_private.tenants set features=jsonb_set(features,'{booking}','false') where id=$1",[first.id]);
   expect((await queue()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
   expect((await call()).body.error.code).toBe('PLATFORM_FEATURE_DISABLED');
@@ -2292,7 +2326,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, failRisk = false, rejectTest = false} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2326,6 +2360,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, failRisk = f
   if(b.action==='admin.booking.resources.bootstrap')return ok({settings:{},technicians:[]});
   if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
+  if(b.action.startsWith('admin.booking.cancellation.')&&onCancellation)return onCancellation({r,ok,body:b,shop});
   if(b.action==='admin.booking.calendar.day-copy'&&onDayCopy)return onDayCopy({r,ok,body:b,shop});
   if(b.action==='admin.booking.pending-confirmations'){
   const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
@@ -2361,6 +2396,54 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, failRisk = f
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+test('native root reviews a cancellation from a separate mobile queue',async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
+ let accepted=false;
+ const {calls,queueTab}=await openRootPending(page,{onCancellation:({ok,body,shop})=>{
+  expect(body).toMatchObject({business:shop,surface:'admin'});
+  if(body.action==='admin.booking.cancellation.queue')return ok({requests:accepted?[]:[{
+   bookingId,updatedAt,status:'confirmed',bookingDate:'2099-01-09',startTime:'10:00',memberDisplayName:'合成取消申請',partySize:2,
+  }]});
+  expect(body).toEqual({action:'admin.booking.cancellation.review',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
+   bookingId,expectedUpdatedAt:updatedAt,decision:'approved'});
+  accepted=true;
+  return ok({booking:{bookingId,status:'cancelled',decision:'approved'}});
+ }});
+ expect(calls.filter(c=>c.action.startsWith('admin.booking.cancellation.'))).toHaveLength(0);
+ await page.getByRole('tab',{name:'取消申請'}).click();
+ await expect(queueTab).toHaveAttribute('aria-selected','false');
+ const panel=page.getByRole('tabpanel',{name:'取消申請'});
+ await expect(panel.getByText('合成取消申請')).toBeVisible();
+ await expect(panel.getByRole('button',{name:'保留原預約'})).toBeVisible();
+ page.once('dialog',dialog=>dialog.accept());
+ await panel.getByRole('button',{name:'確認取消'}).click();
+ await expect(panel.getByText('目前沒有待確認的取消申請')).toBeVisible();
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(1);
+ await queueTab.click();
+ await expect(panel).toBeHidden();
+ await expect(panel.getByText('合成取消申請')).toHaveCount(0);
+});
+
+test('native cancellation queue drops late results after leaving its tab',async({page})=>{
+ let release, received;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{received=resolve;});
+ const {queueTab,calls}=await openRootPending(page,{onCancellation:async({ok})=>{
+  received();
+  await gate;
+  return ok({requests:[{bookingId:'70000000-0000-4000-8000-000000000036',updatedAt:'2099-01-08T02:00:00Z',
+   status:'pending',memberDisplayName:'過期取消申請'}]});
+ }});
+ await page.getByRole('tab',{name:'取消申請'}).click();
+ await started;
+ await queueTab.click();
+ const late=page.waitForResponse(res=>res.request().method()==='POST'&&res.request().postDataJSON()?.action==='admin.booking.cancellation.queue');
+ release();
+ await late;
+ await expect(page.getByText('過期取消申請')).toHaveCount(0);
+ expect(calls.filter(c=>c.action==='admin.booking.cancellation.review')).toHaveLength(0);
+});
 
 test('native root copies a selected booking-calendar day through its workbench',async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.fixtureDayCopy=value;}}}));
