@@ -970,3 +970,20 @@ test('a superseded month response cannot mark another month or steal focus',asyn
     await expect(next).toBeFocused();
   } finally { release(); }
 });
+
+test('technician LIFF accepts the same merchant repeated by the endpoint and invite redirect', async ({ page }) => {
+  const fixture = await mockPortal(page);
+  const nested = encodeURIComponent('?business=shop-a');
+  // LINE may retain the endpoint query and append the identical invite query.
+  await page.goto(origin + '/technician/?business=shop-a&liff.state=' + nested);
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  await page.goto(origin + '/technician/?business=shop-a&business=shop-a');
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請', { timeout: 2500 });
+  await page.goto(origin + '/technician/?liff.state=' + encodeURIComponent('/?business=shop-a&business=shop-a'));
+  await expect(page.locator('#applicationBadge')).toHaveText('尚未申請');
+  expect(fixture.requests.filter(input => input.action === 'technician.public')).toEqual([
+    {action:'technician.public',business:'shop-a'},
+    {action:'technician.public',business:'shop-a'},
+    {action:'technician.public',business:'shop-a'},
+  ]);
+});
