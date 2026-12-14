@@ -246,10 +246,16 @@ html[data-workspace="merchant"] input::placeholder,html[data-workspace="merchant
 .merchant-operator-detail-groups{display:grid;gap:8px;min-width:0}
 .merchant-operator-detail-group{min-width:0;border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:10px}
 .merchant-operator-detail-toggle{display:flex;width:100%;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;background:var(--platform-surface-muted,#e9eee7);color:var(--platform-text,#20352d);text-align:start;font-size:.9rem;overflow-wrap:anywhere}
-.merchant-operator-detail-toggle span:first-child{flex:1 1 auto;min-width:0}
+.merchant-operator-detail-name{flex:1 1 13ch;min-width:0}
+.merchant-operator-detail-description{display:block;margin-top:3px;font-size:.8rem;font-weight:400;color:var(--platform-text-muted,#617166)}
+.merchant-operator-detail-guide{display:grid;gap:8px;margin:0 0 10px;font-size:.875rem;overflow-wrap:anywhere}
+.merchant-operator-detail-guide ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:6px 12px;margin:0;padding-inline-start:1.65em}
+.merchant-operator-detail-guide p,.merchant-operator-detail-unopened{margin:0;padding:8px 10px;border-radius:8px;background:var(--platform-surface-muted,#e9eee7)}
+.merchant-operator-detail-guide .merchant-operator-detail-rules{font-size:inherit;margin-bottom:4px}
+.merchant-operator-detail-unopened{margin:8px 0;font-size:.8rem;overflow-wrap:anywhere}
 .merchant-operator-detail-toggle::after{content:'+';font-weight:750}
 .merchant-operator-detail-toggle[aria-expanded="true"]::after{content:'−'}
-.merchant-operator-detail-count{font-size:.8rem;color:var(--platform-text-muted,#617166)}
+.merchant-operator-detail-count{border:1px solid var(--platform-border-strong,#dbe2d8);border-radius:999px;padding:2px 7px;font-size:.8rem;color:var(--platform-text,#20352d)}
 .merchant-operator-detail-group>.merchant-operator-settings-choices{padding:8px;margin:0}
 .merchant-operator-detail-group label{overflow-wrap:anywhere}
 .merchant-operator-detail-group input{flex-shrink:0}

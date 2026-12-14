@@ -458,9 +458,13 @@ test('AC-DETAILS-003 — root saves fine actions for only one administrator and 
   await expect(person.locator('input[value=points]')).not.toBeChecked();
   const memberGroup=fine.getByRole('button',{name:/^會員與集點/});
   await expect(memberGroup).toBeVisible();
+  await expect(memberGroup).toContainText('未授權');
+  await expect(fine.getByText('只讓這位管理員發點數？', {exact:true})).toBeVisible();
+  await expect(memberGroup).toContainText('會員資料、服務時數與點數');
   await memberGroup.click();
   const grantPoints=fine.getByLabel('發放點數',{exact:true});
   await grantPoints.check();
+  await expect(memberGroup).toContainText('已選 1 項操作');
   await expect(cancelDetails).toBeVisible();
   await expect(person.locator('input[value=points]')).toBeChecked();
   await cancelDetails.click();
@@ -525,6 +529,8 @@ test('AC-OPERATOR-LISTED-008 — root grants individual membership, offer and te
   await expect(group('預約與櫃檯')).toBeVisible();
   await expect(group('技師')).toBeVisible();
   await expect(group('測試')).toHaveCount(0);
+  await expect(fine.getByText('商家尚未開通',{exact:true})).toBeVisible();
+  await expect(fine.locator('input[value="testing.manage"]')).toHaveCount(0);
   await memberGroup.focus();
   await page.keyboard.press('Enter');
   await expect(memberGroup).toHaveAttribute('aria-expanded','true');
@@ -602,6 +608,7 @@ test('Root edits only the original owner personal modules and grouped operations
   await card.getByRole('button',{name:'編輯個人功能權限'}).click({timeout:4000});
   await expect(personal).toContainText('沿用整店開通功能');
   await expect(personal.locator('input[value=membership]')).toBeChecked();
+  await expect(personal.getByRole('button',{name:/^會員與集點/})).toContainText('沿用功能授權');
   await personal.locator('input[value=points]').uncheck();
   await personal.locator('input[value=membership]').uncheck();
   await personal.getByRole('button',{name:/^會員與集點/}).click();
