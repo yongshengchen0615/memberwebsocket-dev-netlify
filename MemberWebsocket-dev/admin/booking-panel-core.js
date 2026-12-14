@@ -621,6 +621,42 @@
   }
 
   const canUseBookingSetting=key=>window.BusinessWorkspace?.canUseBookingSetting?.(key)!==false;
+  let riskSettingAllowed=canUseBookingSetting('risk');
+  let riskAccessRevision=0;
+  let riskNeedsReload=false;
+  let riskReload=null;
+
+  function renderRiskSettings() {
+    if (!canUseBookingSetting('risk') || riskNeedsReload) return;
+    const revision=riskAccessRevision;
+    const request=(action,body)=>{
+      if (revision!==riskAccessRevision) throw new Error('請重新開啟爽約與預約限制設定。');
+      return bookingRiskRequest(action,body);
+    };
+    window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request});
+  }
+
+  function loadRiskSettingsAfterRegrant() {
+    const mount=els.bookingAdminRiskMount;
+    if (!mount || !riskNeedsReload || riskReload || !canUseBookingSetting('risk')) return;
+    const revision=riskAccessRevision;
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent='正在載入最新爽約政策…';
+    mount.replaceChildren(status);
+    riskReload=bookingRiskRequest('get',{}).then(result=>{
+      if (revision!==riskAccessRevision || !canUseBookingSetting('risk')) return;
+      if (!result?.policy) throw new Error('無法載入最新政策');
+      riskNeedsReload=false;
+      mount.replaceChildren();
+      renderRiskSettings();
+    }).catch(()=>{
+      if (revision===riskAccessRevision) status.textContent='無法載入最新政策，請再點一次本分頁重試。';
+    }).finally(()=>{
+      if (revision===riskAccessRevision) riskReload=null;
+    });
+  }
+
 
   function setSubtab(subtab) {
     const native = Boolean(window.NativeAdminWorkbench);
@@ -673,6 +709,7 @@
       panel?.classList.toggle('hidden', !active);
     });
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
+    if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
   }
 
   function activateBookingPanel() {
@@ -1100,7 +1137,7 @@
       const selectionChanged = [...state.selected].sort().join('|') !== [...nextSelected].sort().join('|');
 
       state.booking = nextBooking;
-      window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
+      renderRiskSettings();
       state.catalog = nextCatalog;
       syncTypeRewardCards();
       if (acceptCatalog && !parked) scheduleCatalogPriceRefresh(catalog, nextCatalog.services);
@@ -1317,7 +1354,7 @@
   function renderSettings(force = false) {
     const settings = state.booking.settings || {};
     renderMessages();
-    window.BookingRiskSettings?.mount(els.bookingAdminRiskMount,{data:state.booking.noShowRisk,request:bookingRiskRequest});
+    renderRiskSettings();
     for (const field of els.bookingAdminSettingsForm.querySelectorAll('[data-legacy-booking-hours]')) {
       field.hidden = settings.technicianHoursEnabled === true;
       field.classList.toggle('hidden', field.hidden);
@@ -1834,6 +1871,14 @@
   // bootstrap. When access returns, re-fetch the authoritative catalog before
   // rebuilding the still-open type editor's options; keep its unsaved fields.
   window.addEventListener('member-admin:features-updated', () => {
+    const riskAllowed=canUseBookingSetting('risk');
+    if (riskSettingAllowed&&!riskAllowed) {
+      riskAccessRevision++;
+      riskNeedsReload=true;
+      riskReload=null;
+      els.bookingAdminRiskMount?.replaceChildren();
+    }
+    riskSettingAllowed=riskAllowed;
     if(els.bookingAdminSettingsForm&&!canUseBookingSetting('shared')&&state.settingsDirty){
       renderSettings(true);clearMessage(els.bookingAdminSettingsMessage);
     }
@@ -3719,7 +3764,9 @@
 
   async function bookingRiskRequest(action, body) {
     if(action!=='get'&&!canUseBookingSetting('risk'))throw new Error('目前沒有調整爽約與預約限制的權限。');
+    const revision=riskAccessRevision, scope=window.BusinessContext?.generation;
     const result = await bookingRequest('admin.booking.risk.'+action, body, action !== 'get');
+    if (revision!==riskAccessRevision || scope!==window.BusinessContext?.generation) return null;
     if (result?.policy) { state.booking.noShowRisk = result; updateNoShowButtons(); }
     return result;
   }

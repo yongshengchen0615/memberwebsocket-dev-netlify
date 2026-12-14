@@ -38,3 +38,32 @@ test('booking message and risk grants do not reopen the shared settings editor',
  await expect(page.locator('#bookingAdminNotice')).toHaveValue(originalNotice);
  expect(data.calls.some(x=>x.action==='admin.booking.messages.save')).toBe(false);
 });
+
+test('revoking no-show settings discards the draft and restores the current saved policy',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,booking:true};
+ data.operatorCapabilities={bookingSettings:{shared:false,messages:false,risk:true}};
+ data.noShowRisk={policy:{enabled:false,lookback_days:90,threshold_count:3,grace_minutes:0,duration_count:1,duration_unit:'weeks',contact_text:'舊聯絡方式',version:'old'},events:[],restrictions:[]};
+ host.sessions.set(info.testId,data);
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#bookingTab').click();
+ const risk=page.locator('#bookingAdminRiskSubtab'),contact=page.locator('#bookingRisk-contact_text');
+ await risk.click();
+ await expect(contact).toHaveValue('舊聯絡方式');
+ await contact.fill('不得保留的未儲存草稿');
+ const grant=async risk=>{
+  data.operatorCapabilities.bookingSettings.risk=risk;
+  await page.evaluate(d=>window.BusinessWorkspace.apply(d),{features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},operatorCapabilities:data.operatorCapabilities});
+ };
+ await grant(false);
+ await expect(risk).toBeHidden();
+ await expect(page.locator('#bookingRiskSettings')).toHaveCount(0,{timeout:2500});
+ await expect(page.locator('#bookingAdminQueueSubtab')).toHaveAttribute('aria-selected','true');
+ data.noShowRisk.policy={...data.noShowRisk.policy,contact_text:'最新已儲存的聯絡方式',version:'new'};
+ await grant(true);
+ await risk.click();
+ await expect(contact).toHaveValue('最新已儲存的聯絡方式');
+ expect(data.calls.filter(x=>x.action==='admin.booking.risk.get')).toHaveLength(1);
+ expect(data.calls.some(x=>x.action==='admin.booking.risk.save')).toBe(false);
+});
