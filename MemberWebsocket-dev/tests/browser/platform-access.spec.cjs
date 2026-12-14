@@ -2306,7 +2306,7 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejec
  },shop);
  await page.route('**/config/config.json',r=>r.fulfill({json:{
   supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',
-  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',
+  supabasePublishableKey:'sb_publishable_fixture',adminLiffId:'2010791619-admin',productizedAdmin:true,
  }}));
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
   'window.liff={init:()=>{window.testMerchantLiffUsed=true;throw new Error("unexpected merchant LINE login");}}'
@@ -2360,6 +2360,25 @@ async function openRootPending(page, {onRead, onConfirm, failRisk = false, rejec
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+test('native root never uses merchant LINE rename lookup on entry or cached return', async({page})=>{
+ const {calls,queueTab}=await openRootPending(page);
+ const bootCount=()=>calls.filter(c=>c.action==='admin.bootstrap').length;
+ const before=bootCount();
+ expect(before).toBeGreaterThan(0);
+ const rename=page.locator('#merchantNameAdminButton');
+ await expect(rename).toHaveCount(1);
+ await expect(rename).toBeHidden();
+ await page.evaluate(()=>{
+  dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+ });
+ await expect.poll(bootCount).toBe(before+1);
+ await expect(page.locator('#adminView')).toBeVisible();
+ await expect(queueTab).toBeVisible();
+ await expect(rename).toBeHidden();
+ expect(calls.filter(c=>c.action.startsWith('platform.merchant-name.'))).toEqual([]);
+});
 
 for(const rejecting of [false,true])test('native root opens only the pending queue and '+(rejecting?'rejects':'confirms')+' without merchant LINE on mobile',async({page})=>{
  const {queueTab,calls,card,queueReads,count,reason,modifiedId}=await openRootPending(page,{rejectTest:rejecting});
