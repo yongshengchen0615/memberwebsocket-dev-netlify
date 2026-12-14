@@ -2364,6 +2364,8 @@
       'booking.risk':'預約管理：爽約與線上限制',
       'booking.customer':'預約管理：用戶預約',
       'booking.technician-review':'技師：技師申請審核',
+      'booking.technician-profile':'編輯技師基本資料（名稱、性別、排序）',
+      'booking.technician-services':'編輯個別技師可服務的項目',
       'booking.review':'確認、拒絕預約與標記未到',
       'booking.edit':'新增、修改與取消預約',
       'booking.complete':'確認服務完成與處理收據',
@@ -2378,7 +2380,7 @@
       'booking':'預約與櫃檯','frontdesk':'預約與櫃檯',
       'testing':'測試','integrations':'整合服務',
     };
-    const detailGroupName=key=>['booking.technician-review','booking.roster'].includes(key)
+    const detailGroupName=key=>['booking.technician-review','booking.technician-profile','booking.technician-services','booking.roster'].includes(key)
       ?'技師':detailGroupLabels[key.split('.')[0]]||'其他操作';
     let detailPanelSequence=0;
     const statuses={pending:'待審核',active:'已核准',suspended:'已停權',removed:'已移除'};
@@ -2546,7 +2548,7 @@
         const feature=key.split('.')[0];
         if(!featureInputs.has(feature)
            ||(key==='events.member360-direct-award'&&!featureInputs.has('membership'))
-           ||(key==='booking.technician-review'&&item.tenantFeatures?.technician===false))continue;
+           ||(['booking.technician-review','booking.technician-profile','booking.technician-services'].includes(key)&&item.tenantFeatures?.technician===false))continue;
         const row=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.value=key;
         input.checked=key==='membership.records'

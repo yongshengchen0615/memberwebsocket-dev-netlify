@@ -75,6 +75,8 @@ const operatorActionGroups={
   'admin.booking.risk.release','admin.booking.risk.revoke','admin.booking.risk.save',
  ],
  'booking.roster':['admin.booking.resources.settings.save','admin.booking.resources.technician.save'],
+ 'booking.technician-profile':['admin.booking.resources.technician.profile.update'],
+ 'booking.technician-services':['admin.booking.resources.technician.services.update'],
  'testing.manage':[
   'admin.test-mode.save','admin.test-mode.delete-accounts','admin.test-control.acquire-e2e-lease',
   'admin.test-control.cleanup-ticket-template','admin.test-control.create','admin.test-control.execute',

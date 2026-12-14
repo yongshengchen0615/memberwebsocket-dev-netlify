@@ -132,7 +132,9 @@ export function businessBootstrap(data,context){
      risk:sharedBookingSettings||(f.booking===true&&has('booking.risk'))},
    serviceCatalog:f.booking===true&&has('booking.settings'),
    technicianReview:adminCanReviewTechnicians(context),
-   technicianRoster:technicians&&has('booking.roster')};
+   technicianRoster:technicians&&has('booking.roster'),
+   technicianProfile:technicians&&has('booking.technician-profile'),
+   technicianServices:technicians&&has('booking.technician-services')};
  if(!f.membership){out.members=[];out.memberPage={page:1,pageSize:100,total:0,totalPages:1,query:''};out.tierSettings=[];out.messagePresets=[];}
  if(!f.points){out.cards=[];out.tickets=[];}
  if(!f.events)out.eventTickets=[];

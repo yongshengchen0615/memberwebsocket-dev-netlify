@@ -206,6 +206,13 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_notify_line:params?.p_notify_line===true,
      }:{})});
    }
+   if(name==='platform_admin_patch_technician'){
+    if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
+     return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
+    return control().rpc(name,{p_tenant_id:current.id,
+     p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
+     p_kind:params?.p_kind,p_body:params?.p_body});
+   }
    if(name==='platform_admin_confirm_booking'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
