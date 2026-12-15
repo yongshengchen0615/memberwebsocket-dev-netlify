@@ -3290,7 +3290,7 @@
     showModal();
   }
 
-  function renderBookingQueueSummary(booking) {
+  function renderBookingQueueSummary(booking, { allowCopy }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
     const replacement = isFrontdeskReplacement(booking);
@@ -3309,9 +3309,11 @@
       field.textContent = `${label}：${value}`;
       summary.append(field);
     }
-    const quickCopy = createBookingCopyButton(booking);
-    quickCopy.classList.add('booking-compact-copy-button');
-    summary.append(quickCopy);
+    if (allowCopy) {
+      const quickCopy = createBookingCopyButton(booking);
+      quickCopy.classList.add('booking-compact-copy-button');
+      summary.append(quickCopy);
+    }
     return summary;
   }
 
@@ -3361,7 +3363,8 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking));
+      // The native pending-only workbench has no authorized booking-copy data.
+      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench }));
       if (window.NativeAdminWorkbench) {
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);
         card.dataset.bookingDate = booking.bookingDate || '';

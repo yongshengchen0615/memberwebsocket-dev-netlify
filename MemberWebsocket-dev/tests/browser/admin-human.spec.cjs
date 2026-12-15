@@ -1030,7 +1030,7 @@ test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions onl
   const row=p.locator('#bookingAdminQueue > [data-booking-id="booking-1"]');
   const summary=row.locator('summary');
   await expect(summary).toBeVisible();
-  const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].map(field=>field.textContent)));
+  const summaryFields=()=>summary.evaluate(node=>JSON.stringify([...node.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent)));
   await expect.poll(summaryFields).toBe(JSON.stringify([
     `日期：${today()}`,'預約時間：10:00','預約人：QA先生','電話：0912345678',
   ]));
@@ -1040,7 +1040,7 @@ test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions onl
   if(typeof summary.press==='function')await summary.press('Enter');
   else await summary.click();
   await expect(row.getByRole('button',{name:'確認預約'})).toBeVisible();
-  await expect(row.locator('[aria-label="複製 QA先生 的預約內容"]')).toBeVisible();
+  await expect(row.locator('.booking-received-summary [aria-label="複製 QA先生 的預約內容"]')).toBeVisible();
   await summary.click();
   await expect(row.getByRole('button',{name:'確認預約',includeHidden:true})).toBeHidden();
   expect(calls(info.fixture,'admin.booking.status.update')).toHaveLength(0);
@@ -1518,7 +1518,8 @@ test('BOOKING_COPY — copy complete booking details through the UI',async({page
 });
 
 for (const width of [390,1280]) test('BOOKING_COMPACT_COPY_'+width+' — copy without opening the sorted booking card',async({page:p},info)=>{
-  await p.setViewportSize({width,height:844});
+  const isBrowser=typeof p.setViewportSize==='function';
+  if(isBrowser)await p.setViewportSize({width,height:844});
   seedBooking(info.fixture);
   const original=info.fixture.bookings[0];
   if(width===390) info.fixture.groups[original.bookingId]={partySize:2,participants:[
@@ -1538,7 +1539,7 @@ for (const width of [390,1280]) test('BOOKING_COMPACT_COPY_'+width+' — copy wi
   await expect(card).not.toHaveAttribute('open','');
   const quick=summary.getByRole('button',{name:/複製.*預約內容/});
   await expect(quick).toBeVisible({timeout:3000});
-  if(width===390){await quick.focus();await quick.press('Enter');}
+  if(isBrowser&&width===390){await quick.focus();await quick.press('Enter');}
   else await quick.click();
   await expect(card).not.toHaveAttribute('open','');
   const copied=await p.evaluate(()=>navigator.clipboard.readText());
@@ -1555,7 +1556,7 @@ for (const width of [390,1280]) test('BOOKING_COMPACT_COPY_'+width+' — copy wi
   await originalCopy.click();
   expect(await p.evaluate(()=>navigator.clipboard.readText())).toBe(copied);
   await expect(card).toHaveAttribute('open','');
-  expect(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  if(isBrowser)expect(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
 });
 
 for(const [key,action] of [['ADMIN_CALENDAR_CRUD','admin.calendar-items.save'],['ADMIN_FIXED_DRAFT_WEEKLY','admin.fixed-tickets.save']])test('RUNNER_REJECTED_'+key+' — rejected update fails evidence and cleans only owned QA draft',async({page:p},info)=>{

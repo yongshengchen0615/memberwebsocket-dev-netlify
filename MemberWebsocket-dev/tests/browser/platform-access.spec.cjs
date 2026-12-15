@@ -2580,6 +2580,7 @@ for(const rejecting of [false,true])test('native root opens only the pending que
  expect(queueReads()).toHaveLength(1);
  await expect(card).toContainText('合成服務項目');
  await expect(card.getByRole('button',{name:'不通過',exact:true})).toHaveCount(0);
+ await expect(card.locator('.booking-compact-copy-button')).toHaveCount(0);
  await expect(page.locator('#bookingAdminPhoneCreateButton')).toBeHidden();
  expect(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
  await card.getByRole('textbox',{name:'管理端說明（選填）'}).fill('處理測試');
