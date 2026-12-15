@@ -10,7 +10,7 @@ const now=Math.floor(Date.now()/1000),tenantCutoff=new Date((now-60)*1000).toISO
 const tenant={id:'10000000-0000-4000-8000-000000000001',slug:'merchant-a',name:'A',status:'active',runtime_schema:'business_'+'a'.repeat(32),owner_line_user_id:owner,
  features:{membership:true,points:true,events:true,booking:true},line_config:{},credentials_configured:false,access_revoked_before:tenantCutoff,
  owner_qualification_status:'approved',admin_access_revoked_before:null};
-type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;globalLoginStatus:number;current:boolean;operatorScope?:Record<string,boolean>|null;calls:{path:string;body:any;headers:Headers}[]};
+type Fixture={context:any;issued:number;verifiedSub:string;verifiedAudience?:string;verifyStatus:number;rpcStatus:number;globalLoginStatus:number;current:boolean;operatorScope?:Record<string,unknown>|null;calls:{path:string;body:any;headers:Headers}[]};
 async function transport(run:(f:Fixture)=>Promise<void>){
  const oldEnv=Deno.env.get,oldFetch=globalThis.fetch;
  const f:Fixture={context:structuredClone(tenant),issued:now-10,verifiedSub:owner,verifyStatus:200,rpcStatus:200,globalLoginStatus:200,current:true,calls:[]};
@@ -33,6 +33,7 @@ async function transport(run:(f:Fixture)=>Promise<void>){
   if(url.pathname.endsWith('/platform_business_context_v2'))return reply(f.rpcStatus===200?f.context:{code:'PGRST202',message:'RPC missing'},f.rpcStatus);
   if(url.pathname.endsWith('/platform_recheck_owner_admin_revision'))return reply(f.current?true:{message:'PLATFORM_QUALIFICATION_REQUIRED'},f.current?200:403);
   if(url.pathname==='/oauth2/v2.1/verify')return reply({sub:f.verifiedSub,aud:f.verifiedAudience||body.client_id,iss:'https://access.line.me',iat:f.issued,exp:now+300},f.verifyStatus);
+  if(url.pathname.endsWith('/platform_admin_cancel_booking'))return reply('synthetic-booking');
   if(url.pathname.endsWith('/members')||url.pathname.endsWith('/rpc/admin_example'))return reply([]);
   if(url.pathname.startsWith('/storage/v1/')||url.pathname.startsWith('/v2/bot/message/'))return reply({Key:'synthetic'});
   throw Error('Unexpected transport '+url.pathname);
@@ -291,4 +292,30 @@ Deno.test('AC-LOGIN-002: approved management landing stays accessible when LINE 
  assert((await handler(request({action:'admin.bootstrap'}))).status===403,
   'skipping optional Messaging credentials must never skip Owner suspension');
  assert(loaded===3,'suspended admin reached the protected handler');
+}));
+
+
+Deno.test('admin cancellation RPC uses the verified owner or operator grant revision, never caller input',()=>transport(async f=>{
+ const action={action:'admin.booking.status.update',status:'cancelled',p_grant_version:999};
+ for(const role of ['owner','legacy','operator']){
+  f.context={...tenant,owner_admin_permissions:role==='owner'?{
+   version:9,featureGrants:{booking:true},actionGrants:['booking.edit'],
+  }:null};
+  f.verifiedSub=role==='operator'?other:owner;
+  f.operatorScope=role==='operator'?{booking:true,_grantVersion:4,_actionGrants:['booking.edit']}:null;
+  const handle=businessHandler('api',async()=>{
+   const db=createClient('https://runtime-fixture.supabase.co','synthetic-service');
+   const result=await db.rpc('platform_admin_cancel_booking',{
+    p_actor:f.verifiedSub,p_tenant_id:'caller-tenant',p_issued_at:'2099-01-01',p_grant_version:999,
+    p_booking:'synthetic-booking',p_expected:'2099-01-01',p_note:'',
+   });
+   assert(result.data==='synthetic-booking'&&!result.error,'RPC should reach control channel');
+   return new Response('{}');
+  });
+  assert((await handle(request(action))).status===200,role+' request failed');
+  const call=f.calls.filter(c=>c.path.endsWith('/platform_admin_cancel_booking')).at(-1)!;
+  assert(call.body.p_grant_version===(role==='owner'?9:role==='operator'?4:null),role+' revision mismatch');
+  assert(call.body.p_actor===f.verifiedSub&&call.body.p_tenant_id===tenant.id,'command is scoped at server');
+  assert(call.body.p_issued_at===new Date(f.issued*1000).toISOString(),'provider proof is not caller-controlled');
+ }
 }));

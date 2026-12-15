@@ -1,9 +1,9 @@
 -- A genuine management cancellation is an explicit command. A status UPDATE
 -- is not provenance: the same LINE user may also cancel as a member.
 create function public.platform_admin_cancel_booking(
- p_tenant_id uuid,p_actor text,p_issued_at timestamptz,p_booking uuid,p_expected timestamptz,p_note text
+ p_tenant_id uuid,p_actor text,p_issued_at timestamptz,p_booking uuid,p_expected timestamptz,p_note text,p_grant_version integer
 ) returns uuid language plpgsql volatile security definer set search_path='' as $fn$
-declare t platform_private.tenants; b record; updated record; authorized boolean; cancelled_time timestamptz; assignments jsonb; audit_id bigint;
+declare t platform_private.tenants; b record; updated record; authorized boolean; effective jsonb; cancelled_time timestamptz; assignments jsonb; audit_id bigint;
 begin
  if coalesce(p_actor,'') !~ '^U[0-9a-f]{32}$' or p_issued_at is null or not isfinite(p_issued_at)
     or p_issued_at>clock_timestamp()+interval '60 seconds'
@@ -18,10 +18,18 @@ begin
  then raise exception 'BUSINESS_FORBIDDEN'; end if;
  if t.owner_line_user_id=p_actor then
    t:=platform_private.require_merchant_access(p_actor,t.id,p_issued_at);
+   -- The tenant lock also serializes the owner and operator grant writers.
+   -- NULL is authorized only for a genuine legacy owner with no grant row.
+   if p_grant_version is distinct from (
+     select g.version from platform_private.merchant_owner_permissions g
+     where g.tenant_id=t.id and g.owner_line_user_id=p_actor
+   ) then raise exception 'BUSINESS_FORBIDDEN'; end if;
    if not coalesce(platform_private.merchant_owner_permission_allows(p_actor,t.id,array['booking'],array['booking.edit']),false)
    then raise exception 'BUSINESS_FORBIDDEN'; end if;
  else
-   if public.platform_operator_authorization(p_actor,t.id,p_issued_at)->'booking' is distinct from 'true'::jsonb
+   effective:=public.platform_operator_authorization(p_actor,t.id,p_issued_at);
+   if p_grant_version is null or effective->'_grantVersion' is distinct from to_jsonb(p_grant_version)
+      or effective->'booking' is distinct from 'true'::jsonb
    then raise exception 'BUSINESS_FORBIDDEN'; end if;
    perform platform_private.require_operator_action(p_actor,t.id,p_issued_at,'booking.edit');
  end if;
@@ -73,9 +81,9 @@ begin
  $queue$,t.runtime_schema) using t.id,p_booking,audit_id;
  return p_booking;
 end $fn$;
-revoke all on function public.platform_admin_cancel_booking(uuid,text,timestamptz,uuid,timestamptz,text)
+revoke all on function public.platform_admin_cancel_booking(uuid,text,timestamptz,uuid,timestamptz,text,integer)
  from public,anon,authenticated;
-grant execute on function public.platform_admin_cancel_booking(uuid,text,timestamptz,uuid,timestamptz,text) to service_role;
+grant execute on function public.platform_admin_cancel_booking(uuid,text,timestamptz,uuid,timestamptz,text,integer) to service_role;
 notify pgrst,'reload schema';
 
 create function platform_private.admin_technician_cancel_projection(p_tenant uuid,p_booking uuid,p_audit bigint)

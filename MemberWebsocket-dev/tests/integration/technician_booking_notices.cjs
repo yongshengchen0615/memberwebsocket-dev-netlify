@@ -384,7 +384,12 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
 
   await db.exec(`alter table ${alias}.bookings add column if not exists cancelled_by text;
     create function platform_private.merchant_owner_permission_allows(text,uuid,text[],text[])
-    returns boolean language sql as $$ select true $$;`);
+    returns boolean language sql as $$ select true $$;
+    create table platform_private.merchant_owner_permissions(tenant_id uuid,owner_line_user_id text,version integer);
+    alter table platform_private.fixture_confirmation_grants add column version integer default 1;
+    create or replace function public.platform_operator_authorization(a text,t uuid,issued timestamptz)
+      returns jsonb language sql as $$select jsonb_build_object('booking',true,'_actionGrants',g.grants,'_grantVersion',g.version)
+        from platform_private.fixture_confirmation_grants g where g.actor=a and g.tenant_id=t$$;`);
   await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261215103000_admin_booking_cancellation_technician_notices.sql'),'utf8'));
   const readMigration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
   const template=JSON.parse(readMigration('20261019024033_business_runtime.sql').split('$business_template$')[1]);
@@ -418,20 +423,35 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
     [adminCancelId,tech2,start,end]);
   await db.query(`insert into ${alias}.booking_items(booking_id,service_id,service_title,quantity)
     values($1,$2,'取消的原服務',1)`,[adminCancelId,service1]);
-  const adminCancel=(id=adminCancelId,version=versions[id],actor=owner,tenant=tenantA)=>
-    db.query('select public.platform_admin_cancel_booking($1,$2,clock_timestamp(),$3,$4,$5) id',
-      [tenant,actor,id,version,'管理端內部備註']);
+  const adminCancel=(id=adminCancelId,version=versions[id],actor=owner,tenant=tenantA,grantVersion=null)=>
+    db.query('select public.platform_admin_cancel_booking($1,$2,clock_timestamp(),$3,$4,$5,$6) id',
+      [tenant,actor,id,version,'管理端內部備註',grantVersion]);
   const jobsFor=async id=>(await queue(db,alias)).filter(j=>j.booking_id===id);
   await assert.rejects(adminCancel(adminCancelId,'2026-01-01T00:00:00Z'),/BOOKING_CONFLICT/);
   await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],customerOperator),/BUSINESS_FORBIDDEN/);
   await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],owner,tenantB),/BOOKING_NOT_FOUND|ADMIN_REQUIRED/);
+  // Simulate a management request accepted at revision 8, then revoke
+  // and re-grant the same permission at revision 9 before cancellation runs.
+  await db.query('insert into platform_private.merchant_owner_permissions values($1,$2,8)',[tenantA,owner]);
+  await db.query('update platform_private.merchant_owner_permissions set version=9 where tenant_id=$1',[tenantA]);
+  await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],owner,tenantA,8),
+    /BUSINESS_FORBIDDEN/,'old owner grant revision cannot cancel after regrant');
+  await assert.rejects(adminCancel(),/BUSINESS_FORBIDDEN/,'a configured owner revision cannot be omitted');
+  assert.equal((await db.query(`select status from ${alias}.bookings where id=$1`,[adminCancelId])).rows[0].status,'confirmed');
+  assert.equal((await jobsFor(adminCancelId)).length,0,'stale owner request produced no job');
+  await db.query(`update platform_private.fixture_confirmation_grants set version=4,grants='["booking.edit"]'
+    where tenant_id=$1 and actor=$2`,[tenantA,customerOperator]);
+  await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],customerOperator,tenantA,3),
+    /BUSINESS_FORBIDDEN/,'an operator regrant also invalidates the old write');
+  assert.equal((await jobsFor(adminCancelId)).length,0,'no notice for stale operator writes');
   // The same LINE identity may act as admin and member. Row fields alone are
   // not sufficient proof that cancellation came through the management action.
   await db.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp(),cancelled_by=$2
     where id=$1`,[unattributedId,owner]);
   assert.equal((await jobsFor(unattributedId)).length,0,'status transition without management proof cannot enqueue');
-  assert.equal((await adminCancel()).rows[0].id,adminCancelId);
-  await assert.rejects(adminCancel(),/INVALID_BOOKING_TRANSITION|BOOKING_CONFLICT/);
+  const acceptedRequest=()=>adminCancel(adminCancelId,versions[adminCancelId],owner,tenantA,9);
+  assert.equal((await acceptedRequest()).rows[0].id,adminCancelId);
+  await assert.rejects(acceptedRequest(),/INVALID_BOOKING_TRANSITION|BOOKING_CONFLICT/);
   const audit=(await db.query(`select actor_line_user_id,metadata->>'source' source,metadata->>'previousStatus' previous
     from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CANCELLED'`,[adminCancelId])).rows;
   assert.deepEqual(audit,[{actor_line_user_id:owner,source:'management-cancellation',previous:'confirmed'}]);

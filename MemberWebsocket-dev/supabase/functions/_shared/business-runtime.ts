@@ -218,7 +218,10 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,
      p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
-     p_booking:params?.p_booking,p_expected:params?.p_expected,p_note:params?.p_note});
+     p_booking:params?.p_booking,p_expected:params?.p_expected,p_note:params?.p_note,
+     ...(name==='platform_admin_cancel_booking'?{
+      p_grant_version:current.operatorGrantVersion??current.ownerAdminGrantVersion??null,
+     }:{})});
    }
    if(name==='platform_admin_reject_vacation'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
