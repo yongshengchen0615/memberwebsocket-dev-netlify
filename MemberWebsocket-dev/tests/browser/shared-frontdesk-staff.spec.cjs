@@ -827,14 +827,19 @@ test('AC-SHARED-REVIEW-REDIRECT — open shared workspace clears immediately bef
 
 test('AC-SHARED-ACCESS-WATCH — notify-only shop authenticates a revocation watch without reading bookings',async({page})=>{
  const fixture=await setup(page,{idlePolicy:true,accessWatch:true});
+ fixture.technicianWorkspace=true;
  const target='https://waiting.example.test/review';
  fixture.stores=[{business:'shop-a',name:'甲商家',canNotify:true,canConfirm:false,canReject:false}];
  await page.route('**/frontdesk/tab-alert-connection.js?*',route=>route.fulfill({contentType:'text/javascript',body:
-  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.denyShared=async()=>{await options.open(key,new AbortController().signal);options.onDenied(key,403);};},clear(){}};}};'}));
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.watchCount=(window.watchCount||0)+1;window.denyShared=async()=>{await options.open(key,new AbortController().signal);options.onDenied(key,403);};},clear(){delete window.denyShared;}};}};'}));
  await page.route(target,route=>route.fulfill({contentType:'text/html',body:'<h1>等待審核</h1>'}));
- await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await page.goto(origin+'/frontdesk-shared/');
+ await page.locator('#storePicker').selectOption('shop-a');
  await expect(page.locator('#bookingPanel')).toBeHidden();
  await expect.poll(()=>page.evaluate(()=>typeof window.denyShared),{timeout:1800}).toBe('function');
+ await page.getByRole('button',{name:'重新整理權限'}).click();
+ await expect.poll(()=>page.evaluate(()=>window.watchCount),{timeout:1800}).toBe(2);
+ await expect(page.locator('#storePicker')).toHaveValue('shop-a');
  fixture.stores=[];fixture.reviewDestination=target;
  await page.evaluate(()=>window.denyShared());
  await expect(page).toHaveURL(target);

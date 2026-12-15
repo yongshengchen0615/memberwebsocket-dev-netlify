@@ -367,7 +367,14 @@
       '目前沒有可使用的商家。請確認總管理員已授權此商家，且該商家已開啟共用櫃檯。';
     storePicker.disabled = stores.size === 0;
     // Grants, never a link or locally cached merchant, determine usable stores.
-    if(technicianWorkspace){void loadTechnicianNav(selection);return;}
+    if(technicianWorkspace){
+      const selected=stores.get(selection);
+      if(selected?.canNotify&&!canRead(selected)){
+        storePicker.value=selection;
+        selectStore(selection);
+      }
+      void loadTechnicianNav(selection);return;
+    }
     clearWorkspaceTabs();
     if (stores.has(selection)) {
       storePicker.value = selection;
@@ -390,8 +397,9 @@
     if(scope?.tech&&!rosters.some(x=>x.business===scope.store.business&&x.technicians?.some(t=>t.technicianId===scope.tech.technicianId)))clearScope();
     const tech=list?.technicians?.find(x=>scope?.tech&&x.technicianId===scope.tech.technicianId&&scope.store.business===list.business)||
      window.FrontdeskTechnicianTabs.ordered(list)[0];
-    if(tech&&!scope?.tech)selectStore(list.business,{...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)});
-    if(!scope?.tech)tabAlert?.clear();
+    const watchingNotifyOnly=scope?.store.canNotify===true&&!canRead(scope.store);
+    if(tech&&!scope?.tech&&!watchingNotifyOnly)selectStore(list.business,{...tech,business:list.business,key:window.FrontdeskTechnicianTabs.key(list.business,tech.technicianId)});
+    if(!scope?.tech&&!watchingNotifyOnly)tabAlert?.clear();
     paintTechnicians();
   }
   function paintTechnicians(){

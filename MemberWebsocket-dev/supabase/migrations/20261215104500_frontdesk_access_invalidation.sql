@@ -116,6 +116,10 @@ begin
  data:=public.platform_shared_frontdesk_bootstrap(p_actor,p_channel_id,p_issuer,p_issued_at);
  if coalesce(p_slug,'') !~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' or length(p_slug) not between 3 and 40
   or data->>'staff' is null then return data; end if;
+ -- Use the same authoritative effective-access result, including feature and
+ -- credential cutoffs. Do not recalculate a permissive subset of the rules.
+ if exists(select 1 from jsonb_array_elements(coalesce(data->'stores','[]'::jsonb)) store
+    where store->>'business'=p_slug) then return data; end if;
  select t.module_line#>>'{booking,frontdesk,pendingRedirectUrl}' into destination
  from platform_private.shared_frontdesk_portal cfg
  join platform_private.shared_frontdesk_staff s on s.login_channel_id=cfg.login_channel_id
@@ -125,9 +129,7 @@ begin
  join platform_private.shared_frontdesk_merchant_consents consent on consent.tenant_id=store.tenant_id
  join platform_private.tenants t on t.id=store.tenant_id and t.slug=p_slug
  where cfg.singleton and cfg.enabled and cfg.login_channel_id=p_channel_id
-  and t.status='active' and (t.expires_at is null or t.expires_at>clock_timestamp())
-  and (s.status<>'approved' or not (consent.enabled and store.enabled and
-   ((g.can_review and (store.allow_confirm or store.allow_reject)) or (g.can_notify and store.allow_notify))));
+  and t.status='active' and (t.expires_at is null or t.expires_at>clock_timestamp());
  if destination is not null then data:=data||jsonb_build_object('pendingRedirectUrl',destination); end if;
  return data;
 end $fn$;

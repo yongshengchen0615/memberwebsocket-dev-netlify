@@ -150,11 +150,11 @@
   "frontdeskEntryReview20261215": "一般及共用櫃檯入口自動送審、已開啟頁面撤權後清除資料並依同商家安全轉址。保留核准通知模式、審核動作及草稿與重試規則。AC-FRONTDESK-AUTO-001/003、AC-FD-RT-002、AC-SHARED-STAFF-001、AC-SHARED-REVIEW-REDIRECT、AC-FD-RT-003、AC-SHARED-ACCESS-WATCH 及原有 Chromium 旅程，另以 AC-FD-BROADCAST-SQL-002 驗證空白私有訊號與同商家關聯；真 LINE 驗收獨立。",
   "reviewedSources": {
     "admin/technician-portal-admin.js": "9e98c0ee2e7760496b41b7c1c03fb6279ce56f1219c4cb6c7d362a53dcdde434",
-    "frontdesk-shared/app.js": "2f0048b92cbbee25fa2058a099fc71979ba11fd1c01a14d98af4d0e1b257b824",
+    "frontdesk-shared/app.js": "dc661ec1528e1cacefa0a523af949c4c31bd24ff02edef69595cea175ac57ef0",
     "frontdesk-member-edit-comparison.js": "70315bdbd21a8dd39f0cfeac0091769c537c45ff292ee86ac3e6e309e04374c3",
     "frontdesk-edit-form.css": "ffc3f3e47593341be905d4926a0cbbe2c000cc77d1bf4eef753b4b63279de1f6",
     "frontdesk-edit-form.js": "c40f5380cfd96fe934732ead6130d0bb7df10445a45e2eba49a85c2a6562c14e",
-    "frontdesk-shared/index.html": "ccd2b1a7baeb84e7bb77844c119266b07e890781a0b6ae616912749ba867bc5b",
+    "frontdesk-shared/index.html": "367ec200204fb36198f7ea11d42c3dda08ff78e555a79f23a3a5be9a6e3042eb",
     "merchant-name-editor.js": "c9e8a6b5bc40472bd53d9d57244d51bb7e850901dd41e475ff34f47b8214863d",
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",

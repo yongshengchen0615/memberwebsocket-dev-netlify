@@ -102,7 +102,9 @@ test('AC-FD-BROADCAST-SQL-002: committed access withdrawal invalidates only affe
    returns jsonb language plpgsql as $$begin
     if issuer<>'https://access.line.me' then raise exception 'SHARED_FRONTDESK_AUTH_INVALID';end if;
     return jsonb_build_object('staff',(select jsonb_build_object('status',status) from platform_private.shared_frontdesk_staff
-      where line_user_id=actor and login_channel_id=channel),'stores','[]'::jsonb);
+      where line_user_id=actor and login_channel_id=channel),'stores',case when exists(
+      select 1 from platform_private.shared_frontdesk_staff where line_user_id=actor and login_channel_id=channel and status='approved')
+      then '[{"business":"shop-associated"}]'::jsonb else '[]'::jsonb end);
    end$$;
    create table platform_private.shared_frontdesk_grants(tenant_id uuid,staff_id uuid,can_review boolean,can_notify boolean,access_revoked_before timestamptz);
    create table platform_private.shared_frontdesk_stores(tenant_id uuid,enabled boolean,allow_confirm boolean,allow_reject boolean,access_revoked_before timestamptz,allow_notify boolean);
