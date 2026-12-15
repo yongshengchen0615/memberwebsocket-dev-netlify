@@ -148,13 +148,15 @@
   }
  }
  function showBookingToolbar(visible){if(statusTabs)statusTabs.hidden=!visible||!technicianWorkspace||!!bookingId;if(viewPicker)viewPicker.hidden=!visible||technicianWorkspace||!!bookingId;if(!visible&&pages)pages.hidden=true;if(toolbar){toolbar.hidden=false;const heading=toolbar.querySelector('h2'),summary=toolbar.querySelector('#bookingSummary'),kicker=toolbar.querySelector('.frontdesk-kicker');for(const el of [heading,summary,kicker])if(el)el.hidden=!visible;}}
+ function lockButton(button){
+  if(button.dataset.frontdeskLockPrevious===undefined)button.dataset.frontdeskLockPrevious=button.disabled?'disabled':'enabled';
+  button.disabled=true;
+ }
  function lock(value){
   busy=value;
   for(const button of document.querySelectorAll('button')){
-   if(value){
-    if(button.dataset.frontdeskLockPrevious===undefined)button.dataset.frontdeskLockPrevious=button.disabled?'disabled':'enabled';
-    button.disabled=true;
-   }else if(button.dataset.frontdeskLockPrevious!==undefined){
+   if(value)lockButton(button);
+   else if(button.dataset.frontdeskLockPrevious!==undefined){
     button.disabled=button.dataset.frontdeskLockPrevious==='disabled';
     delete button.dataset.frontdeskLockPrevious;
    }
@@ -1131,6 +1133,8 @@
    label.append(toggle,node('span','接收 LINE 預約通知'));
    const help=node('p','下班時可取消勾選並儲存；暫停後不會補發期間的訊息，預約資料仍可在有權限時查看。');
    const saveButton=node('button','儲存通知設定');saveButton.type='submit';saveButton.className='frontdesk-primary';
+   // The account can render before a manual refresh or save finishes reading bookings.
+   if(busy)lockButton(saveButton);
    form.append(label,help,saveButton);
    form.addEventListener('submit',async event=>{
     event.preventDefault();if(busy||toggle.disabled)return;
