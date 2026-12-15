@@ -57,3 +57,33 @@ test('new workbench entry, transport and booking renderer are independently cach
  assert.match(html,/booking-panel\.js\?[^"]+root-booking-service-items=20261215-1/);
  assert.match(read('booking-panel.js'),/searchParams\.set\('root-booking-service-items', '20261215-1'\)/);
 });
+
+test('native ordinary booking edit list reads a bounded date in the selected workbench only',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const origin='https://fixture.test',business='same-merchant',surface='admin',workbenchSession='b'.repeat(64),date='2026-12-16';
+ const calls=[];
+ let live=true,enabled=true;
+ const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('merchant login not allowed'),db:{async rpc(name,args){
+  if(name==='platform_root_merchant_workbench_session')return live&&args.p_slug===business
+   ?{data:{business,tenantId:'01234567-89ab-4def-8123-123456789abc',actor:'U'+'1'.repeat(32),features:{booking:enabled}}}
+   :{error:{message:'WORKBENCH_SESSION_INVALID'}};
+  if(name==='consume_api_rate_limit'){assert.equal(args.p_is_write,false);return {data:true};}
+  calls.push([name,args]);return {data:{bookings:[],groups:{}}};
+ }}});
+ const send=(extra={})=>handler(new Request(origin+'/functions/v1/platform-api',{method:'POST',headers:{Origin:origin},
+  body:JSON.stringify({action:'admin.booking.participants.edit-list',business,surface,workbenchSession,date,...extra})}));
+ const accepted=await send();
+ assert.equal(accepted.status,200);
+ assert.equal(calls[0][0],'platform_root_native_booking_edit_list');
+ assert.deepEqual({...calls[0][1],p_session_hash:'omitted'},{p_slug:business,p_date:date,p_session_hash:'omitted'});
+ assert.match(calls[0][1].p_session_hash,/^[a-f0-9]{64}$/);
+ assert.equal((await send({date:'not-a-date'})).status,400);
+ assert.equal((await send({range:30})).status,400);
+ assert.equal((await send({business:'other-merchant'})).status,401);
+ assert.equal((await send({surface:'frontdesk'})).status,403);
+ enabled=false;
+ assert.equal((await send()).status,403);
+ live=false;
+ assert.equal((await send()).status,401);
+ assert.equal(calls.length,1);
+});

@@ -167,3 +167,11 @@ test('a cached workbench cancels the timer and rechecks expiry before showing pr
   assert.deepEqual(events, ['native-admin:access-ended']);
   assert.equal(deadlines.size, 0);
 });
+
+test('native booking editor day read uses only the selected merchant and requested calendar date',async()=>{
+ let sent;
+ const {api}=await fixture(async (_url,options)=>{sent=JSON.parse(options.body);return success();});
+ const action='admin.booking.participants.edit-list',date='2026-12-16';
+ await api.request(action,{date,business:'other-shop',surface:'member',workbenchSession:'other',idToken:'other'});
+ assert.deepEqual(sent,{action,date,business,surface:'admin',workbenchSession:'1'.repeat(64)});
+});
