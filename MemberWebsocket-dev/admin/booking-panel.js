@@ -12,6 +12,7 @@
       browserAsset.searchParams.set('root-booking-reject', '20261213-3');
       browserAsset.searchParams.set('booking-setting-access', '20261214-2');
       browserAsset.searchParams.set('service-catalog-access', '20261214-2');
+      browserAsset.searchParams.set('root-booking-service-items', '20261215-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-resources.js') {

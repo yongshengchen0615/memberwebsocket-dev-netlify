@@ -574,10 +574,39 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    [rootConfirmed,owner,JSON.stringify([{position:1,technicianId:b}])]);
   assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tb},{recipient:tc},{recipient:tc}],'ordinary edits still use the shared notice rules');
   assert.deepEqual(await sql("select has_function_privilege('service_role','platform_private.enqueue_authorized_admin_technician_edit(text,uuid,uuid,text,jsonb)','execute') allowed"),[{allowed:false}]);
+  // New service editor shares the original price, schedule, benefit checks,
+  // and notification transaction without granting root a store operator role.
+  const serviceList=(slug,date)=>rpc('platform_root_native_booking_service_items_list',[slug,key,date]);
+  const serviceEdit=(slug,id,version,serviceId)=>rpc('platform_root_native_booking_service_items_update',
+   [slug,key,id,version,[{position:1,items:[{serviceId,quantity:1}]}]]);
+  await h.db.exec(source('20261215072500_root_native_booking_service_items.sql'));
+  const [{date:serviceDate,version:serviceVersion,start:serviceStart}]=await sql("select booking_date::text date, to_jsonb(updated_at)#>>'{}' version, start_time::text start from SHOP.bookings where id=$1",[rootConfirmed]);
+  const serviceProjection=await serviceList(t.slug,serviceDate);
+  const serviceRow=serviceProjection.bookings.find(x=>x.bookingId===rootConfirmed);
+  assert.deepEqual(serviceRow.items,[{serviceId:oldService,quantity:1}]);
+  assert.equal(Object.hasOwn(serviceRow,'phone'),false);
+  assert.equal(serviceProjection.services.some(row=>row.serviceId===newService),true);
+  await assert.rejects(serviceEdit(foreign.slug,rootConfirmed,serviceVersion,newService),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(serviceEdit(t.slug,rootConfirmed,'2000-01-01T00:00:00Z',newService),/BOOKING_CONFLICT/);
+  await assert.rejects(serviceEdit(t.slug,rootConfirmed,serviceVersion,crypto.randomUUID()),/BOOKING_SERVICE_NOT_FOUND/);
+  await assert.rejects(serviceEdit(t.slug,pending,cancellation.version,newService),/BOOKING_CANCELLATION_PENDING/);
+  assert.deepEqual((await serviceList(t.slug,serviceDate)).bookings,serviceProjection.bookings);
+  const savedService=await serviceEdit(t.slug,rootConfirmed,serviceVersion,newService);
+  assert.equal(savedService.bookingId,rootConfirmed);
+  assert.notEqual(savedService.endTime,serviceRow.endTime,'service duration updates the end time but not the original start');
+  await assert.rejects(serviceEdit(t.slug,rootConfirmed,serviceVersion,oldService),/BOOKING_CONFLICT/);
+  assert.deepEqual(await sql("select start_time::text start, booking_date::text date, technician_id from SHOP.bookings where id=$1",[rootConfirmed]),
+   [{start:serviceStart,date:serviceDate,technician_id:b}]);
+  assert.deepEqual(await sql("select service_id,unit_price_amount price from SHOP.booking_participant_items where participant_id=(select id from SHOP.booking_participants where booking_id=$1)",[rootConfirmed]),[{service_id:newService,price:799}]);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tb},{recipient:tb},{recipient:tc},{recipient:tc}],'service edits notify only the currently assigned technician');
+  assert.equal((await sql("select has_function_privilege('service_role','SHOP.root_booking_service_items_command(uuid,timestamptz,text,jsonb)','execute') service"))[0].service,false);
+  assert.equal((await sql("select has_function_privilege('authenticated','public.platform_root_native_booking_service_items_update(text,text,uuid,timestamptz,jsonb)','execute') member"))[0].member,false);
   await sql("update platform_private.root_native_workbench_sessions set expires_at=now()-interval '1 second' where session_hash=$1",[key]);
   await assert.rejects(rootList(t.slug),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(serviceList(t.slug,serviceDate),/WORKBENCH_SESSION_INVALID/);
   const afterRoot=await h.approve(identity('6'),'root-edit-future-fixture');
   assert.equal((await sql("select to_regprocedure(format('%I.root_booking_tech_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
+  assert.equal((await sql("select to_regprocedure(format('%I.root_booking_service_items_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
 
  }finally{await h.db.close();}
 });
