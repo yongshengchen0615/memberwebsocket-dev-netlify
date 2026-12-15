@@ -395,9 +395,13 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   const template=JSON.parse(readMigration('20261019024033_business_runtime.sql').split('$business_template$')[1]);
   const v1=template.functions.find(f=>f.name==='claim_booking_notifications').definition
     .replaceAll('public.',alias+'.')
+    // Existing TEST tenants also include the frontdesk skip added by 20261118122150.
+    .replace('  return query\n', () =>
+      `  update ${alias}.notice_outbox q set status='skipped',last_error='Frontdesk access revoked' where q.channel='frontdesk' and q.status in ('pending','sending') and not exists(select 1 from ${alias}.frontdesk_notice_recipients s where s.line_user_id=q.recipient);\n  return query\n`)
     .replace("and q.event_key not like (b.id::text || ':cancelled:%'))",
       ()=>"and q.event_key not like (b.id::text || ':cancelled:%') and not (q.channel = 'technician' and q.event_key ~ '^technician-v2:cancelled:[0-9]{1,18}:[a-f0-9]{32}$'))");
-  await db.exec(`create table ${alias}.notice_config (id boolean,enabled boolean);
+  await db.exec(`create table ${alias}.frontdesk_notice_recipients (line_user_id text);
+    create table ${alias}.notice_config (id boolean,enabled boolean);
     insert into ${alias}.notice_config values(true,true);
     alter table ${alias}.notice_outbox add column first_attempt_at timestamptz,
       add column last_error text,add column created_at timestamptz default clock_timestamp();`);
@@ -458,10 +462,15 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
   assert.deepEqual((await jobsFor(adminCancelId)).map(j=>j.recipient),[staffA],'same-merchant admin cancellation notifies only assigned technician');
   const [adminCancelJob]=await jobsFor(adminCancelId);
   await db.query(`update ${alias}.notice_outbox set next_attempt_at='2001-01-01' where id=$1`,[adminCancelJob.id]);
+  const deskNotice=(await db.query(`insert into ${alias}.notice_outbox
+    (booking_id,event_key,channel,recipient,message_text) values($1,$1::uuid::text||':cancelled:fixture','frontdesk',$2,'redacted')
+    returning id`,[adminCancelId,staffA])).rows[0];
   for(const old of ['claim_booking_notifications','claim_booking_notifications_v2']){
     const oldClaims=(await db.query(`select id from ${alias}.${old}(20)`)).rows;
     assert.ok(!oldClaims.some(j=>j.id===adminCancelJob.id),'older workers must not reserve a cancellation job');
   }
+  const skippedDesk=(await db.query(`select status,last_error from ${alias}.notice_outbox where id=$1`,[deskNotice.id])).rows[0];
+  assert.deepEqual(skippedDesk,{status:'skipped',last_error:'Frontdesk access revoked'},'existing frontdesk revocation check remains intact');
   const parked=(await db.query(`select attempt_count,first_attempt_at,status from ${alias}.notice_outbox where id=$1`,[adminCancelJob.id])).rows[0];
   assert.deepEqual(parked,{attempt_count:0,first_attempt_at:null,status:'pending'});
   const newClaims=(await db.query(`select id,attempt_count from ${alias}.claim_booking_notifications_v3(20)`)).rows;

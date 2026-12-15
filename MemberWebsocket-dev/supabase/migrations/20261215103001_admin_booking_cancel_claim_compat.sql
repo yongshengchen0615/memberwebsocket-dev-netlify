@@ -5,7 +5,9 @@ returns void language plpgsql security definer set search_path='' as $fn$
 declare
  s text; d text; signature text;
  due_guard constant text:=$g$where status in ('pending','sending')$g$;
- aliases_guard constant text:=$g$and q.status in ('pending','sending')$g$;
+ -- Anchor the claim predicate at the beginning of its SQL line. The
+ -- frontdesk revocation UPDATE also has this predicate inline; leave it intact.
+ aliases_guard constant text:=E'\n    '||$g$and q.status in ('pending','sending')$g$;
  lifecycle_anchor constant text:=$g$and not (q.channel = 'technician' and q.event_key ~ '^technician-v2:cancelled:[0-9]{1,18}:[a-f0-9]{32}$')$g$;
 begin
  select t.runtime_schema into s from platform_private.tenants t where t.id=tid;
