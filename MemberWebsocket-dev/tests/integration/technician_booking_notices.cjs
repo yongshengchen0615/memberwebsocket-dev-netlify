@@ -382,5 +382,84 @@ test('verified desk and admin confirmations, and member cancellations, deliver s
      from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CONFIRMED'`,[rootBooking])).rows;
   assert.deepEqual(rootAudit,[{actor_line_user_id:rootActor,source:'management-confirmation'}]);
 
+  await db.exec(`alter table ${alias}.bookings add column if not exists cancelled_by text;
+    create function platform_private.merchant_owner_permission_allows(text,uuid,text[],text[])
+    returns boolean language sql as $$ select true $$;`);
+  await db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations/20261215103000_admin_booking_cancellation_technician_notices.sql'),'utf8'));
+  const readMigration=name=>fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8');
+  const template=JSON.parse(readMigration('20261019024033_business_runtime.sql').split('$business_template$')[1]);
+  const v1=template.functions.find(f=>f.name==='claim_booking_notifications').definition
+    .replaceAll('public.',alias+'.')
+    .replace("and q.event_key not like (b.id::text || ':cancelled:%'))",
+      ()=>"and q.event_key not like (b.id::text || ':cancelled:%') and not (q.channel = 'technician' and q.event_key ~ '^technician-v2:cancelled:[0-9]{1,18}:[a-f0-9]{32}$'))");
+  await db.exec(`create table ${alias}.notice_config (id boolean,enabled boolean);
+    insert into ${alias}.notice_config values(true,true);
+    alter table ${alias}.notice_outbox add column first_attempt_at timestamptz,
+      add column last_error text,add column created_at timestamptz default clock_timestamp();`);
+  await db.exec(v1);
+  const editClaims=readMigration('20261212031855_admin_booking_edit_technician_notices.sql');
+  await db.exec(editClaims.slice(editClaims.indexOf('create function platform_private.install_admin_tech_claim_compat'),
+    editClaims.indexOf('-- Install after the existing hardened provisioner')));
+  await db.query('select platform_private.install_admin_tech_claim_compat($1)',[alias]);
+  const cancelClaims=readMigration('20261215103001_admin_booking_cancel_claim_compat.sql');
+  await db.exec(cancelClaims.slice(0,cancelClaims.indexOf('do $install$')));
+  await db.query('select platform_private.install_admin_cancel_claim_compat($1)',[tenantA]);
+  const adminCancelId='40000000-0000-4000-8000-000000000010';
+  const unattributedId='40000000-0000-4000-8000-000000000011';
+  const versions={};
+  for(const id of [adminCancelId,unattributedId]){
+    await insert(db,alias,id,1,'confirmed',person);
+    versions[id]=(await db.query(`update ${alias}.bookings set request_id='BOOK-'||id where id=$1 returning updated_at::text`,[id])).rows[0].updated_at;
+    await db.query(`insert into ${alias}.booking_participant_reservations(booking_id,technician_id,is_active,start_at,end_at)
+      values($1,$2,true,$3,$4)`,[id,tech,start,end]);
+  }
+  await db.query(`insert into ${alias}.booking_participant_reservations
+    (booking_id,technician_id,is_active,start_at,end_at) values($1,$2,false,$3,$4)`,
+    [adminCancelId,tech2,start,end]);
+  await db.query(`insert into ${alias}.booking_items(booking_id,service_id,service_title,quantity)
+    values($1,$2,'取消的原服務',1)`,[adminCancelId,service1]);
+  const adminCancel=(id=adminCancelId,version=versions[id],actor=owner,tenant=tenantA)=>
+    db.query('select public.platform_admin_cancel_booking($1,$2,clock_timestamp(),$3,$4,$5) id',
+      [tenant,actor,id,version,'管理端內部備註']);
+  const jobsFor=async id=>(await queue(db,alias)).filter(j=>j.booking_id===id);
+  await assert.rejects(adminCancel(adminCancelId,'2026-01-01T00:00:00Z'),/BOOKING_CONFLICT/);
+  await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],customerOperator),/BUSINESS_FORBIDDEN/);
+  await assert.rejects(adminCancel(adminCancelId,versions[adminCancelId],owner,tenantB),/BOOKING_NOT_FOUND|ADMIN_REQUIRED/);
+  // The same LINE identity may act as admin and member. Row fields alone are
+  // not sufficient proof that cancellation came through the management action.
+  await db.query(`update ${alias}.bookings set status='cancelled',cancelled_at=clock_timestamp(),cancelled_by=$2
+    where id=$1`,[unattributedId,owner]);
+  assert.equal((await jobsFor(unattributedId)).length,0,'status transition without management proof cannot enqueue');
+  assert.equal((await adminCancel()).rows[0].id,adminCancelId);
+  await assert.rejects(adminCancel(),/INVALID_BOOKING_TRANSITION|BOOKING_CONFLICT/);
+  const audit=(await db.query(`select actor_line_user_id,metadata->>'source' source,metadata->>'previousStatus' previous
+    from ${alias}.booking_audit_events where target_id=$1 and action='BOOKING_CANCELLED'`,[adminCancelId])).rows;
+  assert.deepEqual(audit,[{actor_line_user_id:owner,source:'management-cancellation',previous:'confirmed'}]);
+  assert.deepEqual((await jobsFor(adminCancelId)).map(j=>j.recipient),[staffA],'same-merchant admin cancellation notifies only assigned technician');
+  const [adminCancelJob]=await jobsFor(adminCancelId);
+  await db.query(`update ${alias}.notice_outbox set next_attempt_at='2001-01-01' where id=$1`,[adminCancelJob.id]);
+  for(const old of ['claim_booking_notifications','claim_booking_notifications_v2']){
+    const oldClaims=(await db.query(`select id from ${alias}.${old}(20)`)).rows;
+    assert.ok(!oldClaims.some(j=>j.id===adminCancelJob.id),'older workers must not reserve a cancellation job');
+  }
+  const parked=(await db.query(`select attempt_count,first_attempt_at,status from ${alias}.notice_outbox where id=$1`,[adminCancelJob.id])).rows[0];
+  assert.deepEqual(parked,{attempt_count:0,first_attempt_at:null,status:'pending'});
+  const newClaims=(await db.query(`select id,attempt_count from ${alias}.claim_booking_notifications_v3(20)`)).rows;
+  assert.ok(newClaims.some(j=>j.id===adminCancelJob.id&&j.attempt_count===1),'v3 owns the first cancellation claim');
+  const deliverAdminCancel=async tenant=>(await db.query('select public.platform_admin_technician_cancel_delivery($1,$2,$3) result',
+    [tenant,adminCancelJob.id,1])).rows[0].result;
+  const adminCancelledCard=await deliverAdminCancel(tenantA);
+  assert.equal(adminCancelledCard?.card?.kind,'admin-cancelled');
+  assert.deepEqual(adminCancelledCard?.card?.items,['取消的原服務'],'the assigned technician only sees the cancelled service');
+  assert.equal(adminCancelledCard?.card?.note,undefined);
+  assert.equal(adminCancelledCard?.card?.coworkers,undefined);
+  assert.equal(await deliverAdminCancel(tenantB),null,'cross-merchant recipient cannot resolve the card');
+  assert.doesNotMatch(JSON.stringify(adminCancelledCard),/0900000000|管理端內部備註/);
+  await db.query('update platform_private.technician_applications set version=version+1 where id=$1',[app]);
+  assert.equal(await deliverAdminCancel(tenantA),null,'the newly bound identity cannot inherit an older cancellation notice');
+  await db.query('update platform_private.technician_applications set version=version-1 where id=$1',[app]);
+  await db.query(`update ${alias}.notice_outbox set next_attempt_at='2001-01-01' where id=$1`,[adminCancelJob.id]);
+  assert.deepEqual(await deliverAdminCancel(tenantA),{leaseExpired:true},'an expired worker lease cannot deliver');
+
  } finally {await db.close();}
 });

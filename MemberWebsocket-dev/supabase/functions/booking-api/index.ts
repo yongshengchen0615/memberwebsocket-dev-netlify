@@ -136,6 +136,7 @@ function mapDatabaseError(error: unknown): ApiError {
     ["INVALID_BOOKING_NOTE",400,"INVALID_BOOKING_NOTE","預約說明不得超過 500 字。"],
     ["INVALID_REQUEST_ID",400,"INVALID_REQUEST_ID","操作識別碼不正確，請重新開啟登記預約表單。"],
     ["BOOKING_CONFLICT", 409, "BOOKING_CONFLICT", "預約已被更新，請重新整理後再操作。"],
+    ["INVALID_BOOKING_TRANSITION",409,"INVALID_BOOKING_TRANSITION","預約狀態已變更，請重新整理後再操作。"],
     ["BOOKING_NOT_EDITABLE", 409, "BOOKING_NOT_EDITABLE", "這筆預約已開始或狀態已變更，無法修改。"],
     ["BOOKING_CANCELLATION_PENDING", 409, "BOOKING_CANCELLATION_PENDING", "這筆預約已有待確認的取消申請，請先完成取消審核後再變更預約。"],
     ["BOOKING_NOT_CANCELLABLE", 409, "BOOKING_NOT_CANCELLABLE", "這筆預約目前無法申請取消。"],
@@ -1496,12 +1497,13 @@ async function adminStatusUpdate(supabase: SupabaseClient, identity: Identity, b
   if (nextStatus !== "rejected" && rejectionReason) {
     throw new ApiError(400, "INVALID_BOOKING_REJECTION_REASON", "只有拒絕預約才能指定拒絕原因。");
   }
-  if (nextStatus === "confirmed" && businessContext()) {
+  if (["confirmed","cancelled"].includes(nextStatus) && businessContext()) {
     const expectedUpdatedAt = asText(body.expectedUpdatedAt, 80);
     if (!expectedUpdatedAt || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
-      throw new ApiError(409, "BOOKING_CONFLICT", "預約已更新，請重新整理後再確認。");
+      throw new ApiError(409, "BOOKING_CONFLICT", nextStatus==="cancelled"?"預約已更新，請重新整理後再取消。":"預約已更新，請重新整理後再確認。");
     }
-    const result = await supabase.rpc("platform_admin_confirm_booking", {
+    const command=nextStatus==="cancelled"?"platform_admin_cancel_booking":"platform_admin_confirm_booking";
+    const result = await supabase.rpc(command, {
       p_actor: identity.lineUserId, p_booking: bookingId, p_expected: expectedUpdatedAt, p_note: adminNote,
     });
     if (result.error) throw mapDatabaseError(result.error);

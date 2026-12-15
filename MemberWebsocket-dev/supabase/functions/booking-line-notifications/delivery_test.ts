@@ -1315,3 +1315,24 @@ Deno.test('admin member cancellation copy proof distinguishes pending and approv
   assert(await loadAdminMemberCancellationCopyMode(neverRead,{...job,event_key:'other-booking:cancellation_requested:2026-12-15'})===null,
     'no cross-booking event copy projection');
 });
+Deno.test('ADMIN-TECH-CANCEL: shows administrator, own service and schedule only', async () => {
+ const job='30000000-0000-4000-8000-000000000009', recipient='U'+'b'.repeat(32);
+ let captured='', retryKey='';
+ const send:typeof fetch=async(_url,init)=>{
+  captured=String(init?.body);
+  retryKey=new Headers(init?.headers).get('X-Line-Retry-Key')||'';
+  return new Response(null,{status:200});
+ };
+ const result=await deliverTechnicianBookingNotice(job,{
+  recipientId:recipient,token:'synthetic',
+  card:{kind:'admin-cancelled',startAt:'2099-01-02 11:30',endAt:'2099-01-02 12:30',
+    bookingName:'測試預約 0912345678',items:['自己的服務'],note:'不應傳出的私人備註',
+    coworkers:[{name:'其他技師',items:['其他人的服務'],
+      startAt:'2099-01-02 11:30',endAt:'2099-01-02 12:30'}]},
+ },send);
+ assert(result.accepted&&retryKey===job,'the unchanged outbox ID is the retry key');
+ const payload=JSON.parse(captured);
+ assert(payload.to===recipient&&payload.messages[0].altText.includes('管理端取消預約'),'administrator action is labeled accurately');
+ assert(captured.includes('自己的服務')&&captured.includes('11:30'),'technician can identify the canceled assignment');
+ assert(!/0912345678|私人備註|其他技師|其他人的服務|用戶已取消預約/.test(captured),'cancellation does not expose notes or other assignments');
+});

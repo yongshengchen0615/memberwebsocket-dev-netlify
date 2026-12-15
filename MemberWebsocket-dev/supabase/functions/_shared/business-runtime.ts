@@ -131,7 +131,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
        p_messaging_channel_id:adminRoute.channelId
      });
    }
-   if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'){
+   if(name==='platform_technician_booking_delivery'||name==='platform_admin_technician_edit_delivery'||name==='platform_admin_technician_cancel_delivery'){
     // Only the private booking worker asks with its outbox ID + live lease.
     // SQL derives the recipient through a current same-tenant assignment.
     const db=control();
@@ -213,7 +213,7 @@ export function createClient(url:string,key:string,options?:any):import('npm:@su
      p_actor:current.verifiedAdmin.actor,p_issued_at:current.verifiedAdmin.issuedAt,
      p_kind:params?.p_kind,p_body:params?.p_body});
    }
-   if(name==='platform_admin_confirm_booking'){
+   if(name==='platform_admin_confirm_booking'||name==='platform_admin_cancel_booking'){
     if(!current.verifiedAdmin || params?.p_actor!==current.verifiedAdmin.actor)
      return Promise.resolve({data:null,error:{message:'ADMIN_REQUIRED'}});
     return control().rpc(name,{p_tenant_id:current.id,

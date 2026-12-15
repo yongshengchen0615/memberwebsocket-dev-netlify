@@ -3,7 +3,7 @@ import { buildBookingFlexMessage } from './delivery.ts';
 const lineId=/^U[0-9a-f]{32}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const time=/^[0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
-const noticeKinds = new Map([['confirmed','櫃檯確認預約'],['admin-confirmed','管理端確認預約'],['cancelled','用戶已取消預約'],['frontdesk-edited','櫃檯修改預約'],['admin-edited','管理端修改預約']]);
+const noticeKinds = new Map([['confirmed','櫃檯確認預約'],['admin-confirmed','管理端確認預約'],['cancelled','用戶已取消預約'],['admin-cancelled','管理端取消預約'],['frontdesk-edited','櫃檯修改預約'],['admin-edited','管理端修改預約']]);
 
 // Phone fields never leave the database projection. Also redact common phone
 // numbers volunteered in display text; do not erase dates or normal durations.
@@ -35,8 +35,10 @@ export async function deliverTechnicianBookingNotice(jobId, current, send=fetch)
   if (!uuid.test(jobId||'') || !lineId.test(current?.recipientId||'') ||
       typeof current?.token!=='string' || !current.token || !title || !assigned) return invalid;
   try {
-    const note=safeLine(card.note,480);
-    const people=(Array.isArray(card.coworkers)?card.coworkers:[]).slice(0,9).map(person=>{
+    // An administrator cancellation only needs to identify this assignment.
+    const adminCancelled=card.kind==='admin-cancelled';
+    const note=adminCancelled?'':safeLine(card.note,480);
+    const people=(!adminCancelled&&Array.isArray(card.coworkers)?card.coworkers:[]).slice(0,9).map(person=>{
       const name=safeLine(person?.name,60);
       const times=schedule(person?.startAt,person?.endAt);
       if (!name||!times) return '';

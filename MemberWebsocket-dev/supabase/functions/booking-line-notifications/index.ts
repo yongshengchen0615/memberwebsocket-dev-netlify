@@ -170,7 +170,8 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
     // Repeating a wake is idempotent due to the existing unique event/recipient key.
     const fanout=await db.rpc('platform_notification_admin_fanout');
     if(fanout.error)return json({ok:false,error:{code:'NOTIFICATION_FANOUT_UNAVAILABLE'}},503);
-    let claim = await db.rpc('claim_booking_notifications_v2', { p_limit: 20 });
+    let claim = await db.rpc('claim_booking_notifications_v3', { p_limit: 20 });
+    if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications_v2', { p_limit: 20 });
     // A missing RPC is proven not executed; do not retry a failed/uncertain claim.
     if (claim.error?.code === 'PGRST202') claim = await db.rpc('claim_booking_notifications', { p_limit: 20 });
     if (claim.error) return json({ ok: false }, 503);
@@ -187,8 +188,10 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
         // Technician notices are a separate, fail-closed purpose. Keep this
         // before ALL customer detail reads, tokens and rich-card rendering.
         if (job.channel==='technician') {
-          const route=String(job.event_key||'').startsWith('admin-edit:technician:')
-            ? 'platform_admin_technician_edit_delivery' : 'platform_technician_booking_delivery';
+          const key=String(job.event_key||'');
+          const route=key.startsWith('admin-cancel:technician:') ? 'platform_admin_technician_cancel_delivery'
+            : key.startsWith('admin-edit:technician:') ? 'platform_admin_technician_edit_delivery'
+            : 'platform_technician_booking_delivery';
           const current=await db.rpc(route,{p_id:job.id,p_attempt:job.attempt_count});
           if (current.error) { failed++; return; } // Keep the lease retryable.
           if (current.data?.leaseExpired===true) return;
