@@ -510,5 +510,74 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
 
   await sql("update platform_private.tenants set features=features||'{"+'"frontdesk":true'+ "}'::jsonb where id=$1", [t.id]);
   await setMode('notify_only');await assert.rejects(call('save',payload),/FRONTDESK_REVIEW_REQUIRED/);
+
+  // Keep the legacy operator coverage above and then install the actual root
+  // boundary and latest participant eligibility check on the same real schemas.
+  // This older fixture deliberately uses a pre-price V2 booking writer.
+  // Install the production gender validators, but not the unrelated V2 wrapper rewrite.
+  const gender=source('20261201103000_booking_service_type_gender_and_technician_eligibility.sql');
+  await h.db.exec(gender.split('    -- Use the existing V2 entrypoints:')[0]+'  END LOOP; END $gender_booking_schema$;');
+  await sql(`update platform_private.business_templates set snapshot=jsonb_set(snapshot,'{functions}',snapshot->'functions' || jsonb_build_array(
+    jsonb_build_object('name','validate_group_booking_eligibility','identityArgs','p_participants jsonb',
+      'definition',pg_get_functiondef('public.validate_group_booking_eligibility(jsonb)'::regprocedure))))
+    where version='business-v1-20261019'`);
+  await h.db.exec(source('20261201114500_booking_admin_gender_eligibility_reassignment.sql'));
+  await h.db.exec(source('20261205163260_root_merchant_entry_read_only.sql'));
+  await h.db.exec(source('20261205164000_root_merchant_settings_authority.sql').split('-- Use the established narrow root summary')[0]);
+  await h.db.exec(source('20261205164210_root_native_workbench_authority.sql'));
+  await h.db.exec(source('20261205164220_root_native_workbench_handoff.sql'));
+  const original=()=>sql("select pg_get_functiondef('SHOP.admin_update_booking_participant_technicians_request(uuid,timestamptz,text,jsonb)'::regprocedure) source");
+  const beforeRoot=await original();
+  await h.db.exec(source('20261215071500_root_native_booking_technician_edit.sql'));
+  assert.deepEqual(await original(),beforeRoot,'ordinary administrator authorization and notice hooks are unchanged');
+  const key='8'.repeat(64);
+  await sql("insert into platform_private.root_native_workbench_sessions(session_hash,actor,tenant_id,surface,issued_at,expires_at) values($1,$2,$3,'admin',now(),now()+interval '2 minutes')",[key,h.root,t.id]);
+  const [change]=await sql("select booking_date::text date, to_jsonb(updated_at)#>>'{}' version from SHOP.bookings where id=$1",[pending]);
+  const rootList=slug=>rpc('platform_root_native_booking_technicians_list',[slug,key,change.date]);
+  const rootEdit=(slug,id,version,technician)=>rpc('platform_root_native_booking_technicians_update',
+   [slug,key,id,version,[{position:1,technicianId:technician}]]);
+  const editable=await rootList(t.slug);
+  assert.deepEqual(editable.bookings.map(x=>[x.bookingId,x.participants]),[[pending,[{position:1,technicianId:b}]]]);
+  assert.equal(Object.hasOwn(editable.bookings[0],'phone'),false);
+  await assert.rejects(rootList(foreign.slug),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(rootEdit(foreign.slug,pending,change.version,a),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(rootEdit(t.slug,crypto.randomUUID(),change.version,a),/BOOKING_NOT_FOUND/);
+  await assert.rejects(rootEdit(t.slug,pending,'2000-01-01T00:00:00Z',a),/BOOKING_CONFLICT/);
+  await assert.rejects(rootEdit(t.slug,pending,change.version,crypto.randomUUID()),/BOOKING_TECHNICIAN_NOT_FOUND/);
+  assert.deepEqual((await rootList(t.slug)).bookings,editable.bookings,'denials do not modify the original assignment');
+  assert.equal((await rootEdit(t.slug,pending,change.version,a)).bookingId,pending);
+  assert.deepEqual((await rootList(t.slug)).bookings[0].participants,[{position:1,technicianId:a}]);
+  assert.deepEqual(await sql("select actor_line_user_id from SHOP.booking_audit_events where target_id=$1 and action='BOOKING_PARTICIPANT_TECHNICIANS_UPDATED' and actor_line_user_id=$2",[pending,h.root]),[{actor_line_user_id:h.root}]);
+  await assert.rejects(rootEdit(t.slug,pending,change.version,b),/BOOKING_CONFLICT/);
+  const [cancellation]=await sql("update SHOP.bookings set cancellation_requested_at=now(),cancellation_source_status='pending',cancellation_requested_by=$2 where id=$1 returning to_jsonb(updated_at)#>>'{}' version",[pending,member]);
+  assert.deepEqual((await rootList(t.slug)).bookings,[]);
+  await assert.rejects(rootEdit(t.slug,pending,cancellation.version,b),/BOOKING_CANCELLATION_PENDING/);
+  assert.deepEqual(await sql("select technician_id from SHOP.booking_participants where booking_id=$1",[pending]),[{technician_id:a}]);
+  assert.equal((await sql("select has_function_privilege('service_role','SHOP.root_booking_tech_command(uuid,timestamptz,text,jsonb)','execute') service"))[0].service,false);
+  assert.equal((await sql("select has_function_privilege('authenticated','public.platform_root_native_booking_technicians_update(text,text,uuid,timestamptz,jsonb)','execute') member"))[0].member,false);
+  // A root workbench does not create a store operator. Confirmed future
+  // changes must still enqueue the exact old/new technician notifications.
+  assert.deepEqual(await sql("select id from SHOP.admins where line_user_id=$1",[h.root]),[]);
+  const [{id:rootConfirmed}]=await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+15,'10:00',$3,'')).id id",
+   ['BOOK-ROOT-CONFIRMED-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]);
+  const [rootVersion]=await sql("update SHOP.bookings set status='confirmed' where id=$1 returning to_jsonb(updated_at)#>>'{}' version",[rootConfirmed]);
+  assert.equal((await rootEdit(t.slug,rootConfirmed,rootVersion.version,c)).bookingId,rootConfirmed);
+  const rootNotices=()=>sql("select recipient from SHOP.notice_outbox where booking_id=$1 and channel='technician' and event_key like 'admin-edit:technician:%' order by recipient",[rootConfirmed]);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}],'root edit keeps old/new technician notification parity');
+  await assert.rejects(rootEdit(t.slug,rootConfirmed,rootVersion.version,c),/BOOKING_CONFLICT/);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}]);
+  assert.deepEqual(await sql("select actor_line_user_id from SHOP.booking_audit_events where target_id=$1 and action='ADMIN_TECHNICIAN_BOOKING_EDITED'",[rootConfirmed]),[{actor_line_user_id:h.root}]);
+  const [currentVersion]=await sql("select to_jsonb(updated_at)#>>'{}' version from SHOP.bookings where id=$1",[rootConfirmed]);
+  assert.equal((await rootEdit(t.slug,rootConfirmed,currentVersion.version,c)).bookingId,rootConfirmed);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}],'unchanged reassignment does not enqueue');
+  await sql("select SHOP.admin_update_booking_participant_technicians_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
+   [rootConfirmed,owner,JSON.stringify([{position:1,technicianId:b}])]);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tb},{recipient:tc},{recipient:tc}],'ordinary edits still use the shared notice rules');
+  assert.deepEqual(await sql("select has_function_privilege('service_role','platform_private.enqueue_authorized_admin_technician_edit(text,uuid,uuid,text,jsonb)','execute') allowed"),[{allowed:false}]);
+  await sql("update platform_private.root_native_workbench_sessions set expires_at=now()-interval '1 second' where session_hash=$1",[key]);
+  await assert.rejects(rootList(t.slug),/WORKBENCH_SESSION_INVALID/);
+  const afterRoot=await h.approve(identity('6'),'root-edit-future-fixture');
+  assert.equal((await sql("select to_regprocedure(format('%I.root_booking_tech_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
+
  }finally{await h.db.close();}
 });

@@ -187,3 +187,53 @@ test('native cancellation queue and decisions use only the current shop and clas
  assert.equal((await send(queue)).status,401);
  assert.equal(calls.length,3);
 });
+
+test('total admin can submit participant technician assignments for a selected shop at the current booking version', async () => {
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const origin='https://fixture.test', business='same-merchant', tenantId='01234567-89ab-4def-8123-123456789abc';
+ const session='a'.repeat(64), bookingId='10000000-0000-4000-8000-000000000001', expectedUpdatedAt='2026-12-15T02:00:00Z';
+ const participants=[{position:1,technicianId:'20000000-0000-4000-8000-000000000002'},{position:2,technicianId:''}];
+ const calls=[];
+ const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('use only the selected-shop workbench session'),
+  db:{async rpc(name,args){
+   if(name==='platform_root_merchant_workbench_session')return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{booking:true}}};
+   if(name==='consume_api_rate_limit')return {data:args.p_is_write===true};
+   calls.push([name,args]);
+   return {data:{bookingId}};
+  }},
+ });
+ const send=extra=>handler(new Request('https://fixture.test/functions/v1/platform-api',
+  {method:'POST',headers:{Origin:origin},body:JSON.stringify({action:'admin.booking.participants.technicians.update',business,surface:'admin',workbenchSession:session,bookingId,expectedUpdatedAt,participants,...extra})}));
+ const result=await send({});
+ assert.equal(result.status,200);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][0],'platform_root_native_booking_technicians_update');
+ assert.equal(calls[0][1].p_slug,business);
+ assert.equal(calls[0][1].p_booking,bookingId);
+ assert.equal(calls[0][1].p_expected,expectedUpdatedAt);
+ assert.deepEqual(calls[0][1].p_participants,participants);
+ assert.match(calls[0][1].p_session_hash,/^[a-f0-9]{64}$/);
+});
+
+test('total admin reads only one date of technician-edit projections as a read request',async()=>{
+ const {createPlatformHandler}=await import('../supabase/functions/_shared/platform-handler.mjs');
+ const origin='https://fixture.test', business='same-merchant', tenantId='01234567-89ab-4def-8123-123456789abc';
+ const session='a'.repeat(64), date='2026-12-15';
+ const calls=[];
+ const handler=createPlatformHandler({allowedOrigins:new Set([origin]),verifyIdentity:()=>assert.fail('do not substitute merchant identity'),
+  db:{async rpc(name,args){
+   if(name==='platform_root_merchant_workbench_session')return {data:{business,tenantId,actor:'U'+'1'.repeat(32),features:{booking:true}}};
+   if(name==='consume_api_rate_limit')return {data:args.p_is_write===false};
+   calls.push([name,args]);return {data:{bookings:[],technicians:[]}};
+  }},
+ });
+ const send=extra=>handler(new Request('https://fixture.test/functions/v1/platform-api',
+  {method:'POST',headers:{Origin:origin},body:JSON.stringify({action:'admin.booking.participants.technicians.list',business,surface:'admin',workbenchSession:session,date,...extra})}));
+ assert.equal((await send({})).status,200);
+ assert.equal(calls[0][0],'platform_root_native_booking_technicians_list');
+ assert.equal(calls[0][1].p_date,date);
+ assert.deepEqual(Object.keys(calls[0][1]).sort(),['p_date','p_session_hash','p_slug']);
+ assert.equal((await send({date:'2026-02-31'})).status,400);
+ assert.equal((await send({bookingId:'unrelated'})).status,400);
+ assert.equal(calls.length,1);
+});
