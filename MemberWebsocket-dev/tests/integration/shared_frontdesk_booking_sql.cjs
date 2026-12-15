@@ -41,6 +41,7 @@ async function install(h){
   '20261124163500_rejection_reasons_saved_or_removed.sql',
   '20261124171000_frontdesk_vacation_member_booking_time.sql',
   '20261124233000_frontdesk_modification_review_and_rejection_reasons.sql',
+  '20261204185000_frontdesk_pending_queue_pagination.sql',
   '20261204190000_shared_frontdesk_operations_foundation.sql',
   '20261204191000_shared_frontdesk_booking_operations.sql',
  ]){
@@ -331,6 +332,124 @@ test('shared switched store: validated consent, own pending queue, independently
   assert.deepEqual([distribution.get(worker),distribution.get(worker2)],[2,1],'a team appointment counts once for each assigned technician');
   assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker2,status:'pending'})).bookings.map(x=>x.id),[group]);
   assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker,status:'pending',bookingId:group})).bookings.map(x=>x.id),[group]);
+
+  // AC-FD-VIEW-GRANTS-003: an approved source reviewer keeps new bookings
+  // across adopted stores, but delegated visibility follows that same reviewer.
+  // Install just the actual storage contract here: the unrelated admin-writer
+  // migration dependencies are exercised by frontdesk_api.cjs.
+  const fields=sql('20261215134500_frontdesk_booking_view_grants.sql');
+  await h.db.exec(fields.slice(0,fields.indexOf('do $install_staff_views$')));
+  await h.db.exec(sql('20261215142500_frontdesk_booking_view_workspace.sql'));
+  await h.db.exec(sql('20261215144500_frontdesk_booking_view_legacy.sql'));
+  await h.db.exec(sql('20261215145000_frontdesk_booking_view_confirm.sql'));
+  await h.db.exec(sql('20261215151500_frontdesk_booking_view_history.sql'));
+  await h.db.exec(sql('20261215155700_frontdesk_booking_view_sync.sql'));
+  const setModificationGrant=allowed=>h.db.query(
+   'update platform_private.frontdesk_staff set allow_modification_review=$1 where tenant_id=$2 and login_channel_id=$3 and line_user_id=$4',
+   [allowed,a.id,sourceLogin,sourceStaff]);
+  await setModificationGrant(false);
+  try{
+   const restricted=await adopted('booking.technicians');
+   assert.equal(restricted.bookingViews?.allowModificationReview,false);
+   assert.deepEqual(restricted.technicians.filter(k=>k.technicianId).map(k=>[k.technicianId,k.pendingCount,k.modificationCount]),[[worker,1,0],[worker2,0,0]]);
+   assert.deepEqual(await listStatus(worker,'new'),[foreign.id]);
+   assert.deepEqual(await listStatus(worker,'pending'),[foreign.id]);
+   assert.deepEqual((await adopted('booking.technician.list',{technicianId:worker,status:'pending',bookingId:group})).bookings,[]);
+   assert.deepEqual(await listStatus(worker,'modification'),[]);
+  }finally{
+   await setModificationGrant(true);
+  }
+  assert.deepEqual(await listStatus(worker,'modification'),[group]);
+
+  // AC-FD-VIEW-GRANTS-004: the existing queue and direct-link entry points
+  // use the same capabilities as technician tabs for this approved reviewer.
+  const ownLegacy=(p_action,p_body={})=>rpc('platform_frontdesk_request',{
+   p_tenant_id:a.id,p_actor:sourceStaff,p_channel_id:sourceLogin,p_issued_at:iat(),p_action,p_body
+  });
+  const track=(rows,id)=>rows.some(row=>row.id===id);
+  const legacyAudit=(await toTenant(a,`insert into SHOP.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result)
+    values('synthetic','member','BOOKING_UPDATED','booking',$1,'success') returning id`,[z.id])).rows[0].id;
+  assert.ok(track((await ownLegacy('bookings')).bookings,z.id));
+  assert.ok(track((await adopted('bookings')).bookings,group));
+  assert.ok(track((await ownLegacy('bookings',{bookingId:x.id})).bookings,x.id));
+  await setModificationGrant(false);
+  try{
+   const expectedScope={allowConfirmedBookings:true,allowModificationReview:false};
+   assert.deepEqual((await ownLegacy('sync.status')).bookingViews,expectedScope);
+   assert.deepEqual((await adopted('sync.status')).bookingViews,expectedScope);
+   assert.ok(!track((await ownLegacy('bookings')).bookings,z.id));
+   assert.deepEqual((await ownLegacy('bookings',{bookingId:z.id})).bookings,[]);
+   assert.ok(track((await ownLegacy('bookings')).bookings,y.id),'normal pending is still authorized');
+   assert.ok(track((await ownLegacy('bookings',{bookingId:x.id})).bookings,x.id),'confirmed access is independent');
+   assert.ok(!track((await adopted('bookings')).bookings,group));
+   assert.deepEqual((await adopted('bookings',{bookingId:group})).bookings,[]);
+   assert.ok(track((await adopted('bookings')).bookings,foreign.id));
+  }finally{
+   await setModificationGrant(true);
+  }
+  const setConfirmedGrant=allowed=>h.db.query(
+   'update platform_private.frontdesk_staff set allow_confirmed_bookings=$1 where tenant_id=$2 and login_channel_id=$3 and line_user_id=$4',
+   [allowed,a.id,sourceLogin,sourceStaff]);
+  await setConfirmedGrant(false);
+  try{
+   assert.deepEqual((await ownLegacy('bookings',{bookingId:x.id})).bookings,[]);
+   assert.ok(track((await ownLegacy('bookings',{bookingId:z.id})).bookings,z.id),'modification access is independent');
+  }finally{
+   await setConfirmedGrant(true);
+   await toTenant(a,'delete from SHOP.booking_audit_events where id=$1',[legacyAudit]);
+  }
+
+  // AC-FD-VIEW-GRANTS-006: existing conflict history keeps its original
+  // rejection but does not disclose the paired confirmed booking after revoke.
+  const ownConflict=await booking(a,plus(21),'13:00','13:30');
+  const ownConflictBody={...body(ownConflict,'rejected'),rejectionReason:'unrecorded_phone_booking',
+   phoneRequestId:'PHONE-'+crypto.randomUUID(),startTime:'13:10',totalDurationMinutes:30};
+  const ownPaired=await ownLegacy('booking.reject_phone',ownConflictBody);
+  const historyFor=async(read,id)=>(await read('history',{bookingId:id})).items.find(x=>x.booking?.id===id);
+  assert.equal((await historyFor(ownLegacy,ownConflict.id)).phoneBooking.id,ownPaired.phoneBookingId);
+  assert.equal((await historyFor(adopted,candidate.id)).phoneBooking.id,created.phoneBookingId);
+  await setConfirmedGrant(false);
+  try{
+   assert.equal((await historyFor(ownLegacy,ownConflict.id)).phoneBooking,null);
+   assert.equal((await historyFor(adopted,candidate.id)).phoneBooking,null);
+  }finally{
+   await setConfirmedGrant(true);
+  }
+  assert.equal((await historyFor(adopted,candidate.id)).phoneBooking.id,created.phoneBookingId);
+
+  // AC-FD-VIEW-GRANTS-005: denying the modification queue fences review
+  // transactions and the stored result of a review made before revocation.
+  const markModification=(tenant,id)=>toTenant(tenant,`insert into SHOP.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result)
+    values('synthetic','member','BOOKING_UPDATED','booking',$1,'success') returning id`,[id]);
+  const sameStoreReplay=await booking(a,plus(19),'12:00','12:30');
+  const adoptedReplay=await booking(b,plus(19),'12:00','12:30');
+  await markModification(a,sameStoreReplay.id);
+  await markModification(b,adoptedReplay.id);
+  const ownReplayBody=body(sameStoreReplay,'confirmed'),adoptedReplayBody=body(adoptedReplay,'confirmed');
+  assert.equal((await ownLegacy('booking.update',ownReplayBody)).booking.reviewKind,'modification');
+  assert.equal((await adopted('booking.update',adoptedReplayBody)).booking.reviewKind,'modification');
+  await markModification(a,z.id).then(async r=>{
+   await setModificationGrant(false);
+   try{
+    const refreshVersion=async(tenant,id)=>(await toTenant(tenant,
+     'select id,updated_at::text version from SHOP.bookings where id=$1',[id])).rows[0];
+    await assert.rejects(ownLegacy('booking.update',body(await refreshVersion(a,z.id),'confirmed')),/FRONTDESK_BOOKING_VIEW_FORBIDDEN/);
+    await adopted('booking.update',body(await refreshVersion(b,group),'confirmed'),'FRONTDESK_BOOKING_VIEW_FORBIDDEN');
+    await assert.rejects(ownLegacy('booking.update',ownReplayBody),/FRONTDESK_BOOKING_VIEW_FORBIDDEN/);
+    await adopted('booking.update',adoptedReplayBody,'FRONTDESK_BOOKING_VIEW_FORBIDDEN');
+    const rejectBody=row=>({...body(row,'rejected'),rejectionReason:'custom_00000000-0000-4000-8000-000000000001'});
+    await rpc('platform_frontdesk_rejection_request',{
+     p_tenant_id:a.id,p_actor:sourceStaff,p_channel_id:sourceLogin,p_issued_at:iat(),p_action:'booking.update',
+     p_body:rejectBody(await refreshVersion(a,z.id))
+    },'FRONTDESK_BOOKING_VIEW_FORBIDDEN');
+    await adopted('booking.update',rejectBody(await refreshVersion(b,group)),'FRONTDESK_BOOKING_VIEW_FORBIDDEN');
+    assert.equal((await toTenant(a,'select status from SHOP.bookings where id=$1',[z.id])).rows[0].status,'pending');
+    assert.equal((await toTenant(b,'select status from SHOP.bookings where id=$1',[group])).rows[0].status,'pending');
+   }finally{
+    await setModificationGrant(true);
+    await toTenant(a,'delete from SHOP.booking_audit_events where id=$1',[r.rows[0].id]);
+   }
+  });
 
   assert.deepEqual((await adopted('bookings',{date:day})).bookings.map(x=>x.id),[foreign.id]);
   assert.deepEqual((await adopted('bookings',{bookingId:x.id})).bookings,[]);

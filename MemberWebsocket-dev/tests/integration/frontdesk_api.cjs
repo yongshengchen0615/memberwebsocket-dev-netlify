@@ -104,7 +104,7 @@ test('frontdesk API + real SQL: owner-scoped configuration, encrypted bot, verif
 test('AC-FD-BATCH-001..006: real SQL batch is atomic on stale staff, idempotent on replay and revokes recipients',async()=>{
  const h=await fixture({beforeWebhookMigration:true});try{
   const owner='U'+'2'.repeat(32),t=await h.approve(owner,'desk-batch'),staffA='U'+'4'.repeat(32),staffB='U'+'5'.repeat(32);
-  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql','20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql','20261119230000_frontdesk_staff_delete.sql','20261126210000_frontdesk_notification_preferences.sql','20261126224000_frontdesk_staff_batch_permissions.sql'])
+  for(const name of ['20261026050904_line_webhook.sql','20261118122150_frontdesk_booking_access.sql','20261118190000_frontdesk_safeupdate_projection.sql','20261119150000_frontdesk_independent_feature_grant.sql','20261119230000_frontdesk_staff_delete.sql','20261126210000_frontdesk_notification_preferences.sql','20261126224000_frontdesk_staff_batch_permissions.sql','20261215134500_frontdesk_booking_view_grants.sql'])
    await h.db.exec(fs.readFileSync(path.resolve(__dirname,'../../supabase/migrations',name),'utf8'));
   await h.db.query("update platform_private.tenants set features=features||'{\"frontdesk\":true}'::jsonb where id=$1",[t.id]);
   const {createPlatformHandler}=await import('../../supabase/functions/_shared/platform-handler.mjs');
@@ -121,7 +121,7 @@ test('AC-FD-BATCH-001..006: real SQL batch is atomic on stale staff, idempotent 
   lineStaff=staffB;
   const second=(await call(desk,{action:'frontdesk.apply'})).body.data.staff;
   const rows=[
-   {staffId:first.id,expectedVersion:first.version,status:'approved',permissionMode:'review',allowNotificationToggle:true},
+   {staffId:first.id,expectedVersion:first.version,status:'approved',permissionMode:'review',allowNotificationToggle:true,allowConfirmedBookings:false,allowModificationReview:true},
    {staffId:second.id,expectedVersion:second.version,status:'approved',permissionMode:'notify_only',allowNotificationToggle:false}
   ];
   const requestBase={action:'platform.frontdesk.staff.batch',expectedVersion:2,requestId:crypto.randomUUID(),updates:rows};
@@ -133,16 +133,24 @@ test('AC-FD-BATCH-001..006: real SQL batch is atomic on stale staff, idempotent 
   assert.equal(saved.body.data.staff.every(x=>x.status==='approved'&&x.version===2),true);
   assert.equal(saved.body.data.staff.find(x=>x.id===first.id).permissionMode,'review');
   assert.equal(saved.body.data.staff.find(x=>x.id===first.id).allowNotificationToggle,true);
+  assert.equal(saved.body.data.staff.find(x=>x.id===first.id).allowConfirmedBookings,false);
+  assert.equal(saved.body.data.staff.find(x=>x.id===first.id).allowModificationReview,true);
+  assert.equal(saved.body.data.staff.find(x=>x.id===second.id).allowConfirmedBookings,true);
+  lineStaff=staffA;
+  const bootstrap=await call(desk,{action:'frontdesk.bootstrap'});
+  assert.equal(bootstrap.status,200,JSON.stringify(bootstrap));
+  assert.equal(bootstrap.body.data.staff.allowConfirmedBookings,false);
   assert.deepEqual((await call(admin,requestBase)).body.data,saved.body.data,'same request ID replays the same committed result');
   const rejected=await call(admin,{...requestBase,requestId:crypto.randomUUID()});
   assert.equal(rejected.status,409,'stale versions cannot overwrite approved staff');
   const revoked=await call(admin,{action:'platform.frontdesk.staff.batch',expectedVersion:2,requestId:crypto.randomUUID(),updates:[
-   {...rows[0],expectedVersion:2,status:'suspended'},
+   {staffId:first.id,expectedVersion:2,status:'suspended',permissionMode:'review',allowNotificationToggle:true},
    {...rows[1],expectedVersion:2,permissionMode:'review'}
   ]});
   assert.equal(revoked.status,200,JSON.stringify(revoked));
   const current=revoked.body.data.staff;
   assert.equal(current.find(x=>x.id===first.id).status,'suspended');
+  assert.equal(current.find(x=>x.id===first.id).allowConfirmedBookings,false,'legacy writes preserve explicit off');
   assert.equal(current.find(x=>x.id===second.id).permissionMode,'review');
   assert.equal((await h.db.query('select count(*)::int n from '+t.runtime_schema+'.frontdesk_notice_recipients where line_user_id=$1',[staffA])).rows[0].n,0);
   assert.equal((await h.db.query('select count(*)::int n from '+t.runtime_schema+'.frontdesk_notice_recipients where line_user_id=$1',[staffB])).rows[0].n,1);

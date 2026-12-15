@@ -903,15 +903,15 @@
       approvals.append(node('p', '通知狀態依伺服器資料顯示；未核准或商家櫃檯停用時不會推播。是否允許本人開關通知，與預約審核權限分開設定。', 'frontdesk-staff-help'));
       if (!people.length) approvals.append(node('p', '目前沒有申請。櫃檯人員請透過商家專屬 frontdesk 頁面提出申請。'));
       const staffRows = [];
-      const changes = () => staffRows.flatMap(({person,state,mode,allowToggle}) => {
+      const changes = () => staffRows.flatMap(({person,state,mode,allowToggle,viewInputs}) => {
         const statusValue = state.value;
         const pendingUnchosen = person.status === 'pending' && !statusValue;
-        if (pendingUnchosen && mode.value === (person.permissionMode || 'notify_only') &&
-          allowToggle.checked === (person.allowNotificationToggle === true)) return [];
-        if (statusValue === person.status && mode.value === (person.permissionMode || 'notify_only') &&
-          allowToggle.checked === (person.allowNotificationToggle === true)) return [];
+        const changedViews = mode.value === 'review' && viewInputs.some(input => input.checked !== person[input.name]);
+        if ((pendingUnchosen || statusValue === person.status) && mode.value === (person.permissionMode || 'notify_only') &&
+          allowToggle.checked === (person.allowNotificationToggle === true) && !changedViews) return [];
         return [{staffId:person.id,expectedVersion:person.version,status:statusValue,
-          permissionMode:mode.value,allowNotificationToggle:allowToggle.checked}];
+          permissionMode:mode.value,allowNotificationToggle:allowToggle.checked,
+          ...(changedViews ? Object.fromEntries(viewInputs.map(input => [input.name,input.checked])) : {})}];
       });
       const saveAll = node('button', '儲存所有人員權限', 'button frontdesk-primary frontdesk-staff-save-all');
       saveAll.type = 'button';
@@ -1030,8 +1030,29 @@
         notificationPermission.append(node('small', '只授權本人控制通知，不會直接開啟通知或更動預約審核權限。'));
         const controls = node('div', '', 'business-line-fields');
         controls.append(states, modes, notificationPermission);
+        const viewFields = [['allowConfirmedBookings','已確認預約'],['allowModificationReview','待審核修改']];
+        const viewInputs = [];
+        if (viewFields.every(([key]) => typeof person[key] === 'boolean')) {
+          const views = node('fieldset', '', 'frontdesk-staff-booking-views');
+          views.append(node('legend', '可使用的預約分頁'));
+          for (const [key, caption] of viewFields) {
+            const label = node('label');
+            const input = node('input');
+            input.type = 'checkbox';
+            input.name = key;
+            input.checked = person[key];
+            label.append(input, node('span', caption));
+            views.append(label);
+            viewInputs.push(input);
+          }
+          views.append(node('small', '關閉後不顯示該分頁及其操作，不影響待確認的新預約。'));
+          const showReviewViews = () => { views.hidden = mode.value !== 'review'; };
+          mode.addEventListener('change', showReviewViews);
+          showReviewViews();
+          controls.append(views);
+        }
         row.append(controls);
-        staffRows.push({person,row,state,mode,allowToggle});
+        staffRows.push({person,row,state,mode,allowToggle,viewInputs});
         const remove = node('button', '移除帳號', 'button button-outline frontdesk-remove-staff');
         remove.type = 'button';
         remove.setAttribute('aria-label', '移除 ' + (person.displayName || '此櫃檯人員') + ' 的櫃檯帳號');

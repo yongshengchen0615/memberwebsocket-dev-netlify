@@ -70,3 +70,16 @@ test('AC-004 frontdesk: denied access stops recovery and a service failure retai
   unavailable.probes[0].reject({ code: 'SERVICE_UNAVAILABLE' }); await unavailable.tick(5999);
   assert.equal(unavailable.probes.length, 1); await unavailable.tick(1); assert.equal(unavailable.probes.length, 2); unavailable.stop();
 });
+
+test('AC-FD-VIEW-GRANTS-009: a scoped change does not depend on booking revision or add requests', async () => {
+  const h=harness();h.start();await h.tick();
+  h.probes[0].resolve({revision:'1'});await h.tick();
+  assert.equal(h.loads.length,1);
+  await h.tick(3000);
+  const bookingViews={allowConfirmedBookings:false,allowModificationReview:true};
+  h.probes[1].resolve({revision:'1',bookingViews});await h.tick();
+  assert.deepEqual(h.viewChanges,[bookingViews]);
+  assert.equal(h.loads.length,1,'the regular revision refresh is not duplicated');
+  assert.equal(h.probes.length,2,'the existing fallback probe is sufficient');
+  h.stop();
+});

@@ -50,9 +50,19 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   `);
   const reviewSource = fs.readFileSync(path.join(migrations, '20261124233000_frontdesk_modification_review_and_rejection_reasons.sql'), 'utf8');
   await db.exec(reviewSource.match(/create or replace function platform_private\.frontdesk_review_kind\([\s\S]*?\$kind\$;/)[0]);
+  await db.exec(`
+   create table platform_private.frontdesk_staff(tenant_id uuid,login_channel_id text,line_user_id text,status text,permission_mode text,
+    allow_confirmed_bookings boolean,allow_modification_review boolean);
+   insert into platform_private.frontdesk_staff values
+    ('${a}','2010999999','local-reviewer','approved','review',true,true),
+    ('${a}','2010999999','source-reviewer','approved','review',true,true);
+  `);
+  const scopes=fs.readFileSync(path.join(migrations,'20261215142500_frontdesk_booking_view_workspace.sql'),'utf8');
+  await db.exec(scopes.slice(0,scopes.indexOf('create function platform_private.frontdesk_scoped_technician_workspace')));
   const file = fs.readdirSync(migrations).find(x => x.endsWith('_frontdesk_alert_snapshot.sql'));
   assert.ok(file, 'snapshot migration exists');
   await db.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(migrations,'20261215152500_frontdesk_booking_view_alert_scope.sql'),'utf8'));
   const call = async (surface, origin, slug, actor, booking) => {
    const { rows } = await db.query('select public.platform_frontdesk_alert_snapshot($1,$2,$3,$4,$5,now(),$6) as snapshot',
     [surface, origin, slug, actor, '2010999999', booking ?? null]);
@@ -76,15 +86,26 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   assert.equal(repeatEdit.key,(await call('local',a,null,'local-reviewer',id('13'))).rows[0].key);
   assert.equal((await call('local',a,null,'local-reviewer',id('11'))).rows[0].key,local.rows.find(x=>x.kind==='new').key);
 
-  assert.deepEqual(await call('local', a, null, 'local-reviewer', id('21')), { complete: true, rows: [] });
+  assert.deepEqual(await call('local', a, null, 'local-reviewer', id('21')), { complete: true, rows: [], bookingViews:{allowConfirmedBookings:true,allowModificationReview:true} });
   assert.deepEqual(await call('source', a, 'shop-b', 'source-reviewer'), await call('shared', null, 'shop-b', 'shared-reviewer'));
   await assert.rejects(call('local', b, null, 'local-reviewer'), /FRONTDESK_REVIEW_REQUIRED/);
   await assert.rejects(call('shared', null, 'shop-a', 'shared-reviewer'), /SHARED_FRONTDESK_STORE_FORBIDDEN/);
   await assert.rejects(call('source', b, 'shop-b', 'source-reviewer'), /SHARED_FRONTDESK_STORE_FORBIDDEN/);
   await assert.rejects(call('local', a, 'shop-b', 'local-reviewer'), /PLATFORM_INVALID_INPUT/);
 
+  await db.exec("update platform_private.frontdesk_staff set allow_modification_review=false,allow_confirmed_bookings=false where line_user_id='local-reviewer'");
+  const scoped=await call('local',a,null,'local-reviewer');
+  assert.deepEqual(scoped.bookingViews,{allowConfirmedBookings:false,allowModificationReview:false});
+  assert.deepEqual(scoped.rows.map(x=>x.kind),['new']);
+  assert.deepEqual((await call('local',a,null,'local-reviewer',id('13'))).rows,[]);
+  await db.exec(`with denied as (
+   insert into ${s(a)}.bookings select gen_random_uuid(),'pending',null,null,null,null from generate_series(1,513) returning id
+  ) insert into ${s(a)}.booking_audit_events(actor_role,action,target_type,target_id,result)
+    select 'member','BOOKING_UPDATED','booking',id::text,'success' from denied`);
+  assert.equal((await call('local',a,null,'local-reviewer')).complete,true,'denied work must not contribute to the cap');
+  await db.exec("update platform_private.frontdesk_staff set allow_confirmed_bookings=true,allow_modification_review=true where line_user_id='local-reviewer'");
   await db.exec(`insert into ${s(a)}.bookings select gen_random_uuid(),'pending',null,null,null,null from generate_series(1,512)`);
-  assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [] });
+  assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [], bookingViews:{allowConfirmedBookings:true,allowModificationReview:true} });
   assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows.length, 1);
   const accessDDL=fs.readFileSync(path.join(migrations,'20261215104500_frontdesk_access_invalidation.sql'),'utf8');
   await db.exec(accessDDL.slice(accessDDL.indexOf('create function public.platform_frontdesk_access_snapshot')));

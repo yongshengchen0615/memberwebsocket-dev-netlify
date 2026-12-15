@@ -11,7 +11,7 @@ const encode = object => encoder.encode(JSON.stringify(object) + '\n');
 const row = (key, kind = 'new') => ({ key: key.repeat(64), kind });
 const frame = rows => ({ type: 'snapshot', alertSnapshot: { complete: true, rows } });
 
-function fixture(openOverride) {
+function fixture(openOverride, onSnapshot) {
  const window = {};
  const context = { window, AbortController, TextDecoder, JSON, Uint8Array };
  for (const name of ['tab-alert.js', 'tab-alert-connection.js'])
@@ -24,7 +24,7 @@ function fixture(openOverride) {
  let n = 0;
  const timers = new Map(), attempts = [], denied = [];
  const connection = window.FrontdeskTabAlertConnection.create({
-  alert: controller,
+  alert: controller, onSnapshot,
   schedule(fn, delay) { timers.set(++n, { fn, delay }); return n; },
   cancel(id) { timers.delete(id); },
   open(scope, signal) {
@@ -149,4 +149,41 @@ test('AC-FD-WATCH-005: preserve only idle expiry from local, HTTP or stream deni
  const other=fixture(()=>Response.json({error:{code:'UNRELATED',message:'not forwarded'}},{status:401}));
  other.connection.setScope('desk');await settle();
  assert.deepEqual(other.denied,[['desk',401]]);
+});
+
+test('AC-FD-WATCH-010: an authenticated frame reaches the active scope before alert presentation', async () => {
+ const observed=[];
+ const f=fixture(undefined,(scope,snapshot)=>{
+  observed.push([scope,snapshot.bookingViews?.allowConfirmedBookings,f.status.hidden]);
+  if(snapshot.bookingViews?.allowConfirmedBookings===false)f.connection.clear();
+ });
+ f.connection.setScope('merchant-a');
+ await settle();
+ const a=f.attempts[0];
+ a.frame(frame([]));
+ await settle();
+ a.frame({type:'snapshot',alertSnapshot:{complete:true,rows:[row('a')],
+  bookingViews:{allowConfirmedBookings:false,allowModificationReview:true}}});
+ await settle();
+ assert.deepEqual(observed,[['merchant-a',undefined,true],['merchant-a',false,true]]);
+ assert.equal(f.status.hidden,true);
+ assert.equal(a.signal.aborted,true);
+ assert.equal(a.cancels(),1);
+ assert.equal(f.timers.size,0);
+});
+
+test('AC-FD-WATCH-011: incomplete snapshot revokes modification alerts only', async () => {
+ const f=fixture();
+ f.connection.setScope('merchant-a');
+ await settle();
+ const a=f.attempts[0];
+ a.frame(frame([]));
+ a.frame(frame([row('a'),row('b','modification')]));
+ await settle();
+ assert.equal(f.status.hidden,false);
+ a.frame({type:'snapshot',alertSnapshot:{complete:false,rows:[],
+  bookingViews:{allowConfirmedBookings:true,allowModificationReview:false}}});
+ await settle();
+ assert.equal(f.document.title,'有新預約待處理');
+ f.connection.clear();
 });

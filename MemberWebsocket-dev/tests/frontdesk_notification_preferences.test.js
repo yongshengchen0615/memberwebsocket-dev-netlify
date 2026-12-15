@@ -135,9 +135,29 @@ test('AC-FD-NOTIFY-UI-002: staff search and notice filters are read-only; pendin
  assert.match(admin,/searchInput\.addEventListener\('input', applyStaffFilter\)/);
  assert.match(admin,/filterSelect\.addEventListener\('change', applyStaffFilter\)/);
  assert.match(admin,/row\.hidden = !\(matchesName && matchesState\)/);
- assert.match(admin,/staffRows\.push\(\{person,row,state,mode,allowToggle\}\)/);
+ assert.match(admin,/staffRows\.push\(\{person,row,state,mode,allowToggle,viewInputs\}\)/);
  assert.match(admin,/saveAll\.dataset\.hasChanges = String\(count > 0\)/);
  assert.match(admin,/control\.dataset\.hasChanges !== 'true'/);
  assert.match(admin,/platform\.frontdesk\.staff\.batch/);
  assert.doesNotMatch(admin,/platform\.frontdesk\.staff\.toggle/);
+});
+
+test('AC-FD-VIEW-GRANTS-API: explicit off survives normalization without changing a legacy request',async()=>{
+ const {frontdeskAdmin}=await import('../supabase/functions/_shared/frontdesk-admin.mjs');
+ const calls=[];
+ const ctx={db:{rpc:async(_name,args)=>{calls.push(args.p_body);return {data:{},error:null};}},
+  actor:'U'+'2'.repeat(32),issuedAt:new Date().toISOString(),
+  tenant:{id:'10000000-0000-4000-8000-000000000001',features:{booking:true,frontdesk:true}}};
+ const row={staffId:'10000000-0000-4000-8000-000000000002',expectedVersion:3,status:'approved',
+  permissionMode:'review',allowNotificationToggle:false};
+ const body={action:'platform.frontdesk.staff.batch',requestId:crypto.randomUUID(),expectedVersion:2};
+ await frontdeskAdmin({...ctx,body:{...body,updates:[row]}});
+ await frontdeskAdmin({...ctx,body:{...body,updates:[{...row,allowConfirmedBookings:false,allowModificationReview:true}]}});
+ assert.deepEqual(calls[0].updates,[row]);
+ assert.deepEqual(calls[1].updates,[{...row,allowConfirmedBookings:false,allowModificationReview:true}]);
+ assert.notEqual(calls[0].payloadHash,calls[1].payloadHash);
+ for(const value of [null,'false',1])await assert.rejects(
+  frontdeskAdmin({...ctx,body:{...body,updates:[{...row,allowConfirmedBookings:value}]}}),
+  error=>error?.status===400);
+ assert.equal(calls.length,2);
 });

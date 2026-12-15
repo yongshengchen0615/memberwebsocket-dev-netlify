@@ -2018,3 +2018,113 @@ test('AC-FD-RT-003 — notification-only desk has an access watch without fetchi
  await expect(page).toHaveURL(target);
  expect(watchInput.alertSnapshot).toEqual({listen:true,accessOnly:true});
 });
+
+test('AC-FD-VIEW-GRANTS-001: merchant saves independent confirmed and modification permissions',async({page})=>{
+ await page.goto(base+'/frontdesk/');
+ await page.setContent('<main id="root"></main>');
+ await page.addScriptTag({url:base+'/frontdesk-conflict-cadence.js'});
+ await page.addScriptTag({url:base+'/admin/frontdesk-settings.js'});
+ await page.evaluate(()=>{
+  const staff=[
+   {id:'reviewer',displayName:'櫃檯甲',status:'approved',permissionMode:'review',version:1,allowConfirmedBookings:true,allowModificationReview:true},
+   {id:'second',displayName:'櫃檯乙',status:'approved',permissionMode:'review',version:1,allowConfirmedBookings:true,allowModificationReview:false}
+  ];
+  window.viewPermissionWrites=[];
+  window.FrontdeskSettings.mount({root:document.getElementById('root'),business:'shop-a',request:async(action,body)=>{
+   if(action==='platform.frontdesk.staff.batch'){
+    window.viewPermissionWrites.push(body);
+    for(const update of body.updates)Object.assign(staff.find(x=>x.id===update.staffId),update,{version:2});
+   }
+   return {version:1,frontdesk:{},staff};
+  }});
+ });
+ await page.locator('summary').click();
+ await page.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
+ const reviewer=page.locator('.frontdesk-person').filter({hasText:'櫃檯甲'});
+ await reviewer.getByRole('checkbox',{name:'已確認預約',exact:true}).uncheck();
+ await expect(reviewer.getByRole('checkbox',{name:'待審核修改',exact:true})).toBeChecked();
+ await page.getByRole('button',{name:'儲存所有人員權限'}).click();
+ await expect.poll(()=>page.evaluate(()=>window.viewPermissionWrites.map(x=>x.updates.map(y=>[
+  y.staffId,y.allowConfirmedBookings,y.allowModificationReview,y.permissionMode
+ ])))).toEqual([[['reviewer',false,true,'review']]]);
+});
+
+for(const [confirmed,modification] of [[false,true],[true,false],[false,false]])test(
+ `AC-FD-VIEW-GRANTS-002: own desk hides disabled tabs (${confirmed}/${modification})`,async({page})=>{
+ const reads=[],tech='20000000-0000-4000-8000-000000000001',bookingViews={allowConfirmedBookings:confirmed,allowModificationReview:modification};
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const p=route.request().postDataJSON();let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
+  else if(p.action==='frontdesk.bootstrap')data={staff:{status:'approved',permissionMode:'review',...bookingViews},technicianWorkspace:true,sharedStores:[]};
+  else if(p.action==='frontdesk.booking.technicians')data={business:'shop-a',storeName:'測試店',bookingViews,
+   technicians:[{technicianId:tech,name:'10號',pendingCount:1,newCount:1}]};
+  else if(p.action==='frontdesk.booking.technician.list'){
+   reads.push(p.status);data={bookings:[],nextCursor:null};
+  }else if(p.action==='frontdesk.sync.status')data={revision:'1',bookingViews};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ const tabs=page.getByRole('navigation',{name:'預約狀態'});
+ await expect(tabs.getByRole('button',{name:'待確認',exact:true})).toBeVisible();
+ for(const [view,allowed] of [['confirmed',confirmed],['modification',modification]]){
+  const tab=expect(tabs.locator('[data-view='+view+']'));
+  if(allowed)await tab.toBeVisible();else await tab.toBeHidden();
+ }
+ // Existing synchronization may refresh the same authorized queue on startup.
+ await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+});
+
+for(const adopted of [false,true])test(
+ `AC-FD-VIEW-GRANTS-007: live scope refresh hides protected DOM before reread (${adopted?'adopted':'home'})`,async({page})=>{
+ const tech='20000000-0000-4000-8000-000000000001',staff='10000000-0000-4000-8000-000000000002';
+ const active=adopted?'shop-b':'shop-a',reads=[];
+ let bootstrapCount=0,releaseScope,blockNext=false,confirmed=true;
+ const grants=()=>({allowConfirmedBookings:confirmed,allowModificationReview:true});
+ await page.route('**/frontdesk/tab-alert-connection.js?*',r=>r.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.setDeskScope=(bookingViews,scope=key,complete=true)=>options.onSnapshot?.(scope,{complete,rows:[],bookingViews});},clear(){}};}};'}));
+ await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
+  "window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=> 'verified-staff'};"}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const p=route.request().postDataJSON();let data;
+  if(p.action==='frontdesk.public')data={name:'測試店',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  else if(p.action==='frontdesk.bootstrap'){
+   bootstrapCount++;
+   if(blockNext){blockNext=false;await new Promise(resolve=>{releaseScope=resolve;});}
+   data={staff:{id:staff,status:'approved',permissionMode:'review',...grants()},technicianWorkspace:true,
+    sharedStores:adopted?[{business:'shop-b',name:'採用店'}]:[]};
+  }else if(p.action==='frontdesk.booking.technicians')data={business:p.targetBusiness||'shop-a',storeName:'測試店',bookingViews:grants(),
+   technicians:[{technicianId:tech,name:'10號',pendingCount:1,newCount:1,confirmedCount:confirmed?1:0}]};
+  else if(p.action==='frontdesk.booking.technician.list'){
+   reads.push([p.targetBusiness||'shop-a',p.status]);
+   data={bookings:p.status==='confirmed'?[{id:'10000000-0000-4000-8000-000000000001',status:'confirmed',
+    bookingDate:'2026-12-21',startTime:'09:30',name:'受保護預約',partySize:1}]:[],nextCursor:null};
+  }else if(p.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(p.action==='frontdesk.idle')data={};
+  else throw Error(p.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a'+(adopted?'&targetBusiness=shop-b':''));
+ const tabs=page.getByRole('navigation',{name:'預約狀態'}),tab=tabs.locator('[data-view=confirmed]');
+ await expect(tab).toBeVisible();
+ await tab.click();
+ await expect(page.locator('#bookings')).toContainText('受保護預約');
+ await page.evaluate(()=>window.setDeskScope({allowConfirmedBookings:false,allowModificationReview:true},'old-scope'));
+ await expect(page.locator('#bookings')).toContainText('受保護預約');
+ confirmed=false;blockNext=true;
+ const old=bootstrapCount;
+ try{
+  await page.evaluate(isAdopted=>window.setDeskScope({allowConfirmedBookings:false,allowModificationReview:true},undefined,!isAdopted),adopted);
+  await expect(page.locator('#bookings')).not.toContainText('受保護預約',{timeout:2000});
+  await expect(tab).toBeHidden();
+  await expect.poll(()=>bootstrapCount).toBeGreaterThan(old);
+ }finally{releaseScope?.();}
+ await expect(tabs.locator('[data-view=new]')).toHaveAttribute('aria-pressed','true');
+ await expect.poll(()=>reads.at(-1)).toEqual([active,'new']);
+ await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a/);
+ confirmed=true;
+ await page.evaluate(()=>window.setDeskScope({allowConfirmedBookings:true,allowModificationReview:true}));
+ await expect(tab).toBeVisible();
+});

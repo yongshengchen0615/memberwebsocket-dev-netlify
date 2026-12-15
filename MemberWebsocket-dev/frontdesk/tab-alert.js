@@ -72,6 +72,11 @@
    syncPresentation();
   }
 
+  function paintActive() {
+   const kinds = new Set(active.values());
+   setMessage(kinds.size > 1 ? notices.both : notices[kinds.values().next().value] || '');
+  }
+
   function reconcile(rows) {
    if (!Array.isArray(rows)) return false;
    const next = new Map();
@@ -86,8 +91,7 @@
     for (const [key, kind] of next) if (previous.get(key) !== kind) active.set(key, kind);
    }
    previous = next;
-   const kinds = new Set(active.values());
-   setMessage(kinds.size > 1 ? notices.both : notices[kinds.values().next().value] || '');
+   paintActive();
    return true;
   }
 
@@ -105,7 +109,15 @@
   // of booking cards, a transport hint or a temporary error is not a read.
   function accept(ticket, snapshot) {
    if (scope === null || ticket?.epoch !== readEpoch || !Number.isSafeInteger(ticket.sequence) ||
-       ticket.sequence <= accepted || ticket.sequence > issued || snapshot?.complete !== true) return false;
+       ticket.sequence <= accepted || ticket.sequence > issued || typeof snapshot?.complete !== 'boolean') return false;
+   const grant=snapshot.bookingViews;
+   if (typeof grant?.allowConfirmedBookings === 'boolean' && grant.allowModificationReview === false) {
+    // An authenticated scope can narrow even when the remaining queue is too
+    // large for a complete snapshot. Preserve unrelated authorized alerts.
+    for (const [key, kind] of active) if (kind === 'modification') active.delete(key);
+    paintActive();
+   }
+   if (!snapshot.complete) return false;
    if (!reconcile(snapshot.rows)) return false;
    accepted = ticket.sequence;
    return true;
