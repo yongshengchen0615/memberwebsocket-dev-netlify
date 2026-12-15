@@ -146,3 +146,14 @@ test('AC-FD-ALERT-SNAPSHOT-004: notification-only identity can watch revocation 
   assert.equal((await reader.read()).done,true);
  }
 });
+
+test('AC-FD-ALERT-SNAPSHOT-005: only typed view scope can cross the authorized alert adapter',async()=>{
+ const {frontdeskAlertProjection}=await import('../supabase/functions/_shared/frontdesk-alert-snapshot.mjs');
+ const scope={allowConfirmedBookings:false,allowModificationReview:true};
+ assert.deepEqual(frontdeskAlertProjection({complete:true,rows:[],bookingViews:{...scope,other:'private'},topic}),
+  {complete:true,rows:[],bookingViews:scope});
+ assert.deepEqual(frontdeskAlertProjection({complete:true,rows:[],topic}),{complete:true,rows:[]},'older server response stays compatible');
+ for(const bookingViews of [null,{}, {allowConfirmedBookings:'false',allowModificationReview:true}]){
+  assert.throws(()=>frontdeskAlertProjection({complete:true,rows:[],bookingViews}),error=>error.status===503);
+ }
+});

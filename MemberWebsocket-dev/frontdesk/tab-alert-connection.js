@@ -78,7 +78,7 @@
   }
  }
 
- function create({ alert, open, onDenied, schedule, cancel, initiallyOnline = true }) {
+ function create({ alert, open, onDenied, onSnapshot, schedule, cancel, initiallyOnline = true }) {
   let scope = null, online = initiallyOnline, operation = null, retry = null, failures = 0;
 
   function stop() {
@@ -111,7 +111,8 @@
     denied = await consume(response, generation.signal, snapshot => {
      if (operation === generation) {
       connectedAt ??= Date.now();
-      alert.accept(alert.beginRead(), snapshot);
+      onSnapshot?.(ownScope, snapshot);
+      if (operation === generation) alert.accept(alert.beginRead(), snapshot);
      }
     });
    } catch (error) {
@@ -160,7 +161,7 @@
   return Object.freeze({ setScope, setOnline, resume, clear });
  }
 
- function mount({ document, status, open, onDenied }) {
+ function mount({ document, status, open, onDenied, onSnapshot }) {
   if (!status || !window.FrontdeskTabAlert) return null;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const alert = window.FrontdeskTabAlert.create({
@@ -169,7 +170,7 @@
    schedule: (fn, ms) => window.setTimeout(fn, ms), cancel: id => window.clearTimeout(id),
   });
   const connection = create({
-   alert, open, onDenied, initiallyOnline: window.navigator.onLine !== false,
+   alert, open, onDenied, onSnapshot, initiallyOnline: window.navigator.onLine !== false,
    // timer-policy: recovery; reason=bounded retry after the authorized stream disconnects; cleanup=clear on scope change or pagehide; test=frontdesk_tab_alert_connection.test.js
    schedule: (fn, ms) => window.setTimeout(fn, ms), cancel: id => window.clearTimeout(id),
   });

@@ -8,13 +8,19 @@ function frontdeskSyncHarness(source) {
   const eventsStart = app.lastIndexOf(" document.addEventListener('visibilitychange'");
   const eventsEnd = app.indexOf(" window.addEventListener('pageshow'", eventsStart);
   if (start < 0 || end < start || denialStart < 0 || denialEnd < denialStart || eventsStart < 0 || eventsEnd < eventsStart) throw Error('FRONTDESK_SYNC_BOUNDARY_MISSING');
-  const timers = new Map(), listeners = new Map(), probes = [], loads = [], heldLoads = [], stateReads = [], failures = [], alertClears = [];
+  const timers = new Map(), listeners = new Map(), probes = [], loads = [], heldLoads = [], stateReads = [], failures = [], alertClears = [], viewChanges = [];
   let now = 0, timerId = 0, holdLoad = false;
   const events = prefix => ({
     addEventListener(type, fn) { listeners.set(prefix + type, fn); },
   });
   const document = { ...events('d:'), visibilityState: 'visible' }, navigator = { onLine: true };
   const context = {
+    scopeRefresh: null,
+    acceptBookingViewFlags(flags) {
+      if (!flags) return false;
+      viewChanges.push(flags);
+      return true;
+    },
     tabAlert: { clear() { alertClears.push(now); } },
     window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
     setTimeout(fn, delay) { const key = ++timerId; timers.set(key, { fn, at: now + delay }); return key; },
@@ -29,7 +35,7 @@ function frontdeskSyncHarness(source) {
   vm.runInNewContext(declarations + app.slice(start, end) + app.slice(denialStart, denialEnd) + app.slice(eventsStart, eventsEnd) +
     '\nthis.start=startSync;this.stop=stopSync;', context);
   return {
-    document, navigator, probes, stateReads, loads, failures, timers, context, alertClears,
+    document, navigator, probes, stateReads, loads, failures, timers, context, alertClears, viewChanges,
     start: context.start, stop: context.stop,
     emit(type, documentEvent = false) { listeners.get((documentEvent ? 'd:' : 'w:') + type)?.(); },
     holdLoad() { holdLoad = true; },

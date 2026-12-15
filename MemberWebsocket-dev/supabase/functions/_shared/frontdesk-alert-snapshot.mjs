@@ -18,12 +18,18 @@ export function frontdeskAlertInput(action, body) {
 }
 
 export function frontdeskAlertProjection(value) {
- const { complete, rows } = value ?? {};
+ const { complete, rows, bookingViews } = value ?? {};
  if (typeof complete !== 'boolean' || !Array.isArray(rows) || rows.length > maxPending ||
      (!complete && rows.length) || rows.some(row => typeof row?.key !== 'string' ||
        !opaque.test(row.key) || (row.kind !== 'new' && row.kind !== 'modification')) ||
-     new Set(rows.map(row => row.key)).size !== rows.length) {
+     new Set(rows.map(row => row.key)).size !== rows.length ||
+     (bookingViews !== undefined && (typeof bookingViews?.allowConfirmedBookings !== 'boolean' ||
+       typeof bookingViews?.allowModificationReview !== 'boolean'))) {
   throw new PlatformError(503, 'FRONTDESK_DATABASE_UNAVAILABLE', '目前無法確認預約提醒，請稍後再試。');
  }
- return { complete, rows: rows.map(({ key, kind }) => ({ key, kind })) };
+ return { complete, rows: rows.map(({ key, kind }) => ({ key, kind })),
+  ...(bookingViews===undefined?{}:{bookingViews:{
+   allowConfirmedBookings:bookingViews.allowConfirmedBookings,
+   allowModificationReview:bookingViews.allowModificationReview
+  }}) };
 }

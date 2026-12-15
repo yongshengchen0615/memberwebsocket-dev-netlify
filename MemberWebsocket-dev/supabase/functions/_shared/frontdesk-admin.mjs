@@ -5,6 +5,16 @@ import { frontdeskDatabaseError } from './frontdesk-handler.mjs';
 import { normalizeRejectionSettings } from './frontdesk-rejection-settings.mjs';
 import { normalizePendingRedirectUrl } from './frontdesk-pending-redirect.mjs';
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
+const staffViewKeys=['allowConfirmedBookings','allowModificationReview'];
+function staffViewUpdate(input){
+ const fields={};
+ for(const key of staffViewKeys){
+  if(!Object.hasOwn(input,key))continue;
+  if(typeof input[key]!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的預約分頁權限。');
+  fields[key]=input[key];
+ }
+ return fields;
+}
 export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKey,fetchImpl,allowClosedPreferences=false,allowClosedLine=false}){
  const action={'platform.frontdesk.get':'get','platform.frontdesk.notification-source.get':'notification-source.get','platform.frontdesk.notification-share.save':'notification-share.save','platform.frontdesk.history.list':'history.list','platform.frontdesk.settings.save':'settings.save','platform.frontdesk.preferences.save':'preferences.save','platform.frontdesk.rejection-settings.save':'rejection-settings.save','platform.frontdesk.staff.save':'staff.save','platform.frontdesk.staff.batch':'staff.batch','platform.frontdesk.staff.delete':'staff.delete'}[body.action];
  if(!tenant?.id)throw new PlatformError(403,'BUSINESS_FORBIDDEN','請先選擇自己的商家。');
@@ -126,16 +136,18 @@ export async function frontdeskAdmin({db,body,actor,issuedAt,tenant,encryptionKe
      throw new PlatformError(400,'PLATFORM_INVALID_INPUT','人員權限資料不正確，請重新確認所有申請。');
     ids.add(item.staffId.toLowerCase());
    }
-   input.updates=updates.map(({staffId,expectedVersion,status,permissionMode,allowNotificationToggle})=>
-    ({staffId:staffId.toLowerCase(),expectedVersion,status,permissionMode,allowNotificationToggle})).sort((a,b)=>a.staffId.localeCompare(b.staffId));
+   input.updates=updates.map(item=>{
+    const {staffId,expectedVersion,status,permissionMode,allowNotificationToggle}=item;
+    return {staffId:staffId.toLowerCase(),expectedVersion,status,permissionMode,allowNotificationToggle,...staffViewUpdate(item)};
+   }).sort((a,b)=>a.staffId.localeCompare(b.staffId));
    input.payloadHash=await digest({action,expectedVersion:input.expectedVersion,updates:input.updates});
   }else if(action==='staff.delete'){
-   if(!/^[0-9a-f-]{36}$/i.test(body.staffId||'')||body.status!==undefined||body.permissionMode!==undefined||body.allowNotificationToggle!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','移除人員資料不正確。');
+   if(!/^[0-9a-f-]{36}$/i.test(body.staffId||'')||body.status!==undefined||body.permissionMode!==undefined||body.allowNotificationToggle!==undefined||staffViewKeys.some(key=>Object.hasOwn(body,key)))throw new PlatformError(400,'PLATFORM_INVALID_INPUT','移除人員資料不正確。');
    input.staffId=body.staffId;
    input.payloadHash=await digest({action,staffId:input.staffId,expectedVersion:input.expectedVersion});
   }else{
    if(body.allowNotificationToggle!==undefined&&typeof body.allowNotificationToggle!=='boolean')throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇有效的櫃檯通知設定權限。');
-   Object.assign(input,{staffId:body.staffId,status:body.status,permissionMode:body.permissionMode,...(body.allowNotificationToggle!==undefined?{allowNotificationToggle:body.allowNotificationToggle}:{})});input.payloadHash=await digest(input);
+   Object.assign(input,{staffId:body.staffId,status:body.status,permissionMode:body.permissionMode,...(body.allowNotificationToggle!==undefined?{allowNotificationToggle:body.allowNotificationToggle}:{}),...staffViewUpdate(body)});input.payloadHash=await digest(input);
   }
  }
  const r=await db.rpc('platform_frontdesk_admin',{p_actor:actor,p_tenant_id:tenant.id,p_issued_at:issuedAt,p_action:action,p_body:input});

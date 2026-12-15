@@ -150,8 +150,23 @@ test('AC-FD-BROADCAST-SQL-002: committed access withdrawal invalidates only affe
    rollback;
   `);
   await events([]);
+  // Per-view authorization still signals only the same authorized tenant
+  // topics, including a currently adopted storefront. The event is empty.
+  await db.exec(`alter table platform_private.frontdesk_staff
+   add column allow_confirmed_bookings boolean not null default true,
+   add column allow_modification_review boolean not null default true`);
+  await db.exec(fs.readFileSync(path.join(migrations,'20261215152000_frontdesk_booking_view_invalidation.sql'),'utf8'));
+  await db.exec('update platform_private.frontdesk_staff set allow_modification_review=false');
+  await events([1,2]);
+  await db.exec('update platform_private.frontdesk_staff set allow_modification_review=false');
+  await events([]);
+  await db.exec('update platform_private.frontdesk_staff set allow_confirmed_bookings=false,allow_modification_review=true');
+  await events([1,2]);
   await db.exec("update platform_private.frontdesk_staff set permission_mode='notify_only'");
   await events([1,2]);
+  await db.exec('update platform_private.frontdesk_staff set allow_confirmed_bookings=true');
+  await events([]);
+
   await db.exec("update platform_private.frontdesk_staff set status='suspended'");
   await events([],[1]);
   await db.exec('update platform_private.shared_frontdesk_grants set can_notify=false where not can_review');

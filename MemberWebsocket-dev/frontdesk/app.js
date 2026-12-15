@@ -13,6 +13,7 @@
   'frontdesk.booking.reject-phone','frontdesk.booking.edit.list','frontdesk.booking.edit.options','frontdesk.booking.edit.slots','frontdesk.booking.edit.save']);
  const pages=document.getElementById('frontdeskBookingPages'),previousPage=document.getElementById('frontdeskPreviousBookings'),nextPage=document.getElementById('frontdeskNextBookings');
  let pageCursors=[null],nextCursor=null,bookingView='pending';
+ let bookingViews={confirmed:true,modification:true},scopeRefresh=null;
  const viewPicker=document.getElementById('frontdeskBookingView'),editor=document.getElementById('frontdeskEditBooking');
  let editAttempt=null,editEpoch=0;
  const status=document.getElementById('status'),account=document.getElementById('account'),list=document.getElementById('bookings'),refresh=document.getElementById('refresh');
@@ -50,6 +51,10 @@
     headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
     body:JSON.stringify({action:'frontdesk.sync.status',business,idToken,frontdeskIdle:idle,
      ...(!accessOnly&&targetBusiness?{targetBusiness}:{}),alertSnapshot:{listen:true,...(accessOnly?{accessOnly:true}:bookingId?{bookingId}:{})}})});
+  },
+  onSnapshot(scope,snapshot){
+   if(!idToken||!verifiedStaffId||scope!==JSON.stringify([verifiedStaffId,business,targetBusiness,bookingId]))return;
+   if(typeof snapshot?.complete==='boolean')acceptBookingViewFlags(snapshot.bookingViews);
   },
   onDenied(_scope,status,code){
    if(code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs())){
@@ -178,7 +183,7 @@
     response=await fetch(endpoint,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',apikey:apiKey},body:payload});
     data=await response.json();
    }catch{throw Object.assign(Error('無法確認伺服器結果，請重試相同操作。'),{uncertain:true});}
-   if(!response.ok||!data?.ok)throw Object.assign(Error(data?.error?.message||'櫃檯服務暫時無法使用。'),{code:data?.error?.code,denied:response.status===401||response.status===403,uncertain:response.status>=500});
+   if(!response.ok||!data?.ok)throw Object.assign(Error(data?.error?.message||'櫃檯服務暫時無法使用。'),{code:data?.error?.code,denied:response.status===401||(response.status===403&&data?.error?.code!=='FRONTDESK_BOOKING_VIEW_FORBIDDEN'),uncertain:response.status>=500});
    if(idle&&session===idleSession){session.acknowledge(idle.operation);armFrontdeskIdle();}
    return data.data;
   })();
@@ -267,13 +272,67 @@
   if(technicianWorkspace&&activeTech)return request('frontdesk.booking.technician.list',{technicianId:activeTech.technicianId,status:bookingView,...(cursor?{cursor}:{})});
   return request(bookingView==='confirmed'?'frontdesk.booking.edit.list':'frontdesk.bookings',cursor?{cursor}:{});
  }
+ const canOpenBookingView=view=>view==='new'||view==='pending'||bookingViews[view]===true;
  function paintBookingView(){
-  if(viewPicker)viewPicker.value=bookingView==='confirmed'?'confirmed':'pending';
-  for(const button of statusTabs?.querySelectorAll('[data-view]')||[])button.setAttribute('aria-pressed',String(button.dataset.view===bookingView));
+  if(viewPicker){
+   const confirmedOption=viewPicker.querySelector('option[value="confirmed"]');
+   if(confirmedOption)confirmedOption.hidden=!bookingViews.confirmed;
+   viewPicker.value=bookingView==='confirmed'?'confirmed':'pending';
+  }
+  for(const button of statusTabs?.querySelectorAll('[data-view]')||[]){
+   button.hidden=!canOpenBookingView(button.dataset.view);
+   button.setAttribute('aria-pressed',String(!button.hidden&&button.dataset.view===bookingView));
+  }
+ }
+ function setBookingViews(authority,store){
+  const next={
+   confirmed:authority?.allowConfirmedBookings!==false&&store?.allowConfirmedBookings!==false,
+   modification:authority?.allowModificationReview!==false&&store?.allowModificationReview!==false
+  };
+  const narrowed=(bookingViews.confirmed&&!next.confirmed)||(bookingViews.modification&&!next.modification);
+  bookingViews=next;
+  if(narrowed){
+   closeBookingEditor(true);closeRejectionDialog?.(true,false);clearPrivateHistory();
+   pending.clear();pendingAfterIdle=false;list.replaceChildren();pageCursors=[null];nextCursor=null;
+   clearWorkspaceTabs();
+   if(pages)pages.hidden=true;
+   const summary=document.getElementById('bookingSummary');
+   if(summary)summary.textContent='';
+  }
+  if(!canOpenBookingView(bookingView))bookingView=technicianWorkspace?'new':'pending';
+  paintBookingView();
+ }
+ function acceptBookingViewFlags(flags){
+  if(typeof flags?.allowConfirmedBookings!=='boolean'||typeof flags?.allowModificationReview!=='boolean')return false;
+  if(bookingViews.confirmed===flags.allowConfirmedBookings&&bookingViews.modification===flags.allowModificationReview)return false;
+  void reconcileBookingViews(flags);
+  return true;
+ }
+ async function reconcileBookingViews(flags){
+  const own={},token=idToken;
+  scopeRefresh=own;
+  // Fence reads issued with the earlier authority before reusing the desk.
+  // Keep the verified account; this signal changes views, not approval.
+  suspendSync();
+  pendingReads.clear();
+  setBookingViews(flags);
+  const reloading=load();
+  const generation=epoch;
+  try{await reloading;}
+  catch(error){
+   if(scopeRefresh===own&&generation===epoch&&token===idToken){
+    if(error.denied)void reconcileReviewDenial(error);
+    else failure(error);
+   }
+  }finally{
+   if(scopeRefresh===own){scopeRefresh=null;resumeSync();}
+  }
  }
  async function selectBookingView(nextView){
-  if(busy||pending.size||editAttempt||!idToken){paintBookingView();return;}
-  const oldView=bookingView;bookingView=nextView||(viewPicker.value==='confirmed'?'confirmed':'pending');
+  if(scopeRefresh||busy||pending.size||editAttempt||!idToken){paintBookingView();return;}
+  const target=nextView||(viewPicker.value==='confirmed'?'confirmed':'pending');
+  if(!canOpenBookingView(target)){paintBookingView();return;}
+  const oldView=bookingView;bookingView=target;
   const generation=++epoch;lock(true);
   try{
    const result=await readBookingPage(null);
@@ -285,7 +344,7 @@
  viewPicker?.addEventListener('change',()=>void selectBookingView());
  statusTabs?.addEventListener('click',event=>{
   const button=event.target.closest('[data-view]');
-  if(!button||button.dataset.view===bookingView)return;
+  if(!button||button.hidden||button.dataset.view===bookingView)return;
   void selectBookingView(button.dataset.view);
  });
  function closeBookingEditor(force=false){
@@ -390,7 +449,7 @@
   }
  }
  async function moveBookingPage(forward){
-  if(bookingId||!idToken||busy||pending.size||!syncEnabled)return;
+  if(bookingId||!idToken||scopeRefresh||busy||pending.size||!syncEnabled)return;
   if(forward?!nextCursor:pageCursors.length<2)return;
   const next=forward?[...pageCursors,nextCursor]:pageCursors.slice(0,-1);
   const cursor=next.at(-1),generation=++epoch;
@@ -549,9 +608,10 @@
 
  // Reconcile through the existing LINE-authenticated API. No booking data is
  // ever read directly from a publicly subscribed Realtime channel.
- const canSync=()=>syncEnabled&&idToken&&document.visibilityState!=='hidden'&&navigator.onLine!==false;
+ const canSync=()=>syncEnabled&&!scopeRefresh&&idToken&&document.visibilityState!=='hidden'&&navigator.onLine!==false;
  function stopSync(){
   tabAlert?.clear();
+  scopeRefresh=null;
   syncEnabled=false;syncGeneration++;syncSessionGeneration++;syncRevision=null;syncQueued=false;
   if(syncTimer!==null){clearTimeout(syncTimer);syncTimer=null;}
  }
@@ -585,6 +645,7 @@
   try{
    const result=await request('frontdesk.sync.status');
    if(generation!==syncGeneration||!canSync()||busy||pending.size)return;
+   if(acceptBookingViewFlags(result?.bookingViews))return;
    const revision=result?.revision;
    if(typeof revision!=='string'||!/^[0-9]+$/.test(revision))throw Error('無法確認預約資料版本。');
    if(syncRevision!==revision){
@@ -898,14 +959,17 @@
   url.searchParams.set('technician',entry.technicianId||'unassigned');
   location.assign(url);
  }
- async function loadTechnicianWorkspace(stale,initialStores){
+ async function loadTechnicianWorkspace(stale,initialStores,authority){
   let shared=Array.isArray(initialStores)?initialStores:[];
   if(targetBusiness&&!Array.isArray(initialStores))shared=(await request('frontdesk.source.stores'))?.stores||[];
   if(stale())return {};
   const activeStore=targetBusiness||business;
   const currentStore=shared.find(x=>x.business===targetBusiness);
   if(targetBusiness&&!currentStore)throw Object.assign(Error('這個商家目前未開放給此共用櫃檯。'),{denied:true});
-  if(!technicianWorkspace||!techNav){clearWorkspaceTabs();return {adoptedName:currentStore?.name};}
+  if(!technicianWorkspace||!techNav){
+   setBookingViews(authority,currentStore?.bookingViews);clearWorkspaceTabs();
+   return {adoptedName:currentStore?.name};
+  }
   const rosterResults=await Promise.allSettled([business,...shared.map(x=>x.business)].map(slug=>
    request('frontdesk.booking.technicians',{targetBusiness:slug===business?null:slug})));
   if(stale())return {};
@@ -914,6 +978,7 @@
   const label={adoptedName:currentStore?.name,sourceName:!targetBusiness&&typeof ownRoster?.sourceStoreDisplayName==='string'?ownRoster.sourceStoreDisplayName:''};
   const activeRoster=rosters.find(x=>x?.business===activeStore);
   if(!activeRoster)throw Object.assign(Error('目前無法確認此商家的技師分頁。'),{denied:true});
+  setBookingViews(authority,activeRoster.bookingViews);
   const tabs=window.FrontdeskTechnicianTabs;
   const selected=activeRoster.technicians.find(x=>x.technicianId===activeTech?.technicianId)||
    activeRoster.technicians.find(x=>(x.technicianId||'unassigned')===fromLink)||
@@ -921,13 +986,17 @@
   if(!selected)return label;
   const last=activeTech?.technicianId;
   activeTech={...selected,business:activeStore,key:window.FrontdeskTechnicianTabs.key(activeStore,selected.technicianId)};
-  if(last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;bookingView=tabs.firstView(activeTech);paintBookingView();}
+  const firstAllowedView=entry=>{
+   const preferred=tabs.firstView(entry);
+   return canOpenBookingView(preferred)?preferred:'new';
+  };
+  if(last!==activeTech.technicianId){pageCursors=[null];nextCursor=null;bookingView=firstAllowedView(activeTech);paintBookingView();}
   const onSelect=async entry=>{
-   if(busy||pending.size||editAttempt)return;
+   if(scopeRefresh||busy||pending.size||editAttempt)return;
    if(bookingId||entry.business!==activeStore){openTechnicianStore(entry);return;}
    if(entry.key===activeTech?.key)return;
    activeTech=entry;closeBookingEditor(true);clearPrivateHistory();list.replaceChildren();
-   pageCursors=[null];nextCursor=null;bookingView=tabs.firstView(entry);paintBookingView();
+   pageCursors=[null];nextCursor=null;bookingView=firstAllowedView(entry);paintBookingView();
    lock(true);
    try{await load();techNav.querySelector('[data-technician-key="'+entry.key+'"]')?.focus({preventScroll:true});}
    catch(error){failure(error);}
@@ -935,7 +1004,7 @@
   };
   tabs.render(techNav,rosters,{merchantHost:merchantNav,home:business,activeBusiness:activeStore,
    selected:bookingId?null:activeTech.key,onSelect,onStore:store=>{
-    if(busy||pending.size||editAttempt||(!bookingId&&store.business===activeStore))return;
+    if(scopeRefresh||busy||pending.size||editAttempt||(!bookingId&&store.business===activeStore))return;
     const first=tabs.ordered(store)[0];
     if(first)openTechnicianStore({...first,business:store.business});
    }});
@@ -1090,7 +1159,7 @@
   bindAccountDisclosure(details,staffId);
   if(person.permissionMode==='review'){
    technicianWorkspace=data.technicianWorkspace===true;
-   const workspaceLabel=await loadTechnicianWorkspace(stale,data.sharedStores);if(stale())return false;
+   const workspaceLabel=await loadTechnicianWorkspace(stale,data.sharedStores,person);if(stale())return false;
    showBookingToolbar(true);
    if(bookingId&&history)history.hidden=false;
    const cursor=pageCursors.at(-1);
@@ -1145,7 +1214,7 @@
   }catch(error){failure(error);}finally{finishFeedback?.();lock(false);window.dispatchEvent(new CustomEvent('frontdesk-ready'));}
  }
  refresh.onclick=async()=>{
-  if(busy)return;
+  if(scopeRefresh||busy)return;
   if(!idToken){
    if(!idleExpired){status.textContent='請重新開啟商家櫃檯入口完成 LINE 身分驗證。';return;}
    if(window.liff?.isInClient?.()&&typeof window.liff.openWindow==='function'){

@@ -203,9 +203,17 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   const clockMigration=source('20261205155000_technician_early_booking.sql');
   await h.db.exec(clockMigration.slice(clockMigration.indexOf('create function platform_private.technician_early_open'),clockMigration.indexOf('revoke all')));
   await h.db.exec(`create function public.platform_merchant_source_frontdesk_request(p_source uuid,p_actor text,p_channel_id text,
-    p_issued_at timestamptz,p_slug text,p_action text,p_body jsonb) returns jsonb language sql as $$
-   select case when p_action in ('booking.edit.list','booking.edit.options','booking.edit.save') then '{}'::jsonb end
-  $$`);
+    p_issued_at timestamptz,p_slug text,p_action text,p_body jsonb) returns jsonb language plpgsql as $$
+   declare v_id uuid; v_result jsonb;
+   begin
+    if p_action in ('booking.edit.list','booking.edit.options','booking.edit.save') then
+     select id into strict v_id from platform_private.tenants where slug=p_slug;
+     v_result:=platform_private.frontdesk_booking_edit_core(v_id,p_actor,p_channel_id,p_issued_at,
+      split_part(p_action,'.',3),p_body);
+     return v_result;
+    end if;
+    return null;
+   end $$`);
   const sharedNotice=source('20261205161200_shared_frontdesk_review_notice_parity.sql');
   await h.db.exec(sharedNotice.slice(sharedNotice.indexOf('create function platform_private.shared_frontdesk_review_message')));
   await h.db.exec(source('20261205161300_frontdesk_same_day_group_edit.sql'));
@@ -221,6 +229,53 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.equal(slots.bookingDate,expand.bookingDate);
   assert.ok(slots.slots.some(x=>x.startTime==='14:00'&&x.available));
   assert.equal((await call('options',{bookingId:bid})).updatedAt,expand.updatedAt,'preview does not update or reserve');
+  // AC-FD-VIEW-GRANTS-008: real edit engine, both wrappers; fixtures
+  // isolate unrelated LINE authorizers already covered by shared desk integration.
+  await h.db.exec('begin');
+  try{
+   let migration=source('20261215134500_frontdesk_booking_view_grants.sql');
+   await h.db.exec(migration.slice(0,migration.indexOf('do $install_staff_views$')));
+   migration=source('20261215142500_frontdesk_booking_view_workspace.sql');
+   await h.db.exec(migration.slice(0,migration.indexOf('create function platform_private.frontdesk_scoped_technician_workspace')));
+   migration=source('20261124233000_frontdesk_modification_review_and_rejection_reasons.sql');
+   await h.db.exec(migration.slice(0,migration.indexOf('-- The existing reason IDs')));
+   await h.db.exec(source('20261215155500_frontdesk_booking_view_edit.sql'));
+   const setViews=(confirmed,modification)=>sql('update platform_private.frontdesk_staff set allow_confirmed_bookings=$1,allow_modification_review=$2 where tenant_id=$3',[confirmed,modification,t.id]);
+   const edit=(action,body)=>rpc('platform_merchant_source_frontdesk_request',[t.id,staff,login,now(),'desk-edit-fixture','booking.edit.'+action,body]);
+   // Same authorized synthetic booking in both routes. The actual adopted
+   // source-to-target coarse check is a separate integration fixture.
+   await setViews(false,true);
+   await sql("update SHOP.bookings set status='pending' where id=$1",[bid]);
+   assert.equal((await call('options',{bookingId:bid})).bookingId,bid,'ordinary pending still works');
+   await sql("update SHOP.bookings set status='confirmed' where id=$1",[bid]);
+   const checkDenial=async operation=>{
+    await h.db.exec('savepoint denied_view');
+    try{await assert.rejects(operation(),/FRONTDESK_BOOKING_VIEW_FORBIDDEN/);}
+    finally{await h.db.exec('rollback to savepoint denied_view; release savepoint denied_view;');}
+   };
+   for(const route of [call,edit]){
+    await checkDenial(()=>route('list',{}));
+    await checkDenial(()=>route('options',{bookingId:bid}));
+    await checkDenial(()=>route('slots',request));
+    await checkDenial(()=>route('save',payload)); // legacy cached request, revalidate current scope
+   }
+   await setViews(true,false);
+   assert.equal((await edit('options',{bookingId:bid})).bookingId,bid);
+   assert.ok((await call('list',{})).bookings.some(booking=>booking.id===bid));
+   await sql("update SHOP.bookings set status='pending' where id=$1",[bid]);
+   assert.equal((await call('save',payload)).alreadyApplied,true);
+   await sql(`insert into SHOP.booking_audit_events(actor_line_user_id,actor_role,action,target_type,target_id,result)
+     values($1,'member','BOOKING_UPDATED','booking',$2,'success')`,[member,bid]);
+   for(const route of [call,edit]){
+    await checkDenial(()=>route('options',{bookingId:bid}));
+    await checkDenial(()=>route('slots',request));
+    await checkDenial(()=>route('save',payload));
+    await checkDenial(()=>route('save',{...payload,requestId:crypto.randomUUID()}));
+   }
+   await setViews(false,true);
+   assert.equal((await edit('options',{bookingId:bid})).bookingId,bid);
+   assert.equal((await edit('save',payload)).alreadyApplied,true);
+  }finally{await h.db.exec('rollback');}
   // A named roster registration using another technician is no longer an
   // all-shop hold; the historical unassigned kind is still an all-shop hold.
   await h.db.exec('begin');
