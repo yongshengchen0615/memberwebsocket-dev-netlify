@@ -555,6 +555,25 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   assert.deepEqual(await sql("select technician_id from SHOP.booking_participants where booking_id=$1",[pending]),[{technician_id:a}]);
   assert.equal((await sql("select has_function_privilege('service_role','SHOP.root_booking_tech_command(uuid,timestamptz,text,jsonb)','execute') service"))[0].service,false);
   assert.equal((await sql("select has_function_privilege('authenticated','public.platform_root_native_booking_technicians_update(text,text,uuid,timestamptz,jsonb)','execute') member"))[0].member,false);
+  // A root workbench does not create a store operator. Confirmed future
+  // changes must still enqueue the exact old/new technician notifications.
+  assert.deepEqual(await sql("select id from SHOP.admins where line_user_id=$1",[h.root]),[]);
+  const [{id:rootConfirmed}]=await sql("select (SHOP.create_group_booking_request_v2($1,$2,current_date+15,'10:00',$3,'')).id id",
+   ['BOOK-ROOT-CONFIRMED-'+crypto.randomUUID(),memberId,[{technicianId:a,items:[{serviceId:oldService,quantity:1}]}]]);
+  const [rootVersion]=await sql("update SHOP.bookings set status='confirmed' where id=$1 returning to_jsonb(updated_at)#>>'{}' version",[rootConfirmed]);
+  assert.equal((await rootEdit(t.slug,rootConfirmed,rootVersion.version,c)).bookingId,rootConfirmed);
+  const rootNotices=()=>sql("select recipient from SHOP.notice_outbox where booking_id=$1 and channel='technician' and event_key like 'admin-edit:technician:%' order by recipient",[rootConfirmed]);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}],'root edit keeps old/new technician notification parity');
+  await assert.rejects(rootEdit(t.slug,rootConfirmed,rootVersion.version,c),/BOOKING_CONFLICT/);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}]);
+  assert.deepEqual(await sql("select actor_line_user_id from SHOP.booking_audit_events where target_id=$1 and action='ADMIN_TECHNICIAN_BOOKING_EDITED'",[rootConfirmed]),[{actor_line_user_id:h.root}]);
+  const [currentVersion]=await sql("select to_jsonb(updated_at)#>>'{}' version from SHOP.bookings where id=$1",[rootConfirmed]);
+  assert.equal((await rootEdit(t.slug,rootConfirmed,currentVersion.version,c)).bookingId,rootConfirmed);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tc}],'unchanged reassignment does not enqueue');
+  await sql("select SHOP.admin_update_booking_participant_technicians_request($1,(select updated_at from SHOP.bookings where id=$1),$2,$3::jsonb)",
+   [rootConfirmed,owner,JSON.stringify([{position:1,technicianId:b}])]);
+  assert.deepEqual(await rootNotices(),[{recipient:ta},{recipient:tb},{recipient:tc},{recipient:tc}],'ordinary edits still use the shared notice rules');
+  assert.deepEqual(await sql("select has_function_privilege('service_role','platform_private.enqueue_authorized_admin_technician_edit(text,uuid,uuid,text,jsonb)','execute') allowed"),[{allowed:false}]);
   await sql("update platform_private.root_native_workbench_sessions set expires_at=now()-interval '1 second' where session_hash=$1",[key]);
   await assert.rejects(rootList(t.slug),/WORKBENCH_SESSION_INVALID/);
   const afterRoot=await h.approve(identity('6'),'root-edit-future-fixture');

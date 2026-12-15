@@ -1,8 +1,54 @@
+-- The snapshot comparison and the recipient/outbox rules are shared. The
+-- ordinary hook still checks the tenant administrator; the root RPC instead
+-- holds a selected-merchant workbench lock. Neither path grants SQL callers
+-- direct access to an already-authorized notification writer.
+create function platform_private.enqueue_authorized_admin_technician_edit(
+ s text,tid uuid,bid uuid,actor text,before_rows jsonb
+) returns void language plpgsql set search_path='' as $fn$
+declare after_rows jsonb; aid bigint;
+begin
+ if before_rows is null or actor is null or actor !~ '^U[0-9a-f]{32}$'
+  or tid is null or s is distinct from ('business_'||replace(tid::text,'-','')) then return; end if;
+ after_rows:=platform_private.admin_technician_edit_snapshot(s,bid);
+ if after_rows is null or not exists(
+   select 1 from platform_private.frontdesk_edit_affected(before_rows,after_rows)
+ ) then return; end if;
+ execute format('insert into %I.booking_audit_events
+  (actor_line_user_id,actor_role,action,target_type,target_id,result,metadata)
+  values($1,''admin'',''ADMIN_TECHNICIAN_BOOKING_EDITED'',''booking'',$2::text,''success'',
+   jsonb_build_object(''before'',$3,''after'',$4)) returning id',s)
+ into aid using actor,bid,before_rows,after_rows;
+ execute format('insert into %I.notice_outbox(booking_id,event_key,channel,recipient,message_text)
+  select $2,p.event_key,''technician'',p.recipient,''管理端修改預約''
+   from platform_private.admin_technician_edit_cards($1,$2,$3) p
+  on conflict(event_key,channel,recipient) do nothing',s) using tid,bid,aid;
+end $fn$;
+revoke all on function platform_private.enqueue_authorized_admin_technician_edit(text,uuid,uuid,text,jsonb)
+ from public,anon,authenticated,service_role;
+
+create or replace function platform_private.admin_technician_edit_enqueue(row_type regtype,bid uuid,actor text,before_rows jsonb)
+returns void language plpgsql security definer set search_path='' as $fn$
+declare s text; tid uuid; authorized boolean;
+begin
+ if before_rows is null or actor is null or actor !~ '^U[0-9a-f]{32}$' then return; end if;
+ select t.runtime_schema,t.id into s,tid from pg_catalog.pg_type ty
+  join pg_catalog.pg_namespace n on n.oid=ty.typnamespace
+  join platform_private.tenants t on t.runtime_schema=n.nspname
+  where ty.oid=row_type and ty.typname='bookings';
+ if s is distinct from ('business_'||replace(tid::text,'-','')) or tid is null then return; end if;
+ execute format('select exists(select 1 from %I.admins where line_user_id=$1 and status=''active'' and role=''admin'')',s)
+ into authorized using actor;
+ if not authorized then return; end if;
+ perform platform_private.enqueue_authorized_admin_technician_edit(s,tid,bid,actor,before_rows);
+end $fn$;
+
 -- Preserve the merchant operator guard. Install a private sibling of the current
 -- canonical transaction, reachable only through the scoped root workbench.
 create function platform_private.install_root_booking_tech(tid uuid)
 returns void language plpgsql security definer set search_path='' as $fn$
 declare s text; src text; name text; sibling text; guard text;
+ capture constant text:='admin_tech_before := platform_private.admin_technician_edit_capture(pg_typeof(b),p_booking_id);';
+ enqueue constant text:='perform platform_private.admin_technician_edit_enqueue(pg_typeof(b),p_booking_id,p_actor,admin_tech_before);';
 begin
  select runtime_schema into strict s from platform_private.tenants where id=tid;
  if s is distinct from ('business_'||replace(tid::text,'-','')) then raise exception 'ROOT_TECH_SCHEMA_DRIFT'; end if;
@@ -21,10 +67,13 @@ begin
  if length(src)-length(replace(src,name||'(',''))<>length(name)+1
    or length(src)-length(replace(src,guard,''))<>length(guard)
    or strpos(src,'validate_stored_booking_eligibility(')=0
-   or strpos(src,'platform_private.admin_technician_edit_enqueue(')=0 then
+   or length(src)-length(replace(src,capture,''))<>length(capture)
+   or length(src)-length(replace(src,enqueue,''))<>length(enqueue) then
   raise exception 'ROOT_TECH_COMMAND_DRIFT';
  end if;
- execute replace(replace(src,name||'(',sibling||'('),guard,'');
+ -- The outer root RPC owns notification capture/enqueue; do not run the
+ -- ordinary hook a second time when root also has a merchant admin grant.
+ execute replace(replace(replace(replace(src,name||'(',sibling||'('),guard,''),capture,''),enqueue,'');
  execute 'revoke all on function '||sibling||'(uuid,timestamptz,text,jsonb) from public,anon,authenticated,service_role';
 end $fn$;
 revoke all on function platform_private.install_root_booking_tech(uuid) from public,anon,authenticated,service_role;
@@ -61,7 +110,7 @@ revoke all on function platform_private.root_booking_tech_access(text,text) from
 create function public.platform_root_native_booking_technicians_update(
  p_slug text,p_session_hash text,p_booking uuid,p_expected timestamptz,p_participants jsonb
 ) returns jsonb language plpgsql volatile security definer set search_path='' as $fn$
-declare ws jsonb; s text; eligible boolean; result jsonb;
+declare ws jsonb; s text; eligible boolean; result jsonb; before_rows jsonb;
 begin
  if p_booking is null or p_expected is null or not isfinite(p_expected) then raise exception 'BOOKING_CONFLICT'; end if;
  if jsonb_typeof(p_participants) is distinct from 'array' then raise exception 'INVALID_BOOKING_PARTICIPANTS'; end if;
@@ -72,8 +121,11 @@ begin
  into eligible using p_booking;
  if (ws->>'sessionExpiresAt')::timestamptz<=clock_timestamp() then raise exception 'WORKBENCH_SESSION_INVALID'; end if;
  if eligible is distinct from true then raise exception 'BOOKING_NOT_FOUND'; end if;
+ before_rows:=platform_private.admin_technician_edit_snapshot(s,p_booking);
  execute format('select jsonb_build_object(''bookingId'',r.id,''updatedAt'',r.updated_at) from %I.root_booking_tech_command($1,$2,$3,$4) r',s)
  into strict result using p_booking,p_expected,ws->>'actor',p_participants;
+ if (ws->>'sessionExpiresAt')::timestamptz<=clock_timestamp() then raise exception 'WORKBENCH_SESSION_INVALID'; end if;
+ perform platform_private.enqueue_authorized_admin_technician_edit(s,(ws->>'tenantId')::uuid,p_booking,ws->>'actor',before_rows);
  if (ws->>'sessionExpiresAt')::timestamptz<=clock_timestamp() then raise exception 'WORKBENCH_SESSION_INVALID'; end if;
  return result;
 end $fn$;
