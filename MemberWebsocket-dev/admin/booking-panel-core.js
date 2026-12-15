@@ -16,6 +16,8 @@
   let rootCancellationWriting = false;
   let rootTechGeneration = 0;
   let rootTechWriting = false;
+  let rootServiceGeneration = 0;
+  let rootServiceWriting = false;
   const state = {
     config: null,
     booking: { settings: {}, bookings: [], groups: {}, technicians: [], primaryTechnicianId: '', frontdeskConflictPolicy: {}, rejectionSettings: null },
@@ -128,6 +130,7 @@
         <button id="bookingAdminRiskSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminRiskPanel">爽約與預約限制</button>
         <button id="bookingAdminQueueSubtab" class="booking-admin-filter-button" type="button" role="tab" aria-selected="false" aria-controls="bookingAdminQueuePanel">用戶預約<span id="bookingAdminQueueSubtabCount"></span></button>
         <button id="rootTechTab" class="booking-admin-filter-button hidden" type="button" role="tab" aria-selected="false" aria-controls="rootTechPanel" hidden>改派技師</button>
+        <button id="rootServiceTab" class="booking-admin-filter-button hidden" type="button" role="tab" aria-selected="false" aria-controls="rootServicePanel" hidden>修改服務項目</button>
         <button id="rootCancellationTab" class="booking-admin-filter-button hidden" type="button" role="tab" aria-selected="false" aria-controls="rootCancellationPanel" hidden>取消申請</button>
       </nav>
 
@@ -341,6 +344,16 @@
           <p id="bookingAdminRiskAdvanceHint" class="booking-admin-risk-note">提前預約天數與最遠可預約日期仍在「預約共用設定」；本頁爽約政策只限制新的線上預約。</p>
           <div id="bookingAdminRiskMount" class="booking-admin-risk-mount"></div>
         </section>
+        <section id="rootServicePanel" class="booking-admin-card booking-admin-operations-panel hidden" role="tabpanel" aria-labelledby="rootServiceTab">
+          <h3>修改單人預約的服務項目</h3>
+          <p>日期、開始時間和技師不變；結束時間會依新項目重新計算。</p>
+          <form id="rootServiceQuery" class="booking-admin-form">
+            <label>預約日期<input id="rootServiceDate" type="date" required></label>
+            <button id="rootServiceLoad" class="button button-outline" type="submit">查詢預約</button>
+          </form>
+          <p id="rootServiceStatus" role="status" aria-live="polite"></p>
+          <div id="rootServiceRows" class="booking-admin-queue"></div>
+        </section>
         <section id="rootTechPanel" class="booking-admin-card booking-admin-operations-panel hidden" role="tabpanel" aria-labelledby="rootTechTab">
           <h3>改派預約技師</h3>
           <p>只修改這筆預約的技師，不更改預約日期、時間或服務。</p>
@@ -496,7 +509,7 @@
     [
       'bookingTab','bookingPanel','bookingAdminSyncStatus','bookingAdminSettingsForm','bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminHoursPreview','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired','bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminMessagesForm','bookingAdminMessagesStatus','bookingAdminMessagesDraftStatus','bookingAdminMessagesSave','bookingAdminMessagesDiscard','bookingAdminPendingMessage','bookingAdminPendingMessagePreview','bookingAdminReminderMessage','bookingAdminReminderMessagePreview','bookingAdminSettingsMessage','bookingAdminDraftStatus','bookingAdminDiscardSettingsButton','bookingAdminSaveSettingsButton',
       'bookingAdminNewTypeButton','bookingAdminTypeMessage','bookingAdminTypeList','bookingAdminTypeEmpty','bookingAdminTypeOrderStatus','bookingAdminDiscardTypeOrderButton','bookingAdminSaveTypeOrderButton','bookingAdminServiceCount','bookingAdminPendingCount','bookingAdminAccessiblePendingCount','bookingAdminConfirmedCount',
-      'bookingAdminSubtabs','rootTechTab','rootTechPanel','rootTechQuery','rootTechDate','rootTechLoad','rootTechStatus','rootTechRows','rootCancellationTab','rootCancellationPanel','rootCancellationRefresh','rootCancellationStatus','rootCancellationRows','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
+      'bookingAdminSubtabs','rootServiceTab','rootServicePanel','rootServiceQuery','rootServiceDate','rootServiceLoad','rootServiceStatus','rootServiceRows','rootTechTab','rootTechPanel','rootTechQuery','rootTechDate','rootTechLoad','rootTechStatus','rootTechRows','rootCancellationTab','rootCancellationPanel','rootCancellationRefresh','rootCancellationStatus','rootCancellationRows','bookingAdminTechnicianSubtabs','technicianPanel','technicianCatalogStatus','bookingAdminTechniciansSubtab','bookingAdminServicesSubtab','bookingAdminSettingsSubtab','bookingAdminMessagesSubtab','bookingAdminRiskSubtab','bookingAdminRiskPanel','bookingAdminRiskMount','bookingAdminRiskOpenAdvanceSettings','bookingAdminQueueSubtab','bookingAdminQueueSubtabCount','bookingAdminTechniciansPanel','bookingAdminServicesPanel','bookingAdminSettingsPanel','bookingAdminMessagesPanel','bookingAdminQueuePanel','bookingAdminStandardMode','bookingAdminAccessibleMode','bookingAdminStandardModeCount','bookingAdminAccessibleModeCount','bookingAdminStandardQueueView','bookingAdminNewServiceButton','bookingAdminBatchAddButton','bookingAdminBatchEditButton','bookingAdminBatchDeleteButton','bookingAdminServiceMessage','bookingAdminServiceList','bookingAdminPendingServiceEdits','bookingAdminPendingServiceRemovals','bookingAdminServiceEmpty','bookingAdminQueue','bookingAdminQueueMessage','bookingAdminQueueEmpty','bookingAdminPhoneCreateButton',
       'bookingAdminRootPendingRefresh','bookingAdminCrudModal','bookingAdminCrudModalTitle','bookingAdminCrudModalBody','bookingAdminCrudModalClose'
     ].forEach((id) => { els[id] = document.getElementById(id); });
   }
@@ -541,7 +554,7 @@
       setSubtab('settings');
       els.bookingAdminAdvanceDays.focus();
     });
-    bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab, els.rootCancellationTab, els.rootTechTab]);
+    bindTabKeys(els.bookingAdminSubtabs, [els.bookingAdminSettingsSubtab, els.bookingAdminMessagesSubtab, els.bookingAdminRiskSubtab, els.bookingAdminQueueSubtab, els.rootCancellationTab, els.rootTechTab, els.rootServiceTab]);
     bindTabKeys(els.bookingAdminTechnicianSubtabs, [els.bookingAdminTechniciansSubtab, els.bookingAdminServicesSubtab]);
     els.bookingAdminQueueSubtab.addEventListener('click', () => {
       const entering = state.subtab !== 'queue';
@@ -550,6 +563,12 @@
     });
     els.bookingAdminRootPendingRefresh.addEventListener('click', () => {
       if (rootPendingQueueAllowed()) void refreshRootQueue(true);
+    });
+    els.rootServiceTab.addEventListener('click', () => setSubtab('rootServiceItems'));
+    els.rootServiceDate.addEventListener('change', () => clearRootService());
+    els.rootServiceQuery.addEventListener('submit',event=>{
+      event.preventDefault();
+      void loadRootService();
     });
     els.rootTechTab.addEventListener('click', () => setSubtab('rootTechnicians'));
     els.rootTechDate.addEventListener('change', clearRootTech);
@@ -564,7 +583,10 @@
     els.rootCancellationRefresh.addEventListener('click', () => { void refreshRootCancellation(); });
     if (window.NativeAdminWorkbench) {
       for (const event of ['native-admin:access-ended','pagehide','member-admin-session-cleared'])
-        window.addEventListener(event, clearRootCancellation);
+        {
+          window.addEventListener(event, clearRootCancellation);
+          window.addEventListener(event, () => clearRootService(true));
+        }
     }
     window.addEventListener('native-admin:access-ended', clearRootBookingQueue);
     if (window.NativeAdminWorkbench) {
@@ -718,6 +740,7 @@
       queue:!parked&&(!native||rootPendingQueueAllowed()),
       cancellations:!parked&&native&&rootPendingQueueAllowed(),
       rootTechnicians:!parked&&native&&rootPendingQueueAllowed(),
+      rootServiceItems:!parked&&native&&rootPendingQueueAllowed(),
     };
     const advanceShortcut=els.bookingAdminRiskOpenAdvanceSettings;
     if(advanceShortcut){advanceShortcut.hidden=!visibility.settings;advanceShortcut.classList.toggle('hidden',!visibility.settings);}
@@ -744,6 +767,7 @@
       queue: [els.bookingAdminQueueSubtab, els.bookingAdminQueuePanel],
       cancellations: [els.rootCancellationTab, els.rootCancellationPanel],
       rootTechnicians: [els.rootTechTab, els.rootTechPanel],
+      rootServiceItems: [els.rootServiceTab, els.rootServicePanel],
     };
     Object.entries(tabs).forEach(([key, pair]) => {
       const [tab, panel] = pair;
@@ -756,6 +780,7 @@
     });
     if (state.subtab !== 'cancellations') clearRootCancellation();
     if (state.subtab !== 'rootTechnicians') clearRootTech(true);
+    if (state.subtab !== 'rootServiceItems') clearRootService(true);
     if (state.subtab === 'queue') setQueueMode(state.queueMode);
     if (state.subtab === 'risk') loadRiskSettingsAfterRegrant();
   }
@@ -1003,8 +1028,121 @@
     }
   }
 
+  function rootServiceVisible() {
+    return rootPendingQueueAllowed() && state.subtab==='rootServiceItems' &&
+      !els.bookingPanel.hidden && !els.bookingPanel.classList.contains('hidden') &&
+      Boolean(window.NativeAdminWorkbench?.getSession());
+  }
+
+  function clearRootService(resetDate=false) {
+    rootServiceGeneration++;
+    els.rootServiceRows.replaceChildren();
+    els.rootServiceStatus.textContent='';
+    if(resetDate)els.rootServiceDate.value='';
+    els.rootServiceLoad.disabled=false;
+  }
+
+  async function loadRootService(note='',keepBookingId='') {
+    if(!rootServiceVisible()||!els.rootServiceDate.value||rootServiceWriting)return;
+    clearRootService();
+    const date=els.rootServiceDate.value, generation=rootServiceGeneration;
+    const current=()=>rootServiceVisible()&&rootServiceGeneration===generation&&els.rootServiceDate.value===date;
+    els.rootServiceLoad.disabled=true;
+    els.rootServiceStatus.textContent='讀取預約中…';
+    try{
+      const result=await window.NativeAdminWorkbench.request('admin.booking.participants.items.list',{date});
+      if(!current())return;
+      const bookings=Array.isArray(result?.bookings)?result.bookings:[];
+      const services=Array.isArray(result?.services)?result.services:[];
+      els.rootServiceStatus.textContent=note||(bookings.length?'請選擇要修改的預約。':'這天沒有可修改服務項目的單人預約。');
+      if(!bookings.length)return;
+      const label=document.createElement('label'), select=document.createElement('select');
+      label.textContent='要修改的預約';
+      select.append(new Option('選擇一筆預約',''));
+      for(const booking of bookings){
+        const time=[booking.startTime,booking.endTime].filter(Boolean).join('～');
+        select.append(new Option([time,booking.memberDisplayName,STATUS_LABELS[booking.status]].filter(Boolean).join('　'),booking.bookingId));
+      }
+      label.append(select);
+      const editor=document.createElement('div');
+      els.rootServiceRows.append(label,editor);
+      const show=()=>{
+        editor.replaceChildren();
+        const booking=bookings.find(row=>row.bookingId===select.value);
+        if(!booking||!current())return;
+        const initial=new Map(booking.items.map(item=>[item.serviceId,item.quantity]));
+        const form=document.createElement('form'), fieldset=document.createElement('fieldset');
+        form.className='booking-admin-form';
+        const legend=document.createElement('legend');
+        legend.textContent='服務項目與數量';
+        fieldset.append(legend);
+        const choices=[];
+        for(const service of services){
+          if(!service.isActive&&!initial.has(service.serviceId))continue;
+          const row=document.createElement('div'), option=document.createElement('label'), box=document.createElement('input');
+          const meta=document.createElement('small'), quantity=document.createElement('select');
+          row.className='booking-admin-toggle';
+          box.type='checkbox';box.checked=initial.has(service.serviceId);
+          option.append(box,document.createTextNode(service.title+(service.isActive?'':'（已停用）')));
+          meta.textContent=Number(service.durationMinutes)+' 分鐘／份 · '+formatMoney(service.priceAmount);
+          quantity.setAttribute('aria-label',service.title+' 數量');
+          quantity.append(new Option('1 份','1'),new Option('2 份','2'));
+          quantity.value=String(initial.get(service.serviceId)||1);
+          quantity.disabled=!box.checked;
+          box.addEventListener('change',()=>{quantity.disabled=!box.checked;});
+          row.append(option,meta,quantity);
+          fieldset.append(row);
+          choices.push({box,quantity,serviceId:service.serviceId});
+        }
+        if(!choices.length){
+          editor.textContent='目前沒有可選的服務項目。';
+          return;
+        }
+        const save=document.createElement('button');
+        save.type='submit';save.className='button button-outline';save.textContent='儲存服務項目';save.disabled=true;
+        const selectedItems=()=>choices.filter(choice=>choice.box.checked).map(choice=>({
+          serviceId:choice.serviceId,quantity:Number(choice.quantity.value),
+        }));
+        const updateButton=()=>{
+          const items=selectedItems();
+          save.disabled=!items.length||(initial.size===items.length&&items.every(item=>initial.get(item.serviceId)===item.quantity));
+        };
+        form.append(fieldset,save);
+        form.addEventListener('change',updateButton);
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();
+          if(!current()||rootServiceWriting||save.disabled)return;
+          const items=selectedItems();
+          if(!window.confirm('確定修改這筆預約的服務項目？結束時間可能改變。')||!current())return;
+          rootServiceWriting=true;save.disabled=true;fieldset.disabled=true;select.disabled=true;
+          let status='服務項目已更新。';
+          try{
+            await window.NativeAdminWorkbench.request('admin.booking.participants.items.update',{
+              bookingId:booking.bookingId,expectedUpdatedAt:booking.updatedAt,participants:[{position:1,items}],
+            });
+            window.dispatchEvent(new CustomEvent('member-admin:native-booking-day-invalidated'));
+          }catch(error){
+            status=error?.message||'無法確認結果，請重新讀取。';
+          }finally{rootServiceWriting=false;}
+          if(current())void loadRootService(status,booking.bookingId);
+          else if(rootServiceVisible()&&els.rootServiceDate.value)void loadRootService();
+        });
+        editor.append(form);
+      };
+      select.addEventListener('change',show);
+      if(bookings.some(row=>row.bookingId===keepBookingId)){
+        select.value=keepBookingId;
+        show();
+      }
+    }catch(error){
+      if(current())els.rootServiceStatus.textContent=error?.message||'無法讀取這天的預約。';
+    }finally{
+      if(current())els.rootServiceLoad.disabled=false;
+    }
+  }
+
   function deactivateBookingPanel() {
-    if (window.NativeAdminWorkbench) { clearRootBookingQueue(); clearRootCancellation(); clearRootTech(true); }
+    if (window.NativeAdminWorkbench) { clearRootBookingQueue(); clearRootCancellation(); clearRootTech(true); clearRootService(true); }
     els.bookingTab.setAttribute('aria-selected', 'false');
     els.bookingPanel.classList.add('hidden');
     window.dispatchEvent(new CustomEvent('member-admin:booking-calendar-closed'));

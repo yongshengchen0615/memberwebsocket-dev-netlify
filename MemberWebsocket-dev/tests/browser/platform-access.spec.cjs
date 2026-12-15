@@ -2326,7 +2326,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onTechnicians, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onTechnicians, onServiceItems, failRisk = false, rejectTest = false} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2362,6 +2362,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
   if(b.action.startsWith('admin.booking.cancellation.')&&onCancellation)return onCancellation({r,ok,body:b,shop});
   if(b.action.startsWith('admin.booking.participants.technicians.')&&onTechnicians)return onTechnicians({r,ok,body:b,shop});
+  if(b.action.startsWith('admin.booking.participants.items.')&&onServiceItems)return onServiceItems({r,ok,body:b,shop});
   if(b.action==='admin.booking.calendar.day-copy'&&onDayCopy)return onDayCopy({r,ok,body:b,shop});
   if(b.action==='admin.booking.pending-confirmations'){
   const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
@@ -2397,6 +2398,48 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+test('native root edits service items on one booking from a date-scoped mobile form',async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
+ const oldId='70000000-0000-4000-8000-000000000041',newId='70000000-0000-4000-8000-000000000042',date='2099-01-09';
+ let serviceId=oldId;
+ const {calls,queueTab}=await openRootPending(page,{onServiceItems:({ok,body,shop})=>{
+  if(body.action.endsWith('.list')){
+   expect(body.date).toBe(date);
+   return ok({bookings:[{bookingId,updatedAt,status:'confirmed',startTime:'10:00',endTime:serviceId===oldId?'10:30':'10:45',
+     memberDisplayName:'合成服務預約',items:[{serviceId,quantity:1}]}],
+    services:[{serviceId:oldId,title:'合成原項目',isActive:true,durationMinutes:30,priceAmount:200},
+     {serviceId:newId,title:'合成新項目',isActive:true,durationMinutes:45,priceAmount:300}]});
+  }
+  expect(body).toEqual({action:'admin.booking.participants.items.update',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
+   bookingId,expectedUpdatedAt:updatedAt,participants:[{position:1,items:[{serviceId:newId,quantity:1}]}]});
+  serviceId=newId;
+  return ok({bookingId});
+ }});
+ const tab=page.getByRole('tab',{name:'修改服務項目'});
+ await tab.click();
+ expect(calls.filter(c=>c.action.startsWith('admin.booking.participants.items.'))).toHaveLength(0);
+ const panel=page.getByRole('tabpanel',{name:'修改服務項目'});
+ await panel.getByLabel('預約日期').fill(date);
+ await panel.getByRole('button',{name:'查詢預約'}).click();
+ await expect(panel.getByText(/結束時間會依/)).toBeVisible();
+ await panel.getByLabel('要修改的預約').selectOption(bookingId);
+ await panel.getByRole('checkbox',{name:'合成原項目'}).uncheck();
+ await panel.getByRole('checkbox',{name:'合成新項目'}).check();
+ const save=panel.getByRole('button',{name:'儲存服務項目'});
+ page.once('dialog',dialog=>dialog.dismiss());
+ await save.click();
+ expect(serviceId).toBe(oldId);
+ page.once('dialog',dialog=>dialog.accept());
+ await save.click();
+ await expect(panel.getByText('服務項目已更新。')).toBeVisible();
+ await expect(panel.getByLabel('要修改的預約').locator('option:checked')).toContainText('10:45');
+ await expect(panel.getByRole('checkbox',{name:'合成新項目'})).toBeChecked();
+ expect(calls.filter(c=>c.action.endsWith('items.update'))).toHaveLength(1);
+ await queueTab.click();
+ await expect(panel).toBeHidden();
+ await expect(panel.getByText('合成服務預約')).toHaveCount(0);
+});
 
 test('native root reassigns a technician from a date-scoped mobile form',async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
