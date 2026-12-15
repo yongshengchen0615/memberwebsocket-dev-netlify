@@ -3312,6 +3312,16 @@
     return summary;
   }
 
+  function linkedCancellationCopy(booking, query) {
+    if (query.get('bookingId')!==String(booking.bookingId||'')) return false;
+    const action=query.get('bookingAction');
+    if (action==='copy-cancelled') return booking.status==='cancelled'&&
+      booking.cancellationDecision==='approved'&&Boolean(booking.cancelledAt);
+    if (action==='copy-cancel-requested') return (booking.status==='pending'||booking.status==='confirmed')&&
+      Boolean(booking.cancellationRequestedAt)&&!booking.cancellationReviewedAt;
+    return false;
+  }
+
   function renderBookings() {
     const bookings = (state.booking.bookings || [])
       .filter((booking) => state.filter === 'all' || booking.status === state.filter)
@@ -3345,7 +3355,8 @@
       card.dataset.bookingId = bookingId;
       const query = new URLSearchParams(window.location.search);
       const linked = query.get('bookingId') === bookingId;
-      const linkedCopy = linked && query.get('bookingAction') === 'copy';
+      const cancellationCopy = linkedCancellationCopy(booking,query);
+      const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
       card.append(renderBookingQueueSummary(booking));
       if (window.NativeAdminWorkbench) {
@@ -3397,6 +3408,7 @@
       card.dataset.bookingFrontdeskReplacement = String(isFrontdeskReplacement(booking));
       card.dataset.bookingCopyMemberNote = String(booking.memberNote || '');
       card.dataset.bookingCopyAdminNote = String(booking.adminNote || '');
+      if(cancellationCopy)card.dataset.bookingCopyCancellation='true';
 
       card.appendChild(renderBookingSummary(booking, group, hasStoredParticipants));
 

@@ -1,6 +1,6 @@
 import { isMemberBookingEditEvent } from "./shared-frontdesk-notice.mjs";
 import { businessFetch as fetch, memberSystemFooter } from '../_shared/business-scope.ts';
-import { adminBookingCopyUri, isAdminNewBooking } from "./booking-actions.ts";
+import { adminBookingCopyUri, adminMemberCancellationCopyEventMatches, isAdminNewBooking, withCancellationHeader, type MemberCancellationCopyMode } from "./booking-actions.ts";
 import { formatBookingPhone } from '../_shared/booking-contact-phone.ts';
 import { formatBookingLinePhoneFields } from './phone-display.mjs';
 import { groupReminderNoticeFields, reminderNoticeCard } from "./reminder-notice.mjs";
@@ -24,6 +24,7 @@ export type Job = {
   copyText?: string;
   bookingStatus?: string;
   adminCopyAllowed?: boolean;
+  adminMemberCancellationCopy?: MemberCancellationCopyMode | null;
   adminCopyLiffId?: string;
   adminCopyBusiness?: string;
   memberBookingEditComparison?: boolean;
@@ -807,9 +808,14 @@ export function buildBookingFlexMessage(job: Job): LineFlexMessage {
       ? '已收到預約申請，請等待管理員確認。'
       : memberReminder ? '請查看預約詳情。' : '預約已確認。'));
   }
-  if (isAdminNewBooking(job) && parsed.title === '預約') {
-    const uri = adminBookingCopyUri(job.booking_id!, job.adminCopyLiffId || '', job.adminCopyBusiness || '');
-    const copy = job.adminCopyAllowed === true ? String(job.copyText || '') : '';
+  const cancellationCopyMode=job.adminMemberCancellationCopy;
+  const verifiedCancellationCopy=adminMemberCancellationCopyEventMatches(job,cancellationCopyMode ?? undefined)&&
+    (cancellationCopyMode==='cancelled'?['取消預約','預約取消','用戶已取消預約']:['取消預約申請']).includes(parsed.title);
+  if ((isAdminNewBooking(job) && parsed.title === '預約') || verifiedCancellationCopy) {
+    const mode=verifiedCancellationCopy?(cancellationCopyMode==='cancelled'?'copy-cancelled':'copy-cancel-requested'):'copy';
+    const uri = adminBookingCopyUri(job.booking_id!, job.adminCopyLiffId || '', job.adminCopyBusiness || '', mode);
+    const raw = job.adminCopyAllowed === true ? String(job.copyText || '') : '';
+    const copy = verifiedCancellationCopy ? withCancellationHeader(raw) : raw;
     const label = '複製預約資料';
     const action = copy && Array.from(copy).length <= 1000
       ? {type:'clipboard',label,clipboardText:copy}

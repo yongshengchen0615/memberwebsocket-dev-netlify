@@ -57,7 +57,9 @@
         }
       }
       if (!group?.participants?.length) group = groupFromRenderedDetails(card);
-      await copyText(buildCopyText(card, group));
+      const content=buildCopyText(card, group);
+      await copyText(card.dataset.bookingCopyCancellation==='true'
+        ? window.BookingCopyText.withCancellationHeader(content) : content);
       button.textContent = '已複製';
     } catch (error) {
       console.warn('booking copy failed', error?.code || error?.message || 'COPY_FAILED');

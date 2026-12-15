@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('./helpers/edge-test-fs.cjs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 
@@ -146,4 +147,25 @@ test('admin gender fallback uses only the verified booking person, not a delegat
   assert.equal(text.participantGender({position:2},0,'female'),'');
   assert.equal(text.participantGender({position:1},0,'female'),'female');
   assert.equal(text.bookingPersonSalutation({bookingPersonSalutation:'',recordedContactSalutation:'mr'}),'');
+});
+
+test('authenticated cancellation-copy link annotates only the matching current booking state', () => {
+  const core=fs.readFileSync(path.join(__dirname,'../admin/booking-panel-core.js'),'utf8');
+  const start=core.indexOf('  function linkedCancellationCopy(');
+  const end=core.indexOf('\n  }',start);
+  assert.ok(start>=0&&end>start,'cancellation marker must come from the current booking state');
+  const check=vm.runInNewContext(core.slice(start,end+4)+'\nlinkedCancellationCopy');
+  const id='known-booking', pending={bookingId:id,status:'confirmed',cancellationRequestedAt:'2026-12-15T03:00:00Z'};
+  const cancelled={...pending,status:'cancelled',cancelledAt:'2026-12-15T03:10:00Z',cancellationDecision:'approved'};
+  assert.equal(check(pending,new URLSearchParams({bookingId:id,bookingAction:'copy-cancel-requested'})),true);
+  assert.equal(check(cancelled,new URLSearchParams({bookingId:id,bookingAction:'copy-cancelled'})),true);
+  assert.equal(check(pending,new URLSearchParams({bookingId:id,bookingAction:'copy-cancelled'})),false);
+  assert.equal(check(cancelled,new URLSearchParams({bookingId:id,bookingAction:'copy-cancel-requested'})),false);
+  assert.equal(check(cancelled,new URLSearchParams({bookingId:'other',bookingAction:'copy-cancelled'})),false);
+  assert.equal(check(cancelled,new URLSearchParams({bookingId:id,bookingAction:'copy'})),false);
+  const text=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../booking-copy-text.js'),'utf8')+'\nBookingCopyText');
+  const ordinary='日期：2026-12-15\n時間：17:30';
+  assert.equal(text.withCancellationHeader(ordinary),'------取消預約-----\n'+ordinary);
+  const handler=fs.readFileSync(path.join(__dirname,'../booking-copy-format.js'),'utf8');
+  assert.match(handler,/bookingCopyCancellation==='true'[\s\S]+?withCancellationHeader\(content\) : content/);
 });

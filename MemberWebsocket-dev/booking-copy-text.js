@@ -54,5 +54,6 @@
     if (String(b.adminNote || '').trim()) lines.push('', `管理端說明：${field(b.adminNote).trim()}`);
     return lines.join('\n');
   }
-  root.BookingCopyText = Object.freeze({format, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
+  const withCancellationHeader = (text) => text ? '------取消預約-----\n'+text : '';
+  root.BookingCopyText = Object.freeze({format, withCancellationHeader, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
 })(globalThis);
