@@ -1,3 +1,4 @@
+import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { operatorOfferFeature, saveOperatorOfferRules } from '../_shared/operator-offer-rules.mjs';
 import { PlatformError } from '../_shared/platform-policy.mjs';
 import { adminPointSettingsClient, isExpiredCard, mapTicketTemplate } from '../_shared/admin-point-settings.mjs';
@@ -1354,17 +1355,18 @@ async function adminEventTickets(supabase: SupabaseClient, sharedTierSettings?: 
   return (rows || []).map((row:any) => eventTicketClient(row,counts.get(row.id)||0,true,usedCounts.get(row.id)||0,accentTierSettings));
 }
 
-function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>): string {
-  const names = (ids: any[]) => ids.map((id) => serviceTitles.get(String(id)) || "已停用項目");
+function ticketRequiredServiceLabel(row: any, serviceTitles: Map<string,string>, completeTypes = new Map()): string {
   const groups = Array.isArray(row.required_service_groups)
     ? row.required_service_groups.filter((group: any) => Array.isArray(group) && group.length) : [];
   if (groups.length) {
-    return `需預約${groups.map((group: any[]) => `「${names(group).join("＋")}」`).join("或")}其中一組的所有項目`;
+    return `需預約${groups.map((group: any[]) => `「${compactBookingConditionNames(group,serviceTitles,completeTypes,"all").labels.join("＋")}」`).join("或")}其中一組的所有項目`;
   }
   const ids = Array.isArray(row.required_service_ids) ? [...new Set(row.required_service_ids.map(String).filter(Boolean))] : [];
   if (!ids.length) return "";
-  const titles = names(ids);
-  if (row.required_service_match_mode === "all") return `需預約所有指定項目：「${titles.join("、")}」`;
+  const mode = row.required_service_match_mode === "all" ? "all" : "any";
+  const { labels:titles,fullType } = compactBookingConditionNames(ids,serviceTitles,completeTypes,mode);
+  if (fullType) return mode === "all" ? `需預約「${fullType}」類型的所有項目` : `需預約「${fullType}」類型中的任一項目`;
+  if (mode === "all") return `需預約所有指定項目：「${titles.join("、")}」`;
   return titles.length === 1 ? `需預約「${titles[0]}」項目` : `需預約「${titles.join("、")}」其中一個項目`;
 }
 
@@ -1493,7 +1495,18 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
       : []),
     ...(Array.isArray(row.min_booking_service_ids) ? row.min_booking_service_ids : []),
   ]).map((id: any) => String(id || "")).filter(Boolean))];
-  const serviceRows = requiredServiceIds.length
+  const hasServiceCondition = (eventRows || []).some((row: any) =>
+    (Array.isArray(row.required_service_ids) && row.required_service_ids.length > 0) ||
+    (Array.isArray(row.required_service_groups) && row.required_service_groups.some((group: unknown) => Array.isArray(group) && group.length > 0)));
+  const catalogue = hasServiceCondition
+    ? await supabase.from("booking_services").select("id,title,service_type,deleted_at",{ count:"exact" })
+    : null;
+  const hasCompleteCatalogue = catalogue && !catalogue.error
+    && Number.isInteger(catalogue.count) && catalogue.data?.length === catalogue.count;
+  const completeTypes = hasCompleteCatalogue ? completeBookingServiceTypes(catalogue.data,catalogue.count) : new Map();
+  // If the catalogue hit the row limit, keep the existing exact-name lookup.
+  // No category abbreviation is allowed from a partial or failed result.
+  const serviceRows = hasCompleteCatalogue ? catalogue : requiredServiceIds.length
     ? await supabase.from("booking_services").select("id,title").in("id",requiredServiceIds)
     : { data: [], error: null };
   if (serviceRows.error) throw mapDatabaseError(serviceRows.error);
@@ -1516,7 +1529,7 @@ async function eventBootstrap(supabase: SupabaseClient, member: any): Promise<Js
     if (claimRow && String(claimRow.status || "") === "used") return [];
     const ticket = {
       ...eventTicketClient(row,counts.get(row.id)||0,false,usedCounts.get(row.id)||0,accentTierSettings),
-      requiredServiceRequirementLabel: ticketRequiredServiceLabel(row,serviceTitles),
+      requiredServiceRequirementLabel: ticketRequiredServiceLabel(row,serviceTitles,completeTypes),
       minBookingAmountLabel: ticketBookingAmountLabel(row,serviceTitles),
       minBookingPartySizeLabel: bookingPartySizeLabel(row),
     } as any;

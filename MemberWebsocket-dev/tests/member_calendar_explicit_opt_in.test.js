@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {completeBookingServiceTypes}=require('../supabase/functions/_shared/booking-condition-category-labels.mjs');
 const { AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../supabase/functions/_shared/offer-accent.mjs'), 'utf8').replace(/^export /gm, '') + '\n({ AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey })');
 
 const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/member-calendar-api/index.ts'), 'utf8');
@@ -20,7 +21,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
     .replace(/new Map<string,string>\(/g, 'new Map(');
   const run = new Function(
     'result', 'eventTicketsResult', 'bookingServicesResult', 'tierSettingsResult', 'profile', 'birthdayMonth', 'asText',
-    'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL',
+    'calendarClient', 'decorateTierEligibility', 'activityUsageLabels', 'parseIsoDate', 'URL', 'completeBookingServiceTypes',
     'AUTO_ACCENT', 'resolveOfferAccent', 'offerAccentMode', 'offerTierStyleKey',
     projection + '\nreturn { items, ongoingTickets };'
   );
@@ -43,7 +44,7 @@ function projectCalendarRows(calendarRows = [], tickets = [], profile = { tierKe
   const parseIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value))
     ? new Date(String(value) + 'T00:00:00Z') : null;
   return run({ data: calendarRows }, { data: tickets }, { data: [] }, tierSettingsResult, profile,
-    () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL,
+    () => 0, asText, calendarClient, decorateTierEligibility, () => [], parseIsoDate, URL, completeBookingServiceTypes,
     AUTO_ACCENT, resolveOfferAccent, offerAccentMode, offerTierStyleKey);
 }
 

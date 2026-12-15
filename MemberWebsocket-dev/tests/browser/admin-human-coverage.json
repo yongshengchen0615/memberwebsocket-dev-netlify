@@ -1,4 +1,5 @@
 {
+  "bookingConditionCategoryLabelsReview": "2026-12-15：活動票券與會員日曆用戶端條件只縮短完整類型；部分勾選、每個替代組合、金額和人數仍依原設定。沿用原管理設定與已有旅程，不改收券、核銷或活動資格。另以 event_ticket_service_requirement_display 及 calendar_core_connection 實際條件投影回歸。",
   "rootBookingServiceItemsReview": "2026-12-15：總管理員依日期修改同商家的單人預約服務，重算結束時間。以 platform-access.spec.cjs 的 native root edits service items 隔離窄版旅程驗證選單、取消確認、儲存與轉頁清除。仍保留一般管理員、技師改派及取消申請旅程。",
   "operatorDetailsGuidanceReview": "2026-12-15：兩種管理員共用操作細項導覽，區分功能授權、已選細項、未授權及商家未開通；加入短步驟與發點範例。未更動授權、儲存、撤權或隔離。merchant-workspace-v2 驗證原旅程、焦點與窄版，既有人工旅程不變。",
   "bookingSettingsActionVisibilityReview": "2026-12-14：把一般管理員的共用設定、訊息及爽約設定頁籤依既有獨立權限顯示，撤權丟棄草稿、保留預約清單及總管理預存。既有寫入授權不變，新增授權刷新與頁籤導航回歸。",
@@ -196,11 +197,11 @@
     "admin/calendar-scope-rules.js": "ccc0f6ae94860582563fe1e053a3a6e93856cd822cc7fe7c394b76d73f0d9513",
     "calendar/index.html": "e157543df3b36b182b8ac28d0cde94a5973917b737d25296a1e7fab8a70856de",
     "calendar/app.js": "98711f640fb90e62d2c30af9189d4071af1c7efd5180e3e8c4c7fc5771d2877e",
-    "supabase/functions/member-calendar-api/index.ts": "51d0ce8d102042b4d1f495020574a1382d4be2d58ae42fd79219322088bf6b96",
+    "supabase/functions/member-calendar-api/index.ts": "262af8a1907976f06f755bf194a4faa7358d6797c7cb207a7eba39d6dce8e873",
     "admin/calendar-navigation.js": "1eb98e8f3d0bc1e8414a193e4d084ff1bdfbd47a7026d2286467f5ccabe8899a",
     "admin/calendar-navigation.css": "59e3ec124ff3cd337dec365bf766b3d807bc38617c1bc5e6bbdefb5d32581b39",
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
-    "supabase/functions/api/index.ts": "a1855358d3c945c1bbb28ec1bec21b2fb70e25ef51e5820aecbeb6e531bd101b",
+    "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
     "admin/booking-panel.css": "0b23cc236b453e0dcf7cf2c229c37d4edfe59720165f54e81b554bd916542461"
   },

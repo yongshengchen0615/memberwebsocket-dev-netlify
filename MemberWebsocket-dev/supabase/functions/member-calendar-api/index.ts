@@ -1,3 +1,4 @@
+import { completeBookingServiceTypes, compactBookingConditionNames } from "../_shared/booking-condition-category-labels.mjs";
 import { businessEnv, businessContext, businessFetch as fetch, serveBusiness } from '../_shared/business-runtime.ts';
 import { tierVisibility, loadVisibilityPolicy } from "../_shared/tier-visibility.ts";
 
@@ -88,15 +89,19 @@ function calendarClient(row: any, accentTierSettings: any[] = []): CalendarItem 
   };
 }
 
-function activityUsageLabels(item: CalendarItem, titles: Map<string,string>): string[] {
+function activityUsageLabels(item: CalendarItem, titles: Map<string,string>, completeTypes = new Map()): string[] {
   const ids = Array.isArray(item.requiredServiceIds)?item.requiredServiceIds:[];
   const groups = Array.isArray(item.requiredServiceGroups)?item.requiredServiceGroups:[];
   const title = (id: unknown) => titles.get(String(id)) || '已停用項目';
   const result: string[] = [];
-  if (groups.length) result.push('需預約以下任一組合：'+groups.map((group:any)=>Array.isArray(group)?group.map(title).join('＋'):'資料異常').join(' 或 '));
-  else if (ids.length) result.push(item.requiredServiceMatchMode==='all'
-    ? '需預約所有指定項目：'+ids.map(title).join('、')
-    : '需預約任一指定項目：'+ids.map(title).join('、'));
+  if (groups.length) result.push('需預約以下任一組合：'+groups.map((group:any)=>Array.isArray(group)?compactBookingConditionNames(group,titles,completeTypes,'all').labels.join('＋'):'資料異常').join(' 或 '));
+  else if (ids.length) {
+    const mode = item.requiredServiceMatchMode === 'all' ? 'all' : 'any';
+    const {labels,fullType}=compactBookingConditionNames(ids,titles,completeTypes,mode);
+    if (fullType) result.push(mode === 'all'
+      ? `需預約「${fullType}」類型的所有項目` : `需預約「${fullType}」類型中的任一項目`);
+    else result.push((mode === 'all' ? '需預約所有指定項目：' : '需預約任一指定項目：')+labels.join('、'));
+  }
   const mode=String(item.minBookingAmountMode||'none');
   const amount=Number(item.minBookingAmount||0);
   if (mode!=='none') {
@@ -337,7 +342,7 @@ serveBusiness('member-calendar-api',async (request: Request) => {
         .is("deleted_at", null)
         .is("referral_source_event_ticket_id", null)
         .is("fixed_ticket_template_id", null),
-      db.from("booking_services").select("id,title"),
+      db.from("booking_services").select("id,title,service_type,deleted_at",{ count:"exact" }),
       db.from("membership_tier_settings").select("tier_key,style_key"),
       loadVisibilityPolicy(db),
     ]);
@@ -358,12 +363,13 @@ serveBusiness('member-calendar-api',async (request: Request) => {
     // Explicit calendar_items are the only source of member-facing calendar entries.
     // An active event ticket alone must never publish an activity to the calendar.
     const serviceTitles = new Map<string,string>((bookingServicesResult.data||[]).map((row:any)=>[String(row.id),String(row.title||'已停用項目')]));
+    const completeTypes = completeBookingServiceTypes(bookingServicesResult.data,bookingServicesResult.count);
     const eventByUuid = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.id), ticket]));
     const eventByCode = new Map((eventTicketsResult.data || []).map((ticket: any) => [String(ticket.event_ticket_id), ticket]));
     const calendarEntries = rows.map((row: any) => {
       const item = calendarClient(row, tierSettingsResult.data || []);
       if (item.itemType !== 'event') return item;
-      item.usageConditionLabels=activityUsageLabels(item,serviceTitles);
+      item.usageConditionLabels=activityUsageLabels(item,serviceTitles,completeTypes);
       let linkedTicket = eventByUuid.get(String(row.source_event_ticket_id || ''));
       if (!linkedTicket) {
         try {

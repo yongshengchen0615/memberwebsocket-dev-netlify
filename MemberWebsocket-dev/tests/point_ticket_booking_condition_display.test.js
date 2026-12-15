@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {compactBookingConditionNames}=require('../supabase/functions/_shared/booking-condition-category-labels.mjs');
 const { stripTypeScriptTypes } = require('node:module');
 
 const root = path.resolve(__dirname, '..');
@@ -24,7 +25,7 @@ test('AC-001: point-card bootstrap resolves reward-specific service restrictions
   assert.match(api, /reward\.requiredServiceRequirementLabel = ticketRequiredServiceLabel\(/);
   assert.match(api, /required_service_groups: reward\.requiredServiceGroups/);
   assert.match(api, /required_service_match_mode: reward\.requiredServiceMatchMode/);
-  const label = fromSource(api, 'function ticketRequiredServiceLabel(', '\nfunction ticketBookingAmountLabel(', { Map, Set });
+  const label = fromSource(api, 'function ticketRequiredServiceLabel(', '\nfunction ticketBookingAmountLabel(', { Map, Set, compactBookingConditionNames });
   const names = new Map([['massage', '身體按摩 60 分鐘'], ['foot', '足部保養 30 分鐘']]);
   assert.equal(label({required_service_ids: []}, names), '');
   assert.equal(label({required_service_ids: ['massage']}, names), '需預約「身體按摩 60 分鐘」項目');

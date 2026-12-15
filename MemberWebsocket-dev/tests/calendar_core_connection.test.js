@@ -18,17 +18,18 @@ function coreSlice({denied=false}={}){
  });
  return {calls,run:(action,body)=>implementation({},profile,action,body)};
 }
-async function edge({deny=false,holdCalendar=false}={}){
+async function edge({deny=false,holdCalendar=false,calRows=[row],services=[],catalogCount=services.length}={}){
  let run,release;const dbCalls=[],upstream=[],cols=new Map();
  const pending=new Promise(r=>{release=r;});
  const db={from(table){
   dbCalls.push(table);
   const api={select(x){cols.set(table,x);return api;},in(){return api;},eq(){return api;},order(){return api;},is(){return api;},
-   then(resolve,reject){return (async()=>{if(holdCalendar&&table==='calendar_items')await pending;return {data:table==='calendar_items'?[row]:[],error:null};})().then(resolve,reject);}};
+   then(resolve,reject){return (async()=>{if(holdCalendar&&table==='calendar_items')await pending;return {data:table==='calendar_items'?calRows:table==='booking_services'?services:[],count:table==='booking_services'?catalogCount:null,error:null};})().then(resolve,reject);}};
   return api;
  }};
  const {AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent}=await import('../supabase/functions/_shared/offer-accent.mjs');
- const ctx={URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
+ const {completeBookingServiceTypes,compactBookingConditionNames}=await import('../supabase/functions/_shared/booking-condition-category-labels.mjs');
+ const ctx={completeBookingServiceTypes,compactBookingConditionNames,URL,Date,Response,TextEncoder,console,AUTO_ACCENT,offerAccentMode,offerTierStyleKey,resolveOfferAccent,
   tierVisibility:()=>({visible:true,tierEligible:true}),businessContext:()=>null,
   businessEnv:key=>({SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-server-only'})[key]||'',
   serveBusiness(_name,fn){run=fn;},createClient(){return db;},
@@ -80,4 +81,15 @@ test('calendar Edge never opens its catalogue queries when the core member gate 
  assert.equal(r.status,403);
  assert.equal((await r.json()).error.code,'TERMS_RECONSENT_REQUIRED');
  assert.deepEqual(e.dbCalls,[]);
+});
+
+test('calendar Edge abbreviates complete types but retains individual titles if the catalogue was limited',async()=>{
+ const calRows=[{...row,item_type:'event',title:'合成會員活動',required_service_ids:['s1','s2'],required_service_match_mode:'all'}];
+ const services=[{id:'s1',title:'指壓60分',service_type:'身體指壓'},{id:'s2',title:'指壓90分',service_type:'身體指壓'}];
+ const complete=await (await edge({calRows,services})).call();
+ assert.equal(complete.status,200);
+ assert.deepEqual((await complete.json()).data.items[0].usageConditionLabels,['需預約「身體指壓」類型的所有項目']);
+ const incomplete=await (await edge({calRows,services,catalogCount:3})).call();
+ assert.equal(incomplete.status,200);
+ assert.deepEqual((await incomplete.json()).data.items[0].usageConditionLabels,['需預約所有指定項目：指壓60分、指壓90分']);
 });
