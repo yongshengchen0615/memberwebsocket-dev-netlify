@@ -6,10 +6,11 @@ const channel = '2010999999';
 const tenant = '10000000-0000-4000-8000-000000000001';
 const booking = '10000000-0000-4000-8000-000000000004';
 const topic = 'frontdesk-alert:' + 'b'.repeat(64);
+const accessTopic='frontdesk-access:'+'b'.repeat(64);
 const allowedOrigins = new Set(['https://desk.test']);
 const idle = { key: 'e'.repeat(64), operation: 'touch' };
 
-async function fixture(shared, denied = false, listenAlert, expired = false) {
+async function fixture(shared, denied = false, listenAlert, expired = false, onAccessRead = ()=>{}) {
  const { createFrontdeskHandler } = await import('../supabase/functions/_shared/frontdesk-handler.mjs');
  const { createSharedFrontdeskHandler } = await import('../supabase/functions/_shared/shared-frontdesk-handler.mjs');
  const calls = [];
@@ -18,6 +19,12 @@ async function fixture(shared, denied = false, listenAlert, expired = false) {
   if (name === 'consume_api_rate_limit' || name === 'platform_frontdesk_browser_idle_session') return { data: true };
   if (name === 'platform_frontdesk_context') return { data: { id: tenant, frontdesk: { loginChannelId: channel } } };
   if (name === 'platform_shared_frontdesk_public') return { data: { enabled: true, loginChannelId: channel } };
+  if (name === 'platform_frontdesk_access_snapshot'){
+   const wasDenied=typeof denied==='function'?denied():denied;
+   onAccessRead();
+   return wasDenied?{error:{message:'FRONTDESK_REVIEW_REQUIRED'}}:
+    {data:{complete:true,rows:[{key:'c'.repeat(64),kind:'new'}],topic:accessTopic}};
+  }
   if (name === 'platform_frontdesk_alert_snapshot') return denied
    ? { error: { message: 'SHARED_FRONTDESK_STORE_FORBIDDEN' } }
    : { data: { complete: true, rows: [{ key: 'a'.repeat(64), kind: 'modification' }], topic } };
@@ -109,5 +116,33 @@ test('AC-FD-ALERT-SNAPSHOT-003: stream opens only after authorization and repeat
   assert.ok(checks.every(c => c.args.p_operation === 'check'));
   await watch.cancel();
   assert.deepEqual(closed, [topic]);
+ }
+});
+
+test('AC-FD-ALERT-SNAPSHOT-004: notification-only identity can watch revocation without any booking frames',async()=>{
+ for(const shared of [false,true]){
+  let revoked=false,upstream,reads=0;
+  const caughtUp=Promise.withResolvers();
+  const live=await fixture(shared,()=>revoked,(key,callbacks)=>{
+   assert.equal(key,accessTopic);upstream=callbacks;return ()=>{};
+  },false,()=>{if(++reads===2)caughtUp.resolve();});
+  const alertSnapshot={listen:true,accessOnly:true};
+  const input={frontdeskIdle:idle,alertSnapshot};
+  assert.equal((await live.post({...input,alertSnapshot:{...alertSnapshot,bookingId:booking}})).status,400);
+  if(!shared)assert.equal((await live.post({...input,targetBusiness:'shop-b'})).status,400);
+  const response=await live.post(input);
+  assert.equal(response.status,200);
+  const reader=response.body.getReader();
+  const decode=async()=>JSON.parse(Buffer.from((await reader.read()).value).toString('utf8'));
+  assert.deepEqual(await decode(),{type:'snapshot',alertSnapshot:{complete:true,rows:[]}});
+  const access=live.calls.find(x=>x.name==='platform_frontdesk_access_snapshot');
+  assert.equal(access.args.p_surface,shared?'shared':'local');
+  assert.ok(!live.calls.some(x=>x.name==='platform_frontdesk_alert_snapshot'));
+  upstream.ready();
+  await caughtUp.promise;
+  assert.equal(live.calls.filter(x=>x.name==='platform_frontdesk_access_snapshot').length,2);
+  revoked=true;upstream.change();
+  assert.deepEqual(await decode(),{type:'revoked',status:403});
+  assert.equal((await reader.read()).done,true);
  }
 });

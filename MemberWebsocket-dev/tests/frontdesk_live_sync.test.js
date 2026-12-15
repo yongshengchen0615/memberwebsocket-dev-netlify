@@ -51,7 +51,9 @@ test('AC-FD-RT-003: visibility lifecycle, revocation, and concurrency are handle
  assert.match(app,/await load\(\)/);
  assert.match(app,/document\.addEventListener\('visibilitychange'/);
  assert.match(app,/window\.addEventListener\('online'/);
- assert.match(app,/stopSync\(\);failure\(error\)/);
+ assert.match(app,/void reconcileReviewDenial\(error\)/);
+ assert.match(app,/if\(error\.denied\|\|invalidIdentity\)\{\s*epoch\+\+;stopSync\(\);closeBookingEditor\(true\)/);
+ assert.match(app,/async function reconcileReviewDenial[\s\S]*?failure\(authInvalid\?[\s\S]*?await request\('frontdesk\.bootstrap',\{syncLineName:false\}\)[\s\S]*?if\(!current\(\)\)return/);
  assert.doesNotMatch(app,/\.from\('bookings'\)/);
 });
 

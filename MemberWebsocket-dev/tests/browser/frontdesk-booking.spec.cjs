@@ -88,7 +88,11 @@ test('FRONTDESK_SETTINGS_RETRY — lost first settings response replays the froz
  const calls=await page.evaluate(()=>window.savedSettings);expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
 });
 
-test('AC-FRONTDESK-AUTO-001 — verified first open applies before a saved pending redirect without sending LINE chat',async({page})=>{
+for(const entry of [
+ {name:'ordinary',query:''},
+ {name:'LINE booking link',query:'&bookingId=10000000-0000-4000-8000-000000000006'},
+ {name:'LINE view-all link',query:'&targetBusiness=shop-b'},
+])test('AC-FRONTDESK-AUTO-001 — '+entry.name+' applies once before redirect without sending LINE chat',async({page})=>{
  const actions=[];let applications=0,chatAttempts=0,redirectReferer,approved=false;
  const target='https://frontdesk-wait.example.test/pending';
  await page.exposeFunction('recordFrontdeskPersonalChat',()=>{chatAttempts++});
@@ -115,7 +119,7 @@ test('AC-FRONTDESK-AUTO-001 — verified first open applies before a saved pendi
   }else throw Error('Unexpected action '+body.action);
   await route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,data})});
  });
- await page.goto(base+'/frontdesk/?business=shop-a&next=https%3A%2F%2Fignored.test');
+ await page.goto(base+'/frontdesk/?business=shop-a&next=https%3A%2F%2Fignored.test'+entry.query);
  await expect.poll(()=>applications).toBe(1);
  await expect(page).toHaveURL(target);
  expect(actions).toEqual(['frontdesk.public','frontdesk.bootstrap','frontdesk.apply','frontdesk.bootstrap']);
@@ -203,7 +207,7 @@ for(const scenario of ['group','missing-scope','permission-denied','send-failed'
  });
 }
 
-test('AC-FRONTDESK-AUTO-003 — OA verification failure never redirects and a refresh retries once',async({page})=>{
+test('AC-FRONTDESK-AUTO-003 — OA verification failure without a waiting URL stays in-app and refresh retries once',async({page})=>{
  const actions=[];let hasProof=false,pending=false;
  const target='https://help.example.test/wait';
  await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:`
@@ -1946,4 +1950,71 @@ test('FRONTDESK_ACCOUNT_COLLAPSE — keep the signed-in summary and notification
  await expect(toggle).toBeVisible();
  expect(writes).toEqual([false]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+for(const {denialStatus,notifyOnly} of [{denialStatus:401},{denialStatus:403},{denialStatus:403,notifyOnly:true}])test('AC-FD-RT-002 — permission denial '+denialStatus+(notifyOnly?' switches to the still-authorized notification view':' clears protected content before a verified merchant redirect'),async({page})=>{
+ let denied=false,readBack=0,release;
+ const pendingRead=new Promise(resolve=>{release=resolve;});
+ const target='https://desk-review.example.test/wait';
+ await page.route('**/frontdesk/tab-alert-connection.js?*',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(){window.denyDesk=()=>options.onDenied(null,'+denialStatus+');},clear(){}};}};'}));
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff"};'}));
+ await page.route(target,route=>route.fulfill({contentType:'text/html',body:'<h1>等待審核</h1>'}));
+ await page.route('https://fixture.supabase.co/**',async route=>{
+  const input=route.request().postDataJSON();
+  let data;
+  if(input.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  else if(input.action==='frontdesk.bootstrap'){
+   if(denied){
+    readBack++;
+    expect(input.business).toBe('shop-a');expect(input.idToken).toBe('verified-staff');
+    await pendingRead;
+    data={staff:notifyOnly?{id:'10000000-0000-4000-8000-000000000002',status:'approved',permissionMode:'notify_only'}:{status:'suspended'},pendingRedirectUrl:target};
+   }else data={staff:{id:'10000000-0000-4000-8000-000000000002',displayName:'測試櫃檯',status:'approved',permissionMode:'review'}};
+  }else if(input.action==='frontdesk.sync.status')data={revision:'1'};
+  else if(input.action==='frontdesk.bookings')data={bookings:[{id:'10000000-0000-4000-8000-000000000001',status:'pending',bookingDate:'2026-11-21',startTime:'09:30',name:'測試預約人',partySize:1}]};
+  else throw Error('Unexpected action '+input.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#bookings')).toContainText('測試預約人');
+ await page.waitForFunction(()=>typeof window.denyDesk==='function');
+ denied=true;
+ await page.evaluate(()=>window.denyDesk());
+ try{
+  await expect(page.locator('#bookings')).not.toContainText('測試預約人');
+  await expect.poll(()=>readBack,{timeout:1500}).toBe(1);
+ }finally{release();}
+ if(notifyOnly){
+  await expect(page.locator('#account')).toContainText('僅接收預約訊息');
+  await expect(page).toHaveURL(/\/frontdesk\/\?business=shop-a$/);
+ }else await expect(page).toHaveURL(target);
+});
+
+test('AC-FD-RT-003 — notification-only desk has an access watch without fetching bookings',async({page})=>{
+ let suspended=false,watchInput;
+ const target='https://desk-review.example.test/wait';
+ await page.route('**/frontdesk/tab-alert-connection.js?*',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.denyNotify=async()=>{await options.open(key,new AbortController().signal);options.onDenied(key,403);};},clear(){}};}};'}));
+ await page.route('https://static.line-scdn.net/**',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff"};'}));
+ await page.route(target,route=>route.fulfill({contentType:'text/html',body:'<h1>等待審核</h1>'}));
+ await page.route('https://fixture.supabase.co/**',route=>{
+  const input=route.request().postDataJSON();
+  let data;
+  if(input.action==='frontdesk.public')data={name:'測試商家',frontdesk:{enabled:true,liffId:'2010999999-desk',idlePolicyVersion:1}};
+  else if(input.action==='frontdesk.bootstrap')data=suspended?{staff:{status:'suspended'},pendingRedirectUrl:target}:
+   {staff:{id:'10000000-0000-4000-8000-000000000002',status:'approved',permissionMode:'notify_only'}};
+  else if(input.action==='frontdesk.sync.status'&&input.alertSnapshot?.accessOnly===true){watchInput=input;data={};}
+  else throw Error('Notification-only mode requested '+input.action);
+  return route.fulfill({json:{ok:true,data}});
+ });
+ await page.goto(base+'/frontdesk/?business=shop-a');
+ await expect(page.locator('#account')).toContainText('僅接收預約訊息');
+ await expect.poll(()=>page.evaluate(()=>typeof window.denyNotify),{timeout:1800}).toBe('function');
+ suspended=true;
+ await page.evaluate(()=>window.denyNotify());
+ await expect(page).toHaveURL(target);
+ expect(watchInput.alertSnapshot).toEqual({listen:true,accessOnly:true});
 });

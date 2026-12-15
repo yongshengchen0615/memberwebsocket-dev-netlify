@@ -9,6 +9,8 @@ for (const suspended of ['hidden', 'offline']) {
     h.probes[0].reject({ code: 'FRONTDESK_AUTH_INVALID', denied: true }); await h.tick();
     assert.equal(h.failures.length, 1);
     assert.equal(h.alertClears.length, 1, 'background denial must also clear alerts');
+    assert.equal(h.stateReads.length, 1);
+    assert.equal(h.stateReads[0].options.syncLineName, false);
     h.document.visibilityState = 'visible'; h.navigator.onLine = true;
     h.emit('visibilitychange', true); h.emit('online'); await h.tick(60000);
     assert.equal(h.probes.length, 1); assert.equal(h.timers.size, 0);
@@ -63,6 +65,7 @@ test('AC-004 frontdesk: denied access stops recovery and a service failure retai
   const denied = harness(); denied.start(); await denied.tick();
   denied.probes[0].reject({ code: 'FRONTDESK_REVIEW_REQUIRED', denied: true }); await denied.tick(60000);
   assert.equal(denied.probes.length, 1); assert.equal(denied.failures.length, 1);
+  assert.equal(denied.stateReads.length, 1); assert.equal(denied.loads.length, 0);
   const unavailable = harness(); unavailable.start(); await unavailable.tick();
   unavailable.probes[0].reject({ code: 'SERVICE_UNAVAILABLE' }); await unavailable.tick(5999);
   assert.equal(unavailable.probes.length, 1); await unavailable.tick(1); assert.equal(unavailable.probes.length, 2); unavailable.stop();

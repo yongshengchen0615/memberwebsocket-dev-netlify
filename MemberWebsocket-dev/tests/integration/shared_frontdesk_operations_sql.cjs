@@ -137,12 +137,25 @@ test('shared frontdesk foundation: root-only explicit grants, current Login iden
 
   // Re-enabling an entitlement must not revive old LINE sessions, including
   // merchants that only have a shared portal (no local frontdesk config).
+  const bookingOps=sql('20261204191000_shared_frontdesk_booking_operations.sql');
+  await h.db.exec(bookingOps.slice(0,bookingOps.indexOf('-- Resolve the actual reason')));
+  const entryDDL=sql('20261215104500_frontdesk_access_invalidation.sql');
+  await h.db.exec(entryDDL.slice(entryDDL.indexOf('create function public.platform_shared_frontdesk_review_entry'),
+   entryDDL.indexOf('-- Dedicated private access topic')));
+  const waitingURL='https://waiting.example.test/review';
+  const reviewEntry=(slug=a.slug,override={})=>call('platform_shared_frontdesk_review_entry',{...idArgs(override),p_slug:slug});
+  await h.db.query("update platform_private.tenants set module_line=jsonb_set(module_line,'{booking,frontdesk,pendingRedirectUrl}',to_jsonb($2::text),true) where id=$1",[a.id,waitingURL]);
+  assert.equal((await reviewEntry()).pendingRedirectUrl,undefined);
+  assert.equal((await reviewEntry(b.slug)).pendingRedirectUrl,undefined);
   for (const feature of ['booking','frontdesk']) {
    const beforeDisable=new Date().toISOString();
-   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'false'),module_line='{}' where id=$1",[a.id,feature]);
+   await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'false') where id=$1",[a.id,feature]);
    assert.deepEqual(await stores(),{stores:[]});
+   assert.equal((await reviewEntry()).pendingRedirectUrl,waitingURL,feature+' disabled');
    await h.db.query("update platform_private.tenants set features=jsonb_set(features,array[$2::text],'true') where id=$1",[a.id,feature]);
    assert.deepEqual(await stores({p_issued_at:beforeDisable}),{stores:[]});
+   assert.equal((await reviewEntry(a.slug,{p_issued_at:beforeDisable})).pendingRedirectUrl,waitingURL);
+   assert.equal((await reviewEntry()).pendingRedirectUrl,undefined);
    await resolve(a,'confirm',{p_issued_at:beforeDisable},'SHARED_FRONTDESK_AUTH_INVALID');
    assert.equal((await resolve(a,'confirm')).business,a.slug);
   }

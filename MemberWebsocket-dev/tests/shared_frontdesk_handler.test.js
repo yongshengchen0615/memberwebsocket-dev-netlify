@@ -217,3 +217,23 @@ test('AC-FD-IDLE-SHARED: background requests cannot extend the server idle deadl
  assert.equal(gate.args.p_channel,channel);
  assert.equal(gate.args.p_actor,user);
 });
+
+test('shared review entries use a verified association and sanitize the destination',async()=>{
+ let candidate='https://waiting.example.test/review', selected;
+ const {handler,calls}=setup(async(name,args)=>{
+  assert.equal(name,'platform_shared_frontdesk_review_entry');
+  assert.equal(args.p_actor,user);
+  assert.equal(args.p_slug,selected);
+  assert.equal(args.p_channel_id,channel);
+  return {data:{staff:{status:'suspended'},stores:[],pendingRedirectUrl:candidate}};
+ });
+ selected='shop-a';
+ const body={idToken:'verified-fixture',reviewBusiness:selected};
+ const read=async()=> (await (await handler(request('shared-frontdesk.bootstrap',body))).json()).data;
+ assert.equal((await read()).pendingRedirectUrl,'https://waiting.example.test/review');
+ candidate='https://waiting.example.test/frontdesk-shared/';
+ assert.equal(Object.hasOwn(await read(),'pendingRedirectUrl'),false);
+ const before=calls.length;
+ assert.equal((await handler(request('shared-frontdesk.apply',body))).status,400);
+ assert.equal(calls.length,before);
+});
