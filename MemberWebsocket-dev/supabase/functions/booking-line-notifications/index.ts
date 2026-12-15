@@ -1,6 +1,6 @@
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
-import { isAdminNewBooking, loadAdminCopyText } from "./booking-actions.ts";
+import { isAdminNewBooking, loadAdminCopyText, loadAdminMemberCancellationCopyMode } from "./booking-actions.ts";
 import { loadMemberPendingBookingDetails } from './pending-details.mjs';
 import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
@@ -386,8 +386,11 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
             deliveryJob = { ...job, message_text: `${base.slice(0, maxBaseLength)}\n${suffix}` };
           }
         }
-        if (isAdminNewBooking(job)) {
+        const adminCancellationCopy=verifiedAdminRecipient
+          ? await loadAdminMemberCancellationCopyMode(db,job).catch(()=>null) : null;
+        if (isAdminNewBooking(job)||adminCancellationCopy) {
           deliveryJob = { ...deliveryJob, adminCopyLiffId, adminCopyAllowed,
+            ...(adminCancellationCopy ? {adminMemberCancellationCopy:adminCancellationCopy} : {}),
             adminCopyBusiness: businessContext()?.slug || '', copyText: '' };
           if (adminCopyAllowed) {
             try {

@@ -995,6 +995,34 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await card.locator('.booking-copy-button').click();
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
+
+  // A cancellation notice never copies automatically, and its exact header
+  // is bound to the live state of the booking reached via the authenticated link.
+  for(const mode of ['copy-cancelled','copy-cancel-requested']){
+    const cancelled=mode==='copy-cancelled';
+    Object.assign(b,{
+      status:cancelled?'cancelled':'confirmed',
+      cancellationRequestedAt:version,
+      cancellationReviewedAt:cancelled?version:null,
+      cancellationDecision:cancelled?'approved':null,
+      cancelledAt:cancelled?version:null,
+    });
+    target.searchParams.set('bookingAction',mode);
+    await p.goto(target.href);
+    await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
+    expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+    await card.locator('.booking-copy-button').click();
+    await expect.poll(()=>p.evaluate(()=>window.lastCopied))
+      .toMatch(/^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
+  }
+
+  // A stale completed-cancellation link cannot label a pending booking as cancelled.
+  target.searchParams.set('bookingAction','copy-cancelled');
+  await p.goto(target.href);
+  await expect(card).toHaveAttribute('data-booking-id',id);
+  expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
+  await card.locator('.booking-copy-button').click();
+  await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/^日期：[0-9-]+\n時間：10:00/);
 });
 test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
   seedBooking(info.fixture);

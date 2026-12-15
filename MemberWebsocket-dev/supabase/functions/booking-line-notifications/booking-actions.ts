@@ -1,5 +1,7 @@
 import "../../../booking-copy-text.js";
 import { adminBookingPersonGender } from "../_shared/booking-person-gender.mjs";
+export const withCancellationHeader = (text:string):string =>
+  (globalThis as any).BookingCopyText.withCancellationHeader(text);
 const STORE = '00000000-0000-4000-8000-000000000010';
 export async function loadAdminCopyText(db: any, bookingId: string): Promise<{copyText:string;status:string}> {
   const [booking, participants] = await Promise.all([
@@ -25,14 +27,60 @@ export async function loadAdminCopyText(db: any, bookingId: string): Promise<{co
     name:surname && label ? surname+label : '未取得預約人資料',phone:b.contact_phone || fallback.phone || '—',partySize:group.length,firstParticipantGender,participants:group,adminNote:b.admin_note||''})};
 }
 // Only verified worker context may supply the merchant and its admin LIFF.
-export function adminBookingCopyUri(bookingId: string, liffId: string, business: string): string {
+export function adminBookingCopyUri(bookingId: string, liffId: string, business: string, mode: "copy" | "copy-cancelled" | "copy-cancel-requested" = "copy"): string {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId) ||
       !/^[0-9]{10}-[A-Za-z0-9_-]{1,160}$/.test(liffId) ||
       !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business) || business.length > 40) return '';
   return 'https://liff.line.me/' + liffId + '?' +
-    new URLSearchParams({business,bookingId,bookingAction:'copy'});
+    new URLSearchParams({business,bookingId,bookingAction:mode});
 }
 
 export function isAdminNewBooking(job: {channel:string; booking_id?:string; event_key?:string}): boolean {
   return job.channel === 'admin' && Boolean(job.booking_id) && job.event_key === job.booking_id + ':created';
+}
+
+export type MemberCancellationCopyMode = 'requested' | 'cancelled';
+
+type AdminBookingEvent = {channel:string;booking_id?:string;event_key?:string};
+const memberLineId = /^U[0-9a-f]{32}$/;
+// The outbox event keys use the trigger-assigned booking updated_at (now()),
+// not the actual cancellation/request wall clock (which may be later).
+// Normalize SQL and REST timestamp spellings, retaining SQL microseconds.
+function bookingVersion(value:unknown):string|null {
+  const stamp=String(value||'').trim(), ms=Date.parse(stamp);
+  if(!Number.isFinite(ms))return null;
+  const fraction=stamp.match(/\.(\d{1,6})(?:Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[1]||'';
+  return ms+':'+fraction.padEnd(6,'0').slice(3);
+}
+function cancellationEvent(job:AdminBookingEvent): {mode:MemberCancellationCopyMode;version:string} | null {
+  if(job.channel!=='admin'||!job.booking_id)return null;
+  const key=String(job.event_key||'');
+  for(const mode of ['requested','cancelled'] as const){
+    const prefix=job.booking_id+(mode==='requested'?':cancellation_requested:':':cancelled:');
+    if(!key.startsWith(prefix))continue;
+    const version=bookingVersion(key.slice(prefix.length));
+    if(version)return {mode,version};
+  }
+  return null;
+}
+export function adminMemberCancellationCopyEventMatches(job:AdminBookingEvent, mode?:MemberCancellationCopyMode): boolean {
+  return Boolean(mode && cancellationEvent(job)?.mode===mode);
+}
+
+// Invoked only on the independently verified administrator delivery route.
+// This lookup does not broaden recipients or change the notice.
+export async function loadAdminMemberCancellationCopyMode(db:any,job:AdminBookingEvent):Promise<MemberCancellationCopyMode|null>{
+  const event=cancellationEvent(job);
+  if(!event)return null;
+  const {data:row,error}=await db.from('bookings')
+    .select('status,updated_at,cancellation_requested_at,cancellation_requested_by,cancellation_reviewed_at,cancellation_decision,cancelled_at,members!bookings_member_id_fkey(line_user_id)')
+    .eq('id',job.booking_id).maybeSingle();
+  if(error||!row)return null;
+  const member=Array.isArray(row.members)?row.members[0]:row.members;
+  if(bookingVersion(row.updated_at)!==event.version||
+    !memberLineId.test(member?.line_user_id||'')||row.cancellation_requested_by!==member.line_user_id||
+    !bookingVersion(row.cancellation_requested_at))return null;
+  if(event.mode==='cancelled')return row.status==='cancelled'&&row.cancellation_decision==='approved'&&
+    row.cancellation_reviewed_at&&row.cancelled_at?'cancelled':null;
+  return ['pending','confirmed'].includes(row.status)&&!row.cancellation_reviewed_at?'requested':null;
 }

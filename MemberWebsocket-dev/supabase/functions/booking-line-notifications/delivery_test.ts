@@ -1236,3 +1236,82 @@ Deno.test('ADMIN-TECH-EDIT: title and per-recipient comparison, no phone, retry 
  assert(captured.includes('原預約')&&captured.includes('修改後預約')&&captured.includes('新服務'),'before and after remain readable');
  assert(!captured.includes('0912345678'),'phone fragments are redacted');
 });
+
+Deno.test('verified member cancellation copy uses the same format and one header in both frontdesk modes', () => {
+  const bookingId = '30000000-0000-4000-8000-000000000002';
+  const base = {
+    ...sampleJob, channel:'admin', booking_id:bookingId,
+    event_key:bookingId+':cancelled:2026-12-15 03:00:00+00',
+    adminMemberCancellationCopy:'cancelled' as 'cancelled'|'requested'|null, adminCopyAllowed:true,
+    adminCopyLiffId:'2010791619-local-admin', adminCopyBusiness:'copy-shop',
+    message_text:sampleJob.message_text.replace('【預約確認】','【取消預約】'),
+    copyText:'日期：2026-12-17\n時間：10:00\n\n第一位預約\n預約技師：06',
+  };
+  const actionFor = (job:typeof base) => collectComponents(buildBookingFlexMessage(job).contents.footer)
+    .find(x=>x.type==='button')?.action as Record<string,unknown> | undefined;
+  for (const mode of [true,false]) {
+    const clipboard=actionFor({...base,...{frontdeskDirectCancellation:mode}});
+    assert(clipboard?.label==='複製預約資料','completed cancellations need one admin copy action');
+    assert(clipboard?.type==='clipboard' && clipboard.clipboardText==='------取消預約-----\n'+base.copyText,
+      'clipboard must contain the exact cancellation header, then the ordinary booking format');
+  }
+  const fallback=actionFor({...base,adminCopyAllowed:false});
+  assert(fallback?.type==='uri' && String(fallback.uri).includes('bookingAction=copy-cancelled') &&
+    !JSON.stringify(fallback).includes('預約技師'), 'limited recipient only gets the authorized LIFF fallback, no clipboard data');
+  const overLimit=actionFor({...base,copyText:'甲'.repeat(1000)});
+  assert(overLimit?.type==='uri' && !JSON.stringify(overLimit).includes('甲'),'header counts toward LINE clipboard limit');
+
+  assert(!actionFor({...base,adminMemberCancellationCopy:null}),'unverified cancellation cannot gain the action');
+  assert(!actionFor({...base,event_key:bookingId+':cancellation_requested:2026-12-15 03:00:00+00'}),
+    'pending requests are not completed cancellations');
+  const pending={...base,adminMemberCancellationCopy:'requested' as const,
+    event_key:bookingId+':cancellation_requested:2026-12-15 03:00:00+00',
+    message_text:base.message_text.replace('【取消預約】','【取消預約申請】')};
+  assert(actionFor(pending)?.clipboardText==='------取消預約-----\n'+base.copyText,
+    'without an effective cancellation, the verified request can still copy the booking');
+  assert(buildBookingFlexMessage(pending).altText.includes('取消預約申請'),'the card remains a cancellation request');
+  assert(String(actionFor({...pending,adminCopyAllowed:false})?.uri).includes('bookingAction=copy-cancel-requested'),
+    'fallback keeps the pending action separate');
+
+});
+
+Deno.test('admin member cancellation copy proof distinguishes pending and approved state and rejects other recipients or actors', async () => {
+  const {loadAdminMemberCancellationCopyMode} = await import('./booking-actions.ts');
+  const booking_id='30000000-0000-4000-8000-000000000002', member='U'+'1'.repeat(32);
+  const job={channel:'admin',booking_id,event_key:booking_id+':cancellation_requested:2026-12-15 03:00:00+00'};
+  const row={status:'confirmed',updated_at:'2026-12-15T03:00:00Z',cancellation_requested_at:'2026-12-15T03:00:00Z',
+    cancellation_requested_by:member,cancellation_reviewed_at:null,cancellation_decision:null,
+    cancelled_at:null,members:{line_user_id:member}};
+  const db=(record:Record<string,unknown>=row)=>({from(table:string){
+    assert(table==='bookings','only inspect the scoped booking row');
+    return {select(){return {eq(key:string,id:string){
+      assert(key==='id'&&id===booking_id,'exact booking id only');
+      return {maybeSingle:()=>({data:record,error:null})};
+    }};}};
+  }});
+  assert(await loadAdminMemberCancellationCopyMode(db(),job)==='requested','member request receives its own authenticated copy mode');
+  assert(await loadAdminMemberCancellationCopyMode(db({...row,cancellation_requested_by:'U'+'2'.repeat(32)}),job)===null,
+    'a manager-origin event cannot certify a member cancellation');
+  assert(await loadAdminMemberCancellationCopyMode(db({...row,cancellation_reviewed_at:'2026-12-15T03:10:00Z'}),job)===null,
+    'an already reviewed event cannot certify current pending state');
+  assert(await loadAdminMemberCancellationCopyMode(db({...row,updated_at:'2026-12-15T03:10:00Z',cancellation_requested_at:'2026-12-15T03:10:00Z'}),job)===null,
+    'an older queued request cannot certify a different current request');
+  const completed={...row,status:'cancelled',updated_at:'2026-12-15T03:10:00Z',cancellation_reviewed_at:'2026-12-15T03:10:00Z',
+    cancellation_decision:'approved',cancelled_at:'2026-12-15T03:10:00Z'};
+  const cancelled={...job,event_key:booking_id+':cancelled:2026-12-15 03:10:00+00'};
+  assert(await loadAdminMemberCancellationCopyMode(db(completed),cancelled)==='cancelled','member-origin approved cancellation can be copied');
+  const direct={...completed,updated_at:'2026-12-15T03:10:00.004381+00:00',
+    cancellation_requested_at:'2026-12-15T03:10:00.128860+00:00',
+    cancellation_reviewed_at:'2026-12-15T03:10:00.128860+00:00',cancelled_at:'2026-12-15T03:10:00.128860+00:00'};
+  const directEvent={...cancelled,event_key:booking_id+':cancelled:2026-12-15 03:10:00.004381+00'};
+  assert(await loadAdminMemberCancellationCopyMode(db(direct),directEvent)==='cancelled',
+    'normal direct cancel uses a transaction timestamp slightly earlier than the cancellation clock timestamp');
+  assert(await loadAdminMemberCancellationCopyMode(db(direct),
+    {...directEvent,event_key:booking_id+':cancelled:2026-12-15 03:10:00.004382+00'})===null,
+    'a different event version in the same millisecond must fail closed');
+  assert(await loadAdminMemberCancellationCopyMode(db(row),cancelled)===null,'one event cannot masquerade as the other');
+  const neverRead={from(){throw new Error('unqualified route must not read booking')},};
+  assert(await loadAdminMemberCancellationCopyMode(neverRead,{...job,channel:'member'})===null,'no member copy projection');
+  assert(await loadAdminMemberCancellationCopyMode(neverRead,{...job,event_key:'other-booking:cancellation_requested:2026-12-15'})===null,
+    'no cross-booking event copy projection');
+});
