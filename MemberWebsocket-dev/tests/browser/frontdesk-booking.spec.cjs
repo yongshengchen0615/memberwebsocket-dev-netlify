@@ -1259,6 +1259,9 @@ for (const width of [390,1280]) {
   await page.setViewportSize({width,height:880});
   let receive=true,delegated=false;
   const calls=[];
+  let releaseRead;
+  const delayedRead=new Promise(resolve=>{releaseRead=resolve;});
+  let holdBookings=false;
   await page.route('https://static.line-scdn.net/**',route=>route.fulfill({
    contentType:'text/javascript',body:'window.liff={init:async()=>{},isInClient:()=>true,isLoggedIn:()=>true,getIDToken:()=>"verified-staff",login:()=>{},logout:()=>{}};'
   }));
@@ -1266,7 +1269,7 @@ for (const width of [390,1280]) {
    const body=route.request().postDataJSON();calls.push(body);let data;
    if(body.action==='frontdesk.public')data={name:'測試櫃檯',frontdesk:{enabled:true,liffId:'2010999999-desk'}};
    else if(body.action==='frontdesk.bootstrap')data={staff:{displayName:'授權櫃檯',status:'approved',permissionMode:'review',receiveNotifications:receive,allowNotificationToggle:delegated}};
-   else if(body.action==='frontdesk.bookings')data={bookings:[]};
+   else if(body.action==='frontdesk.bookings'){if(holdBookings)await delayedRead;data={bookings:[]};}
    else if(body.action==='frontdesk.sync.status')data={revision:'1'};
    else if(body.action==='frontdesk.notifications.set') {
     if(!delegated) return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({ok:false,error:{code:'FRONTDESK_NOTIFICATION_CONTROL_DENIED',message:'未獲授權'}})});
@@ -1277,20 +1280,27 @@ for (const width of [390,1280]) {
   await page.goto(base+'/frontdesk/?business=shop-a');
   await expect(page.locator('input[name=receiveNotifications]')).toHaveCount(0);
   await expect(page.locator('#account')).toContainText('管理員管理');
-  delegated=true;
-  await page.getByRole('button',{name:'重新整理'}).click();
+  const refresh=page.getByRole('button',{name:'重新整理'});
+  await expect(refresh).toBeEnabled();
+  delegated=true;holdBookings=true;
+  await refresh.click();
   const toggle=page.locator('input[name=receiveNotifications]');
   await expect(toggle).toBeChecked();
   await expect(page.locator('#account')).toContainText('接收中');
+  const save=page.locator('.frontdesk-notification-preference button[type=submit]');
+  try{await expect(save).toBeDisabled({timeout:1000});}
+  finally{holdBookings=false;releaseRead();}
+  await expect(save).toBeEnabled();
   await toggle.uncheck();
-  await page.locator('.frontdesk-notification-preference button[type=submit]').click();
+  await save.click();
   await expect(page.locator('#account')).toContainText('已暫停');
   await expect(page.locator('.frontdesk-notification-preference input')).not.toBeChecked();
   expect(calls.filter(x=>x.action==='frontdesk.notifications.set')).toHaveLength(1);
   expect(calls.find(x=>x.action==='frontdesk.notifications.set').enabled).toBe(false);
   await expect(page.locator('.frontdesk-toolbar')).toBeVisible();
+  await expect(save).toBeEnabled();
   await toggle.check();
-  await page.locator('.frontdesk-notification-preference button[type=submit]').click();
+  await save.click();
   await expect(page.locator('.frontdesk-notification-preference input')).toBeChecked();
   expect(calls.filter(x=>x.action==='frontdesk.notifications.set').map(x=>x.enabled)).toEqual([false,true]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
