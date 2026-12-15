@@ -1,6 +1,6 @@
 import { buildLineFlexNotice } from "../_shared/line-flex.ts";
 
-export function buildDirectEventAwardFlex(ticketTitle: unknown, expiry: unknown) {
+export function buildDirectEventAwardFlex(ticketTitle: unknown, expiry: unknown, footer: string) {
   // Keep a merchant-supplied name inside one text line, not in a parser heading.
   const cleaned = String(ticketTitle ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
   const title = Array.from(cleaned).slice(0, 120).join("") || "活動票券";
@@ -14,7 +14,7 @@ export function buildDirectEventAwardFlex(ticketTitle: unknown, expiry: unknown)
   }
   const message = buildLineFlexNotice(
     "票券名稱：" + title + "\n來源：管理員發放" + expiryLine + "\n請到活動票券查看。",
-    { title:"收到活動票券", eyebrow:"活動票券", footer:"會員系統" },
+    { title:"收到活動票券", eyebrow:"活動票券", footer },
   );
   return { ...message, altText: "收到活動票券｜" + title + "｜管理員發放" };
 }

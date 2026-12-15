@@ -182,7 +182,7 @@ async function dispatchOne(supabase: SupabaseClient, token: string, row: any, ev
       return { sent:false,lineRequestId:"",error:"DIRECT_EVENT_AWARD_NOTICE_INELIGIBLE",suppressed:true,action:"cancel" };
     }
     const message = directAward
-      ? buildDirectEventAwardFlex(directAward.ticket_title, directAward.expires_at)
+      ? buildDirectEventAwardFlex(directAward.ticket_title, directAward.expires_at, memberSystemFooter())
       : isFriendCoupon ? { type:"text", text:String(row.message_text) }
       : buildLineFlexNotice(await refreshScheduledMessage(supabase,row),{
         title:"會員權益通知",
