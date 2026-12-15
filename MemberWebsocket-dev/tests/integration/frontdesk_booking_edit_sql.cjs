@@ -636,6 +636,19 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
    [slug,key,id,version,[{position:1,items:[{serviceId,quantity:1}]}]]);
   await h.db.exec(source('20261215072500_root_native_booking_service_items.sql'));
   const [{date:serviceDate,version:serviceVersion,start:serviceStart}]=await sql("select booking_date::text date, to_jsonb(updated_at)#>>'{}' version, start_time::text start from SHOP.bookings where id=$1",[rootConfirmed]);
+  await h.db.exec(source('20261215220000_root_native_booking_edit_list.sql'));
+  const editList=(slug,date)=>rpc('platform_root_native_booking_edit_list',[slug,key,date]);
+  const editProjection=await editList(t.slug,serviceDate);
+  const editRow=editProjection.bookings.find(x=>x.bookingId===rootConfirmed);
+  assert.equal(editRow.status,'confirmed');
+  assert.equal(editRow.bookingDate,serviceDate);
+  assert.equal(editRow.updatedAt,serviceVersion);
+  assert.deepEqual(editRow.editCapabilities,{technician:true,items:true});
+  assert.equal(Object.hasOwn(editRow,'contactPhone'),false);
+  assert.deepEqual(editProjection.groups[rootConfirmed].participants.map(p=>[p.position,p.technicianId,p.items[0].serviceId]),[[1,b,oldService]]);
+  assert.deepEqual((await editList(t.slug,change.date)).bookings,[],'cancellation-pending bookings are excluded from the edit list');
+  await assert.rejects(editList(foreign.slug,serviceDate),/WORKBENCH_SESSION_INVALID/);
+  assert.equal((await sql("select has_function_privilege('authenticated','public.platform_root_native_booking_edit_list(text,text,date)','execute') allowed"))[0].allowed,false);
   const serviceProjection=await serviceList(t.slug,serviceDate);
   const serviceRow=serviceProjection.bookings.find(x=>x.bookingId===rootConfirmed);
   assert.deepEqual(serviceRow.items,[{serviceId:oldService,quantity:1}]);
@@ -659,6 +672,7 @@ test('frontdesk edit changes service plus technician atomically, sends only scop
   await sql("update platform_private.root_native_workbench_sessions set expires_at=now()-interval '1 second' where session_hash=$1",[key]);
   await assert.rejects(rootList(t.slug),/WORKBENCH_SESSION_INVALID/);
   await assert.rejects(serviceList(t.slug,serviceDate),/WORKBENCH_SESSION_INVALID/);
+  await assert.rejects(editList(t.slug,serviceDate),/WORKBENCH_SESSION_INVALID/);
   const afterRoot=await h.approve(identity('6'),'root-edit-future-fixture');
   assert.equal((await sql("select to_regprocedure(format('%I.root_booking_tech_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);
   assert.equal((await sql("select to_regprocedure(format('%I.root_booking_service_items_command(uuid,timestamptz,text,jsonb)',$1::text)) is not null installed",[afterRoot.runtime_schema]))[0].installed,true);

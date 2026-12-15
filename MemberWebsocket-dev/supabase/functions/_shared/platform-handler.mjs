@@ -333,6 +333,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeMemberStatus=body.action==='admin.member.update';
         const readCancellationQueue=body.action==='admin.booking.cancellation.queue';
         const writeCancellationDecision=body.action==='admin.booking.cancellation.review';
+        const bookingEditList=body.action==='admin.booking.participants.edit-list';
         const bookingServiceEdit=body.action==='admin.booking.participants.items.update';
         const bookingServiceRead=body.action==='admin.booking.participants.items.list';
         const bookingTechnicianEdit=body.action==='admin.booking.participants.technicians.update';
@@ -355,7 +356,7 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(bookingServiceRead||bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const readAdmin=body.surface==='admin'&&(bookingEditList||bookingServiceRead||bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
         const writeAdmin=body.surface==='admin'&&(bookingServiceEdit||bookingTechnicianEdit||writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
@@ -399,6 +400,18 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             });
             if(cancellation.error)throw databaseError(cancellation.error);
             return json({ok:true,data:cancellation.data});
+          }
+          if(bookingEditList){
+            const fields=new Set(['action','business','surface','workbenchSession','date']);
+            if(typeof body.date!=='string'||!validBookingCopyDate(body.date)||Object.keys(body).some(key=>!fields.has(key)))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認預約日期。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const result=await db.rpc('platform_root_native_booking_edit_list',{
+              p_slug:tenant.business,p_session_hash:digest,p_date:body.date,
+            });
+            if(result.error)throw databaseError(result.error);
+            return json({ok:true,data:result.data});
           }
           if(bookingServiceRead||bookingServiceEdit){
             const args={p_slug:tenant.business,p_session_hash:digest};
