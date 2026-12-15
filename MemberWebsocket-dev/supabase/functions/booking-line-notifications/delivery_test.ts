@@ -1279,7 +1279,7 @@ Deno.test('admin member cancellation copy proof distinguishes pending and approv
   const {loadAdminMemberCancellationCopyMode} = await import('./booking-actions.ts');
   const booking_id='30000000-0000-4000-8000-000000000002', member='U'+'1'.repeat(32);
   const job={channel:'admin',booking_id,event_key:booking_id+':cancellation_requested:2026-12-15 03:00:00+00'};
-  const row={status:'confirmed',cancellation_requested_at:'2026-12-15T03:00:00Z',
+  const row={status:'confirmed',updated_at:'2026-12-15T03:00:00Z',cancellation_requested_at:'2026-12-15T03:00:00Z',
     cancellation_requested_by:member,cancellation_reviewed_at:null,cancellation_decision:null,
     cancelled_at:null,members:{line_user_id:member}};
   const db=(record:Record<string,unknown>=row)=>({from(table:string){
@@ -1294,12 +1294,21 @@ Deno.test('admin member cancellation copy proof distinguishes pending and approv
     'a manager-origin event cannot certify a member cancellation');
   assert(await loadAdminMemberCancellationCopyMode(db({...row,cancellation_reviewed_at:'2026-12-15T03:10:00Z'}),job)===null,
     'an already reviewed event cannot certify current pending state');
-  assert(await loadAdminMemberCancellationCopyMode(db({...row,cancellation_requested_at:'2026-12-15T03:10:00Z'}),job)===null,
+  assert(await loadAdminMemberCancellationCopyMode(db({...row,updated_at:'2026-12-15T03:10:00Z',cancellation_requested_at:'2026-12-15T03:10:00Z'}),job)===null,
     'an older queued request cannot certify a different current request');
-  const completed={...row,status:'cancelled',cancellation_reviewed_at:'2026-12-15T03:10:00Z',
+  const completed={...row,status:'cancelled',updated_at:'2026-12-15T03:10:00Z',cancellation_reviewed_at:'2026-12-15T03:10:00Z',
     cancellation_decision:'approved',cancelled_at:'2026-12-15T03:10:00Z'};
   const cancelled={...job,event_key:booking_id+':cancelled:2026-12-15 03:10:00+00'};
   assert(await loadAdminMemberCancellationCopyMode(db(completed),cancelled)==='cancelled','member-origin approved cancellation can be copied');
+  const direct={...completed,updated_at:'2026-12-15T03:10:00.004381+00:00',
+    cancellation_requested_at:'2026-12-15T03:10:00.128860+00:00',
+    cancellation_reviewed_at:'2026-12-15T03:10:00.128860+00:00',cancelled_at:'2026-12-15T03:10:00.128860+00:00'};
+  const directEvent={...cancelled,event_key:booking_id+':cancelled:2026-12-15 03:10:00.004381+00'};
+  assert(await loadAdminMemberCancellationCopyMode(db(direct),directEvent)==='cancelled',
+    'normal direct cancel uses a transaction timestamp slightly earlier than the cancellation clock timestamp');
+  assert(await loadAdminMemberCancellationCopyMode(db(direct),
+    {...directEvent,event_key:booking_id+':cancelled:2026-12-15 03:10:00.004382+00'})===null,
+    'a different event version in the same millisecond must fail closed');
   assert(await loadAdminMemberCancellationCopyMode(db(row),cancelled)===null,'one event cannot masquerade as the other');
   const neverRead={from(){throw new Error('unqualified route must not read booking')},};
   assert(await loadAdminMemberCancellationCopyMode(neverRead,{...job,channel:'member'})===null,'no member copy projection');
