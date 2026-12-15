@@ -87,7 +87,7 @@ test('changing a participant technician does not reference a price editor catalo
   w.canEditBooking=()=>true;w.participantLabel=()=> '同行者';w.showModal=()=>{};w.closeModal=()=>{};w.showMessage=()=>{};
   w.runModalAction=async run=>{try{await run();}finally{finish();}};w.operationsRequest=async(action,payload)=>{sent={action,payload};};
   w.eval(fs.readFileSync(path.join(root,'booking-price-publishing.js'),'utf8'));
-  const start=source.indexOf('  function openParticipantTechnicianEditor');const end=source.indexOf('  function participantItemsLabel',start);
+  const start=source.indexOf('  function canEditParticipant');const end=source.indexOf('  function participantItemsLabel',start);
   w.eval(source.slice(start,end)+'\nwindow.openTest=openParticipantTechnicianEditor;');
   w.openTest({bookingId:'qa'}, {participants:[{position:1,technicianId:''}]},0);
   w.document.querySelector('form').dispatchEvent(new w.Event('submit',{cancelable:true}));await completed;

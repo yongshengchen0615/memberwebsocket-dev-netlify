@@ -1265,7 +1265,10 @@
     try {
       const [booking, catalog, resources] = await Promise.all([
         native
-          ? bookingRiskRequest('get',{}).then(noShowRisk => ({ noShowRisk }))
+          ? bookingRiskRequest('get',{}).then(noShowRisk => ({ noShowRisk })).catch(error => {
+              if ([401,403].includes(error?.status) || !window.NativeAdminWorkbench?.getSession()) throw error;
+              return { riskError:error };
+            })
           : bookingRequest('admin.booking.bootstrap',{bookingId:new URLSearchParams(window.location.search).get('bookingId') || ''}),
         manageRequest('admin.booking.manage.bootstrap'),
         resourceRequest('admin.booking.resources.bootstrap'),
@@ -1285,7 +1288,7 @@
         ...(contactsById.get(String(item.bookingId || '')) || {}),
       }));
       const nextBooking = {
-        noShowRisk: booking.noShowRisk,
+        noShowRisk: booking.riskError ? state.booking.noShowRisk : booking.noShowRisk,
         frontdeskConflictPolicy: booking.frontdeskConflictPolicy || {},
         rejectionSettings: booking.rejectionSettings || null,
         rootRejectionReasons: native ? state.booking.rootRejectionReasons || [] : [],
@@ -1319,7 +1322,7 @@
       const selectionChanged = [...state.selected].sort().join('|') !== [...nextSelected].sort().join('|');
 
       state.booking = nextBooking;
-      renderRiskSettings();
+      if (!booking.riskError) renderRiskSettings();
       state.catalog = nextCatalog;
       syncTypeRewardCards();
       if (acceptCatalog && !parked) scheduleCatalogPriceRefresh(catalog, nextCatalog.services);
@@ -1347,7 +1350,8 @@
       if (markNotificationsRead && !window.NativeAdminWorkbench && !els.bookingPanel?.classList.contains('hidden')) {
         await markBookingNotificationsRead();
       }
-      setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
+      if (booking.riskError) setSyncStatus('預約資料已更新；爽約與預約限制暫時無法讀取。',true);
+      else setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (error) {
       setSyncStatus(error?.message || '預約資料同步失敗', true);
       if (!native) showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
@@ -3605,6 +3609,10 @@
       return box;
     }
 
+    if (window.NativeAdminWorkbench && participants.length > 1 && canEditParticipant(booking,'technician') && !isPhoneBooking(booking)) {
+      box.appendChild(actionButton('同時修改多人技師','button button-outline',() => openParticipantTechnicianEditor(booking,group,null)));
+    }
+
     participants.forEach((participant, index) => {
       const block = document.createElement('div');
       block.className = 'booking-group-admin-participant';
@@ -3757,44 +3765,59 @@
     const rootDay=window.NativeAdminWorkbench&&state.rootEditDay;
     const required=(rootDay?.settings||state.booking.settings)?.requirePrimaryTechnician!==false;
     const primaryId=rootDay?rootDay.primaryTechnicianId:state.booking.primaryTechnicianId;
-    const participant = group?.participants?.[participantIndex];
-    if (!participant) return;
+    const groupEdit=participantIndex===null;
+    const people=group?.participants || [];
+    const positions=groupEdit ? people.map((_,index)=>index) : [participantIndex];
+    if (!positions.length || positions.some(index=>!people[index])) return;
 
     const technicians = (state.booking.technicians || [])
-      .filter((item) => item.isActive || String(item.technicianId || '') === String(participant.technicianId || ''))
       .slice()
       .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant'));
     if (!technicians.length && required) return window.alert('目前沒有可用技師，請先到預約人數與技師設定新增技師。');
 
-    els.bookingAdminCrudModalTitle.textContent = `${participantLabel(participantIndex)}｜修改技師`;
-    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time">同一筆多人預約不可重複指定同一位技師，且至少一位必須指定主要技師。儲存時會重新檢查技師時段衝突。</p><label>預約技師<select data-participant-technician></select></label><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
+    els.bookingAdminCrudModalTitle.textContent = groupEdit ? '同時修改多人技師' : `${participantLabel(participantIndex)}｜修改技師`;
+    els.bookingAdminCrudModalBody.innerHTML = '<form class="booking-admin-form"><p class="booking-admin-time"></p><div data-technician-choices></div><div data-modal-message class="form-message hidden"></div><div class="booking-admin-modal-actions"><button data-cancel class="button button-outline" type="button">取消</button><button class="button button-dark" type="submit">儲存修改</button></div></form>';
     const form = els.bookingAdminCrudModalBody.querySelector('form');
     if(window.NativeAdminWorkbench) form.dataset.nativeBookingEdit='true';
     form.querySelector('.booking-admin-time').textContent = !required
       ? '目前不必預約主要技師也能成立預約，可選其他技師或現場安排。同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。'
       : '每筆預約至少一位服務對象須預約主要技師，才能成立預約。同一筆多人預約不可重複指定同一位技師；儲存時重新檢查時段衝突。';
-    const select = form.querySelector('[data-participant-technician]');
-    const onsite = document.createElement('option');
-    onsite.value = '';
-    onsite.textContent = '現場安排';
-    select.appendChild(onsite);
-
-    technicians.forEach((technician) => {
-      const option = document.createElement('option');
-      option.value = String(technician.technicianId || '');
-      const primary = option.value && option.value === String(primaryId || '');
-      option.textContent = `${String(technician.name || '未命名技師')}${primary ? '（主要技師）' : ''}${technician.isActive ? '' : '（目前停用）'}`;
-      option.disabled = technician.isActive === false && option.value !== String(participant.technicianId || '');
-      select.appendChild(option);
-    });
-    select.value = String(participant.technicianId || '');
+    const container=form.querySelector('[data-technician-choices]');
+    const selects=new Map(positions.map(index=>{
+      const currentId=String(people[index].technicianId || '');
+      const label=document.createElement('label');
+      label.textContent=groupEdit ? `${participantLabel(index)}技師` : '預約技師';
+      const select=document.createElement('select');
+      select.dataset.participantTechnician='';
+      const onsite=document.createElement('option');
+      onsite.value='';
+      onsite.textContent='現場安排';
+      select.appendChild(onsite);
+      technicians.filter(item=>item.isActive || String(item.technicianId || '')===currentId).forEach(technician=>{
+        const option=document.createElement('option');
+        option.value=String(technician.technicianId || '');
+        const primary=option.value && option.value===String(primaryId || '');
+        option.textContent=`${String(technician.name || '未命名技師')}${primary ? '（主要技師）' : ''}${technician.isActive ? '' : '（目前停用）'}`;
+        select.appendChild(option);
+      });
+      if (currentId && ![...select.options].some(option=>option.value===currentId)) {
+        const current=document.createElement('option');
+        current.value=currentId;
+        current.textContent=`${people[index].technicianName || '原技師'}（保留原指派）`;
+        select.appendChild(current);
+      }
+      select.value=currentId;
+      label.appendChild(select);
+      container.appendChild(label);
+      return [index,select];
+    }));
 
     form.querySelector('[data-cancel]').addEventListener('click', closeModal);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const participants = (group.participants || []).map((person, index) => ({
         position: Number(person.position || index + 1),
-        technicianId: index === participantIndex ? String(select.value || '') : String(person.technicianId || ''),
+        technicianId: selects.has(index) ? String(selects.get(index).value || '') : String(person.technicianId || ''),
       }));
       const selectedIds = participants.map((person) => person.technicianId).filter(Boolean);
       if (new Set(selectedIds).size !== selectedIds.length) {

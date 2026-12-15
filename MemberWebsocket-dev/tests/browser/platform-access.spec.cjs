@@ -2409,7 +2409,7 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  const technicians=[{technicianId:startTech,name:'合成原技師',isActive:true},{technicianId:nextTech,name:'合成新技師',isActive:true}];
  let serviceId=startService,technicianId=startTech,revision='2099-01-01T00:00:00.000Z';
  const {queueTab,card,calls}=await openRootPending(page,{
-  catalog:{services},resources:{technicians},
+  catalog:{services},resources:{technicians},failRisk:true,
   onEditList:({ok,body,id})=>{
    expect(body.date).toBe(date);
    const items=[{serviceId,serviceTitle:services.find(row=>row.serviceId===serviceId).title,quantity:1}];
@@ -2474,6 +2474,40 @@ test('native root saves both edits in ordinary per-person booking dialogs',async
  expect(countWrites()).toBe(2);
  await query.getByRole('button',{name:'返回待確認'}).click();
  await expect(card.getByRole('region',{name:'逐位預約明細'})).toHaveCount(0);
+});
+
+test('native root swaps two assigned technicians in a single booking write',async({page})=>{
+ const date='2099-01-15', a='70000000-0000-4000-8000-000000000042', b='70000000-0000-4000-8000-000000000044';
+ const technicians=[{technicianId:a,name:'主要合成技師',isActive:true},{technicianId:b,name:'同行合成技師',isActive:true}];
+ let swapped=false;
+ const {queueTab,card,calls}=await openRootPending(page,{resources:{technicians},
+  onEditList:({ok,id,updatedAt})=>ok({bookings:[{bookingId:id,bookingDate:date,updatedAt,status:'confirmed',startTime:'10:00',partySize:2,editCapabilities:{technician:true}}],
+   groups:{[id]:{partySize:2,participants:(swapped?[b,a]:[a,b]).map((technicianId,index)=>({position:index+1,technicianId,items:[],
+    technicianName:technicians.find(t=>t.technicianId===technicianId).name}))}},settings:{requirePrimaryTechnician:true},primaryTechnicianId:a}),
+  onTechnicians:({ok,id,body})=>{
+   expect(body.participants).toEqual([{position:1,technicianId:b},{position:2,technicianId:a}]);
+   swapped=true;return ok({bookingId:id});
+  }
+ });
+ await queueTab.click();
+ const query=page.getByRole('form',{name:'依日期查詢一般預約'});
+ await query.getByLabel('預約日期').fill(date);
+ await query.getByRole('button',{name:'查詢當日預約'}).click();
+ await expect(page.getByText('已載入當日預約。')).toBeVisible();
+ await card.locator('summary').click();
+ await card.getByRole('button',{name:'同時修改多人技師'}).click({timeout:3000});
+ const modal=page.locator('#bookingAdminCrudModal');
+ await modal.getByLabel('第一位預約技師').selectOption(b);
+ page.once('dialog',dialog=>dialog.accept());
+ await modal.getByRole('button',{name:'儲存修改'}).click();
+ await expect(modal.getByText('同一筆多人預約不可重複指定同一位技師。')).toBeVisible();
+ expect(calls.filter(c=>c.action==='admin.booking.participants.technicians.update')).toHaveLength(0);
+ await modal.getByLabel('第二位預約技師').selectOption(a);
+ page.once('dialog',dialog=>dialog.accept());
+ await modal.getByRole('button',{name:'儲存修改'}).click();
+ await expect(modal).toBeHidden();
+ await expect.poll(()=>swapped).toBe(true);
+ expect(calls.filter(c=>c.action==='admin.booking.participants.technicians.update')).toHaveLength(1);
 });
 
 test('ordinary native date results are discarded when leaving the booking queue',async({page})=>{
