@@ -3290,7 +3290,7 @@
     showModal();
   }
 
-  function renderBookingQueueSummary(booking) {
+  function renderBookingQueueSummary(booking, { allowCopy }) {
     const summary = document.createElement('summary');
     summary.className = 'booking-general-compact-summary';
     const replacement = isFrontdeskReplacement(booking);
@@ -3308,6 +3308,11 @@
       const field = document.createElement(tag);
       field.textContent = `${label}：${value}`;
       summary.append(field);
+    }
+    if (allowCopy) {
+      const quickCopy = createBookingCopyButton(booking);
+      quickCopy.classList.add('booking-compact-copy-button');
+      summary.append(quickCopy);
     }
     return summary;
   }
@@ -3358,7 +3363,8 @@
       const cancellationCopy = linkedCancellationCopy(booking,query);
       const linkedCopy = linked && (query.get('bookingAction') === 'copy' || cancellationCopy);
       card.open = existingCard?.open ?? linked;
-      card.append(renderBookingQueueSummary(booking));
+      // The native pending-only workbench has no authorized booking-copy data.
+      card.append(renderBookingQueueSummary(booking, { allowCopy: !window.NativeAdminWorkbench }));
       if (window.NativeAdminWorkbench) {
         card.dataset.bookingMemberName = booking.memberDisplayName || bookingContactName(booking);
         card.dataset.bookingDate = booking.bookingDate || '';
@@ -3724,15 +3730,18 @@
 
     summary.appendChild(renderParticipantDetails(booking, group, hasStoredParticipants));
 
+    summary.appendChild(createBookingCopyButton(booking));
+    return summary;
+  }
+
+  function createBookingCopyButton(booking) {
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
     copyButton.className = 'booking-copy-button';
     copyButton.dataset.bookingAdminAction = 'copy-booking';
     copyButton.textContent = '複製預約內容';
     copyButton.setAttribute('aria-label', `複製 ${isFrontdeskReplacement(booking) ? '櫃檯人員預約' : bookingContactName(booking)} 的預約內容`);
-    summary.appendChild(copyButton);
-
-    return summary;
+    return copyButton;
   }
 
   function summaryMetaItem(label, value) {

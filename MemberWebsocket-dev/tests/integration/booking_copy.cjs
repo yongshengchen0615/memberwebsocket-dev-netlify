@@ -175,7 +175,11 @@ for (const fromFrontdesk of [true, false]) {
       const disclosure=card.querySelector(':scope > summary');
       assert.ok(disclosure);
       assert.equal(card.open,true,'bookingId deep link opens the target');
-      const summaryFields=[...disclosure.children].map(field=>field.textContent);
+      const compactCopy=disclosure.querySelector(':scope > .booking-compact-copy-button');
+      assert.equal(compactCopy?.textContent,'複製預約內容');
+      assert.equal(compactCopy?.type,'button');
+      assert.ok(card.querySelector('.booking-received-summary .booking-copy-button'),'expanded copy remains');
+      const summaryFields=[...disclosure.children].filter(field=>field.matches('span,strong')).map(field=>field.textContent);
       if(fromFrontdesk){
         assert.match(source.textContent,/預約來源櫃檯人員預約/);
         assert.equal(card.dataset.bookingFrontdeskReplacement,'true');
