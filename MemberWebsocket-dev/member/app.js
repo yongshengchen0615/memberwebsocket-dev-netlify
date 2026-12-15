@@ -54,13 +54,15 @@
       const callback = raw ? new URL(raw, current.origin) : null;
       if (callback && callback.origin !== current.origin) return null;
       const nested = callback?.searchParams;
-      for (const key of ['joinFrom','business']) {
-        if (top.getAll(key).length > 1 || (nested?.getAll(key).length || 0) > 1 ||
-          (top.has(key) && nested?.has(key) && top.get(key) !== nested.get(key))) return null;
-      }
-      const entry = top.get('joinFrom') ?? nested?.get('joinFrom');
+      // LINE keeps the configured endpoint query and may append the
+      // same launch parameter. Equal values identify one destination;
+      // conflicting values must never fall back to tab storage.
+      const values = key => new Set([...top.getAll(key), ...(nested?.getAll(key) || [])]);
+      const entries=values('joinFrom'), businesses=values('business');
+      if (entries.size > 1 || businesses.size > 1) return null;
+      const [entry]=entries;
       if (entry == null) return undefined; // No hint, distinct from an invalid hint.
-      const business = top.get('business') ?? nested?.get('business') ?? '';
+      const [business='']=businesses;
       return Object.hasOwn(joinDestinations, entry) && (!business || /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(business))
         ? {entry,business} : null;
     } catch { return null; }
