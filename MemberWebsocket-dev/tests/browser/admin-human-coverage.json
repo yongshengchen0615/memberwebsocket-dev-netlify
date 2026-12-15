@@ -160,7 +160,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "c903c52c1bbea4abeb064a74f105e2956e6e37054ebafbace506d4bc40d92c10",
+    "admin/index.html": "d7ff5a4386bc00634b9efcb60b47e7e176a448adaa0e9b42ec57b07a5bd1ad46",
     "admin/app.js": "d838084a612189ac205ea3c2a948655f7203386d475fd79bf134e8f9c5b26883",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -171,8 +171,8 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "26a8e5db65ce9ba1f3e49898d9191d3fe88cad85ae4c72398e0521d7720e0767",
-    "admin/booking-panel-core.js": "83814e2819be62391f5e1f128fc9ebc8e7368c65c0af1ea61482680a137936ff",
+    "admin/booking-panel.js": "5c97d52cde88a412dfaaa702c081af68ea11504729cad467617f5555688cde4f",
+    "admin/booking-panel-core.js": "6dbf99b19a64b2b421ad791d48ca1a2b64c6c89967db4b88dc49ee33e7565ca7",
     "admin/booking-resources.js": "36457b6174cf16f1deb0a0ac374bee21b4cd6bd0a85f0abb476a187d2b3c96b8",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
@@ -206,7 +206,7 @@
     "calendar/styles.css": "de9cc17dd8356ddf41855aef3c74d11113bd86392b2d3ab646c5972f0535ac9e",
     "supabase/functions/api/index.ts": "d09908ddb35fa83633e804b2dafd340a02b6e2d7854b774218f0c7ee18050695",
     "supabase/functions/_shared/offer-accent.mjs": "803e42777a3076492f265f602cf91655dfb2410cafc53740c7570b9a6bb233ee",
-    "admin/booking-panel.css": "0b23cc236b453e0dcf7cf2c229c37d4edfe59720165f54e81b554bd916542461"
+    "admin/booking-panel.css": "d8fb70487d7875664bf418a9176f7d10fa31872211ae366fd4e178531fd2f8a7"
   },
   "features": [
     {
@@ -648,7 +648,9 @@
       "module": "booking",
       "name": "複製完整預約資訊、逐位個別備註與管理端說明；保留單人及多人資料歸屬",
       "cases": [
-        "BOOKING_COPY"
+        "BOOKING_COPY",
+        "BOOKING_COMPACT_COPY_390",
+        "BOOKING_COMPACT_COPY_1280"
       ]
     },
     {

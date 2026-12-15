@@ -992,7 +992,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect(card).toHaveAttribute('open','');
   await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-  await card.locator('.booking-copy-button').click();
+  await card.locator('.booking-received-summary .booking-copy-button').click();
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
@@ -1011,7 +1011,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
     await p.goto(target.href);
     await expect(card).toHaveAttribute('data-booking-copy-cancellation','true');
     expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
-    await card.locator('.booking-copy-button').click();
+    await card.locator('.booking-received-summary .booking-copy-button').click();
     await expect.poll(()=>p.evaluate(()=>window.lastCopied))
       .toMatch(/^------取消預約-----\n日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   }
@@ -1021,7 +1021,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.goto(target.href);
   await expect(card).toHaveAttribute('data-booking-id',id);
   expect(await card.getAttribute('data-booking-copy-cancellation')).toBeNull();
-  await card.locator('.booking-copy-button').click();
+  await card.locator('.booking-received-summary .booking-copy-button').click();
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/^日期：[0-9-]+\n時間：10:00/);
 });
 test('BOOKING_QUEUE_COLLAPSIBLE — four summary fields and original actions only after opening',async({page:p},info)=>{
@@ -1514,7 +1514,48 @@ test('POINT_DRAG — pointer drag sorting, save and readback',async({page:p},inf
   await click(p,'cardsTab');await p.locator('[data-card-sort-item][data-card-id="card-2"]').dragTo(p.locator('[data-card-sort-item][data-card-id="card-1"]'));await expect(p.locator('#saveCardSortButton')).toBeEnabled();await click(p,'saveCardSortButton');await expect.poll(()=>info.fixture.cards[0].cardId).toBe('card-2');
 });
 test('BOOKING_COPY — copy complete booking details through the UI',async({page:p},info)=>{
-  seedBooking(info.fixture);await booking(p,'bookingAdminQueueSubtab');await (await expandGeneralBooking(p)).locator('[data-booking-admin-action="copy-booking"]').click();const text=await p.evaluate(()=>navigator.clipboard.readText());expect(text).toContain('日期：');expect(text).toContain('時間：10:00');expect(text).toContain('預約人：QA先生');expect(text).toContain('QA service');
+  seedBooking(info.fixture);await booking(p,'bookingAdminQueueSubtab');await (await expandGeneralBooking(p)).locator('.booking-received-summary [data-booking-admin-action="copy-booking"]').click();const text=await p.evaluate(()=>navigator.clipboard.readText());expect(text).toContain('日期：');expect(text).toContain('時間：10:00');expect(text).toContain('預約人：QA先生');expect(text).toContain('QA service');
+});
+
+for (const width of [390,1280]) test('BOOKING_COMPACT_COPY_'+width+' — copy without opening the sorted booking card',async({page:p},info)=>{
+  await p.setViewportSize({width,height:844});
+  seedBooking(info.fixture);
+  const original=info.fixture.bookings[0];
+  if(width===390) info.fixture.groups[original.bookingId]={partySize:2,participants:[
+    {position:1,gender:'male',technicianName:'QA primary',items:original.items},
+    {position:2,gender:'female',technicianName:'QA secondary',items:original.items},
+  ]};
+  info.fixture.bookings.unshift({...original,bookingId:'booking-later',startTime:'12:00',endTime:'12:30'});
+  await booking(p,'bookingAdminQueueSubtab');
+  const cards=p.locator('#bookingAdminQueue > details[data-booking-id]');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveAttribute('data-booking-id','booking-1');
+  const card=cards.first();
+  const summary=card.locator(':scope > summary');
+  await expect(summary).toContainText('預約時間：10:00');
+  await expect(summary).toContainText('預約人：QA先生');
+  await expect(summary).toContainText('電話：');
+  await expect(card).not.toHaveAttribute('open','');
+  const quick=summary.getByRole('button',{name:/複製.*預約內容/});
+  await expect(quick).toBeVisible({timeout:3000});
+  if(width===390){await quick.focus();await quick.press('Enter');}
+  else await quick.click();
+  await expect(card).not.toHaveAttribute('open','');
+  const copied=await p.evaluate(()=>navigator.clipboard.readText());
+  expect(copied).toContain('時間：10:00');
+  expect(copied).toContain('QA service');
+  if(width===390){
+    expect(copied).toContain('預約人數：2 位');
+    expect(copied).toContain('預約技師：QA secondary');
+  }
+  await expandGeneralBooking(p);
+  const originalCopy=card.locator('.booking-received-summary [data-booking-admin-action="copy-booking"]');
+  await expect(originalCopy).toBeVisible();
+  await p.evaluate(()=>navigator.clipboard.writeText(''));
+  await originalCopy.click();
+  expect(await p.evaluate(()=>navigator.clipboard.readText())).toBe(copied);
+  await expect(card).toHaveAttribute('open','');
+  expect(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
 });
 
 for(const [key,action] of [['ADMIN_CALENDAR_CRUD','admin.calendar-items.save'],['ADMIN_FIXED_DRAFT_WEEKLY','admin.fixed-tickets.save']])test('RUNNER_REJECTED_'+key+' — rejected update fails evidence and cleans only owned QA draft',async({page:p},info)=>{

@@ -14,6 +14,7 @@
       browserAsset.searchParams.set('service-catalog-access', '20261214-2');
       browserAsset.searchParams.set('root-booking-service-items', '20261215-1');
       browserAsset.searchParams.set('member-cancellation-copy', '20261215-1');
+      browserAsset.searchParams.set('compact-copy', '20261216-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-resources.js') {

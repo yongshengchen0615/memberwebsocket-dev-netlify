@@ -3309,6 +3309,9 @@
       field.textContent = `${label}：${value}`;
       summary.append(field);
     }
+    const quickCopy = createBookingCopyButton(booking);
+    quickCopy.classList.add('booking-compact-copy-button');
+    summary.append(quickCopy);
     return summary;
   }
 
@@ -3724,15 +3727,18 @@
 
     summary.appendChild(renderParticipantDetails(booking, group, hasStoredParticipants));
 
+    summary.appendChild(createBookingCopyButton(booking));
+    return summary;
+  }
+
+  function createBookingCopyButton(booking) {
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
     copyButton.className = 'booking-copy-button';
     copyButton.dataset.bookingAdminAction = 'copy-booking';
     copyButton.textContent = '複製預約內容';
     copyButton.setAttribute('aria-label', `複製 ${isFrontdeskReplacement(booking) ? '櫃檯人員預約' : bookingContactName(booking)} 的預約內容`);
-    summary.appendChild(copyButton);
-
-    return summary;
+    return copyButton;
   }
 
   function summaryMetaItem(label, value) {

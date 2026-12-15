@@ -775,6 +775,17 @@
   display: inline-block;
   margin-inline: 0 12px;
 }
+#bookingAdminQueue .booking-compact-copy-button {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 6px 0 0;
+  white-space: normal;
+}
+#bookingAdminQueue .booking-general-collapsible[open] .booking-compact-copy-button {
+  display: none;
+}
 #bookingAdminQueue .booking-general-compact-summary:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;
