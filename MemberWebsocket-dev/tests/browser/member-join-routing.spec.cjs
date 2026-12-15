@@ -18,6 +18,8 @@ journeys.push({environment:'testing',surface:'booking',fallback:'foreign-config'
               {environment:'testing',surface:'booking',fallback:'other-merchant-join'},
               {environment:'testing',surface:'booking',fallback:'no-callback'},
               {environment:'testing',surface:'booking',fallback:'active-no-callback'},
+              {environment:'testing',surface:'booking',fallback:'conflicting-merchant'},
+              ...['booking','points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'duplicate-merchant'})),
               ...['points','event','calendar'].map(surface=>({environment:'testing',surface,fallback:'no-callback'})));
 for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environment+'_'+surface+(fallback?'_'+fallback:'')+' — membership-required recovery discovers the same merchant membership LIFF',async({page})=>{
  const profile=JSON.parse(fs.readFileSync(path.join(root,'config',environment,'config.json'),'utf8')),calls=[],errors=[],nativeLaunches=[];
@@ -27,9 +29,14 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
  const terms={id:'test-only-terms',version:'1',title:'合成條款',body:'合成條款',required:true};
  const active={memberId:'synthetic-member',displayName:'Synthetic',status:'active',profileComplete:true,membershipRequired:false};
  let joined=false, corruptedReturnLookup=false;
- const noReturn=['expired-join','other-merchant-join','active-no-callback'].includes(fallback);
+ const noReturn=['expired-join','other-merchant-join','active-no-callback','conflicting-merchant'].includes(fallback);
  const callbackWithoutSource=noReturn||['callback-lost-source','source-after-init','no-callback'].includes(fallback);
- const callbackTransform = callbackWithoutSource ? `if(url.includes('/member/')){
+ const duplicateMerchant=['duplicate-merchant','conflicting-merchant'].includes(fallback);
+ const callbackTransform = duplicateMerchant ? `if(url.includes('/member/')){
+   const u=new URL(url);
+   u.searchParams.append('business', ${JSON.stringify(fallback==='conflicting-merchant'?'merchant-b':'merchant-a')});
+   location.assign(u);return;
+ }` : callbackWithoutSource ? `if(url.includes('/member/')){
    const u=new URL(url);u.searchParams.delete('joinFrom');
    if(${JSON.stringify(!['no-callback','active-no-callback'].includes(fallback))})u.searchParams.set('liff.state','/?business=merchant-a');
    const key='member-join-return:v1';
@@ -95,7 +102,7 @@ for(const {environment,surface,fallback} of journeys)test('MEMBER_JOIN_'+environ
  await page.locator('#profilePhone').fill('0912345678');
  await page.locator('#joinTermsAccepted').check();
  await expect(page.locator('#joinTermsAccepted')).toBeChecked();
- if(!callbackWithoutSource)await expect(page).toHaveURL(settledMemberUrl);
+ if(!callbackWithoutSource&&!duplicateMerchant)await expect(page).toHaveURL(settledMemberUrl);
  if(fallback==='source-after-init'){
   await expect(page).toHaveURL(/joinFrom=booking/);
   expect(await page.evaluate(()=>sessionStorage.getItem('member-join-return:v1'))).toBeNull();
