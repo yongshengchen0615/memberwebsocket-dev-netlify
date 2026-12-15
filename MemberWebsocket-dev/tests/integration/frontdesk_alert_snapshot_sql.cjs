@@ -18,11 +18,15 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
    insert into platform_private.tenants values ('${a}','shop-a','${s(a)}'),('${b}','shop-b','${s(b)}');
    create function public.platform_frontdesk_request(p_tenant_id uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_action text,p_body jsonb)
     returns jsonb language plpgsql as $$begin
+     if p_action='bootstrap' and p_tenant_id='${a}' then
+      return jsonb_build_object('staff',jsonb_build_object('status',case when p_actor='local-notify' then 'approved' else 'suspended' end));
+     end if;
      if p_actor<>'local-reviewer' or p_tenant_id<>'${a}' or p_action<>'sync.status' or p_body<>'{}'::jsonb then
       raise exception 'FRONTDESK_REVIEW_REQUIRED'; end if; return '{"revision":"8"}'::jsonb; end$$;
    create function platform_private.require_shared_frontdesk_store(p_actor text,p_channel_id text,p_issuer text,p_issued_at timestamptz,p_tenant_id uuid,p_scope text)
     returns platform_private.tenants language plpgsql as $$declare t platform_private.tenants;begin
-     if p_actor<>'shared-reviewer' or p_tenant_id is distinct from '${b}'::uuid or p_scope<>'read' or p_issuer<>'https://access.line.me' then
+     if p_tenant_id is distinct from '${b}'::uuid or p_issuer<>'https://access.line.me' or
+      not ((p_actor='shared-reviewer' and p_scope='read') or (p_actor='shared-notify' and p_scope='notify')) then
       raise exception 'SHARED_FRONTDESK_STORE_FORBIDDEN'; end if;
      select * into strict t from platform_private.tenants where id=p_tenant_id; return t; end$$;
    create function platform_private.require_source_frontdesk_store(p_source uuid,p_actor text,p_channel_id text,p_issued_at timestamptz,p_target uuid,p_scope text)
@@ -82,6 +86,23 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   await db.exec(`insert into ${s(a)}.bookings select gen_random_uuid(),'pending',null,null,null,null from generate_series(1,512)`);
   assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [] });
   assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows.length, 1);
+  const accessDDL=fs.readFileSync(path.join(migrations,'20261215104500_frontdesk_access_invalidation.sql'),'utf8');
+  await db.exec(accessDDL.slice(accessDDL.indexOf('create function public.platform_frontdesk_access_snapshot')));
+  const access=async(surface,source,slug,actor)=>(await db.query(
+    'select public.platform_frontdesk_access_snapshot($1,$2,$3,$4,$5,now()) as snapshot',
+    [surface,source,slug,actor,'2010999999'])).rows[0].snapshot;
+  for(const result of [await access('local',a,null,'local-notify'),await access('shared',null,'shop-b','shared-notify')]){
+    assert.deepEqual(Object.keys(result),['topic']);assert.match(result.topic,/^frontdesk-access:[a-f0-9]{64}$/);
+  }
+  await assert.rejects(access('local',a,null,'revoked'),/FRONTDESK_REVIEW_REQUIRED/);
+  await assert.rejects(access('shared',null,'shop-a','shared-notify'),/SHARED_FRONTDESK_STORE_FORBIDDEN/);
+  await assert.rejects(call('local',a,null,'local-notify'),/FRONTDESK_REVIEW_REQUIRED/);
+  await assert.rejects(call('shared',null,'shop-b','shared-notify'),/SHARED_FRONTDESK_STORE_FORBIDDEN/);
+  assert.deepEqual((await db.query(`select
+   has_function_privilege('anon','public.platform_frontdesk_access_snapshot(text,uuid,text,text,text,timestamptz)','execute') anon,
+   has_function_privilege('authenticated','public.platform_frontdesk_access_snapshot(text,uuid,text,text,text,timestamptz)','execute') authenticated,
+   has_function_privilege('service_role','public.platform_frontdesk_access_snapshot(text,uuid,text,text,text,timestamptz)','execute') service`)).rows[0],
+   {anon:false,authenticated:false,service:true});
   const acl = (await db.query(`select
    has_function_privilege('anon','public.platform_frontdesk_alert_snapshot(text,uuid,text,text,text,timestamptz,uuid)','execute') anon,
    has_function_privilege('authenticated','public.platform_frontdesk_alert_snapshot(text,uuid,text,text,text,timestamptz,uuid)','execute') authenticated,

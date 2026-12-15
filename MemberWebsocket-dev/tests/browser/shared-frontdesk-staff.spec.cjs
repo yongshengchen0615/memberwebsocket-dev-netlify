@@ -89,7 +89,8 @@ async function setup(page, options = {}) {
     if (input.action === 'shared-frontdesk.idle' && options.idlePolicy) return ok({active:true});
     if (input.idToken !== token) return fail(401, 'AUTH_INVALID', 'LINE 登入失效。');
     if (input.action === 'shared-frontdesk.bootstrap') {
-      const state=structuredClone({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}) });
+      const state=structuredClone({ staff: fixture.staff, stores: fixture.staff?.status === 'approved' ? fixture.stores : [],...(fixture.technicianWorkspace?{technicianWorkspace:true}:{}),
+        ...(fixture.reviewDestination&&input.reviewBusiness==='shop-a'?{pendingRedirectUrl:fixture.reviewDestination}:{}) });
       if(fixture.bootstrapHold){
         const hold=fixture.bootstrapHold;fixture.bootstrapHold=null;
         hold.started.resolve();await hold.released.promise;
@@ -100,6 +101,7 @@ async function setup(page, options = {}) {
       fixture.staff = { status: 'pending', displayName: '測試人員' };
       return ok(fixture.staff);
     }
+    if(options.accessWatch&&input.action==='shared-frontdesk.sync.status'&&input.alertSnapshot?.accessOnly===true)return ok({});
     const store = fixture.stores.find(item => item.business === input.business);
     const verify = input.action === 'shared-frontdesk.notifications.verify';
     if (!store || fixture.staff?.status !== 'approved' || (verify ? !store.canNotify : !store.canConfirm && !store.canReject))
@@ -147,15 +149,17 @@ async function setup(page, options = {}) {
 test('AC-SHARED-STAFF-001: signup cannot open stores before approval, approved staff chooses only one opted-in store', async ({ page }) => {
   const fixture = await setup(page, { staff: null, width: 320 });
   await page.goto(origin + '/frontdesk-shared/');
-  await expect(page.locator('#staffBadge')).toHaveText('尚未申請');
+  await expect(page.locator('#staffBadge')).toHaveText('待審核');
   expect(fixture.requests).toEqual([
     { action: 'shared-frontdesk.public' }, { action: 'shared-frontdesk.bootstrap', idToken: token },
+    { action: 'shared-frontdesk.apply', idToken: token }, { action: 'shared-frontdesk.bootstrap', idToken: token },
   ]);
   expect(await page.evaluate(() => lineCalls)).toEqual([['init', liffId], ['token']]);
   await expect(page.getByRole('combobox', { name: '商家', exact: true })).toBeHidden();
-  await page.getByRole('button', { name: '送出共用櫃檯申請' }).click();
-  await expect(page.locator('#staffBadge')).toHaveText('待審核');
   await expect(page.locator('#bookingPanel')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#staffBadge')).toHaveText('待審核');
+  expect(fixture.requests.filter(input => input.action==='shared-frontdesk.apply')).toHaveLength(1);
   fixture.staff.status = 'approved';
   await page.getByRole('button', { name: '重新整理權限' }).click();
   await expect(page.locator('#staffBadge')).toHaveText('已核准');
@@ -794,4 +798,49 @@ test('AC-TW-PHONE-004: shared desk shows 09, keeps the dial target and does not 
   const masked=page.getByText('0912-***-678',{exact:true});
   await expect(masked).toBeVisible();
   await expect(masked.locator('xpath=ancestor-or-self::a')).toHaveCount(0);
+});
+
+test('AC-SHARED-REVIEW-REDIRECT — open shared workspace clears immediately before a verified shop redirect',async({page})=>{
+ const fixture=await setup(page,{idlePolicy:true});
+ const target='https://waiting.example.test/review';
+ await page.route('**/frontdesk/tab-alert-connection.js?*',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.denyShared=()=>options.onDenied(key,403);},clear(){}};}};'}));
+ await page.route(target,route=>{
+  expect(route.request().headers().referer).toBeUndefined();
+  return route.fulfill({contentType:'text/html',body:'<h1>等待審核</h1>'});
+ });
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(page.locator('#bookingList')).toContainText('甲客戶');
+ await page.waitForFunction(()=>typeof window.denyShared==='function');
+ fixture.staff.status='suspended';
+ fixture.reviewDestination=target;
+ const hold={started:Promise.withResolvers(),released:Promise.withResolvers()};
+ fixture.bootstrapHold=hold;
+ await page.evaluate(()=>window.denyShared());
+ try{
+  await expect(page.locator('#bookingList')).not.toContainText('甲客戶');
+  await expect.poll(()=>fixture.requests.at(-1)?.reviewBusiness,{timeout:1800}).toBe('shop-a');
+ }finally{hold.released.resolve();}
+ await expect(page).toHaveURL(target);
+ expect(fixture.requests.filter(r=>r.action==='shared-frontdesk.apply')).toHaveLength(0);
+});
+
+test('AC-SHARED-ACCESS-WATCH — notify-only shop authenticates a revocation watch without reading bookings',async({page})=>{
+ const fixture=await setup(page,{idlePolicy:true,accessWatch:true});
+ const target='https://waiting.example.test/review';
+ fixture.stores=[{business:'shop-a',name:'甲商家',canNotify:true,canConfirm:false,canReject:false}];
+ await page.route('**/frontdesk/tab-alert-connection.js?*',route=>route.fulfill({contentType:'text/javascript',body:
+  'window.FrontdeskTabAlertConnection={mount(options){return {setScope(key){window.denyShared=async()=>{await options.open(key,new AbortController().signal);options.onDenied(key,403);};},clear(){}};}};'}));
+ await page.route(target,route=>route.fulfill({contentType:'text/html',body:'<h1>等待審核</h1>'}));
+ await page.goto(origin+'/frontdesk-shared/?business=shop-a');
+ await expect(page.locator('#bookingPanel')).toBeHidden();
+ await expect.poll(()=>page.evaluate(()=>typeof window.denyShared),{timeout:1800}).toBe('function');
+ fixture.stores=[];fixture.reviewDestination=target;
+ await page.evaluate(()=>window.denyShared());
+ await expect(page).toHaveURL(target);
+ const actions=fixture.requests.filter(r=>r.action==='shared-frontdesk.sync.status');
+ expect(actions).toHaveLength(1);
+ expect(actions[0].business).toBe('shop-a');
+ expect(actions[0].alertSnapshot).toEqual({listen:true,accessOnly:true});
+ expect(fixture.requests.some(r=>r.action==='shared-frontdesk.bookings')).toBe(false);
 });

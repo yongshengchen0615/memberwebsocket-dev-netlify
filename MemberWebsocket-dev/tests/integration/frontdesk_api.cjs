@@ -388,12 +388,12 @@ test('frontdesk edit transport validates the selection, binds the tenant and act
  assert.deepEqual(calls.slice(n).find(x=>x.name==='platform_frontdesk_booking_edit').args.p_body.participants,people);
 });
 
-test('AC-FD-AUTO-002: no anonymous redirect, only verified pending staff receive the saved destination',async()=>{
+test('AC-FD-AUTO-002: saved redirect is private to verified LINE users and only applies when unapproved',async()=>{
  const {createFrontdeskHandler}=await import('../../supabase/functions/_shared/frontdesk-handler.mjs');
  const target='https://help.example.test/frontdesk-wait',tenant='10000000-0000-4000-8000-000000000007';
- let staff=null,tracked=false,proof=false;
+ let staff=null,tracked=false,proof=false,verified=true;
  const desk=createFrontdeskHandler({allowedOrigins:new Set(['https://allowed.test']),encryptionKey:()=>assert.fail('no secrets'),
-  verifyIdentity:async token=>{assert.equal(token,'synthetic-staff');return {lineUserId:'U'+'4'.repeat(32),issuedAtMs:Date.now()};},
+  verifyIdentity:async token=>{assert.equal(token,'synthetic-staff');if(!verified)throw Error('unverified');return {lineUserId:'U'+'4'.repeat(32),issuedAtMs:Date.now()};},
   fetchImpl:()=>assert.fail('no provider call'), db:{rpc:async(name,args)=>{
    if(name==='consume_api_rate_limit')return {data:true};
    if(name==='platform_frontdesk_context')return {data:{id:tenant,slug:'shop-a',name:'合成商家',frontdesk:{
@@ -407,13 +407,17 @@ test('AC-FD-AUTO-002: no anonymous redirect, only verified pending staff receive
   body:JSON.stringify({action,business:'shop-a',idToken:'synthetic-staff',syncLineName:false,pendingRedirectUrl:'https://ignored.example.test',...extra})}))).json();
  const get=async()=> (await run('frontdesk.bootstrap')).data;
  assert.equal((await run('frontdesk.public')).data.frontdesk.pendingRedirectUrl,undefined);
- assert.equal((await get()).pendingRedirectUrl,undefined);
- for(const status of ['approved','rejected','suspended']){
-  staff={status,oaVerified:true};
-  assert.equal((await get()).pendingRedirectUrl,undefined);
+ verified=false; assert.equal((await run('frontdesk.bootstrap')).data,undefined);
+ verified=true; assert.equal((await get()).pendingRedirectUrl,target);
+ for(const status of ['rejected','suspended','pending']){
+  staff={status,oaVerified:false};
+  assert.equal((await get()).pendingRedirectUrl,target,status);
  }
- staff={status:'pending',oaVerified:false};assert.equal((await get()).pendingRedirectUrl,undefined);
- staff.oaVerified=true;assert.equal((await get()).pendingRedirectUrl,target);
- tracked=true;assert.equal((await get()).pendingRedirectUrl,undefined);
+ for(const mode of ['review','notify_only']){
+  staff={status:'approved',permissionMode:mode,oaVerified:false};
+  assert.equal((await get()).pendingRedirectUrl,undefined,mode);
+ }
+ staff={status:'pending',oaVerified:true};tracked=true;
+ assert.equal((await get()).pendingRedirectUrl,target);
  proof=true;assert.equal((await get()).pendingRedirectUrl,target);
 });

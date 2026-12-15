@@ -9,11 +9,12 @@ export function frontdeskAlertInput(action, body) {
  const input = body.alertSnapshot;
  const isValid = action === 'sync.status' && body.frontdeskIdle !== undefined &&
   input && typeof input === 'object' && !Array.isArray(input) &&
-  Object.keys(input).every(key => key === 'bookingId' || key === 'listen') &&
+  Object.keys(input).every(key => key === 'bookingId' || key === 'listen' || key === 'accessOnly') &&
   (input.listen === undefined || input.listen === true) &&
+  (input.accessOnly === undefined || (input.accessOnly === true && input.listen === true && input.bookingId === undefined)) &&
   (input.bookingId === undefined || typeof input.bookingId === 'string' && bookingId.test(input.bookingId));
  if (!isValid) throw new PlatformError(400, 'PLATFORM_INVALID_INPUT', '無法確認預約提醒範圍。');
- return { bookingId: input.bookingId ?? null, listen: input.listen === true };
+ return { bookingId: input.bookingId ?? null, listen: input.listen === true, ...(input.accessOnly===true?{accessOnly:true}:{}) };
 }
 
 export function frontdeskAlertProjection(value) {

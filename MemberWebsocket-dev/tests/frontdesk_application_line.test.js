@@ -29,7 +29,7 @@ test('AC-002: explicit reverification chat is guarded by LINE 1:1 chat, OA confi
 
 test('AC-003: first entry persists the application before reading pending status and never sends a personal chat',()=>{
  const app=source('frontdesk/app.js');
- const start=app.indexOf('if(applyOnEntry&&isJoinEntry&&!data.staff');
+ const start=app.indexOf('if(applyOnEntry&&!data.staff');
  const end=app.indexOf('if(data.notificationRoute)',start);
  assert.ok(start>0&&end>start);
  const automatic=app.slice(start,end);

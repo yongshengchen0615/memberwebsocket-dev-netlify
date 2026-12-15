@@ -3,10 +3,12 @@ const { flush } = require('./realtime-lifecycle-harness.cjs');
 function frontdeskSyncHarness(source) {
   const app = source || fs.readFileSync(path.join(__dirname, '../../frontdesk/app.js'), 'utf8');
   const start = app.indexOf(' const canSync='), end = app.indexOf(' // The rejection dialog', start);
+  const denialStart = app.indexOf(' async function reconcileReviewDenial(');
+  const denialEnd = app.indexOf(' function confirmFrontdeskReview(', denialStart);
   const eventsStart = app.lastIndexOf(" document.addEventListener('visibilitychange'");
   const eventsEnd = app.indexOf(" window.addEventListener('pageshow'", eventsStart);
-  if (start < 0 || end < start || eventsStart < 0 || eventsEnd < eventsStart) throw Error('FRONTDESK_SYNC_BOUNDARY_MISSING');
-  const timers = new Map(), listeners = new Map(), probes = [], loads = [], heldLoads = [], failures = [], alertClears = [];
+  if (start < 0 || end < start || denialStart < 0 || denialEnd < denialStart || eventsStart < 0 || eventsEnd < eventsStart) throw Error('FRONTDESK_SYNC_BOUNDARY_MISSING');
+  const timers = new Map(), listeners = new Map(), probes = [], loads = [], heldLoads = [], stateReads = [], failures = [], alertClears = [];
   let now = 0, timerId = 0, holdLoad = false;
   const events = prefix => ({
     addEventListener(type, fn) { listeners.set(prefix + type, fn); },
@@ -14,18 +16,20 @@ function frontdeskSyncHarness(source) {
   const document = { ...events('d:'), visibilityState: 'visible' }, navigator = { onLine: true };
   const context = {
     tabAlert: { clear() { alertClears.push(now); } },
-    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, busy: false, pending: new Map(), status: {},
+    window: events('w:'), document, navigator, idToken: 'synthetic-staff', idleSession: null, busy: false, pending: new Map(), pendingReads: new Map(), pendingAfterIdle: false, activeTech: null, historyLoaded: false, epoch: 0, status: {},
     setTimeout(fn, delay) { const key = ++timerId; timers.set(key, { fn, at: now + delay }); return key; },
     clearTimeout(key) { timers.delete(key); },
-    request(action) { return new Promise((resolve, reject) => probes.push({ action, resolve, reject })); },
+    request(action, options) { return new Promise((resolve, reject) => (action==='frontdesk.bootstrap'?stateReads:probes).push({ action, options, resolve, reject })); },
     load() { loads.push(now); return holdLoad ? new Promise(resolve => heldLoads.push(resolve)) : Promise.resolve(true); },
-    failure(error) { failures.push(error); },
+    authError(code, message) { return { code, message, denied: true }; },
+    pendingRedirectUrl() { return null; },
+    failure(error) { failures.push(error); context.epoch++; context.stop(); },
   };
   const declarations = / let syncTimer=[^;]+;/.exec(app)?.[0];
-  vm.runInNewContext(declarations + app.slice(start, end) + app.slice(eventsStart, eventsEnd) +
+  vm.runInNewContext(declarations + app.slice(start, end) + app.slice(denialStart, denialEnd) + app.slice(eventsStart, eventsEnd) +
     '\nthis.start=startSync;this.stop=stopSync;', context);
   return {
-    document, navigator, probes, loads, failures, timers, context, alertClears,
+    document, navigator, probes, stateReads, loads, failures, timers, context, alertClears,
     start: context.start, stop: context.stop,
     emit(type, documentEvent = false) { listeners.get((documentEvent ? 'd:' : 'w:') + type)?.(); },
     holdLoad() { holdLoad = true; },

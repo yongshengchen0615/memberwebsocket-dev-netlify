@@ -16,7 +16,7 @@
   const verifyNotificationButton = byId('verifyNotification'), notificationOaLink = byId('notificationOaLink');
   const pagination = byId('bookingPagination'), previousBookings = byId('previousBookings'), nextBookings = byId('nextBookings');
   const portalStates = {
-    new: ['尚未申請', '先用本人 LINE 帳號送審。總管理員核准、開放指定商家且該商家同意後，才可使用。'],
+    new: ['尚未申請', '確認 LINE 身分後會自動送審。總管理員核准、開放指定商家且該商家同意後，才可使用。'],
     pending: ['待審核', '申請已送出，請等待總管理員審核。'],
     approved: ['已核准', '僅顯示已授權的商家。每家商家的通知、確認與拒絕權限互相獨立。'],
     rejected: ['未通過', '請聯絡總管理員確認資格。'],
@@ -55,25 +55,26 @@
   const mayWrite = (store, status) => status === 'confirmed' ? store?.canConfirm === true :
     status === 'rejected' && store?.canReject === true;
   const current = active => active != null && scope === active && !active.controller.signal.aborted;
-  const alertKey = store => JSON.stringify([store.business, store.canConfirm, store.canReject]);
+  const alertKey = store => JSON.stringify([store.business, store.canConfirm, store.canReject, !canRead(store)]);
   const tabAlert = window.FrontdeskTabAlertConnection?.mount({
     document, status: byId('frontdeskTabAlert'),
     open(key, signal) {
       const idle = idleSession?.payload({interactive:false});
       if (!idToken || !idle || idle.operation !== 'check') throw asError(idleMessage, {status:401,
         code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
-      const [business] = JSON.parse(key);
+      const [business,,,accessOnly] = JSON.parse(key);
       return fetch(endpoint, {method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
         signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
         headers:{'Content-Type':'application/json',apikey:String(config.supabasePublishableKey)},
-        body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,frontdeskIdle:idle,alertSnapshot:{listen:true}})});
+        body:JSON.stringify({action:'shared-frontdesk.sync.status',business,idToken,frontdeskIdle:idle,alertSnapshot:{listen:true,...(accessOnly?{accessOnly:true}:{})}})});
     },
     onDenied(key, status, code) {
       const expired=code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs());
       const error = asError(expired?idleMessage:status===401?'櫃檯登入已失效，請重新登入。':'目前沒有此商家的預約權限。',
         {status,...(expired?{code:'FRONTDESK_IDLE_EXPIRED'}:{})});
-      if (status===401) { accessDenialEpoch++; handlePortalError(error); }
-      else if (scope && alertKey(scope.store)===key) handleScopeError(error,scope,portalStatus);
+      if(expired){accessDenialEpoch++;handlePortalError(error);return;}
+      if(scope&&alertKey(scope.store)===key)void reconcileAlertDenial(scope,error);
+      else if(status===401){accessDenialEpoch++;handlePortalError(error);}
       else accessDenialEpoch++;
     },
   });
@@ -435,9 +436,10 @@
       notificationPanel.hidden = false;
       setNotificationOa(store.oaId);
     }
-    if (!eligible) return;
-    if (idleSession?.payload({interactive:false})?.operation==='check') tabAlert?.setScope(alertKey(store));
+    if ((eligible||(!canRead(store)&&store.canNotify))&&idleSession?.payload({interactive:false})?.operation==='check')
+      tabAlert?.setScope(alertKey(store));
     else tabAlert?.clear();
+    if (!eligible) return;
     bookingPanel.hidden = false;
     if(statusTabs)statusTabs.hidden=!technicianWorkspace;
     byId('sharedLegacyView').hidden=technicianWorkspace;
@@ -461,7 +463,7 @@
   }
 
   async function refreshAccess({ selection = scope?.store.business || storePicker.value || '', preserveStatus = false,
-    preserveActiveDraft = false } = {}) {
+    preserveActiveDraft = false, reviewBusiness = selection } = {}) {
     if (portalBusy) return;
     if (!idToken) { await start(); return; }
     const marker = portalEpoch, denialMarker = accessDenialEpoch;
@@ -472,7 +474,7 @@
     if (!draftScope) clearPortal(true);
     if (!preserveStatus) message(portalStatus, '正在確認共用櫃檯資格及商家權限…');
     try {
-      const data = await request('shared-frontdesk.bootstrap');
+      const data = await reviewEntry(reviewBusiness);
       if (marker !== portalEpoch) return;
       // An authorization denial from the active operation is stronger than
       // any bootstrap response that was already in flight.
@@ -487,6 +489,11 @@
       // refreshed grants to the latest selection, never restore the old one.
       const currentSelection = draftScope ? latestScope?.store.business || storePicker.value || '' : selection;
       if (draftScope) clearPortal(true);
+      // Never navigate away from a newer merchant selected during the read.
+      if((!currentSelection||currentSelection===reviewBusiness)&&data?.pendingRedirectUrl){
+        clearPortal();
+        if(redirectToReviewDestination(data))return;
+      }
       renderPortal(data, currentSelection);
     } catch (error) {
       if (marker === portalEpoch) {
@@ -503,6 +510,46 @@
     }
   }
 
+  function reviewEntry(business) {
+    return request('shared-frontdesk.bootstrap',{details:business?{reviewBusiness:business}:{}});
+  }
+
+  function redirectToReviewDestination(data) {
+    const value=data?.pendingRedirectUrl;
+    if(typeof value!=='string'||value.length>2048||!/^https:\/\//i.test(value)||/[\s\\]/u.test(value))return false;
+    try{
+      const url=new URL(value);
+      if(url.protocol!=='https:'||url.username||url.password||url.port||
+        /^\/frontdesk(?:-shared)?(?:\/|$)/i.test(decodeURIComponent(url.pathname)))return false;
+      message(portalStatus,'正在開啟商家指定頁面…');
+      location.replace(url.href);
+      return true;
+    }catch{return false;}
+  }
+
+  async function reconcileAlertDenial(active,error) {
+    if(!current(active)||!idToken)return;
+    const business=active.store.business,token=idToken,marker=++portalEpoch;
+    accessDenialEpoch++;
+    portalSignal.abort();
+    portalSignal=new AbortController();
+    clearPortal();
+    for(const key of pending.keys())if(key.startsWith(business+':'))pending.delete(key);
+    portalBusy=true;
+    refreshPortal.disabled=true;
+    message(portalStatus,error.message,true);
+    const live=()=>marker===portalEpoch&&token===idToken;
+    try{
+      const data=await reviewEntry(business);
+      if(!live()||redirectToReviewDestination(data))return;
+      renderPortal(data);
+    }catch(followup){
+      if(live())handlePortalError(followup.status===401||followup.status===403?followup:error);
+    }finally{
+      if(marker===portalEpoch){portalBusy=false;refreshPortal.disabled=false;}
+    }
+  }
+
   function handleScopeError(error, active, surface) {
     if (!current(active)) return;
     if (error.status === 401) {
@@ -514,7 +561,7 @@
       for (const key of pending.keys()) if (key.startsWith(deniedBusiness + ':')) pending.delete(key);
       clearScope();
       message(portalStatus, error.message || '此商家的權限已變更。', true);
-      void refreshAccess({ selection: '', preserveStatus: true });
+      void refreshAccess({ selection: '', reviewBusiness: deniedBusiness, preserveStatus: true });
     } else message(surface, error.message || '暫時無法載入資料。', true);
   }
 
@@ -544,6 +591,7 @@
     idleExpired=false;
     refreshPortal.textContent='重新整理權限';
     const marker = ++portalEpoch;
+    let autoApply = false;
     portalSignal.abort();
     portalSignal = new AbortController();
     idToken = '';
@@ -566,10 +614,11 @@
       const verified = await signIn(info.liffId, () => marker === portalEpoch);
       if (marker !== portalEpoch || !verified) return;
       idToken = verified;
-      const data = await request('shared-frontdesk.bootstrap');
-      if (marker !== portalEpoch) return;
+      const data = await reviewEntry(preferredBusiness);
+      if (marker !== portalEpoch || redirectToReviewDestination(data)) return;
       message(portalStatus, '已確認 LINE 身分。');
       renderPortal(data, preferredBusiness);
+      autoApply = data.staff === null;
     } catch (error) {
       if (marker === portalEpoch) handlePortalError(error);
     } finally {
@@ -578,6 +627,9 @@
         refreshPortal.disabled = false;
       }
     }
+    // The general shared entrance has no trusted merchant. Apply to the
+    // global review queue without selecting a merchant from the URL.
+    if (marker === portalEpoch && autoApply) await apply();
   }
 
   async function apply() {
@@ -592,8 +644,8 @@
       await request('shared-frontdesk.apply', { write: true });
       committed = true;
       if (marker !== portalEpoch) return;
-      const data = await request('shared-frontdesk.bootstrap');
-      if (marker !== portalEpoch) return;
+      const data = await reviewEntry(preferredBusiness);
+      if (marker !== portalEpoch || redirectToReviewDestination(data)) return;
       renderPortal(data, preferredBusiness);
       message(portalStatus, '已送出申請，請等待總管理員審核。');
     } catch (error) {

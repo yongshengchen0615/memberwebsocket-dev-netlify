@@ -6,6 +6,7 @@ import { frontdeskTechnicianActions,frontdeskTechnicianWorkspaceInput } from './
 import { bookingEditInput } from './frontdesk-booking-edit-input.mjs';
 import { readRequestBytes } from './request-ingress.mjs';
 import { frontdeskAlertInput } from './frontdesk-alert-snapshot.mjs';
+import { normalizePendingRedirectUrl } from './frontdesk-pending-redirect.mjs';
 import { frontdeskAlertResponse } from './frontdesk-alert-stream.mjs';
 
 const issuer = 'https://access.line.me';
@@ -107,6 +108,9 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       const needsStore=!['public','bootstrap','apply','idle'].includes(action);
       if (needsStore?(typeof body.business!=='string'||body.business.length<3||body.business.length>40||!businessSlug.test(body.business))
         :body.business!==undefined) throw invalid();
+      const reviewBusiness=body.reviewBusiness;
+      if(reviewBusiness!==undefined&&(action!=='bootstrap'||typeof reviewBusiness!=='string'||
+        reviewBusiness.length<3||reviewBusiness.length>40||!businessSlug.test(reviewBusiness))) throw invalid();
       const alertInput=frontdeskAlertInput(action,body);
       const input=fieldsFor(action,body);
       await rate('shared-frontdesk:ingress:'+(request.headers.get('x-forwarded-for')||'none').slice(0,220),false);
@@ -126,13 +130,19 @@ export function createSharedFrontdeskHandler({db,allowedOrigins,trackBackground,
       const identityArgs={p_actor:identity.lineUserId,p_channel_id:portal.loginChannelId,
         p_issued_at:new Date(identity.issuedAtMs).toISOString()};
       if (alertInput) {
-        const read=()=>rpc('platform_frontdesk_alert_snapshot',{...identityArgs,p_surface:'shared',
-          p_source:null,p_slug:body.business,p_booking_id:alertInput.bookingId});
+        const scope={...identityArgs,p_surface:'shared',p_source:null,p_slug:body.business};
+        const read=()=>alertInput.accessOnly?rpc('platform_frontdesk_access_snapshot',scope):
+          rpc('platform_frontdesk_alert_snapshot',{...scope,p_booking_id:alertInput.bookingId});
         return await frontdeskAlertResponse({request,headers,json,mode:alertInput,listenAlert,read,recheckIdle,expiresAtMs:identity.expiresAtMs});
       }
       if (action==='bootstrap') {
-        const result=await rpc('platform_shared_frontdesk_bootstrap',{...identityArgs,p_issuer:issuer});
-        return json({ok:true,data:{...result,...(result?.staff?.status==='approved'?{technicianWorkspace:true}:{})}});
+        const args={...identityArgs,p_issuer:issuer};
+        const raw=reviewBusiness===undefined?await rpc('platform_shared_frontdesk_bootstrap',args):
+          await rpc('platform_shared_frontdesk_review_entry',{...args,p_slug:reviewBusiness});
+        const {pendingRedirectUrl,...result}=raw??{};
+        const redirect=reviewBusiness===undefined?null:normalizePendingRedirectUrl(pendingRedirectUrl,portal.liffId);
+        return json({ok:true,data:{...result,...(redirect?{pendingRedirectUrl:redirect}:{}),
+          ...(result.staff?.status==='approved'?{technicianWorkspace:true}:{})}});
       }
       if (action==='apply') {
         const name=Array.from(String(identity.displayName||'LINE 使用者').replace(/[\u0000-\u001f\u007f-\u009f]/g,'').trim()).slice(0,120).join('');

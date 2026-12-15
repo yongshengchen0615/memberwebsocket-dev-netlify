@@ -60,6 +60,7 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
        !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(targetBusiness)))
     throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請選擇已採用共用櫃檯的商家。');
    const alertInput=frontdeskAlertInput(actions.get(body.action),body);
+   if(alertInput?.accessOnly&&targetBusiness!==undefined)throw new PlatformError(400,'PLATFORM_INVALID_INPUT','無法確認櫃檯身分範圍。');
    const workspaceInput=frontdeskTechnicianActions.has(actions.get(body.action))?frontdeskTechnicianWorkspaceInput(actions.get(body.action),body):null;
    const editInput=editActions.has(body.action)?bookingEditInput(body,actions.get(body.action)):null;
    const cursor=editInput||workspaceInput?undefined:body.cursor;
@@ -140,8 +141,10 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
    const staffIdentity={p_source:context.id,p_actor:identity.lineUserId,p_channel_id:context.frontdesk.loginChannelId,
     p_issued_at:new Date(identity.issuedAtMs).toISOString()};
    if(alertInput){
-    const read=()=>rpc('platform_frontdesk_alert_snapshot',{...staffIdentity,
-     p_surface:targetBusiness===undefined?'local':'source',p_slug:targetBusiness??null,p_booking_id:alertInput.bookingId});
+    const read=()=>alertInput.accessOnly
+     ?rpc('platform_frontdesk_access_snapshot',{...staffIdentity,p_surface:'local',p_slug:null})
+     :rpc('platform_frontdesk_alert_snapshot',{...staffIdentity,
+      p_surface:targetBusiness===undefined?'local':'source',p_slug:targetBusiness??null,p_booking_id:alertInput.bookingId});
     return await frontdeskAlertResponse({request,headers,json,mode:alertInput,listenAlert,read,recheckIdle,expiresAtMs:identity.expiresAtMs});
    }
    if(body.action==='frontdesk.source.stores'){
@@ -245,8 +248,10 @@ export function createFrontdeskHandler({db,allowedOrigins,verifyIdentity=(idToke
      }
     }catch{console.warn('FRONTDESK_LINE_NAME_SYNC_UNAVAILABLE');}
    }
-   if(body.action==='frontdesk.bootstrap'&&data?.staff?.status==='pending'&&data.staff.oaVerified===true&&
-      (!trackedRoute||data.staff.notificationVerified===true)){
+   // This is an authenticated status handoff, not a grant or OA proof.
+   // Public configuration and approved staff never receive the destination.
+   if(body.action==='frontdesk.bootstrap'&&data&&(!data.staff||
+      ['pending','rejected','suspended'].includes(data.staff.status))){
     const redirect=normalizePendingRedirectUrl(context.frontdesk.pendingRedirectUrl,context.frontdesk.liffId);
     if(redirect)data.pendingRedirectUrl=redirect;
    }

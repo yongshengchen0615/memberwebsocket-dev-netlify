@@ -39,7 +39,8 @@
  const idleMessage='櫃檯已閒置 30 分鐘，請重新登入。';
  const tabAlert=window.FrontdeskTabAlertConnection?.mount({
   document,status:document.getElementById('frontdeskTabAlert'),
-  open(_scope,signal){
+  open(scope,signal){
+   const accessOnly=JSON.parse(scope)[4]===true;
    const idle=idleSession?.payload({interactive:false});
    if(!idToken||!idle||idle.operation!=='check')throw Object.assign(Error(idleMessage),{status:401,
     code:idToken&&idleSession&&!idle?'FRONTDESK_IDLE_EXPIRED':'FRONTDESK_AUTH_INVALID'});
@@ -48,14 +49,16 @@
     signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),
     headers:{'Content-Type':'application/json',apikey:config.supabasePublishableKey},
     body:JSON.stringify({action:'frontdesk.sync.status',business,idToken,frontdeskIdle:idle,
-     ...(targetBusiness?{targetBusiness}:{}),alertSnapshot:{listen:true,...(bookingId?{bookingId}:{})}})});
+     ...(!accessOnly&&targetBusiness?{targetBusiness}:{}),alertSnapshot:{listen:true,...(accessOnly?{accessOnly:true}:bookingId?{bookingId}:{})}})});
   },
   onDenied(_scope,status,code){
    if(code==='FRONTDESK_IDLE_EXPIRED'||(status===401&&idleSession&&!idleSession.remainingMs())){
     failure(authError('FRONTDESK_IDLE_EXPIRED',idleMessage));return;
    }
-   failure(status===401?authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'):
-    authError('FRONTDESK_REVIEW_REQUIRED','目前沒有此商家的預約權限。'));
+   if(status===401){
+    void reconcileReviewDenial(authError('FRONTDESK_AUTH_INVALID','櫃檯登入已失效，請重新登入。'));return;
+   }
+   void reconcileReviewDenial(authError(code||'FRONTDESK_REVIEW_REQUIRED','目前沒有此商家的預約權限。'));
   }
  });
  const LOGIN_QUERY='frontdesk_line_reauth',LOGIN_KEY='frontdesk_line_reauth:'+business,LOGIN_AGE_MS=300000;
@@ -211,6 +214,35 @@
    idToken=null;
    if(['AUTH_INVALID','FRONTDESK_AUTH_INVALID'].includes(error.code))
     status.textContent='LINE 身分已失效，請重新開啟商家櫃檯入口完成身分驗證。';
+  }
+ }
+ async function reconcileReviewDenial(error){
+  // Hide private data immediately. The follow-up reads only the current
+  // authenticated staff state, without renewing identity or resubmitting.
+  const authInvalid=['FRONTDESK_AUTH_INVALID','AUTH_INVALID'].includes(error.code);
+  // The database returns an invalid-session result for an older token after
+  // staff revocation. Bootstrap may verify identity but never restore reads.
+  failure(authInvalid?authError('FRONTDESK_REVIEW_REQUIRED',error.message):error);
+  const token=idToken,generation=epoch;
+  if(!token||(!authInvalid&&!['FRONTDESK_REVIEW_REQUIRED','FRONTDESK_ALERT_SCOPE_CHANGED'].includes(error.code)))return;
+  pending.clear();pendingAfterIdle=false;activeTech=null;historyLoaded=false;
+  pendingReads.clear(); // Never reuse a bootstrap that started before denial.
+  const current=()=>generation===epoch&&token===idToken;
+  try{
+   const data=await request('frontdesk.bootstrap',{syncLineName:false});
+   if(!current())return;
+   if(!authInvalid&&data?.staff?.status==='approved'&&data.staff.permissionMode==='notify_only'){
+    await load({verifiedNotifyState:data});
+    return;
+   }
+   const redirect=data?.staff?.status==='approved'?null:pendingRedirectUrl(data?.pendingRedirectUrl);
+   if(!redirect){if(authInvalid)failure(error);return;}
+   status.textContent='正在開啟商家指定頁面…';
+   location.replace(redirect);
+  }catch(followup){
+   if(!current())return;
+   if(['FRONTDESK_IDLE_EXPIRED','FRONTDESK_AUTH_INVALID','AUTH_INVALID','AUTH_REQUIRED'].includes(followup.code))failure(followup);
+   else if(authInvalid)failure(error);
   }
  }
  function confirmFrontdeskReview(booking,next,reason='',phoneBooking=null){
@@ -565,7 +597,7 @@
   }catch(error){
    if(sessionGeneration!==syncSessionGeneration||token!==idToken||!syncEnabled)return;
    if(error.denied||['FRONTDESK_REVIEW_REQUIRED','FRONTDESK_AUTH_INVALID'].includes(error.code)){
-    stopSync();failure(error);return;
+    void reconcileReviewDenial(error);return;
    }
    if(generation!==syncGeneration)return;
    syncFailures++;
@@ -922,13 +954,12 @@
    return url.href;
   }catch{return null;}
  }
- async function load({expectedSyncGeneration,syncLineName=false,applyOnEntry=false}={}){
+ async function load({expectedSyncGeneration,syncLineName=false,applyOnEntry=false,verifiedNotifyState=null}={}){
   const generation=++epoch;
   const stale=()=>generation!==epoch||(expectedSyncGeneration!==undefined&&expectedSyncGeneration!==syncGeneration);
-  let data=await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
+  let data=verifiedNotifyState??await request('frontdesk.bootstrap',{syncLineName,includeSharedStores:true});if(stale())return false;
   let applicationError=null;
-  const isJoinEntry=!bookingId&&!targetBusiness;
-  if(applyOnEntry&&isJoinEntry&&!data.staff&&frontdeskPolicy?.notificationReady!==false){
+  if(applyOnEntry&&!data.staff&&frontdeskPolicy?.notificationReady!==false){
    status.textContent='正在送出櫃檯資格申請…';
    try{
     await request('frontdesk.apply',{},true);
@@ -962,13 +993,20 @@
    clearWorkspaceTabs();
   }
    if(!person||person.status!=='approved'||person.permissionMode!=='review')stopSync();
+  if(person?.status!=='approved'){
+   const redirect=pendingRedirectUrl(data.pendingRedirectUrl);
+   if(redirect){
+    pending.clear();pendingAfterIdle=false;
+    status.textContent='正在開啟商家指定頁面…';
+    location.replace(redirect);
+    return false;
+   }
+  }
   if(!person){
    showProgress(1);
    account.append(node('h2','申請櫃檯人員資格'));
-   if(isJoinEntry){
-    renderNoticeVerificationHelp();
-    account.append(node('p','完成 LINE 身分與官方帳號驗證後，系統會自動送審。核准前無法查看或處理預約。'));
-   }else account.append(node('p','請使用商家提供的櫃檯入口申請資格。'));
+   renderNoticeVerificationHelp();
+   account.append(node('p','完成 LINE 身分與官方帳號驗證後，系統會自動送審。核准前無法查看或處理預約。'));
    status.textContent=applicationError?.message||(frontdeskPolicy?.notificationReady===false
     ?'通知官方帳號目前不可用，請聯絡此商家管理員。':'尚未確認櫃檯資格。');
    return false;
@@ -979,13 +1017,6 @@
   if(person.status==='approved'){const chip=node('span','已核准');chip.className='frontdesk-permission';identity.append(chip);}
   account.append(identity,node('p','審核狀態：'+(state||'尚未取得使用資格')));
   if(person.status==='pending'){
-   const redirect=isJoinEntry&&person.notificationVerified!==false&&person.oaVerified!==false
-    ?pendingRedirectUrl(data.pendingRedirectUrl):null;
-   if(redirect){
-    status.textContent='申請待審核，正在開啟指定頁面…';
-    location.replace(redirect);
-    return false;
-   }
    showProgress(2);
    if(person.notificationVerified===false){renderNoticeVerificationHelp();renderVerifyNoticeButton();return;}
    if(person.oaVerified===false){
@@ -1080,6 +1111,8 @@
     : workspaceLabel.adoptedName?'共用櫃檯｜正在處理 '+workspaceLabel.adoptedName+' 的預約。'
     :'審核已通過，可處理目前商家的預約。';
   }else{
+   if(staffId&&idleSession?.payload({interactive:false})?.operation==='check')
+    tabAlert?.setScope(JSON.stringify([staffId,business,null,null,true]));
    status.textContent=noticeEnabled?'審核已通過，已開通 LINE 預約通知權限。':'已核准櫃檯資格，目前暫停 LINE 預約通知。';
   }
   return person.permissionMode==='review';
