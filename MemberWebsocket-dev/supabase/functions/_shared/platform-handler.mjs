@@ -60,6 +60,16 @@ const SQL_ERRORS = {
   BOOKING_REWARD_POINT_CARD_UNAVAILABLE:[409,'此集點卡未啟用或已過期。'],
   BOOKING_SERVICE_TYPE_INVALID:[400,'找不到指定的項目類型。'],
   BOOKING_SERVICE_NOT_FOUND:[404,'找不到指定的預約項目。'],
+  BOOKING_NOT_EDITABLE:[409,'目前狀態無法改派技師。'],
+  BOOKING_SLOT_TAKEN:[409,'所選技師在這個時段已有預約。'],
+  BOOKING_PRIMARY_TECHNICIAN_REQUIRED:[409,'至少一位預約人必須指定主要技師。'],
+  INVALID_BOOKING_PARTICIPANTS:[400,'請重新確認每位預約人的技師。'],
+  INVALID_BOOKING_TECHNICIAN:[400,'所選技師目前不適用。'],
+  BOOKING_TECHNICIAN_NOT_FOUND:[404,'找不到指定技師，請重新選擇。'],
+  BOOKING_TECHNICIAN_DISABLED:[409,'指定技師已停用，請重新選擇。'],
+  BOOKING_TECHNICIAN_SERVICE_NOT_ALLOWED:[409,'指定技師無法提供這筆預約的服務。'],
+  BOOKING_FEMALE_TECHNICIAN_REQUIRED:[409,'這個服務需指定女技師。'],
+  BOOKING_PARTICIPANT_GENDER_REQUIRED:[409,'此服務需要有預約人的性別資料。'],
   BOOKING_NOT_FOUND:[404,'找不到這筆預約。'],
   CANCELLATION_NOT_PENDING:[409,'這筆預約目前沒有待確認的取消申請。'],
   INVALID_CANCELLATION_DECISION:[400,'請確認要取消或保留原預約。'],
@@ -314,6 +324,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeMemberStatus=body.action==='admin.member.update';
         const readCancellationQueue=body.action==='admin.booking.cancellation.queue';
         const writeCancellationDecision=body.action==='admin.booking.cancellation.review';
+        const bookingTechnicianEdit=body.action==='admin.booking.participants.technicians.update';
+        const bookingTechnicianRead=body.action==='admin.booking.participants.technicians.list';
         const readBookingDay=body.action==='admin.booking.calendar.day-copy';
         const readPendingBookingConfirmations=body.action==='admin.booking.pending-confirmations';
         const writeBookingConfirm=body.action==='admin.booking.status.update'&&body.status==='confirmed';
@@ -332,8 +344,8 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
         const writeModuleLine=['platform.line.save','platform.notifications.save'].includes(body.action);
         const readClientDisplay=body.action==='platform.client-display.get';
         const writeClientDisplay=body.action==='platform.title.save';
-        const readAdmin=body.surface==='admin'&&(readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
-        const writeAdmin=body.surface==='admin'&&(writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
+        const readAdmin=body.surface==='admin'&&(bookingTechnicianRead||readCancellationQueue||readBookingDay||readPendingBookingConfirmations||readMembership||readMemberDirectEventTicket||readGrantPresets||readServiceGrantCatalog||readServiceGrantPreview||(ticketRule&&ticketRule[2]===false)||readModuleLine||readClientDisplay||['admin.bootstrap','admin.terms.list','admin.pointcards.list'].includes(body.action)||nativeOfferReads.has(body.action)||nativeFixedReads.has(body.action)||nativeBookingReads.has(body.action)||nativeCatalogReads.has(body.action)||readTechnician||readTechnicianReview);
+        const writeAdmin=body.surface==='admin'&&(bookingTechnicianEdit||writeCancellationDecision||writeBookingConfirm||writeBookingReject||writeMemberStatus||writeMemberDirectEventTicket||writeMemberRemoval||writeMemberLogout||writeMemberGrant||writeServiceGrant||writeGrantPreset||writeRosterProfile||discardRosterProfile||(ticketRule&&ticketRule[2]===true)||writeModuleLine||writeClientDisplay||['admin.member-tiers.save','admin.terms.draft.save','admin.terms.activate'].includes(body.action)
           ||(pointsRoute&&body.action!=='admin.pointcards.list')||nativeOfferWrites.has(body.action)||nativeFixedWrites.has(body.action)||nativeBookingWrites.has(body.action)||nativeCatalogWrites.has(body.action)||offerCopy||writeTechnician);
         const isDesk=body.surface==='frontdesk'&&(readDesk||writeDesk);
         if(!isDesk&&!readAdmin&&!writeAdmin)
@@ -376,6 +388,36 @@ export function createPlatformHandler({ db, verifyIdentity, verifyApplicantIdent
             });
             if(cancellation.error)throw databaseError(cancellation.error);
             return json({ok:true,data:cancellation.data});
+          }
+          if(bookingTechnicianRead||bookingTechnicianEdit){
+            const fields=new Set(['action','business','surface','workbenchSession',...(bookingTechnicianRead?['date']:['bookingId','expectedUpdatedAt','participants'])]);
+            if(Object.keys(body).some(key=>!fields.has(key))||
+              (bookingTechnicianRead?(typeof body.date!=='string'||!validBookingCopyDate(body.date)):(typeof body.bookingId!=='string'||!uuid.test(body.bookingId))))
+              throw new PlatformError(400,'PLATFORM_INVALID_INPUT','請確認預約和日期。');
+            if(tenant.features?.booking!==true)
+              throw new PlatformError(403,'PLATFORM_FEATURE_DISABLED','此商家尚未開通預約功能。');
+            const args={p_slug:tenant.business,p_session_hash:digest};
+            if(bookingTechnicianRead){
+              const result=await db.rpc('platform_root_native_booking_technicians_list',{...args,p_date:body.date});
+              if(result.error)throw databaseError(result.error);
+              return json({ok:true,data:result.data});
+            }
+            if(typeof body.expectedUpdatedAt!=='string'||body.expectedUpdatedAt.length>80||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))
+              throw new PlatformError(409,'BOOKING_CONFLICT','預約已更新，請重新載入後再修改。');
+            const positions=new Set();
+            if(!Array.isArray(body.participants)||body.participants.length<1||body.participants.length>10||
+              body.participants.some(person=>{
+                if(!person||typeof person!=='object'||Object.keys(person).some(key=>key!=='position'&&key!=='technicianId')||
+                  !Number.isInteger(person.position)||person.position<1||person.position>10||positions.has(person.position)||
+                  typeof person.technicianId!=='string'||(person.technicianId!==''&&!uuid.test(person.technicianId)))return true;
+                positions.add(person.position);
+                return false;
+              }))throw new PlatformError(400,'INVALID_BOOKING_PARTICIPANTS','請完整提供各預約人的技師資料。');
+            const updated=await db.rpc('platform_root_native_booking_technicians_update',{
+              ...args,p_booking:body.bookingId,p_expected:body.expectedUpdatedAt,p_participants:body.participants,
+            });
+            if(updated.error)throw databaseError(updated.error);
+            return json({ok:true,data:updated.data});
           }
           if(readBookingDay){
             const fields=['action','business','surface','workbenchSession','date'];

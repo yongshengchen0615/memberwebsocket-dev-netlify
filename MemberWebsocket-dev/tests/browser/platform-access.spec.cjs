@@ -2326,7 +2326,7 @@ test('native root confirms a fresh same-merchant pending booking without a merch
  }finally{await h.db.close();}
 });
 
-async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, failRisk = false, rejectTest = false} = {}) {
+async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellation, onTechnicians, failRisk = false, rejectTest = false} = {}) {
  const reason={id:'custom_11111111-1111-4111-8111-111111111111',label:'暫時無法安排'};
  const calls=[], shop='native-booking-confirm-ui', id='70000000-0000-4000-8000-000000000021', updatedAt='2099-01-01T00:00:00.000Z';
  const modifiedId='70000000-0000-4000-8000-000000000022';
@@ -2361,6 +2361,7 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
   if(b.action==='admin.booking.risk.get'&&failRisk)return r.abort();
   if(b.action==='admin.booking.risk.get')return ok({policy:{enabled:false}});
   if(b.action.startsWith('admin.booking.cancellation.')&&onCancellation)return onCancellation({r,ok,body:b,shop});
+  if(b.action.startsWith('admin.booking.participants.technicians.')&&onTechnicians)return onTechnicians({r,ok,body:b,shop});
   if(b.action==='admin.booking.calendar.day-copy'&&onDayCopy)return onDayCopy({r,ok,body:b,shop});
   if(b.action==='admin.booking.pending-confirmations'){
   const changed={bookingId:modifiedId,bookingDate:'2099-01-15',startTime:'12:00:00',endTime:'13:00:00',
@@ -2396,6 +2397,44 @@ async function openRootPending(page, {onRead, onConfirm, onDayCopy, onCancellati
  const count=page.locator('#bookingAdminQueueSubtabCount');
  return {queueTab,calls,card,queueReads,refresh,count,reason,modifiedId};
 }
+
+test('native root reassigns a technician from a date-scoped mobile form',async({page})=>{
+ const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
+ const tech='70000000-0000-4000-8000-000000000041',date='2099-01-09';
+ let technicianId='';
+ const {calls,queueTab}=await openRootPending(page,{onTechnicians:({ok,body,shop})=>{
+  expect(body).toMatchObject({business:shop,surface:'admin'});
+  if(body.action.endsWith('.list')){
+   expect(body.date).toBe(date);
+   return ok({bookings:[{bookingId,updatedAt,status:'confirmed',startTime:'10:00',memberDisplayName:'合成改派預約',participants:[{position:1,technicianId}]}],
+    technicians:[{technicianId:tech,name:'合成技師',isActive:true}]});
+  }
+  expect(body).toEqual({action:'admin.booking.participants.technicians.update',business:shop,surface:'admin',workbenchSession:'d'.repeat(64),
+   bookingId,expectedUpdatedAt:updatedAt,participants:[{position:1,technicianId:tech}]});
+  technicianId=tech;
+  return ok({bookingId});
+ }});
+ const tab=page.getByRole('tab',{name:'改派技師'});
+ await tab.click();
+ expect(calls.filter(c=>c.action.startsWith('admin.booking.participants.technicians.'))).toHaveLength(0);
+ const panel=page.getByRole('tabpanel',{name:'改派技師'});
+ await panel.getByLabel('預約日期').fill(date);
+ await panel.getByRole('button',{name:'查詢預約'}).click();
+ const selection=panel.getByLabel('第 1 位預約人');
+ await selection.selectOption(tech);
+ page.once('dialog',dialog=>dialog.dismiss());
+ const save=panel.getByRole('button',{name:'儲存技師異動'});
+ await save.click();
+ expect(technicianId).toBe('');
+ page.once('dialog',dialog=>dialog.accept());
+ await save.click();
+ await expect(panel.getByText('技師已更新。')).toBeVisible();
+ await expect(selection).toHaveValue(tech);
+ expect(calls.filter(c=>c.action.endsWith('technicians.update'))).toHaveLength(1);
+ await queueTab.click();
+ await expect(panel).toBeHidden();
+ await expect(panel.getByText('合成改派預約')).toHaveCount(0);
+});
 
 test('native root reviews a cancellation from a separate mobile queue',async({page})=>{
  const bookingId='70000000-0000-4000-8000-000000000035',updatedAt='2099-01-08T02:00:00Z';
