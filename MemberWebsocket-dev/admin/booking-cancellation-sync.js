@@ -572,7 +572,16 @@
     button.disabled = true;
     try {
       const text = buildBookingCopyText(booking);
-      await copyText(window.BookingCopyText.withPreparedFrontdesk?.(text,config,config?.business) ?? text);
+      const plan = window.BookingCopyText.prepareClipboard?.(text,config,config?.business) ?? {text:text};
+      if (plan.pending) {
+        button.textContent = window.BookingCopyText.frontdeskChecking;
+        await plan.pending;
+        button.textContent = window.BookingCopyText.frontdeskReady;
+        button.setAttribute('title', window.BookingCopyText.frontdeskReady);
+        return;
+      }
+      button.removeAttribute('title');
+      await copyText(plan.text);
       button.textContent = '已複製';
     } catch (_) {
       button.textContent = '複製失敗';

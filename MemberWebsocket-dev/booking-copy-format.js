@@ -67,7 +67,16 @@
       const captured = session?.config;
       if (session && window.MemberAdminSession?.get?.()?.config?.business !== captured?.business)
         throw clientError('BOOKING_NOT_READY', '商家已切換，請重新開啟這筆預約。');
-      await copyText(window.BookingCopyText.withPreparedFrontdesk?.(output,captured,copyBusiness) ?? output);
+      const plan = window.BookingCopyText.prepareClipboard?.(output,captured,copyBusiness) ?? {text:output};
+      if (plan.pending) {
+        button.textContent = window.BookingCopyText.frontdeskChecking;
+        await plan.pending;
+        button.textContent = window.BookingCopyText.frontdeskReady;
+        button.setAttribute('title', window.BookingCopyText.frontdeskReady);
+        return;
+      }
+      button.removeAttribute('title');
+      await copyText(plan.text);
       button.textContent = '已複製';
     } catch (error) {
       console.warn('booking copy failed', error?.code || error?.message || 'COPY_FAILED');

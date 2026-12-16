@@ -99,11 +99,12 @@
     if (!key || typeof config.supabasePublishableKey !== 'string' || !config.supabasePublishableKey ||
         typeof root.fetch !== 'function') return;
     const old = entrances.get(key);
-    if (old && (old.loading || old.expires > Date.now())) return;
-    const current = {loading:true,expires:0,route:''};
+    if (old?.pending) return old.pending;
+    if (old && old.expires > Date.now()) return;
+    const current = {pending:null,expires:0,route:''};
     entrances.set(key,current);
     if (entrances.size > 32) entrances.delete(entrances.keys().next().value);
-    void Promise.resolve().then(async () => {
+    current.pending = Promise.resolve().then(async () => {
       const response = await root.fetch(new URL('/functions/v1/frontdesk-api',config.supabaseUrl),{
         method:'POST',cache:'no-store',redirect:'error',
         signal:AbortSignal.timeout(2500),
@@ -115,14 +116,18 @@
         if (ok === true) current.route = frontdeskRouteForStore(data,business);
       }
     }).catch(() => {}).finally(() => {
-      current.loading = false;
+      current.pending = null;
       current.expires = Date.now() + (current.route ? 60000 : 10000);
     });
+    return current.pending;
   }
-  function withPreparedFrontdesk(text, config, business) {
+  const frontdeskChecking = '正在確認櫃檯入口…';
+  const frontdeskReady = '請再按一次複製';
+  function prepareClipboard(text,config,business) {
+    const pending = prepareFrontdesk(config,business);
+    if (pending) return {text:null,pending};
     const current = entrances.get(entryKey(config,business));
-    prepareFrontdesk(config,business);
-    return current?.expires > Date.now() ? withFrontdeskLink(text,current.route,business) : text;
+    return {text:withFrontdeskLink(text,current?.route,business),pending:null};
   }
-  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, withPreparedFrontdesk, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
+  root.BookingCopyText = Object.freeze({format, withCancellationHeader, withFrontdeskLink, frontdeskRouteForStore, prepareFrontdesk, prepareClipboard, frontdeskChecking, frontdeskReady, genderLabel, contactGenderLabel, bookingPersonSalutation, participantGender, formatClipboard: (booking, options) => format(booking, true, options)});
 })(globalThis);

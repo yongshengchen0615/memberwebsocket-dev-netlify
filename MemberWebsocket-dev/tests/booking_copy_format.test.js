@@ -213,10 +213,34 @@ test('frontdesk preparation never leaks login data or applies a different mercha
   assert.equal(pending.length,1);
   assert.equal(pending[0].endpoint.href,'https://example.supabase.co/functions/v1/frontdesk-api');
   assert.deepEqual(JSON.parse(pending[0].init.body),{action:'frontdesk.public',business:'shop-a'});
-  assert.equal(copy.withPreparedFrontdesk(text,config,'shop-a'),text);
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,null);
   pending[0].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-desk'}}})});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(copy.withPreparedFrontdesk(text,config,'shop-a'),text+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=shop-a');
-  assert.equal(copy.withPreparedFrontdesk(text,config,'shop-b'),text);
-  assert.equal(copy.withPreparedFrontdesk(text,{...config,supabaseUrl:'https://other.supabase.co'},'shop-a'),text);
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=shop-a');
+  assert.equal(copy.prepareClipboard(text,config,'shop-b').text,text);
+  assert.equal(copy.prepareClipboard(text,{...config,supabaseUrl:'https://other.supabase.co'},'shop-a').text,null);
+});
+
+test('a first copy after route expiry explicitly waits instead of silently dropping the entrance', async () => {
+  let time = 0;
+  const reads = [];
+  const context = {URL,URLSearchParams,AbortSignal,Date:{now:()=>time},fetch:()=>new Promise(resolve=>reads.push(resolve))};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'booking-copy-text.js'),'utf8'),context);
+  const copy = context.BookingCopyText;
+  const config={business:'shop-a',supabaseUrl:'https://example.supabase.co',supabasePublishableKey:'public'};
+  const booking='日期：2026-12-16';
+  const route=code=>({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-'+code}}})});
+  const initial=copy.prepareFrontdesk(config,'shop-a');
+  await new Promise(resolve=>setImmediate(resolve));
+  reads.shift()(route('old'));
+  await initial;
+  assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-old/);
+  time=60001;
+  const expired=copy.prepareClipboard(booking,config,'shop-a');
+  assert.equal(expired.text,null,'no outdated or incomplete text is submitted to the clipboard');
+  assert.equal(typeof expired.pending?.then,'function');
+  await new Promise(resolve=>setImmediate(resolve));
+  reads.shift()(route('new'));
+  await expired.pending;
+  assert.match(copy.prepareClipboard(booking,config,'shop-a').text,/2010791619-new/);
 });

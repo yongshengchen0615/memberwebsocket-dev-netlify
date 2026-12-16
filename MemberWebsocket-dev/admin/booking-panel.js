@@ -7,7 +7,7 @@
     script.src = new URL(`./${name}?v=${version}&grants=20261106-1`, current).toString();
     if (name === 'booking-panel-core.js' || name === 'booking-cancellation-sync.js') {
       const browserAsset = new URL(script.src);
-      browserAsset.searchParams.set('frontdesk-copy-link', '20261216-1');
+      browserAsset.searchParams.set('frontdesk-copy-link', '20261216-2');
       script.src = browserAsset.href;
     }
     if (name === 'booking-panel-core.js') {

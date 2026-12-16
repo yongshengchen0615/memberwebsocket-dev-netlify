@@ -983,10 +983,12 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.addInitScript(()=>{
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.lastCopied=text;}}});
   });
-  let requestedStore;
-  await p.route('https://fixture.supabase.co/functions/v1/frontdesk-api',route=>{
+  let requestedStore, reads = 0, entranceGate;
+  await p.route('https://fixture.supabase.co/functions/v1/frontdesk-api',async route=>{
     const payload = route.request().postDataJSON();
     requestedStore=payload.business;
+    reads++;
+    if (entranceGate) await entranceGate;
     expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant'});
     return route.fulfill({json:{ok:true,data:{
       business:'fixture-merchant',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-fixture-desk'},
@@ -1008,6 +1010,27 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
   expect((await p.evaluate(()=>window.lastCopied)).endsWith('櫃檯入口：\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
+
+  let releaseEntrance;
+  entranceGate = new Promise(resolve=>{releaseEntrance=resolve;});
+  await p.evaluate(()=>{
+    const before = Date.now;
+    Date.now = () => before() + 61000;
+    delete window.lastCopied;
+  });
+  const copy = card.locator('.booking-received-summary .booking-copy-button');
+  await expect(copy).toBeEnabled();
+  await copy.click();
+  await expect(copy).toHaveText('正在確認櫃檯入口…');
+  expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+  await expect.poll(()=>reads).toBe(2);
+  entranceGate = null;
+  releaseEntrance();
+  await expect(copy).toHaveText('請再按一次複製');
+  await expect(copy).toBeEnabled();
+  await copy.click();
+  await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toContain(frontdesk);
+
 
   // A cancellation notice never copies automatically, and its exact header
   // is bound to the live state of the booking reached via the authenticated link.
