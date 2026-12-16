@@ -22,6 +22,7 @@
       browserAsset.searchParams.set('booking-read-timeout', '20261216-1');
       browserAsset.searchParams.set('member-cancellation-copy', '20261215-1');
       browserAsset.searchParams.set('compact-copy', '20261216-2');
+      browserAsset.searchParams.set('phone-required-guidance', '20261216-1');
       script.src = browserAsset.href;
     }
     if (name === 'booking-resources.js') {
@@ -57,6 +58,7 @@
   // Only behavior modules remain lazy so opening the admin shell cannot cause
   // a late stylesheet-driven layout shift.
   const preloadExtensions = [
+    ['../booking/required-scroll.js', 'phone-required-guidance-20261216-1'],
     ['booking-risk.js', 'booking-risk-recovery-20261022-1-risk-tab-20261023-1-risk-ux-20261023-2-layout-20261028-1-figma-20261029-1-native-20261207-1-root-preconfigure-risk-20261208-1'],
     ['booking-always-open.js', 'booking-always-open-20260917-2'],
     ['booking-cancellation-sync.js', 'layout-stability-20261001-1-controls-20261010-2-frontdesk-cancel-20261124-1-recorded-gender-20261204-1-booking-gender-20261205-1-native-20261207-1-unified-booking-copy-20261209-1-tw-phone-display-20261210-1'],

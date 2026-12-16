@@ -541,8 +541,32 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
   await form.locator('button[aria-label="增加 QA service"]').click();
   await form.getByRole('button',{name:'新增預約人',exact:true}).click();
   const second=form.locator('[data-phone-participant]').nth(1);
-  await second.locator('select[aria-label="第 2 位預約人的性別"]').selectOption('female');
-  await second.locator('[data-phone-technician]').selectOption('$onsite');
+  const checkMissed = async (field, prompt) => {
+    if (!p.mouse?.wheel) return;
+    const card=p.locator('#bookingAdminCrudModal .booking-admin-modal-card');
+    const notice=form.locator('.booking-required-scroll-notice');
+    await field.evaluate(el=>{
+      const scroller=el.closest('.booking-admin-modal-card');
+      document.activeElement?.blur();
+      scroller.scrollTop+=el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-85;
+    });
+    await expect(notice).toHaveCount(0);
+    await expect(field).toBeInViewport();
+    const bounds=await card.boundingBox();
+    await p.mouse.move(bounds.x+bounds.width-24,bounds.y+60);
+    await p.mouse.wheel(0,650);
+    await expect(notice).toHaveText(prompt);
+    await expect(field).toBeInViewport();
+    expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
+  };
+  // This journey also runs in the DOM harness, without native combobox role lookup.
+  const gender=second.locator('select[aria-label="第 2 位預約人的性別"]');
+  const staff=second.locator('[data-phone-technician]');
+  await checkMissed(gender,/第 2 位.*性別/);
+  await gender.selectOption('female');
+  await checkMissed(staff,/第 2 位.*技師/);
+  await staff.selectOption('$onsite');
+  await checkMissed(form.locator('[data-phone-service-target]'),/第 2 位.*服務項目/);
   await form.locator('button[aria-label="增加 QA second service"]').click();
   await expect(second.locator('[data-phone-technician] option:checked')).toHaveText('現場安排女技師');
   await expect(second.locator('[data-phone-technician] option').filter({hasText:/QA primary/})).toHaveCount(0);
