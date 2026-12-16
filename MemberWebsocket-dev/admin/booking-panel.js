@@ -28,7 +28,7 @@
       const browserAsset = new URL(script.src);
       browserAsset.searchParams.set('operator-roster', '20261214-1');
       browserAsset.searchParams.set('technician-scheduling-access', '20261214-1');
-      browserAsset.searchParams.set('technician-shared-editor', '20261216-1');
+      browserAsset.searchParams.set('technician-shared-editor', '20261216-2');
       script.src = browserAsset.href;
     }
     script.async = false;

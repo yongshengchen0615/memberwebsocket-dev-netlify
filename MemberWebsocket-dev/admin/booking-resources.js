@@ -26,7 +26,7 @@
     stopTechnicianEditorPage: null,
     technicianOpener: null,
     draftRosterContext: null,
-    detailEditor: null,
+    technicianEditor: null,
   };
 
   const STORE_SERVICE_ID = '00000000-0000-4000-8000-000000000010';
@@ -90,16 +90,18 @@
     bind();
     observeBookingPanel();
     window.addEventListener('member-admin:features-updated', () => {
-      if (state.detailEditor && !state.detailEditor.current()) state.detailEditor.dismiss(false);
       if (!bookingGranted()) {
         clearRevokedTechnicianData();
         return;
       }
       const form=document.getElementById(ids.technicianForm);
-      const combinedRevoked=form?.dataset.technicianEditorMode==='edit' && !canUseCombinedTechnicianEditor();
-      if ((!rosterEditable() || combinedRevoked) && !state.draftRosterContext) {
-        document.getElementById(ids.technicianForm)?.reset();
-        renderPrimaryOptions();
+      const editor=state.technicianEditor;
+      const revoked=editor
+        ? editor.key !== technicianEditorAccess().key
+        : form?.dataset.technicianEditorMode==='create' && !rosterEditable();
+      if (revoked && !state.draftRosterContext) {
+        form?.reset();
+        document.getElementById(ids.technicianServices)?.replaceChildren();
         closeTechnicianModal(true);
       }
       renderTechnicians();
@@ -272,7 +274,7 @@
           <form id="${ids.technicianForm}" class="booking-admin-form booking-admin-technician-modal-form" novalidate>
             <input id="${ids.technicianId}" type="hidden">
             <input id="${ids.technicianExpectedUpdatedAt}" type="hidden">
-            <section class="booking-admin-technician-section" aria-labelledby="bookingAdminTechnicianIdentityHeading">
+            <section id="bookingAdminTechnicianIdentity" class="booking-admin-technician-section" aria-labelledby="bookingAdminTechnicianIdentityHeading">
               <div class="booking-admin-technician-section-heading">
                 <h3 id="bookingAdminTechnicianIdentityHeading">基本資料</h3>
                 <span>01</span>
@@ -306,6 +308,7 @@
                 </select>
                 <small>部分項目類型限制女性顧客只能預約女性技師，請依實際資料設定。</small>
               </label>
+              <button type="button" class="button button-outline" data-technician-detail-save="profile" hidden>儲存基本資料</button>
             </section>
             <fieldset class="booking-admin-technician-services">
               <legend>可提供的預約服務</legend>
@@ -317,7 +320,9 @@
                   <button type="button" data-technician-select="none">清除</button>
                 </div>
               </div>
+              <p data-technician-service-prerequisite role="status" hidden></p>
               <div id="${ids.technicianServices}" class="booking-admin-technician-service-list"></div>
+              <button type="button" class="button button-outline" data-technician-detail-save="services" hidden>儲存可服務項目</button>
             </fieldset>
             <fieldset id="bookingAdminInitialAvailability" class="booking-admin-technician-section hidden" hidden>
               <legend>上班時間與休假</legend>
@@ -369,6 +374,8 @@
     document.getElementById(ids.settingsForm)?.addEventListener('submit', saveSettings);
     document.getElementById(ids.primaryTechnician)?.addEventListener('change', renderRequirementHint);
     document.getElementById(ids.technicianForm)?.addEventListener('submit', saveTechnician);
+    for (const btn of document.querySelectorAll('[data-technician-detail-save]'))
+      btn.addEventListener('click', () => { void saveTechnicianDetail(btn.dataset.technicianDetailSave, btn); });
     document.getElementById(ids.technicianServices)?.addEventListener('change', updateTechnicianServiceCount);
     bindInitialLeave();
 
@@ -917,7 +924,21 @@
 
   async function saveTechnician(event) {
     event.preventDefault();
-    if (!(state.draftRosterContext?.allowed() || rosterEditable()) || state.savingTechnician || state.lifecycleBusy) return;
+    if (state.savingTechnician || state.lifecycleBusy) return;
+    const editor = state.technicianEditor;
+    // Enter in a profile input must not submit the separate roster section.
+    if (editor && !editor.combined && editor.profile
+        && event.currentTarget.contains(document.activeElement)
+        && document.activeElement.closest('.booking-admin-technician-identity-fields,.booking-admin-technician-gender-field')) {
+      const button=event.currentTarget.querySelector('[data-technician-detail-save="profile"]');
+      await saveTechnicianDetail('profile',button.hidden ? document.getElementById(ids.technicianSave) : button);
+      return;
+    }
+    if (editor && !editor.combined && !editor.roster) {
+      if (editor.profile !== editor.services) await saveTechnicianDetail(editor.profile ? 'profile' : 'services', document.getElementById(ids.technicianSave));
+      return;
+    }
+    if (!(state.draftRosterContext?.allowed() || rosterEditable()) || (editor && !technicianEditorCurrent(editor))) return;
     const mode = event.currentTarget.dataset.technicianEditorMode;
     const rosterOnly = mode === 'roster';
     if (mode === 'edit' && !canUseCombinedTechnicianEditor()) return closeTechnicianModal(true);
@@ -988,11 +1009,14 @@
       }
       availability = { workStartTime: start.value, workEndTime: end.value, vacationDates: leave.value === 'dates' ? vacationDates : [] };
     }
-    if (rosterOnly && !availability && !selected) return closeTechnicianModal();
+    if (rosterOnly && !availability && !selected) {
+      if (editor?.profile || editor?.services) return showTechnicianModalMessage('班表與 LINE 設定沒有變更。', 'success');
+      return closeTechnicianModal();
+    }
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
     const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():rosterEditable()) &&
-      (mode !== 'edit' || canUseCombinedTechnicianEditor(draftRoster)) &&
+      (!editor || technicianEditorCurrent(editor)) && (mode !== 'edit' || canUseCombinedTechnicianEditor(draftRoster)) &&
       scopeGeneration === window.BusinessContext?.generation &&
       business === String(window.BusinessContext?.slug || state.config?.business || '');
     const button = document.getElementById(ids.technicianSave);
@@ -1053,6 +1077,15 @@
       const opener = state.technicianOpener;
       renderPrimaryOptions();
       const updatedEditButton = renderTechnicians(technicianId ? saved.technicianId : null);
+      if (rosterOnly && (editor?.profile || editor?.services)) {
+        editor.technician = saved;
+        state.technicianOpener = updatedEditButton;
+        document.getElementById(ids.technicianExpectedUpdatedAt).value = saved.updatedAt;
+        renderLinkedTechnician();
+        configureAvailability(saved.technicianId);
+        showTechnicianModalMessage(selected ? 'LINE 分配已儲存。' : '班表與休假已儲存。', 'success');
+        return;
+      }
       closeTechnicianModal(true);
       if (restoreFocus) {
         const target = [updatedEditButton, opener, document.getElementById(ids.technicianNew)]
@@ -1071,7 +1104,7 @@
     } finally {
       state.savingTechnician = false;
       finishPending?.();
-      setButtonBusy(button,false,draftRoster?'預存技師設定':'儲存修改');
+      setButtonBusy(button,false,draftRoster?'預存技師設定':editor && !editor.combined && (editor.profile || editor.services) ? '儲存班表與 LINE' : '儲存修改');
     }
   }
 
@@ -1086,119 +1119,121 @@
       && window.BusinessWorkspace?.canEditTechnicianDetails?.(kind) === true;
   }
 
-  function openDetailEditor(kind, technician, opener) {
-    if (!detailEditable(kind) || !technician.technicianId || !technician.updatedAt) return;
-    state.detailEditor?.dismiss(false);
-    const generation = window.BusinessContext?.generation;
-    const slug = window.BusinessContext?.slug;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'booking-technician-details-dialog';
-    const heading = document.createElement('h2');
-    heading.id = 'bookingAdminTechnicianDetailsTitle';
-    heading.textContent = `${technician.name}：${kind === 'profile' ? '基本資料' : '可服務項目'}`;
-    dialog.setAttribute('aria-labelledby', heading.id);
-    const form = document.createElement('form');
-    const error = document.createElement('p');
-    error.setAttribute('role', 'status');
-    const field = (label, control) => {
-      const wrapper = document.createElement('label');
-      const text = document.createElement('span');
-      text.textContent = label;
-      wrapper.append(text, control);
-      return wrapper;
-    };
-    const genderConfigured = ['male', 'female'].includes(technician.gender);
-    const needsGender = kind === 'services' && !genderConfigured;
-    let readFields;
-    if (kind === 'profile') {
-      const name = document.createElement('input');
-      name.required = true;
-      name.maxLength = 80;
-      name.value = technician.name || '';
-      const order = document.createElement('input');
-      order.type = 'number'; order.required = true; order.min = '0'; order.max = '9999';
-      order.value = String(technician.sortOrder ?? 0);
-      const gender = document.createElement('select');
-      gender.required = true;
-      for (const [value, label] of [['','請選擇性別'],['male','男'],['female','女']]) {
-        gender.add(new Option(label, value));
-      }
-      gender.value = genderConfigured ? technician.gender : '';
-      form.append(field('技師名稱',name),field('排序',order),field('性別',gender));
-      readFields = () => ({ name: name.value.trim(), sortOrder: order.valueAsNumber, gender: gender.value });
-    } else if (needsGender) {
-      error.textContent = detailEditable('profile')
-        ? '這位技師尚未設定性別。請先到「編輯基本資料」補填性別，再調整可服務項目。'
-        : '這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。';
-    } else {
-      const catalog = document.createElement('div');
-      catalog.className = 'booking-technician-detail-service-groups';
-      const checkboxes = renderTechnicianServiceGroups(catalog, technician.allowedServiceIds);
-      form.append(catalog);
-      if (!checkboxes.length) {
-        error.textContent = '目前沒有可選的預約服務。';
-        readFields = () => null;
-      } else {
-        const initial = checkboxes.map(box => box.checked);
-        readFields = () => checkboxes.every((box,index) => box.checked === initial[index]) ? null
-          : ({ serviceIds: checkboxes.filter(box => box.checked).map(box => box.value) });
-      }
-    }
-    const save = document.createElement('button'), cancel = document.createElement('button');
-    save.type = 'submit'; save.className = 'button'; save.textContent = '儲存修改';
-    cancel.type = 'button'; cancel.className = 'button button-outline'; cancel.textContent = needsGender ? '關閉' : '取消';
-    const footer = document.createElement('div');
-    footer.className = 'booking-technician-details-actions';
-    if (!needsGender) footer.append(save);
-    footer.append(cancel);
-    form.append(error, footer);
-    dialog.append(heading, form);
-    let attempt;
-    const current = () => state.detailEditor?.dialog === dialog && detailEditable(kind)
-      && generation === window.BusinessContext?.generation && slug === window.BusinessContext?.slug;
-    const dismiss = restore => {
-      if (state.detailEditor?.dialog !== dialog) return;
-      state.detailEditor = null;
-      dialog.close(); dialog.remove();
-      if (restore && opener.isConnected) opener.focus();
-    };
-    state.detailEditor = {dialog,current,dismiss};
-    cancel.addEventListener('click',() => dismiss(true));
-    dialog.addEventListener('cancel',event => { event.preventDefault(); if (!save.disabled) dismiss(true); });
-    form.addEventListener('submit',async event => {
-      event.preventDefault();
-      if (!current() || needsGender || save.disabled) return;
-      const fields = readFields();
-      if (!fields) return dismiss(true);
-      if (kind === 'services' && technician.isActive && !fields.serviceIds.length) {
-        error.textContent = '請至少選擇一項可預約服務。';
-        return;
-      }
-      const signature = JSON.stringify(fields);
-      if (attempt?.signature !== signature) attempt = {signature, requestId: crypto.randomUUID()};
-      save.disabled = true; cancel.disabled = true; error.textContent = '';
-      try {
-        const updated = await request(`admin.booking.resources.technician.${kind}.update`, {
-          technicianId: technician.technicianId, expectedUpdatedAt: technician.updatedAt, requestId: attempt.requestId, ...fields,
-        }, true);
-        if (!current()) return;
-        state.data.technicians = state.data.technicians.map(item => item.technicianId === technician.technicianId ? updated.technician : item);
-        dismiss(false);
-        renderPrimaryOptions();
-        renderTechnicians(technician.technicianId, kind)?.focus({preventScroll:true});
-        showMessage('技師資料已更新。','success');
-        void refresh(false);
-      } catch (e) {
-        if (current()) error.textContent = e?.message || '暫時無法儲存，請再試一次。';
-      } finally { if (current()) { save.disabled = false; cancel.disabled = false; } }
-    });
-    document.body.append(dialog);
-    dialog.showModal();
+  function technicianEditorAccess() {
+    const roster=rosterEditable();
+    const combined=roster && canUseCombinedTechnicianEditor(null);
+    const profile=combined || detailEditable('profile');
+    const services=combined || detailEditable('services');
+    return {roster, combined, profile, services, key: JSON.stringify([roster,combined,profile,services])};
   }
 
-  function renderTechnicians(focusTechnicianId = null, focusDetail = null) {
+  function technicianEditorCurrent(editor) {
+    return state.technicianEditor===editor && editor.key===technicianEditorAccess().key
+      && editor.generation===window.BusinessContext?.generation && editor.slug===window.BusinessContext?.slug;
+  }
+
+  function technicianServiceIds() {
+    return [...document.getElementById(ids.technicianServices).querySelectorAll('input[type="checkbox"]:checked')].map(node=>node.value);
+  }
+
+  function syncDetailServiceAccess(editor) {
+    if (!editor.services || editor.combined) return;
+    const form=document.getElementById(ids.technicianForm);
+    const valid=['male','female'].includes(editor.technician.gender);
+    const note=form.querySelector('[data-technician-service-prerequisite]');
+    note.hidden=valid;
+    note.textContent=valid ? '' : editor.profile
+      ? '這位技師尚未設定性別。請先在上方「基本資料」補填並儲存性別，再調整可服務項目。'
+      : '這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。';
+    form.querySelector('.booking-admin-technician-service-toolbar').hidden=!valid;
+    document.getElementById(ids.technicianServices).hidden=!valid;
+    if (!valid) document.getElementById(ids.technicianServices).replaceChildren();
+    if (editor.roster || editor.profile) form.querySelector('[data-technician-detail-save="services"]').hidden=!valid;
+    else document.getElementById(ids.technicianSave).hidden=!valid;
+  }
+
+  async function saveTechnicianDetail(kind, button) {
+    const editor=state.technicianEditor;
+    if (!editor || editor.combined || !editor[kind] || !technicianEditorCurrent(editor)
+      || state.savingTechnician || state.lifecycleBusy || button.hidden) return;
+    const technician=editor.technician;
+    if (!technician.technicianId || !technician.updatedAt) return;
+    const single = !editor.roster && editor.profile!==editor.services;
+    let fields;
+    if (kind==='profile') {
+      const name=document.getElementById(ids.technicianName);
+      const order=document.getElementById(ids.technicianSortOrder);
+      const gender=document.getElementById(ids.technicianGender);
+      if (!name.value.trim() || !name.checkValidity()) {
+        name.focus(); return showTechnicianModalMessage('請輸入有效的技師名稱。','error');
+      }
+      if (!order.checkValidity()) {
+        order.focus(); return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。','error');
+      }
+      if (!['male','female'].includes(gender.value)) {
+        gender.focus(); return showTechnicianModalMessage('請選擇技師性別。','error');
+      }
+      fields={name:name.value.trim(),sortOrder:order.valueAsNumber,gender:gender.value};
+    } else {
+      if (!['male','female'].includes(technician.gender)) return;
+      const serviceIds=technicianServiceIds();
+      const baseline=new Set(editor.serviceIds);
+      if (serviceIds.length===baseline.size && serviceIds.every(id=>baseline.has(id))) {
+        if (single) closeTechnicianModal();
+        return;
+      }
+      if (technician.isActive && !serviceIds.length) {
+        return showTechnicianModalMessage('請至少選擇一項可預約服務。','error');
+      }
+      fields={serviceIds};
+    }
+    const signature=JSON.stringify([kind,technician.updatedAt,fields]);
+    if (editor.attempt?.signature!==signature) editor.attempt={signature,requestId:crypto.randomUUID()};
+    const buttonText=button.textContent;
+    state.savingTechnician=true;
+    const finishPending=window.AdminBookingUX?.begin?.();
+    setButtonBusy(button,true,'儲存中…');
+    try {
+      const {technician:saved}=await request(`admin.booking.resources.technician.${kind}.update`, {
+        technicianId:technician.technicianId, expectedUpdatedAt:technician.updatedAt, requestId:editor.attempt.requestId, ...fields,
+      }, true);
+      if (!technicianEditorCurrent(editor)) return;
+      if (saved?.technicianId!==technician.technicianId || !saved.updatedAt)
+        throw clientError('API_RESPONSE_ERROR','無法確認技師儲存結果。');
+      editor.technician=saved;
+      editor.attempt=null;
+      document.getElementById(ids.technicianExpectedUpdatedAt).value=saved.updatedAt;
+      state.data.technicians=state.data.technicians.map(item=>item.technicianId===saved.technicianId?saved:item);
+      renderPrimaryOptions();
+      const updated=renderTechnicians(saved.technicianId);
+      if (single) {
+        closeTechnicianModal(true);
+        updated?.focus({preventScroll:true});
+        showMessage('技師資料已更新。','success');
+      } else {
+        state.technicianOpener=updated;
+        if (kind==='services') editor.serviceIds=fields.serviceIds;
+        if (kind==='profile' && !['male','female'].includes(technician.gender) && editor.services) {
+          renderTechnicianServiceChoices(saved.allowedServiceIds);
+          editor.serviceIds=technicianServiceIds();
+          syncDetailServiceAccess(editor);
+        }
+        showTechnicianModalMessage(kind==='profile'?'基本資料已儲存。':'可服務項目已儲存。','success');
+      }
+    } catch(e) {
+      if (technicianEditorCurrent(editor)) showTechnicianModalMessage(e?.message || '暫時無法儲存，請再試一次。','error');
+    } finally {
+      state.savingTechnician=false;
+      finishPending?.();
+      if (!state.technicianEditor || state.technicianEditor===editor) setButtonBusy(button,false,buttonText);
+    }
+  }
+
+  function renderTechnicians(focusTechnicianId = null) {
     let focusButton = null;
-    const editable = rosterEditable();
+    const access = technicianEditorAccess();
+    const editable = access.roster;
+    const canOpenEditor = editable || access.profile || access.services;
     const settings = document.getElementById(ids.settingsForm);
     if (settings) {
       settings.hidden = !editable;
@@ -1246,12 +1281,14 @@
       const row = document.createElement('div');
       row.className = `booking-admin-technician-row${technician.isActive ? '' : ' inactive'}`;
 
-      const edit = document.createElement(editable ? 'button' : 'div');
+      const edit = document.createElement(canOpenEditor ? 'button' : 'div');
       edit.className = 'booking-admin-technician-row-main';
-      if (editable) {
+      if (canOpenEditor) {
         edit.type = 'button';
         edit.dataset.bookingAdminAction = 'edit-technician';
-        edit.setAttribute('aria-label', `編輯技師 ${technician.name || ''}`);
+        edit.setAttribute('aria-label', `修改技師 ${technician.name || ''}`);
+        edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
+        if (technician.technicianId === focusTechnicianId) focusButton=edit;
       }
 
       const copy = document.createElement('span');
@@ -1264,35 +1301,22 @@
       tags.push(Array.isArray(technician.allowedServiceIds) ? `可服務 ${technician.allowedServiceIds.length} 項` : '沿用全部項目');
       meta.textContent = tags.join(' · ');
       copy.append(name, meta);
+      if (canOpenEditor) {
+        const hint = document.createElement('small');
+        hint.className = 'booking-admin-technician-edit-label';
+        hint.textContent = '修改技師';
+        copy.append(hint);
+      }
 
       const badge = document.createElement('span');
       badge.className = `booking-admin-resource-status ${technician.isActive ? 'active' : 'inactive'}`;
       badge.textContent = technician.technicianId === primaryId ? '主要' : technician.isActive ? '公開' : '停用';
       edit.append(copy, badge);
       row.append(edit);
-      {
-        const actions = document.createElement('span');
-        actions.className = 'booking-technician-details-actions';
-        for (const [kind, label] of [['profile', '編輯基本資料'], ['services', '編輯可服務項目']]) {
-          if (!detailEditable(kind)) continue;
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'button button-outline';
-          button.textContent = label;
-          button.setAttribute('aria-label', `${label}：${name.textContent}`);
-          button.addEventListener('click', () => openDetailEditor(kind, technician, button));
-          actions.append(button);
-          if (technician.technicianId === focusTechnicianId && kind === focusDetail) focusButton = button;
-        }
-        if (actions.childElementCount) row.append(actions);
-      }
       if (!editable) {
         list.append(row);
         return;
       }
-      if (technician.technicianId === focusTechnicianId && !focusButton) focusButton = edit;
-      edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
-
       const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId || state.lifecycleBusy);
       const statusAction = document.createElement('button');
       statusAction.type = 'button';
@@ -1567,32 +1591,49 @@
       (detailEditable('profile') && detailEditable('services')));
   }
 
-  function setTechnicianEditorMode(form, mode) {
+  function setTechnicianEditorMode(form, mode, editor=null) {
     form.dataset.technicianEditorMode=mode;
-    const rosterOnly=mode==='roster';
-    for (const selector of ['.booking-admin-technician-identity-fields','.booking-admin-technician-gender-field',
-      '.booking-admin-technician-services','.booking-admin-technician-publication']) {
+    const profile=editor?.profile ?? mode!=='roster';
+    const services=editor?.services ?? mode!=='roster';
+    const roster=editor?.roster ?? true;
+    const restrict=(selector,show)=>{
       const section=form.querySelector(selector);
-      if (!section) continue;
-      section.hidden=rosterOnly;
-      section.classList.toggle('hidden',rosterOnly);
-      for(const field of section.querySelectorAll('input,select')) field.disabled=rosterOnly;
-    }
-    const heading=form.querySelector('#bookingAdminTechnicianIdentityHeading');
-    if(heading)heading.textContent=rosterOnly?'LINE 設定':'基本資料';
+      section.hidden=!show;
+      section.classList.toggle('hidden',!show);
+      for(const field of section.querySelectorAll('input,select,button')) field.disabled=!show;
+    };
+    restrict('.booking-admin-technician-identity-fields',profile);
+    restrict('.booking-admin-technician-gender-field',profile);
+    restrict('.booking-admin-technician-services',services);
+    restrict('.booking-admin-technician-publication',editor?.combined ?? mode!=='roster');
+    const identity=form.querySelector('#bookingAdminTechnicianIdentity');
+    identity.hidden=!profile && !roster;
+    identity.classList.toggle('hidden',identity.hidden);
+    form.querySelector('#bookingAdminTechnicianIdentityHeading').textContent=profile?'基本資料':'LINE 設定';
+    const split=editor && !editor.combined && (roster || profile && services);
+    for(const btn of form.querySelectorAll('[data-technician-detail-save]'))
+      btn.hidden=!split || !editor[btn.dataset.technicianDetailSave];
+    form.querySelector('[data-technician-service-prerequisite]').hidden=true;
+    form.querySelector('.booking-admin-technician-service-toolbar').hidden=false;
+    document.getElementById(ids.technicianServices).hidden=false;
+    document.getElementById(ids.technicianSave).hidden=Boolean(editor && !roster && split);
     const description=document.getElementById(ids.technicianTitle)?.nextElementSibling;
-    if(description)description.textContent=rosterOnly?'設定上班時段、休假與 LINE 綁定。':'設定基本資料、可服務項目與公開狀態。';
+    if(description)description.textContent=editor?.combined || !editor?'設定基本資料、可服務項目與公開狀態。'
+      : '只顯示你可修改的設定。';
   }
 
   function openEditTechnicianModal(technician, opener, draftRoster=null) {
-    if (draftRoster ? !draftRoster.allowed() : !rosterEditable()) return;
+    const access=technicianEditorAccess();
+    if (draftRoster ? !draftRoster.allowed() : !(access.roster || access.profile || access.services)) return;
     const form = document.getElementById(ids.technicianForm);
     if (!form || !technician) return;
     state.draftRosterContext=draftRoster;
-    if(draftRoster)state.stopAvailability?.();
+    state.stopAvailability?.();
     form.reset();
-    const rosterOnly=!canUseCombinedTechnicianEditor(draftRoster);
-    setTechnicianEditorMode(form, rosterOnly ? 'roster' : 'edit');
+    const editor=draftRoster ? null : {...access,technician,generation:window.BusinessContext?.generation,slug:window.BusinessContext?.slug};
+    state.technicianEditor=editor;
+    const rosterOnly=editor && !editor.combined;
+    setTechnicianEditorMode(form, rosterOnly ? 'roster' : 'edit',editor);
     initialAvailability(false);
     document.getElementById(ids.technicianId).value = String(technician.technicianId || '');
     renderLinkedTechnician();
@@ -1601,17 +1642,23 @@
     document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
     document.getElementById(ids.technicianActive).checked = Boolean(technician.isActive);
     document.getElementById(ids.technicianGender).value = ['male','female'].includes(technician.gender) ? technician.gender : '';
-    if (rosterOnly) document.getElementById(ids.technicianServices).replaceChildren();
-    else renderTechnicianServiceChoices(technician.allowedServiceIds);
-    document.getElementById(ids.technicianTitle).textContent = rosterOnly ? `${technician.name}：班表與 LINE` : technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
-    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存修改';
+    if (!editor || editor.services) renderTechnicianServiceChoices(technician.allowedServiceIds);
+    else document.getElementById(ids.technicianServices).replaceChildren();
+    if (editor) {
+      editor.serviceIds=technicianServiceIds();
+      syncDetailServiceAccess(editor);
+    }
+    document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
+    document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定'
+      : rosterOnly && editor.roster && (editor.profile || editor.services) ? '儲存班表與 LINE' : '儲存修改';
     showTechnicianModal(opener);
-    if(!draftRoster)configureAvailability(technician.technicianId);
+    if(!draftRoster && access.roster)configureAvailability(technician.technicianId);
   }
 
   function openNewTechnicianModal(opener,draftRoster=null) {
     if(draftRoster?!draftRoster.allowed():!rosterEditable())return;
     state.draftRosterContext=draftRoster;
+    state.technicianEditor=null;
     state.stopAvailability?.();
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
@@ -1633,10 +1680,11 @@
   function renderLinkedTechnician() {
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const technicianId = document.getElementById(ids.technicianId)?.value || '';
-    const known = Boolean(!state.draftRosterContext && business && business === state.applicantsScope);
+    const roster = !state.technicianEditor || state.technicianEditor.roster;
+    const known = Boolean(roster && !state.draftRosterContext && business && business === state.applicantsScope);
     const current = known && technicianId && state.applicants.find(row => row.technicianId === technicianId);
     const caption = document.getElementById('bookingAdminTechnicianLineName');
-    caption.hidden = Boolean(state.draftRosterContext || !business || !technicianId);
+    caption.hidden = Boolean(!roster || state.draftRosterContext || !business || !technicianId);
     caption.textContent = caption.hidden ? '' : !known ? '尚未取得 LINE 分配資料' :
       current ? 'LINE：' + lineDisplayName(current) : '尚未綁定 LINE';
 
@@ -1687,13 +1735,17 @@
     state.serviceCatalog = next;
     const modal = document.getElementById(ids.technicianModal);
     const root = document.getElementById(ids.technicianServices);
-    if (!root || !modal || modal.classList.contains('hidden')) return;
+    if (!root || !modal || modal.classList.contains('hidden') || root.closest('fieldset').hidden || root.hidden) return;
 
     const inputs = [...root.querySelectorAll('input[type="checkbox"]')];
+    const editor=state.technicianEditor;
     const focused = inputs.includes(document.activeElement) ? document.activeElement.value : null;
     // Keep the unsaved checkboxes and other editor fields; a new item is never
     // automatically assigned to a technician who is already being edited.
-    renderTechnicianServiceChoices(inputs.filter(input => input.checked).map(input => input.value));
+    if (!inputs.length && editor?.services && !editor.combined) {
+      renderTechnicianServiceChoices(editor.technician.allowedServiceIds);
+      editor.serviceIds=technicianServiceIds();
+    } else renderTechnicianServiceChoices(inputs.filter(input => input.checked).map(input => input.value));
     if (focused) [...root.querySelectorAll('input[type="checkbox"]')].find(input => input.value === focused)?.focus();
   }
 
@@ -2194,7 +2246,6 @@
   }
 
   function clearRevokedTechnicianData() {
-    state.detailEditor?.dismiss(false);
     state.data = null;
     state.applicants = [];
     state.applicantsScope = '';
@@ -2226,6 +2277,7 @@
     modal?.classList.add('hidden');
     if(modal)delete modal.dataset.rootTechnicianDraft;
     state.draftRosterContext=null;
+    state.technicianEditor=null;
     state.stopTechnicianEditorPage?.();
     clearTechnicianModalMessage();
     if (restoreFocus && opener?.isConnected && opener.getClientRects().length) opener.focus({preventScroll:true});

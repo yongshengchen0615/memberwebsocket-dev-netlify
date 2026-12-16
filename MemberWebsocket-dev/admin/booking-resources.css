@@ -545,7 +545,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-:is(.booking-admin-technician-service-list,.booking-technician-detail-service-groups) .booking-admin-technician-service-option {
+.booking-admin-technician-service-list .booking-admin-technician-service-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -954,31 +954,12 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
     width: 100%;
   }
 }
-.booking-technician-details-dialog {
-  width: min(28rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  padding: 1rem;
-  border: 1px solid var(--line, GrayText);
-  border-radius: 1rem;
-  background: var(--panel, Canvas);
-  color: var(--text, CanvasText);
+/* The row is the only edit entry, regardless of which sections are allowed. */
+.booking-admin-technician-edit-label {
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: .16em;
 }
-.booking-technician-details-dialog::backdrop { background: rgb(0 0 0 / .48); }
-.booking-technician-details-dialog h2 { margin: 0 0 .75rem; overflow-wrap: anywhere; }
-.booking-technician-details-dialog form { display: grid; gap: .75rem; }
-.booking-technician-details-dialog label { display: grid; gap: .25rem; }
-.booking-technician-details-dialog label:has(input[type="checkbox"]) {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  min-height: 2.75rem;
-  overflow-wrap: anywhere;
-}
-.booking-technician-details-dialog label input[type="checkbox"] { grid-area: 1 / 1; }
-.booking-technician-details-dialog [role="status"]:empty { display: none; }
-.booking-technician-details-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-.booking-technician-detail-service-groups { display: grid; gap: 1rem; min-width: 0; }
-.booking-technician-detail-service-groups .booking-admin-technician-service-options {
-  grid-template-columns: minmax(0, 1fr);
-}
+div.booking-admin-technician-row-main { cursor: default; }
+#bookingAdminTechnicianModal [hidden] { display: none !important; }
+#bookingAdminTechnicianModal [data-technician-detail-save] { justify-self: start; }

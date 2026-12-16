@@ -16,6 +16,7 @@ test('technician review permission does not expose technician roster management 
  await expect(list.locator('.booking-admin-technician-row').first()).toBeVisible();
  await expect(page.locator('#bookingAdminNewTechnicianButton')).toBeHidden();
  await expect(list.locator('[data-booking-admin-action="disable-technician"]')).toHaveCount(0);
+ await expect(list.getByRole('button',{name:/修改技師/})).toHaveCount(0);
  await expect(page.locator('#bookingAdminPartySizeForm')).toBeHidden();
 });
 
@@ -93,7 +94,6 @@ test('revoking roster permission removes leave policy and its unsaved settings',
 for(const kind of ['profile','services'])test(`isolated technician ${kind} permission edits only matching fields and closes upon revocation`,async({page},info)=>{
  const data=fixture();data.features={membership:true,booking:true};
  const cap=kind==='profile'?'technicianProfile':'technicianServices';
- const label=kind==='profile'?'編輯基本資料':'編輯可服務項目';
  const original=Object.assign(data.technicians[0],{gender:'male',allowedServiceIds:null});
  data.operatorCapabilities={[cap]:true,technicianRoster:false};
  host.sessions.set(info.testId,data);
@@ -105,10 +105,12 @@ for(const kind of ['profile','services'])test(`isolated technician ${kind} permi
  const list=page.locator('#bookingAdminTechnicianList');
  const row=list.locator('.booking-admin-technician-row').filter({hasText:'QA primary'});
  await expect(page.locator('#bookingAdminNewTechnicianButton')).toBeHidden();
- await expect(row.getByRole('button',{name:kind==='profile'?'編輯可服務項目':'編輯基本資料'})).toHaveCount(0);
+ await expect(row.getByRole('button',{name:/編輯基本資料|編輯可服務項目/})).toHaveCount(0);
  await expect(list.locator('[data-booking-admin-action="disable-technician"]')).toHaveCount(0);
- await row.getByRole('button',{name:label}).click();
- const dialog=page.getByRole('dialog',{name:kind==='profile'?/基本資料/:/可服務項目/});
+ await row.getByRole('button',{name:/修改技師/}).click();
+ const dialog=page.locator('#bookingAdminTechnicianModal');
+ await expect(dialog.locator('#bookingAdminTechnicianAvailability')).toBeHidden();
+ await expect(dialog.locator(kind==='profile'?'#bookingAdminTechnicianServices':'#bookingAdminTechnicianName')).toBeHidden();
  const save=dialog.getByRole('button',{name:'儲存修改'});
  await expect(dialog).toBeVisible();
  const action=`admin.booking.resources.technician.${kind}.update`;
@@ -120,7 +122,7 @@ for(const kind of ['profile','services'])test(`isolated technician ${kind} permi
   await save.click();
   await expect(dialog).toBeHidden();
   expect(writes()).toHaveLength(0);
-  await row.getByRole('button',{name:label}).click();
+  await row.getByRole('button',{name:/修改技師/}).click();
   await dialog.getByRole('checkbox',{name:'QA second service'}).uncheck();
  }
  await save.click();
@@ -134,14 +136,14 @@ for(const kind of ['profile','services'])test(`isolated technician ${kind} permi
   expect(writes()[0].payload).not.toHaveProperty('name');
   expect(data.technicians[0]).toMatchObject({name:original.name,gender:'male',isActive:true,allowedServiceIds:['service-1']});
  }
- await list.getByRole('button',{name:new RegExp(label+'：QA '+(kind==='profile'?'basic update':'primary'))}).click();
+ await list.getByRole('button',{name:new RegExp('修改技師.*QA '+(kind==='profile'?'basic update':'primary'))}).click();
  await expect(dialog).toBeVisible();
  await page.evaluate(snapshot=>window.BusinessWorkspace.apply(snapshot),{
   features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},
   operatorCapabilities:{technicianRoster:false}
  });
  await expect(dialog).toBeHidden();
- await expect(list.getByRole('button',{name:label})).toHaveCount(0);
+ await expect(list.getByRole('button',{name:/修改技師/})).toHaveCount(0);
  expect(writes()).toHaveLength(1);
 });
 
@@ -156,12 +158,12 @@ test('legacy technician tells service-only admin how to unlock service editing w
  await page.locator('#technicianTab').click();
  await page.locator('#bookingAdminTechniciansSubtab').click();
  const row=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
- await row.getByRole('button',{name:/編輯可服務項目/}).click();
- const dialog=page.getByRole('dialog',{name:/可服務項目/});
- await expect(dialog.getByRole('status')).toContainText('請有技師基本資料編輯權限的管理員先補填性別');
- await expect(dialog.getByRole('button',{name:'儲存修改'})).toHaveCount(0);
+ await row.getByRole('button',{name:/修改技師/}).click();
+ const dialog=page.locator('#bookingAdminTechnicianModal');
+ await expect(dialog.locator('[data-technician-service-prerequisite]')).toContainText('請有技師基本資料編輯權限的管理員先補填性別');
+ await expect(dialog.locator('#bookingAdminTechnicianSave')).toBeHidden();
  await expect(dialog.getByRole('button',{name:'編輯基本資料'})).toHaveCount(0);
- await dialog.getByRole('button',{name:'關閉'}).click();
+ await dialog.getByRole('button',{name:'取消',exact:true}).click();
  expect(data.calls.filter(call=>call.action.endsWith('.services.update'))).toHaveLength(0);
 });
 
@@ -188,29 +190,73 @@ for(const technicianRoster of [true,false])test(`technician service editor uses 
  await page.locator('#bookingAdminTechniciansSubtab').click();
  const row=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
  await expect(row.getByRole('button',{name:/編輯基本資料/})).toHaveCount(0);
- if(technicianRoster){
-  await row.locator('[data-booking-admin-action="edit-technician"]').click();
-  const rosterDialog=page.locator('#bookingAdminTechnicianModal');
-  await expect(rosterDialog).toBeVisible();
-  await expect(rosterDialog.locator('#bookingAdminTechnicianName')).toBeHidden();
-  await expect(rosterDialog.locator('#bookingAdminTechnicianGender')).toBeHidden();
-  await expect(rosterDialog.locator('#bookingAdminTechnicianServices')).toBeHidden();
-  await expect(rosterDialog.locator('#bookingAdminTechnicianAvailability')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(rosterDialog).toBeHidden();
- }
-
- await row.getByRole('button',{name:/編輯可服務項目/}).click({timeout:3000});
- const dialog=page.getByRole('dialog',{name:/可服務項目/});
+ await expect(row.getByRole('button',{name:/編輯可服務項目/})).toHaveCount(0);
+ await row.getByRole('button',{name:/修改技師/}).click();
+ const dialog=page.locator('#bookingAdminTechnicianModal');
+ if(technicianRoster)await expect(dialog.locator('#bookingAdminTechnicianAvailability')).toBeVisible();
+ else await expect(dialog.locator('#bookingAdminTechnicianAvailability')).toBeHidden();
+ await expect(dialog.locator('#bookingAdminTechnicianGender')).toBeHidden();
  const body=dialog.getByRole('group',{name:'Body'});
  await expect(body.getByRole('checkbox',{name:'QA service',exact:true})).toBeChecked();
  await expect(body.getByRole('checkbox',{name:'QA second service'})).not.toBeChecked();
  await expect(dialog.getByRole('group',{name:'其他項目'}).getByRole('checkbox',{name:'QA uncategorized'})).not.toBeChecked();
- await expect(dialog.getByLabel('技師名稱')).toHaveCount(0);
+ await expect(dialog.getByLabel('技師名稱')).toBeHidden();
  await body.getByRole('checkbox',{name:'QA second service'}).check();
  await dialog.getByRole('button',{name:'取消',exact:true}).click();
  await expect(dialog).toBeHidden();
  expect(data.calls.filter(call=>call.action==='admin.booking.resources.technician.services.update')).toHaveLength(0);
- await row.getByRole('button',{name:/編輯可服務項目/}).click();
+ await row.getByRole('button',{name:/修改技師/}).click();
  await expect(body.getByRole('checkbox',{name:'QA second service'})).not.toBeChecked();
+ if(technicianRoster){
+  await body.getByRole('checkbox',{name:'QA second service'}).check();
+  await dialog.getByRole('button',{name:'儲存可服務項目'}).click();
+  await expect(dialog.locator('#bookingAdminTechnicianModalMessage')).toHaveText('可服務項目已儲存。');
+  await expect(dialog.locator('#bookingAdminTechnicianAvailability')).toBeVisible();
+  const writes=data.calls.filter(c=>c.action.endsWith('.services.update')||c.action.endsWith('.technician.save'));
+  expect(writes.map(c=>c.action)).toEqual(['admin.booking.resources.technician.services.update']);
+  expect(writes[0].payload.serviceIds).toEqual(['service-1','service-2']);
+ }
+});
+
+test('profile and services share one editor without gaining roster controls',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,booking:true};
+ data.operatorCapabilities={technicianRoster:false,technicianProfile:true,technicianServices:true};
+ Object.assign(data.technicians[0],{gender:'unspecified',allowedServiceIds:null});
+ host.sessions.set(info.testId,data);
+ await page.setViewportSize({width:320,height:740});
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#technicianTab').click();
+ await page.locator('#bookingAdminTechniciansSubtab').click();
+ const row=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
+ await expect(row.getByRole('button')).toHaveCount(1);
+ await row.getByRole('button',{name:/修改技師/}).click();
+ const dialog=page.locator('#bookingAdminTechnicianModal');
+ const service=dialog.getByRole('checkbox',{name:'QA second service'});
+ await expect(dialog.locator('#bookingAdminTechnicianAvailability')).toBeHidden();
+ await expect(dialog.locator('#bookingAdminTechnicianActive')).toBeHidden();
+ await expect(dialog.locator('[data-technician-service-prerequisite]')).toContainText('先在上方');
+ await expect(service).toBeHidden();
+ await dialog.locator('#bookingAdminTechnicianGender').selectOption('male');
+ await dialog.getByRole('button',{name:'儲存基本資料'}).click();
+ await expect(service).toBeChecked();
+ await service.uncheck();
+ await dialog.getByRole('button',{name:'儲存可服務項目'}).click();
+ await expect(dialog.locator('#bookingAdminTechnicianModalMessage')).toHaveText('可服務項目已儲存。');
+ const writes=data.calls.filter(c=>c.action.includes('resources.technician.')&&c.action.endsWith('.update'));
+ expect(writes.map(c=>c.action)).toEqual([
+  'admin.booking.resources.technician.profile.update','admin.booking.resources.technician.services.update',
+ ]);
+ expect(writes[1].payload).not.toHaveProperty('gender');
+ expect(data.technicians[0].allowedServiceIds).toEqual(['service-1']);
+ await service.check();
+ await page.evaluate(snapshot=>window.BusinessWorkspace.apply(snapshot),{
+  features:data.features,business:{slug:'fixture-merchant',name:'測試商家'},
+  operatorCapabilities:{technicianRoster:false,technicianProfile:true,technicianServices:false},
+ });
+ await expect(dialog).toBeHidden();
+ await row.getByRole('button',{name:/修改技師/}).click();
+ await expect(dialog.locator('#bookingAdminTechnicianGender')).toBeVisible();
+ await expect(service).toHaveCount(0);
 });

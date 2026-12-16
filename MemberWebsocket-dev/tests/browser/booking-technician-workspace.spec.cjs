@@ -241,7 +241,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   expect(saves().at(-1).payload).toMatchObject({name:'QA primary renewed',availability:{
     workStartTime:'19:00',workEndTime:'02:00',vacationDates:[nextDay],removeVacationDates:[today],expectedVersion:'a'.repeat(64)
   }});
-  await page.getByRole('button',{name:'編輯技師 QA primary renewed',exact:true}).click();
+  await page.getByRole('button',{name:'修改技師 QA primary renewed',exact:true}).click();
   await availabilityToggle.click();
   await expect(availability.getByLabel('上班開始')).toHaveValue('19:00');
   await expect(calendar.getByRole('button',{name:today+'（已儲存休假）'})).toHaveCount(0);
@@ -412,7 +412,7 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await name.fill('手動技師已改名');
   await save.click();
   await expect(editor).toBeHidden({timeout:10000});
-  await expect(page.getByRole('button',{name:'編輯技師 手動技師已改名',exact:true})).toBeFocused();
+  await expect(page.getByRole('button',{name:'修改技師 手動技師已改名',exact:true})).toBeFocused();
   const secondaryRow=page.locator('.booking-admin-technician-row').filter({hasText:'QA secondary'});
   const secondaryRemove=secondaryRow.getByRole('button',{name:'移除',exact:true});
   const approvedEntrance=page.locator('[data-technician-application="app-bound"]');
