@@ -6,8 +6,7 @@
   both: '有新預約和修改待處理'
  });
 
- const ALERT_DURATION_MS = 1200;
- const NORMAL_DURATION_MS = 400;
+ const TITLE_PHASE_MS = 2000;
  // Allow ordinary one-second background timer batching before pinning.
  const TIMER_SLACK_MS = 1100;
 
@@ -47,8 +46,7 @@
     return;
    }
    paintTitle(show ? message : '');
-   const duration = show ? ALERT_DURATION_MS : NORMAL_DURATION_MS;
-   const deadline = now() + duration + TIMER_SLACK_MS;
+   const deadline = now() + TITLE_PHASE_MS + TIMER_SLACK_MS;
    timer = schedule(() => {
     if (epoch !== phase) return;
     if (now() <= deadline || !shouldPresent() || reducedMotion()) {
@@ -59,7 +57,7 @@
     // leaving the normal title up for another clamped interval.
     timer = null;
     paintTitle(message);
-   }, duration);
+   }, TITLE_PHASE_MS);
   }
 
   function syncPresentation() {
