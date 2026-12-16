@@ -559,8 +559,9 @@ test('AC-ADMIN-REGISTER-005 — per-person choices are written together and surv
     await expect(field).toBeInViewport();
     expect(calls(info.fixture,'admin.booking.phone.create')).toHaveLength(0);
   };
-  const gender=second.getByRole('combobox',{name:'第 2 位預約人的性別'});
-  const staff=second.getByRole('combobox',{name:'第 2 位預約人的技師'});
+  // This journey also runs in the DOM harness, without native combobox role lookup.
+  const gender=second.locator('select[aria-label="第 2 位預約人的性別"]');
+  const staff=second.locator('[data-phone-technician]');
   await checkMissed(gender,/第 2 位.*性別/);
   await gender.selectOption('female');
   await checkMissed(staff,/第 2 位.*技師/);
