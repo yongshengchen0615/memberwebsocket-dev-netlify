@@ -67,3 +67,37 @@ test('revoking no-show settings discards the draft and restores the current save
  expect(data.calls.filter(x=>x.action==='admin.booking.risk.get')).toHaveLength(1);
  expect(data.calls.some(x=>x.action==='admin.booking.risk.save')).toBe(false);
 });
+
+test('booking load timeout gives a usable error and the next refresh recovers',async({page},info)=>{
+ const data=fixture();
+ data.features={membership:true,booking:true};
+ host.sessions.set(info.testId,data);
+ await page.addInitScript(()=>{
+  const realFetch=window.fetch.bind(window);
+  const schedule=window.setTimeout.bind(window);
+  window.fixtureBookingReadUnavailable=true;
+  window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15000&&String(fn).includes('controller.abort()')?250:ms,...args);
+  window.fetch=(input,init)=>{
+   const action=typeof init?.body==='string'?JSON.parse(init.body).action:'';
+   if(action!=='admin.booking.bootstrap'||!window.fixtureBookingReadUnavailable||!init.signal)return realFetch(input,init);
+   return new Promise((resolve,reject)=>{
+    if(init.signal.aborted)reject(init.signal.reason);
+    else init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true});
+   });
+  };
+ });
+ await page.route('https://**',route=>route.abort());
+ await page.goto(host.base+'/admin/?run='+encodeURIComponent(info.testId));
+ await page.locator('#bookingTab').click();
+ const status=page.locator('#bookingAdminSyncStatus');
+ await expect(status).toHaveText('預約資料讀取逾時，請重新整理後再試。');
+ await expect(page.locator('#bookingAdminQueueMessage')).toHaveText('預約資料讀取逾時，請重新整理後再試。');
+ await page.evaluate(()=>{
+  window.fixtureBookingReadUnavailable=false;
+  window.dispatchEvent(new Event('member-admin:frontdesk-rejection-settings-updated'));
+ });
+ await expect(status).toHaveText(/^已同步/);
+ await expect(status).not.toHaveClass(/error/);
+ await expect(page.locator('#bookingAdminQueueMessage')).not.toContainText('讀取逾時');
+ expect(data.calls.filter(x=>x.action==='admin.booking.bootstrap')).toHaveLength(1);
+});
