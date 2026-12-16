@@ -246,3 +246,49 @@ test('AC-SORT-RELEASE-002: existing-ledger release still sends one committed sch
   assert.equal((migrations[0].match(/NOTIFY pgrst, 'reload schema';/g) || []).length, 1);
   assert.ok(migrations[0].indexOf('NOTIFY pgrst') < migrations[0].lastIndexOf('COMMIT;'));
 });
+
+test('testing sends only new migration bodies after an exact read-only ledger match', async t => {
+  for (const drift of [false, true]) {
+    const f = fixture(t);
+    const applied = 'SELECT 987654321;';
+    const pending = 'SELECT 123456789;';
+    f.add('20261116000100_first.sql', applied);
+    f.add('20261116000200_second.sql', pending);
+    const plan = loadReleasePlan(f.root);
+    const [first] = plan.migrations;
+    let ledgerReads = 0, mutations = 0, deploys = 0;
+    const run = deployBackend({
+      root: f.root, branch: 'Integrated-Marketing-Platform', sha, token: 'test-token',
+      fetchImpl: async (url, options) => {
+        if (url.endsWith('/functions')) return Response.json([{ slug: 'api', version: 2, status: 'ACTIVE', verify_jwt: false }]);
+        if (options.method === 'GET') return Response.json({ id: 'bmwhojszsnxliekkhrka', status: 'ACTIVE_HEALTHY' });
+        const { query, read_only } = JSON.parse(options.body);
+        if (query.includes('to_regnamespace')) return Response.json([{ exists: false }]);
+        if (query.startsWith('SELECT marker')) return Response.json([{ marker: 1, partial_table: null }]);
+        if (query.includes('SELECT 1/0')) return new Response('ERROR: 22012: division by zero', { status: 400 });
+        if (query.startsWith("SELECT to_regclass('deployment_private.schema_releases')")) {
+          assert.equal(read_only, true);
+          return Response.json([{ exists: true }]);
+        }
+        if (query.startsWith('SELECT version')) {
+          assert.equal(read_only, true);
+          return Response.json(++ledgerReads === 1 ? [{ ...first, checksum: drift ? '0'.repeat(64) : first.checksum }] : plan.migrations);
+        }
+        if (query.includes('pg_advisory_xact_lock')) {
+          mutations++;
+          assert.ok(!query.includes(applied));
+          assert.ok(query.includes(pending));
+          assert.ok(query.includes(first.checksum));
+        }
+        if (query.includes('BOOKING_DISPATCH_DEPENDENCIES_MISSING')) return Response.json([{ ready: true }]);
+        return Response.json([]);
+      },
+      deployFunction: async () => { deploys++; },
+    });
+    if (drift) await assert.rejects(run, /DATABASE_LEDGER_PREFLIGHT_MISMATCH/);
+    else assert.equal((await run).status, 'backend-ready');
+    assert.equal(ledgerReads, drift ? 1 : 2);
+    assert.equal(mutations, drift ? 0 : 1);
+    assert.equal(deploys, drift ? 0 : 1);
+  }
+});

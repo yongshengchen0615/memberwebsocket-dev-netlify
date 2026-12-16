@@ -98,10 +98,17 @@ function dollar(sql, stem) {
   while (sql.includes(tag)) tag = tag.slice(0, -1) + '_x$';
   return tag + sql + tag;
 }
-export function migrationSQL(plan, sha) {
+export function migrationSQL(plan, sha, { verifiedThrough = null } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha || '')) fail('EXACT_COMMIT_REQUIRED');
   const entries = plan.migrations.map(({ version, filename, checksum }) => ({ version, filename, checksum }));
   const declared = literal(JSON.stringify(entries)) + '::jsonb';
+  const offset = verifiedThrough === null ? 0 : entries.findIndex(m => m.version === verifiedThrough) + 1;
+  if (verifiedThrough !== null && offset === 0) fail('INVALID_VERIFIED_MIGRATION_PREFIX');
+  // Recheck the omitted prefix while holding the transaction lock. The full
+  // manifest below still checks every stored version, filename and checksum.
+  const prefixGuard = offset === 0 ? '' : `IF (SELECT count(*) FROM deployment_private.schema_releases
+    WHERE version <= ${literal(verifiedThrough)}) <> ${offset}
+  THEN RAISE EXCEPTION 'DATABASE_LEDGER_STALE'; END IF;`;
   return `BEGIN;
 SET LOCAL standard_conforming_strings = on;
 SET LOCAL lock_timeout = '20s';
@@ -134,8 +141,9 @@ DO $validate$ BEGIN
     WHERE l.version < (SELECT max(version) FROM deployment_private.schema_releases)
       AND NOT EXISTS (SELECT 1 FROM deployment_private.schema_releases r WHERE r.version = l.version)
   ) THEN RAISE EXCEPTION 'OUT_OF_ORDER_MIGRATION'; END IF;
+${prefixGuard}
 END $validate$;
-${plan.migrations.map(m => 'DO ' + dollar(`BEGIN
+${plan.migrations.slice(offset).map(m => 'DO ' + dollar(`BEGIN
   IF NOT EXISTS (SELECT 1 FROM deployment_private.schema_releases WHERE version = ${literal(m.version)}) THEN
     EXECUTE ${dollar(m.sql, 'migration_' + m.version)};
     INSERT INTO deployment_private.schema_releases (version,filename,checksum,source_sha)
@@ -177,7 +185,9 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
   }
   const project = await request('GET', '');
   if (project.id !== target.projectRef || project.status !== 'ACTIVE_HEALTHY') fail('PROJECT_IDENTITY_OR_HEALTH_INVALID');
+  const ledgerQuery = 'SELECT version, filename, checksum FROM deployment_private.schema_releases ORDER BY version;';
   let transactionProbe = 'not-run-production';
+  let verifiedThrough = null;
   if (target.environment === 'testing') {
     // Exercise the real provider's multi-statement semantics before app SQL.
     // This schema contains synthetic data only. Never use production data or
@@ -204,11 +214,24 @@ export async function deployBackend({ root = process.cwd(), branch, sha, token, 
     try { await request('POST', '/database/query', { query: `BEGIN; DROP TABLE ${scope}.marker; DROP SCHEMA ${scope}; COMMIT;` }); }
     catch { fail('TRANSACTION_PROBE_CLEANUP_INCOMPLETE'); }
     if (probeError) throw probeError;
+    if (plan.migrations.length) {
+      const table = await request('POST', '/database/query', {
+        query: "SELECT to_regclass('deployment_private.schema_releases') IS NOT NULL AS exists;", read_only: true,
+      });
+      if (!Array.isArray(table) || table.length !== 1 || typeof table[0]?.exists !== 'boolean')
+        fail('DATABASE_LEDGER_PREFLIGHT_INVALID');
+      if (table[0].exists) {
+        const existing = await request('POST', '/database/query', { query: ledgerQuery, read_only: true });
+        if (!Array.isArray(existing) || existing.length > plan.migrations.length || existing.some((row, index) => {
+          const planned = plan.migrations[index];
+          return row?.version !== planned.version || row?.filename !== planned.filename || row?.checksum !== planned.checksum;
+        })) fail('DATABASE_LEDGER_PREFLIGHT_MISMATCH');
+        verifiedThrough = existing.at(-1)?.version ?? null;
+      }
+    }
   }
-  await request('POST', '/database/query', { query: migrationSQL(plan, sha) });
-  const ledger = await request('POST', '/database/query', {
-    query: 'SELECT version, filename, checksum FROM deployment_private.schema_releases ORDER BY version;', read_only: true,
-  });
+  await request('POST', '/database/query', { query: migrationSQL(plan, sha, { verifiedThrough }) });
+  const ledger = await request('POST', '/database/query', { query: ledgerQuery, read_only: true });
   if (!Array.isArray(ledger) || ledger.length !== plan.migrations.length || plan.migrations.some(m =>
     !ledger.some(row => row.version === m.version && row.filename === m.filename && row.checksum === m.checksum))) fail('DATABASE_LEDGER_NOT_COMMITTED');
   // A data reset can leave the schema and LINE notification channels intact
