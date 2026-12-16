@@ -139,18 +139,18 @@ test('AC-FD-TAB-005: another revision of a baseline pending modification alerts 
 });
 
 
-test('AC-FD-TAB-006: tab title keeps the warning visible longer than the short normal phase', () => {
+test('AC-FD-TAB-006: background title alternates warning and original title every two seconds', () => {
  const f = fixture({ hidden: true });
  f.snapshot([]);
  f.snapshot([row('arrives')]);
- assert.equal(f.nextDelay(), 1200);
+ assert.equal(f.nextDelay(), 2000);
  f.tick();
  assert.equal(f.document.title, '櫃檯入口');
- assert.equal(f.nextDelay(), 400);
+ assert.equal(f.nextDelay(), 2000);
  assert.equal(f.status.textContent, '有新預約待處理');
  f.tick();
  assert.equal(f.document.title, '有新預約待處理');
- assert.equal(f.nextDelay(), 1200);
+ assert.equal(f.nextDelay(), 2000);
  assert.equal(f.timers.size, 1);
 });
 
@@ -168,7 +168,7 @@ test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or 
   f.visibility('visible');
   assert.equal(f.document.title, '櫃檯入口');
   f.visibility('hidden');
-  assert.equal(f.nextDelay(), 1200);
+  assert.equal(f.nextDelay(), 2000);
   f.snapshot([]);
   assert.equal(f.document.title, '櫃檯入口');
   assert.equal(f.timers.size, 0);
@@ -188,7 +188,7 @@ test('existing pending bookings keep in-page status but alternate the title only
  f.snapshot([row('another-pending')]);
  f.tick(600);
  assert.equal(f.document.title, '有新預約待處理');
- assert.equal(f.nextDelay(), 1200, 'ordinary background throttling does not stop alternation');
+ assert.equal(f.nextDelay(), 2000, 'ordinary background throttling does not stop alternation');
  f.visibility('visible');
  assert.equal(f.document.title, '櫃檯入口');
  assert.equal(f.timers.size, 0);
