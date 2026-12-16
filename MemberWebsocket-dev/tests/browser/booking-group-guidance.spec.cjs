@@ -846,6 +846,9 @@ test('required primary leaves applicable onsite choices for other guests and exp
  await gender(0).selectOption('male');
  const showRoster=ids=>page.evaluate(technicianIds=>window.dispatchEvent(new CustomEvent(
   'booking:date-technicians-updated',{detail:{date:'2099-03-01',technicianIds}})),ids);
+ const loadMember=id=>page.evaluate(lineUserId=>window.dispatchEvent(new CustomEvent(
+  'booking:member-loaded',{detail:{profile:{lineUserId,salutation:'mr'}}})),id);
+ await loadMember('first-fixture');
  await showRoster(null);
  await expect(tech(0)).not.toHaveValue('primary');
  await showRoster(['other']);
@@ -854,6 +857,16 @@ test('required primary leaves applicable onsite choices for other guests and exp
  await showRoster(['primary','other']);
  await expect(tech(0)).toHaveValue('primary');
  await expect(tech(0).locator('option[value="onsite"]')).toHaveCount(0);
+ // Authorization lifecycle: no inherited default after switching or ending access.
+ await loadMember('second-fixture');
+ await expect(tech(0)).toHaveValue('');
+ await showRoster(['primary','other']);
+ await expect(tech(0)).toHaveValue('primary');
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('member:access-ended')));
+ await loadMember('third-fixture');
+ await expect(tech(0)).toHaveValue('');
+ await showRoster(['primary','other']);
+ await expect(tech(0)).toHaveValue('primary');
  // An intentional blank isn't replaced by a subsequent roster refresh.
  await tech(0).selectOption('');
  await showRoster(['primary','other']);

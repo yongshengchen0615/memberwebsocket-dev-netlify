@@ -20,6 +20,7 @@
     allowMemberOnsiteGeneral: undefined,
     participantOnsite: [],
     firstTechnicianManuallySelected: false,
+    firstTechnicianDefaultId: '',
     technicians: [],
     datedTechnicians: null,
     catalogReady: false,
@@ -184,7 +185,10 @@
 
   window.addEventListener('booking:member-loaded', (event) => {
     const memberId = String(event?.detail?.profile?.lineUserId || '');
-    if (state.historyMemberId && memberId !== state.historyMemberId) state.bookingGroups.clear();
+    if (state.historyMemberId && memberId !== state.historyMemberId) {
+      state.bookingGroups.clear();
+      invalidateDatedTechnicianScope();
+    }
     state.historyMemberId = memberId;
     const salutation = String(event?.detail?.profile?.salutation || '').toLowerCase();
     state.memberProfileGender = salutation === 'mr' ? 'male' : salutation === 'ms' ? 'female' : '';
@@ -193,6 +197,17 @@
     renderParticipantCards();
     updateSelectionSummary();
   });
+
+  window.addEventListener('member:access-ended', invalidateDatedTechnicianScope);
+  window.addEventListener('booking:startup-failed', invalidateDatedTechnicianScope);
+
+  function invalidateDatedTechnicianScope() {
+    state.datedTechnicians = null;
+    if (state.firstTechnicianDefaultId && state.participantTechnicians[0] === state.firstTechnicianDefaultId) {
+      state.participantTechnicians[0] = '';
+    }
+    state.firstTechnicianDefaultId = '';
+  }
 
   window.addEventListener('booking:day-history-loaded', event => {
     const editing = state.editingBookingId ? state.bookingGroups.get(state.editingBookingId) : null;
@@ -602,7 +617,8 @@
     // before automatically committing a technician to the empty first card.
     if (Array.isArray(primary.allowedServiceIds) &&
         !state.services.some(service=>service.isActive!==false && technicianOffersService(primary,service.serviceId))) return;
-    state.participantTechnicians[0]=primary.technicianId;
+    state.firstTechnicianDefaultId = primary.technicianId;
+    state.participantTechnicians[0] = primary.technicianId;
   }
   const hasChosenPrimary = () => {
     const primary = technicianById(state.primaryTechnicianId);
@@ -767,7 +783,10 @@
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
-      if (index===0) state.firstTechnicianManuallySelected=true;
+      if (index === 0) {
+        state.firstTechnicianManuallySelected = true;
+        state.firstTechnicianDefaultId = '';
+      }
       state.participantOnsite[index]=select.value==='onsite' && canOnsite ? onsiteMode(index) : false;
       state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
       state.openCardIndex = index;
@@ -1214,6 +1233,7 @@
 
   function resetGroupSelection() {
     state.firstTechnicianManuallySelected = false;
+    state.firstTechnicianDefaultId = '';
     state.partySize = 1;
     state.primaryItems = [];
     state.extras = [];
