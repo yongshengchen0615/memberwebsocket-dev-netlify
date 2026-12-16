@@ -79,7 +79,7 @@
           keys.length !== new Set(keys).size || keys.some(key => !['business', 'targetBusiness'].includes(key)) ||
           !validBusiness(source) ||
           (params.has('targetBusiness') ? params.get('targetBusiness') : source) !== business) return text;
-      return text+'\n\n櫃檯入口：\n'+url.href;
+      return text+'\n\n'+url.href;
     } catch { return text; }
   }
   // Prepare the backend-projected public entrance before the clipboard gesture.

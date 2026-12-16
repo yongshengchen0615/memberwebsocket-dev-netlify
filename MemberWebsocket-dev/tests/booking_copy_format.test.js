@@ -176,11 +176,12 @@ test('reservation clipboard keeps original text and appends only a valid scoped 
   const {withFrontdeskLink, withCancellationHeader} = context.BookingCopyText;
   const content = withCancellationHeader('日期：2026-12-16\n時間：10:30');
   const link = 'https://liff.line.me/2010791619-desk?business=shop-a';
-  assert.equal(withFrontdeskLink(content, link, 'shop-a'), content+'\n\n櫃檯入口：\n'+link);
+  assert.equal(withFrontdeskLink(content, link, 'shop-a'), content+'\n\n'+link);
   assert.equal(withFrontdeskLink(content, link, 'shop-b'), content);
   assert.equal(withFrontdeskLink(content, link+'&bookingId=old-booking', 'shop-a'), content);
   assert.equal(withFrontdeskLink(content, link+'&business=shop-b', 'shop-a'), content);
   assert.equal(withFrontdeskLink(content, 'https://liff.line.me.example.com/2010791619-desk?business=shop-a', 'shop-a'), content);
+  assert.equal(withFrontdeskLink(content, 'https://shop.example/frontdesk/?business=shop-a', 'shop-a'), content);
   assert.equal(withFrontdeskLink(content, '', 'shop-a'), content);
   assert.equal(withFrontdeskLink('', link, 'shop-a'), '');
 });
@@ -216,7 +217,7 @@ test('frontdesk preparation never leaks login data or applies a different mercha
   assert.equal(copy.prepareClipboard(text,config,'shop-a').text,null);
   pending[0].resolve({ok:true,json:async()=>({ok:true,data:{business:'shop-a',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-desk'}}})});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=shop-a');
+  assert.equal(copy.prepareClipboard(text,config,'shop-a').text,text+'\n\nhttps://liff.line.me/2010791619-desk?business=shop-a');
   assert.equal(copy.prepareClipboard(text,config,'shop-b').text,text);
   assert.equal(copy.prepareClipboard(text,{...config,supabaseUrl:'https://other.supabase.co'},'shop-a').text,null);
 });
