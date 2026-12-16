@@ -1030,18 +1030,26 @@
         notificationPermission.append(node('small', '只授權本人控制通知，不會直接開啟通知或更動預約審核權限。'));
         const controls = node('div', '', 'business-line-fields');
         controls.append(states, modes, notificationPermission);
-        const viewFields = [['allowConfirmedBookings','已確認預約'],['allowModificationReview','待審核修改']];
+        const viewFields = [
+          ['allowConfirmedBookings','已確認預約','查看已成立的預約；其他操作仍依原有權限。'],
+          ['allowModificationReview','待審核修改','查看及處理用戶提出的改約申請。'],
+        ];
         const viewInputs = [];
         if (viewFields.every(([key]) => typeof person[key] === 'boolean')) {
           const views = node('fieldset', '', 'frontdesk-staff-booking-views');
           views.append(node('legend', '可使用的預約分頁'));
-          for (const [key, caption] of viewFields) {
+          views.append(node('p', '待確認不受這兩項設定影響。只勾選這位櫃檯人員需要的分頁。', 'frontdesk-booking-views-note'));
+          for (const [key, caption, help] of viewFields) {
             const label = node('label');
             const input = node('input');
             input.type = 'checkbox';
             input.name = key;
             input.checked = person[key];
-            label.append(input, node('span', caption));
+            input.setAttribute('aria-label',caption);
+            input.setAttribute('aria-description',help);
+            const description = node('span', '', 'frontdesk-booking-view-description');
+            description.append(node('strong',caption),node('small',help));
+            label.append(input,description);
             views.append(label);
             viewInputs.push(input);
           }
