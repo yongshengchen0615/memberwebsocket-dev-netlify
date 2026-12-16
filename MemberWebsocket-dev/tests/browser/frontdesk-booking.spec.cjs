@@ -11,7 +11,7 @@ test.beforeAll(async()=>{server=http.createServer((req,res)=>{
   return res.end(fs.readFileSync(path.resolve(__dirname,'../../member-system.js')));
  }
  if(route==='/config/config.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({supabaseUrl:'https://fixture.supabase.co',supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabasePublishableKey:'synthetic-public'}));}
- const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-browser-idle.js':'frontdesk-browser-idle.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-member-edit-comparison.js':'frontdesk-member-edit-comparison.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/booking/contact-phone.js':'booking/contact-phone.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
+ const file={'/frontdesk/':'frontdesk/index.html','/frontdesk/app.js':'frontdesk/app.js','/frontdesk-browser-idle.js':'frontdesk-browser-idle.js','/frontdesk-edit-form.js':'frontdesk-edit-form.js','/frontdesk-member-edit-comparison.js':'frontdesk-member-edit-comparison.js','/frontdesk-edit-form.css':'frontdesk-edit-form.css','/booking/service-type-color.js':'booking/service-type-color.js','/booking/contact-phone.js':'booking/contact-phone.js','/booking/required-scroll.js':'booking/required-scroll.js','/frontdesk-conflict-cadence.js':'frontdesk-conflict-cadence.js','/frontdesk-technician-tabs.js':'frontdesk-technician-tabs.js','/frontdesk-technician-tabs.css':'frontdesk-technician-tabs.css','/frontdesk/theme-toggle.js':'frontdesk/theme-toggle.js','/theme.js':'theme.js','/frontdesk/styles.css':'frontdesk/styles.css','/frontdesk/workspace-polish.css':'frontdesk/workspace-polish.css','/admin/frontdesk-settings.js':'admin/frontdesk-settings.js','/theme.css':'theme.css','/theme.js':'theme.js',
  '/admin/frontdesk-settings/':'admin/frontdesk-settings/index.html',
  '/admin/frontdesk-settings/frontdesk-settings-page.js':'admin/frontdesk-settings/frontdesk-settings-page.js',
  '/admin/frontdesk-settings/frontdesk-settings-page.css':'admin/frontdesk-settings/frontdesk-settings-page.css'}[route];
@@ -1621,6 +1621,18 @@ test('frontdesk edits a confirmed booking, preserving the same payload after a l
  await form.getByRole('button',{name:'腳底按摩',exact:true}).click();
  await repeated.click();
  await form.getByRole('button',{name:'增加預約人',exact:true}).click();
+ // Skip an unfinished, collapsed guest by one real wheel gesture.
+ await form.locator('[data-edit-person="1"] > summary').click();
+ const body = form.locator('.frontdesk-edit-fields');
+ await body.evaluate(el=>{ el.scrollTop = Math.max(0,el.scrollTop+el.querySelector('[data-edit-person="1"]').getBoundingClientRect().top-el.getBoundingClientRect().top-22); });
+ const bounds = await body.boundingBox();
+ await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+ await page.mouse.wheel(0,1200);
+ const guestCard = form.locator('[data-edit-person="1"]');
+ await expect(guestCard).toHaveAttribute('open','');
+ await expect(guestCard.getByText('請選擇第 2 位預約人的性別。')).toBeVisible();
+ await expect(guestCard.getByRole('group',{name:'預約人性別'})).toHaveClass(/booking-required-field-outline/);
+ expect(calls.filter(x=>x.action==='frontdesk.booking.edit.slots')).toHaveLength(0);
  const extra=form.getByRole('group',{name:'第 2 位預約'});
  await extra.getByRole('button',{name:'女性',exact:true}).click();
  await extra.getByRole('button',{name:'腳底按摩',exact:true}).click();

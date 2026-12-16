@@ -52,3 +52,29 @@ html[data-theme="dark"] .frontdesk-edit-service-group.service-type-color-11 { --
 .member-edit-comparison p{margin:.32rem 0;line-height:1.55}
 .member-edit-comparison ol{margin:.65rem 0 0;padding-inline-start:1.35rem}
 .member-edit-comparison li+li{margin-block-start:.65rem}
+
+.frontdesk-edit-fields .booking-required-scroll-notice {
+ margin: .35rem 0 .5rem;
+ padding: .6rem .75rem;
+ border: 2px solid #9a500b;
+ border-inline-start-width: .4rem;
+ border-radius: .55rem;
+ color: #542800;
+ background: #fff1ce;
+ font-weight: 800;
+ overflow-wrap: anywhere;
+}
+:root[data-theme="dark"] .frontdesk-edit-fields .booking-required-scroll-notice {
+ color: #ffecb8;
+ background: #382509;
+ border-color: #ffbc62;
+}
+.frontdesk-edit-fields .booking-required-field-outline {
+ outline: 2px solid var(--theme-danger,#9c3d31);
+ outline-offset: 2px;
+ animation: frontdesk-required-pulse 800ms ease-in-out 2;
+}
+@keyframes frontdesk-required-pulse { 50% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+ .frontdesk-edit-fields .booking-required-field-outline { animation: none; }
+}

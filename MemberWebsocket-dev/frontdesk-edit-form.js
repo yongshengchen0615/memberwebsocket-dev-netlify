@@ -53,8 +53,35 @@
     items:[...p.items.values()].map(({serviceId,quantity})=>({serviceId,quantity})),
    }));
   };
-  const complete=()=>people.length<=max&&people.every((p,i)=>p.items.size&&!serviceIssue(selectedServices(p))&&(p.existing||p.gender)&&
-   (!options.primaryRequired || i!==0 || (primary&&p.technicianId===primary)));
+  function missingField(p,index){
+   if(!p.existing&&!p.gender)return ['gender','性別'];
+   if(index===0&&options.primaryRequired&&(!primary||p.technicianId!==primary))return ['technician','技師'];
+   if(!p.items.size)return ['service','服務項目'];
+   const issue=serviceIssue(selectedServices(p));
+   return issue?['service','服務項目',issue]:null;
+  }
+  const complete=()=>people.length<=max&&people.every((p,i)=>!missingField(p,i));
+  function missingFields(){
+   return people.flatMap((p,index)=>{
+    const issue=missingField(p,index);
+    if(!issue)return [];
+    const card=peopleFields.querySelector('[data-edit-person="'+index+'"]');
+    if(!card)return [];
+    const [kind,label,issueText]=issue;
+    const target=()=>({
+     element:card.querySelector('[data-edit-required="'+kind+'"]'),
+     message:issueText||'請選擇第 '+(index+1)+' 位預約人的'+label+'。',
+    });
+    if(card.open)return [target()];
+    return [{element:card.querySelector('summary'),reveal:()=>{
+     expanded.add(index);
+     card.open=true;
+     return target();
+    }}];
+   }).filter(({element})=>element);
+  }
+  const guidance=window.BookingRequiredScroll?.install(fields,missingFields,()=>
+   form.isConnected&&!count.disabled&&form.closest('dialog')?.open===true);
   const choice=(label,active,handler)=>{
    const b=button(label,handler,'frontdesk-edit-choice');
    b.setAttribute('aria-pressed',String(active));return b;
@@ -71,6 +98,7 @@
    }
   }
   function invalidate(){
+   guidance?.refresh();
    slotEpoch++;chosenTime=null;loadedKey=null;save.disabled=true;
    slotGrid.replaceChildren();slotButton.disabled=!complete();
    slotStatus.textContent=complete()?'選好人數、技師與服務後，查看同一天可預約時段。':'請先完成每位預約人的選擇。';
@@ -143,12 +171,14 @@
     }
     if(!p.existing){
      const genders=node('div');genders.className='frontdesk-edit-choices';
+     genders.dataset.editRequired='gender';
      genders.setAttribute('role','group');genders.setAttribute('aria-label','預約人性別');
      for(const [label,id] of [['男性','male'],['女性','female']])
       genders.append(choice(label,p.gender===id,()=>{p.gender=id;refresh();}));
      person.append(node('strong','預約人性別'),genders);
     }
     const technicianChoices=node('div');technicianChoices.className='frontdesk-edit-choices';
+    technicianChoices.dataset.editRequired='technician';
     technicianChoices.setAttribute('role','group');technicianChoices.setAttribute('aria-label','預約技師');
     const requiringPrimary=index===0&&options.primaryRequired;
     if(!requiringPrimary)technicianChoices.append(choice('現場安排',!p.technicianId,()=>{p.technicianId=null;refresh();}));
@@ -162,7 +192,9 @@
     const groups=new Map();
     const serviceHint=node('p');serviceHint.className='frontdesk-edit-service-hint';serviceHint.setAttribute('role','status');
     serviceHint.textContent=serviceIssue(selectedServices(p));
-    person.append(node('strong','選擇服務項目'),serviceHint);
+    const servicesTitle=node('strong','選擇服務項目');
+    servicesTitle.dataset.editRequired='service';
+    person.append(servicesTitle,serviceHint);
     for(const item of serviceMap.values()){
      if(!p.items.has(item.id)&&(item.active!==true||
        (Array.isArray(chosen?.allowedServiceIds)&&!chosen.allowedServiceIds.includes(item.id))||
@@ -218,7 +250,7 @@
   const footer=node('footer');footer.className='frontdesk-edit-footer';footer.append(feedback,controls);
   fields.append(count,peopleFields,slotField,summary);form.append(fields,footer);
   renderPeople();invalidate();
-  return {form,cancel,save,readSelection:()=>{
+  return {form,cancel,save,dispose:()=>guidance?.dispose(),readSelection:()=>{
    const participants=readPeople();
    return chosenTime&&loadedKey===JSON.stringify(participants)?{participants,startTime:chosenTime}:null;
   }};

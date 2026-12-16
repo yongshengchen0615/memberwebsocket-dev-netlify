@@ -352,7 +352,7 @@
  function closeBookingEditor(force=false){
   if(!editor||(!force&&editAttempt))return;
   const opener=editor.opener;
-  editEpoch++;editor.opener=null;editor.replaceChildren();
+  editEpoch++;editor.opener=null;editor.disposeRequiredGuidance?.();editor.disposeRequiredGuidance=null;editor.replaceChildren();
   if(editor.open)editor.close();
   editAttempt=null;
   if(!force)(opener?.isConnected?opener:refresh)?.focus({preventScroll:true});
@@ -381,9 +381,10 @@
     throw Error('無法確認預約資料，請重新整理。');
    close.remove();feedback.textContent='儲存後會通知相關人員。';
    const hint=node('p','可調整人數、技師、服務及同日時間，原日期及預約狀態不變。');heading.append(hint);
-   const {form,readSelection,cancel,save}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor,
+   const {form,readSelection,cancel,save,dispose}=window.FrontdeskBookingEditForm({node,options,feedback,close:closeBookingEditor,
     onSlotError:error=>{if(error.denied){failure(error);return true;}return false;},
     loadSlots:participants=>request('frontdesk.booking.edit.slots',{bookingId:booking.id,expectedUpdatedAt:options.updatedAt,participants})});
+   editor.disposeRequiredGuidance=dispose;
    form.onsubmit=async event=>{
     event.preventDefault();
     if(busy||token!==idToken||editVersion!==editEpoch)return;
