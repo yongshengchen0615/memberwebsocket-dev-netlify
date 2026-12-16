@@ -13,7 +13,7 @@
  // A snapshot represents all actionable work in one authorized scope, never
  // just the visible technician or the first page of booking details.
  function create({ document, status, reducedMotion, schedule, cancel, now = () => window.performance?.now() ?? Date.now() }) {
-  let previous = null, active = new Map();
+  let previous = null, active = new Map(), overflowPending = false;
   let message = '', originalTitle = '', managedTitle = null;
   let timer = null, phase = 0;
   let scope = null, readEpoch = {}, issued = 0, accepted = 0;
@@ -34,10 +34,14 @@
    timer = null;
   }
 
+  function shouldPresent() {
+   return Boolean(message) && (message !== notices.modification || document.visibilityState === 'hidden');
+  }
+
   function flash(show, epoch) {
    if (epoch !== phase) return;
    timer = null;
-   if (!message || document.visibilityState !== 'hidden' || reducedMotion()) {
+   if (!shouldPresent() || reducedMotion()) {
     syncPresentation();
     return;
    }
@@ -46,7 +50,7 @@
    const deadline = now() + duration + TIMER_SLACK_MS;
    timer = schedule(() => {
     if (epoch !== phase) return;
-    if (now() <= deadline || !message || document.visibilityState !== 'hidden' || reducedMotion()) {
+    if (now() <= deadline || document.visibilityState !== 'hidden' || !shouldPresent() || reducedMotion()) {
      flash(!show, epoch);
      return;
     }
@@ -59,7 +63,7 @@
 
   function syncPresentation() {
    stopFlash();
-   if (!message || document.visibilityState !== 'hidden') return paintTitle('');
+   if (!shouldPresent()) return paintTitle('');
    if (reducedMotion()) return paintTitle(message);
    flash(true, phase);
   }
@@ -74,6 +78,7 @@
 
   function paintActive() {
    const kinds = new Set(active.values());
+   if (overflowPending) kinds.add('new');
    setMessage(kinds.size > 1 ? notices.both : notices[kinds.values().next().value] || '');
   }
 
@@ -88,8 +93,13 @@
    }
    if (previous) {
     for (const [key, kind] of active) if (next.get(key) !== kind) active.delete(key);
-    for (const [key, kind] of next) if (previous.get(key) !== kind) active.set(key, kind);
    }
+   // Pending confirmations represent current work, including the first snapshot.
+   // Keep the separate event-based rule for changes awaiting modification review.
+   for (const [key, kind] of next) {
+    if (kind === 'new' || (previous && previous.get(key) !== kind)) active.set(key, kind);
+   }
+   overflowPending = false;
    previous = next;
    paintActive();
    return true;
@@ -117,7 +127,14 @@
     for (const [key, kind] of active) if (kind === 'modification') active.delete(key);
     paintActive();
    }
-   if (!snapshot.complete) return false;
+   if (!snapshot.complete) {
+    if (!Array.isArray(snapshot.rows) || snapshot.rows.length || typeof snapshot.hasPendingConfirmation !== 'boolean') return false;
+    overflowPending = snapshot.hasPendingConfirmation;
+    if (!overflowPending) for (const [key, kind] of active) if (kind === 'new') active.delete(key);
+    paintActive();
+    accepted = ticket.sequence;
+    return true;
+   }
    if (!reconcile(snapshot.rows)) return false;
    accepted = ticket.sequence;
    return true;
@@ -128,6 +145,7 @@
    readEpoch = {};
    issued = accepted = 0;
    previous = null;
+   overflowPending = false;
    active = new Map();
    setMessage('');
    stopFlash();

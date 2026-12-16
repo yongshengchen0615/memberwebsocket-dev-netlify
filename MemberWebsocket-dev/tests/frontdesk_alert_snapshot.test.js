@@ -157,3 +157,13 @@ test('AC-FD-ALERT-SNAPSHOT-005: only typed view scope can cross the authorized a
   assert.throws(()=>frontdeskAlertProjection({complete:true,rows:[],bookingViews}),error=>error.status===503);
  }
 });
+
+test('overflow forwards only a typed confirmation bit, not private topics or records', async () => {
+ const { frontdeskAlertProjection } = await import('../supabase/functions/_shared/frontdesk-alert-snapshot.mjs');
+ for (const hasPendingConfirmation of [true,false]) {
+  assert.deepEqual(frontdeskAlertProjection({complete:false,rows:[],hasPendingConfirmation,topic}),
+   {complete:false,rows:[],hasPendingConfirmation});
+ }
+ assert.throws(()=>frontdeskAlertProjection({complete:false,rows:[],hasPendingConfirmation:'true'}),e=>e.status===503);
+ assert.throws(()=>frontdeskAlertProjection({complete:true,rows:[],hasPendingConfirmation:true}),e=>e.status===503);
+});

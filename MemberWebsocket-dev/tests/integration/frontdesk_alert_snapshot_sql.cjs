@@ -63,6 +63,7 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   assert.ok(file, 'snapshot migration exists');
   await db.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
   await db.exec(fs.readFileSync(path.join(migrations,'20261215152500_frontdesk_booking_view_alert_scope.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.join(migrations,'20261216101500_frontdesk_alert_overflow_confirmation.sql'),'utf8'));
   const call = async (surface, origin, slug, actor, booking) => {
    const { rows } = await db.query('select public.platform_frontdesk_alert_snapshot($1,$2,$3,$4,$5,now(),$6) as snapshot',
     [surface, origin, slug, actor, '2010999999', booking ?? null]);
@@ -105,8 +106,14 @@ test('AC-FD-ALERT-DB: authorized queue snapshot is complete, scoped, opaque and 
   assert.equal((await call('local',a,null,'local-reviewer')).complete,true,'denied work must not contribute to the cap');
   await db.exec("update platform_private.frontdesk_staff set allow_confirmed_bookings=true,allow_modification_review=true where line_user_id='local-reviewer'");
   await db.exec(`insert into ${s(a)}.bookings select gen_random_uuid(),'pending',null,null,null,null from generate_series(1,512)`);
-  assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [], bookingViews:{allowConfirmedBookings:true,allowModificationReview:true} });
+  assert.deepEqual(await call('local', a, null, 'local-reviewer'), { complete: false, rows: [], hasPendingConfirmation:true, bookingViews:{allowConfirmedBookings:true,allowModificationReview:true} });
   assert.equal((await call('local', a, null, 'local-reviewer', id('13'))).rows.length, 1);
+  await db.exec(`update ${s(a)}.bookings b set status='confirmed' where status='pending'
+   and platform_private.frontdesk_review_kind('${s(a)}',b.id,'pending')='new'`);
+  const overflowModifications = await call('local',a,null,'local-reviewer');
+  assert.equal(overflowModifications.complete,false);
+  assert.equal(overflowModifications.hasPendingConfirmation,false);
+  assert.deepEqual(overflowModifications.rows,[]);
   const accessDDL=fs.readFileSync(path.join(migrations,'20261215104500_frontdesk_access_invalidation.sql'),'utf8');
   await db.exec(accessDDL.slice(accessDDL.indexOf('create function public.platform_frontdesk_access_snapshot')));
   const access=async(surface,source,slug,actor)=>(await db.query(
