@@ -343,3 +343,22 @@ test('admin technician setup validates explicit leave, distinct clocks, civil da
   assert.equal(technicianSetupInput({...mixed,removeVacationDates:[added]}),null);
   assert.equal(technicianSetupInput({...mixed,expectedVersion:undefined}),null);
 });
+
+test('TECH-ROSTER-ONLY pairing forwards no profile, service or lifecycle fields',async()=>{
+ const {technicianAdmin}=await imports();
+ const calls=[];
+ const fn=body=>technicianAdmin({
+  tenant, actor:lineUserId, issuedAt:new Date(issuedAtMs).toISOString(), body,
+  encryptionKey:()=>key, db:{rpc:async(name,args)=>{calls.push({name,args});return {data:{technician:{technicianId:techId}}};}},
+  fetchImpl:async()=>assert.fail('pairing does not send a real message'),
+ });
+ const {action,...input}={
+  action:'platform.technician.roster.update',rosterOnly:true,technicianId:techId,
+  expectedUpdatedAt:new Date(issuedAtMs).toISOString(),applicantId:vacationId,requestId:vacationId,
+ };
+ const result=await fn({action,...input});
+ assert.equal(result.technician.technicianId,techId);
+ assert.deepEqual(calls.map(call=>[call.name,call.args.p_action,call.args.p_body]),[['platform_technician_admin','roster.update',input]]);
+ await assert.rejects(fn({action,...input,name:'Unrequested profile update'}),error=>error.status===400);
+ assert.equal(calls.length,1);
+});

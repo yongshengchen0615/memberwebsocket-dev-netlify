@@ -106,16 +106,21 @@ export async function technicianAdmin({db,body,actor,issuedAt,tenant,encryptionK
     if (action==='roster.update' && (!id(technicianId) || !Object.hasOwn(body,'applicantId') ||
         typeof expectedUpdatedAt!=='string' || !Number.isFinite(Date.parse(expectedUpdatedAt))))
       throw invalid('技師資料已變更，請重新整理後再配對。');
-    if ((applicantId!=null&&!id(applicantId)) || !id(requestId) || typeof name!=='string' || !name.trim() || name.length>80 ||
+    const rosterOnly=body.rosterOnly===true;
+    if (Object.hasOwn(body,'rosterOnly') && (!rosterOnly || action!=='roster.update' ||
+        ['name','sortOrder','gender','allowedServiceIds','serviceIds','isActive'].some(field=>Object.hasOwn(body,field))))
+      throw invalid('班表或 LINE 操作不可同時修改技師基本資料或服務項目。');
+    if ((applicantId!=null&&!id(applicantId)) || !id(requestId) || (!rosterOnly && (
+        typeof name!=='string' || !name.trim() || name.length>80 ||
         !Number.isSafeInteger(sortOrder) || sortOrder<0 || sortOrder>9999 ||
         !Array.isArray(allowedServiceIds) || allowedServiceIds.length>200 ||
         !allowedServiceIds.every(id) || new Set(allowedServiceIds).size!==allowedServiceIds.length ||
-        !['male','female'].includes(gender) || typeof isActive!=='boolean')
+        !['male','female'].includes(gender) || typeof isActive!=='boolean')))
       throw invalid('請確認技師資料、已核准申請與可服務項目。');
     const availability=body.availability===undefined?undefined:technicianSetupInput(body.availability,action==='roster.update');
     if(availability===null)throw invalid('請檢查上班時間與休假日期。');
-    input={applicantId:applicantId||null,name:name.trim(),sortOrder,gender,
-      serviceIds:allowedServiceIds,isActive,requestId,
+    input={applicantId:applicantId||null,requestId,
+      ...(rosterOnly?{rosterOnly:true}:{name:name.trim(),sortOrder,gender,serviceIds:allowedServiceIds,isActive}),
       ...(action==='roster.update'?{technicianId,expectedUpdatedAt}:{}),
       ...(availability?{availability}:{})};
   }

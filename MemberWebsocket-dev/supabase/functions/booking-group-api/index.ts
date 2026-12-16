@@ -542,6 +542,12 @@ async function saveSettings(s: SupabaseClient, i: Identity, body: Json) {
 }
 async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   const id=asText(body.technicianId,60), expected=asText(body.expectedUpdatedAt,80);
+  const tenant=businessContext(), rosterOnly=body.rosterOnly===true;
+  if (Object.hasOwn(body,"rosterOnly") && (!rosterOnly || !tenant || !id ||
+      !expected || !Number.isFinite(Date.parse(expected)) || body.availability===undefined ||
+      ["applicantId","name","sortOrder","gender","allowedServiceIds","serviceIds","isActive","lifecycleOnly"].some(key=>Object.hasOwn(body,key)))) {
+    throw new ApiError(400,"INVALID_INPUT","請確認班表資料，並分開儲存技師基本資料或服務項目。");
+  }
   if (body.lifecycleOnly === true) {
     uuid(id,"技師");
     if (!expected || !Number.isFinite(Date.parse(expected)) || typeof body.isActive !== "boolean" ||
@@ -559,10 +565,10 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
     await audit(s,i,"admin","BOOKING_TECHNICIAN_UPDATED","booking_technician",id,{isActive:body.isActive});
     return {technician:techClient(result.data)};
   }
-  const name=asText(body.name,80); if (!name) throw new ApiError(400,"INVALID_INPUT","請輸入技師名稱。");
-  const isActive=body.isActive!==false, sortOrder=Number(body.sortOrder||0); if (!Number.isInteger(sortOrder)||sortOrder<0||sortOrder>9999) throw new ApiError(400,"INVALID_INPUT","技師排序必須介於 0–9999。");
+  const name=asText(body.name,80); if (!rosterOnly && !name) throw new ApiError(400,"INVALID_INPUT","請輸入技師名稱。");
+  const isActive=body.isActive!==false, sortOrder=Number(body.sortOrder||0); if (!rosterOnly && (!Number.isInteger(sortOrder)||sortOrder<0||sortOrder>9999)) throw new ApiError(400,"INVALID_INPUT","技師排序必須介於 0–9999。");
   const gender = body.gender;
-  if (gender !== "male" && gender !== "female") throw new ApiError(400,"INVALID_TECHNICIAN_GENDER","請選擇技師性別。");
+  if (!rosterOnly && gender !== "male" && gender !== "female") throw new ApiError(400,"INVALID_TECHNICIAN_GENDER","請選擇技師性別。");
   let allowedServiceIds: string[] | undefined;
   if (body.allowedServiceIds !== undefined) {
     if (!Array.isArray(body.allowedServiceIds) || body.allowedServiceIds.length > 200) throw new ApiError(400,"INVALID_TECHNICIAN_SERVICES","技師可服務項目格式不正確。");
@@ -577,7 +583,6 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
   if (!id && isActive && allowedServiceIds !== undefined && !allowedServiceIds.length) throw new ApiError(400,"TECHNICIAN_SERVICE_REQUIRED","公開新技師前，請至少設定一項可服務項目。");
   const capabilityPatch = { gender, ...(allowedServiceIds !== undefined ? {allowed_service_ids:allowedServiceIds} : {}) };
   if (id && !isActive) { const cfg=await settings(s); if (String(cfg.primary_technician_id||"")===id) throw new ApiError(409,"BOOKING_PRIMARY_TECHNICIAN_DISABLED","主要技師不可停用，請先變更主要技師。"); }
-  const tenant=businessContext();
   if (tenant) {
     const authority=tenant.verifiedAdmin;
     if (authority?.actor!==i.lineUserId || !authority.issuedAt) throw new ApiError(403,"ADMIN_FORBIDDEN","目前沒有權限儲存技師資料。");
@@ -593,7 +598,7 @@ async function saveTechnician(s: SupabaseClient, i: Identity, body: Json) {
     const result=await control.rpc("platform_technician_admin",{
       p_tenant_id:tenant.id,p_actor:authority.actor,p_issued_at:authority.issuedAt,
       p_action:id?"roster.update":"roster.create",
-      p_body:{requestId,name,sortOrder,gender,isActive,serviceIds:allowedServiceIds??[],requireSetup:true,
+      p_body:{requestId,requireSetup:true,...(rosterOnly?{rosterOnly:true}:{name,sortOrder,gender,isActive,serviceIds:allowedServiceIds??[]}),
         ...(setup!==undefined?{availability:setup}:{}),
         ...(id?{technicianId:uuid(id,"技師"),expectedUpdatedAt:expected}:{})},
     });

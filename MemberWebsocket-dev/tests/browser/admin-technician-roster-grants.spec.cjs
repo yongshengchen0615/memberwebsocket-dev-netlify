@@ -164,3 +164,53 @@ test('legacy technician tells service-only admin how to unlock service editing w
  await dialog.getByRole('button',{name:'關閉'}).click();
  expect(data.calls.filter(call=>call.action.endsWith('.services.update'))).toHaveLength(0);
 });
+
+for(const technicianRoster of [true,false])test(`technician service editor uses identical category controls with roster grant ${technicianRoster}`,async({page},info)=>{
+ const data=fixture();data.features={membership:true,booking:true};
+ data.operatorCapabilities={technicianRoster,technicianServices:true,technicianProfile:false};
+ Object.assign(data.technicians[0],{gender:'male',allowedServiceIds:['service-1']});
+ data.services.push({...data.services[0],serviceId:'service-3',title:'QA uncategorized',serviceType:''});
+ host.sessions.set(info.testId,data);
+ await page.setViewportSize({width:320,height:740});
+ await page.route('https://**',route=>route.abort());
+ await page.route(host.base+'/fixture.js',async route=>{
+  const response=await route.fetch();
+  const body=(await response.text()).replace("const config={supabaseUrl:",
+    "const config={supabaseFunctionUrl:'https://fixture.supabase.co/functions/v1/api',supabaseUrl:");
+  await route.fulfill({response,body});
+ });
+ await page.route(host.base+'/functions/v1/platform-api',route=>route.fulfill({json:{ok:true,data:{
+  canReview:true,technicians:[],applications:[],version:'a'.repeat(64),schedule:{workStartTime:'09:00',workEndTime:'19:00'},
+  profileSetup:{hoursConfigured:true,leaveConfigured:true},vacations:[],
+ }}}));
+ await page.goto(host.base+'/admin/?directAwardScope=1&run='+encodeURIComponent(info.testId));
+ await page.locator('#technicianTab').click();
+ await page.locator('#bookingAdminTechniciansSubtab').click();
+ const row=page.locator('#bookingAdminTechnicianList .booking-admin-technician-row').filter({hasText:'QA primary'});
+ await expect(row.getByRole('button',{name:/編輯基本資料/})).toHaveCount(0);
+ if(technicianRoster){
+  await row.locator('[data-booking-admin-action="edit-technician"]').click();
+  const rosterDialog=page.locator('#bookingAdminTechnicianModal');
+  await expect(rosterDialog).toBeVisible();
+  await expect(rosterDialog.locator('#bookingAdminTechnicianName')).toBeHidden();
+  await expect(rosterDialog.locator('#bookingAdminTechnicianGender')).toBeHidden();
+  await expect(rosterDialog.locator('#bookingAdminTechnicianServices')).toBeHidden();
+  await expect(rosterDialog.locator('#bookingAdminTechnicianAvailability')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(rosterDialog).toBeHidden();
+ }
+
+ await row.getByRole('button',{name:/編輯可服務項目/}).click({timeout:3000});
+ const dialog=page.getByRole('dialog',{name:/可服務項目/});
+ const body=dialog.getByRole('group',{name:'Body'});
+ await expect(body.getByRole('checkbox',{name:'QA service',exact:true})).toBeChecked();
+ await expect(body.getByRole('checkbox',{name:'QA second service'})).not.toBeChecked();
+ await expect(dialog.getByRole('group',{name:'其他項目'}).getByRole('checkbox',{name:'QA uncategorized'})).not.toBeChecked();
+ await expect(dialog.getByLabel('技師名稱')).toHaveCount(0);
+ await body.getByRole('checkbox',{name:'QA second service'}).check();
+ await dialog.getByRole('button',{name:'取消',exact:true}).click();
+ await expect(dialog).toBeHidden();
+ expect(data.calls.filter(call=>call.action==='admin.booking.resources.technician.services.update')).toHaveLength(0);
+ await row.getByRole('button',{name:/編輯可服務項目/}).click();
+ await expect(body.getByRole('checkbox',{name:'QA second service'})).not.toBeChecked();
+});
