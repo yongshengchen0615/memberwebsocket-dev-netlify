@@ -844,8 +844,20 @@ test('required primary leaves applicable onsite choices for other guests and exp
  const tech=i=>guest(i).locator('.participant-technician-field select');
  const gender=i=>guest(i).locator('.participant-gender-field select');
  await gender(0).selectOption('male');
+ const showRoster=ids=>page.evaluate(technicianIds=>window.dispatchEvent(new CustomEvent(
+  'booking:date-technicians-updated',{detail:{date:'2099-03-01',technicianIds}})),ids);
+ await showRoster(null);
+ await expect(tech(0)).not.toHaveValue('primary');
+ await showRoster(['other']);
  await expect(tech(0)).toHaveValue('');
+ // The first guest gets the default only if the primary is on this day's roster.
+ await showRoster(['primary','other']);
+ await expect(tech(0)).toHaveValue('primary');
  await expect(tech(0).locator('option[value="onsite"]')).toHaveCount(0);
+ // An intentional blank isn't replaced by a subsequent roster refresh.
+ await tech(0).selectOption('');
+ await showRoster(['primary','other']);
+ await expect(tech(0)).toHaveValue('');
  await page.locator('.participant-add-button').click();
  await gender(1).selectOption('male');
  await guest(1).getByRole('button',{name:'第二位預約增加 一般項目'}).click();

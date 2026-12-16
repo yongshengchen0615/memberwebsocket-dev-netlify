@@ -19,6 +19,7 @@
     allowMemberOnsiteFemale: undefined,
     allowMemberOnsiteGeneral: undefined,
     participantOnsite: [],
+    firstTechnicianManuallySelected: false,
     technicians: [],
     datedTechnicians: null,
     catalogReady: false,
@@ -206,9 +207,10 @@
     state.datedTechnicians=Array.isArray(technicianIds)
       ? {date,ids:new Set(technicianIds)} : technicianIds===null ? {date,ids:null} : null;
     const changed=reconcileParticipantTechnicians();
+    const beforeDefault=state.participantTechnicians[0];
     renderParticipantCards();
     updateSelectionSummary();
-    if(changed || (wasPending && technicianIds!==null))reloadSlots();
+    if(changed || beforeDefault!==state.participantTechnicians[0] || (wasPending && technicianIds!==null))reloadSlots();
   });
 
   window.addEventListener('booking:date-selected', () => {
@@ -395,6 +397,7 @@
   }
 
   function renderParticipantCards() {
+    applyFirstTechnicianDefault();
     reconcileOnsiteChoices();
     const root = document.getElementById('participantCardList');
     if (!root) return;
@@ -589,6 +592,18 @@
   // Cached legacy transports without onsite policy retain their existing default.
   const initialTechnicianId = () => !hasOnsitePolicy() && state.requirePrimaryTechnician &&
     technicianById(state.primaryTechnicianId) ? state.primaryTechnicianId : '';
+  function applyFirstTechnicianDefault() {
+    if (state.editingBookingId || !state.requirePrimaryTechnician || state.firstTechnicianManuallySelected ||
+        state.participantTechnicians[0] || state.participantOnsite[0] || !currentDatedRoster()?.ids) return;
+    const primary=technicianById(state.primaryTechnicianId);
+    if (!primary || state.participantTechnicians.includes(primary.technicianId) ||
+        !technicianEligibleForParticipant(0,primary)) return;
+    // An explicit service allowlist must offer at least one active item
+    // before automatically committing a technician to the empty first card.
+    if (Array.isArray(primary.allowedServiceIds) &&
+        !state.services.some(service=>service.isActive!==false && technicianOffersService(primary,service.serviceId))) return;
+    state.participantTechnicians[0]=primary.technicianId;
+  }
   const hasChosenPrimary = () => {
     const primary = technicianById(state.primaryTechnicianId);
     return Boolean(primary) && state.participantTechnicians.slice(0,state.partySize).some((id,index)=>
@@ -752,6 +767,7 @@
       wrap.appendChild(note);
     }
     select.addEventListener('change', () => {
+      if (index===0) state.firstTechnicianManuallySelected=true;
       state.participantOnsite[index]=select.value==='onsite' && canOnsite ? onsiteMode(index) : false;
       state.participantTechnicians[index] = state.participantOnsite[index]?'':String(select.value || '');
       state.openCardIndex = index;
@@ -1197,6 +1213,7 @@
   }
 
   function resetGroupSelection() {
+    state.firstTechnicianManuallySelected = false;
     state.partySize = 1;
     state.primaryItems = [];
     state.extras = [];

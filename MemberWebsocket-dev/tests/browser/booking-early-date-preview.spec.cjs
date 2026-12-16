@@ -5,7 +5,7 @@ const line={memberLiffId:'2010787602-member',bookingLiffId:'2010787602-booking',
 const config={supabaseUrl:api,supabaseFunctionUrl:api+'/functions/v1/api',supabasePublishableKey:'fixture',...line};
 const profile={lineUserId:'U'+'1'.repeat(32),profileComplete:true,displayName:'合成會員',status:'active',surname:'陳',salutation:'mr',phone:'0912345678'};
 function gate(){let release;const wait=new Promise(r=>{release=r;});return{wait,release};}
-async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false}={}){
+async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHistory=false,firstDayFailure=false,fixtureSite=site,querySuffix='',holdBookingSdk=false,holdSnapshotHistory=false,snapshotGrant=false,benefitGrant=false,slotStreaming=false,holdBenefits=false,technicianFilter=false,collectiveLeave=false,dayRanges,optionalPrimary=false,requiredPrimaryDated=false,pendingLimitFixture=false,pendingLimitRace=false,holdBusinessContext=false}={}){
  const hold=gate(),historyHold=gate(),sdkHold=gate(),snapshotHold=gate(),benefitsHold=gate(),calls=[],requests=[],sdkRequests=[];
  const contextRequested=gate(),contextHold=gate();
  const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).format(new Date());
@@ -91,7 +91,7 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
   if(input.action==='user.booking.benefits'&&holdBenefits) await benefitsHold.wait;
   if(slotStreaming&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={settings:{maxPartySize:1,requirePrimaryTechnician:false},technicians:[]};
   if((technicianFilter||optionalPrimary)&&input.action==='user.booking.group.bootstrap'&&input.view!=='day-history') data={
-   settings:{maxPartySize:2,requirePrimaryTechnician:!optionalPrimary,primaryTechnicianId:'tech-foot'},
+   settings:{maxPartySize:2,requirePrimaryTechnician:!optionalPrimary,primaryTechnicianId:'tech-foot',...(requiredPrimaryDated?{allowMemberOnsiteGeneral:true,allowMemberOnsiteFemale:true}:{})},
    technicians:[
     {technicianId:'tech-foot',name:'腳底技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000001']},
     {technicianId:'tech-body',name:'指壓技師',isActive:true,allowedServiceIds:['80000000-0000-4000-8000-000000000002']},
@@ -123,13 +123,17 @@ async function fixture(page,{calendarDenied=false,bootstrapDenied=false,lazyHist
     data={snapshotLocationRequired:false,bookings:[],submissions:rows};
   }
   if(input.action==='user.booking.calendar'){
+   if(input.view==='technician-leave'&&requiredPrimaryDated)
+    return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
+      bookableTechniciansByDate:{[open]:['腳底技師','指壓技師']},
+      selectableTechnicianIdsByDate:{[open]:['tech-foot','tech-body']}}}});
    if(input.view==='technician-leave'&&collectiveLeave)
     return r.fulfill({json:{ok:true,data:{month:input.month,technicianLeave:[],
       bookableTechniciansByDate:{[open]:['王技師','林技師']}}}});
    if(calendarDenied)return r.fulfill({status:403,json:{ok:false,error:{code:'TERMS_RECONSENT_REQUIRED'}}});
    data={month:input.month,today,settings:{minAdvanceDays:0,maxAdvanceDays:25},...(pendingBookingGate?{pendingBookingGate}:{}),...(dayRanges ? {hoursByDate:{[open]:dayRanges[0],[secondOpen]:dayRanges[1]}} : {}),earliestBookingDate:today,latestBookingDate:currentMonth+'-26',
     occupiedDates:pendingLimitFixture&&input.month===nextMonth?[{date:otherMonthConfirmed,intervals:[{startTime:'16:00',endTime:'17:00',startAt:otherMonthConfirmed,endAt:otherMonthConfirmed}]}]
-      :lazyHistory&&input.month===currentMonth?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
+      :lazyHistory&&input.month===currentMonth?[{date:open,intervals:[{startTime:'13:00',endTime:'14:00',startAt:open,endAt:open}]}]:[],...(collectiveLeave||requiredPrimaryDated?{allTechnicianLeaveDates:[secondOpen],technicianLeaveSupported:true}:{}),...(lazyHistory?{recordDates:[open,closed]}:{}),holidays:[{calendarItemId:'fixture-holiday',title:'測試店休',startsOn:closed,endsOn:closed}]};
   }
   if(bootstrapDenied&&input.action==='user.booking.bootstrap')return r.fulfill({status:403,json:{ok:false,error:{code:'MEMBERSHIP_REQUIRED'}}});
   return r.fulfill({json:{ok:true,data}});
@@ -544,6 +548,22 @@ test('a date where all technicians are on leave is never rendered, but a date wi
   expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view!=='technician-leave')).toHaveLength(1);
   expect(h.requests.filter(a=>a.action==='user.booking.calendar'&&a.view==='technician-leave')).toHaveLength(1);
  } finally {h.hold.release();}
+});
+
+test('starts a member booking with the configured primary from the calendar roster without manual selection',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const h=await fixture(page,{technicianFilter:true,requiredPrimaryDated:true});
+ try{
+  h.hold.release();
+  const grid=page.locator('#calendarGrid');
+  const open=grid.locator(`[data-date="${h.open}"]`);
+  await expect(open.locator('.booking-date-technician-available')).toHaveText('腳底技師、指壓技師');
+  await expect(grid.locator(`[data-date="${h.secondOpen}"]`)).toHaveCount(0);
+  await open.click();
+  await page.locator('#startDayBookingButton').click();
+  await expect(page.locator('#appointmentPanel')).toBeVisible();
+  await expect(page.locator('.participant-card[data-participant-index="0"] .participant-technician-field select')).toHaveValue('tech-foot');
+ }finally{h.hold.release();}
 });
 
 test('only the expanded date shows its own roster envelope, without an additional request',async({page})=>{
