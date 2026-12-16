@@ -1100,6 +1100,27 @@
     return true;
   }
 
+  function createServiceTypeReward(reward) {
+    if (window.BusinessContext?.allows?.('points') === false) return null;
+    const minutes = Number(reward?.minutesPerPoint || 0);
+    const card = String(reward?.pointCardTitle || '').trim();
+    if (!Number.isInteger(minutes) || minutes <= 0 || !card) return null;
+
+    const rule = document.createElement('div');
+    rule.className = 'service-type-reward';
+    const append = (className, text) => {
+      const entry = document.createElement('span');
+      entry.className = className;
+      entry.textContent = text;
+      rule.append(entry);
+    };
+    append('service-reward-label', '集點方式');
+    append('service-reward-card', card);
+    append('service-reward-ratio', `${minutes} 分鐘 → 1 點`);
+    append('service-reward-condition', '僅計入主要技師的項目');
+    return rule;
+  }
+
   function formatDate(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
     return match ? `${Number(match[1])}/${Number(match[2])}/${Number(match[3])}` : String(value || '—');
@@ -1118,6 +1139,6 @@
     return { config: authenticatedSession.config, idToken: authenticatedSession.idToken };
   }
 
-  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk, prepareIdleSignIn, showIdleRetry: () => idlePage?.lock() };
+  window.BookingSystem = { loadConfig, initializeLine, signIn, completeSignIn, startPresence, startBookingPresence, claimBrowserSession, getSession, request, setBookingNotice, memberProfile, monthlyTierBenefits, bookingBenefits, claimEventTicket, sendMemberChatMessage, subscribeRealtime, openMemberJoin, logout, showNotice, createServiceTypeReward, formatDate, addDays, clientError, requestGuard, ensureBookingStorageSdk, prepareIdleSignIn, showIdleRetry: () => idlePage?.lock() };
 })();
 

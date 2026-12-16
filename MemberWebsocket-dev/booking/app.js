@@ -575,11 +575,7 @@
 
       const heading = document.createElement('strong');
       heading.textContent = `${group.label}（${group.entries.length}）`;
-      const rewardText = serviceTypeRewardText(group.label);
-      const reward = document.createElement('small');
-      reward.className = 'service-type-reward';
-      reward.textContent = rewardText;
-      reward.classList.toggle('hidden', !rewardText);
+      const reward = window.BookingSystem?.createServiceTypeReward?.(serviceTypeRewardOf(group.label));
       const list = document.createElement('div');
       list.className = listClass;
       const priceSorter = window.BookingServicePriceSort?.sortEntriesByPrice;
@@ -587,7 +583,9 @@
         ? priceSorter(group.entries, getService)
         : group.entries;
       visibleEntries.forEach((entry) => list.appendChild(createRow(entry)));
-      section.append(heading, reward, list);
+      section.append(heading);
+      if (reward) section.append(reward);
+      section.append(list);
       container.appendChild(section);
     }
   }
@@ -710,16 +708,6 @@
   function serviceTypeRewardOf(label) {
     const key = serviceTypeKey(label);
     return (state.data.settings?.serviceTypeRewards || []).find((reward) => serviceTypeKey(reward?.serviceType) === key) || null;
-  }
-
-  function serviceTypeRewardText(label) {
-    if(window.BusinessContext?.allows?.('points')===false)return '';
-    const reward = serviceTypeRewardOf(label);
-    const minutes = Number(reward?.minutesPerPoint || 0);
-    const card = String(reward?.pointCardTitle || '').trim();
-    return Number.isInteger(minutes) && minutes > 0 && card
-      ? `僅主要技師項目計算：每 ${minutes} 分鐘於「${card}」集點卡獲得 1 點`
-      : '';
   }
 
   function duplicateTypeGroups(rows = selectedServiceRows()) {

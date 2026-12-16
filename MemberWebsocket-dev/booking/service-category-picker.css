@@ -1,3 +1,22 @@
+/* A display-only summary; the booking and settlement rules stay on the server. */
+#appointmentPanel .service-type-reward {
+  display: grid;
+  gap: .2rem;
+  margin: .5rem 0;
+  padding: .5rem .65rem;
+  min-width: 0;
+  border: 1px solid var(--theme-border, currentColor);
+  border-radius: .5rem;
+  background: var(--theme-surface-muted, transparent);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+#appointmentPanel .service-reward-label,
+#appointmentPanel .service-reward-card { font-size: .875rem; }
+#appointmentPanel .service-reward-ratio { font-size: 1.125rem; font-weight: 700; }
+#appointmentPanel .service-reward-condition { font-size: .875rem; }
+
 /* Keep the existing full catalog on desktop. An open mobile category flows
    into the appointment form, which remains the only scrolling region. */
 .service-category-trigger { display: none; }
@@ -81,9 +100,7 @@
     padding: 6px 2px 8px;
   }
   #appointmentPanel .booking-service-category[data-service-category-open="true"] > .service-type-reward {
-    display: block;
-    margin-top: 8px;
-    font-size: 12px;
+    display: grid;
   }
 }
 

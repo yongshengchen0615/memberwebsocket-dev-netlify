@@ -41,7 +41,6 @@ function renderGroups(source, services, priceOrder, withSorter = true, configure
     },
     serviceTypeOf: (service) => String(service?.description || '').replace(/^__TYPE__:/, '').trim(),
     serviceTypeKey: (value) => String(value || '').trim().toLowerCase(),
-    serviceTypeRewardText: () => '',
     state: source === app
       ? { data: { settings: { serviceTypes: configuredTypeOrder } } }
       : { serviceTypeOrder: configuredTypeOrder },
@@ -61,7 +60,7 @@ function renderGroups(source, services, priceOrder, withSorter = true, configure
   );
   return JSON.parse(JSON.stringify(container.children.map((section) => ({
     title: section.children[0].textContent,
-    ids: section.children[2].children.map((row) => row.serviceId),
+    ids: section.children.find((child) => child.className === 'service-picker').children.map((row) => row.serviceId),
   }))));
 }
 
@@ -139,8 +138,8 @@ test('AC-005: shared sorter loads before both booking renderers with cache-buste
   assert.match(html,/group-booking\.css\?v=[^"]+&amp;collapsed-required=20261209-1&amp;required-order=20261210-1"/);
   assert.ok(requiredScrollIndex > sorterIndex && requiredScrollIndex < groupIndex);
   assert.match(html,/group-booking\.js\?v=[^"]+&required-scroll=20261209-1&/);
-  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&participant-gender-required=20261205-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&item-gender=20261204-1&day-envelope=20261205-2&onsite-female-policy=20261207-1&amp;onsite-dual=20261209-1&amp;dated-staff=20261209-1&amp;onsite-guest-guidance=20261209-1&amp;primary-selector=20261209-1&amp;collapsed-required=20261209-1&amp;required-order=20261210-1&amp;technician-placeholder=20261210-1&amp;onsite-auto-switch=20261210-1&amp;store-service-name=20261211-1"/);
-  assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&delegated-booking-disabled=20261205-1&day-envelope=20261205-2&skip-disabled-benefits=20261207-1&pending-limit-ui=20261207-3&onsite-female-policy=20261207-1&amp;required-order=20261210-1&tier-ticket-categories=20261210-1&amp;reminder-lead-hours=20261210-1&reminder-select=20261210-2&amp;store-service-name=20261211-1"/);
+  assert.match(html, /group-booking\.js\?v=[^"]+&service-price-order=20261125-1&participant-controls=20261130-1&gender-eligibility=20261201-1&participant-gender-required=20261205-1&type-order=20261201-1&profile-salutation=20261201-1&onsite-female=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&item-gender=20261204-1&day-envelope=20261205-2&onsite-female-policy=20261207-1&amp;onsite-dual=20261209-1&amp;dated-staff=20261209-1&amp;onsite-guest-guidance=20261209-1&amp;primary-selector=20261209-1&amp;collapsed-required=20261209-1&amp;required-order=20261210-1&amp;technician-placeholder=20261210-1&amp;onsite-auto-switch=20261210-1&amp;store-service-name=20261211-1&amp;points-rules=20261216-1"/);
+  assert.match(html, /app\.js\?v=[^"]+&service-price-order=20261125-1&onsite-edit-cutoff=20261125-1&slot-review-refresh=20261128-2&slot-buffer=20261130-1&type-order=20261201-1&progressive-booking=20261204-1&service-heading-scroll=20261204-1&delegated-booking-disabled=20261205-1&day-envelope=20261205-2&skip-disabled-benefits=20261207-1&pending-limit-ui=20261207-3&onsite-female-policy=20261207-1&amp;required-order=20261210-1&tier-ticket-categories=20261210-1&amp;reminder-lead-hours=20261210-1&reminder-select=20261210-2&amp;store-service-name=20261211-1&amp;points-rules=20261216-1"/);
 });
 
 test('booking review and inventory both carry the feature-gate cache marker', () => {
