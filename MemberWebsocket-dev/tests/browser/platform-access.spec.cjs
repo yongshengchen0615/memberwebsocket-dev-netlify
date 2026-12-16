@@ -2610,7 +2610,7 @@ test('native root copies a selected booking-calendar day through its workbench',
  expect(text).toContain('──────────');
  expect(text).toContain('預約人：乙');
  expect(text).toContain('預約技師：06');
- expect(text).toMatch(/櫃檯入口：\nhttps:\/\/liff.line.me\/2010791619-rootfixture\?business=native-booking-confirm-ui$/);
+ expect(text).toMatch(/\n\nhttps:\/\/liff.line.me\/2010791619-rootfixture\?business=native-booking-confirm-ui$/);
  expect(calls.filter(x=>x.action==='admin.booking.calendar.day-copy')).toHaveLength(1);
 });
 

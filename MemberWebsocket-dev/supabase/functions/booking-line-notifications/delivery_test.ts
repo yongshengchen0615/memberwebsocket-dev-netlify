@@ -597,7 +597,7 @@ Deno.test('admin new booking notification shows only the copy button', () => {
     const action = buttons[0].action as Record<string, unknown>;
     assert(action.label === '複製預約資料', 'the sole admin action must be the copy button');
     assert(buttons[0].style === 'primary', 'copy button has the primary button appearance');
-    assert(action.type === 'clipboard' && action.clipboardText === copyText+'\n\n櫃檯入口：\nhttps://liff.line.me/2010791619-desk?business=copy-shop', 'one action copies the booking and frontdesk entrance');
+    assert(action.type === 'clipboard' && action.clipboardText === copyText+'\n\nhttps://liff.line.me/2010791619-desk?business=copy-shop', 'one action copies the booking and frontdesk entrance');
     assert(!JSON.stringify(message).includes('確認預約'), 'admin message must not offer inline confirmation');
     assert(!JSON.stringify(message).includes('開啟管理端／複製'), 'admin message must not show an extra admin link');
   }
@@ -1262,7 +1262,7 @@ Deno.test('verified member cancellation copy uses the same format and one header
   const otherStoreRoute='https://liff.line.me/2010791619-desk?business=other-shop';
   const authorized={...base,adminCopyFrontdeskRoute:sameStoreRoute};
   const mismatched={...base,adminCopyFrontdeskRoute:otherStoreRoute};
-  assert(actionFor(authorized)?.clipboardText==='------取消預約-----\n'+base.copyText+'\n\n櫃檯入口：\n'+sameStoreRoute,
+  assert(actionFor(authorized)?.clipboardText==='------取消預約-----\n'+base.copyText+'\n\n'+sameStoreRoute,
     'the cancellation marker stays first when copying the scoped frontdesk entrance');
   assert(actionFor(mismatched)?.clipboardText==='------取消預約-----\n'+base.copyText,
     'never append a frontdesk entrance for another store');

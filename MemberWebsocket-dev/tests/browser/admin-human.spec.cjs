@@ -1008,7 +1008,7 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect.poll(()=>requestedStore).toBe('fixture-merchant');
   await card.locator('.booking-received-summary .booking-copy-button').click();
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
-  expect((await p.evaluate(()=>window.lastCopied)).endsWith('櫃檯入口：\n'+frontdesk)).toBe(true);
+  expect((await p.evaluate(()=>window.lastCopied)).endsWith('\n\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
   let releaseEntrance;

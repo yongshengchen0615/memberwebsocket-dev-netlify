@@ -1,4 +1,5 @@
 {
+  "bookingCopyBareLiffReview": "2026-12-16：複製預約及取消內容保留原格式，最後一行若有通過商家歸屬與網址檢核的櫃檯 LIFF，僅加原始 LIFF 網址。無設定、停用、其他商家或 Endpoint URL 不加。沿用原管理員、總管理員、技師及 LINE 範圍。",
   "technicianSingleEditorReview": "2026-12-16：原技師清單只留一個修改入口。原全權／總管理員的同份表單與單次儲存保留，部分授權在同份表單顯示原可編輯範圍，仍走各原授權端點，預存／新增／停用／班表及 LINE 不增權。瀏覽器覆蓋無權限、各單獨、混合、撤權與性別未設定。",
   "frontdeskBookingViewDiscoverabilityReview": "2026-12-16：櫃檯預約分頁加用途、非色彩選中提示與小螢幕換行，管理端每人授權加分頁用途和原待確認提示。AC-FD-VIEW-GRANTS-001/002/007 核對保存、鍵盤、320px、撤權與舊資料清除；無權限依既有檢查隱藏。沿用各商家與技師原件數。",
   "frontdeskBlankDefaultTitleReview": "2026-12-16：一般櫃檯在沒有自訂設定時只將 document.title 留白；頁面內商家標題、共用櫃檯與新預約及修改警示不變。AC-FD-BROWSER-001 驗證背景閃爍後恢復空白；FRONTDESK_REJECTION_MODAL 驗證自訂標題。",
@@ -165,7 +166,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "33a66dc090c374db7125a7fa8914c36c16a652e5a046befb1d53880f8eb5525b",
+    "admin/index.html": "c5d580eca524d17134cde65b100a97decb512b689f64c33386cbb37222014134",
     "admin/app.js": "6539a167fde9c8b5a66aba9bbb221a1f8e7c23003265a59c024bc55d700d4d6e",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
