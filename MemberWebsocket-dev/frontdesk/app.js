@@ -1208,7 +1208,10 @@
    showProgress(0);showBookingToolbar(false);status.textContent='正在確認 LINE 身分…';
    if(!business)throw Error('請使用商家提供的完整櫃檯入口。');
    const r=await fetch('/config/config.json',{cache:'no-store'});if(!r.ok)throw Error('無法取得本環境設定。');config=await r.json();
-   const data=await request('frontdesk.public');frontdeskPolicy=data.frontdesk||{};const title=String(frontdeskPolicy.pageTitle||'').trim()||data.name+'｜櫃檯';document.getElementById('businessName').textContent=title;document.title=title+'｜櫃檯工作台';
+   const data=await request('frontdesk.public');frontdeskPolicy=data.frontdesk||{};
+   const configuredTitle=String(frontdeskPolicy.pageTitle||'').trim();
+   document.getElementById('businessName').textContent=configuredTitle||data.name+'｜櫃檯';
+   document.title=configuredTitle?configuredTitle+'｜櫃檯工作台':'';
    if(!data.frontdesk?.enabled||!data.frontdesk.liffId)throw Error('商家尚未啟用櫃檯入口，請聯絡管理員完成 LINE 設定後再申請。');
    if(frontdeskPolicy.idlePolicyVersion===1&&window.FrontdeskBrowserIdle)
     idleSession=window.FrontdeskBrowserIdle.create({liffId:data.frontdesk.liffId});
