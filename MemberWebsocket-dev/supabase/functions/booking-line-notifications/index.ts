@@ -1,6 +1,6 @@
 import { businessEnv, businessContext, serveBusiness } from '../_shared/business-runtime.ts';
 import { directFrontdeskCancellationEnabled } from '../_shared/frontdesk-cancellation-mode.mjs';
-import { isAdminNewBooking, loadAdminCopyText, loadAdminMemberCancellationCopyMode } from "./booking-actions.ts";
+import { frontdeskRouteForStore, isAdminNewBooking, loadAdminCopyText, loadAdminMemberCancellationCopyMode } from "./booking-actions.ts";
 import { loadMemberPendingBookingDetails } from './pending-details.mjs';
 import { enrichBookingLineNotice, loadBookingLineParticipantDisplay, renderBookingLineParticipantDisplay } from './participant-display.mjs';
 import { completionSummary } from "./completion-summary.ts";
@@ -398,7 +398,7 @@ serveBusiness('booking-line-notifications',async (request: Request) => {
           if (adminCopyAllowed) {
             try {
               const current = await loadAdminCopyText(db, job.booking_id);
-              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status};
+              deliveryJob = {...deliveryJob,...current,bookingStatus:current.status,adminCopyFrontdeskRoute:frontdeskRouteForStore(businessContext())};
             } catch {
               // The original notice can still be delivered with the authenticated
               // booking link. A copy-data failure must not change routing or retry.

@@ -44,7 +44,11 @@
     button.disabled = true;
     const originalLabel = button.textContent || '複製預約內容';
 
+    const session = window.MemberAdminSession?.get?.();
+    const copyBusiness = card.dataset.bookingCopyBusiness || '';
     try {
+      if (copyBusiness && session?.config?.business && session.config.business !== copyBusiness)
+        throw clientError('BOOKING_NOT_READY', '商家已切換，請重新開啟這筆預約。');
       const bookingId = String(card.dataset.bookingId || '').trim();
       if (!bookingId) throw clientError('BOOKING_NOT_READY', '預約資料尚未載入完成。');
       let group = groupFromCardData(card);
@@ -58,8 +62,12 @@
       }
       if (!group?.participants?.length) group = groupFromRenderedDetails(card);
       const content=buildCopyText(card, group);
-      await copyText(card.dataset.bookingCopyCancellation==='true'
-        ? window.BookingCopyText.withCancellationHeader(content) : content);
+      const output = card.dataset.bookingCopyCancellation==='true'
+        ? window.BookingCopyText.withCancellationHeader(content) : content;
+      const captured = session?.config;
+      if (session && window.MemberAdminSession?.get?.()?.config?.business !== captured?.business)
+        throw clientError('BOOKING_NOT_READY', '商家已切換，請重新開啟這筆預約。');
+      await copyText(window.BookingCopyText.withPreparedFrontdesk?.(output,captured,copyBusiness) ?? output);
       button.textContent = '已複製';
     } catch (error) {
       console.warn('booking copy failed', error?.code || error?.message || 'COPY_FAILED');

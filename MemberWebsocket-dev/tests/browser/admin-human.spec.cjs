@@ -983,7 +983,18 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await p.addInitScript(()=>{
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.lastCopied=text;}}});
   });
+  let requestedStore;
+  await p.route('https://fixture.supabase.co/functions/v1/frontdesk-api',route=>{
+    const payload = route.request().postDataJSON();
+    requestedStore=payload.business;
+    expect(payload).toEqual({action:'frontdesk.public',business:'fixture-merchant'});
+    return route.fulfill({json:{ok:true,data:{
+      business:'fixture-merchant',frontdesk:{enabled:true,loginChannelId:'2010791619',liffId:'2010791619-fixture-desk'},
+    }}});
+  });
+  const frontdesk='https://liff.line.me/2010791619-fixture-desk?business=fixture-merchant';
   const target=new URL(p.url());
+  target.searchParams.set('directAwardScope','1');
   target.searchParams.set('bookingId',id);
   target.searchParams.set('bookingAction','copy');
   await p.goto(target.href);
@@ -992,8 +1003,10 @@ test('BOOKING_LINE_COPY_LINK — authorized LIFF fallback opens only its booking
   await expect(card).toHaveAttribute('open','');
   await expect(card).toContainText('請按「複製預約內容」將完整資料複製到剪貼簿');
   expect(await p.evaluate(()=>window.lastCopied)).toBeUndefined();
+  await expect.poll(()=>requestedStore).toBe('fixture-merchant');
   await card.locator('.booking-received-summary .booking-copy-button').click();
   await expect.poll(()=>p.evaluate(()=>window.lastCopied)).toMatch(/日期：[0-9-]+\n時間：10:00\n預約人：QA先生\n電話：0912345678/);
+  expect((await p.evaluate(()=>window.lastCopied)).endsWith('櫃檯入口：\n'+frontdesk)).toBe(true);
   expect(info.fixture.calls.some(c=>c.payload?.bookingId===id)).toBe(true);
 
   // A cancellation notice never copies automatically, and its exact header

@@ -596,6 +596,7 @@
       dayList.replaceChildren(list);
       dayStatus.textContent = day+(rows.length ? '｜共 '+rows.length+' 筆預約。' : '｜沒有預約。');
       if (rows.length) {
+        window.BookingCopyText?.prepareFrontdesk?.(config,business);
         dayText = rows.map(row=>row.clipboard).join('\n\n');
         dayCopy.hidden = false;
       }
@@ -627,7 +628,7 @@
   dayCopy.addEventListener('click',async()=>{
     if (!canEdit(state) || busy || bookingBusy || agendaUncertain || !dayText || dayCopy.hidden) return;
     const snapshot = dayReader;
-    const text = dayText;
+    const text = window.BookingCopyText?.withPreparedFrontdesk?.(dayText,config,business) ?? dayText;
     try {
       await navigator.clipboard.writeText(text);
       if (dayReader === snapshot) dayStatus.textContent = agendaDay+'｜已複製當日預約。';

@@ -432,9 +432,11 @@
     copy.addEventListener('click', () => {
       const view = ui.dayCopy, model = view.model;
       if (!model?.text || !isDayCopyCurrent(ui, model)) return;
+      const config = ui.options.copyFrontdeskContext?.();
+      const text = root.BookingCopyText?.withPreparedFrontdesk?.(model.text,config,config?.business) ?? model.text;
       const useManual = () => {
         if (!isDayCopyCurrent(ui, model)) return;
-        view.manual.value = model.text;
+        view.manual.value = text;
         view.manual.hidden = false;
         view.manual.focus();
         view.manual.select();
@@ -443,7 +445,7 @@
       try {
         if (typeof root.navigator?.clipboard?.writeText !== 'function') { useManual(); return; }
         // Use the prepared text inside the click gesture (including Safari).
-        Promise.resolve(root.navigator.clipboard.writeText(model.text)).then(() => {
+        Promise.resolve(root.navigator.clipboard.writeText(text)).then(() => {
           if (isDayCopyCurrent(ui, model)) view.status.textContent = '已複製當日 ' + model.count + ' 筆預約。';
         }, useManual);
       } catch (_) { useManual(); }
@@ -455,6 +457,8 @@
     const scope = ui.view === 'day' && typeof ui.options.loadDayCopy === 'function' ? ui.options.dayCopyScope?.() : '';
     view.area.hidden = !scope;
     if (!scope) { resetDayCopy(ui); return; }
+    const config = ui.options.copyFrontdeskContext?.();
+    root.BookingCopyText?.prepareFrontdesk?.(config,config?.business);
     // The timeline snapshot is only an invalidation signal, never the data
     // source for the complete day. Identical refreshes need no extra fetch.
     const revision = JSON.stringify(ui.options.rows

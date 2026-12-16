@@ -3394,6 +3394,7 @@
         } else if (window.BusinessWorkspace?.allows('booking') === false) return '';
         return JSON.stringify([state.idToken, state.config?.business, window.BusinessContext?.generation]);
       },
+      copyFrontdeskContext: () => state.config,
       loadDayCopy(date) {
         return window.MemberAdminBookingDayCopy?.load(date);
       },

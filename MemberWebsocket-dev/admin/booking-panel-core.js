@@ -3166,6 +3166,8 @@
   }
 
   function renderBookings() {
+    const copyBusiness = window.NativeAdminWorkbench ? '' : state.config?.business || '';
+    if (copyBusiness) window.BookingCopyText?.prepareFrontdesk?.(state.config,copyBusiness);
     const pending=state.booking.bookings || [];
     const day=window.NativeAdminWorkbench && state.rootEditDay;
     const pendingById=new Map(day?pending.map(row=>[row.bookingId,row]):[]);
@@ -3190,7 +3192,7 @@
       const storedGroup = (day ? day.groups : state.booking.groups)?.[bookingId];
       const hasStoredParticipants = Boolean(storedGroup && Array.isArray(storedGroup.participants) && storedGroup.participants.length);
       const group = groupForDisplay(storedGroup, booking);
-      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants, rootRejectionReasons:state.booking.rootRejectionReasons });
+      const renderSignature = JSON.stringify({ booking, group, hasStoredParticipants, copyBusiness, rootRejectionReasons:state.booking.rootRejectionReasons });
       nextSignatures.set(bookingId, renderSignature);
       const existingCard = existingCards.get(bookingId);
       if (existingCard && state.bookingRenderSignatures.get(bookingId) === renderSignature) {
@@ -3202,6 +3204,7 @@
       const card = document.createElement('details');
       card.className = 'booking-admin-booking booking-summary-normalized booking-general-collapsible';
       card.dataset.bookingId = bookingId;
+      if (copyBusiness) card.dataset.bookingCopyBusiness = copyBusiness;
       const query = new URLSearchParams(window.location.search);
       const linked = query.get('bookingId') === bookingId;
       const cancellationCopy = linkedCancellationCopy(booking,query);

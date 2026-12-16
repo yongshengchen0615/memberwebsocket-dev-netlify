@@ -345,6 +345,7 @@
   }
 
   function renderActiveMode() {
+    if (activeMode !== MODE_CORE) window.BookingCopyText?.prepareFrontdesk?.(config,config?.business);
     if (activeMode === MODE_REQUESTS) renderRequests();
     else if (activeMode === MODE_CANCELLED) renderCancelled();
   }
@@ -570,7 +571,8 @@
     const originalLabel = button.textContent;
     button.disabled = true;
     try {
-      await copyText(buildBookingCopyText(booking));
+      const text = buildBookingCopyText(booking);
+      await copyText(window.BookingCopyText.withPreparedFrontdesk?.(text,config,config?.business) ?? text);
       button.textContent = '已複製';
     } catch (_) {
       button.textContent = '複製失敗';
