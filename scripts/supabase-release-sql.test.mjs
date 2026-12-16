@@ -157,3 +157,20 @@ test('AC-SORT-TENANT-002: invalid preexisting tenant RPC aborts release with unc
   assert.equal((await db.query(`select count(*)::int as count from platform_private.business_templates t,
       jsonb_array_elements(t.snapshot->'functions') f where f->>'name'='reorder_booking_service_types'`)).rows[0].count,0);
 });
+
+test('testing migration omits recorded SQL bodies but fails closed if the ledger changed after preflight', async t => {
+  const db = await fixture(t);
+  const first = migration('20261116000100', 'CREATE TABLE public.already_installed(id int);');
+  const next = migration('20261116000200', 'CREATE TABLE public.pending_install(id int);');
+  await db.exec(migrationSQL({ migrations: [first] }, sha));
+  const compact = migrationSQL({ migrations: [first, next] }, sha, { verifiedThrough: first.version });
+  assert.ok(!compact.includes(first.sql));
+  assert.ok(compact.includes(next.sql));
+  await db.exec(compact);
+  assert.equal((await db.query('SELECT count(*)::int n FROM deployment_private.schema_releases')).rows[0].n, 2);
+
+  const other = await fixture(t);
+  await assert.rejects(other.exec(compact), /DATABASE_LEDGER_STALE/);
+  await other.exec('ROLLBACK');
+  assert.equal((await other.query("SELECT to_regclass('public.pending_install')::text AS name")).rows[0].name, null);
+});
