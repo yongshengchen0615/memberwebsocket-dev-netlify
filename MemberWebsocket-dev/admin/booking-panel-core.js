@@ -59,6 +59,7 @@
   const SETTINGS_INPUT_IDS = ['bookingAdminStartTime','bookingAdminEndTime','bookingAdminSlotInterval','bookingAdminAdvanceDays','bookingAdminMaxAdvanceDays','bookingAdminPendingBookingLimit','bookingAdminPhoneNumber','bookingAdminStoreServiceName','bookingAdminStoreServiceMinutes','bookingAdminSnapshotLocationRequired'];
   const MESSAGE_INPUT_IDS = ['bookingAdminNotice','bookingAdminOnsiteEditMessage','bookingAdminHolidayNotice','bookingAdminOutOfRangeNotice','bookingAdminPendingMessage','bookingAdminReminderMessage'];
   const els = {};
+  let phoneRequiredGuard, phoneMissingFields;
 
   function mount() {
     const nav = document.querySelector('#adminView .surface-nav');
@@ -2661,7 +2662,7 @@
         '<p class="booking-phone-help">逐位選好技師與項目，再選所有人共同開始的時間。</p>' +
         '<div data-phone-people></div><button class="button button-outline" type="button" data-phone-add-person>新增預約人</button></fieldset>' : '',
       '<fieldset class="booking-phone-fieldset"><legend data-phone-services-legend>可選預約項目</legend>',
-      '<p class="booking-phone-help">同類型可以加入不同項目；加入前會再確認。</p>',
+      '<p class="booking-phone-help" data-phone-service-target>同類型可以加入不同項目；加入前會再確認。</p>',
       '<p data-phone-service-message class="form-message hidden" role="status" aria-live="polite"></p><div data-phone-duplicate-actions hidden></div><div data-phone-service-picker class="booking-phone-service-picker"></div></fieldset>',
       '<fieldset class="booking-phone-fieldset"><legend>目前選擇</legend>',
       '<div data-phone-selected-list class="booking-phone-selected-list"></div>',
@@ -2809,12 +2810,44 @@
         peopleList.children[focusIndex]?.querySelector('[data-phone-focus="' + focusKey + '"]')?.focus({ preventScroll: true });
       }
     }
-    const validPeople = () => people.every((person) => {
-      if (!person.items.size || !person.gender || !person.technician) return false;
-      if (isOnsite(person.technician)) return requiresFemale(person)
-        ? settings.allowMemberOnsiteFemale === true : settings.allowMemberOnsiteGeneral === true;
-      return availableStaff(person).some(tech => techId(tech) === person.technician);
-    }) && (settings.requirePrimaryTechnician !== true || people.some(person => person.technician === primaryId));
+    const technicianIsValid = person => Boolean(person.technician) && (isOnsite(person.technician)
+      ? (requiresFemale(person) ? settings.allowMemberOnsiteFemale === true : settings.allowMemberOnsiteGeneral === true)
+      : availableStaff(person).some(tech => techId(tech) === person.technician));
+    const validPeople = () => people.every(person => person.items.size && person.gender && technicianIsValid(person)) &&
+      (settings.requirePrimaryTechnician !== true || people.some(person => person.technician === primaryId));
+    const serviceTarget = form.querySelector('[data-phone-service-target]');
+    const missingFields = () => {
+      if (!form.isConnected) return [];
+      const missing = [];
+      if (roster) {
+        for (const [index, person] of people.entries()) {
+          const row = peopleList.children[index];
+          const label = '請選擇第 ' + (index + 1) + ' 位預約人的';
+          const field = !person.gender ? 'gender' : !technicianIsValid(person) ? 'technician' : null;
+          if (field) {
+            const element = row?.querySelector('[data-phone-focus="' + field + '"]');
+            if (element) missing.push({ element, message: label + (field === 'gender' ? '性別。' : '技師。') });
+          } else if (!person.items.size && services.length) {
+            if (index === activeIndex) missing.push({ element: serviceTarget, message: label + '服務項目。' });
+            else {
+              const element = row?.querySelector('[data-phone-focus="services"]');
+              if (element) missing.push({ element, reveal: () => {
+                selectPerson(index);
+                return { element: serviceTarget, message: label + '服務項目。' };
+              } });
+            }
+          }
+        }
+      } else if (!selected.size && services.length) {
+        missing.push({ element: serviceTarget, message: '請選擇服務項目。' });
+      }
+      const date = form.querySelector('[data-phone-date]');
+      if (!date.validity.valid) missing.push({ element: date.closest('label'), message: '請選擇可預約的日期。' });
+      if (!selectedSlot && slotGrid.querySelector('button:not(:disabled)')) {
+        missing.push({ element: slotHint, message: '請選擇預約時間。' });
+      }
+      return missing;
+    };
     const quotePayload = () => roster ? {
       contactSalutation: salutationInput.value,
       participants: people.map(person => ({ gender: person.gender,
@@ -3034,6 +3067,7 @@
           button.setAttribute('aria-label', button.textContent + '，可選擇');
           button.addEventListener('click', () => {
             selectedSlot = String(slot.startTime || '');
+            phoneRequiredGuard?.refresh();
             slotGrid.querySelectorAll('.booking-phone-slot').forEach((item) => {
               const isCurrent = item === button;
               item.classList.toggle('selected', isCurrent);
@@ -3053,6 +3087,7 @@
       storeMinutes = null;
       slotGrid.replaceChildren();
       loadingSlots = Boolean((roster ? validPeople() : selected.size) && date);
+      phoneRequiredGuard?.refresh();
       slotHint.textContent = loadingSlots ? '正在取得可預約時段…' : roster
         ? '請逐位選好項目、性別及符合規則的技師或現場安排，再選日期。'
         : '請先選擇預約項目與日期。';
@@ -3125,7 +3160,15 @@
     const requestId = window.crypto.randomUUID();
     if (roster) selectPerson(0);
     else renderSelections();
-    showModal();
+    if (showModal()) {
+      const dialog = els.bookingAdminCrudModal;
+      phoneMissingFields = missingFields;
+      phoneRequiredGuard ??= window.BookingRequiredScroll?.install(
+        dialog.querySelector('.booking-admin-modal-card'),
+        () => phoneMissingFields?.() || [],
+        () => !!phoneMissingFields && !dialog.inert && !dialog.classList.contains('hidden'),
+      );
+    }
   }
 
   function renderBookingQueueSummary(booking, { allowCopy }) {
@@ -4543,6 +4586,8 @@
   function closeModal(force = false) {
     if (state.busy && force !== true) return;
     const dialog = els.bookingAdminCrudModal;
+    phoneRequiredGuard?.clear();
+    phoneMissingFields = undefined;
     dialog.classList.add('hidden');
     // A feature-level revocation can close this dialog before the catalog's access update.
     if(dialog.dataset.serviceCatalogEditor==='true'||els.bookingAdminCrudModalBody.querySelector('[data-native-booking-edit]'))
