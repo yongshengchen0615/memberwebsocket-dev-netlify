@@ -37,11 +37,11 @@ function fixture({ hidden = false, reduced = false } = {}) {
 }
 const row = (key, kind = 'new') => ({ key, kind });
 
-test('AC-FD-TAB-001: baseline is quiet, background arrival flashes without showing customer data', () => {
+test('AC-FD-TAB-001: a pending confirmation on entry flashes without showing customer data', () => {
  const f = fixture({ hidden: true });
  f.snapshot([row('old')]);
- assert.equal(f.document.title, '櫃檯入口');
- assert.equal(f.status.hidden, true);
+ assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.status.hidden, false);
  f.snapshot([row('old'), { ...row('two'), name: 'Private customer' }]);
  assert.equal(f.document.title, '有新預約待處理');
  assert.equal(f.status.textContent, '有新預約待處理');
@@ -55,17 +55,17 @@ test('AC-FD-TAB-001: baseline is quiet, background arrival flashes without showi
  assert.equal(f.document.title, '有新預約待處理');
 });
 
-test('AC-FD-TAB-002: viewing suspends the flash, but pending work resumes in the background', () => {
+test('AC-FD-TAB-002: switching tabs preserves pending confirmation until the last item is resolved', () => {
  const f = fixture();
  f.snapshot([]);
  f.snapshot([row('new'), row('edit', 'modification')]);
- assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.document.title, '有新預約和修改待處理');
  assert.equal(f.status.textContent, '有新預約和修改待處理');
  f.visibility('hidden');
  assert.equal(f.document.title, '有新預約和修改待處理');
  f.visibility('visible');
- assert.equal(f.document.title, '櫃檯入口');
- assert.equal(f.timers.size, 0);
+ assert.equal(f.document.title, '有新預約和修改待處理');
+ assert.equal(f.timers.size, 1);
  assert.equal(f.status.hidden, false);
  f.visibility('hidden');
  assert.equal(f.document.title, '有新預約和修改待處理');
@@ -93,7 +93,7 @@ test('AC-FD-TAB-003: reduced motion, malformed snapshots and scope reset', () =>
  assert.equal(f.status.hidden, true);
  f.controller.setScope('other-fixture-scope');
  f.snapshot([row('shop-b-existing')]);
- assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.document.title, '有新預約待處理');
 });
 
 test('AC-FD-TAB-004: a late request, old scope and partial response cannot clear a current alert', () => {
@@ -112,7 +112,7 @@ test('AC-FD-TAB-004: a late request, old scope and partial response cannot clear
  assert.equal(f.document.title, '櫃檯入口');
  assert.equal(c.accept(oldScope, { complete: true, rows: [row('one')] }), false);
  assert.equal(c.accept(c.beginRead(), { complete: true, rows: [row('old-b')] }), true);
- assert.equal(f.status.hidden, true);
+ assert.equal(f.status.hidden, false);
  c.setScope('approved-session:shop-b');
  assert.equal(c.accept(c.beginRead(), { complete: true, rows: [row('old-b'), row('new-b')] }), true);
  assert.equal(f.status.hidden, false, 'foreground scope refresh must not quiet an arrival');
@@ -173,4 +173,45 @@ test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or 
   assert.equal(f.document.title, '櫃檯入口');
   assert.equal(f.timers.size, 0);
  }
+});
+
+test('a first authorized snapshot with pending bookings flashes even on the visible tab', () => {
+ const f = fixture();
+ f.snapshot([row('older-pending'), row('another-pending')]);
+ assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.timers.size, 1);
+ f.tick();
+ assert.equal(f.document.title, '櫃檯入口');
+ f.snapshot([row('another-pending')]);
+ f.tick();
+ assert.equal(f.document.title, '有新預約待處理');
+ f.visibility('hidden');
+ f.visibility('visible');
+ assert.equal(f.document.title, '有新預約待處理');
+ f.snapshot([]);
+ assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.timers.size, 0);
+});
+
+test('overflow snapshots can report pending confirmations without returning any booking rows', () => {
+ const f = fixture();
+ const unsupported = f.controller.beginRead();
+ const older = f.controller.beginRead();
+ const latest = f.controller.beginRead();
+ assert.equal(f.controller.accept(latest, {complete:false,rows:[],hasPendingConfirmation:true}), true);
+ assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.controller.accept(older, {complete:false,rows:[],hasPendingConfirmation:false}), false);
+ assert.equal(f.controller.accept(unsupported, {complete:false,rows:[]}), false);
+ assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.controller.accept(f.controller.beginRead(), {complete:false,rows:[],hasPendingConfirmation:false}), true);
+ assert.equal(f.document.title, '櫃檯入口');
+});
+
+test('a busy visible tab resumes flashing after a delayed timer', () => {
+ const f = fixture();
+ f.snapshot([row('existing')]);
+ f.tick(1500);
+ assert.equal(f.document.title, '櫃檯入口');
+ f.tick();
+ assert.equal(f.document.title, '有新預約待處理');
 });
