@@ -32,6 +32,7 @@ test.beforeAll(async () => {
     '/frontdesk-edit-form.css':['frontdesk-edit-form.css','text/css'],
     '/booking/contact-phone.js':['booking/contact-phone.js','application/javascript'],
     '/booking/service-type-color.js':['booking/service-type-color.js','application/javascript'],
+    '/booking/required-scroll.js':['booking/required-scroll.js','application/javascript'],
     '/frontdesk-conflict-cadence.js':['frontdesk-conflict-cadence.js','application/javascript'],
     '/frontdesk-technician-tabs.js':['frontdesk-technician-tabs.js','application/javascript'],
     '/frontdesk-technician-tabs.css':['frontdesk-technician-tabs.css','text/css'],
@@ -437,6 +438,7 @@ test('AC-SHARED-STAFF-010: pending pages are loaded manually with a tenant-scope
 
 test('shared editor keeps the original date and sends same-day time, people and new technician to the selected shop',async({page})=>{
  const fixture=await setup(page,{width:320});
+ await page.setViewportSize({width:320,height:520});
  fixture.bookings['shop-a'][0].participants=[{position:1,technician:'甲技師',services:[{title:'腳底放鬆'}]}];
  fixture.editOptions={bookingId:bookingA,bookingDate:'2026-12-05',startTime:'09:00',
   updatedAt:fixture.bookings['shop-a'][0].updatedAt,maxPartySize:2,
@@ -452,6 +454,18 @@ test('shared editor keeps the original date and sends same-day time, people and 
  await expect(editor.locator('input[type="date"]')).toHaveCount(0);
  await editor.getByRole('button',{name:'甲技師',exact:true}).click();
  await editor.getByRole('button',{name:'增加預約人'}).click();
+ // Skip an unfinished, collapsed guest by one real wheel gesture.
+ await editor.locator('[data-edit-person="1"] > summary').click();
+ const body = editor.locator('.frontdesk-edit-fields');
+ await body.evaluate(el=>{ el.scrollTop = Math.max(0,el.scrollTop+el.querySelector('[data-edit-person="1"]').getBoundingClientRect().top-el.getBoundingClientRect().top-22); });
+ const bounds = await body.boundingBox();
+ await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+ await page.mouse.wheel(0,1200);
+ const guestCard = editor.locator('[data-edit-person="1"]');
+ await expect(guestCard).toHaveAttribute('open','');
+ await expect(guestCard.getByText('請選擇第 2 位預約人的性別。')).toBeVisible();
+ await expect(guestCard.getByRole('group',{name:'預約人性別'})).toHaveClass(/booking-required-field-outline/);
+ expect(fixture.requests.filter(x=>x.action==='shared-frontdesk.booking.edit.slots')).toHaveLength(0);
  const second=editor.getByRole('group',{name:'第 2 位預約'});
  await second.getByRole('button',{name:'女性',exact:true}).click();
  await second.getByRole('button',{name:'腳底放鬆',exact:true}).click();

@@ -5,6 +5,10 @@
   function install(scroller, missingFields, isActive = () => true) {
     const panel = scroller.closest('#appointmentPanel');
     const viewport = window.visualViewport;
+    const listeners = new window.AbortController();
+    const listen = (target, type, handler, options) =>
+      target?.addEventListener(type, handler, {...options, signal:listeners.signal});
+    let watcher;
     let pending = null, touch = null, gesture = null, frame = 0, notice = null, noticeField = null;
     let heldTouchTop = null, quietTimer = 0;
     let observedScrollTop = scroller.scrollTop;
@@ -107,16 +111,16 @@
       // the viewport. At the scroll limit a new gesture may emit no scroll.
       if (atEnd && pending.fields.some(item => item.bottom <= visible.top+1)) queueCheck();
     }
-    scroller.addEventListener('wheel', event => {
+    listen(scroller, 'wheel', event => {
       if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
       if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { invalidate(); return; }
       track(event, 'wheel', event.deltaY);
     }, {passive:true});
-    scroller.addEventListener('touchstart', event => {
+    listen(scroller, 'touchstart', event => {
       invalidate(); releaseTouchIntent(); gesture = null;
       touch = isActive() && event.isTrusted && event.touches.length === 1 ? event.touches[0] : null;
     }, {passive:true});
-    scroller.addEventListener('touchmove', event => {
+    listen(scroller, 'touchmove', event => {
       const next = event.touches.length === 1 ? event.touches[0] : null;
       if (!touch || !next || next.identifier !== touch.identifier) { touch = null; cancelIntent(); return; }
       const dy = touch.clientY - next.clientY, dx = touch.clientX - next.clientX;
@@ -127,14 +131,14 @@
       }
       else if (dx !== 0) cancelIntent();
     }, {passive:true});
-    scroller.addEventListener('touchend', () => { touch = null; queueTouchExpiry(); }, {passive:true});
-    scroller.addEventListener('touchcancel', () => { touch = null; cancelIntent(); }, {passive:true});
-    scroller.addEventListener('scrollend',() => {
+    listen(scroller, 'touchend', () => { touch = null; queueTouchExpiry(); }, {passive:true});
+    listen(scroller, 'touchcancel', () => { touch = null; cancelIntent(); }, {passive:true});
+    listen(scroller, 'scrollend',() => {
       // An instant correction can emit its own scrollend while stale native
       // momentum is still arriving. Keep this one gesture clamped until quiet.
       if (heldTouchTop === null) finishTouchIntent();
     },{passive:true});
-    scroller.addEventListener('keydown', event => {
+    listen(scroller, 'keydown', event => {
       if (isEditable(event.target)) { cancelForControl(event); return; }
       if (pending?.gesture.type === 'touch' || heldTouchTop !== null) cancelIntent();
       if (!event.repeat) gesture = null;
@@ -142,7 +146,7 @@
         track(event, 'key', 1);
       else invalidate();
     });
-    scroller.addEventListener('scroll', () => {
+    listen(scroller, 'scroll', () => {
       observedScrollTop = scroller.scrollTop;
       if (!isActive()) { cancelIntent(); return; }
       if (heldTouchTop !== null) {
@@ -195,18 +199,19 @@
       if (event.isTrusted && event.target?.closest?.('.participant-technician-field select') &&
           noticeField?.matches('.service-picker-fieldset')) clearNotice();
     }
-    for (const event of ['focusin','pointerdown','click','change','input']) scroller.addEventListener(event,cancelForControl,true);
+    for (const event of ['focusin','pointerdown','click','change','input']) listen(scroller, event,cancelForControl,{capture:true});
     function cancelLayoutIntent() {
       if (isActive()) cancelIntent();
       else clearNotice();
     }
-    for (const event of ['resize','orientationchange','pagehide']) window.addEventListener(event,cancelLayoutIntent);
-    viewport?.addEventListener('resize',cancelIntent);
-    viewport?.addEventListener('scroll',cancelIntent);
+    for (const event of ['resize','orientationchange','pagehide']) listen(window,event,cancelLayoutIntent);
+    listen(viewport,'resize',cancelIntent);
+    listen(viewport,'scroll',cancelIntent);
     if (panel && typeof MutationObserver === 'function') {
-      new MutationObserver(() => {
+      watcher = new MutationObserver(() => {
         if (panel.hidden || panel.classList.contains('hidden')) clearNotice();
-      }).observe(panel,{attributes:true,attributeFilter:['class','hidden']});
+      });
+      watcher.observe(panel,{attributes:true,attributeFilter:['class','hidden']});
     }
     return {
       refresh: () => {
@@ -214,6 +219,12 @@
         if (noticeField && (!noticeField.isConnected || !missingFields().some(({element})=>element===noticeField))) clearNotice();
       },
       clear: clearNotice,
+      dispose: () => {
+        listeners.abort();
+        watcher?.disconnect();
+        cancelAnimationFrame(frame);
+        clearNotice();
+      },
     };
   }
   function installBookingDialog(body, missingFields) {
