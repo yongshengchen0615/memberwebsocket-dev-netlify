@@ -19,11 +19,15 @@ test('集點規則清楚區分卡名、兌換比例與適用條件', () => {
   const system = setup();
   const first = system.createServiceTypeReward(reward(' 腳底集點卡 ', '60'));
   assert.equal(first.className, 'service-type-reward');
-  assert.deepEqual(first.children.map(el => el.textContent), ['集點方式', '腳底集點卡', '60 分鐘 → 1 點', '僅計入主要技師的項目']);
+  const [primary, details] = first.children;
+  assert.equal(primary.className, 'service-reward-primary');
+  assert.deepEqual(primary.children.map(el => el.textContent), ['集點方式', '60 分鐘 → 1 點']);
+  assert.equal(details.className, 'service-reward-details');
+  assert.deepEqual(details.children.map(el => el.textContent), ['腳底集點卡', '只計主要技師的服務']);
   const second = system.createServiceTypeReward(reward('修腳卡', 35));
-  assert.equal(second.children[1].textContent, '修腳卡');
-  assert.equal(second.children[2].textContent, '35 分鐘 → 1 點');
-  assert.equal(system.createServiceTypeReward(reward('<img src=x>', 30)).children[1].textContent, '<img src=x>');
+  assert.equal(second.children[1].children[0].textContent, '修腳卡');
+  assert.equal(second.children[0].children[1].textContent, '35 分鐘 → 1 點');
+  assert.equal(system.createServiceTypeReward(reward('<img src=x>', 30)).children[1].children[0].textContent, '<img src=x>');
 });
 
 test('無資格或無有效規則時不建立卡片', () => {

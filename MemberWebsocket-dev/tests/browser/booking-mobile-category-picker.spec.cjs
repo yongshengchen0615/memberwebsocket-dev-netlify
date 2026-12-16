@@ -198,8 +198,14 @@ test('points rule is readable at 320px and opens with the existing keyboard cont
   await trigger.focus();
   await trigger.press('Enter');
   await expect(rule).toBeVisible();
-  await expect(rule.locator('.service-reward-ratio')).toHaveText('60 分鐘 → 1 點');
-  await expect(rule.locator('.service-reward-condition')).toHaveText('僅計入主要技師的項目');
+  await expect(rule.locator('.service-reward-primary .service-reward-ratio')).toHaveText('60 分鐘 → 1 點');
+  await expect(rule.locator('.service-reward-details .service-reward-condition')).toHaveText('只計主要技師的服務');
+  expect(await rule.evaluate(el => {
+    const ratio = el.querySelector('.service-reward-ratio');
+    const card = el.querySelector('.service-reward-card');
+    return ratio.getBoundingClientRect().bottom <= card.getBoundingClientRect().top
+      && parseFloat(getComputedStyle(ratio).fontSize) > parseFloat(getComputedStyle(card).fontSize);
+  })).toBe(true);
   expect(await rule.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await rule.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
 });
