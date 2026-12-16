@@ -809,6 +809,7 @@ for(const width of [390,1280])test('FRONTDESK_REJECTION_MODAL_'+width+' — on-s
  await page.goto(base+'/frontdesk/?business=shop-a');
  await page.getByRole('button',{name:'拒絕預約',exact:true}).click();
  await expect(page.locator('#businessName')).toHaveText('QA 櫃檯');
+ await expect(page).toHaveTitle('QA 櫃檯｜櫃檯工作台');
  const modal=page.locator('[role=dialog]'),phone=modal.locator('[data-phone-registration]');
  await expect(modal).toBeVisible();await expect(phone).toBeHidden();
  await expect(modal.getByRole('button',{name:'確認拒絕預約'})).toBeDisabled();

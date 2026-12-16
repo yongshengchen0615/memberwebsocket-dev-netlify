@@ -1,4 +1,5 @@
 {
+  "frontdeskBlankDefaultTitleReview": "2026-12-16：一般櫃檯在沒有自訂設定時只將 document.title 留白；頁面內商家標題、共用櫃檯與新預約及修改警示不變。AC-FD-BROWSER-001 驗證背景閃爍後恢復空白；FRONTDESK_REJECTION_MODAL 驗證自訂標題。",
   "frontdeskPerViewGrantReview": "2026-12-15：逐人限制已確認與待審核修改，保留待確認與同店核准。frontdesk-booking 的 AC-FD-VIEW-GRANTS-001／002／007 驗證授權儲存、兩項獨立隱藏、同店及採用共用入口即時撤權和復權；原人工旅程不改。",
   "bookingCopyFrontdeskReview": "2026-12-16：BOOKING_LINE_COPY_LINK 覆核既有單筆與取消預約格式、使用者觸發複製、同商家櫃檯入口及登入控管；日曆批次與技師端保留分隔與既有資料範圍。未新增 LINE 發送、資料寫入或權限。真人 LINE 收件及手機貼上仍須另驗。",
   "adminMemberCancellationCopyReview": "2026-12-15：原管理端 BOOKING_LINE_COPY_LINK 旅程另外覆核已取消／待審的登入深連結、手動複製、過時狀態不標取消與正常新預約格式；既有預約權限與通知收件人不變。",
@@ -193,9 +194,9 @@
     "admin/business-line-settings.css": "f5c1fe3daafd1fd2f4975bb22ea87986b3638131ef2b8588faab79e9e91def50",
     "booking/common.js": "1f7f69d883e2c5dfc26751efdc6b47f1f385a58239dabfcc86dbb3263ccf73e2",
     "admin/frontdesk-settings.js": "cba900933a376e40ca76c0adc7bb7359213295b24aaaffecd94dd22b0afd4599",
-    "frontdesk/app.js": "79ac5f1d2ae8ce4de6dd31b9a3e69da616e6e56663d22fc917fb7e72bda18659",
+    "frontdesk/app.js": "8cdfb221b583863d794e4162f08548a8de9bc97472fa7fddd0da4f0238d2a99c",
     "frontdesk/styles.css": "0ff24b33c5445b775a9a5d03dcc0e3514968923f2c69d4ab3339b279cffc8a3d",
-    "frontdesk/index.html": "f743291de30e97e5766bb4f2d0545062e2830ca77b869b8aee95211034f7daad",
+    "frontdesk/index.html": "44b10650d6ac8813b0536c0e173af90b27171f7a6a714eec0974ded2ff6c5324",
     "admin/frontdesk-settings/index.html": "f97ba1045bddd02e3baceb2aaecdf7dffc49acd896669afd5f1106742ec11052",
     "admin/frontdesk-settings/frontdesk-settings-page.js": "ab46091c7df90cd96cc00ef66a64ea0c120e631d2207cab7a191144294803be5",
     "admin/frontdesk-settings/frontdesk-settings-page.css": "63b605956d2d5cdd6591f39845f4ca89a3624dc4a0f9130515343091213da6ea",

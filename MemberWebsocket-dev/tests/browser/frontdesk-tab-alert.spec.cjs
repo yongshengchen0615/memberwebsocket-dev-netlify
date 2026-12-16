@@ -91,6 +91,9 @@ test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view kee
   .toEqual(['frontdesk.sync.status','shared-frontdesk.sync.status']);
  expect(sent.filter(x=>x.alertSnapshot?.listen).every(x=>x.frontdeskIdle.operation==='check')).toBe(true);
  const localOriginal = await local.title(), sharedOriginal = await shared.title();
+ expect(localOriginal).toBe('');
+ expect(sharedOriginal).toBe('共用櫃檯｜商家預約工作台');
+ await expect(local.locator('#businessName')).toHaveText('測試商家｜櫃檯');
  await expect(localAlert).toBeHidden();await expect(sharedAlert).toBeHidden();
 
  await local.evaluate(()=>fixtureSetHidden(true));await shared.evaluate(()=>fixtureSetHidden(true));
