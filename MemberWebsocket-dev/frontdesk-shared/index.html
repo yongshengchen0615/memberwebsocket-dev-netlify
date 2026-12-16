@@ -12,7 +12,7 @@
  <link rel="stylesheet" href="./styles.css?v=shared-frontdesk-technician-workspace-20261205-1&large-text=20261205-1&amp;account-collapse=20261210-1&amp;onsite-history=20261210-1">
  <script src="../theme.js" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
- <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261207-status-tabs-2">
+ <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261216-booking-views-1">
  <script src="../frontdesk-technician-tabs.js?v=20261210-plain-names-1" defer></script>
  <link rel="stylesheet" href="../frontdesk-edit-form.css?v=20261206-1&amp;member-edit-comparison=20261209-1">
  <script src="../booking/service-type-color.js?v=20261206-1" defer></script>
@@ -66,7 +66,7 @@
     <button id="refreshBookings" class="secondary" type="button">更新預約</button>
    </div>
    <nav id="sharedStatusTabs" class="frontdesk-status-tabs" aria-label="預約狀態" hidden>
-    <button type="button" data-view="new" aria-pressed="true">待確認</button><button type="button" data-view="confirmed" aria-pressed="false">已確認</button><button type="button" data-view="modification" aria-pressed="false">待審核修改</button>
+    <button type="button" data-view="new" aria-pressed="true" aria-label="待確認" aria-describedby="shared-desk-new-help"><span class="frontdesk-status-label">待確認</span><small id="shared-desk-new-help">核對與處理新預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="confirmed" aria-pressed="false" aria-label="已確認" aria-describedby="shared-desk-confirmed-help"><span class="frontdesk-status-label">已確認</span><small id="shared-desk-confirmed-help">查看已成立的預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="modification" aria-pressed="false" aria-label="待審核修改" aria-describedby="shared-desk-modification-help"><span class="frontdesk-status-label">待審核修改</span><small id="shared-desk-modification-help">審核用戶提出的改約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button>
    </nav>
    <label id="sharedLegacyView">預約狀態 <select id="sharedBookingView"><option value="pending">待審核</option><option value="confirmed">已確認</option></select></label>
    <p id="bookingStatus" class="muted" role="status" aria-live="polite"></p>

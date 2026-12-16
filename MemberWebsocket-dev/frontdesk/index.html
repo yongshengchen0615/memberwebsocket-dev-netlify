@@ -13,7 +13,7 @@
  <script src="./theme-toggle.js?v=20261120-1" defer></script>
  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
   <script src="../async-action-feedback.js?v=20261125-2" defer></script>
- <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261207-status-tabs-2">
+ <link rel="stylesheet" href="../frontdesk-technician-tabs.css?v=20261216-booking-views-1">
  <script src="../frontdesk-technician-tabs.js?v=20261210-plain-names-1" defer></script>
  <link rel="stylesheet" href="../frontdesk-edit-form.css?v=20261206-1&amp;member-edit-comparison=20261209-1">
  <script src="../booking/service-type-color.js?v=20261206-1" defer></script>
@@ -52,7 +52,7 @@
   <nav id="frontdeskMerchantTabs" class="frontdesk-technician-tabs" aria-label="依商家查看預約" hidden></nav>
   <nav id="frontdeskTechnicianTabs" class="frontdesk-technician-tabs" aria-label="依技師查看預約" hidden></nav>
   <nav id="frontdeskStatusTabs" class="frontdesk-status-tabs" aria-label="預約狀態" hidden>
-   <button type="button" data-view="new" aria-pressed="true">待確認</button><button type="button" data-view="confirmed" aria-pressed="false">已確認</button><button type="button" data-view="modification" aria-pressed="false">待審核修改</button>
+   <button type="button" data-view="new" aria-pressed="true" aria-label="待確認" aria-describedby="desk-new-help"><span class="frontdesk-status-label">待確認</span><small id="desk-new-help">核對與處理新預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="confirmed" aria-pressed="false" aria-label="已確認" aria-describedby="desk-confirmed-help"><span class="frontdesk-status-label">已確認</span><small id="desk-confirmed-help">查看已成立的預約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button><button type="button" data-view="modification" aria-pressed="false" aria-label="待審核修改" aria-describedby="desk-modification-help"><span class="frontdesk-status-label">待審核修改</span><small id="desk-modification-help">審核用戶提出的改約</small><span class="frontdesk-status-current" aria-hidden="true">✓ 目前查看</span></button>
   </nav>
   <select id="frontdeskBookingView" aria-label="預約清單狀態" hidden>
    <option value="pending">待確認預約</option><option value="confirmed">已確認預約</option>

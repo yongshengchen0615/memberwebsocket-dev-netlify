@@ -2052,6 +2052,7 @@ test('AC-FD-VIEW-GRANTS-001: merchant saves independent confirmed and modificati
  await page.locator('summary').click();
  await page.getByRole('tab',{name:'櫃檯人員申請與權限'}).click();
  const reviewer=page.locator('.frontdesk-person').filter({hasText:'櫃檯甲'});
+ await expect(reviewer.getByRole('group',{name:'可使用的預約分頁'})).toContainText('待確認不受這兩項設定影響');
  await reviewer.getByRole('checkbox',{name:'已確認預約',exact:true}).uncheck();
  await expect(reviewer.getByRole('checkbox',{name:'待審核修改',exact:true})).toBeChecked();
  await page.getByRole('button',{name:'儲存所有人員權限'}).click();
@@ -2060,7 +2061,7 @@ test('AC-FD-VIEW-GRANTS-001: merchant saves independent confirmed and modificati
  ])))).toEqual([[['reviewer',false,true,'review']]]);
 });
 
-for(const [confirmed,modification] of [[false,true],[true,false],[false,false]])test(
+for(const [confirmed,modification] of [[false,true],[true,false],[false,false],[true,true]])test(
  `AC-FD-VIEW-GRANTS-002: own desk hides disabled tabs (${confirmed}/${modification})`,async({page})=>{
  const reads=[],tech='20000000-0000-4000-8000-000000000001',bookingViews={allowConfirmedBookings:confirmed,allowModificationReview:modification};
  await page.route('https://static.line-scdn.net/**',r=>r.fulfill({contentType:'text/javascript',body:
@@ -2077,15 +2078,30 @@ for(const [confirmed,modification] of [[false,true],[true,false],[false,false]])
   else throw Error(p.action);
   return route.fulfill({json:{ok:true,data}});
  });
+ await page.setViewportSize({width:320,height:900});
  await page.goto(base+'/frontdesk/?business=shop-a');
  const tabs=page.getByRole('navigation',{name:'預約狀態'});
- await expect(tabs.getByRole('button',{name:'待確認',exact:true})).toBeVisible();
+ await expect(tabs.getByRole('button',{name:'待確認',exact:true})).toHaveAccessibleDescription('核對與處理新預約');
+ await expect(tabs.getByRole('button',{name:'待確認',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(tabs.getByRole('button',{name:'待確認',exact:true})).toContainText('目前查看');
  for(const [view,allowed] of [['confirmed',confirmed],['modification',modification]]){
   const tab=expect(tabs.locator('[data-view='+view+']'));
   if(allowed)await tab.toBeVisible();else await tab.toBeHidden();
  }
  // Existing synchronization may refresh the same authorized queue on startup.
  await expect.poll(()=>[...new Set(reads)]).toEqual(['new']);
+ const geometry=await tabs.evaluate(nav=>({width:nav.clientWidth,scroll:nav.scrollWidth,rows:new Set([...nav.querySelectorAll('button:not([hidden])')].map(node=>node.offsetTop)).size}));
+ expect(geometry.scroll).toBeLessThanOrEqual(geometry.width+1);
+ if(confirmed&&modification)expect(geometry.rows).toBeGreaterThan(1);
+ const allowed=modification?'modification':confirmed?'confirmed':null;
+ if(allowed) {
+  const destination=tabs.locator('[data-view='+allowed+']');
+  await destination.focus();
+  await page.keyboard.press('Enter');
+  await expect(destination).toHaveAttribute('aria-pressed','true');
+  await expect(destination).toContainText('目前查看');
+  await expect.poll(()=>[...new Set(reads)]).toEqual(['new',allowed]);
+ }
 });
 
 for(const adopted of [false,true])test(

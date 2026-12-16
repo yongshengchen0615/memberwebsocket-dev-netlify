@@ -1095,3 +1095,13 @@ html[data-frontdesk-page] .frontdesk-shared-ops select {
   font: inherit;
 }
 html[data-frontdesk-page] .frontdesk-shared-ops button { margin: 4px 4px 0 0; }
+
+html[data-frontdesk-page] .frontdesk-staff-booking-views { grid-column:1/-1;min-inline-size:0; }
+html[data-frontdesk-page] .frontdesk-staff-booking-views[hidden] { display:none !important; }
+html[data-frontdesk-page] .frontdesk-person .frontdesk-staff-booking-views label {
+ display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.7rem;
+ min-block-size:44px;padding:.45rem .6rem;margin-block:.35rem;
+ border:1px solid var(--theme-border,var(--fd-border));border-radius:.55rem;
+}
+html[data-frontdesk-page] .frontdesk-booking-view-description { display:grid;gap:.2em;min-inline-size:0;overflow-wrap:anywhere; }
+html[data-frontdesk-page] .frontdesk-booking-views-note { font-size:.9rem;margin-block:.35rem .6rem; }
