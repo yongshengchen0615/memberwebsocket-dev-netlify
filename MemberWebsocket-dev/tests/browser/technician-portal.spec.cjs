@@ -864,6 +864,7 @@ test('daily calendar clears stale snapshots, handles partial data and offers man
   await expect(page.locator('#bookingDayManualText')).toHaveValue([
     '日期：'+date,'時間：23:45','預約人：甲先生','預約人數：1 位','',
     '第一位預約','性別：男','預約項目：服務','預約技師：06',
+    '', '櫃檯入口：', 'https://liff.line.me/2010791619-techfixture?business=shop-a',
   ].join('\n'));
   await days.nth(1).click();
   await expect(page.locator('#bookingDayStatus')).toContainText('資料不完整');
