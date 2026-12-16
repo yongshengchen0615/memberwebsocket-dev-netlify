@@ -8,7 +8,8 @@
 
  const ALERT_DURATION_MS = 1200;
  const NORMAL_DURATION_MS = 400;
- const TIMER_SLACK_MS = 300;
+ // Allow ordinary one-second background timer batching before pinning.
+ const TIMER_SLACK_MS = 1100;
 
  // A snapshot represents all actionable work in one authorized scope, never
  // just the visible technician or the first page of booking details.
@@ -35,7 +36,7 @@
   }
 
   function shouldPresent() {
-   return Boolean(message) && (message !== notices.modification || document.visibilityState === 'hidden');
+   return Boolean(message) && document.visibilityState === 'hidden';
   }
 
   function flash(show, epoch) {
@@ -50,7 +51,7 @@
    const deadline = now() + duration + TIMER_SLACK_MS;
    timer = schedule(() => {
     if (epoch !== phase) return;
-    if (now() <= deadline || document.visibilityState !== 'hidden' || !shouldPresent() || reducedMotion()) {
+    if (now() <= deadline || !shouldPresent() || reducedMotion()) {
      flash(!show, epoch);
      return;
     }

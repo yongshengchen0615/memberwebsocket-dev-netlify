@@ -68,7 +68,7 @@ test.afterAll(async () => {
  await new Promise(resolve => gateway.close(resolve));
 });
 
-test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view keeps pending alerts until resolved', async ({context}) => {
+test('AC-FD-BROWSER-001: both real pages flash only off-tab; in-page status persists until resolved', async ({context}) => {
  await context.route('https://static.line-scdn.net/**', route => route.fulfill({contentType:'application/javascript',body:''}));
  await context.addInitScript(({project}) => {
   const originalFetch = window.fetch;
@@ -93,11 +93,19 @@ test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view kee
  const localOriginal = '', sharedOriginal = '共用櫃檯｜商家預約工作台';
  await expect(local.locator('#businessName')).toHaveText('測試商家｜櫃檯');
  await expect(localAlert).toHaveText('有新預約待處理');
- await expect(local).toHaveTitle('有新預約待處理');
+ await expect(local).toHaveTitle(localOriginal);
  await expect(sharedAlert).toHaveText('有新預約待處理');
- await expect(shared).toHaveTitle('有新預約待處理');
+ await expect(shared).toHaveTitle(sharedOriginal);
 
  await local.evaluate(()=>fixtureSetHidden(true));await shared.evaluate(()=>fixtureSetHidden(true));
+ await expect(local).toHaveTitle('有新預約待處理');
+ await expect(local).toHaveTitle(localOriginal);
+ await expect(local).toHaveTitle('有新預約待處理');
+ await expect(shared).toHaveTitle('有新預約待處理');
+ await local.evaluate(()=>fixtureSetHidden(false));
+ await expect(local).toHaveTitle(localOriginal);
+ await expect(localAlert).toBeVisible();
+ await local.evaluate(()=>fixtureSetHidden(true));
  rows = [first, second];emit(snapshot(rows));
  await expect(localAlert).toHaveText('有新預約和修改待處理');
  await expect(local).toHaveTitle('有新預約和修改待處理');
@@ -106,7 +114,7 @@ test('AC-FD-BROWSER-001: both real pages consume incremental status; re-view kee
  await expect(shared).toHaveTitle('有新預約和修改待處理');
 
  await shared.evaluate(()=>fixtureSetHidden(false));
- await expect(shared).toHaveTitle('有新預約和修改待處理');
+ await expect(shared).toHaveTitle(sharedOriginal);
  await expect(sharedAlert).toHaveText('有新預約和修改待處理');
  await expect.poll(()=>sent.filter(x=>x.action==='shared-frontdesk.bootstrap').length).toBe(2);
  await shared.evaluate(()=>fixtureSetHidden(true));

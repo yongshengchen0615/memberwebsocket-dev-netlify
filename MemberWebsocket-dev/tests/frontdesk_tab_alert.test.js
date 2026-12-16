@@ -59,13 +59,13 @@ test('AC-FD-TAB-002: switching tabs preserves pending confirmation until the las
  const f = fixture();
  f.snapshot([]);
  f.snapshot([row('new'), row('edit', 'modification')]);
- assert.equal(f.document.title, '有新預約和修改待處理');
+ assert.equal(f.document.title, '櫃檯入口');
  assert.equal(f.status.textContent, '有新預約和修改待處理');
  f.visibility('hidden');
  assert.equal(f.document.title, '有新預約和修改待處理');
  f.visibility('visible');
- assert.equal(f.document.title, '有新預約和修改待處理');
- assert.equal(f.timers.size, 1);
+ assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.timers.size, 0);
  assert.equal(f.status.hidden, false);
  f.visibility('hidden');
  assert.equal(f.document.title, '有新預約和修改待處理');
@@ -160,7 +160,7 @@ test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or 
   f.snapshot([]);
   f.snapshot([row('arrives', 'modification')]);
   if (normalPhase) f.tick();
-  f.tick(1000);
+  f.tick(2500);
   assert.equal(f.document.title, '有新預約修改待處理');
   assert.equal(f.timers.size, 0);
   f.snapshot([row('arrives', 'modification')]); // Redelivery must not restart an animation.
@@ -175,18 +175,24 @@ test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or 
  }
 });
 
-test('a first authorized snapshot with pending bookings flashes even on the visible tab', () => {
+test('existing pending bookings keep in-page status but alternate the title only off-tab', () => {
  const f = fixture();
  f.snapshot([row('older-pending'), row('another-pending')]);
+ assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.status.textContent, '有新預約待處理');
+ assert.equal(f.timers.size, 0);
+ f.visibility('hidden');
  assert.equal(f.document.title, '有新預約待處理');
- assert.equal(f.timers.size, 1);
  f.tick();
  assert.equal(f.document.title, '櫃檯入口');
  f.snapshot([row('another-pending')]);
- f.tick();
+ f.tick(600);
  assert.equal(f.document.title, '有新預約待處理');
- f.visibility('hidden');
+ assert.equal(f.nextDelay(), 1200, 'ordinary background throttling does not stop alternation');
  f.visibility('visible');
+ assert.equal(f.document.title, '櫃檯入口');
+ assert.equal(f.timers.size, 0);
+ f.visibility('hidden');
  assert.equal(f.document.title, '有新預約待處理');
  f.snapshot([]);
  assert.equal(f.document.title, '櫃檯入口');
@@ -194,7 +200,7 @@ test('a first authorized snapshot with pending bookings flashes even on the visi
 });
 
 test('overflow snapshots can report pending confirmations without returning any booking rows', () => {
- const f = fixture();
+ const f = fixture({ hidden: true });
  const unsupported = f.controller.beginRead();
  const older = f.controller.beginRead();
  const latest = f.controller.beginRead();
@@ -207,11 +213,11 @@ test('overflow snapshots can report pending confirmations without returning any 
  assert.equal(f.document.title, '櫃檯入口');
 });
 
-test('a busy visible tab resumes flashing after a delayed timer', () => {
- const f = fixture();
+test('a timer firing after the page returns cannot paint the foreground title', () => {
+ const f = fixture({hidden:true});
  f.snapshot([row('existing')]);
+ f.document.visibilityState = 'visible';
  f.tick(1500);
  assert.equal(f.document.title, '櫃檯入口');
- f.tick();
- assert.equal(f.document.title, '有新預約待處理');
+ assert.equal(f.timers.size, 0);
 });
