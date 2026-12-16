@@ -154,20 +154,28 @@ test('AC-FD-TAB-006: background title alternates warning and original title ever
  assert.equal(f.timers.size, 1);
 });
 
-test('AC-FD-TAB-007: a throttled callback pins the alert, then tab switching or resolution resets it', () => {
- for (const normalPhase of [false, true]) {
+test('AC-FD-TAB-007: late background callbacks keep alternating without tab switches', () => {
+ for (const kind of ['new','modification']) {
   const f = fixture({ hidden: true });
+  const reminder = kind === 'new' ? '有新預約待處理' : '有新預約修改待處理';
   f.snapshot([]);
-  f.snapshot([row('arrives', 'modification')]);
-  if (normalPhase) f.tick();
-  f.tick(2500);
-  assert.equal(f.document.title, '有新預約修改待處理');
-  assert.equal(f.timers.size, 0);
-  f.snapshot([row('arrives', 'modification')]); // Redelivery must not restart an animation.
-  assert.equal(f.timers.size, 0);
+  f.snapshot([row('arrives', kind)]);
+  assert.equal(f.document.title, reminder);
+  for (const lateness of [2500, 60_000, 3300]) {
+   f.tick(lateness);
+   assert.equal(f.document.title, '櫃檯入口');
+   assert.equal(f.timers.size, 1);
+   assert.equal(f.nextDelay(), 2000);
+   f.snapshot([row('arrives', kind)]);
+   assert.equal(f.document.title, '櫃檯入口', 'redelivery does not restart the cycle');
+   f.tick(lateness);
+   assert.equal(f.document.title, reminder);
+  }
   f.visibility('visible');
   assert.equal(f.document.title, '櫃檯入口');
+  assert.equal(f.timers.size, 0);
   f.visibility('hidden');
+  assert.equal(f.document.title, reminder);
   assert.equal(f.nextDelay(), 2000);
   f.snapshot([]);
   assert.equal(f.document.title, '櫃檯入口');

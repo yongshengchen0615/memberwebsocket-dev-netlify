@@ -7,12 +7,10 @@
  });
 
  const TITLE_PHASE_MS = 2000;
- // Allow ordinary one-second background timer batching before pinning.
- const TIMER_SLACK_MS = 1100;
 
  // A snapshot represents all actionable work in one authorized scope, never
  // just the visible technician or the first page of booking details.
- function create({ document, status, reducedMotion, schedule, cancel, now = () => window.performance?.now() ?? Date.now() }) {
+ function create({ document, status, reducedMotion, schedule, cancel }) {
   let previous = null, active = new Map(), overflowPending = false;
   let message = '', originalTitle = '', managedTitle = null;
   let timer = null, phase = 0;
@@ -46,18 +44,9 @@
     return;
    }
    paintTitle(show ? message : '');
-   const deadline = now() + TITLE_PHASE_MS + TIMER_SLACK_MS;
-   timer = schedule(() => {
-    if (epoch !== phase) return;
-    if (now() <= deadline || !shouldPresent() || reducedMotion()) {
-     flash(!show, epoch);
-     return;
-    }
-    // Background timers may be clamped. Keep the alert readable rather than
-    // leaving the normal title up for another clamped interval.
-    timer = null;
-    paintTitle(message);
-   }, TITLE_PHASE_MS);
+   // Resume one phase whenever the browser runs the callback, even after
+   // a background delay. Do not catch up missed phases or stop the cycle.
+   timer = schedule(() => flash(!show, epoch), TITLE_PHASE_MS);
   }
 
   function syncPresentation() {
