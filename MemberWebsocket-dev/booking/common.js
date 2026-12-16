@@ -1108,16 +1108,17 @@
 
     const rule = document.createElement('div');
     rule.className = 'service-type-reward';
-    const append = (className, text) => {
+    const part = (className, text) => {
       const entry = document.createElement('span');
       entry.className = className;
-      entry.textContent = text;
-      rule.append(entry);
+      if (text !== undefined) entry.textContent = text;
+      return entry;
     };
-    append('service-reward-label', '集點方式');
-    append('service-reward-card', card);
-    append('service-reward-ratio', `${minutes} 分鐘 → 1 點`);
-    append('service-reward-condition', '僅計入主要技師的項目');
+    const primary = part('service-reward-primary');
+    primary.append(part('service-reward-label', '集點方式'), part('service-reward-ratio', `${minutes} 分鐘 → 1 點`));
+    const details = part('service-reward-details');
+    details.append(part('service-reward-card', card), part('service-reward-condition', '只計主要技師的服務'));
+    rule.append(primary, details);
     return rule;
   }
 

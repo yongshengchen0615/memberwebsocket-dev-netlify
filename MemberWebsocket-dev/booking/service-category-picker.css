@@ -12,10 +12,22 @@
   line-height: 1.5;
 }
 
-#appointmentPanel .service-reward-label,
-#appointmentPanel .service-reward-card { font-size: .875rem; }
-#appointmentPanel .service-reward-ratio { font-size: 1.125rem; font-weight: 700; }
-#appointmentPanel .service-reward-condition { font-size: .875rem; }
+#appointmentPanel :is(.service-reward-primary, .service-reward-details) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2em .55em;
+  min-width: 0;
+  font-size: .875rem;
+}
+
+#appointmentPanel .service-reward-ratio { font-size: 1.125rem; font-weight: 800; }
+#appointmentPanel .service-reward-card { font-weight: 700; }
+#appointmentPanel .service-reward-condition {
+  border: 1px solid var(--theme-border, currentColor);
+  border-radius: .35em;
+  padding: 0 .35em;
+}
 
 /* Keep the existing full catalog on desktop. An open mobile category flows
    into the appointment form, which remains the only scrolling region. */
