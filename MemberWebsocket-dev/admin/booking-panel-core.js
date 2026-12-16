@@ -1118,11 +1118,18 @@
       if (!response.ok || data?.ok !== true) throw clientError(String(data?.error?.code || 'API_ERROR'), String(data?.error?.message || '預約服務拒絕此操作。'));
       return data.data || {};
     } catch (error) {
-      if (error?.code) throw error;
+      // DOMException.code is a legacy number, not a booking API error code.
+      if (typeof error?.code === 'string' && error.code) throw error;
+      if (controller.signal.aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+        throw write
+          ? clientError('API_RESPONSE_UNCERTAIN', '預約服務回應逾時，請先重新整理確認是否已完成，再決定是否重試。')
+          : clientError('BOOKING_READ_TIMEOUT', bookingReadTimeoutMessage);
+      }
       throw clientError(write ? 'API_RESPONSE_UNCERTAIN' : 'NETWORK_ERROR', write ? '無法確認操作是否已送達；請先更新資料確認。' : '目前無法連線預約服務。');
     } finally { window.clearTimeout(timer); }
   }
 
+  const bookingReadTimeoutMessage = '預約資料讀取逾時，請重新整理後再試。';
   const bookingRequest = (action, payload = {}, write = false) => requestFunction('booking-api', action, payload, write);
   const manageRequest = (action, payload = {}, write = false) => {
     if(write&&!canEditServiceCatalog()&&/^admin\.booking\.(?:type\.|services?\.|price\.)/.test(action))
@@ -1350,9 +1357,13 @@
       if (markNotificationsRead && !window.NativeAdminWorkbench && !els.bookingPanel?.classList.contains('hidden')) {
         await markBookingNotificationsRead();
       }
+      if (!native && els.bookingAdminQueueMessage?.textContent === bookingReadTimeoutMessage) {
+        clearMessage(els.bookingAdminQueueMessage);
+      }
       if (booking.riskError) setSyncStatus('預約資料已更新；爽約與預約限制暫時無法讀取。',true);
       else setSyncStatus(showSuccess ? '預約資料已更新' : `已同步 · ${new Date().toLocaleTimeString('zh-Hant-TW', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (error) {
+      if (scope !== window.BusinessContext?.generation || !canConfigureBooking() || parked!==parkedBooking()) return false;
       setSyncStatus(error?.message || '預約資料同步失敗', true);
       if (!native) showMessage(els.bookingAdminQueueMessage, error?.message || '預約資料同步失敗', 'error');
     } finally {

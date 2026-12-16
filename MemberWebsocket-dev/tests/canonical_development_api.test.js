@@ -129,3 +129,24 @@ test('AC-003: admin transport keeps canonical API routing and authorization erro
   assert.equal(h.calls.length, 7);
   assert.equal(h.timers.size, 0);
 });
+
+test('admin booking transport distinguishes aborted reads from uncertain writes without replaying', async () => {
+  const h = transport('admin/booking-panel-core.js', { start: '  async function requestFunction(', end: '  function isBackgroundE2ERunner()' });
+  for (const {write, duringBody} of [{write:false,duringBody:false},{write:false,duringBody:true},{write:true,duringBody:true}]) {
+    let calls = 0;
+    h.context.fetch = async (_, {signal}) => {
+      calls++;
+      const abort = () => {
+        [...h.timers.values()][0]();
+        throw signal.reason;
+      };
+      return duringBody ? {ok:true,text:async()=>abort()} : abort();
+    };
+    await assert.rejects(h.context.requestFunction('booking-api', write ? 'admin.booking.status.update' : 'admin.booking.bootstrap', {}, write), {
+      code: write ? 'API_RESPONSE_UNCERTAIN' : 'BOOKING_READ_TIMEOUT',
+      message: write ? '預約服務回應逾時，請先重新整理確認是否已完成，再決定是否重試。' : '預約資料讀取逾時，請重新整理後再試。',
+    });
+    assert.equal(calls, 1);
+    assert.equal(h.timers.size, 0);
+  }
+});
