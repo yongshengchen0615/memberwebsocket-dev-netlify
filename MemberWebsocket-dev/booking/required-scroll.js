@@ -5,9 +5,14 @@
   function install(scroller, missingFields, isActive = () => true) {
     const panel = scroller.closest('#appointmentPanel');
     const viewport = window.visualViewport;
-    const listeners = new window.AbortController();
-    const listen = (target, type, handler, options) =>
-      target?.addEventListener(type, handler, {...options, signal:listeners.signal});
+    // Explicit removal keeps listeners scoped even when the DOM and fetch
+    // use different AbortController implementations.
+    const listeners = [];
+    function listen(target, type, handler, options) {
+      if (!target) return;
+      target.addEventListener(type, handler, options);
+      listeners.push(() => target.removeEventListener(type, handler, options?.capture === true));
+    }
     let watcher;
     let pending = null, touch = null, gesture = null, frame = 0, notice = null, noticeField = null;
     let heldTouchTop = null, quietTimer = 0;
@@ -220,7 +225,7 @@
       },
       clear: clearNotice,
       dispose: () => {
-        listeners.abort();
+        for (const remove of listeners.splice(0)) remove();
         watcher?.disconnect();
         cancelAnimationFrame(frame);
         clearNotice();
