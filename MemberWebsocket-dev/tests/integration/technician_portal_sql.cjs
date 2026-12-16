@@ -42,6 +42,11 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
   await executeMigration(h.db,'20261210232310_admin_technician_pending_review_count.sql');
   const entranceProjection=fs.readFileSync(path.join(migrations,'20261205164546_project_suspended_technician_roster_entrances.sql'),'utf8');
   await h.db.exec(entranceProjection.split('-- Native root reads')[0]);
+  await executeMigration(h.db,'20261205162700_merchant_operator_action_grants.sql');
+  const operatorGuards=fs.readFileSync(path.join(migrations,'20261205162800_merchant_operator_action_platform_rpc.sql'),'utf8');
+  await executeMigration(h.db,'20261205090000_technician_review_provisioning.sql');
+  await h.db.exec(operatorGuards.split('\n').filter(line=>!line.includes("('public.platform_") ||
+    line.includes("('public.platform_technician_admin(") || line.includes("('public.platform_technician_review_provisioning(")).join('\n'));
   // New tenants get the same guards via the actual provisioner, not only the migration sweep.
   const other=await h.approve(user('3'),'technician-other');
   const rpc=async(name,args,error)=>{
@@ -795,6 +800,45 @@ test('technician portal with real PostgreSQL semantics: merchant isolation, proo
    assert.deepEqual((await h.db.query("select has_function_privilege('anon',$1,'execute') anon,has_function_privilege('authenticated',$1,'execute') auth,has_function_privilege('service_role',$1,'execute') service",['public.'+sig])).rows[0],
     {anon:false,auth:false,service:true});
   }
+
+  // The narrow roster path must not rewrite the profile, selected services, or publication.
+  const scopeTemp=(await admin('roster.create',{...p,requestId:crypto.randomUUID(),applicantId:null,
+    name:'QA narrow roster',sortOrder:31,gender:'female'})).technician;
+  const confirmation=fs.readFileSync(path.join(migrations,'20261205164205_admin_confirmation_both_notices.sql'),'utf8');
+  await h.db.exec(confirmation.split('-- Retain existing event keys')[0]);
+  // Production has this forwarding wrapper; the follow-up cannot patch the old public body.
+  await executeMigration(h.db,'20261210142116_individual_operator_listed_permissions.sql');
+  const contract=(await h.db.query(`select
+    strpos(pg_get_functiondef('public.platform_technician_admin(text,uuid,timestamptz,text,jsonb)'::regprocedure),'operator_technician_admin_impl')>0 as delegates,
+    has_function_privilege('authenticated','platform_private.operator_technician_admin_impl(text,uuid,timestamptz,text,jsonb,uuid)','execute') as authenticated_execute`)).rows[0];
+  assert.deepEqual(contract,{delegates:true,authenticated_execute:false});
+  await executeMigration(h.db,'20261216005500_technician_roster_profile_boundary.sql');
+  const narrow={rosterOnly:true,technicianId:scopeTemp.technicianId,expectedUpdatedAt:scopeTemp.updatedAt,
+    requestId:crypto.randomUUID(),applicantId:null};
+  const beforeNarrow=(await h.db.query(`select name,sort_order,gender,is_active,allowed_service_ids from ${t.runtime_schema}.booking_technicians where id=$1`,[scopeTemp.technicianId])).rows[0];
+  const only=await admin('roster.update',narrow);
+  assert.equal(only.technician.technicianId,scopeTemp.technicianId);
+  assert.deepEqual((await h.db.query(`select name,sort_order,gender,is_active,allowed_service_ids from ${t.runtime_schema}.booking_technicians where id=$1`,[scopeTemp.technicianId])).rows[0],beforeNarrow);
+  assert.deepEqual(await admin('roster.update',narrow),only);
+  await admin('roster.update',{...narrow,requestId:crypto.randomUUID()},owner,t.id,'PLATFORM_CONFLICT');
+  await admin('roster.update',{...narrow,requestId:crypto.randomUUID(),name:'QA not allowed'},owner,t.id,'PLATFORM_INVALID_INPUT');
+  await h.db.exec(`alter table ${other.runtime_schema}.booking_technicians
+    add column if not exists gender text default 'unspecified', add column if not exists allowed_service_ids uuid[]`);
+  await admin('roster.update',{...narrow,requestId:crypto.randomUUID()},user('3'),other.id,'TECHNICIAN_NOT_FOUND');
+  const operator=user('9');
+  await h.db.query(`insert into platform_private.merchant_admin_grants
+    (tenant_id,login_line_user_id,display_name,role,state,feature_grants,action_grants)
+    values($1,$2,'QA roster-only','operator_admin','active','{"booking":true}','["booking.roster"]')`,[t.id,operator]);
+  const legacyUpdate={technicianId:scopeTemp.technicianId,expectedUpdatedAt:only.technician.updatedAt,
+    name:beforeNarrow.name,sortOrder:beforeNarrow.sort_order,gender:beforeNarrow.gender,
+    isActive:beforeNarrow.is_active,serviceIds:beforeNarrow.allowed_service_ids,applicantId:null};
+  await admin('roster.update',{...legacyUpdate,requestId:crypto.randomUUID(),name:'QA ungranted change'},operator,t.id,'BUSINESS_FORBIDDEN');
+  await h.db.query(`update ${t.runtime_schema}.booking_technicians set allowed_service_ids=null where id=$1`,[scopeTemp.technicianId]);
+  await admin('roster.update',{...legacyUpdate,requestId:crypto.randomUUID()},operator,t.id,'BUSINESS_FORBIDDEN');
+  const same=await admin('roster.update',{...narrow,requestId:crypto.randomUUID(),expectedUpdatedAt:only.technician.updatedAt},operator);
+  assert.equal(same.technician.allowedServiceIds,null,'schedule-only mutation preserves inherited services');
+  assert.equal(same.technician.gender,beforeNarrow.gender);
+
  }finally{await h.db.close();}
 });
 

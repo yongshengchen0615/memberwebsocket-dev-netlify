@@ -545,7 +545,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.booking-admin-technician-service-list .booking-admin-technician-service-option {
+:is(.booking-admin-technician-service-list,.booking-technician-detail-service-groups) .booking-admin-technician-service-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -977,3 +977,8 @@ html.technician-editor-page .booking-admin-technician-modal-actions .button { wi
 .booking-technician-details-dialog label input[type="checkbox"] { grid-area: 1 / 1; }
 .booking-technician-details-dialog [role="status"]:empty { display: none; }
 .booking-technician-details-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+.booking-technician-detail-service-groups { display: grid; gap: 1rem; min-width: 0; }
+.booking-technician-detail-service-groups .booking-admin-technician-service-options {
+  grid-template-columns: minmax(0, 1fr);
+}

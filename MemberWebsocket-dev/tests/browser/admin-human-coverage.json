@@ -161,7 +161,7 @@
     "merchant-name-editor.css": "3cd520f804df4fd043903a8e61598f3e9f406d3160a70846ecb52424d6c86138",
     "admin/client-title-shortcut.js": "2bee11e771a126499f60e6ece1d02c92c8b849d7108ddafea6888576e797a7a0",
     "admin/booking-admin-ux.js": "da82c2bcbb7d8ece44e05d66bada9e20a384784e4346bdde50f6b9cb2897d1ee",
-    "admin/index.html": "15ec252453b0a06e042139377f038737ecb6e9e5ecc6dbc6a8b1dec590c6a20d",
+    "admin/index.html": "507cffec39d2e28256a63cb63bddf8609bd01befb146e256835cbe33e444efb6",
     "admin/app.js": "d838084a612189ac205ea3c2a948655f7203386d475fd79bf134e8f9c5b26883",
     "admin/member-workspace-tabs.js": "3dfa5e2758a2249c65326ead147a07440e1df2e01c87c828b9cefd8e66aea0a1",
     "admin/terms.js": "428cd037f1daa11ac92212bc918b44c675b943fec4ef3b6f9f4254e15dc8b6d6",
@@ -172,9 +172,9 @@
     "admin/fixed-ticket-calendar-option.js": "4e5ba8dfb098237023694d2a5d4382f10d71d9cea2aaec54b4c971ded4b526cf",
     "admin/pointcard-redemption-limit.js": "33a207b12800ca75ea92a9112d16116d158e6a33e3d31a854db838fea58745d4",
     "admin/event-ticket-redemption-limit.js": "e7c7b020fd0d9fefec973dc7ed739e60d2d4961537a9cc28ed3308e0fda988e8",
-    "admin/booking-panel.js": "01847d275bae86fe15c09f3c0ebd6422254d7b7b08988fe9818c9a26e266b552",
+    "admin/booking-panel.js": "8682abede2f160a17cf06b5c6d1e3e2edb057a8542c4ff9c69f563d3d51c2634",
     "admin/booking-panel-core.js": "05393580ffa2b71019fd82ccb450c27fdf47e4274ebc6668b70f8181a10ecb2d",
-    "admin/booking-resources.js": "36457b6174cf16f1deb0a0ac374bee21b4cd6bd0a85f0abb476a187d2b3c96b8",
+    "admin/booking-resources.js": "2ae927f9b2b44893abbd5b3ccc697bfbf823f442989b25e2b3925ff891fa52e7",
     "admin/booking-always-open.js": "9cb236902a7f3f36cf3fe4c3f13fbbac622f000c72d36ec34f7d4dde08e6e54a",
     "admin/booking-cancellation-sync.js": "c82ff9463945c91e24792ac5896a6c936fd7b5ed85499abe363b0f7ef4fca133",
     "admin/booking-receipt-admin.js": "a1fa4d5b78cc911fbfd0bc4137ada79b68ab8a2ffd5a4267b7d791c856331e41",
@@ -1059,5 +1059,6 @@
   "removedQualificationReviewList": "2026-12-13：已移除資格只從總管理員審核清單隱藏；保留申請人狀態、歷史與原審核授權。AC-QUAL-REMOVE 驗明確確認、未知結果重試、重整隱藏及重新申請出現。無新資料寫入或通知。完整同版 CI 必須通過。",
   "rootWorkbenchRenameScopeReview": "2026-12-14 總管理員選店工作台不以暫時工作階段標記查詢一般管理員改名權限。僅在改名按鈕具備 hidden 屬性時覆寫主題的顯示樣式。platform-access.spec.cjs 檢查進入與快取返回，merchant-workspace-v2.spec.cjs 的 AC-MERCHANT-NAME-004、005 覆核平台及一般管理員原有改名流程。未更動權限、路由或資料模型。",
   "serviceCatalogActionVisibilityReview": "2026-12-14：缺少既有預約設定操作權限時，預約項目目錄保留唯讀資料；不顯示類型、排序、批次、價格及編輯入口，撤權清除草稿與視窗。技師審核及總管理預存保持原行為。",
+  "technicianSharedEditorReview": "2026-12-16：共用技師細項入口、服務分組、授權撤回及班表資料邊界；既有 LINE、預約逾時與舊新增流程保留。",
   "operatorTechnicianRosterReview": "2026-12-14：操作細項關閉技師名冊時保留可讀名冊和獨立申請審核，移除名冊管理與人數／主要技師設定入口。瀏覽器驗證授權開啟時仍可編輯、關閉時即時收起名冊編輯器；保留總管理員班表預存機制及既有後端授權。"
 }

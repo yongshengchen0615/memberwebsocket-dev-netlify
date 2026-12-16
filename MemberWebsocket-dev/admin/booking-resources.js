@@ -95,7 +95,9 @@
         clearRevokedTechnicianData();
         return;
       }
-      if (!rosterEditable() && !state.draftRosterContext) {
+      const form=document.getElementById(ids.technicianForm);
+      const combinedRevoked=form?.dataset.technicianEditorMode==='edit' && !canUseCombinedTechnicianEditor();
+      if ((!rosterEditable() || combinedRevoked) && !state.draftRosterContext) {
         document.getElementById(ids.technicianForm)?.reset();
         renderPrimaryOptions();
         closeTechnicianModal(true);
@@ -916,19 +918,22 @@
   async function saveTechnician(event) {
     event.preventDefault();
     if (!(state.draftRosterContext?.allowed() || rosterEditable()) || state.savingTechnician || state.lifecycleBusy) return;
+    const mode = event.currentTarget.dataset.technicianEditorMode;
+    const rosterOnly = mode === 'roster';
+    if (mode === 'edit' && !canUseCombinedTechnicianEditor()) return closeTechnicianModal(true);
     const name = String(document.getElementById(ids.technicianName)?.value || '').trim();
     const sortOrder = document.getElementById(ids.technicianSortOrder)?.valueAsNumber;
     const genderField = document.getElementById(ids.technicianGender);
     const gender = genderField?.value;
     const allowedServiceIds = [...(document.getElementById(ids.technicianServices)?.querySelectorAll('input[type="checkbox"]:checked') || [])].map((node) => node.value);
-    if (!name) return showTechnicianModalMessage('請輸入技師名稱。', 'error');
-    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。', 'error');
-    if (!['male','female'].includes(gender)) {
+    if (!rosterOnly && !name) return showTechnicianModalMessage('請輸入技師名稱。', 'error');
+    if (!rosterOnly && (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999)) return showTechnicianModalMessage('技師排序必須是 0–9999 的整數。', 'error');
+    if (!rosterOnly && !['male','female'].includes(gender)) {
       showTechnicianModalMessage('請選擇技師性別。', 'error');
       genderField?.focus();
       return;
     }
-    if (Boolean(document.getElementById(ids.technicianActive)?.checked) && !allowedServiceIds.length) return showTechnicianModalMessage('公開技師前，請至少勾選一項可預約服務。', 'error');
+    if (!rosterOnly && Boolean(document.getElementById(ids.technicianActive)?.checked) && !allowedServiceIds.length) return showTechnicianModalMessage('公開技師前，請至少勾選一項可預約服務。', 'error');
 
     const technicianId = document.getElementById(ids.technicianId)?.value || undefined;
     const expectedUpdatedAt = document.getElementById(ids.technicianExpectedUpdatedAt)?.value || undefined;
@@ -983,9 +988,11 @@
       }
       availability = { workStartTime: start.value, workEndTime: end.value, vacationDates: leave.value === 'dates' ? vacationDates : [] };
     }
+    if (rosterOnly && !availability && !selected) return closeTechnicianModal();
     const business = String(window.BusinessContext?.slug || state.config?.business || '');
     const scopeGeneration = window.BusinessContext?.generation;
     const stillCurrent = () => (draftRoster?state.draftRosterContext===draftRoster&&draftRoster.allowed():rosterEditable()) &&
+      (mode !== 'edit' || canUseCombinedTechnicianEditor(draftRoster)) &&
       scopeGeneration === window.BusinessContext?.generation &&
       business === String(window.BusinessContext?.slug || state.config?.business || '');
     const button = document.getElementById(ids.technicianSave);
@@ -996,7 +1003,7 @@
     if(document.getElementById(ids.technicianForm)?.contains(editingField)&&
       editingField.matches('input:not([type="checkbox"]),textarea'))editingField.blur();
     try {
-      const fields = { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
+      const fields = rosterOnly ? {rosterOnly:true} : { name, sortOrder, gender, allowedServiceIds, isActive: Boolean(document.getElementById(ids.technicianActive)?.checked) };
       const payload = { technicianId, expectedUpdatedAt, ...fields, ...(availability ? { availability } : {}) };
       let result;
       if (draftRoster) {
@@ -1124,14 +1131,10 @@
         ? '這位技師尚未設定性別。請先到「編輯基本資料」補填性別，再調整可服務項目。'
         : '這位技師尚未設定性別。請有技師基本資料編輯權限的管理員先補填性別，再調整可服務項目。';
     } else {
-      const selected = Array.isArray(technician.allowedServiceIds) ? new Set(technician.allowedServiceIds) : null;
-      const checkboxes = state.serviceCatalog.map(item => {
-        const box = document.createElement('input');
-        box.type = 'checkbox'; box.value = String(item.serviceId);
-        box.checked = selected === null || selected.has(box.value);
-        form.append(field(String(item.title || '未命名服務'),box));
-        return box;
-      });
+      const catalog = document.createElement('div');
+      catalog.className = 'booking-technician-detail-service-groups';
+      const checkboxes = renderTechnicianServiceGroups(catalog, technician.allowedServiceIds);
+      form.append(catalog);
       if (!checkboxes.length) {
         error.textContent = '目前沒有可選的預約服務。';
         readFields = () => null;
@@ -1267,7 +1270,7 @@
       badge.textContent = technician.technicianId === primaryId ? '主要' : technician.isActive ? '公開' : '停用';
       edit.append(copy, badge);
       row.append(edit);
-      if (!editable) {
+      {
         const actions = document.createElement('span');
         actions.className = 'booking-technician-details-actions';
         for (const [kind, label] of [['profile', '編輯基本資料'], ['services', '編輯可服務項目']]) {
@@ -1282,10 +1285,12 @@
           if (technician.technicianId === focusTechnicianId && kind === focusDetail) focusButton = button;
         }
         if (actions.childElementCount) row.append(actions);
+      }
+      if (!editable) {
         list.append(row);
         return;
       }
-      if (technician.technicianId === focusTechnicianId) focusButton = edit;
+      if (technician.technicianId === focusTechnicianId && !focusButton) focusButton = edit;
       edit.addEventListener('click', () => openEditTechnicianModal(technician, edit));
 
       const statusBusy = Boolean(state.restoringTechnicianId || state.disablingTechnicianId || state.lifecycleBusy);
@@ -1557,6 +1562,28 @@
     }
   }
 
+  function canUseCombinedTechnicianEditor(draftRoster=state.draftRosterContext) {
+    return Boolean(draftRoster || !merchantBooking() || window.NativeAdminWorkbench ||
+      (detailEditable('profile') && detailEditable('services')));
+  }
+
+  function setTechnicianEditorMode(form, mode) {
+    form.dataset.technicianEditorMode=mode;
+    const rosterOnly=mode==='roster';
+    for (const selector of ['.booking-admin-technician-identity-fields','.booking-admin-technician-gender-field',
+      '.booking-admin-technician-services','.booking-admin-technician-publication']) {
+      const section=form.querySelector(selector);
+      if (!section) continue;
+      section.hidden=rosterOnly;
+      section.classList.toggle('hidden',rosterOnly);
+      for(const field of section.querySelectorAll('input,select')) field.disabled=rosterOnly;
+    }
+    const heading=form.querySelector('#bookingAdminTechnicianIdentityHeading');
+    if(heading)heading.textContent=rosterOnly?'LINE 設定':'基本資料';
+    const description=document.getElementById(ids.technicianTitle)?.nextElementSibling;
+    if(description)description.textContent=rosterOnly?'設定上班時段、休假與 LINE 綁定。':'設定基本資料、可服務項目與公開狀態。';
+  }
+
   function openEditTechnicianModal(technician, opener, draftRoster=null) {
     if (draftRoster ? !draftRoster.allowed() : !rosterEditable()) return;
     const form = document.getElementById(ids.technicianForm);
@@ -1564,7 +1591,8 @@
     state.draftRosterContext=draftRoster;
     if(draftRoster)state.stopAvailability?.();
     form.reset();
-    form.dataset.technicianEditorMode = 'edit';
+    const rosterOnly=!canUseCombinedTechnicianEditor(draftRoster);
+    setTechnicianEditorMode(form, rosterOnly ? 'roster' : 'edit');
     initialAvailability(false);
     document.getElementById(ids.technicianId).value = String(technician.technicianId || '');
     renderLinkedTechnician();
@@ -1573,8 +1601,9 @@
     document.getElementById(ids.technicianSortOrder).value = String(Number(technician.sortOrder) || 0);
     document.getElementById(ids.technicianActive).checked = Boolean(technician.isActive);
     document.getElementById(ids.technicianGender).value = ['male','female'].includes(technician.gender) ? technician.gender : '';
-    renderTechnicianServiceChoices(technician.allowedServiceIds);
-    document.getElementById(ids.technicianTitle).textContent = technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
+    if (rosterOnly) document.getElementById(ids.technicianServices).replaceChildren();
+    else renderTechnicianServiceChoices(technician.allowedServiceIds);
+    document.getElementById(ids.technicianTitle).textContent = rosterOnly ? `${technician.name}：班表與 LINE` : technician.technicianId === state.data?.settings?.primaryTechnicianId ? '修改主要技師' : '修改技師';
     document.getElementById(ids.technicianSave).textContent = draftRoster?'預存技師設定':'儲存修改';
     showTechnicianModal(opener);
     if(!draftRoster)configureAvailability(technician.technicianId);
@@ -1587,7 +1616,7 @@
     const form = document.getElementById(ids.technicianForm);
     if (!form) return;
     form.reset();
-    form.dataset.technicianEditorMode = 'create';
+    setTechnicianEditorMode(form, 'create');
     initialAvailability(!draftRoster && merchantBooking());
     document.getElementById(ids.technicianId).value = '';
     renderLinkedTechnician();
@@ -1680,6 +1709,13 @@
       updateTechnicianServiceCount();
       return;
     }
+    renderTechnicianServiceGroups(root, selectedIds);
+    updateTechnicianServiceCount();
+  }
+
+  function renderTechnicianServiceGroups(root, selectedIds) {
+    const services=state.serviceCatalog;
+    const checkboxes=[];
     const allowed = selectedIds === null || selectedIds === undefined ? null : new Set(selectedIds.map(String));
     const groups = new Map();
     for (const service of services) {
@@ -1690,7 +1726,8 @@
     for (const [type, items] of groups) {
       const group = document.createElement('section');
       group.className = 'booking-admin-technician-service-group';
-      group.setAttribute('aria-label', type + '（' + items.length + ' 項）');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', type);
       const heading = document.createElement('div');
       heading.className = 'booking-admin-technician-service-group-heading';
       const title = document.createElement('strong');
@@ -1711,11 +1748,12 @@
         name.textContent = String(service.title || '未命名服務');
         label.append(checkbox, name);
         options.appendChild(label);
+        checkboxes.push(checkbox);
       }
       group.append(heading, options);
       root.appendChild(group);
     }
-    updateTechnicianServiceCount();
+    return checkboxes;
   }
 
   function updateTechnicianServiceCount() {

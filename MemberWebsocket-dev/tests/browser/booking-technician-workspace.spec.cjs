@@ -8,6 +8,8 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   test.setTimeout(45000); // This whole-workspace journey now also saves and reopens a two-month calendar selection.
   await page.setViewportSize({width:390,height:844});
   const run=String(info.testId);
+  const fullTechnicianGrants={technicianReview:true,technicianRoster:true,technicianProfile:true,technicianServices:true};
+  host.sessions.set(run,{...fixture(),operatorCapabilities:fullTechnicianGrants});
   const writes=[],availabilityWrites=[];
   let avail={version:'a'.repeat(64),schedule:{workStartTime:'09:00',workEndTime:'18:00'},vacations:[],noLeaveMonths:[]};
   let simulatePreviousLoginChannel=false,appliedAvailabilityRequest=null;
@@ -103,10 +105,10 @@ test('TECH-ROSTER-001: one top-level technician workspace can approve and provis
   await expect(page.locator('#adminView')).toBeVisible();
   // The server transport is synthetic; render the real authorization projection
   // that a scoped merchant bootstraps before unlocking the technician tab.
-  await page.evaluate(()=>window.BusinessWorkspace.apply({
+  await page.evaluate(operatorCapabilities=>window.BusinessWorkspace.apply({
     business:{slug:'shop-a',name:'QA 商家'},
-    features:{membership:true,points:true,events:true,calendar:true,booking:true},
-  }));
+    features:{membership:true,points:true,events:true,calendar:true,booking:true},operatorCapabilities,
+  }),fullTechnicianGrants);
   const technicianNav=page.locator('#adminView > .surface-nav > #technicianTab');
   await expect(technicianNav).toHaveText('技師');
   // The independent legacy cancellation extension prefetches once at startup.
