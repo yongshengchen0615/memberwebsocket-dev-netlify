@@ -179,3 +179,27 @@ test('doubled text keeps the long service and confirmation controls readable and
  await footer.click();
  expect(await page.evaluate(()=>window.buttonClicked)).toBe(true);
 });
+
+test('points rule is readable at 320px and opens with the existing keyboard control', async ({ page }) => {
+  await mount(page, 320);
+  await page.addScriptTag({ content: read('booking/common.js') });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '22px';
+    const rule = BookingSystem.createServiceTypeReward({
+      pointCardTitle: '腳底集點卡：測試手機大字模式閱讀與換行及實際比例',
+      minutesPerPoint: 60,
+    });
+    document.querySelector('#servicePicker .service-type-reward').replaceWith(rule);
+  });
+  const first = page.locator('#servicePicker > .booking-service-category').first();
+  const trigger = first.locator(':scope > .service-category-trigger');
+  const rule = first.locator(':scope > .service-type-reward');
+  await expect(rule).toBeHidden();
+  await trigger.focus();
+  await trigger.press('Enter');
+  await expect(rule).toBeVisible();
+  await expect(rule.locator('.service-reward-ratio')).toHaveText('60 分鐘 → 1 點');
+  await expect(rule.locator('.service-reward-condition')).toHaveText('僅計入主要技師的項目');
+  expect(await rule.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await rule.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
